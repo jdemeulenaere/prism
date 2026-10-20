@@ -1,0 +1,16 @@
+import /prism/compose/ui
+import /prism/compose/foundation
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Plus(onClick: attached () -> Unit) { println("plus"); Button(onClick = onClick) { Text("+") } }
+compose fun Counter() {
+    val c = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${c.value}")
+        Plus(onClick = { c.value += 10 })
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Counter() } }
