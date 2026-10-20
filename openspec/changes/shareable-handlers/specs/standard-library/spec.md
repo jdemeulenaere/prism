@@ -14,3 +14,14 @@
 #### Scenario: A handler id cannot be made by a program
 - **WHEN** a file importing `/prism/compose/ui` declares `fun forge(): HandlerId = HandlerId(1)` and `fun word(h: HandlerId): Int = h.word`
 - **THEN** the type checker emits `E4007` for the construction and for `word`, each naming the `package` field `word` of `prism/compose/ui`
+
+### Requirement: Annotation Rules in the Library
+In a library module, an annotation of another name, an annotation on a kind of declaration it does not apply to, an annotation written twice on one declaration, `@DrivesComposition` on a composable, and `@DrivesComposition` on a function giving a default value to an `attached` parameter MUST be rejected with `E4029`, naming the rule.
+
+#### Scenario: Misused annotations in the library
+- **WHEN** a library test module declares `@Stable public fun a(): Int = 1`, `@Keeper public fun b(): Int = 1`, `@ExplicitGroupsComposable public fun c(): Unit {}`, `@Keeper @Keeper public struct D(private val n: Int)` and `@DrivesComposition public compose fun E(): Unit {}`
+- **THEN** the type checker emits `E4029` for each of the five
+
+#### Scenario: A default content of a function driving a composition
+- **WHEN** a library test module declares `@DrivesComposition public fun drive(content: attached compose () -> Unit = { }): Unit {}`
+- **THEN** the type checker emits `E4029`, saying that a function annotated `@DrivesComposition` gives no default value to an `attached` parameter

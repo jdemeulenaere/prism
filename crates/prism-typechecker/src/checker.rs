@@ -963,6 +963,14 @@ impl TypeChecker {
                 let compose_function =
                     matches!(declaration, Declaration::Function(f) if f.is_compose);
                 let function = matches!(declaration, Declaration::Function(_));
+                // The composition takes what is given for an `attached` parameter, which MIR
+                // knows only of written arguments (D8 of `shareable-handlers`).
+                let attached_default = match declaration {
+                    Declaration::Function(f) => f.params.iter().any(|parameter| {
+                        parameter.kind.is_attached() && parameter.default_value.is_some()
+                    }),
+                    _ => false,
+                };
                 let problem = match name {
                     _ if repeated => Some(format!("'@{}' is written twice", name)),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION if !compose_function => Some(format!(
@@ -980,6 +988,10 @@ impl TypeChecker {
                             name
                         ))
                     }
+                    prism_ast::DRIVES_COMPOSITION_ANNOTATION if attached_default => Some(format!(
+                        "a function annotated '@{}' gives no default value to an 'attached' parameter: the composition takes the content written at the call",
+                        name
+                    )),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION
                     | prism_ast::KEEPER_ANNOTATION
                     | prism_ast::DRIVES_COMPOSITION_ANNOTATION => None,
