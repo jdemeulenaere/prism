@@ -2117,6 +2117,20 @@ mod tests {
                 arguments: vec![],
             }),
         };
-        assert_eq!(decode::<Type>(&encode(&ty)), Some(ty));
+        assert_eq!(decode::<Type>(&encode(&ty)), Some(ty.clone()));
+        // Attached function types, and a parameter of one, keep their flag (D1 of
+        // `shareable-handlers`).
+        let handler = Type::function(false, vec![Type::Bool], Type::Unit).attached();
+        let taking = Type::Fn {
+            is_compose: false,
+            receiver: false,
+            attached: false,
+            params: vec![handler.clone().nullable()],
+            kinds: vec![ParameterKind::Attached],
+            ret: Box::new(Type::Unit),
+        };
+        for ty in [handler, taking, ty.attached()] {
+            assert_eq!(decode::<Type>(&encode(&ty)), Some(ty));
+        }
     }
 }

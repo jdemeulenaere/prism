@@ -1,0 +1,41 @@
+module main
+fun main::keep(_1: attached () -> Unit): Unit @4:1
+  local _0: Unit (return)
+  local _1 f: attached () -> Unit (argument)
+  bb0:
+    _0 = const () @4:34
+    return @4:1
+compose fun main::C(_1: Int): Unit @5:1
+  local _0: Unit (return)
+  local _1 n: Int (argument)
+  local _2: attached () -> Unit (temporary)
+  local _3: () -> Unit (temporary)
+  local _4: Unit (temporary)
+  bb0:
+    storage_live _2 @5:30
+    storage_live _3 @5:30
+    _3 = closure main::C#closure0 [copy _1] @5:30
+    _2 = attach move _3 @5:30
+    storage_live _4 @5:25
+    _4 = call main::keep(move _2) -> bb1 @5:25
+  bb1:
+    storage_dead _4 @5:25
+    storage_dead _3 @5:25
+    storage_dead _2 @5:25
+    _0 = const () @5:23
+    return @5:1
+closure main::C#closure0(): Unit @5:30
+  local _0: Unit (return)
+  local _1 n: Int (capture)
+  local _2: Int (temporary)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _2 @5:40
+    _2 = copy _1 @5:40
+    storage_live _3 @5:32
+    _3 = call builtin println(move _2) -> bb1 @5:32
+  bb1:
+    storage_dead _3 @5:32
+    storage_dead _2 @5:32
+    _0 = const () @5:32
+    return @5:30

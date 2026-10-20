@@ -1,0 +1,11 @@
+// expect: E5001
+fun keep(f: attached () -> Unit) {}
+fun hold(f: escaping () -> Unit) {}
+fun a(onClick: attached () -> Unit) {
+    keep(onClick)
+    keep(onClick)
+}
+fun b(h: escaping () -> Unit) {
+    hold(h)
+    hold(h)
+}

@@ -134,6 +134,60 @@ pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descript
     }))
 }
 
+unsafe extern "C" fn inline_words_equal(a: *const u8, b: *const u8) -> u8 {
+    (a == b) as u8
+}
+
+/// A static descriptor of a keepable closure whose slot holds `code` and whose environment is
+/// one inline `Copy` word, compared by its equality entry (D9 of `compose-transform`): what a
+/// handler over one `Int` has. Leaked once per call.
+pub fn keepable_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+    let slot: &'static AtomicUsize =
+        Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
+    Box::leak(Box::new(Descriptor {
+        slot,
+        drop_environment: None,
+        equals_environment: Some(inline_words_equal),
+        duplicate_environment: None,
+    }))
+}
+
+unsafe extern "C" fn pairs_equal(a: *const u8, b: *const u8) -> u8 {
+    (*(a as *const [u64; 2]) == *(b as *const [u64; 2])) as u8
+}
+
+unsafe extern "C" fn duplicate_pair(environment: *const u8) -> *mut u8 {
+    Box::into_raw(Box::new(*(environment as *const [u64; 2]))) as *mut u8
+}
+
+unsafe extern "C" fn drop_pair(environment: *mut u8) {
+    drop(Box::from_raw(environment as *mut [u64; 2]))
+}
+
+/// A static descriptor of a keepable closure whose slot holds `code` and whose allocated
+/// environment holds two `Copy` words, with the drop, equality and duplicate entries generated
+/// code gives one. Leaked once per call.
+pub fn pair_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+    let slot: &'static AtomicUsize =
+        Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
+    Box::leak(Box::new(Descriptor {
+        slot,
+        drop_environment: Some(drop_pair),
+        equals_environment: Some(pairs_equal),
+        duplicate_environment: Some(duplicate_pair),
+    }))
+}
+
+/// A function value of `descriptor` whose environment, two words, is `environment` in the
+/// caller's frame: registered framed, as generated code registers a keepable closure's
+/// environment built in its frame (D12 of `shareable-handlers`).
+pub fn framed_pair(descriptor: &'static Descriptor, environment: &[u64; 2]) -> FunctionValue {
+    FunctionValue {
+        descriptor,
+        environment: environment as *const [u64; 2] as *mut u8,
+    }
+}
+
 /// A function value of `descriptor` holding `word` as its inline environment: building it
 /// allocates nothing.
 pub fn inline_function(descriptor: &'static Descriptor, word: u64) -> FunctionValue {

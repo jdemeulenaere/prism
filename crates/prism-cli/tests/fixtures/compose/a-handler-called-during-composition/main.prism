@@ -1,0 +1,7 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/compose/runtime
+
+compose fun Notify(n: Int, onShown: attached (Int) -> Unit) { onShown(n) }
+fun main() { val c = composition { Notify(3) { println("shown $it") } } }

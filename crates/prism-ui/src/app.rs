@@ -8,15 +8,15 @@
 //!    composition with [`UiApplier`] (the first pass).
 //! 3. It loops: at the top of each iteration, its reload point applies a pending reload,
 //!    whose hook invalidates the scopes it affects (D2 of `compose-hot-reload`); while a scope
-//!    is invalid, it runs a pass and then releases the handler entries no node claimed (D23);
-//!    while layout is dirty, it lays out; otherwise it takes the host's next event and
+//!    is invalid, it runs a pass, which releases the handlers its groups replaced or left
+//!    (D6 of `shareable-handlers`); while layout is dirty, it lays out; otherwise it takes the host's next event and
 //!    dispatches it, which a pass and a layout follow before the next event (D14). A frame
 //!    rebuilds the display list when it is stale and presents it; a dump prints; a wake-up
 //!    only returns to the top, so a reload that woke the loop is applied and recomposed before
 //!    the frame the host gives after it; the end of events stops. While the app runs, reloads are deferred to that reload point, so none
 //!    lands during a pass, a handler, layout or drawing.
-//! 4. It disposes of the composition, which removes and releases every node, then releases
-//!    the handler table's entries and the tree, and returns.
+//! 4. It disposes of the composition, which removes and releases every node and handler of
+//!    its groups, then releases the tree, and returns.
 //!
 //! With frame statistics on (`--frame-stats`, D7 of `reactive-app-verification`), the loop
 //! times each stage and accumulates its iterations into frames, a present ending each, and
@@ -25,8 +25,8 @@
 //!
 //! An idle app blocks in the host and runs no pass, layout or display list build. The app's
 //! own fields (host, measurer, dispatcher, layout buffers, display list) are this loop's; what
-//! the setters and the applier reach (the tree, the handler table, the app's composition) is
-//! the thread's state ([`crate::thread`]).
+//! the setters and the applier reach (the tree, the app's composition) is the thread's state
+//! ([`crate::thread`]); the handlers are the compose runtime's.
 
 use crate::applier::UiApplier;
 use crate::draw::DisplayList;

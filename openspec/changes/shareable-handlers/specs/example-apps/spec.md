@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Rows Toggle and Remove Their Item
-Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onRemove)`, given its item and an `attached` callback that the screen makes and the row forwards to its `Remove` button from inside its row's content, as Compose's stateless composables do.
+Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onToggle, onRemove)`, given its item and two `attached` callbacks that the screen makes and the row forwards to its checkbox and its `Remove` button from inside its row's content, as Compose's stateless composables do.
 
 #### Scenario: Toggling an item back
 - **WHEN** the session `toggling-an-item-back` adds `Milk`, runs `click checkbox 1`, `dump`, `click checkbox 1` and `dump`

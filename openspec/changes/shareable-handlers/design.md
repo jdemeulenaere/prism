@@ -216,7 +216,7 @@ Rejected:
 
 Entries hold function values whose descriptors name function-table slots, so a reload that repoints a closure's slot (a body edit, same contract) is followed by every entry made before it, and the next pass's registration at the same position compares equal only if its descriptor is the old one; a closure whose captures changed gets a new slot (`compose-hot-reload` D8) and so a new descriptor, a new handle and a rerun of the children given it. The pass after a reload re-runs every affected body, so handlers written by reloaded code are replaced before the next event, as ui "Handlers Written by Reloaded Code Are Replaced Before the Next Event" requires; kept attached arguments are compared after a reload by word, as every kept argument is (compose, "Recomposition After a Reload Skips Unchanged Children"). A one-time cost: handlers of affected bodies whose unit was recompiled get new handles once, since their descriptors are new data.
 
-### D17. The todo app follows Compose (user direction 2026-10-20 for stateless value-and-callback composables, C8; the code autonomous)
+### D17. The todo app follows Compose (user direction 2026-10-20 for stateless value-and-callback composables, C8; the row's two callbacks per the orchestrator's brief of 2026-10-21; the code autonomous)
 
 `examples/apps/todo/model.prism` adds `package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)` and `package fun Filter.label(): String`. `screen.prism`:
 
@@ -231,7 +231,11 @@ package compose fun TodoScreen(todos: &MutableState<List<Todo>>) {
         for (todo in todos.value) {
             key(todo.id) {
                 if (filter.value.shows(todo)) {
-                    TodoRow(todo, onRemove = { removeTodo(todos, todo.id) })
+                    TodoRow(
+                        todo,
+                        onToggle = { todo.done.value = it },
+                        onRemove = { removeTodo(todos, todo.id) },
+                    )
                 }
             }
         }
@@ -249,9 +253,13 @@ package compose fun FilterRow(selected: Filter, onSelect: attached (Filter) -> U
     }
 }
 
-package compose fun TodoRow(todo: &Todo, onRemove: attached () -> Unit) {
+package compose fun TodoRow(
+    todo: &Todo,
+    onToggle: attached (Bool) -> Unit,
+    onRemove: attached () -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = todo.done.value, onCheckedChange = { todo.done.value = it })
+        Checkbox(checked = todo.done.value, onCheckedChange = onToggle)
         Spacer(Modifier.width(8.dp))
         Text(todo.title, modifier = Modifier.weight(1.0))
         Button(onClick = onRemove) { Text("Remove") }
@@ -259,9 +267,9 @@ package compose fun TodoRow(todo: &Todo, onRemove: attached () -> Unit) {
 }
 ```
 
-`TodoRow` forwards `onRemove` from inside `Row`'s content (C5); `FilterRow` shares `onSelect` among three buttons made in a loop, each handler capturing a copy of it and of its filter (C1). Both are skippable: when typing recomposes `TodoScreen`, each row's `onRemove` is rebuilt with equal captures (a weak handle of `todos` and the `Int` id) and keeps its handle, so every row still skips, and `FilterRow` skips for its unchanged `selected` and handle. The checkbox keeps writing the item's own state (C8 may hoist it later as `onToggle`). The comments drop the workarounds they explain. `sessions/editing-the-row-layout-keeps-the-list.screen.prism.v2` follows the new `TodoRow`. Two sessions are added (example-apps, "Removing a row after the screen recomposed", "Filtering after the screen recomposed"), and the existing `dump recompositions` sessions must keep their output (`FilterRow` skipping while typing, one row and the count per toggle, every row once per added item).
+`TodoRow` forwards `onToggle` and `onRemove` from inside `Row`'s content (C5); `FilterRow` shares `onSelect` among three buttons made in a loop, each handler capturing a copy of it and of its filter (C1). Both are skippable: when typing recomposes `TodoScreen`, each row's callbacks are rebuilt with equal captures (a weak handle of the item's state for `onToggle`; a weak handle of `todos` and the `Int` id for `onRemove`) and keep their handles, so every row still skips, and `FilterRow` skips for its unchanged `selected` and handle. The checkbox still writes only the item's own state, through the callback the screen makes. The comments drop the workarounds they explain. `sessions/editing-the-row-layout-keeps-the-list.screen.prism.v2` follows the new `TodoRow`. Two sessions are added (example-apps, "Removing a row after the screen recomposed", "Filtering after the screen recomposed"), and the existing `dump recompositions` sessions keep their output (`FilterRow` skipping while typing, one row and the count per toggle, every row once per added item).
 
-Rejected: **hoisting the checkbox too** (`TodoRow(todo, onToggle, onRemove)`): C8's plan, kept for its change.
+The proposal kept the checkbox writing the item's state directly (`TodoRow(todo, onRemove)`, leaving `onToggle` to C8); the orchestrator's brief for this change asked for `TodoRow(todo, onToggle, onRemove)`, which needs nothing beyond this change and is Compose's shape, so the row takes both callbacks.
 
 ### D18. Costs (autonomous summary)
 
@@ -272,6 +280,18 @@ Rejected: **hoisting the checkbox too** (`TodoRow(todo, onToggle, onRemove)`): C
 ### D19. Diagnostics (autonomous)
 
 No new code. Rows updated in `openspec/specs/diagnostics/spec.md`: `E5010` (locals allowed; `remember` and generic parameters; captures by escaping closures; a keeper holding a registration stored where loans are not tracked), `E5006` (a keeper used after the registration of its call's handler ended), `E5008` (a keeper holding a registration returned), and `E4017`/`E4028` no longer mention function values that are `attached`.
+
+## Implementation Notes
+
+Decisions refined while implementing, beside the decision each refines:
+
+- **D1: the flag and the kind** (autonomous). `Type::Fn` gains `attached`, and a parameter declared `attached` keeps `ParameterKind::Attached` in `kinds` too, derived from the same declaration: the passes that ask where a value goes (captures, the escape check, the compose transform) read the kind, those that ask what a value is read the type. `Type::of_parameter`, `attached` and `unattached` convert. A parameter's `attached` is printed once, as its type's (`f: attached (Bool) -> Unit`). Assignability requires equal flags, except that a function type whose parameter is plain accepts one whose parameter is attached, which only a named function's adapter can convert (it lends the handle through a plain view); any other value is `E4004` with the calling-closure help, as before.
+- **D3: plain views wherever a plain function value is expected** (autonomous). The type checker lends an attached value as a plain view at any value position of a plain function type, not only at plain parameters, and leaves where the value goes to the escape check, which follows the handle's items through the view: given to an `escaping` parameter or stored in a field it is `E5010`, as "Keeping an attached handler elsewhere rejected" requires of the borrow checker (`Button(onClick)` must type-check for the borrow checker to report it). Rejected: a type error at those positions (a second code for one rule).
+- **D8: registration locals** (autonomous). A registration local has the attached type itself; the end of its scope calls the MIR-only built-in `releaseHandler` with a copy of it, then ends its storage, as a state guard's end calls its end operation. The borrow checker reports a handle's keeper used after that storage ends as `E5006` with the registration note, through the loan `Rvalue::Handle` makes (origin `registration`). Rejected: an internal type with drop glue (no such type exists in the type table every file shares). Registration loans, and the inputs of captures of attached values, are attached items, so `E5010` names them; the escape check follows a closure through `attach` and `handle` to find its weak captures.
+- **D11: the UI's tags** (autonomous). `prism_ui_register_*` set the entry's tag (`HandlerKind`) and give the same word; the toolkit's element measurer is a handler too, registered by `runApp`'s body for its call of `prism_ui_run_app`. `HandlerKind::ElementMeasurer` tags it.
+- **D12: framed environments** (autonomous). The backend builds a closure's allocated environment in the frame when the closure is keepable and its temporary is moved by a registration alone, and passes `framed = 1`; the runtime duplicates it only for a new entry. A registration made in the window of a scope recomposed alone, before its group starts, is released at the end of the pass (generated code never registers there).
+- **Layout dump.** `prism dump-layout` lists attached function types as `handle` entries (`handle attached () -> Unit (size 8, align 8)`).
+- **Spec correction.** "Disposing a composition frees the handlers of its groups" captured the `String` of `main` in a handler made inside the content lambda, which is `E4028` (the content lambda may run again, so it cannot give the string away); the scenario now makes the string inside the content.
 
 ## Risks / Trade-offs
 

@@ -1,12 +1,15 @@
-//! compose: "A steady-state pass allocates nothing" (D16 of `compose-runtime`), and "Steady-state
-//! reads allocate nothing" (D9 of `state-handles`). A counting
+//! compose: "A steady-state pass allocates nothing" (D16 of `compose-runtime`), "Steady-state
+//! reads allocate nothing" (D9 of `state-handles`) and "Rebuilding equal handlers allocates
+//! nothing" (D5 of `shareable-handlers`). A counting
 //! global allocator counts the allocations and frees of this thread while a composition of
 //! 1,000 restart groups, each holding a word slot, runs passes that recompose the root, with
 //! every child skipping, and one invalid leaf scope. Its content and restart functions have
 //! static descriptors and inline environments, as escaping closures over one `Int` have, so
 //! only the runtime's own allocations are counted.
 
-use prism_compose::test_support::{descriptor, inline_function, inline_word, slot_type};
+use prism_compose::test_support::{
+    descriptor, framed_pair, inline_function, inline_word, pair_descriptor, slot_type,
+};
 use prism_compose::{invalidate, Composer, Composition, GroupKind, Handle, NodeTree, States};
 use prism_runtime::Descriptor;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -21,6 +24,8 @@ thread_local! {
     static LEAF: Cell<u64> = const { Cell::new(0) };
     static READER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
     static STATE: Cell<(u64, usize)> = const { Cell::new((0, 0)) };
+    static HOLDER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
+    static PAIR: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
 }
 
 fn count() {
@@ -163,4 +168,63 @@ fn steady_state_reads_allocate_nothing() {
     );
     Composition::dispose(composition).unwrap();
     States::retire(handle);
+}
+
+/// One handler holder: a restart group that registers a handler whose environment, two `Copy`
+/// words, is built in the frame, as generated code registers a keepable closure (D12 of
+/// `shareable-handlers`).
+fn holder(k: Composer, index: u64) {
+    k.start_group(GroupKind::Restart, 3, 0).unwrap();
+    let environment = [index, index + 1];
+    let function = framed_pair(PAIR.with(Cell::get).unwrap(), &environment);
+    let handle = unsafe { prism_compose::handlers::register(function, true) };
+    std::hint::black_box(handle);
+    let restart = inline_function(HOLDER.with(Cell::get).unwrap(), index);
+    k.end_restart_group(restart).unwrap();
+}
+
+unsafe extern "C" fn holder_code(environment: *mut u8, composer: u64) {
+    holder(Composer(composer), inline_word(environment));
+}
+
+unsafe extern "C" fn holders_code(_: *mut u8, composer: u64) {
+    for index in 0..CHILDREN {
+        holder(Composer(composer), index);
+    }
+}
+
+unsafe extern "C" fn pair_code(_: *mut u8, _: u64) {}
+
+/// compose: "Rebuilding equal handlers allocates nothing" (D5 and D12 of `shareable-handlers`):
+/// 1,000 restart groups each register a handler capturing two `Copy` words, then 100 passes
+/// recompose the root, every handler rebuilt equal to its position's: each keeps its handle,
+/// and nothing is allocated or freed.
+#[test]
+fn rebuilding_equal_handlers_allocates_nothing() {
+    HOLDER.with(|holder| holder.set(Some(descriptor(holder_code))));
+    PAIR.with(|pair| pair.set(Some(pair_descriptor(pair_code))));
+    let root = descriptor(holders_code);
+    let composition =
+        Composition::start(Box::new(NodeTree::new()), inline_function(root, 0)).unwrap();
+    let root_scope = Composition::root_scope(composition).unwrap();
+    let live = prism_compose::handlers::live_count();
+    assert_eq!(live, CHILDREN as usize);
+    let mut counts = Vec::with_capacity(100);
+    for _ in 0..100 {
+        EVENTS.with(|events| events.set(0));
+        COUNTING.with(|counting| counting.set(true));
+        invalidate(root_scope);
+        let ran = Composition::recompose(composition).unwrap();
+        COUNTING.with(|counting| counting.set(false));
+        assert!(ran);
+        counts.push(EVENTS.with(Cell::get));
+    }
+    assert_eq!(prism_compose::handlers::live_count(), live);
+    assert!(
+        counts[2..].iter().all(|count| *count == 0),
+        "allocations and frees per pass: {:?}",
+        counts
+    );
+    Composition::dispose(composition).unwrap();
+    assert_eq!(prism_compose::handlers::live_count(), 0);
 }

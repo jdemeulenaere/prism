@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun deliver(f: attached (Int) -> Unit) {
+    f(1)
+    val g = f
+    g(2)
+}
+fun runNow(f: () -> Unit) { f() }
+fun both(f: attached (Int) -> Unit) {
+    deliver(f)
+    deliver { f(it * 10) }
+    runNow { f(5) }
+}
+fun main() {
+    val prefix = "n=" + ""
+    both { println("$prefix$it") }
+}

@@ -1,0 +1,11 @@
+// expect: ok
+import /prism/core
+
+fun keep(f: attached () -> Unit) {}
+fun runNow(f: () -> Unit) { f() }
+fun g(onClick: attached () -> Unit) {
+    keep { println(1) }
+    runNow(onClick)
+    val again = onClick
+    keep(again)
+}

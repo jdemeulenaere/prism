@@ -1,0 +1,11 @@
+// expect: E5006
+// run: 1
+import /prism/core
+import /prism/compose/runtime
+
+fun start(onDone: attached () -> Unit): Composition = composition { onDone() }
+fun main() {
+    var c = composition { }
+    c = start { println("done") }
+    println(c.recompose())
+}

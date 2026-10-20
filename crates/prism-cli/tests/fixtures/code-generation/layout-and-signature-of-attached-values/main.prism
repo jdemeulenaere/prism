@@ -1,0 +1,3 @@
+// expect: ok
+fun later(f: attached (() -> Unit)?) {}
+fun call(f: attached () -> Int): Int = f()

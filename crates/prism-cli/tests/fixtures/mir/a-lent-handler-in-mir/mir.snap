@@ -1,0 +1,29 @@
+module main
+fun main::runNow(_1: () -> Unit): Unit @2:1
+  local _0: Unit (return)
+  local _1 f: () -> Unit (argument)
+  local _2: Unit (temporary)
+  bb0:
+    storage_live _2 @2:29
+    _2 = call _1() -> bb1 @2:29
+  bb1:
+    storage_dead _2 @2:29
+    _0 = const () @2:27
+    drop _1 -> bb2 @2:1
+  bb2:
+    return @2:1
+fun main::g(_1: attached () -> Unit): Unit @3:1
+  local _0: Unit (return)
+  local _1 onClick: attached () -> Unit (argument)
+  local _2: () -> Unit (temporary)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _2 @3:46
+    _2 = plain view copy _1 @3:46
+    storage_live _3 @3:39
+    _3 = call main::runNow(move _2) -> bb1 @3:39
+  bb1:
+    storage_dead _3 @3:39
+    storage_dead _2 @3:39
+    _0 = const () @3:37
+    return @3:1

@@ -7,10 +7,9 @@
 //! - **Dirty flags.** A change that affects layout marks its node `needs_measure` and its
 //!   ancestors `child_needs_measure`, stopping at the first ancestor already marked; a change
 //!   that affects only drawing sets the tree's `redraw` flag, as layout does when it measures.
-//! - **Ownership.** A node owns its text, which is freed when replaced or released, and the
-//!   handler entries it claimed (D23). Releasing a node moves its handlers' function values to
-//!   the caller's `drops`, which the caller drops once it borrows no state (D2), since a drop
-//!   entry is program code.
+//! - **Ownership.** A node owns its text, which is freed when replaced or released. It names
+//!   the handlers its chain, text field and measure policy use without owning them: the groups
+//!   that made them do (D11 of `shareable-handlers`), so releasing a node runs no program code.
 
 use crate::error::{unknown_kind, UiResult};
 use crate::geometry::Size;

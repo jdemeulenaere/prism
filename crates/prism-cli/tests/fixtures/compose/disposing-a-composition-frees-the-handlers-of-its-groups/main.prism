@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/compose/runtime
+
+compose fun Plus(onClick: attached () -> Unit) { }
+fun main() {
+    val c = composition {
+        val label = "a" + "b"
+        Plus(onClick = { println(label) })
+    }
+}

@@ -1,0 +1,13 @@
+module main
+import struct prism/compose/runtime::Composition
+  field 0 val handle: Int
+import struct prism/compose/runtime::RecomposeScope : Copy
+  field 0 val word: Int
+fun main::main(): Unit @4:1
+  local %0 c: Composition (val)
+  block: Unit @4:12
+    let %0 c @4:14
+      call prism/compose/runtime::composition: Composition @4:22
+        argument content: coerce attach taken by the composition: attached compose () -> Unit @4:34
+          closure compose (): compose () -> Unit @4:34
+            block: Unit @4:36

@@ -1,0 +1,12 @@
+error[E5006]: temporary value dropped while borrowed
+  --> main.prism:9:15
+    9 |     c = start { println("done") }
+      |               ^^^^^^^^^^^^^^^^^^^ the handler made for this call is released at the end of its statement
+  --> main.prism:9:5
+    9 |     c = start { println("done") }
+      |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the handler is released here
+  --> main.prism:10:13
+   10 |     println(c.recompose())
+      |             ^ borrow later used here
+   = note: outside composable contexts, the handler made for this call is released at the end of its statement, or at the end of the block of the 'val' its call initializes
+   = help: bind the call's result with 'val' in the block that uses it, so that the handler lives as long as that block

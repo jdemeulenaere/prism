@@ -1,0 +1,34 @@
+module main
+fun main::keep(f: attached () -> Unit): Unit @4:1
+  local %0 f: attached () -> Unit (attached parameter)
+  block: Unit @4:34
+fun main::runNow(f: () -> Unit): Unit @5:1
+  local %0 f: () -> Unit (parameter)
+  block: Unit @5:27
+    expression @5:29
+      call value: Unit @5:29
+        callee: local %0 f: () -> Unit @5:29
+fun main::g(onClick: attached () -> Unit): Unit @6:1
+  local %0 onClick: attached () -> Unit (attached parameter)
+  local %1 again: attached () -> Unit (val)
+  block: Unit @6:37
+    expression @7:5
+      call main::keep: Unit @7:5
+        argument f: coerce attach: attached () -> Unit @7:10
+          closure (): () -> Unit @7:10
+            block: Unit @7:12
+              expression @7:12
+                call builtin println: Unit @7:12
+                  argument 0: literal 1: Int @7:20
+    expression @8:5
+      call main::runNow: Unit @8:5
+        argument f: coerce plain view: () -> Unit @8:12
+          copy: attached () -> Unit @8:12
+            local %0 onClick: attached () -> Unit @8:12
+    let %1 again @9:5
+      copy: attached () -> Unit @9:17
+        local %0 onClick: attached () -> Unit @9:17
+    expression @10:5
+      call main::keep: Unit @10:5
+        argument f: copy: attached () -> Unit @10:10
+          local %1 again: attached () -> Unit @10:10

@@ -26,8 +26,8 @@ Disposing a composition MUST remove every group it holds and release them, with 
 - **THEN** stdout is `hello ab`, and the program exits with status 0: the restart function and the string it owns are freed
 
 #### Scenario: Disposing a composition frees the handlers of its groups
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { }` is declared and `fun main() { val s = "a" + "b"; val c = composition { Plus(onClick = { println(s.length) }) } }` runs with `--check-allocations`
-- **THEN** stdout is empty, and the exit status is 0: dropping `c` released the handler, which the content's group owned, and the content, which `c` owned
+- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { }` is declared and `fun main() { val c = composition { val label = "a" + "b"; Plus(onClick = { println(label) }) } }` runs with `--check-allocations`
+- **THEN** stdout is empty, and the exit status is 0: dropping `c` released the handler, whose environment owns the string, which the content's group owned, and the content, which `c` owned
 
 ### Requirement: Side Effects Run After Their Pass
 `SideEffect(effect)`, whose `effect` is an `attached` parameter, MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; an effect belongs to the group that made it, as any handler. An effect's writes MUST be recomposed by the next pass.

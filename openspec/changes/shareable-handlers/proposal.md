@@ -13,7 +13,7 @@ A function value is a move-only owner of its environment (`escaping-closures` D1
 - **Calling attached values anywhere.** Handlers, side effects, measure policies, plain code and composition may call them; during a pass they follow the pass's rules (a state write is `state written during composition`), as calling a lambda during composition does in Compose.
 - **Skipping keeps working, cheaper.** Composables keep an attached argument as its handle and compare it by identity: one word, no environment comparison and no duplicate. Steady-state passes that rebuild equal handlers allocate nothing, whatever the size of their environments.
 - **One handler table, in the compose runtime.** `prism-ui`'s handler table moves into `prism-compose`, which owns entries by group, `remember` slot, statement or composition. Nodes name handlers without owning them, so one handler may be given to any number of nodes, including handlers owning a `String` (no more `ui misuse: a handler that owns captures that are not Copy was given to two nodes`). `HandlerId` is the handle's word and compares it; `prism_ui_handlers_equal` and handler interning go.
-- **The todo app follows Compose.** `TodoRow(todo, onRemove)` forwards its callback from inside its row's content, and `FilterRow(selected, onSelect)` shares one `onSelect` among its three buttons through a loop; new sessions show a remove after the screen recomposed and every filter selected in turn, under the allocation check.
+- **The todo app follows Compose.** `TodoRow(todo, onToggle, onRemove)` forwards its callbacks from inside its row's content, and `FilterRow(selected, onSelect)` shares one `onSelect` among its three buttons through a loop; new sessions show a remove after the screen recomposed and every filter selected in turn, under the allocation check.
 - **Not in scope:** attached values in fields, lists or states (a stored handler naming a group-owned entry, as `data class Action(val onClick: () -> Unit)` would need), plain function-typed parameters of composables defaulting to `attached`, composable `attached` content lambdas as keepable parameters, forwarding plain content lambdas from inside other content lambdas (a `ROADMAP.md` follow-up of `owned-state`), C8's toolkit API changes, and C7.
 
 ## Capabilities
@@ -32,7 +32,7 @@ A function value is a move-only owner of its environment (`escaping-closures` D1
 - `typed-tree`: attach and plain-view coercions.
 - `execution`: attached values running in program code; live handlers in the allocation check.
 - `standard-library`: `HandlerId` without its `equals` operator.
-- `example-apps`: the todo app's `TodoRow(todo, onRemove)` and `FilterRow(selected, onSelect)` and their sessions.
+- `example-apps`: the todo app's `TodoRow(todo, onToggle, onRemove)` and `FilterRow(selected, onSelect)` and their sessions.
 
 ## Impact
 

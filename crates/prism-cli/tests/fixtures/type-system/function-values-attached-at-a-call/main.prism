@@ -1,0 +1,12 @@
+// expect: ok
+import /prism/core
+
+fun keep(f: attached () -> Unit) {}
+fun hello() { println("hello") }
+fun make(): () -> Unit = { println("made") }
+fun f(h: escaping () -> Unit) {
+    keep { println("a") }
+    keep(hello)
+    keep(make())
+    keep(h)
+}

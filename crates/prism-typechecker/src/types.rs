@@ -8,6 +8,7 @@ use prism_abi::{
 };
 use prism_typed_tree::types::NominalMarker;
 pub use prism_typed_tree::types::{NominalId, Type, TypeDef, TypeParameter, BUILTIN_MODULE};
+use prism_typed_tree::ParameterKind;
 
 /// The assignability rules over semantic types: subtyping, and the join of two branches.
 pub trait TypeRelations {
@@ -182,7 +183,17 @@ impl TypeRelations for Type {
                 && exp_params
                     .iter()
                     .zip(self_params.iter())
-                    .all(|(exp_p, self_p)| exp_p.is_assignable_to(self_p))
+                    .zip(self_kinds)
+                    .all(|((exp_p, self_p), kind)| {
+                        // A function taking a plain function value can be given an attached
+                        // one, lent through a plain view (D3 of `shareable-handlers`); only a
+                        // named function's adapter does it, so the representation check
+                        // rejects any other value.
+                        exp_p.is_assignable_to(self_p)
+                            || (*kind == ParameterKind::Plain
+                                && exp_p.is_attached_value()
+                                && exp_p.unattached().is_assignable_to(self_p))
+                    })
                 && self_ret.is_assignable_to(exp_ret)
             {
                 return true;

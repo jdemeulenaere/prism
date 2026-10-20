@@ -563,10 +563,10 @@ fn body_types(body: &Body) -> impl Iterator<Item = Type> + '_ {
     body.locals.iter().map(|(_, local)| local.ty.clone())
 }
 
-/// Records in `held` every struct, enum, nullable and list type a value of `ty` holds: `ty`
-/// itself, the referent of a reference, and the fields and payloads of structs, enums and
-/// nullables, but not what a `Heap<T>` points at or the elements of a list, which live in their
-/// buffer.
+/// Records in `held` every struct, enum, nullable, list and attached function type a value of
+/// `ty` holds: `ty` itself, the referent of a reference, and the fields and payloads of structs,
+/// enums and nullables, but not what a `Heap<T>` points at or the elements of a list, which live
+/// in their buffer.
 fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>, depth: usize) {
     if depth > MAXIMUM_DEPTH {
         return;
@@ -586,12 +586,18 @@ fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>,
             .into_iter()
             .flat_map(|(_, payloads)| payloads)
             .collect(),
-        Type::List(_) => Vec::new(),
+        // An attached function value is a handle word, listed as one (D12 of
+        // `shareable-handlers`).
+        Type::List(_) | Type::Fn { attached: true, .. } => Vec::new(),
         _ => return,
     };
     if matches!(
         ty,
-        Type::Nullable(_) | Type::Struct { .. } | Type::Enum { .. } | Type::List(_)
+        Type::Nullable(_)
+            | Type::Struct { .. }
+            | Type::Enum { .. }
+            | Type::List(_)
+            | Type::Fn { attached: true, .. }
     ) && held.insert(rendered_name(ty), ty.clone()).is_some()
     {
         return;
@@ -623,6 +629,7 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         Type::Struct { .. } => "struct",
         Type::Enum { .. } => "enum",
         Type::List(_) => "list",
+        Type::Fn { .. } => "handle",
         _ => "nullable",
     };
     let marker = ty

@@ -7,6 +7,10 @@ fun registerEscaping(r: (escaping () -> Unit) -> Unit) {}
 fun f() {
     register(runNow)
     register(keepIt)
-    registerEscaping(keepIt)
 }
 fun h() { register(store) }
+fun k() { registerEscaping(keepIt) }
+fun m() {
+    val g: (() -> Unit) -> Unit = runNow
+    register(g)
+}

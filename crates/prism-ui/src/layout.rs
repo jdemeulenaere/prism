@@ -801,8 +801,8 @@ fn call_policy(id: NodeId, call: &PolicyCall) {
     };
     let constraints = ConstraintsMirror::from(call.constraints);
     let run = || {
-        // SAFETY: the node claimed the entry as a measure policy, of the policy's function
-        // type; the entry stays live during the call, since no pass runs during layout, and the
+        // SAFETY: the node was given the entry as a measure policy, tagged with the policy's
+        // kind; the entry stays live during the call, since no pass runs during layout, and the
         // list's buffer is not touched until the call returns (D4).
         unsafe { runtime::call_measure_policy(&call.function, &scope, &call.list, &constraints) }
     };

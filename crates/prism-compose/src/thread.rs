@@ -414,4 +414,25 @@ mod tests {
         .join()
         .unwrap();
     }
+
+    /// execution: "A leaked handler is reported" (D11 of `shareable-handlers`): a handler
+    /// registered outside a pass and never released is reported between the state cells and
+    /// the nodes.
+    #[test]
+    fn a_leaked_handler_is_reported() {
+        std::thread::spawn(|| {
+            assert_eq!(live_objects_report(), None);
+            let slot = std::sync::atomic::AtomicUsize::new(0);
+            let descriptor: &'static prism_runtime::Descriptor = Box::leak(Box::new(
+                prism_runtime::Descriptor::new(Box::leak(Box::new(slot))),
+            ));
+            crate::test_support::registered(crate::test_support::inline_function(descriptor, 1));
+            assert_eq!(
+                live_objects_report().as_deref(),
+                Some("allocation check: handlers still live at exit: 1")
+            );
+        })
+        .join()
+        .unwrap();
+    }
 }

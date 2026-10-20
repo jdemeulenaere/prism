@@ -1,0 +1,7 @@
+// expect: ok
+compose fun Button(onClick: attached () -> Unit) { }
+compose fun Picker(onSelect: attached (Int) -> Unit) {
+    for (n in 1..3) {
+        Button(onClick = { onSelect(n) })
+    }
+}

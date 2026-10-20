@@ -1,0 +1,5 @@
+// expect: ok
+import /prism/core
+
+fun keep(f: attached () -> Unit) {}
+compose fun C(n: Int) { keep { println(n) } }

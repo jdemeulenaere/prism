@@ -1402,6 +1402,133 @@ fn signature_of_a_function_taking_a_function_value() {
     assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
 }
 
+/// code-generation: "Layout and signature of attached values" (D12 of `shareable-handlers`): an
+/// attached value is passed and returned as one word; its layout is the
+/// `layout-and-signature-of-attached-values` fixture's.
+#[test]
+fn layout_and_signature_of_attached_values() {
+    let dump = clif_of(
+        "attached_signature",
+        &[],
+        "fun later(f: attached (() -> Unit)?) {}
+fun call(f: attached () -> Int): Int = f()
+",
+    );
+    let line = signature_line(&dump, "main::call");
+    assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
+}
+
+/// code-generation: "A handler built in the frame" (D12 of `shareable-handlers`): a keepable
+/// closure given to an attached parameter has its environment built in the frame, and a
+/// registration duplicates it only when it keeps a new entry.
+#[test]
+fn a_handler_built_in_the_frame() {
+    let dump = clif_of(
+        "handler_in_frame",
+        &[],
+        "import /prism/core
+fun keep(f: attached () -> Unit) {}
+compose fun Row(id: Int, n: Int) { keep { println(id + n) } }
+",
+    );
+    let row = function_ir(&dump, "main::Row");
+    assert!(
+        calls_directly(row, "prism_compose_register_handler"),
+        "{}",
+        row
+    );
+    assert!(!row.contains("prism_rt_allocate"), "{}", row);
+    // The registration is told that the environment is the frame's.
+    assert!(
+        row.contains("symbol %\"main::Row#closure0#descriptor\""),
+        "{}",
+        row
+    );
+    assert!(
+        function_headers(&dump).contains(&"main::Row#closure0#duplicate-environment"),
+        "{}",
+        dump
+    );
+}
+
+/// code-generation: "A call of an attached value in the IR dump" (D12 of
+/// `shareable-handlers`): the call gets the function value from the handler table by the
+/// handle, raises the error it reports at the call, and calls through the descriptor's slot.
+#[test]
+fn a_call_of_an_attached_value_in_the_ir_dump() {
+    let dump = clif_of(
+        "attached_call",
+        &[],
+        "fun call(f: attached () -> Int): Int = f()
+",
+    );
+    let call = function_ir(&dump, "main::call");
+    assert!(calls_directly(call, "prism_compose_handler"), "{}", call);
+    assert!(call.contains("brif"), "{}", call);
+    assert!(calls_directly(call, "prism_rt_panic"), "{}", call);
+    assert!(call.contains("call_indirect"), "{}", call);
+}
+
+/// code-generation: "A lent handler in the IR dump" (D3 of `shareable-handlers`): the plain
+/// view names the call-handler glue's descriptor, with the handle as its environment word, and
+/// allocates nothing.
+#[test]
+fn a_lent_handler_in_the_ir_dump() {
+    let dump = clif_of(
+        "lent_handler",
+        &[],
+        "fun runNow(f: () -> Unit) { f() }
+fun g(onClick: attached () -> Unit) { runNow(onClick) }
+",
+    );
+    assert!(
+        function_headers(&dump).contains(&"main#call-handler(() -> Unit)"),
+        "{}",
+        dump
+    );
+    let g = function_ir(&dump, "main::g");
+    assert!(
+        g.contains("symbol %\"main#call-handler(() -> Unit)#descriptor\""),
+        "{}",
+        g
+    );
+    assert!(!g.contains("prism_rt_allocate"), "{}", g);
+    let glue = function_ir(&dump, "main#call-handler(() -> Unit)");
+    assert!(calls_directly(glue, "prism_compose_handler"), "{}", glue);
+    assert!(glue.contains("call_indirect"), "{}", glue);
+}
+
+/// code-generation: "A kept attached argument is compared by its handle" (D10 and D12 of
+/// `shareable-handlers`): the slot type record of an attached type has equality glue comparing
+/// two words and no drop glue, and the composable calls no environment equality.
+#[test]
+fn a_kept_attached_argument_is_compared_by_its_handle() {
+    let dump = clif_of(
+        "kept_attached",
+        &[],
+        "compose fun Plus(onClick: attached () -> Unit) {}
+",
+    );
+    let plus = function_ir(&dump, "main::Plus");
+    assert!(
+        plus.contains("symbol %\"main#slot-type(attached () -> Unit)\""),
+        "{}",
+        plus
+    );
+    assert!(!plus.contains("equals-environment"), "{}", plus);
+    let equals = function_ir(&dump, "main#equals(attached () -> Unit)");
+    assert_eq!(equals.matches("load.i64").count(), 3, "{}", equals);
+    assert!(equals.contains("icmp eq"), "{}", equals);
+    assert!(!equals.contains("call_indirect"), "{}", equals);
+    assert!(
+        !function_headers(&dump)
+            .iter()
+            .any(|header| header.starts_with("main#drop(attached")),
+        "{}",
+        dump
+    );
+}
+
 /// code-generation: "Building a closure names its descriptor" and "Closure functions in the IR
 /// dump" (D3 and D4 of `closures`).
 #[test]

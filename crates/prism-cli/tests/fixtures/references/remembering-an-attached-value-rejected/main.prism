@@ -1,0 +1,4 @@
+// expect: E5010
+import /prism/compose/runtime
+
+compose fun Keeper(onClick: attached () -> Unit) { val kept = remember { onClick } }

@@ -1,5 +1,5 @@
 // The todo app's model: its items, each holding its own done state, its filters, and the
-// operations the screen's handlers call over the states they use, as Compose hoists state.
+// operations the screen's callbacks call over the states they use, as Compose hoists state.
 package apps.todo
 
 import /prism/collections
@@ -18,6 +18,16 @@ package enum Filter : Copy {
     All
     Active
     Done
+}
+
+// Every filter, in the order the filter row shows them.
+package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)
+
+// The label of this filter's button.
+package fun Filter.label(): String = when (this) {
+    Filter.All -> "All"
+    Filter.Active -> "Active"
+    Filter.Done -> "Done"
 }
 
 // Whether this filter shows `todo`.

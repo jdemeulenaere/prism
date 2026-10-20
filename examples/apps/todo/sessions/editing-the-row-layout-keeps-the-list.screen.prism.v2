@@ -16,7 +16,8 @@ package compose fun TodoApp() {
 }
 
 // The whole screen of the items `todos`: the draft, the filter and the next identifier are
-// remembered here, and each row's handlers capture the states they write.
+// remembered here, and the callbacks given to the filter row and each item's row capture the
+// states they write.
 package compose fun TodoScreen(todos: &MutableState<List<Todo>>) {
     val draft = remember { mutableStateOf("") }
     val filter = remember { mutableStateOf(Filter.All) }
@@ -33,13 +34,17 @@ package compose fun TodoScreen(todos: &MutableState<List<Todo>>) {
                 Text("Add")
             }
         }
-        FilterRow(filter)
+        FilterRow(selected = filter.value, onSelect = { filter.value = it })
         for (todo in todos.value) {
             // The key is outermost in the loop's body, so an item's row keeps its groups and
             // nodes when the items before it are removed or filtered out.
             key(todo.id) {
                 if (filter.value.shows(todo)) {
-                    TodoRow(todo, todos)
+                    TodoRow(
+                        todo,
+                        onToggle = { todo.done.value = it },
+                        onRemove = { removeTodo(todos, todo.id) },
+                    )
                 }
             }
         }
@@ -52,30 +57,26 @@ package compose fun LeftCount(todos: &State<List<Todo>>) {
     Text("${activeCount(todos)} left")
 }
 
-// The three filters, the selected one disabled. Compose would pass `selected: Filter` and
-// `onSelect: (Filter) -> Unit`, but a function value can be neither copied nor cloned, so three
-// buttons cannot share one `onSelect`: the composable takes the filter's state instead (a
-// follow-up of `reactive-app-verification` in `ROADMAP.md`).
-package compose fun FilterRow(filter: &MutableState<Filter>) {
+// The filters, `selected` disabled, each button calling `onSelect` with its filter: one
+// callback shared by every button, which each button's handler copies (Compose's stateless
+// `value` plus event shape). It skips while `selected` and `onSelect` are the same.
+package compose fun FilterRow(selected: Filter, onSelect: attached (Filter) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { filter.value = Filter.All }, enabled = filter.value != Filter.All) {
-            Text("All")
-        }
-        Button(
-            onClick = { filter.value = Filter.Active },
-            enabled = filter.value != Filter.Active,
-        ) {
-            Text("Active")
-        }
-        Button(onClick = { filter.value = Filter.Done }, enabled = filter.value != Filter.Done) {
-            Text("Done")
+        for (filter in Filters) {
+            Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
+                Text(filter.label())
+            }
         }
     }
 }
 
-// One item of `todos`: its title, grey once it is done, a checkbox showing whether it is done
-// and a button removing it.
-package compose fun TodoRow(todo: &Todo, todos: &MutableState<List<Todo>>) {
+// One item: its title, grey once it is done, a checkbox showing whether it is done, which
+// calls `onToggle`, and a button calling `onRemove`.
+package compose fun TodoRow(
+    todo: &Todo,
+    onToggle: attached (Bool) -> Unit,
+    onRemove: attached () -> Unit,
+) {
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -85,9 +86,9 @@ package compose fun TodoRow(todo: &Todo, todos: &MutableState<List<Todo>>) {
             modifier = Modifier.weight(1.0),
             color = if (todo.done.value) Color.Gray else Color.Unspecified,
         )
-        Checkbox(checked = todo.done.value, onCheckedChange = { todo.done.value = it })
+        Checkbox(checked = todo.done.value, onCheckedChange = onToggle)
         Spacer(Modifier.width(8.dp))
-        Button(onClick = { removeTodo(todos, todo.id) }) {
+        Button(onClick = onRemove) {
             Text("Remove")
         }
     }

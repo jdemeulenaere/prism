@@ -467,9 +467,9 @@ impl Applier for RecordingReleases {
     }
 }
 
-/// compose: "Release order of a removed subtree" (R1 of `owned-state`): a group's node first,
-/// with the handlers it owns, then its restart function, then its slots last to first,
-/// children before parents.
+/// compose: "Release order of a removed subtree" (R1 of `owned-state`, D6 of
+/// `shareable-handlers`): a group's node first, then the handlers it owns, then its restart
+/// function, then its slots last to first, children before parents.
 #[test]
 fn release_order_of_a_removed_subtree() {
     let tracked = slot_type::<Tracked>("Tracked");
@@ -484,8 +484,10 @@ fn release_order_of_a_removed_subtree() {
             k.start_group(GroupKind::Restart, 1, 0).unwrap();
             set(k, tracked, Tracked("first slot"));
             set(k, tracked, Tracked("second slot"));
+            registered(named_restart("handler", |_| {}));
             k.start_node_group(2, 7).unwrap();
             set(k, tracked, Tracked("child's slot"));
+            registered(named_restart("child's handler", |_| {}));
             k.end_group().unwrap();
             k.end_restart_group(named_restart("restart function", |_| {}))
                 .unwrap();
@@ -499,12 +501,155 @@ fn release_order_of_a_removed_subtree() {
         drops(),
         [
             "release node 1",
+            "drop child's handler",
             "drop child's slot",
+            "drop handler",
             "drop restart function",
             "drop second slot",
             "drop first slot",
         ]
     );
+    Composition::dispose(c).unwrap();
+}
+
+/// compose: "A handler made for a plain call is released after it" (D8 of
+/// `shareable-handlers`): outside a pass, a temporary owns the registration until it ends.
+#[test]
+fn a_handler_made_for_a_plain_call_is_released_after_it() {
+    let calls = Rc::new(Cell::new(0));
+    let counted = calls.clone();
+    let handler = registered(named_restart("plain", move |_| {
+        counted.set(counted.get() + 1)
+    }));
+    for _ in 0..2 {
+        let function = crate::handlers::function(handler).expect("live");
+        unsafe { function.call_with_word(0) };
+    }
+    assert_eq!(calls.get(), 2);
+    assert!(drops().is_empty());
+    crate::handlers::release_temporary(handler);
+    assert_eq!(drops(), ["drop plain"]);
+    assert!(!crate::handlers::is_live(handler));
+    // Releasing again does nothing.
+    crate::handlers::release_temporary(handler);
+    assert_eq!(drops(), ["drop plain"]);
+}
+
+/// compose: "A released handler called" (D7 and D12 of `shareable-handlers`): the entry point
+/// that gives a handler's function reports a released handle as stale.
+#[test]
+fn a_released_handler_called() {
+    let handler = registered(named_restart("released", |_| {}));
+    crate::handlers::release_temporary(handler);
+    let mut value = std::mem::MaybeUninit::<FunctionValue>::uninit();
+    let found =
+        unsafe { crate::entry::prism_compose_handler(handler.word(), value.as_mut_ptr().cast()) };
+    assert_eq!(found, 0, "stale handler");
+}
+
+unsafe extern "C" fn handler_code(_: *mut u8, _: u64) {}
+
+/// D4 and D5 of `shareable-handlers`: a group's registrations are matched in order with its
+/// last run's: an equal one keeps its handle, an unequal one gets a new one and the replaced
+/// entry is released at the end of the pass, the entries of the last run left unmatched too; a
+/// skipped group keeps its entries.
+#[test]
+fn registrations_are_matched_in_order_with_the_last_run() {
+    let keepable = keepable_descriptor(handler_code);
+    let words = Rc::new(RefCell::new(vec![1u64, 2, 3]));
+    let skip = Rc::new(Cell::new(false));
+    let handles: Rc<RefCell<Vec<Handle>>> = Rc::default();
+    let (w, s, h) = (words.clone(), skip.clone(), handles.clone());
+    let c = Composition::start(
+        tree(),
+        content(move |k| {
+            k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
+            if s.get() {
+                k.skip_to_group_end().unwrap();
+            } else {
+                h.borrow_mut().clear();
+                for &word in w.borrow().iter() {
+                    h.borrow_mut()
+                        .push(registered(inline_function(keepable, word)));
+                }
+            }
+            k.end_group().unwrap();
+        }),
+    )
+    .unwrap();
+    let first = handles.borrow().clone();
+    assert_eq!(crate::handlers::live_count(), 3);
+    let root = Composition::root_scope(c).unwrap();
+    // Equal registrations keep their handles.
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert_eq!(*handles.borrow(), first);
+    // The second differs: a new handle, and the old one is released; the third is matched.
+    *words.borrow_mut() = vec![1, 5, 3];
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    let second = handles.borrow().clone();
+    assert_eq!(second[0], first[0]);
+    assert_ne!(second[1], first[1]);
+    assert_eq!(second[2], first[2]);
+    assert!(!crate::handlers::is_live(first[1]));
+    assert_eq!(crate::handlers::live_count(), 3);
+    // A skipped group keeps its entries.
+    skip.set(true);
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert!(second
+        .iter()
+        .all(|handle| crate::handlers::is_live(*handle)));
+    // One registration fewer: the unmatched last entry is released.
+    skip.set(false);
+    *words.borrow_mut() = vec![1, 5];
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert_eq!(*handles.borrow(), second[..2]);
+    assert!(!crate::handlers::is_live(second[2]));
+    Composition::dispose(c).unwrap();
+    assert_eq!(crate::handlers::live_count(), 0);
+}
+
+/// D4 of `shareable-handlers`: a handler registered while a `remember` calculation runs
+/// belongs to the slot it fills, and is released with it.
+#[test]
+fn a_remembered_handler_belongs_to_its_slot() {
+    let tracked = slot_type::<Tracked>("Tracked");
+    let key = Rc::new(Cell::new(0));
+    let handler: Rc<Cell<Option<Handle>>> = Rc::default();
+    let (k_, h) = (key.clone(), handler.clone());
+    let c = Composition::start(
+        tree(),
+        content(move |k| {
+            k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
+            let changed = k.changed_word(1, k_.get()).unwrap();
+            if changed || unsafe { k.slot(tracked).unwrap() }.is_null() {
+                k.begin_remember().unwrap();
+                h.set(Some(registered(named_restart("remembered", |_| {}))));
+                let mut value = std::mem::ManuallyDrop::new(Tracked("value"));
+                unsafe {
+                    k.remember_slot(tracked, (&mut *value as *mut Tracked).cast())
+                        .unwrap()
+                };
+                k.end_remember().unwrap();
+            }
+            k.end_group().unwrap();
+        }),
+    )
+    .unwrap();
+    let first = handler.get().unwrap();
+    let root = Composition::root_scope(c).unwrap();
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert!(crate::handlers::is_live(first), "the slot keeps it");
+    // A new key forgets the slot, and its handler with it.
+    key.set(1);
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert!(!crate::handlers::is_live(first));
+    assert_eq!(drops(), ["drop remembered", "drop value"]);
     Composition::dispose(c).unwrap();
 }
 

@@ -9,16 +9,16 @@
 //! and a window host plugs in through the [`host`] interface.
 //!
 //! - **The boundary** (D1). Node groups, placement and deferred removal are `prism-compose`'s;
-//!   this crate supplies the [`applier::UiApplier`] they call, the handler table, layout, the
-//!   display list, input, the frame loop and the headless host.
-//! - **Per-thread state** (D2). The tree, the handler table and at most one running app live in
-//!   a `thread_local!` ([`thread`]), and nothing in it is borrowed while program code runs: a
-//!   handler's function value is copied out of its entry before it is called, and released
-//!   handlers are dropped after the borrow, and after the compose runtime's, ends.
-//! - **Handlers in a table** (D23). A `Copy` modifier element names a handler by a
-//!   [`HandlerId`] into the [`handlers`] table, whose entries are owned by the nodes that claim
-//!   them, duplicated for a second node when keepable, and dropped exactly once without
-//!   counting, as the zero-cost memory safety invariant requires.
+//!   this crate supplies the [`applier::UiApplier`] they call, layout, the display list, input,
+//!   the frame loop and the headless host.
+//! - **Per-thread state** (D2). The tree and at most one running app live in a `thread_local!`
+//!   ([`thread`]), and nothing in it is borrowed while program code runs: a handler's function
+//!   value is copied out of its entry before it is called.
+//! - **Handlers by handle** (D11 of `shareable-handlers`). A `Copy` modifier element names a
+//!   handler by a [`HandlerId`], the word of an attached function value's handle into the
+//!   compose runtime's handler table ([`handlers`]), whose entries the groups that made them own
+//!   and release exactly once without counting, as the zero-cost memory safety invariant
+//!   requires; any number of nodes may name one.
 //! - **Modifiers are plain data** (D25). A chain is decoded into its node, compared element by
 //!   element on every pass, and the state a stateful modifier needs (bounds, focus, the
 //!   pressed target, handler entries) lives in the node or the dispatcher, never in the

@@ -20,6 +20,9 @@
 //! - **The slot table** (D5 to D7): a generational arena tree of [`group::Group`]s with keyed
 //!   matching, typed and word [`Slot`]s, and removals released at the end of the pass.
 //! - **Restart scopes** (D8) and **node groups** (D9), in [`composer`] and [`composition`].
+//! - **The handler table** ([`handlers`], D11 of `shareable-handlers`): the closures of
+//!   attached function values, named by `Copy` handles, each owned by the group, `remember`
+//!   slot, temporary or composition that made or took it, and released with it.
 
 pub mod applier;
 pub mod composer;

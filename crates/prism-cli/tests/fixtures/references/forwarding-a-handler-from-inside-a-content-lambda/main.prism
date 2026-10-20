@@ -1,0 +1,9 @@
+// expect: ok
+compose fun Row(content: compose () -> Unit) { content() }
+compose fun Button(onClick: attached () -> Unit) { }
+compose fun TodoRow(onRemove: attached () -> Unit) {
+    Row {
+        Button(onClick = onRemove)
+        Button(onClick = { onRemove() })
+    }
+}

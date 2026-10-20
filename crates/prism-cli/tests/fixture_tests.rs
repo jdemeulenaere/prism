@@ -635,6 +635,7 @@ const LAYOUT_SCENARIOS: &[&str] = &[
     "a-nullable-string",
     "a-struct-holding-a-list",
     "layout-of-a-struct-holding-a-function-value",
+    "layout-and-signature-of-attached-values",
 ];
 
 const SNAPSHOTS: &[Snapshot] = &[

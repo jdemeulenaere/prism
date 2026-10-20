@@ -1329,7 +1329,9 @@ impl TypeChecker {
             return false;
         }
         let (
-            Type::Fn { params, ret, .. },
+            Type::Fn {
+                params, kinds, ret, ..
+            },
             Type::Fn {
                 params: expected_params,
                 ret: expected_ret,
@@ -1342,10 +1344,18 @@ impl TypeChecker {
         let adapts = |from: &Type, to: &Type| {
             !(from.is_function_value() || to.is_function_value()) || from.converts_in_place(to)
         };
+        // An adapter lends an attached argument to a plain parameter through a plain view (D3
+        // of `shareable-handlers`).
+        let lends = |from: &Type, to: &Type, kind: ParameterKind| {
+            kind == ParameterKind::Plain
+                && from.is_attached()
+                && from.unattached().converts_in_place(to)
+        };
         expected_params
             .iter()
             .zip(params)
-            .all(|(from, to)| adapts(from, to))
+            .zip(kinds)
+            .all(|((from, to), kind)| adapts(from, to) || lends(from, to, *kind))
             && adapts(ret, expected_ret)
     }
 

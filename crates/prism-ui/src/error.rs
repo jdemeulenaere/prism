@@ -54,8 +54,6 @@ pub const CHAIN_OVERFLOW: UiError = misuse("a modifier chain holds more than 16 
 pub const HANDLER_WITHOUT_APP: UiError =
     misuse("modifier handlers are made only while runApp runs");
 pub const STALE_HANDLER: UiError = misuse("stale modifier handler");
-pub const SHARED_HANDLER: UiError =
-    misuse("a handler that owns captures that are not Copy was given to two nodes");
 pub const HANDLER_OF_ANOTHER_TYPE: UiError =
     misuse("a handler of another type was given to a modifier");
 pub const MEASURED_OUTSIDE: UiError =

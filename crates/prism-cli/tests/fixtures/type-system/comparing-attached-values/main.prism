@@ -1,0 +1,3 @@
+// expect: ok
+fun same(a: attached () -> Unit, b: attached () -> Unit): Bool = a == b
+fun f(onClick: attached () -> Unit): Bool = same(onClick, onClick)

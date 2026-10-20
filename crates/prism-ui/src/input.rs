@@ -66,8 +66,8 @@ impl Action {
     ///
     /// # Safety
     ///
-    /// `function` must be the live function value of the action's handler, whose type the
-    /// handler table checked when the node claimed it.
+    /// `function` must be the live function value of the action's handler, whose kind the
+    /// setters checked when the node was given it.
     pub unsafe fn perform(self, function: &FunctionValue) {
         match self {
             Action::Click(_) => runtime::call_unit(function),

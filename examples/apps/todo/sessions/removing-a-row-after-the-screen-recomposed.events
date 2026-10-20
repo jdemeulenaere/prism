@@ -1,0 +1,18 @@
+# entry: ../main.prism
+# headless: 480x640
+# example-apps: "Removing a row after the screen recomposed". Three items, then a draft typed,
+# which recomposes the screen while every row skips, keeping the handles of its rebuilt
+# callbacks; then the second row's Remove, which its row forwards.
+click textfield
+type "Milk"
+click "Add"
+click textfield
+type "Eggs"
+click "Add"
+click textfield
+type "Bread"
+click "Add"
+click textfield
+type "x"
+click "Remove" 2
+dump
