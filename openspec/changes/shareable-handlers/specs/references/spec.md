@@ -36,6 +36,10 @@ Outside composable contexts, an attached value registered for a call MUST be a b
 - **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { var c = composition { }; c = start { println("done") }; println(c.recompose()) }` is checked
 - **THEN** the borrow checker emits `E5006` at `{ println("done") }`, saying that the handler made for this call is released at the end of its statement, with `c.recompose()` as the later use and help suggesting to bind the call's result with `val`
 
+#### Scenario: A composition returned with the handler made for its call rejected
+- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun f(): Composition = start { println("x") }` is checked
+- **THEN** the borrow checker emits `E5008`, labelling `{ println("x") }` as the handler made for this call, released at the end of its statement, with help suggesting to take the handler as an `attached` parameter
+
 #### Scenario: A composition bound with the handler made for its call
 - **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { val c = start { println("done") }; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `done` and then `false`, and the exit status is 0

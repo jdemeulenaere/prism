@@ -130,11 +130,12 @@ pub unsafe fn register(function: FunctionValue, framed: bool) -> Handle {
             }
         }
     }
+    // A framed environment ends with its frame, so a new entry holds a duplicate; generated
+    // code frames only keepable closures, whose descriptors can duplicate them.
     let function = if framed {
-        function.duplicate().unwrap_or_else(|| FunctionValue {
-            descriptor: function.descriptor,
-            environment: function.environment,
-        })
+        function
+            .duplicate()
+            .expect("a framed environment belongs to a keepable closure")
     } else {
         function
     };

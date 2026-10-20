@@ -342,11 +342,17 @@ impl Returns<'_> {
             (LocalKind::Capture, Some(capture)) => Borrowed::OwnedCapture(capture.clone()),
             _ => Borrowed::Temporary,
         };
+        // A keeper of the handler made for a call (D8 of `shareable-handlers`).
+        let registration = loan.kind == LoanKind::Borrow(BorrowOrigin::Registration);
         let mut related = Vec::new();
         if loan.span != span {
             related.push(Label {
                 span: loan.span,
                 message: match &borrowed {
+                    Borrowed::Temporary if registration => {
+                        "the handler made for this call is released at the end of its statement"
+                            .to_string()
+                    }
                     Borrowed::Temporary => "a temporary value is borrowed here".to_string(),
                     Borrowed::StateValue => {
                         "the value of a state is borrowed here, holding the state's flag"
@@ -374,7 +380,16 @@ impl Returns<'_> {
                     .to_string(),
             );
         }
+        if registration {
+            notes.push(
+                "outside composable contexts, the handler made for a call is released at the end of its statement, or at the end of the block of the 'val' its call initializes"
+                    .to_string(),
+            );
+        }
         let help = match (&borrowed, &self.body.owner) {
+            _ if registration => {
+                "take the handler as an 'attached' parameter, so that the caller makes it".to_string()
+            }
             (Borrowed::StateValue, _) => {
                 "return a copy or a clone of what the caller needs, or borrow the value where it is used"
                     .to_string()
