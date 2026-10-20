@@ -567,12 +567,15 @@ impl App {
         let Some(action) = action else {
             return;
         };
-        let function = crate::handlers::function(action.handler());
-        if let Some(function) = function {
-            // SAFETY: the entry is live and its kind was checked when its node was given it;
-            // no pass or release runs before the call returns.
-            runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
-        }
+        // A node names a released handler only through a chain the program kept past the
+        // handler's group or slot (D7 of `shareable-handlers`): the event reaching it is the
+        // misuse, not a click that silently does nothing.
+        let Some(function) = crate::handlers::function(action.handler()) else {
+            crate::error::raise(&crate::error::STALE_HANDLER)
+        };
+        // SAFETY: the entry is live and its kind was checked when its node was given it; no
+        // pass or release runs before the call returns.
+        runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
     }
 
     /// Rebuilds the display list when it is stale, or always when `force` is set.

@@ -36,6 +36,10 @@ Making a toolkit handler while no app runs on the thread, and naming a released 
 - **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") } } }` and its script is `click "make"`
 - **THEN** stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the handler made in the click handler was released at the end of its statement, before the pass that gave the box its modifier
 
+#### Scenario: A remembered modifier kept past its parent's handler
+- **WHEN** a headless app composes `compose fun Card(onClick: attached () -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` from `compose fun Screen() { val c = remember { mutableStateOf(0) }; val n = c.value; Column { Text("${c.value}"); Card(onClick = { println("clicked $n"); c.value = n + 1 }) } }`, and its script is `click 5 25` twice
+- **THEN** stdout is `clicked 0`, stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the first click's pass gave `Card` a new handler and released the one its remembered modifier names, so the second click reaches a released handler, which is never silently skipped
+
 ## MODIFIED Requirements
 
 ### Requirement: Modifiers Are Stable Parameters
