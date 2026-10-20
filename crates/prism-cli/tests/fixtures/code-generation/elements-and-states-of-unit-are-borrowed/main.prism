@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+fun f() {}
+
+fun <T> count(v: &T): Int = 1
+
+fun main() {
+    val xs = listOf(f(), f())
+    for (x in xs) {
+        println(count<Unit>(x))
+    }
+    val s = mutableStateOf(f())
+    println(count<Unit>(s.value))
+    s.update { u -> println(count<Unit>(u)) }
+}

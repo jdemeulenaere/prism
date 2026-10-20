@@ -698,10 +698,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// The address of `place`, which is in memory: a value in memory, a borrowed local or a
-    /// dereference.
+    /// dereference. A place without a representation (`Unit`, `Nothing`) has no storage, so its
+    /// address is the dangling one of a zero-sized allocation: non-null and aligned for a value
+    /// of one byte, never read or written through.
     fn address(&mut self, place: &Place) -> Result<Value, BackendError> {
         match self.location(place)? {
             Location::Memory(address) => Ok(address),
+            Location::Empty => {
+                let pointer = self.pointer();
+                Ok(self.builder.ins().iconst(pointer, 1))
+            }
             other => Err(BackendError::new(format!(
                 "address of {:?}, which is not in memory",
                 other
@@ -1092,14 +1098,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// The value of each capture's field: an owned capture's operand, or a borrowed capture's
-    /// address (null for a capture without a representation, which has nothing to point at).
+    /// address (the dangling one of a place without a representation, see `address`).
     fn capture_values(
         &mut self,
         layout: &EnvironmentLayout,
         captures: &[Capture],
         span: Span,
     ) -> Result<Vec<Lowered>, BackendError> {
-        let pointer = self.pointer();
         let mut values = Vec::with_capacity(captures.len());
         for capture in captures {
             values.push(match capture {
@@ -1111,13 +1116,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     let location = self.location(captured)?;
                     self.read_location(location, &ty)?
                 }
-                Capture::Borrowed(captured) => {
-                    let ty = captured.ty(self.body, self.types());
-                    Lowered::Scalar(match self.representation(&ty) {
-                        Some(Representation::Empty) | None => self.builder.ins().iconst(pointer, 0),
-                        _ => self.address(captured)?,
-                    })
-                }
+                Capture::Borrowed(captured) => Lowered::Scalar(self.address(captured)?),
             });
         }
         debug_assert_eq!(values.len(), layout.captures.len());

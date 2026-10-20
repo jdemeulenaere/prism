@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f() {}
+
+fun same(a: &Unit, b: &Unit): Bool = a == b
+
+fun has(a: &Unit?): Bool = a != null
+
+fun <T : Clone> copy(a: &T): T = a.clone()
+
+fun main() {
+    val u: Unit = f()
+    val n: Unit? = u
+    println(same(u, f()))
+    println(has(n))
+    println(copy(&u) == u)
+}

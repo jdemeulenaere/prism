@@ -97,6 +97,25 @@ A shared or mutable reference whose referent the backend supports MUST point at 
 - **WHEN** `fun f(a: Int, b: Int = a + 1): Int = a * b` is declared and `fun main() { println(f(3)); println(f(3, 5)) }` runs
 - **THEN** the program prints `12` and then `15`
 
+### Requirement: Borrowing a Value Without a Representation Needs No Storage
+A borrow of a place whose type has no representation (`Unit`, `Nothing`) MUST be the non-null address 1, the dangling address of a one-byte alignment, for explicit and implicit borrows, mutable borrows, captures by reference and element borrows alike. Nothing MUST read or write through it, and a nullable borrow of such a place MUST be non-null.
+
+#### Scenario: Borrowing a Unit value
+- **WHEN** `fun f() {}`, `fun <T> count(v: &T): Int = 1` and `fun <T> set(v: &mut T, w: T) { *v = w }` are declared and `fun main() { var u: Unit = f(); println(count(u)); println(count(&u)); set(&mut u, f()) }` runs with `--check-allocations`
+- **THEN** it prints `1` and `1`, writes nothing to stderr and exits with status 0
+
+#### Scenario: A closure captures a Unit local by reference
+- **WHEN** `fun f() {}` is declared and `fun main() { var u: Unit = f(); val same = { -> println(u == f()) }; same(); val reset = { -> u = f() }; reset(); val again = { -> println(u == f()) }; again() }` runs with `--check-allocations`
+- **THEN** it prints `true` twice, writes nothing to stderr and exits with status 0
+
+#### Scenario: Borrowed Unit values compare and clone
+- **WHEN** `fun f() {}`, `fun same(a: &Unit, b: &Unit): Bool = a == b`, `fun has(a: &Unit?): Bool = a != null` and `fun <T : Clone> copy(a: &T): T = a.clone()` are declared and `fun main() { val u: Unit = f(); val n: Unit? = u; println(same(u, f())); println(has(n)); println(copy(&u) == u) }` runs with `--check-allocations`
+- **THEN** it prints `true` three times, writes nothing to stderr and exits with status 0
+
+#### Scenario: Elements and states of Unit are borrowed
+- **WHEN** `fun f() {}` and `fun <T> count(v: &T): Int = 1` are declared and `fun main() { val xs = listOf(f(), f()); for (x in xs) { println(count<Unit>(x)) }; val s = mutableStateOf(f()); println(count<Unit>(s.value)); s.update { u -> println(count<Unit>(u)) } }` runs with `--check-allocations`
+- **THEN** it prints `1` four times, writes nothing to stderr and exits with status 0
+
 ### Requirement: Structs Are Laid Out Inline
 A struct value MUST be stored inline, its fields in its own storage without heap indirection. Its fields MUST be placed in order of decreasing alignment, fields of equal alignment in declaration order, each at the next multiple of its alignment; the struct's alignment MUST be its largest field's (1 without fields) and its size the end of its last field rounded up to that alignment.
 
@@ -763,6 +782,7 @@ Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while
 - **Every call goes through the function table** (D4, D26). One pointer-sized slot per function, default generator and `val` accessor, in chunks that never move; code refers to a slot only as the imported data symbol `<symbol>#slot`, resolved by the JIT's symbol lookup, loads it and calls with `call_indirect`, also within a file, and nothing is inlined, so after `hot-reload` repoints a slot every later call, even from a frame of old code, reaches the new code. A slot no load fills holds `prism_rt_unlinked_function`. Runtime functions are called directly; the runtime is never reloaded. The table is owned by the linker and then the `Program`, not a `static`, so a test process can link several programs. Rejected: direct calls within a file, slot addresses as code constants (unrelocatable), a global table.
 - **Readable symbols from declaration paths** (D5): `m::name`, `m::<receiver>.name` with the receiver written as the ABI writes its constructor (`lib/team.Team`), `<function>#default(p)`, `m::name#init`, `#get`, `#storage`, `#state` and `#slot`; `monomorphization` added type arguments (below) and `closures` will add `#closure<i>`. Tier 2 will escape them for object files. Rejected: a C++-style mangling now; bare receiver names.
 - **Scalars natively, the host's C convention** (D6). `Int` is `i64`, `Double` `f64`, `Bool` `i8` (0 or 1, zero-extended at calls as Apple's arm64 convention requires), `Char` `i32`, a reference a pointer; `Unit` and `Nothing` have no representation and are left out of signatures. A caller derives the callee's signature from the call's parameter types and destination, so no ABI lookup is needed. Rejected: Cranelift's `tail` convention, `i32` booleans, a materialized `Unit`.
+- **A borrow of a place without a representation is the address 1** (plain fix after `escaping-closures` left the captures of `Unit` null). `Unit` and `Nothing` have no storage, so `&u` cannot name one; the address is the dangling one of a zero-sized allocation (as `heap-boxes` and zero-sized list elements), non-null so a nullable borrow stays present, and never dereferenced because a read of an empty referent yields nothing and a write stores nothing. Rejected: a stack slot of one byte per borrowed `Unit` (storage for no value), a shared static (a data symbol for no value), null (a `(&Unit)?` would read as absent).
 - **Locals are SSA variables unless borrowed** (D7). A borrowed local lives in a stack slot; every other one is a Cranelift `Variable`, so Cranelift builds SSA (drop flags and block-local temporaries excepted since the compile-speed pass; see below). Storage markers and `Read` generate nothing; `SwitchInt` is `brif` or a `Switch`. Rejected: every local in memory. (`codegen-aggregates` puts every struct, enum and tag-byte nullable in memory, `Range` included, and drops the `Range` special case; see below.)
 - **References to scalars are supported now** (D8), because every top-level `val` read and every default generator already uses them in MIR. References to aggregates, field borrows and `(&T)?` came with `codegen-aggregates`. Rejected: special-casing `const &VAL`.
 - **Unsupported constructs are a compile-time error over every compiled body** (D9). The check runs on each file's MIR before any code is generated and reports one `E6001` per body, naming a reference by its referent and the change that will support the construct; it covers every body, not only those reachable from `main`, which would need a whole-program call graph and would make a program run or fail depending on which functions an edit calls. Rejected: runtime-panicking stubs, compiler panics.

@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f() {}
+
+fun <T> count(v: &T): Int = 1
+
+fun <T> set(v: &mut T, w: T) {
+    *v = w
+}
+
+fun main() {
+    var u: Unit = f()
+    println(count(u))
+    println(count(&u))
+    set(&mut u, f())
+}
