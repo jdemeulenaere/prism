@@ -152,7 +152,7 @@ The fields of `Modifier` (`count`, `first` and `second`) and of `ModifierElement
 - **THEN** stdout is `true`, and the exit status is 0
 
 ### Requirement: Modifiers Are Stable Parameters
-A composable parameter of type `Modifier` MUST be stable, so a skippable composable called with an equal chain MUST skip its body. A handler element MUST compare equal to one built on another pass from a closure with the same code and equal captures, all of them `Copy`, including when the chain it is compared with was kept by a composable that ran again because its chain changed, and when the captures hold chains naming handlers themselves.
+A composable parameter of type `Modifier` MUST be stable, so a skippable composable called with an equal chain MUST skip its body. Handler elements MUST compare by handle, so an element that a group builds again from an equal handler made at the same position (compose, "An Equal Handler Keeps Its Handle") MUST compare equal to the kept one, including when the captures hold chains naming handlers themselves.
 
 #### Scenario: A card with an equal modifier is skipped
 - **WHEN** `compose fun Card(modifier: Modifier) { println("card"); Box(modifier = modifier) { } }` is called as `Card(modifier = Modifier.padding(4.dp))` in a column beside `Text("${c.value}")` and a `Button` incrementing `c`, and the headless script is `click "+"`
@@ -256,24 +256,6 @@ A child's `align(alignment)` MUST override its parent's alignment for that child
 #### Scenario: A toggleable text
 - **WHEN** a headless app composes `compose fun Switcher() { val on = remember { mutableStateOf(false) }; Text(if (on.value) "on" else "off", modifier = Modifier.toggleable(value = on.value) { on.value = it }) }` and its script is `click "off"` then `dump`
 - **THEN** the dump holds `text #1 0,0 16x20 "on" toggleable(on)`
-
-### Requirement: Handlers Are Owned by the Nodes That Use Them
-A handler given to `clickable`, `toggleable` or a text field MUST be held in the handler table of `prism-ui`, named by a `HandlerId`, and owned by the node that claims it, which drops it when it takes another or is released. A handler no node claims MUST be dropped at the end of the pass in which it was made. A second node given a handler MUST get a duplicate when the handler owns only `Copy` captures.
-
-#### Scenario: A Copy handler shared by two nodes
-- **WHEN** a headless app composes `compose fun Two() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(10.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Box(modifier = m) { }; Text("${c.value}") } }` and its script is `click 5 5`, `click 5 15` and `dump`
-- **THEN** the dump holds `text #4 0,20 8x20 "2"`, and the exit status is 0
-
-### Requirement: Handler Misuse
-Making a handler while no app runs on the thread, giving a handler that owns captures that are not `Copy` to two nodes, and naming a dropped handler MUST end the program with `ui misuse: modifier handlers are made only while runApp runs`, `ui misuse: a handler that owns captures that are not Copy was given to two nodes` and `ui misuse: stale modifier handler`.
-
-#### Scenario: A non-Copy handler cannot be shared
-- **WHEN** a headless app composes `compose fun Two() { val label = "x"; val m = Modifier.clickable { println(label) }; Box(modifier = m) { }; Box(modifier = m) { } }` and no script
-- **THEN** stderr is exactly `panic: ui misuse: a handler that owns captures that are not Copy was given to two nodes` and a newline, and the exit status is 101
-
-#### Scenario: Handlers need a running app
-- **WHEN** `fun main() { val m = Modifier.clickable { } }` runs
-- **THEN** stderr is exactly `panic: ui misuse: modifier handlers are made only while runApp runs` and a newline, and the exit status is 101
 
 ### Requirement: Units
 `Dp` and `TextUnit` MUST be `Copy` structs holding whole logical pixels in `value`, and `n.dp` and `n.sp` MUST build them from an `Int`.
@@ -410,7 +392,7 @@ A child that its parent's policy did not place in its last measurement, and that
 - **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 40x20`, `    text #2 0,0 40x20 "shown"`, `    text #3 0,0 0x0 "hidden" unplaced`, `clear 400x300 #FFFFFFFF` and `text 0,0 size 16 #FF000000 "shown"`, stderr is exactly `panic: event script line 3: no node shows the text "hidden"` and a newline, and the exit status is 101
 
 ### Requirement: Measure Policies Are Kept by Their Nodes
-A node MUST keep its measure policy in the handler table, as it keeps its handlers. On each pass, a node given a policy with the same code and equal captures MUST keep its own and its measurement; given another, it MUST drop its old policy and be measured again at the next layout. A policy MUST be called through its code's function-table slot.
+A node MUST name its measure policy by its handle, as it names its handlers. On each pass, a node given the policy it names MUST keep its measurement; given another, it MUST be measured again at the next layout. A policy MUST be called through its code's function-table slot.
 
 #### Scenario: A changed policy lays its node out again
 - **WHEN** a headless app of 400 × 300 composes `Column { Spaced(gap.value) { Text("a"); Text("b") }; Button(onClick = { gap.value = 10 }) { Text("wider") } }`, with `val gap = remember { mutableStateOf(0) }` and `compose fun Spaced(gap: Int, content: compose () -> Unit)` a `Layout` that stacks its children with `gap` pixels after each, runs under `--check-allocations`, and its script is `dump`, `click "wider"` and `dump`
@@ -478,7 +460,7 @@ Each layout element of a chain (`padding`, `width`, `height`, `size`, `defaultMi
 - **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 26x38`, `    text #2 0,0 16x28 "a" padding(4)` and `    text #3 16,28 10x10 "b" size(10x10) padding(2)`
 
 ### Requirement: The Layout Modifier
-`/prism/compose/ui` MUST declare `Modifier.layout(measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult)`, which appends an element whose step is `measure`. The node MUST keep the step function as it keeps a handler. Two such elements MUST be equal when their functions have the same code and equal captures, all of them `Copy`. `dump` MUST print the element as `layout`.
+`/prism/compose/ui` MUST declare `Modifier.layout(measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult)`, which appends an element whose step is `measure`. The node MUST name the step function by its handle, as it names a handler. Two such elements MUST be equal when they name the same handle. `dump` MUST print the element as `layout`.
 
 #### Scenario: A layout modifier moves its content
 - **WHEN** a headless app of 400 × 300 composes `Text("a", modifier = Modifier.layout { measurable, constraints -> val p = measurable.measure(constraints); layout(p.width + 10, p.height) { p.place(10, 0) } }.background(Color.Red))` and its script is `dump` then `dump draw`
@@ -518,7 +500,7 @@ Each node call of a toolkit composable MUST own one node, created the first time
 - **THEN** the dump lists `text #4 0,0 48x20 "item 3"`, `text #3 0,20 48x20 "item 2"` and `text #2 0,40 48x20 "item 1"`, in this order
 
 ### Requirement: Nodes Own Their Values
-A node MUST own the strings it is given and the handlers it claims. Each one MUST be dropped when it is replaced, and the rest when the node is released.
+A node MUST own the strings it is given, each dropped when it is replaced and the rest when the node is released. The handlers a node names belong to the groups that made them.
 
 #### Scenario: Replaced handlers are freed
 - **WHEN** `compose fun Greeter() { val c = remember { mutableStateOf(0) }; val label = "clicked ${c.value}"; Button(onClick = { println(label); c.value += 1 }) { Text("greet") } }` runs headless under `--check-allocations` with the script `click "greet"` twice
@@ -680,10 +662,10 @@ A full layout and a display list build MUST take time linear in the nodes, their
 - **THEN** each tenfold increase multiplies the full layout and display list times by at most 15, and relaying out after one text change of the 10,000-node tree takes under a tenth of its full layout
 
 ### Requirement: Steady-State Frames Allocate Nothing
-Once its buffers have grown, an iteration of the frame loop whose event handler, pass, layout and display list create nothing new MUST allocate nothing in the toolkit, including the registration, comparison and release of handlers that own only `Copy` captures in one word.
+Once its buffers have grown, an iteration of the frame loop whose event handler, pass, layout and display list create nothing new MUST allocate nothing in the toolkit, including the registration of handlers equal to the previous pass's, whatever their environments, and the comparison of the elements naming them.
 
 #### Scenario: Allocation-counting test
-- **WHEN** `crates/prism-ui/tests/allocations.rs` drives an app with a counting allocator through 100 events whose handler writes nothing, each followed by a pass that registers a clickable handler, a layout and a display list build
+- **WHEN** `crates/prism-ui/tests/allocations.rs` drives an app with a counting allocator through 100 events whose handler writes nothing, each followed by a pass that registers a clickable handler capturing two `Copy` values, a layout and a display list build
 - **THEN** no allocation happens after the first iteration
 
 ### Requirement: The Toolkit Adds Linear Compile Time
@@ -823,7 +805,7 @@ The toolkit's handler parameters MUST be `attached`: `onClick` of `Button` and `
 - **THEN** `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox` and `onValueChange` of `toggleable`, `TextField` and `BasicTextField` are shown as `attached`
 
 ### Requirement: A Removed Item's Handlers Never Reach Its Freed State
-When a pass removes the groups of an item whose handlers captured the item's states, their nodes and the handlers those own MUST be released before the item's states are freed, so no event reaches a handler of a freed state and no stale state is reported.
+When a pass removes the groups of an item whose handlers captured the item's states, their nodes and the handlers those groups own MUST be released before the item's states are freed, so no event reaches a handler of a freed state and no stale state is reported.
 
 #### Scenario: Removing an item with its own state
 - **WHEN** the app of "A row's checkbox writes its item's own state" also composes `Button(onClick = { items.value.removeAt(0) }) { Text("remove first") }` below its rows, runs under `--check-allocations`, and its script is `click checkbox 1`, `click "remove first"`, `click checkbox 1` and `dump`
@@ -851,6 +833,36 @@ An event script's `pause <milliseconds>` MUST sleep the program thread for that 
 - **WHEN** `prism run --headless --events script main.prism` runs an app whose `script` holds `pause`
 - **THEN** stderr is `Error: script:1: expected a number of milliseconds after 'pause'`, the exit status is 1, and the program does not run
 
+### Requirement: Nodes Name Handlers Their Groups Own
+A handler given to `clickable`, `toggleable`, a text field, a `Layout` or `Modifier.layout` MUST be named by its node through its handle, without the node owning it: the group that made the handler releases it (compose, "Handlers Belong to the Group That Made Them"). Any number of nodes MAY name one handler, whatever its captures.
+
+#### Scenario: A Copy handler shared by two nodes
+- **WHEN** a headless app composes `compose fun Two() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(10.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Box(modifier = m) { }; Text("${c.value}") } }` and its script is `click 5 5`, `click 5 15` and `dump`
+- **THEN** the dump holds `text #4 0,20 8x20 "2"`, and the exit status is 0
+
+#### Scenario: A handler owning a String shared by two nodes
+- **WHEN** a headless app composes `compose fun Two() { val label = "x" + "y"; val m = Modifier.size(10.dp).clickable { println(label) }; Column { Box(modifier = m) { }; Box(modifier = m) { } } }` under `--check-allocations`, and its script is `click 5 5` and `click 5 15`
+- **THEN** stdout is `xy` twice, one per line, and the exit status is 0
+
+#### Scenario: A remembered clickable modifier keeps its handler
+- **WHEN** a headless app composes `compose fun Screen() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.size(20.dp).clickable { c.value += 1 } }; Column { Box(modifier = m) { }; Text("${c.value}") } }` under `--check-allocations`, and its script is `click 5 5`, `click 5 5` and `dump`
+- **THEN** the dump holds a text node reading `2`, and the exit status is 0: the handler belongs to the `remember` slot whose calculation made it
+
+### Requirement: Toolkit Handler Misuse
+Making a toolkit handler while no app runs on the thread, and naming a released handler in a node, MUST end the program with `ui misuse: modifier handlers are made only while runApp runs` and `ui misuse: stale modifier handler`.
+
+#### Scenario: Handlers need a running app
+- **WHEN** `fun main() { val m = Modifier.clickable { } }` runs
+- **THEN** stderr is exactly `panic: ui misuse: modifier handlers are made only while runApp runs` and a newline, and the exit status is 101
+
+#### Scenario: A modifier kept past the handler a handler made
+- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") } } }` and its script is `click "make"`
+- **THEN** stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the handler made in the click handler was released at the end of its statement, before the pass that gave the box its modifier
+
+#### Scenario: A remembered modifier kept past its parent's handler
+- **WHEN** a headless app composes `compose fun Card(onClick: attached () -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` from `compose fun Screen() { val c = remember { mutableStateOf(0) }; val n = c.value; Column { Text("${c.value}"); Card(onClick = { println("clicked $n"); c.value = n + 1 }) } }`, and its script is `click 5 25` twice
+- **THEN** stdout is `clicked 0`, stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the first click's pass gave `Card` a new handler and released the one its remembered modifier names, so the second click reaches a released handler, which is never silently skipped
+
 ## Design Rationale
 
 Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by user direction to follow Jetpack Compose's APIs and modules, implemented and reviewed on 2026-10-19, and logged in `docs/decisions-for-review.md`):
@@ -859,7 +871,7 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 - **Toolkit composables are Prism code over two node intrinsics** (D3, D24). `/prism/compose/ui` declares, with `package` visibility, `Node(kind, update, content)`, `LeafNode(kind, update)`, `NodeId`, six node kinds and the `prism_ui_*` setters, so the toolkit modules of `prism.compose` share them and no program reaches them; `update` runs on every pass and each setter compares before it invalidates layout or drawing. Material components have no nodes of their own: a `Button` is a clickable `Surface` box holding a `Row`, a `Checkbox` a toggleable box, a `TextField` a framed `BasicTextField`, so dumps show the nodes Compose's tree would hold and a user component can do what `Button` does. Rejected: composables in Rust (no skipping or hot reload), a public node layer (a stopgap API that `Layout` and `Modifier.Node` should replace), a Rust kind per component.
 - **Compose's names, parameter order, defaults and modules** (D5, D21, user direction). Each composable and modifier has Compose's signature minus the parameters left out, so Compose code ports by editing imports and `1f`; the deviations each have a reason: `&String` text, no overloading (one `padding` whose defaults read earlier parameters, `size(width, height = width)`, `RoundedCornerShape(size, percent)`), one `Alignment` and one `Arrangement` type for lack of nested types, no composition locals (`MaterialTheme` is a value and content colour is inherited at draw time), whole-pixel units, required `Box` content. One bundled module per Compose artifact (`ui`, `foundation`, `layout` for foundation-layout, `material3`), all in the package directory `prism/compose/` so `package` visibility shares the node layer; Compose's sub-packages fold into their artifact, since Prism imports modules, not declarations. Only `/prism/compose/runtime` was in the prelude; since `explicit-library` every module is imported, `Int.dp` and `Int.sp` included, and an unresolved toolkit name gets help naming its module. Rejected: one `/prism/ui` module, a module per Compose package, toolkit names in every file's scope.
 - **`Modifier` is Compose's ordered chain in a `Copy` value** (D6, user direction, replacing `compose-architecture` D18). Up to 16 `ModifierElement`s in two blocks of eight, about 650 bytes, compared element by element, so `padding(8.dp).background(c)` and `background(c).padding(8.dp)` differ in layout, drawing and `==`, nothing allocates and a `Modifier` parameter is stable. A seventeenth element is `ui misuse`, since chains are values built across files and no limit can be checked statically. Rejected: the first design's order-insensitive property struct, an owned list (move-only, never stable), interned chains (nothing could free them), capacities of 8 or 32.
-- **Modifiers are plain data; handlers live in a table** (D23, D25, user direction). No modifier composes, remembers or reads state, unlike the deprecated `Modifier.composed`; an element creates or updates state in its node. A handler given to `clickable`, `toggleable` or a text field moves into `prism-ui`'s handler table and the element holds a `Copy` `HandlerId` whose equality compares the handlers' code and captures, so `Modifier.clickable { c.value += 1 }` built on two passes is equal and its receiver skips. An entry is pending until a node claims it, owned by that node, and freed when replaced, with its node, or unclaimed at the end of its pass; a second node gets a duplicate of a keepable handler, and a non-keepable one shared is a misuse. Ids kept by skippable composables must stay live (review fix): a handler whose environment is one word owning nothing is interned, so equal ones are one id on every pass; for other handlers a node keeps its entries only when its whole new chain is equal, as the composable passing it keeps its old argument, and otherwise takes the entries the chain names. Rejected: closures inside elements (a non-`Copy` modifier), a composition slot per `clickable`, ids that never compare equal, counted sharing, forwarding released ids.
+- **Modifiers are plain data; handlers live in a table** (D23, D25, user direction). No modifier composes, remembers or reads state, unlike the deprecated `Modifier.composed`; an element creates or updates state in its node. A handler given to `clickable`, `toggleable` or a text field moves into `prism-ui`'s handler table and the element holds a `Copy` `HandlerId` whose equality compares the handlers' code and captures, so `Modifier.clickable { c.value += 1 }` built on two passes is equal and its receiver skips. An entry is pending until a node claims it, owned by that node, and freed when replaced, with its node, or unclaimed at the end of its pass; a second node gets a duplicate of a keepable handler, and a non-keepable one shared is a misuse. Ids kept by skippable composables must stay live (review fix): a handler whose environment is one word owning nothing is interned, so equal ones are one id on every pass; for other handlers a node keeps its entries only when its whole new chain is equal, as the composable passing it keeps its old argument, and otherwise takes the entries the chain names. Rejected: closures inside elements (a non-`Copy` modifier), a composition slot per `clickable`, ids that never compare equal, counted sharing, forwarding released ids. (Superseded by `shareable-handlers`, below: a handler is an attached value whose handle the element holds, owned by the group that made it in the compose runtime's table; nodes name handlers, any number of them, and equal handlers rebuilt at the same position keep their handle, so claiming, duplicates, interning and the misuse of a shared non-`Copy` handler are gone.)
 - **Units, colours and companion values** (D4, D7, D9). `Dp` and `TextUnit` are one-`Int` structs of whole logical pixels built by the intrinsic properties `16.dp` and `14.sp`, lowered as constructions (since `core-library-in-prism` D7, Prism extension properties with getters, which a file's own `Int.dp` shadows); integer layout keeps dumps exact. `Color` is an ARGB `Int` with Compose's named colours, `Unspecified` lying outside 32 bits. Companion values (`type-system`) give Compose's exact spellings: `Modifier.padding(16.dp)`, `modifier: Modifier = Modifier`, `Color.Red` beside `Color(0xFF336699)`, `Arrangement.spacedBy(8.dp)`, `TextStyle.Default`. The theme is Material 3's baseline light scheme as a value, until composition locals exist. Rejected: `Int` sizes, `Double` units, enum colours, lower-case values.
 - **Borrowed text** (D8). `Text` and `TextField` take `&String`, so literals, templates and a state's contents pass without `.clone()`; a node copies the bytes only when they changed. Rejected: an owned `String` (`E4017` for `Text(name.value)`).
 - **Scoped content lambdas** (D22, user direction). `Column`, `Row` and `Box` take `compose ColumnScope.() -> Unit` and the like, and `weight` and `align` are extensions whose context is the scope, resolved against the innermost receiver only (`receiver-lambdas`), so `Modifier.weight(1.0)` outside a row or column is `E4034`. Rejected: plain `weight` with a run-time error, an explicit scope argument.
@@ -922,3 +934,8 @@ Decisions from `layout-in-prism` (item 11b of the review round, the second half 
 - **Placed bounds for input and targets** (D17, found in review). A text field is hit at its `textFieldFrame` bounds (its content without a frame), where Compose's text field takes pointer input, after the caller's modifier, so an `offset` moves it; script targets act at the centre of a node's placed content, or of a role element's bounds. Rejected: the node's bounds moved by its steps' offsets, targets kept at the node's bounds (`click "go"` missed an offset label).
 - **The rest of a clean chain is reused** (D18, found in review). When a step of a node with no change measures the rest of its chain under the constraints it gave it last time, the rest keeps its last size without running the later steps or the content: the node-level cache applied at a chain position, so a resize skips the policies behind a `size` or `width`. It goes beyond Compose, observable only through side effects in steps or policies. Rejected: recognizing pass-through steps natively (copying their rules into the runtime), a cache on the step's own constraints.
 - **Costs** (D9, D16). One step call and a few entry calls per layout element per measurement, no allocation, no new compile stage, about 250 lines of library. The full relayout of the 1,000-item app stays within 1.5× of the native-modifier build (1.38× in review's A/B, about 0.73 ms against the 4 ms p99 target), after D18; ending a step in fewer state borrows and a constant-initialized thread state measured no gain. Tier 2 inlining of the entry points is the follow-up for the per-step cost (about 50–70 ns).
+
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Nodes name handlers their groups own** (D10, D11). A `HandlerId` is a handle's word, compared as one, so a `Modifier`'s equality glue runs no program code; the `prism_ui_register_*` externals check that an app runs and tag the entry with its kind, and any number of nodes name one handler whatever its captures. A node given its policy or layout step again keeps its measurement. An event reaching a node that names a released handler, through a chain the program kept (a remembered modifier built from a parent's handle), is `ui misuse: stale modifier handler` (at review: it was silently dropped). Rejected: ownership by node (counting to share), environment equality of `HandlerId`s (re-entering the UI runtime).
+- **Steady state and frames** (D12, D18). Equal handlers rebuilt on a pass allocate nothing, whatever their environments (keepable closures are built in the frame and duplicated only for a new entry); the todo app's 2,001 registrations per pass of its 1,000-item screen leave every `app_frame_timing` target met (paced toggle recomposition 0.047 ms, typing 0.50 ms, back-to-back toggle frames unchanged).

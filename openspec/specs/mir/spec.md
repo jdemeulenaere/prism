@@ -730,6 +730,24 @@ A read of an extension property written in Prism MUST lower to a `Call` terminat
 - **WHEN** `prism dump-mir` runs on `fun f(n: Int): Dp = n.dp` with `import /prism/compose/ui`
 - **THEN** the body of `f` calls `prism/compose/ui::Int.dp` with a shared receiver borrow of `n` into the return place, and builds no aggregate `Dp`
 
+### Requirement: Attached Values Are Made by Registration
+A function value attached by a coercion MUST be lowered as an `attach` of the value, moved. In a body that is not composable, the `attach` MUST be held by a registration local whose scope ends with the call's statement, or with the binding the call initializes, and whose end releases it, unless the argument is given to a function annotated `@DrivesComposition`. A composable body MUST hold no registration local.
+
+#### Scenario: A registration in a plain function
+- **WHEN** `prism dump-mir` runs on a file declaring `fun keep(f: attached () -> Unit) {}` and `fun f(n: Int) { keep { println(n) } }`
+- **THEN** `f` builds the closure value, assigns `attach` of it to a registration local, passes `keep` a copy of the handle that local holds, and ends the registration local after the call, before `f` returns
+
+#### Scenario: A registration in a composable
+- **WHEN** `prism dump-mir` runs on a file declaring `fun keep(f: attached () -> Unit) {}` and `compose fun C(n: Int) { keep { println(n) } }`
+- **THEN** `C` passes `keep` the `attach` of the closure value, with no registration local
+
+### Requirement: Lent Attached Values Are Plain Views
+An attached value given to a plain function parameter MUST be lowered as a `plain view` of a copy of its handle, a value of the plain function type that owns nothing and is never dropped.
+
+#### Scenario: A lent handler in MIR
+- **WHEN** `prism dump-mir` runs on a file declaring `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { runNow(onClick) }`
+- **THEN** `g` passes `runNow` a temporary assigned `plain view` of a copy of `onClick`, which no `drop` follows
+
 ## Design Rationale
 Decisions from `mir-lowering` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-mir` crate lowering the typed tree to a place-based control-flow graph, with `prism dump-mir` for snapshot tests; the rest decided while proposing, implementing and reviewing the change and logged in `docs/decisions-for-review.md`). The consumers are the borrow checker (`borrowck-moves`, `borrowck-exclusivity`, `borrowck-elision`), drop elaboration, closure conversion, the Cranelift backend, `hot-reload` and `compose-transform`.
 

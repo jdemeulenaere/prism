@@ -119,11 +119,11 @@ Removing a group, forgetting a slot, and replacing a restart function or a compo
 - **THEN** the drop is recorded after the mark, once the pass's last body has returned
 
 ### Requirement: Release Order at the End of a Pass
-At the end of a pass, the runtime MUST release what the pass removed, forgot or replaced, in the order it was removed, forgotten or replaced. A removed group's subtree MUST be released children before parents, the last child first. Within a group, its node MUST be released first, with the handlers it owns, then its restart function, then its slots last to first.
+At the end of a pass, the runtime MUST release what the pass removed, forgot or replaced, in the order it was removed, forgotten or replaced. A removed group's subtree MUST be released children before parents, the last child first. Within a group, its node MUST be released first, then the handlers the group owns, then its restart function, then its slots last to first, each with the handlers it owns.
 
 #### Scenario: Release order of a removed subtree
-- **WHEN** a Rust test removes a restart group holding two slots and a restart function, whose child is a node group holding one slot and a node, all with recording drop entries
-- **THEN** they are released in the order: the child's node, the child's slot, the group's restart function, its second slot, then its first slot
+- **WHEN** a Rust test removes a restart group holding two slots, a handler and a restart function, whose child is a node group holding one slot, a handler and a node, all with recording drop entries
+- **THEN** they are released in the order: the child's node, the child's handler, the child's slot, the group's handler, its restart function, its second slot, then its first slot
 
 ### Requirement: Restart Groups Keep a Restart Function
 A restart group MUST be a restart scope, and so MUST a composition's root group. Ending a restart group MUST take a restart function, an owned function value of type `(Int) -> Unit`, which the group keeps until it next ends, when the new one replaces it. The runtime MUST NOT interpret the change words that composables pass each other.
@@ -201,11 +201,15 @@ A composition started through the entry points MUST use the built-in node tree a
 - **THEN** a dump after the third pass shows the new node as `#2`
 
 ### Requirement: Disposing a Composition Releases Everything
-Disposing a composition MUST remove every group it holds and release them as the end of a pass does. It MUST then release its root content function and its applier, and make its handle stale.
+Disposing a composition MUST remove every group it holds and release them, with the handlers they own, as the end of a pass does. It MUST then release its root content, a function value or a handler it owns, and its applier, and make its handle stale.
 
 #### Scenario: Disposing a composition frees what it holds
 - **WHEN** `fun Greeting(k: Int, name: String) { startRestartGroup(k, 3); println("hello " + name); endRestartGroup(k) { c -> Greeting(c, name.clone()) } }` is declared (a closure never gives away what it captures, so the restart function clones the name it owns), and `fun main() { val c = startComposition { k -> Greeting(k, "a" + "b") }; disposeComposition(c) }` runs with `--check-allocations` and `import /prism/composer`
 - **THEN** stdout is `hello ab`, and the program exits with status 0: the restart function and the string it owns are freed
+
+#### Scenario: Disposing a composition frees the handlers of its groups
+- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { }` is declared and `fun main() { val c = composition { val label = "a" + "b"; Plus(onClick = { println(label) }) } }` runs with `--check-allocations`
+- **THEN** stdout is empty, and the exit status is 0: dropping `c` released the handler, whose environment owns the string, which the content's group owned, and the content, which `c` owned
 
 ### Requirement: Handles Are Validated
 Every entry point MUST validate the handles it is given in constant time. A composer MUST be valid only during the pass that passed it. Compositions and scopes MUST be 64-bit generational handles of a 32-bit index and a 32-bit generation, and an index whose generation reaches its maximum MUST be retired, never reused.
@@ -223,7 +227,7 @@ Every entry point MUST validate the handles it is given in constant time. A comp
 - **THEN** each form ends with `panic: composition misuse: stale composition handle` and status 101
 
 ### Requirement: Composition Misuse Is a Runtime Error
-Misusing the composition protocol MUST end the program with the runtime error `composition misuse: <detail>`, which writes no location (execution, "Runtime Errors End the Program"). The details are `composer used outside its pass` and `stale composition handle` ("Handles Are Validated"), `composition operation during a pass` ("One Pass at a Time"), those of "Groups Are Balanced" and "Slots Belong to an Open Group", and `no slot to read`, for a read that must find a slot and finds none.
+Misusing the composition protocol MUST end the program with the runtime error `composition misuse: <detail>`, with no location (execution, "Runtime Errors End the Program"). The details are `composer used outside its pass` and `stale composition handle` ("Handles Are Validated"), `no slot to read`, for a read that must find a slot and finds none, and those of "One Pass at a Time", "Groups Are Balanced", "Slots Belong to an Open Group" and "Compositions Own Their Content".
 
 #### Scenario: Reading a slot that is not there
 - **WHEN** a Rust test calls the entry point that reads a word slot where the cursor is at no slot
@@ -479,11 +483,15 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 - **THEN** the type checker reports an argument type mismatch (`E4004`)
 
 ### Requirement: Parameters That Can Be Kept
-A parameter, the receiver and context parameters included, MUST be keepable when its type is `Copy` and holds no borrow, by declared markers alone (a type parameter only when bounded by `Copy`), when it is a shared borrow `&T`, or a nullable of one, of any type, or when it is an `escaping` or `attached` non-composable function type, or a nullable of one. A function value MUST be kept only when its closure captures nothing or owns only `Copy` captures and weak handles.
+A parameter, the receiver and context parameters included, MUST be keepable when its type is `Copy` and holds no borrow, by declared markers alone (a type parameter only when bounded by `Copy`), when it is a shared borrow `&T` of any type, or when it is an `escaping` or `attached` non-composable function type, each also as a nullable. An `escaping` function value MUST be kept only when its closure owns nothing but `Copy` captures and weak handles; an `attached` one always, as its handle.
 
 #### Scenario: Which composables are skippable
 - **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: attached () -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)` and `M(r: &mut Int)`
 - **THEN** the headers of `A`, `C`, `F`, `G`, `I`, `J` and `L` are marked `skippable`, and those of the others are not
+
+#### Scenario: A handler owning a String kept by its handle
+- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1`, `plus` and `true`, one per line, and the exit status is 0: the rebuilt handler owns a `String`, so it is never equal to the old one and gets a new handle, which `Plus` keeps
 
 ### Requirement: Callers Say What They Know of Each Argument
 A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a value read from a top-level `val`, or a borrow of one or of its fields), that it forwards a parameter of the caller with what the caller knows of it (static, the same or different, as the caller was told or found by comparing), a borrow of a borrowed parameter's whole referent included, or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
@@ -731,7 +739,7 @@ Any use of a weak handle whose cell was freed, by a closure that captured it or 
 - **THEN** stdout is empty, stderr is `panic: stale state handle` and the location of `r?.value`, and the exit status is 101: the pass of `setContent` freed the retired cell, which the borrow `r` taken before still named
 
 ### Requirement: Side Effects Run After Their Pass
-`SideEffect(effect)`, whose `effect` is an `attached` parameter, MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and each effect MUST then be dropped. An effect's writes MUST be recomposed by the next pass.
+`SideEffect(effect)`, whose `effect` is an `attached` parameter, MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; an effect belongs to the group that made it, as any handler. An effect's writes MUST be recomposed by the next pass.
 
 #### Scenario: Side effects run after composition
 - **WHEN** `compose fun Log(n: Int) { println("compose $n"); SideEffect { println("effect $n") } }` and `fun main() { val c = composition { Log(1); Log(2) }; println("after") }` run with `--check-allocations`
@@ -1068,6 +1076,72 @@ A hook that runs while a pass runs, for a value dropped in a composable body or 
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(0)`, `struct Bump { val n: Int }`, `operator mut fun Bump.drop() { Count.value += n }` and `compose fun Content() { val b = Bump(1) }` are declared, and `fun main() { val c = composition { Content() } }` runs
 - **THEN** stderr is `panic: state written during composition` and the location of `Count.value += n` in the hook, and the exit status is 101
 
+### Requirement: Handlers Belong to the Group That Made Them
+During a pass, an attached value registered for a call MUST belong to the innermost group open at the call, or to the `remember` slot whose calculation is running. It MUST stay valid while that group or slot stays in its composition, also while the group is skipped, and MUST be released at the end of the pass that removes the group or forgets the slot, as "Release Order at the End of a Pass" says.
+
+#### Scenario: A removed branch releases its handler
+- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(show: &State<Bool>) { if (show.value) { val n = Note("a" + "b"); Plus(onClick = { println(n.text) }) } }` are declared and `fun main() { val show = mutableStateOf(true); val c = composition { Screen(show) }; show.value = false; println(c.recompose()); println("after") }` runs with `--check-allocations`
+- **THEN** stdout is `plus`, `drop ab`, `true` and `after`, one per line, and the exit status is 0: the handler, which owns the note, is released at the end of the pass that removed its branch
+
+#### Scenario: A scope restarted alone calls a handler its skipped parent made
+- **WHEN** `compose fun Show(t: &State<Int>, onShow: attached () -> Unit) { println("show ${t.value}"); onShow() }` and `compose fun Pair(n: Int, t: &State<Int>) { println("pair"); Show(t) { println("handler $n") } }` are declared and `fun main() { val t = mutableStateOf(0); val c = composition { Pair(1, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `pair`, `show 0`, `handler 1`, `show 1`, `handler 1` and `true`, one per line, and the exit status is 0: `Show` restarts alone from its kept handle, which `Pair`'s group still owns
+
+#### Scenario: A remember calculated again releases its last calculation's handlers
+- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `fun deliver(f: attached () -> Unit) { }` and `compose fun Screen(k: &State<Int>) { val key = k.value; val x = remember(key) { val n = Note("n$key"); deliver { println(n.text) }; key }; println("x $x") }` are declared and `fun main() { val k = mutableStateOf(0); val c = composition { Screen(k) }; k.value = 1; println(c.recompose()); k.value = 2; println(c.recompose()); println("end") }` runs with `--check-allocations`
+- **THEN** stdout is `x 0`, `x 1`, `drop n0`, `true`, `x 2`, `drop n1`, `true`, `end` and `drop n2`, one per line, and the exit status is 0: each new key forgets the slot's last value, and the handler its calculation made is released at the end of that pass
+
+### Requirement: An Equal Handler Keeps Its Handle
+When a group runs again, its registrations MUST be matched in order with those of its previous run. A registration whose match has the same closure code and equal captures, all of them `Copy` or weak handles, MUST give the matched handle and discard the new value; any other MUST give a new handle, and the unmatched or replaced handles MUST be released at the end of the pass.
+
+#### Scenario: A handler rebuilt with equal captures keeps its handle
+- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val n = tick.value / 10; Plus(onClick = { println(n) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`, one per line: the rebuilt handler is the same handle, so `Plus` skips
+
+#### Scenario: A handler rebuilt with other captures gets a new handle
+- **WHEN** the composables of "A handler rebuilt with equal captures keeps its handle" are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 10; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 10`, `plus` and `true`, one per line, and the exit status is 0
+
+### Requirement: Handlers Made Outside a Pass End With Their Temporary
+Outside a pass, a registration MUST belong to the temporary that holds it (references, "Handlers Made Outside Composable Code Last Until the End of Their Statement") and MUST be released when that temporary ends, unless a composition took it as its content by then.
+
+#### Scenario: A handler made for a plain call is released after it
+- **WHEN** a Rust test of `prism-compose` registers a handler with a recording drop entry outside a pass, calls it twice through its handle and ends its temporary
+- **THEN** the handler runs twice and its drop entry is recorded once, when the temporary ends
+
+### Requirement: Compositions Own Their Content
+Content given to `composition`, `setContent` or `runApp` MUST belong to that composition until it is disposed or its content is replaced, after the pass that replaces it. Giving a composition content that another composition owns MUST be the misuse `content kept by another composition`.
+
+#### Scenario: Content outlives the call that made it
+- **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); c.setContent { println("next") }; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `shown`, `next` and `false`, one per line, and the exit status is 0
+
+#### Scenario: One content given to two compositions
+- **WHEN** `fun two(content: attached compose () -> Unit) { val a = composition(content); val b = composition(content) }` is declared and `fun main() { two { println("x") } }` runs
+- **THEN** stdout is `x`, and the program ends with `panic: composition misuse: content kept by another composition` and status 101
+
+### Requirement: Calling a Handler
+Calling an attached value MUST run the closure it was made from with the call's arguments and the captures it was made with, in any context: in a handler, a side effect, a measure policy, plain code or a composable during a pass, where what it does follows the pass's rules. Calling a handle whose entry was released MUST end the program with the runtime error `stale handler`, at the call.
+
+#### Scenario: A handler called during composition
+- **WHEN** `compose fun Notify(n: Int, onShown: attached (Int) -> Unit) { onShown(n) }` is declared and `fun main() { val c = composition { Notify(3) { println("shown $it") } } }` runs with `--check-allocations`
+- **THEN** stdout is `shown 3`, and the exit status is 0
+
+#### Scenario: A handler writing a state during composition
+- **WHEN** `compose fun Notify(onShown: attached () -> Unit) { onShown() }` is declared and `fun main() { val s = mutableStateOf(0); val c = composition { Notify { s.value = 1 } } }` runs
+- **THEN** stderr is `panic: state written during composition` and the location of `s.value = 1`, and the exit status is 101
+
+#### Scenario: A released handler called
+- **WHEN** a Rust test of `prism-compose` registers a handler for a call outside a pass, releases its temporary, and calls the entry point that gives the handler's function for the handle
+- **THEN** the entry point reports the runtime error `stale handler`
+
+### Requirement: Handler Operations Take Constant Time
+Registering a handler MUST take time proportional to its captures, and copying, comparing, calling and releasing one constant time. Once its buffers have grown, a pass whose groups make handlers equal to their previous run's MUST allocate and free nothing for them, whatever the size of their environments.
+
+#### Scenario: Rebuilding equal handlers allocates nothing
+- **WHEN** `crates/prism-compose/tests/allocations.rs` composes 1,000 restart groups that each register a handler whose environment holds two `Copy` words, then runs 100 passes that recompose the root, every handler rebuilt equal
+- **THEN** the counting allocator of the test records no allocation and no free during the last 98 passes
+
 ## Design Rationale
 
 Decisions from `compose-runtime` (planned autonomously on 2026-10-18, implemented and reviewed on 2026-10-18 and 2026-10-19, and logged in `docs/decisions-for-review.md`). It implements the runtime side of the compose plan of `docs/architecture.md` §5 (`compose-architecture` D1, D6, D7, D10, D11 and D23).
@@ -1174,3 +1248,11 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 - **`Composition` is a `@Keeper` library struct** (D6). A private `handle`, a drop hook disposing it (so the backend's special case went), and `@DrivesComposition` on `composition`, `setContent` and `recompose`, which `E4030` reads instead of a list. The keeper is declared because it cannot be derived: hooked types like sessions keep nothing, and `runApp` takes attached content but keeps none past its call. Dropping a composition during a pass stays the runtime's misuse; a composition cannot be made during a pass nor moved into composition-owned storage, so in practice no drop hook runs during one (probed at review). Cost: one flag lookup per call and per local type, as the name tests.
 - **Root content called with the force bit** (D4). The runtime knows bit 0 of a composable's first change word, which `compose-runtime` D1 had kept out of it; only the root call of composable content uses it, and the code-generation spec already fixes that bit for every composable signature. The protocol's word content stays for hand-lowered code, and each root records which kind it holds.
 - **Compose's constant node key** (D9). `Node` and `LeafNode` start their node groups with the key 125, Compose's `nodeKey`, instead of a hash of the region and the call's ordinal. Equal keys match their old siblings in order and conditional code runs in groups of its own, so the n-th node group of a region matches the old n-th, as the ordinal keys did, and a kind change makes a new node (pinned at review with node groups whose kinds change). Rejected: passing the call's key to explicit-groups composables (a hidden parameter for no behaviour difference), a key per kind.
+
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **The group that made a handler owns it** (D4, user direction for the owner). During a pass a registration belongs to the innermost group open at the call, decided by the runtime, so plain helpers running in a pass need nothing from the compiler, or to the `remember` slot whose calculation runs; a skipped group keeps its entries. A slot overwritten by a new calculation releases its last calculation's handlers at the end of the pass (at review: they were kept until the slot was forgotten). Rejected: the composable's body group (a removed item's handler would live until the screen left), the node using it (sharing would need counting, the hidden ARC rejected in A2‴), a slot per registration (registrations in helpers and branches would shift remembered state).
+- **Equal handlers keep their handle** (D5). A group's registrations are matched in order with its last run's; the same descriptor with environments its equality entry finds equal gives the old handle and discards the new value (Compose's strong-skipping lambda memoization), else a new entry, and replaced or unmatched entries are released at the end of the pass. Rejected: interning across the table (several owners per entry), comparing kept arguments by environment (a skipped child could keep a handle released at the pass's end), matching by closure code (a follow-up if churn shows). Run-time cost: one call and an environment comparison per registration, 7 ns when equal, no allocation.
+- **Released at the end of the pass, after their node** (D6, user direction: R1). A removed group releases its node, its handlers in registration order, its restart function and its slots last to first with theirs; replaced entries go with the pass's other releases, before side effects run and retired states are freed, so no live node names a released handler and no live handler names a freed cell.
+- **Kept attached arguments are words; calls run anywhere** (D9, D10, D14). A composable keeps an attached argument as its handle, compared by word with no environment comparison or duplicate; `==` compares handles, as Kotlin compares lambdas by reference. Calling an attached value validates the handle and runs its closure in any context, following the pass's rules during one (a state write is `state written during composition`). Rejected: environment equality for `==` (program code, and equal handles with different lifetimes), a static error for calls during composition.
+- **One table, in the compose runtime** (D11, user direction for a composition-owned table; D15, D16). Entries hold a function value, one owner (group, slot, temporary or composition content), the next entry of their owner and a UI tag, reusing their storage, per thread like state cells. Side effects are handles their callers' groups own; root content is a handle its composition owns, or an owned function value for `/prism/composer`'s raw protocol. Hot reload needs no rule of its own: entries follow repointed slots, and closures whose captures changed get new descriptors and so new handles. Rejected: the table in `prism-ui` (compositions without an app have handlers), one table per composition (a call has only the handle).

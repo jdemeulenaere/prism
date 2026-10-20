@@ -995,14 +995,47 @@ Importing a module MUST bring a public struct and its public companion value und
 - **THEN** `prism run app/main.prism` prints `2`
 
 ### Requirement: Attached Parameters Are Part of Function Types
-Whether each parameter of a function or function type is `attached` MUST be part of its type, rendered `(attached () -> Unit) -> Unit`. A function type MUST be assignable to one equal to it except that a parameter unmarked in it is `attached`, or one `attached` in it is `escaping`, keeping its representation. Any other difference of the flags MUST be a type mismatch.
+Whether a function type is `attached` MUST be part of the type, written before a parameter's type and rendered `attached () -> Unit`, also inside another function type (`(attached () -> Unit) -> Unit`). A function type whose parameter is `attached` MUST NOT convert in place to one where it is not, `escaping` included, nor the reverse: their representations differ. A named function or variant constructor MAY still convert, its adapter lending an attached argument to a plain parameter.
 
 #### Scenario: Attached parameters in conversions
-- **WHEN** `fun runNow(f: () -> Unit) { f() }`, `fun keepIt(f: attached () -> Unit) {}`, `fun store(f: escaping () -> Unit) {}`, `fun register(r: (attached () -> Unit) -> Unit) {}` and `fun registerEscaping(r: (escaping () -> Unit) -> Unit) {}` are declared, and `fun f() { register(runNow); register(keepIt); registerEscaping(keepIt) }` and `fun h() { register(store) }` are checked
-- **THEN** the type checker accepts `f`, and emits `E4004` for `h`, saying that `(escaping () -> Unit) -> Unit` is not assignable to `(attached () -> Unit) -> Unit`
+- **WHEN** `fun runNow(f: () -> Unit) { f() }`, `fun keepIt(f: attached () -> Unit) {}`, `fun store(f: escaping () -> Unit) {}`, `fun register(r: (attached () -> Unit) -> Unit) {}` and `fun registerEscaping(r: (escaping () -> Unit) -> Unit) {}` are declared, and `fun f() { register(runNow); register(keepIt) }`, `fun h() { register(store) }`, `fun k() { registerEscaping(keepIt) }` and `fun m() { val g: (() -> Unit) -> Unit = runNow; register(g) }` are checked
+- **THEN** the type checker accepts `f`, emits `E4004` for `h`, saying that `(escaping () -> Unit) -> Unit` is not assignable to `(attached () -> Unit) -> Unit`, and for `k`, saying that `(attached () -> Unit) -> Unit` is not assignable to `(escaping () -> Unit) -> Unit`, and emits `E4004` at `g` in `m`, with help suggesting `{ x -> g(x) }`
 
 #### Scenario: An escaping value given to an attached parameter
 - **WHEN** `fun keepIt(f: attached () -> Unit) {}` is declared and `fun g(h: escaping () -> Unit) { keepIt(h) }` is checked
+- **THEN** the file passes `prism check`
+
+### Requirement: Attached Function Types Are Copy Handles
+A value of an `attached` function type MUST be `Copy`: copying it copies a handle naming the same closure, and a local initialized from one MUST take its type. `==` and `!=` over two attached values MUST compare their handles: two values are equal when one was copied from the other or both come from one registration.
+
+#### Scenario: Copying an attached parameter
+- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun twice(onClick: attached () -> Unit) { val again = onClick; keep(onClick); keep(again); onClick(); again() }` is checked and its typed tree dumped
+- **THEN** the file passes `prism check`, and the local `again` has the type `attached () -> Unit`
+
+#### Scenario: Comparing attached values
+- **WHEN** `fun same(a: attached () -> Unit, b: attached () -> Unit): Bool = a == b` is declared and `fun f(onClick: attached () -> Unit): Bool = same(onClick, onClick)` is checked
+- **THEN** the file passes `prism check`
+
+### Requirement: Function Values Are Attached Where an Attached Parameter Takes Them
+A closure literal, a named function or variant constructor, or an owned function value (an `escaping` parameter, a call's result, a moved local) given to an `attached` parameter MUST be attached there by a coercion that registers it. A function value that may hold a borrow MUST stay `E5007` there. The default value of an `attached` parameter MUST be attached at the call, as an argument is.
+
+#### Scenario: Function values attached at a call
+- **WHEN** `fun keep(f: attached () -> Unit) {}`, `fun hello() { println("hello") }` and `fun make(): () -> Unit = { println("made") }` are declared and `fun f(h: escaping () -> Unit) { keep { println("a") }; keep(hello); keep(make()); keep(h) }` is checked and its typed tree dumped
+- **THEN** the file passes `prism check`, and each argument of `keep` is an `attach` coercion to `attached () -> Unit`
+
+#### Scenario: A borrowing function value is not attached
+- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun f(g: () -> Unit) { keep(g) }` is checked
+- **THEN** the borrow checker emits `E5007`, saying that the parameter `g` cannot escape
+
+#### Scenario: A default value attached at the call
+- **WHEN** `fun keep(f: attached () -> Unit = { println("default") }) { f() }` is declared and `fun main() { keep(); keep { println("given") } }` runs with `--check-allocations`
+- **THEN** stdout is `default` and then `given`, and the exit status is 0
+
+### Requirement: Attached Values Are Lent to Plain Parameters
+An attached value given to a plain function parameter, neither `escaping` nor `attached`, MUST be lent as a value of the plain function type that calls the attached value's closure. Given to an `escaping` parameter it MUST be rejected with `E5010` (references, "Attached Function Values Stay Attached").
+
+#### Scenario: Lending an attached value
+- **WHEN** `fun runNow(f: () -> Unit) { f() }` is declared and `fun g(onClick: attached () -> Unit) { runNow(onClick); runNow(onClick) }` is checked
 - **THEN** the file passes `prism check`
 
 ## Design Rationale
@@ -1141,3 +1174,9 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 - **Checked once, where the code is written** (D11). A field access is checked in the file whose source holds it, with that file's privileges: generic bodies (checked once at their declaration) and default values (generated in the declaring file) keep the declaring file's access in every instance and caller, and code generic over `T` cannot name a field of whatever `T` is. The visibilities are a table of the checker's own, so typed trees, MIR, instance records and type fingerprints are unchanged; `prism dump-typed-tree` and composition dumps, being tools, still show hidden fields. Rejected: re-checking instances with the caller's privileges (per-instance checks, and library generics could not use their own types' fields).
 - **`Unit` for block bodies, never inferred from `return`** (`unit-return-inference` D1, D3, D5). A block body, or a library declaration's missing one, returns `Unit` at every visibility, the same signature as with `: Unit` written; the type checker gives it one branch of the signature match, at no cost. `return x` with a non-`Unit` `x` in such a body is `E4005`, with help naming the type to declare, instead of inferring the type from `return` statements (Kotlin does not either) or a new code. The help is given outside closures only, whose `return` has its own expected type.
 - **`E4011` stays for exported expression bodies** (`unit-return-inference` D4). Phase 1 reports them as `E3001` first, but the type checker also runs without Phase 1 (its tests, a future LSP), where it must not infer a type no ABI could carry. Retiring the code, or one code for both stages, were rejected.
+
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **`attached` is part of the function type** (D1). `attached () -> Unit` is a type of its own, `Copy`, one word naming a handler; the flag is written where `attached` was (before a parameter's type) and inferred for locals and captures, and the parameter keeps its `attached` kind for the passes that ask where a value goes. Rejected: a binding mode beside the type (every copy, capture and kept slot would carry it), `Copy` function values with `Copy` environments (a `String` capture could not be shared, and each copy's lifetime would be its holder's), plain function-typed composable parameters attached by default (a later sugar for the user). Cost: a flag compared with the type's other flags.
+- **Attached values are made only at `attached` parameters** (D2). A closure, named function, variant constructor or owned function value given to one is wrapped in an `attach` coercion; a borrowing value stays `E5007`; a default value is generated as a plain value and attached at the call. A local of attached type is always a copy. Rejected: `attached` on local declarations (an owner of its own outside composables; addable later).
+- **Lent as plain views; function types convert only through adapters** (D3). An attached value expected as a plain function value is a plain view (per-type glue calling the handle, no allocation); the escape check decides where it may go (`E5010`). Function types differing by `attached` on a parameter no longer convert in place, their parameters being represented differently; named functions still adapt. Rejected: adapter closures for function values (hidden registrations), copying environments for `escaping` callees.

@@ -846,7 +846,7 @@ A closure that owns its captures because its value reaches an `attached` paramet
 - **THEN** the borrow checker emits `E5007`, saying that a closure that captures the reference `h` cannot escape, with help suggesting `val sRef = h.s.weak()` before the closure and `sRef.get()` inside it: a closure captures a state read through a reference weakly only when every field on the way is a `val`
 
 ### Requirement: Attached Function Values Stay Attached
-A value of an `attached` parameter, and a closure holding weak handles, MAY be called, borrowed, captured by a closure that is itself given to an `attached` parameter or does not escape, and passed to an `attached` parameter. Any other escape (returned, stored in a struct, state, list or top-level value, or passed to an `escaping` or generic parameter) MUST be rejected with `AttachedFunctionEscapes` (`E5010`).
+An attached value MAY be called, copied into a local, captured by a closure that does not escape or is itself attached, passed to an `attached` or plain parameter and kept by a composable as its argument. Any other escape (returned, stored in a struct, enum, box, list, state or top-level value, passed to an `escaping` or generic parameter, `remember` included, or captured by an escaping closure) MUST be rejected with `AttachedFunctionEscapes` (`E5010`).
 
 #### Scenario: Forwarding an attached handler
 - **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun forward(onClick: attached () -> Unit) { keep(onClick) }` and `fun wrap(onClick: attached () -> Unit) { keep { println("x"); onClick() } }` are checked
@@ -855,6 +855,22 @@ A value of an `attached` parameter, and a closure holding weak handles, MAY be c
 #### Scenario: Keeping an attached handler elsewhere rejected
 - **WHEN** `struct Button { val onClick: () -> Unit }` and `fun store(f: escaping () -> Unit) {}` are declared and `fun a(onClick: attached () -> Unit): Button = Button(onClick)` and `fun b(onClick: attached () -> Unit) { store(onClick) }` are checked
 - **THEN** the borrow checker emits `E5010` at `onClick` in each, saying that an attached function value is kept only by the composition, with help suggesting to declare the receiving parameter `attached`
+
+#### Scenario: Forwarding a handler from inside a content lambda
+- **WHEN** `compose fun Row(content: compose () -> Unit) { content() }` and `compose fun Button(onClick: attached () -> Unit) { }` are declared and `compose fun TodoRow(onRemove: attached () -> Unit) { Row { Button(onClick = onRemove); Button(onClick = { onRemove() }) } }` is checked
+- **THEN** the file passes `prism check`: the content lambda copies the handle `onRemove` each time it runs
+
+#### Scenario: Sharing one callback among handlers
+- **WHEN** `compose fun Button(onClick: attached () -> Unit) { }` is declared and `compose fun Picker(onSelect: attached (Int) -> Unit) { for (n in 1..3) { Button(onClick = { onSelect(n) }) } }` is checked
+- **THEN** the file passes `prism check`: each handler copies `onSelect` into its environment
+
+#### Scenario: Remembering an attached value rejected
+- **WHEN** `compose fun Keeper(onClick: attached () -> Unit) { val kept = remember { onClick } }` is checked with `import /prism/compose/runtime`
+- **THEN** the borrow checker emits `E5010` at `onClick` in the calculation, saying that the attached parameter `onClick` cannot escape
+
+#### Scenario: An escaping closure capturing an attached value rejected
+- **WHEN** `fun later(f: escaping () -> Unit) {}` is declared and `fun f(onClick: attached () -> Unit) { later { onClick() } }` is checked
+- **THEN** the borrow checker emits `E5010`, labelling the capture of `onClick` and the escaping parameter `f` of `later`
 
 ### Requirement: Borrows of Remembered Values Hold No Loan
 A borrow that `remember` gives MUST hold no loan of any local and MUST be valid until the body that took it ends, as a borrow of a top-level `val` is: no write of a local conflicts with it, and a composable MAY return it under any elision rule. The runtime keeps it valid, since no slot is released before its pass ends.
@@ -907,6 +923,25 @@ A value whose type contains a keeper and holds borrows MUST NOT be stored in a f
 #### Scenario: A composition wrapping attached content
 - **WHEN** `fun wrap(content: attached compose () -> Unit): Composition = composition(content)` is declared and `fun main() { val s = mutableStateOf(1); val c = wrap { println(s.value) }; s.value = 2; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `1`, `2` and `true`, one per line, and the exit status is 0
+
+### Requirement: Handlers Made Outside Composable Code Last Until the End of Their Statement
+Outside composable contexts, an attached value registered for a call MUST be a borrow of a temporary that lives until the end of the call's statement, or as long as the `val` or `var` the call initializes. At an `attached` parameter of a function annotated `@DrivesComposition`, the composition takes it and it borrows no temporary. A keeper holding the borrow longer MUST be rejected with `E5006`, or `E5008` when returned.
+
+#### Scenario: A composition kept past the handler made for its call rejected
+- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { var c = composition { }; c = start { println("done") }; println(c.recompose()) }` is checked
+- **THEN** the borrow checker emits `E5006` at `{ println("done") }`, saying that the handler made for this call is released at the end of its statement, with `c.recompose()` as the later use and help suggesting to bind the call's result with `val`
+
+#### Scenario: A composition returned with the handler made for its call rejected
+- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun f(): Composition = start { println("x") }` is checked
+- **THEN** the borrow checker emits `E5008`, labelling `{ println("x") }` as the handler made for this call, released at the end of its statement, with help suggesting to take the handler as an `attached` parameter
+
+#### Scenario: A composition bound with the handler made for its call
+- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { val c = start { println("done") }; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `done` and then `false`, and the exit status is 0
+
+#### Scenario: A composition returned with the content it was given
+- **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `shown` and then `false`, and the exit status is 0: the composition owns its content, so the content borrows nothing of `show`
 
 ## Design Rationale
 Decisions from `reference-access` (agreed with the user in the borrow-checker roadmap exploration and while proposing the change, 2026-10-17):
@@ -1014,7 +1049,13 @@ Decisions from `path-captures` (review item A2b, agreed with the user on 2026-10
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **`attached`: function values the composition keeps** (D9, user direction for the kind; the name autonomous). A parameter kind beside `escaping`, part of function types, recorded in the ABI: the callee keeps the value only where the composition keeps it (a node's handler table, kept arguments, side effects, root content). An `escaping` value may be passed to an `attached` parameter; an `attached` one may be called, borrowed, captured by a closure that does not escape or is itself attached, or passed to another `attached` parameter, and anything else is `E5010`. Rejected names: `handler`, `bound`, `composed`, `retained`, `kept`; rejected designs: implicit weak captures for every escaping closure (stale errors anywhere) and inferring which parameters the composition keeps (whole-program).
+- **`attached`: function values the composition keeps** (D9, user direction for the kind; the name autonomous). A parameter kind beside `escaping`, part of function types, recorded in the ABI: the callee keeps the value only where the composition keeps it (a node's handler table, kept arguments, side effects, root content). An `escaping` value may be passed to an `attached` parameter; an `attached` one may be called, borrowed, captured by a closure that does not escape or is itself attached, or passed to another `attached` parameter, and anything else is `E5010`. Rejected names: `handler`, `bound`, `composed`, `retained`, `kept`; rejected designs: implicit weak captures for every escaping closure (stale errors anywhere) and inferring which parameters the composition keeps (whole-program). (Since `shareable-handlers`, below, `attached` is part of the function type, and attached values are `Copy` handles that may also be copied into locals and given to several handlers.)
 - **Attached closures capture states through weak handles** (D10, R3). In the existing capture pass, a closure whose owning roots are all `attached` captures each path whose type has a capture function weakly when nothing could re-point it (a `val` binding, no `&mut` on the way, `val` fields after a reference), whole bindings included; the handle is one `Copy` word, so the closure stays keepable and its environment compares by words. A reference binding's copy is rewritten to a weak capture of its referent. Other owning closures keep `path-captures`' rules, and `E5007` for a state through a reference suggests `val ref = s.weak()`. Holder structs of states are not captured weakly (D21: handlers name the states they use). Rejected: moving owned state bindings into attached closures, weak captures for every owning closure, reference-counted handlers.
 - **Weak captures keep their states borrowed while a composition keeps them** (D24, orchestrator, to keep the user's guarantee). A weak capture is a shared loan of its path held by the closure value; `Composition`, the catalog's only keeper, carries loans, a call's keeper result holds what its `attached` arguments hold, and a call writes them, with its other operands' borrows, through every reference to a keeper, as through a `&mut` argument (the second part a review fix: a helper setting `c.setContent` let its caller drop the state). Moving or dropping a state while a composition showing it is used later is `E5005`/`E5006`; a composition holding such loans may move between locals and be returned under the elision rules, never stored where loans are not tracked, nor given such content there (`app.c.setContent`), `E5010`. Rejected: the run-time check alone (stale errors in code that owns a composition), testing the name `Composition`, making every call with an attached argument carry loans.
 - **Explicit weak references outside the UI tree** (D11, user direction for the API). `s.weak()` copies the state's word into a `WeakReference`; `ref.get()` gives `null` once the state is retired, else the reference's own word viewed as the state object, tied to `ref` by elision rule 2. Every access validates the handle, so a borrow from `get()` held across a pass that frees its cell is `stale state handle`, never a dangling read. Rejected: a closure API, two weak types.
+
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Where an attached value may go** (D2, D3, D13). Locals, captures by closures that do not escape or are attached, `attached` and plain parameters (as a plain view) and kept arguments; returned, stored, given to an `escaping` or generic parameter (`remember` included) or captured by an escaping closure is `E5010`, which follows a handle through plain views, closures, `attach` and `handle`. Cost: the existing escape positions.
+- **No stale handler in UI code** (D7, user direction for the guarantee). A handle reaches only frames, closures, kept arguments and the nodes and effects of groups started while the body that made it ran, all reached again or removed in the pass that releases it, so no holder survives that pass naming it. What remains is plain data naming a handler (a `HandlerId` in a stored or remembered `Modifier`), checked at run time: `ui misuse: stale modifier handler` for a node given it or an event reaching it (at review), `stale handler` for a call. Attached `remember` keys, which would let a remembered modifier follow its callback, are a follow-up.
+- **Registrations of plain code end with their statement** (D8). Outside composable bodies a registration is a local of the statement's temporary scope, or of the block of the `val`/`var` its call initializes, whose end releases it unless something took it; the value borrows it (origin `registration`), so a keeper outliving it is `E5006` and one returned `E5008`, with their own notes. At an `attached` parameter of a `@DrivesComposition` function the composition takes the entry and nothing is borrowed; such functions give no default to an `attached` parameter (`E4029`, at review: MIR attaches defaults without knowing the callee). Rejected: the call or the frame as owner (stale at once, or accumulating in loops), a thread-level owner released at the next pass (unsound for captured handles), inferring which parameters take content (whole-program). Cost: one local and one loan per attached argument in bodies that are not composable.

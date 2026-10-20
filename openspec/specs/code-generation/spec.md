@@ -465,7 +465,7 @@ The backend MUST check each instance it compiles as it checks every other body, 
 - **THEN** `prism check app/main.prism` passes, and `prism run app/main.prism` reports exactly one `E6001`, at `null` in `lib/run.prism`, naming values of unknown type `Widget`, and runs nothing
 
 ### Requirement: Function Values Are a Descriptor and an Environment
-A value of a function type, composable or not, MUST be 16 bytes with the alignment of a pointer: the address of its closure's descriptor at offset 0, never null, and at offset 8 its environment word: the address of its environment, null when the closure captures nothing, or the environment itself when it is held inline. It MUST be held, passed and returned in memory like a struct, and a nullable function value MUST be laid out with a tag byte.
+A value of a function type that is not `attached`, composable or not, MUST be 16 bytes with the alignment of a pointer: the address of its closure's descriptor at offset 0, never null, and at offset 8 its environment word: the address of its environment, null when the closure captures nothing, or the environment itself when it is held inline. It MUST be held, passed and returned in memory like a struct, and a nullable function value MUST be laid out with a tag byte.
 
 #### Scenario: Layout of a struct holding a function value
 - **WHEN** `prism dump-layout main.prism` runs on a file declaring `struct Task { val run: () -> Unit, val id: Int }` and `fun later(f: (() -> Unit)?) {}`
@@ -667,11 +667,15 @@ Each code unit MUST define one slot type record per type that its composed MIR k
 - **THEN** it defines the data `main#slot-type(&String)` with the size 16, a null drop entry and an equality entry comparing the two words of its values
 
 ### Requirement: Kept Values Are Compared by Equality Glue
-Every type with a slot type record, other than a kept borrow's reference type, MUST have equality glue taking the two values' addresses and returning a `Bool`, scalars included, that gives `==` of the type. The equality glue of a function type MUST compare two values as equal exactly when they have the same descriptor, its environment equality entry is not null, and the entry finds their environments equal. Keeping a borrow MUST call no glue of its referent type.
+Every type with a slot type record, other than a kept borrow's reference type, MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included) that gives the type's `==`. Two values of a function type that is not `attached` MUST be equal exactly when they share a descriptor whose environment equality entry is not null and finds their environments equal; two of an `attached` one, when their handles are. Keeping a borrow MUST call no glue of its referent type.
 
 #### Scenario: A kept value that is never equal to itself
 - **WHEN** `struct D : Copy { val v: Double }`, `compose fun Show(d: D) { println("show") }`, `fun screen(v: Double): compose () -> Unit = { Show(D(v)) }` and `fun main() { val nan = 0.0 / 0.0; val c = composition(screen(nan)); c.setContent(screen(nan)); c.setContent(screen(1.0)); c.setContent(screen(1.0)) }` run
 - **THEN** `show` is printed three times: on both passes with `NaN`, and on the first pass with `1.0`
+
+#### Scenario: A kept attached argument is compared by its handle
+- **WHEN** `compose fun Plus(onClick: attached () -> Unit) {}` is declared and `prism dump-clif main.prism` runs
+- **THEN** the unit defines `main#slot-type(attached () -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
 
 ### Requirement: Compositions and Scopes Are Library Structs
 `Composition` and `RecomposeScope` MUST be laid out as the structs `/prism/compose/runtime` declares, one `Int` field each. Dropping a `Composition` MUST run its drop hook, which disposes the composition, through drop glue like any hooked type, with no special case in the backend.
@@ -765,12 +769,33 @@ Where the equality expansion or an equality glue function compares two values of
 - **WHEN** `prism dump-clif main.prism` runs on a file declaring that `User` and `fun has(xs: &List<User>, u: &User): Bool = xs.contains(u)`
 - **THEN** the index-of glue of `List<User>` calls the function of `User.equals` for each element compared
 
-### Requirement: Handler Ids Compare Through Their Equality Operator
-`==` of two `HandlerId`s, and its part in the equality glue of every type that holds one, MUST call `HandlerId`'s `equals` operator, which compares the two handlers through `prism_ui_handlers_equal`.
+### Requirement: Attached Function Values Are One Word
+A value of an `attached` function type MUST be one 8-byte, 8-aligned word naming an entry of the compose runtime's handler table, passed to and returned from functions as a word, with no drop or clone glue; a nullable one MUST be laid out with a tag. `prism dump-layout` MUST name the type as written.
 
-#### Scenario: Comparing handler ids
-- **WHEN** `prism dump-clif` runs on a library test module `/prism/compose/test`, of the package `prism.compose`, that imports `ui` and declares `fun same(a: HandlerId, b: HandlerId): Bool = a == b` and `struct Pair : Copy { val h: HandlerId }`, with a comparison of two `Pair`s
-- **THEN** the body of `same` and the comparison of the two `Pair`s each call `prism/compose/ui::HandlerId.equals` through its slot, and only that operator calls `prism_ui_handlers_equal`
+#### Scenario: Layout and signature of attached values
+- **WHEN** `prism dump-layout main.prism` and `prism dump-clif main.prism` run on a file declaring `fun later(f: attached (() -> Unit)?) {}` and `fun call(f: attached () -> Int): Int = f()`
+- **THEN** the layout dump shows `attached () -> Unit` with size 8 and alignment 8, and `(attached () -> Unit)?` with size 16, its tag at offset 0 and its payload at 8, and `call` takes one 64-bit integer and returns one
+
+### Requirement: Attached Values Are Registered Where They Are Made
+Making an attached value MUST call the compose runtime's registration entry with the function value. When its closure owns only `Copy` captures and weak handles, its environment MUST be built in the creating frame, so a registration equal to the one its position held calls no allocator; a new entry MUST copy the environment through the closure's duplicate entry. Any other function value MUST be moved into the registration.
+
+#### Scenario: A handler built in the frame
+- **WHEN** `fun keep(f: attached () -> Unit) {}` and `compose fun Row(id: Int, n: Int) { keep { println(id + n) } }` are declared and `prism dump-clif main.prism` runs
+- **THEN** `main::Row` builds the environment of `main::Row#closure0` in its own stack storage, calls the compose runtime's registration entry and calls no allocation function, and the unit defines `main::Row#closure0#duplicate-environment`
+
+### Requirement: Calls of Attached Values Go Through the Handler Table
+A call of an attached value MUST get its closure's descriptor and environment word from the compose runtime by the handle, raise `stale handler` at the call's location when the entry was released, and then call through the descriptor's slot as a call of any function value does.
+
+#### Scenario: A call of an attached value in the IR dump
+- **WHEN** `fun call(f: attached () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `call` calls the compose runtime's handler entry with `f`'s word, tests its result and raises the error it recorded on failure, then loads the slot address from the descriptor it gave and calls the code indirectly with the environment word it gave
+
+### Requirement: Attached Values Lent to Plain Parameters Call Their Handler
+Lending an attached value to a plain function parameter MUST build a function value whose descriptor belongs to glue of the plain function type, `<module>#call-handler(<type>)`, whose code calls the attached value, and whose environment word holds the handle, with a null drop entry, calling no allocator.
+
+#### Scenario: A lent handler in the IR dump
+- **WHEN** `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { runNow(onClick) }` are declared and `prism dump-clif main.prism` runs
+- **THEN** the unit defines `main#call-handler(() -> Unit)`, and `main::g` passes `runNow` a function value naming its descriptor with `onClick`'s word as its environment word, calling no allocation function
 
 ## Design Rationale
 
@@ -911,7 +936,7 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 
 - **`UI_FUNCTIONS` beside the runtime tables** (D2). The entry-point lookup searches `RUNTIME_FUNCTIONS`, `COMPOSE_FUNCTIONS`, then `UI_FUNCTIONS`, and `Linker::new` registers all three, so `prism-ui`'s externals are checked for `E6005` like the runtime's; the cost is one more table per external a unit declares.
 - **One-word intrinsic structs are words** (apply). Intrinsic structs travelled by address; they are now `i64` scalars in machine signatures, laid out as one `Int` in memory, and the composer and state operations that wrote a handle through its destination's address write it as a scalar. So an external taking a `NodeId` passes a word and no signature depends on a declared type's layout. (Since `compose-library-in-prism` D8 and D13, below, only `State`, `MutableState` and `WeakReference` are intrinsic, and the UI externals take `Int` words.)
-- **Equality through a catalog entry** (D23). An intrinsic struct whose catalog names an equality entry (`HandlerId`, `prism_ui_handlers_equal`) compares through a call of that entry, inline and in every equality glue that holds it, so a `Modifier` holding handler elements compares its handlers by code and captures. (Since `compose-library-in-prism` D8, below, `HandlerId` is a library struct whose `equals` operator calls the entry.)
+- **Equality through a catalog entry** (D23). An intrinsic struct whose catalog names an equality entry (`HandlerId`, `prism_ui_handlers_equal`) compares through a call of that entry, inline and in every equality glue that holds it, so a `Modifier` holding handler elements compares its handlers by code and captures. (Since `compose-library-in-prism` D8, below, `HandlerId` is a library struct whose `equals` operator calls the entry.) (Since `shareable-handlers` D10, below, a `HandlerId` is a handle's word and compares as one.)
 - **Environments are unchanged rules over paths** (D8 of `path-captures`). A borrowed path's environment entry is its place's address and a copied path's entry its value, so a handler copying one `Int` or handle through a borrow is held inline and allocates nothing. A closure borrowing several fields of one binding holds one pointer per path, a few stack words in the creating frame; sharing one pointer among them is a possible optimization. A slot's contract fingerprints each capture by its path's type and records the path itself (the binding's and fields' names), so a reload that changes a closure from capturing `t` to `t.id`, or swaps `t.id` for `t.count` of the same type, gives it a new slot: a value made before keeps the code that reads its environment as the paths it copied. Names rather than field indices, so reordering a struct's fields keeps the slot of a closure copying one of them.
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
@@ -935,4 +960,8 @@ Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, p
 Decisions from `compose-library-in-prism` (item 10c of the review round, the compose half of the review's agreed item A4, user direction 2026-10-20 for writing the library in Prism over one composer-access primitive with no `unsafe`; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Library structs instead of one-word intrinsics** (D8, D13). `Composition`, `RecomposeScope`, `NodeId` and `HandlerId` are declared structs, so they are passed by address like every aggregate; only `State`, `MutableState` and `WeakReference` still travel as words, so no signature depends on a declared layout (`code-generation` D10). Measured at the change (D15): a node's extra call, its `NodeId` by address and handler comparisons through `equals` are within run-to-run variance of the frame medians, and frames that change nothing still allocate nothing. Rejected: small structs in registers for every struct (a Tier 2 follow-up).
-- **Drop and equality through declarations** (D6, D8). `Composition`'s drop glue calls its hook through the function table, and `HandlerId`'s `==` calls its `equals` operator, in every equality glue holding one; the backend has no special case for either.
+- **Drop and equality through declarations** (D6, D8). `Composition`'s drop glue calls its hook through the function table, and `HandlerId`'s `==` calls its `equals` operator, in every equality glue holding one; the backend has no special case for either. (`HandlerId`'s `equals` operator went with `shareable-handlers` D10, below: a handle compares as a word, so a `Modifier`'s equality glue runs no program code.)
+
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Attached values are one word** (D12). A 32-bit index and a 32-bit generation, never zero, passed as a word, with no drop or clone glue and equality comparing words (a nullable has a tag; a zero-word niche is a follow-up). A keepable closure registered alone is built in the frame and passed with `framed = 1`, the runtime duplicating it only for a new entry; any other value is moved into the registration. A call goes through `prism_compose_handler`, which validates the handle and copies the descriptor and environment out, then through the descriptor's slot; a plain view is per-type glue `<module>#call-handler(<type>)` with the handle as its environment word. Kept attached arguments have an 8-byte slot record; contracts and fingerprints tell attached types from plain ones. Rejected: environments always heap-allocated (allocations in steady state). Cost: one runtime call per registration and per call, one glue function per lent type.
