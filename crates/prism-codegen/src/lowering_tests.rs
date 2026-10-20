@@ -1229,9 +1229,9 @@ fn function_ir<'d>(dump: &'d str, symbol: &str) -> &'d str {
     &rest[..end]
 }
 
-/// code-generation: "Comparing handler ids" (`compose-library-in-prism` D8): `==` of two
-/// `HandlerId`s and the comparison of a struct holding one call `HandlerId`'s `equals`
-/// operator through its slot, which compares the handlers through `prism_ui_handlers_equal`.
+/// D10 of `shareable-handlers`: a `HandlerId` is the word of its handler's handle, so `==` of
+/// two ids and the comparison of a struct holding one compare words inline, calling no
+/// operator and no runtime entry.
 #[test]
 fn comparing_handler_ids() {
     let source = "package prism.compose\n\
@@ -1251,22 +1251,12 @@ fn comparing_handler_ids() {
         ("prism/compose/test", source),
     ]);
     let dump = crate::dump::dump_file(&files[2]).expect("it lowers");
-    let equals = "prism/compose/ui.HandlerId.equals#slot";
-    let same = function_ir(&dump, "prism/compose/test::same");
-    assert!(
-        same.contains(equals) && same.contains("call_indirect"),
-        "{}",
-        same
-    );
-    assert!(!same.contains("prism_ui_handlers_equal"), "{}", same);
-    // The comparison of two `Pair`s, inline here, compares their handler ids the same way.
-    let pairs = function_ir(&dump, "prism/compose/test::pairs");
-    assert!(pairs.contains(equals), "{}", pairs);
-    assert!(!pairs.contains("prism_ui_handlers_equal"), "{}", pairs);
-    // The operator itself calls the UI runtime's entry.
-    let ui = crate::dump::dump_file(&files[1]).expect("it lowers");
-    let operator = function_ir(&ui, "prism/compose/ui::prism/compose/ui.HandlerId.equals");
-    assert!(operator.contains("prism_ui_handlers_equal"), "{}", operator);
+    for function in ["prism/compose/test::same", "prism/compose/test::pairs"] {
+        let ir = function_ir(&dump, function);
+        assert!(ir.contains("icmp eq"), "{}", ir);
+        assert!(!ir.contains("call_indirect"), "{}", ir);
+        assert!(!ir.contains("HandlerId.equals"), "{}", ir);
+    }
 }
 
 /// Every UI entry point is found by the backend's lookup and resolved by the JIT's linker.

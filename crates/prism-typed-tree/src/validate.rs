@@ -202,7 +202,10 @@ impl Validator<'_> {
                 for ((name, ty), default) in f.parameters.iter().zip(&self.body.defaults) {
                     if let Some(default) = default {
                         self.expression(*default);
-                        self.expect_type(*default, ty, &format!("default of '{}'", name));
+                        // The default of an `attached` parameter is the plain function value
+                        // its call attaches (D2 of `shareable-handlers`).
+                        let ty = ty.unattached();
+                        self.expect_type(*default, &ty, &format!("default of '{}'", name));
                     }
                 }
                 self.composable.pop();
@@ -700,6 +703,27 @@ impl Validator<'_> {
                         }
                     }
                     CoercionKind::Subtype => {}
+                    // An attach gives the attached form of the plain function value it takes,
+                    // and a plain view the plain form of the attached value it lends.
+                    CoercionKind::Attach { .. } => {
+                        if !ty.is_attached() && self.error_free {
+                            self.report(format!("attach {} is not of an attached type", id.0));
+                        }
+                        self.expect_type(*value, &ty.unattached(), "attached value");
+                    }
+                    CoercionKind::PlainView => {
+                        if value_ty.as_ref().is_some_and(|t| !t.is_attached()) && self.error_free {
+                            self.report(format!("plain view {} of a value not attached", id.0));
+                        }
+                        if let Some(value_ty) = value_ty {
+                            if ty != value_ty.unattached() && self.error_free {
+                                self.report(format!(
+                                    "plain view {} is not of the plain form of its value",
+                                    id.0
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             ExpressionKind::Call(call) => {

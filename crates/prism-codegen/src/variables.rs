@@ -227,7 +227,10 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
-        | Rvalue::Subtype(operand) => operand_reads(operand, read),
+        | Rvalue::Subtype(operand)
+        | Rvalue::Attach(operand)
+        | Rvalue::PlainView(operand) => operand_reads(operand, read),
+        Rvalue::Handle(place) => place_reads(place, read),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_reads(left, read);
             operand_reads(right, read);

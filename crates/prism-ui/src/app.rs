@@ -32,6 +32,7 @@ use crate::applier::UiApplier;
 use crate::draw::DisplayList;
 use crate::dump::{dump_display_list, dump_tree};
 use crate::error::{UiResult, APP_RUNNING, NO_WINDOW_SYSTEM};
+use crate::handle::HandlerId;
 use crate::handlers::release_functions;
 use crate::headless::{
     missing_kind, missing_target, no_focus, resolve_kind_target, resolve_text_target,
@@ -46,10 +47,10 @@ use crate::runtime;
 use crate::script::{ScriptCommand, ScriptLine, ScriptTarget};
 use crate::statistics::{FrameStatistics, Stage};
 use crate::text::TextMeasurer;
-use crate::thread::{install_tree, release_dropped, with_state, RunningApp, State};
+use crate::thread::{install_tree, release_dropped, with_state, RunningApp};
 use prism_compose::{Composition, Handle, RootContent};
 use prism_runtime::allocation_counter::thread_counts;
-use prism_runtime::{reload, FunctionValue};
+use prism_runtime::reload;
 use std::time::{Duration, Instant};
 
 /// What an app did, for tests of idling.
@@ -96,19 +97,20 @@ pub struct App {
 const SETTLE_ROUNDS: usize = 8;
 
 /// Runs an app titled `title` of `width` × `height` with the configured host, composing
-/// `content`, which it owns, until the host's events end. Its layout modifiers are measured by
-/// `element_measurer`, `/prism/compose/ui`'s, which it owns too (D2 of `layout-in-prism`).
+/// `content`, which its composition takes, until the host's events end. Its layout modifiers
+/// are measured by the handler `element_measurer`, `/prism/compose/ui`'s (D2 of
+/// `layout-in-prism`).
 pub fn run_app(
     title: &str,
     width: i64,
     height: i64,
     content: impl Into<RootContent>,
-    element_measurer: FunctionValue,
+    element_measurer: HandlerId,
 ) -> UiResult<()> {
     let content = content.into();
     let called = Instant::now();
     let refuse = |content: RootContent, element_measurer, error| {
-        release_functions(&mut vec![content.into_function(), element_measurer]);
+        release_content(content, element_measurer);
         Err(error)
     };
     if with_state(|state| state.app.is_some()) {
@@ -145,8 +147,22 @@ pub fn run_app_with(
         measurer,
         content.into(),
         Instant::now(),
-        crate::test_support::element_measurer(),
+        crate::test_support::element_measurer_handler(),
     )
+}
+
+/// Releases the content and element measurer of an app that does not start: a function value
+/// the app was given, or a handler a temporary still owns.
+fn release_content(content: RootContent, element_measurer: HandlerId) {
+    match content {
+        RootContent::Word(function) | RootContent::Composable(function) => {
+            release_functions(&mut vec![function])
+        }
+        RootContent::Handler(handler) => {
+            prism_compose::handlers::release_temporary(handler);
+        }
+    }
+    crate::handlers::release(element_measurer);
 }
 
 /// [`run_app_with`] of an app whose `runApp` was called at `called`.
@@ -155,7 +171,7 @@ fn run_app_from(
     measurer: Box<dyn TextMeasurer>,
     content: RootContent,
     called: Instant,
-    element_measurer: FunctionValue,
+    element_measurer: HandlerId,
 ) -> UiResult<Counters> {
     // Reloads wait for the frame loop's reload point while the app runs, and apply at the
     // program's next call again once it ends, a pending one included (D2 of
@@ -171,7 +187,7 @@ fn run_deferring(
     measurer: Box<dyn TextMeasurer>,
     content: RootContent,
     called: Instant,
-    element_measurer: FunctionValue,
+    element_measurer: HandlerId,
 ) -> UiResult<Counters> {
     // Recompositions are counted only for a script that dumps them (D14 of
     // `strong-skipping`), from the first composition on.
@@ -231,22 +247,22 @@ impl App {
             measurer,
             content.into(),
             Instant::now(),
-            crate::test_support::element_measurer(),
+            crate::test_support::element_measurer_handler(),
         )
     }
 
     /// Starts an app whose `runApp` was called at `called`, measuring its frames when frame
-    /// statistics are on: the first frame holds the first composition. The app owns
-    /// `element_measurer` until it ends.
+    /// statistics are on: the first frame holds the first composition. The app measures its
+    /// layout modifiers with the handler `element_measurer` until it ends.
     fn start_at(
         host: Box<dyn Host>,
         measurer: Box<dyn TextMeasurer>,
         content: RootContent,
         called: Instant,
-        element_measurer: FunctionValue,
+        element_measurer: HandlerId,
     ) -> UiResult<App> {
         if with_state(|state| state.app.is_some()) {
-            release_functions(&mut vec![content.into_function(), element_measurer]);
+            release_content(content, element_measurer);
             return Err(APP_RUNNING);
         }
         let run_started = crate::host::frame_statistics();
@@ -355,15 +371,8 @@ impl App {
         &self.list
     }
 
-    /// What the end of each pass does: release the unclaimed handler entries and drop what
-    /// was released, outside every borrow.
+    /// What the end of each pass does: drop what the toolkit gave up, outside every borrow.
     fn end_of_pass(&mut self) {
-        with_state(|state| {
-            let State {
-                handlers, drops, ..
-            } = state;
-            handlers.release_unclaimed(drops);
-        });
         release_dropped();
         self.counters.passes += 1;
     }
@@ -558,10 +567,10 @@ impl App {
         let Some(action) = action else {
             return;
         };
-        let function = with_state(|state| state.handlers.function(action.handler()));
+        let function = crate::handlers::function(action.handler());
         if let Some(function) = function {
-            // SAFETY: the entry is live and its type was checked when its node claimed it; no
-            // pass or release runs before the call returns.
+            // SAFETY: the entry is live and its kind was checked when its node was given it;
+            // no pass or release runs before the call returns.
             runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
         }
     }
@@ -713,8 +722,8 @@ impl App {
         Ok(())
     }
 
-    /// Ends the app: disposes of its composition, then releases every handler entry and node
-    /// left, and the tree.
+    /// Ends the app: disposes of its composition, then releases every node left, and the
+    /// tree.
     pub fn finish(self) {
         let _ = Composition::dispose(self.composition);
         release_dropped();
@@ -722,18 +731,14 @@ impl App {
     }
 
     fn release_state() {
-        with_state(|state| {
-            let State {
-                tree,
-                handlers,
-                drops,
-                ..
-            } = state;
-            tree.release_all(handlers, drops);
-            handlers.release_all(drops);
-            drops.extend(state.layout.element_measurer.take());
+        let element_measurer = with_state(|state| {
+            state.tree.release_all();
             state.app = None;
+            state.layout.element_measurer.take()
         });
+        if let Some(element_measurer) = element_measurer {
+            crate::handlers::release(element_measurer);
+        }
         release_dropped();
         install_tree(0, 0);
     }
@@ -805,7 +810,7 @@ mod tests {
     /// `Button(onClick) { Text(label) }` as material3 builds it, keyed `key`.
     fn button(k: Composer, key: i64, label: &str, on_click: FunctionValue) {
         let node = node_group(k, key, 3);
-        let handler = setters::register(HandlerKind::Click, on_click).unwrap();
+        let handler = registered(HandlerKind::Click, on_click).unwrap();
         let chain = ModifierMirror::encode(&[
             background(0xFF67_50A4, Shape::new(0, 50)),
             clickable(handler, true, Some(Role::Button)),
@@ -977,10 +982,13 @@ mod tests {
     }
 
     #[test]
-    fn unclaimed_handlers_are_released_after_their_pass() {
+    fn replaced_handlers_are_released_after_their_pass() {
         reset_drops();
-        // Each pass registers a handler owning its environment: the node takes the new one
-        // and releases the old, as the scenario "Replaced handlers are freed" does.
+        // Each pass registers two handlers owning their environments, never equal to the last
+        // pass's: each gets a new handle, and the replaced ones are released at the end of the
+        // pass, in the order they were replaced, as the scenario "Replaced handlers are freed"
+        // does (D5 and D6 of `shareable-handlers`); the group releases the last ones when the
+        // app ends.
         let passes = Rc::new(Cell::new(0));
         let seen = passes.clone();
         let (host, _) = scripted(vec![
@@ -998,10 +1006,9 @@ mod tests {
                 seen.set(pass + 1);
                 let node = node_group(k, 1, 3);
                 let kept =
-                    setters::register(HandlerKind::Click, handler(names[pass], invalidate_app))
-                        .unwrap();
-                // A handler made in the pass and never claimed.
-                setters::register(HandlerKind::Click, handler("unclaimed", || {})).unwrap();
+                    registered(HandlerKind::Click, handler(names[pass], invalidate_app)).unwrap();
+                // A handler made in the pass and given to no node.
+                registered(HandlerKind::Click, handler("unclaimed", || {})).unwrap();
                 let chain = ModifierMirror::encode(&[size(20, 20), clickable(kept, true, None)]);
                 setters::set_modifier(node, &chain).unwrap();
                 k.end_group().unwrap();
@@ -1012,18 +1019,20 @@ mod tests {
         assert_eq!(
             drops(),
             [
-                "drop unclaimed",
                 "drop first",
                 "drop unclaimed",
                 "drop second",
                 "drop unclaimed",
-                "drop third"
+                "drop third",
+                "drop unclaimed"
             ]
         );
     }
 
+    /// D5 of `shareable-handlers`: a group that makes an equal handler again at the same
+    /// position keeps its handle.
     #[test]
-    fn equal_one_word_handlers_are_one_entry() {
+    fn equal_handlers_keep_their_handles() {
         let held = Rc::new(RefCell::new(Vec::new()));
         let record = held.clone();
         let (host, _) = scripted(Vec::new());
@@ -1032,15 +1041,13 @@ mod tests {
             Box::new(FixedAdvanceMetrics),
             content(move |k| {
                 let node = node_group(k, 1, 3);
-                let id = setters::register(HandlerKind::Click, inline_handler(7)).unwrap();
+                let id = registered(HandlerKind::Click, inline_handler(7)).unwrap();
                 let chain = ModifierMirror::encode(&[size(20, 20), clickable(id, true, None)]);
                 setters::set_modifier(node, &chain).unwrap();
-                record.borrow_mut().push(with_state(|state| {
-                    (
-                        state.tree.node(node).unwrap().chain[1].element.handler(),
-                        state.handlers.len(),
-                    )
-                }));
+                record.borrow_mut().push((
+                    with_state(|state| state.tree.node(node).unwrap().chain[1].element.handler()),
+                    prism_compose::handlers::live_count(),
+                ));
                 k.end_group().unwrap();
             }),
         )
@@ -1048,13 +1055,14 @@ mod tests {
         app.settle().unwrap();
         invalidate_app();
         app.settle().unwrap();
-        // The box's measure policy, capture-free, is the other entry, kept the same way.
-        assert_eq!(with_state(|state| state.handlers.len()), 2);
-        let first = held.borrow()[0].0;
+        // The box's measure policy, capture-free, is kept the same way, beside the app's
+        // element measurer.
+        let (first, live) = held.borrow()[0];
+        assert_eq!(live, 3);
         assert_eq!(
             *held.borrow(),
-            [(first, 2), (first, 2)],
-            "the second registration gives the node's entry"
+            [(first, live), (first, live)],
+            "the second registration gives the first one's handle"
         );
         let (calls, _) = inline_calls();
         app.handle(HostEvent::Press(10, 10)).unwrap();
@@ -1076,8 +1084,7 @@ mod tests {
                 button(k, 10, "a", handler("a", || {}));
                 button(k, 20, "b", handler("b", || {}));
                 let field = NodeId(k.start_node_group(30, 6).unwrap().0);
-                let edit =
-                    setters::register(HandlerKind::Text, text_handler("edit", |_| {})).unwrap();
+                let edit = registered(HandlerKind::Text, text_handler("edit", |_| {})).unwrap();
                 setters::set_on_value_change(field, edit).unwrap();
                 k.end_group().unwrap();
                 k.end_group().unwrap();
@@ -1089,9 +1096,9 @@ mod tests {
         assert_eq!(dropped, ["drop a", "drop b", "drop edit"]);
         with_state(|state| {
             assert!(state.tree.is_empty());
-            assert!(state.handlers.is_empty());
             assert!(state.app.is_none());
         });
+        assert_eq!(prism_compose::handlers::live_count(), 0);
         assert_eq!(prism_compose::live_compositions_report(), None);
     }
 
@@ -1109,7 +1116,7 @@ mod tests {
                 let current = state.borrow().clone();
                 setters::set_text(field, &current).unwrap();
                 let writer = state.clone();
-                let edit = setters::register(
+                let edit = registered(
                     HandlerKind::Text,
                     text_handler("edit", move |text| {
                         *writer.borrow_mut() = text.to_string();
@@ -1360,7 +1367,7 @@ mod tests {
                 800,
                 600,
                 handler("content", || {}),
-                element_measurer()
+                element_measurer_handler()
             ),
             Err(NO_WINDOW_SYSTEM)
         );
@@ -1383,12 +1390,17 @@ mod tests {
                     1,
                     "nest",
                     handler("nest", move || {
-                        *result.borrow_mut() =
-                            Some(run_app("Prism", 1, 1, content(|_| {}), element_measurer()));
+                        *result.borrow_mut() = Some(run_app(
+                            "Prism",
+                            1,
+                            1,
+                            content(|_| {}),
+                            element_measurer_handler(),
+                        ));
                     }),
                 );
             }),
-            element_measurer(),
+            element_measurer_handler(),
         )
         .unwrap();
         assert_eq!(nested.borrow_mut().take(), Some(Err(APP_RUNNING)));
@@ -1413,7 +1425,7 @@ mod tests {
                     1,
                     1,
                     handler("inner", || {}),
-                    element_measurer(),
+                    element_measurer_handler(),
                 ));
             }),
         )
@@ -1432,7 +1444,7 @@ mod tests {
     fn handlers_and_setters_outside_the_app() {
         install_tree(1, 1);
         assert_eq!(
-            setters::register(HandlerKind::Click, inline_handler(0)),
+            registered(HandlerKind::Click, inline_handler(0)),
             Err(HANDLER_WITHOUT_APP)
         );
         // A handler of the app sets a property outside composition.
@@ -1449,7 +1461,7 @@ mod tests {
                 remembered.set(id);
                 let node = remembered.clone();
                 let record = record.clone();
-                let handler = setters::register(
+                let handler = registered(
                     HandlerKind::Click,
                     handler("set", move || {
                         *record.borrow_mut() = Some(setters::set_text(node.get(), "x"));
@@ -1539,10 +1551,17 @@ mod tests {
             1,
             1,
             counter(count.clone(), log()),
-            element_measurer(),
+            element_measurer_handler(),
         )
         .unwrap();
-        run_app("Prism", 1, 1, counter(count, log()), element_measurer()).unwrap();
+        run_app(
+            "Prism",
+            1,
+            1,
+            counter(count, log()),
+            element_measurer_handler(),
+        )
+        .unwrap();
         crate::host::set_final_frame_sink(None);
         configure(HostConfiguration::None);
         // Lines are 30 high: the button starts at 16 + 30 + 8, and its row is 30 + 16 high.

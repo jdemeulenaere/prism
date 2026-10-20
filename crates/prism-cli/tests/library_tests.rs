@@ -635,8 +635,8 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
 
 /// standard-library: "The public UI declarations" (`compose-library-in-prism` D8 to D10): the
 /// ABI of `/prism/compose/ui` exports `runApp` with a default for each of its first three
-/// parameters, `HandlerId` with its `equals` operator, and the unit properties, and none of
-/// the `package` node layer.
+/// parameters, `HandlerId` without an `equals` operator (D10 of `shareable-handlers`), and the
+/// unit properties, and none of the `package` node layer.
 #[test]
 fn the_public_ui_declarations() {
     use prism_abi::ExportedSymbol;
@@ -685,11 +685,7 @@ fn the_public_ui_declarations() {
         .filter(|symbol| visibility(symbol) == Visibility::Public)
         .filter_map(ExportedSymbol::declaration_text)
         .collect();
-    for expected in [
-        "public val Int.dp: Dp",
-        "public val Int.sp: TextUnit",
-        "public operator fun HandlerId.equals(other: &HandlerId): Bool",
-    ] {
+    for expected in ["public val Int.dp: Dp", "public val Int.sp: TextUnit"] {
         assert!(
             public.iter().any(|text| text == expected),
             "{} in {:?}",
@@ -697,6 +693,13 @@ fn the_public_ui_declarations() {
             public
         );
     }
+    // A handler id is the word of its handle, compared as such: no `equals` operator (D10 of
+    // `shareable-handlers`).
+    assert!(
+        !public.iter().any(|text| text.contains("HandlerId.equals")),
+        "{:?}",
+        public
+    );
     // `HandlerId` is a public struct over a `package` word (`compose-library-in-prism` D8).
     let handler = abi
         .symbols

@@ -29,7 +29,7 @@
 use crate::error::{raise, UiResult};
 use crate::geometry::{Constraints, Size, UNBOUNDED};
 use crate::handle::{HandlerId, NodeId};
-use crate::handlers::{release_functions, HandlerKind, HandlerTable};
+use crate::handlers::{self, HandlerKind};
 use crate::layout::{self, Layout, Position};
 use crate::modifier::{Element, ElementMirror};
 use crate::node::NodeKind;
@@ -212,6 +212,44 @@ pub fn inline_handler(word: u64) -> FunctionValue {
     }
 }
 
+static PAIR_SLOT: AtomicUsize = AtomicUsize::new(0);
+static PAIR_DESCRIPTOR: Descriptor = Descriptor {
+    slot: &PAIR_SLOT,
+    drop_environment: Some(drop_pair),
+    equals_environment: Some(pairs_equal),
+    duplicate_environment: Some(duplicate_pair),
+};
+
+unsafe extern "C" fn call_pair(environment: *mut u8) {
+    let [a, b] = *(environment as *const [u64; 2]);
+    INLINE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    INLINE_LAST.with(|last| last.set(a + b));
+}
+
+unsafe extern "C" fn pairs_equal(a: *const u8, b: *const u8) -> u8 {
+    (*(a as *const [u64; 2]) == *(b as *const [u64; 2])) as u8
+}
+
+unsafe extern "C" fn duplicate_pair(environment: *const u8) -> *mut u8 {
+    Box::into_raw(Box::new(*(environment as *const [u64; 2]))) as *mut u8
+}
+
+unsafe extern "C" fn drop_pair(environment: *mut u8) {
+    drop(Box::from_raw(environment as *mut [u64; 2]))
+}
+
+/// A keepable `() -> Unit` handler whose environment, two `Copy` words, is `environment` in
+/// the caller's frame, as generated code builds a registration's keepable environment (D12 of
+/// `shareable-handlers`): register it framed, and the table duplicates it only when it keeps a
+/// new entry. Its calls are counted with [`inline_handler`]'s, the last word their sum.
+pub fn framed_pair_handler(environment: &[u64; 2]) -> FunctionValue {
+    PAIR_SLOT.store(call_pair as *const () as usize, Ordering::Release);
+    FunctionValue {
+        descriptor: &PAIR_DESCRIPTOR,
+        environment: environment as *const [u64; 2] as *mut u8,
+    }
+}
+
 /// How many times inline handlers were called on this thread, and the word of the last one.
 pub fn inline_calls() -> (u64, u64) {
     (INLINE_CALLS.with(Cell::get), INLINE_LAST.with(Cell::get))
@@ -324,11 +362,10 @@ pub fn toggleable(handler: HandlerId, value: bool, enabled: bool, role: Option<R
     }
 }
 
-/// A tree built from Rust, with its handler table.
+/// A tree built from Rust, with the handlers it registered, which it releases when dropped.
 pub struct TreeBuilder {
     pub tree: UiTree,
-    pub handlers: HandlerTable,
-    drops: Vec<FunctionValue>,
+    handlers: Vec<HandlerId>,
     /// The element measurer its layouts use, [`element_measurer`] unless a test gives another.
     pub steps: fn() -> FunctionValue,
 }
@@ -338,8 +375,7 @@ impl TreeBuilder {
     pub fn new(width: i64, height: i64) -> TreeBuilder {
         TreeBuilder {
             tree: UiTree::new(width, height),
-            handlers: HandlerTable::new(),
-            drops: Vec::new(),
+            handlers: Vec::new(),
             steps: element_measurer,
         }
     }
@@ -362,33 +398,26 @@ impl TreeBuilder {
 
     /// Gives `node` the measure policy `function`.
     pub fn set_policy(&mut self, node: NodeId, function: FunctionValue) -> &mut Self {
-        let id = self.handlers.register(HandlerKind::Measure, function);
-        let equal = self
-            .tree
-            .measure_policy_pair(node, id)
-            .is_some_and(|(named, current)| self.handlers.equal(named, current));
-        self.tree
-            .set_measure_policy(node, id, equal, &mut self.handlers, &mut self.drops)
-            .unwrap();
-        release_functions(&mut self.drops);
+        let id = self.register(HandlerKind::Measure, function);
+        self.tree.set_measure_policy(node, id);
         self
     }
 
-    /// Runs `f` with this tree and handler table as the thread's, as an app's are, and its
-    /// element measurer as the app's, so that the layout pass and the policies and steps it
-    /// calls reach them.
+    /// Runs `f` with this tree as the thread's, as an app's is, and its element measurer as
+    /// the app's, so that the layout pass and the policies and steps it calls reach them.
     pub fn installed<R>(&mut self, f: impl FnOnce() -> R) -> R {
-        let mut steps = Some((self.steps)());
+        let steps = handlers::register(HandlerKind::ElementMeasurer, (self.steps)());
+        let mut installed = Some(steps);
         let mut swap = |builder: &mut TreeBuilder| {
             crate::thread::with_state(|state| {
                 std::mem::swap(&mut state.tree, &mut builder.tree);
-                std::mem::swap(&mut state.handlers, &mut builder.handlers);
-                std::mem::swap(&mut state.layout.element_measurer, &mut steps);
+                std::mem::swap(&mut state.layout.element_measurer, &mut installed);
             })
         };
         swap(self);
         let result = f();
         swap(self);
+        handlers::release(steps);
         result
     }
 
@@ -417,12 +446,9 @@ impl TreeBuilder {
         node
     }
 
-    /// Sets `node`'s chain, claiming its handlers.
+    /// Sets `node`'s chain, which names its handlers.
     pub fn chain(&mut self, node: NodeId, elements: &[Element]) -> &mut Self {
-        self.tree
-            .set_chain_comparing(node, elements, &mut self.handlers, &mut self.drops)
-            .unwrap();
-        release_functions(&mut self.drops);
+        self.tree.set_chain(node, elements).unwrap();
         self
     }
 
@@ -457,21 +483,22 @@ impl TreeBuilder {
         self
     }
 
-    /// Registers `function` as a handler of `kind`, pending.
+    /// Registers `function` as a handler of `kind`, which the builder releases when dropped.
     pub fn register(&mut self, kind: HandlerKind, function: FunctionValue) -> HandlerId {
-        self.handlers.register(kind, function)
+        let id = handlers::register(kind, function);
+        self.handlers.push(id);
+        id
+    }
+
+    /// Releases the handler `id` the builder registered.
+    pub fn release(&mut self, id: HandlerId) {
+        self.handlers.retain(|handler| *handler != id);
+        handlers::release(id);
     }
 
     /// Gives a text field its value-change handler.
     pub fn on_value_change(&mut self, node: NodeId, handler: HandlerId) -> &mut Self {
-        let equal = self
-            .tree
-            .value_change_pair(node, handler)
-            .is_some_and(|(named, current)| self.handlers.equal(named, current));
-        self.tree
-            .set_on_value_change(node, handler, equal, &mut self.handlers, &mut self.drops)
-            .unwrap();
-        release_functions(&mut self.drops);
+        self.tree.set_on_value_change(node, handler);
         self
     }
 
@@ -483,9 +510,10 @@ impl TreeBuilder {
 
 impl Drop for TreeBuilder {
     fn drop(&mut self) {
-        self.tree.release_all(&mut self.handlers, &mut self.drops);
-        self.handlers.release_all(&mut self.drops);
-        release_functions(&mut self.drops);
+        self.tree.release_all();
+        for id in std::mem::take(&mut self.handlers) {
+            handlers::release(id);
+        }
     }
 }
 
@@ -562,7 +590,10 @@ pub fn run_in_child(test: &str, child: fn() -> !) -> std::process::Output {
 pub fn node_group(k: prism_compose::Composer, key: i64, kind: i64) -> NodeId {
     let node = NodeId(k.start_node_group(key, kind).unwrap().0);
     if let Some(policy) = NodeKind::from_code(kind).and_then(policy) {
-        let id = crate::setters::register_measure_policy(policy).unwrap();
+        // Registered during the pass, the policy belongs to the node's group, as a toolkit
+        // layout's does (D4 of `shareable-handlers`).
+        let handle = unsafe { prism_compose::handlers::register(policy, false) };
+        let id = crate::setters::register_measure_policy(HandlerId(handle.word())).unwrap();
         crate::setters::set_measure_policy(node, id).unwrap();
     }
     node
@@ -983,6 +1014,22 @@ pub fn element_measurer() -> FunctionValue {
         descriptor: &STEP_DESCRIPTOR,
         environment: std::ptr::null_mut(),
     }
+}
+
+/// Registers `function` as generated code registers an attached value given to a toolkit
+/// parameter, then tags it as `prism_ui_register_*` does: during a pass, the innermost group
+/// owns it (D4 of `shareable-handlers`); outside one, a temporary does, which leaks it unless
+/// released.
+pub fn registered(kind: HandlerKind, function: FunctionValue) -> UiResult<HandlerId> {
+    // SAFETY: the caller gives up a live function value.
+    let handle = unsafe { prism_compose::handlers::register(function, false) };
+    crate::setters::register(kind, HandlerId(handle.word()))
+}
+
+/// [`element_measurer`] registered as a handler a temporary owns, as `runApp`'s element measurer
+/// is registered for its call (D11 of `shareable-handlers`): the app releases it when it ends.
+pub fn element_measurer_handler() -> HandlerId {
+    handlers::register(HandlerKind::ElementMeasurer, element_measurer())
 }
 
 /// The share of the maximum `fraction` gives, truncated toward zero, 0 for NaN, saturated: as

@@ -218,14 +218,15 @@ compose fun main::Counter(): Unit @10:1
                 argument style: default
             expression @14:9
               call compose prism/compose/material3::Button: Unit @14:9
-                argument onClick: closure () captures [weak %0 *c] (owning: passed to an attached parameter here @14:26): () -> Unit @14:26
-                  block: Unit @14:28
-                    compound-assign + @14:28
-                      target: state place: Int @14:28
-                        handle: borrow (receiver): &MutableState<Int> @14:28
-                          deref: MutableState<Int> @14:28
-                            local %0 c: &MutableState<Int> @14:28
-                      value: literal 1: Int @14:39
+                argument onClick: coerce attach: attached () -> Unit @14:26
+                  closure () captures [weak %0 *c] (owning: passed to an attached parameter here @14:26): () -> Unit @14:26
+                    block: Unit @14:28
+                      compound-assign + @14:28
+                        target: state place: Int @14:28
+                          handle: borrow (receiver): &MutableState<Int> @14:28
+                            deref: MutableState<Int> @14:28
+                              local %0 c: &MutableState<Int> @14:28
+                        value: literal 1: Int @14:39
                 argument modifier: default
                 argument enabled: default
                 argument shape: default
@@ -248,7 +249,8 @@ fun main::main(): Unit @17:1
         argument title: default
         argument width: literal 400: Int @17:29
         argument height: literal 300: Int @17:43
-        argument content: closure compose (): compose () -> Unit @17:48
-          block: Unit @17:50
-            expression @17:50
-              call compose main::Counter: Unit @17:50
+        argument content: coerce attach taken by the composition: attached compose () -> Unit @17:48
+          closure compose (): compose () -> Unit @17:48
+            block: Unit @17:50
+              expression @17:50
+                call compose main::Counter: Unit @17:50

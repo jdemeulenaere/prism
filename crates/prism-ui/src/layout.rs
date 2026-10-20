@@ -173,10 +173,10 @@ pub struct LayoutState {
     composition: Option<Handle>,
     /// Whether the pass changed a node's size, position, content or element bounds.
     changed: bool,
-    /// The element measurer of the running app, `/prism/compose/ui`'s `measureElement`, which
-    /// `runApp` gives the runtime (D2 of `layout-in-prism`): the app installs it and releases
-    /// it when it ends.
-    pub element_measurer: Option<FunctionValue>,
+    /// The element measurer of the running app, `/prism/compose/ui`'s `measureElement`, a
+    /// handler that `runApp` gives the runtime (D2 of `layout-in-prism`, D11 of
+    /// `shareable-handlers`): the app installs it while it runs.
+    pub element_measurer: Option<crate::handle::HandlerId>,
 }
 
 impl LayoutState {
@@ -400,18 +400,14 @@ fn next_from(state: &mut State, position: Position, c: Constraints) -> UiResult<
         let entry = node.chain[element];
         let (function, encoded) = match entry.element {
             Element::Layout { handler } => (
-                state
-                    .handlers
-                    .function(handler)
-                    .ok_or(crate::error::STALE_HANDLER)?,
+                crate::handlers::function(handler).ok_or(crate::error::STALE_HANDLER)?,
                 None,
             ),
             _ => (
                 state
                     .layout
                     .element_measurer
-                    .as_ref()
-                    .map(runtime::borrowed)
+                    .and_then(crate::handlers::function)
                     .expect("a layout modifier measured without an app's element measurer"),
                 Some(ElementMirror::encode(&entry.element)),
             ),
@@ -739,16 +735,11 @@ fn native_content(state: &mut State, id: NodeId, c: Constraints) -> Size {
 /// the content's last origin, and lends its children as measurables, in the buffer of the
 /// frame's depth.
 fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<PolicyCall> {
-    let State {
-        tree,
-        handlers,
-        layout,
-        ..
-    } = state;
+    let State { tree, layout, .. } = state;
     let node = tree.node(id).unwrap();
     let function = node
         .policy
-        .and_then(|policy| handlers.function(policy))
+        .and_then(crate::handlers::function)
         .ok_or(NO_POLICY)?;
     let element = node.chain.len();
     let origin = (node.content.x, node.content.y);
@@ -1539,10 +1530,8 @@ mod tests {
                 5 => {
                     // Remove and release a subtree.
                     let parent = b.tree.node(node).unwrap().parent.unwrap();
-                    let mut drops = Vec::new();
                     b.tree.remove(parent, node);
-                    b.tree.release(node, &mut b.handlers, &mut drops);
-                    crate::handlers::release_functions(&mut drops);
+                    b.tree.release(node);
                 }
                 6 => {
                     // Insert a text after the node.

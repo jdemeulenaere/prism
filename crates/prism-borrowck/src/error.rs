@@ -83,6 +83,9 @@ pub enum AttachedHolder {
     Closure(Option<String>),
     /// A composition whose content captures the state `name` weakly.
     Composition(Option<String>),
+    /// An attached value made for a call outside composable code, or a composition holding
+    /// one, when `composition` (D8 of `shareable-handlers`).
+    Registration { composition: bool },
 }
 
 /// What makes an escaping function value hold a borrow (D6 of `escaping-closures`).
@@ -269,6 +272,13 @@ impl BorrowError {
                         "a composition whose content captures {} weakly cannot be stored here",
                         quoted(name)
                     ),
+                    AttachedHolder::Registration { composition: false } => {
+                        "the handler made for this call cannot escape: an attached function value is kept only by the composition".to_string()
+                    }
+                    AttachedHolder::Registration { composition: true } => {
+                        "a composition holding a handler made for a call cannot be stored here"
+                            .to_string()
+                    }
                 }
             }
             BorrowErrorKind::UntiedBorrowReturn { parameter, reason } => {

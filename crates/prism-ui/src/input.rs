@@ -254,7 +254,8 @@ mod tests {
     }
 
     fn perform(builder: &TreeBuilder, action: Action) {
-        let function = builder.handlers.function(action.handler()).unwrap();
+        let _ = builder;
+        let function = crate::handlers::function(action.handler()).unwrap();
         unsafe { action.perform(&function) }
     }
 
@@ -558,10 +559,8 @@ mod tests {
         let mut dispatcher = Dispatcher::new();
         click(&mut dispatcher, &b, 100, 18);
         let parent = b.tree.node(field).unwrap().parent.unwrap();
-        let mut drops = Vec::new();
         b.tree.remove(parent, field);
-        b.tree.release(field, &mut b.handlers, &mut drops);
-        crate::handlers::release_functions(&mut drops);
+        b.tree.release(field);
         assert_eq!(dispatcher.focused(&b.tree), None);
         assert!(dispatcher.character(&b.tree, 'a').is_none());
     }

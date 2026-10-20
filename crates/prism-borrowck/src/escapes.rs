@@ -258,28 +258,34 @@ struct Escapes<'a> {
     closures: HashMap<LocalId, (BodyId, &'a [Capture])>,
 }
 
-/// The closure each temporary of `body` is first assigned, in block and statement order.
+/// The closure each temporary of `body` is first assigned, in block and statement order: a
+/// closure value, or the handle of a registration of one, or a copy of a registration local's
+/// handle (D13 of `shareable-handlers`), which hold what the closure holds.
 fn temporary_closures(body: &Body) -> HashMap<LocalId, (BodyId, &[Capture])> {
-    let mut closures = HashMap::new();
+    let mut closures: HashMap<LocalId, (BodyId, &[Capture])> = HashMap::new();
     for (_, block) in body.blocks.iter() {
         for statement in &block.statements {
             let StatementKind::Assign(place, rvalue) = &statement.kind else {
                 continue;
             };
-            let (
-                Some(local),
+            let Some(local) = place.as_local() else {
+                continue;
+            };
+            if body.locals[local].kind != LocalKind::Temporary {
+                continue;
+            }
+            let closure = match rvalue.as_ref() {
                 Rvalue::Closure {
                     body: closure,
                     captures,
-                },
-            ) = (place.as_local(), rvalue.as_ref())
-            else {
-                continue;
+                } => Some((*closure, captures.as_slice())),
+                Rvalue::Attach(Operand::Move(source, _)) | Rvalue::Handle(source) => source
+                    .as_local()
+                    .and_then(|source| closures.get(&source).copied()),
+                _ => None,
             };
-            if body.locals[local].kind == LocalKind::Temporary {
-                closures
-                    .entry(local)
-                    .or_insert((*closure, captures.as_slice()));
+            if let Some(closure) = closure {
+                closures.entry(local).or_insert(closure);
             }
         }
     }
@@ -435,14 +441,20 @@ impl Escapes<'_> {
     }
 
     /// Whether `item` is attached rather than a borrow (D24 of `owned-state`): a loan of a weak
-    /// capture, or the input of an `attached` parameter.
+    /// capture or of a registration local (D8 of `shareable-handlers`), or the input of an
+    /// `attached` parameter.
     fn is_attached_item(&self, item: &Item) -> bool {
         match item {
             Item::Loan(loan) => matches!(
                 self.borrows.loans[*loan].kind,
                 LoanKind::Capture { weak: true, .. }
+                    | LoanKind::Borrow(prism_mir::BorrowOrigin::Registration)
             ),
-            Item::Input(local) => self.body.locals[*local].parameter_kind.is_attached(),
+            // A capture of an attached value is attached too (D1 of `shareable-handlers`).
+            Item::Input(local) => {
+                let declaration = &self.body.locals[*local];
+                declaration.parameter_kind.is_attached() || declaration.ty.is_attached_value()
+            }
         }
     }
 
@@ -602,10 +614,24 @@ impl Escapes<'_> {
                     vec!["an attached function value is kept only by the composition, which releases it with the group that passed it".to_string()],
                 )
             }
+            Item::Loan(loan)
+                if self.borrows.loans[loan].kind
+                    == LoanKind::Borrow(prism_mir::BorrowOrigin::Registration) =>
+            {
+                let composition = places::contains_keeper(ty, &self.file.types);
+                (
+                    AttachedHolder::Registration { composition },
+                    vec![Label {
+                        span: self.borrows.loans[loan].span,
+                        message: "the handler is made for this call here".to_string(),
+                    }],
+                    vec!["outside composable code, a handler made for a call is released at the end of its statement, and an attached function value is kept only by the composition".to_string()],
+                )
+            }
             Item::Loan(loan) => {
                 let loan_data = &self.borrows.loans[loan];
                 let LoanKind::Capture { closure, index, .. } = loan_data.kind else {
-                    unreachable!("an attached loan is a weak capture")
+                    unreachable!("an attached loan is a weak capture or a registration")
                 };
                 let closure_body = &self.file.bodies[closure];
                 let capture =

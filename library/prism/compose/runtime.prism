@@ -7,8 +7,9 @@
 package prism.compose
 
 // A composition: the groups, slots and nodes of one tree of composables. It is owned, neither
-// `Copy` nor `Clone`, and dropping it disposes everything it holds. It keeps the content it
-// was given, so the states that content captures stay borrowed while it is used.
+// `Copy` nor `Clone`, and dropping it disposes everything it holds. It owns the content it was
+// given, a handler it takes from the code that made it, so the states that content captures
+// stay borrowed while it is used.
 @Keeper
 public struct Composition { private val handle: Int }
 
@@ -17,7 +18,7 @@ operator mut fun Composition.drop() {
     prism_compose_dispose(handle)
 }
 
-// Starts a composition of `content` and composes it once. The composition keeps the content,
+// Starts a composition of `content` and composes it once. The composition owns the content,
 // which captures the states it uses weakly, so those states stay borrowed while the
 // composition is used.
 @DrivesComposition
@@ -103,7 +104,8 @@ public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableSt
 public intrinsic fun <T> WeakReference<T>.get(): (&T)?
 
 // Runs `effect` after the pass that composed this call, outside composition. It starts no
-// group and never skips, so every pass that calls it queues its effect.
+// group and never skips, so every pass that calls it queues its effect, a handler its caller's
+// group owns.
 @ExplicitGroupsComposable
 public compose fun SideEffect(effect: attached () -> Unit): Unit = prism_compose_side_effect(
     currentComposer(),

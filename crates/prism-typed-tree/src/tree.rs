@@ -774,6 +774,10 @@ pub enum BuiltinFunction {
     /// running it, which the compose transform reads from the body's `$composer` argument (D3
     /// of `compose-library-in-prism`). It adds no group.
     CurrentComposer,
+    /// Releases the registration an attached value's handle names, when a temporary still owns
+    /// it: what the end of a registration local calls (D8 of `shareable-handlers`). Only MIR
+    /// calls it, with the handle by copy.
+    ReleaseHandler,
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -819,6 +823,7 @@ impl BuiltinFunction {
             BuiltinFunction::StateWeak => "weak",
             BuiltinFunction::WeakGet => "get",
             BuiltinFunction::CurrentComposer => "currentComposer",
+            BuiltinFunction::ReleaseHandler => "releaseHandler",
         }
     }
 
@@ -939,6 +944,7 @@ impl BuiltinFunction {
                 | BuiltinFunction::Key
                 | BuiltinFunction::MutableStateOf
                 | BuiltinFunction::CurrentComposer
+                | BuiltinFunction::ReleaseHandler
         )
     }
 
@@ -1047,6 +1053,14 @@ pub enum CoercionKind {
     /// function-type variance. Boxes are invariant (D8 of `heap-boxes`), so no step converts
     /// one `Heap` type to another.
     Subtype,
+    /// A function value given to an `attached` parameter, moved into a registration that gives
+    /// its handle, of the attached function type (D2 and D13 of `shareable-handlers`).
+    /// `taken` when the callee drives a composition (`@DrivesComposition`), which takes the
+    /// registration as its content: it then belongs to no temporary of the caller (D8).
+    Attach { taken: bool },
+    /// An attached value lent to a plain function parameter as a value of the plain function
+    /// type that calls it, owning nothing (D3 of `shareable-handlers`).
+    PlainView,
 }
 
 /// What a [`ExpressionKind::SafeNavigation`] was written as or converts.

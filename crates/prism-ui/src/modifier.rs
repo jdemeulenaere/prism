@@ -172,6 +172,15 @@ impl Element {
         }
     }
 
+    /// The kind of the handler the element names, when it names one.
+    pub fn handler_kind(&self) -> crate::handlers::HandlerKind {
+        match self {
+            Element::Toggleable { .. } => crate::handlers::HandlerKind::Toggle,
+            Element::Layout { .. } => crate::handlers::HandlerKind::LayoutModifier,
+            _ => crate::handlers::HandlerKind::Click,
+        }
+    }
+
     /// The element naming `handler` instead.
     pub fn with_handler(mut self, new: HandlerId) -> Element {
         match &mut self {

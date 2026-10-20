@@ -40,6 +40,8 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
         Type::Struct { id, .. } if id.intrinsic().is_some() => {
             Some(Representation::Scalar(types::I64))
         }
+        // An attached function value is its handle word (D12 of `shareable-handlers`).
+        Type::Fn { attached: true, .. } => Some(Representation::Scalar(types::I64)),
         Type::String
         | Type::List(_)
         | Type::Struct { .. }
@@ -67,6 +69,7 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Reference { .. } | Type::Heap(_) => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         Type::Struct { id, .. } if id.intrinsic().is_some() => Some(types::I64),
+        Type::Fn { attached: true, .. } => Some(types::I64),
         _ => None,
     }
 }
@@ -126,11 +129,18 @@ pub fn closure_signature(body: &Body, call_conv: CallConv, pointer: MachineType)
     function_value_signature(&parameters, body.return_type(), call_conv, pointer)
 }
 
-/// Whether `ty` is a function type or a nullable of one.
+/// Whether `ty` is a function type that is not attached, or a nullable of one: a value of a
+/// descriptor and an environment.
 pub fn is_function_type(ty: &Type) -> bool {
     match ty {
-        Type::Fn { .. } => true,
-        Type::Nullable(inner) => matches!(**inner, Type::Fn { .. }),
+        Type::Fn { attached, .. } => !attached,
+        Type::Nullable(inner) => matches!(
+            **inner,
+            Type::Fn {
+                attached: false,
+                ..
+            }
+        ),
         _ => false,
     }
 }

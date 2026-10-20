@@ -398,6 +398,18 @@ impl Builder<'_> {
             Type::Nullable(inner) if !matches!(from, Type::Nullable(_)) => {
                 Rvalue::WrapNullable(self.convert_operand(operand, from, inner, span))
             }
+            // An adapter lends an attached argument to a plain parameter (D3 of
+            // `shareable-handlers`).
+            _ if from.is_attached() && !to.is_attached() => {
+                let plain = from.unattached();
+                if plain == *to {
+                    Rvalue::PlainView(operand)
+                } else {
+                    let view = self.new_temporary(plain.clone(), span);
+                    self.assign(Place::local(view), Rvalue::PlainView(operand), span);
+                    Rvalue::Subtype(Operand::Move(Place::local(view), span))
+                }
+            }
             _ => Rvalue::Subtype(operand),
         };
         let local = self.new_temporary(to.clone(), span);

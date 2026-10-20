@@ -317,6 +317,10 @@ pub(crate) struct Builder<'a> {
     /// The state places a binding's initializer borrows, with the index of the scope of that
     /// binding's block, which owns their guards.
     extended_guards: HashMap<ExpressionId, usize>,
+    /// The `attach` coercions a binding's initializer passes to its call, with the index of
+    /// the scope of that binding's block, which owns their registration locals (D8 of
+    /// `shareable-handlers`).
+    extended_registrations: HashMap<ExpressionId, usize>,
     /// Whether the guard of the state place being lowered is taken later, by the borrow of a
     /// receiver after the arguments, and that guard.
     defer_guard: bool,
@@ -379,6 +383,7 @@ impl<'a> Builder<'a> {
             weak_captures: HashSet::new(),
             state_access: state::StateAccess::Read,
             extended_guards: HashMap::new(),
+            extended_registrations: HashMap::new(),
             defer_guard: false,
             deferred_guard: None,
             reads_state: HashMap::new(),

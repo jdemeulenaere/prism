@@ -489,13 +489,19 @@ impl Codec for Type {
             Type::Fn {
                 is_compose,
                 receiver,
+                attached,
                 params,
                 kinds: parameter_kinds,
                 ret,
             } => {
-                // A function type with a receiver has its own tag, so plain ones encode as
-                // they always did.
-                encoder.u8(if *receiver { 17 } else { 14 });
+                // A function type with a receiver, or attached, has its own tag, so plain ones
+                // encode as they always did.
+                encoder.u8(match (*attached, *receiver) {
+                    (false, false) => 14,
+                    (false, true) => 17,
+                    (true, false) => 18,
+                    (true, true) => 19,
+                });
                 is_compose.encode(encoder);
                 params.encode(encoder);
                 parameter_kinds.encode(encoder);
@@ -533,8 +539,9 @@ impl Codec for Type {
                 arguments: decoder.decode()?,
             },
             13 => Type::Opaque(decoder.decode()?),
-            tag @ (14 | 17) => {
-                let receiver = tag == 17;
+            tag @ (14 | 17 | 18 | 19) => {
+                let receiver = tag == 17 || tag == 19;
+                let attached = tag >= 18;
                 let is_compose = decoder.decode()?;
                 let params: Vec<Type> = decoder.decode()?;
                 let parameter_kinds: Vec<ParameterKind> = decoder.decode()?;
@@ -544,6 +551,7 @@ impl Codec for Type {
                 Type::Fn {
                     is_compose,
                     receiver,
+                    attached,
                     params,
                     kinds: parameter_kinds,
                     ret: decoder.decode()?,
@@ -818,6 +826,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::CurrentComposer => 41,
             BuiltinFunction::IntToDouble => 42,
             BuiltinFunction::DoubleToInt => 43,
+            BuiltinFunction::ReleaseHandler => 44,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -848,6 +857,7 @@ impl Codec for BuiltinFunction {
             33 => BuiltinFunction::WeakGet,
             40 => BuiltinFunction::RangeContains,
             41 => BuiltinFunction::CurrentComposer,
+            44 => BuiltinFunction::ReleaseHandler,
             42 => BuiltinFunction::IntToDouble,
             43 => BuiltinFunction::DoubleToInt,
             _ => return None,
@@ -1226,6 +1236,7 @@ impl Codec for BorrowOrigin {
             BorrowOrigin::Guard => 7,
             BorrowOrigin::Iteration => 8,
             BorrowOrigin::StateGuard => 9,
+            BorrowOrigin::Registration => 10,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1240,6 +1251,7 @@ impl Codec for BorrowOrigin {
             7 => BorrowOrigin::Guard,
             8 => BorrowOrigin::Iteration,
             9 => BorrowOrigin::StateGuard,
+            10 => BorrowOrigin::Registration,
             _ => return None,
         })
     }
@@ -1390,6 +1402,18 @@ impl Codec for Rvalue {
                 left.encode(encoder);
                 right.encode(encoder);
             }
+            Rvalue::Attach(operand) => {
+                encoder.u8(11);
+                operand.encode(encoder);
+            }
+            Rvalue::Handle(place) => {
+                encoder.u8(12);
+                place.encode(encoder);
+            }
+            Rvalue::PlainView(operand) => {
+                encoder.u8(13);
+                operand.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1412,6 +1436,9 @@ impl Codec for Rvalue {
             },
             9 => Rvalue::Template(decoder.decode()?),
             10 => Rvalue::Bits(decoder.decode()?, decoder.decode()?, decoder.decode()?),
+            11 => Rvalue::Attach(decoder.decode()?),
+            12 => Rvalue::Handle(decoder.decode()?),
+            13 => Rvalue::PlainView(decoder.decode()?),
             _ => return None,
         })
     }
@@ -2073,6 +2100,7 @@ mod tests {
         let ty = Type::Fn {
             is_compose: true,
             receiver: true,
+            attached: false,
             params: vec![
                 Type::Reference {
                     mutable: true,

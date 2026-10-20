@@ -15,17 +15,9 @@
 use crate::error::{unknown_kind, UiResult};
 use crate::geometry::Size;
 use crate::handle::{Arena, HandlerId, NodeId};
-use crate::handlers::{HandlerKind, HandlerTable};
-use crate::modifier::{compare_elements, ChainChange, Element, CAPACITY};
+use crate::modifier::{compare_elements, ChainChange, Element};
 use crate::node::{ChainEntry, Node, NodeKind, OwnedText};
 use crate::properties::{Alignment, Arrangement, Color, TextStyle};
-use prism_runtime::FunctionValue;
-
-/// For each element of a chain, the handler it names and the other one its node holds there.
-pub type HandlerPairs = [Option<(HandlerId, HandlerId)>; CAPACITY];
-
-/// For each element of a chain, whether the two handlers of its pair are equal.
-pub type HandlerEqualities = [bool; CAPACITY];
 
 /// What a property update changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -231,14 +223,9 @@ impl UiTree {
     }
 
     /// Releases `id` and every node still linked under it, children first and the last child
-    /// first: frees their texts and moves the function values of the handler entries they
-    /// hold to `drops`.
-    pub fn release(
-        &mut self,
-        id: NodeId,
-        handlers: &mut HandlerTable,
-        drops: &mut Vec<FunctionValue>,
-    ) {
+    /// first, freeing their texts. The handlers they name are their groups' (D11 of
+    /// `shareable-handlers`).
+    pub fn release(&mut self, id: NodeId) {
         if id == self.root || !self.nodes.contains(id.0) {
             return;
         }
@@ -256,8 +243,7 @@ impl UiTree {
                 }
                 None => {
                     stack.pop();
-                    let node = self.nodes.remove(top.0).unwrap();
-                    node.held_handlers(&mut |handler| handlers.release(handler, drops));
+                    self.nodes.remove(top.0);
                 }
             }
         }
@@ -266,9 +252,9 @@ impl UiTree {
 
     /// Releases every node: what the end of an app does after disposing of its composition,
     /// for nodes a misbehaving composition left.
-    pub fn release_all(&mut self, handlers: &mut HandlerTable, drops: &mut Vec<FunctionValue>) {
+    pub fn release_all(&mut self) {
         while let Some(child) = self.node(self.root).unwrap().first_child {
-            self.release(child, handlers, drops);
+            self.release(child);
         }
     }
 
@@ -356,124 +342,28 @@ impl UiTree {
         Some(update)
     }
 
-    /// For each element of `new` naming a handler, the other entry the node holds at that
-    /// position in an element of the same variant: the pairs whose equality
-    /// [`UiTree::set_chain`] needs, which the caller compares outside the thread's state,
-    /// since an environment equality entry is program code (D2).
-    pub fn handler_pairs(&self, id: NodeId, new: &[Element]) -> HandlerPairs {
-        let mut pairs = [None; CAPACITY];
-        let Some(node) = self.node(id) else {
-            return pairs;
-        };
-        for (index, element) in new.iter().enumerate() {
-            let (Some(named), Some(old)) = (element.handler(), node.chain.get(index)) else {
-                continue;
-            };
-            if let Some(current) = old.element.handler() {
-                if current != named && old.element.same_variant(element) {
-                    pairs[index] = Some((named, current));
-                }
-            }
-        }
-        pairs
-    }
-
-    /// Sets a node's chain (D6, D23), given for each pair of [`UiTree::handler_pairs`]
-    /// whether its two handlers are equal. When the new chain equals the node's, element by
-    /// element with handlers compared by equality, the node keeps every entry it holds and the
-    /// entries the new chain names stay pending: the composable that passed the chain keeps its
-    /// old argument then, so the entries it names are the node's. Otherwise the node takes the
-    /// entries the new chain names, claiming those it does not hold, as that composable keeps
-    /// the new argument; and it releases those it no longer names, moving their function values
-    /// to `drops`.
-    pub fn set_chain(
-        &mut self,
-        id: NodeId,
-        new: &[Element],
-        equal: &HandlerEqualities,
-        handlers: &mut HandlerTable,
-        drops: &mut Vec<FunctionValue>,
-    ) -> UiResult<Option<ChainChange>> {
-        let Some(node) = self.node(id) else {
+    /// Sets a node's chain (D6, D23 of `ui-toolkit`). The elements' handlers are words, compared
+    /// as such: an equal handler made again at the same position is the same handle (D5 and D10
+    /// of `shareable-handlers`), so an equal chain changes nothing. The node names the handlers
+    /// without owning them.
+    pub fn set_chain(&mut self, id: NodeId, new: &[Element]) -> UiResult<Option<ChainChange>> {
+        let Some(node) = self.node_mut(id) else {
             return Ok(None);
         };
         let old_parent_data = node.parent_data;
-        let old = &node.chain;
-        let chain_equal = new.len() == old.len()
-            && new.iter().zip(old).enumerate().all(|(index, (new, old))| {
-                let old = &old.element;
-                old.same_variant(new)
-                    && old.with_handler(HandlerId(0)) == new.with_handler(HandlerId(0))
-                    && match (new.handler(), old.handler()) {
-                        (Some(named), Some(current)) => named == current || equal[index],
-                        _ => true,
-                    }
-            });
-        let mut reused = [false; CAPACITY];
-        let mut held: [Option<HandlerId>; CAPACITY] = [None; CAPACITY];
         let mut change = ChainChange::default();
-        if new.len() != old.len() {
+        if new.len() != node.chain.len() {
             change.layout = true;
             change.drawing = true;
-        }
-        for (index, element) in new.iter().enumerate() {
-            let Some(named) = element.handler() else {
-                continue;
-            };
-            let kind = match element {
-                Element::Toggleable { .. } => HandlerKind::Toggle,
-                Element::Layout { .. } => HandlerKind::LayoutModifier,
-                _ => HandlerKind::Click,
-            };
-            // An equal chain keeps the entry held at this position.
-            if chain_equal {
-                reused[index] = true;
-                held[index] = old[index].element.handler();
-                continue;
-            }
-            // The entry named, held at this position or another one.
-            let same_position = old
-                .get(index)
-                .is_some_and(|entry| entry.element.handler() == Some(named));
-            let position = if same_position && !reused[index] {
-                Some(index)
-            } else {
-                old.iter().enumerate().position(|(position, entry)| {
-                    !reused[position] && entry.element.handler() == Some(named)
-                })
-            };
-            if let Some(position) = position {
-                reused[position] = true;
-                held[index] = Some(named);
-                continue;
-            }
-            held[index] = Some(handlers.claim(named, kind, id)?);
-        }
-        for (position, entry) in old.iter().enumerate() {
-            if let (Some(handler), false) = (entry.element.handler(), reused[position]) {
-                handlers.release(handler, drops);
-            }
-        }
-        let node = self.node_mut(id).unwrap();
-        if new.len() == node.chain.len() {
-            for (index, element) in new.iter().enumerate() {
-                let element = match held[index] {
-                    Some(handler) => element.with_handler(handler),
-                    None => *element,
-                };
-                let entry = &mut node.chain[index];
-                let handlers_equal = entry.element.handler() == held[index];
-                compare_elements(&entry.element, &element, handlers_equal, &mut change);
-                entry.element = element;
+            node.chain.clear();
+            for element in new {
+                node.chain.push(ChainEntry::new(*element));
             }
         } else {
-            node.chain.clear();
-            for (index, element) in new.iter().enumerate() {
-                let element = match held[index] {
-                    Some(handler) => element.with_handler(handler),
-                    None => *element,
-                };
-                node.chain.push(ChainEntry::new(element));
+            for (entry, element) in node.chain.iter_mut().zip(new) {
+                let handlers_equal = entry.element.handler() == element.handler();
+                compare_elements(&entry.element, element, handlers_equal, &mut change);
+                entry.element = *element;
             }
         }
         node.parent_data = node.chain_parent_data();
@@ -493,95 +383,23 @@ impl UiTree {
         Ok(Some(change))
     }
 
-    /// [`UiTree::set_chain`], comparing handlers in the table: for callers that hold no
-    /// thread state, whose handlers are Rust's (tests and [`crate::test_support`]).
-    pub fn set_chain_comparing(
-        &mut self,
-        id: NodeId,
-        new: &[Element],
-        handlers: &mut HandlerTable,
-        drops: &mut Vec<FunctionValue>,
-    ) -> UiResult<Option<ChainChange>> {
-        let equal = self
-            .handler_pairs(id, new)
-            .map(|pair| pair.is_some_and(|(named, current)| handlers.equal(named, current)));
-        self.set_chain(id, new, &equal, handlers, drops)
+    /// Gives a text field its value-change handler.
+    pub fn set_on_value_change(&mut self, id: NodeId, named: HandlerId) -> Option<()> {
+        let node = self.node_mut(id)?;
+        node.value_change = Some(named);
+        Some(())
     }
 
-    /// The handler a text field holds, when it is not `named`: the pair whose equality
-    /// [`UiTree::set_on_value_change`] needs.
-    pub fn value_change_pair(
-        &self,
-        id: NodeId,
-        named: HandlerId,
-    ) -> Option<(HandlerId, HandlerId)> {
-        let current = self.node(id)?.value_change?;
-        (current != named).then_some((named, current))
-    }
-
-    /// Gives a text field its value-change handler: keeps the one it holds when `named` is it
-    /// or, as `equal` says, equal to it, and otherwise claims `named` and releases the old one.
-    pub fn set_on_value_change(
-        &mut self,
-        id: NodeId,
-        named: HandlerId,
-        equal: bool,
-        handlers: &mut HandlerTable,
-        drops: &mut Vec<FunctionValue>,
-    ) -> UiResult<Option<()>> {
-        let Some(node) = self.node(id) else {
-            return Ok(None);
-        };
-        if let Some(current) = node.value_change {
-            if current == named || equal {
-                return Ok(Some(()));
-            }
+    /// Gives a node its measure policy (D8 of `layout-primitive`): one other than the policy
+    /// it names marks the node for measuring; the same one keeps its measurement.
+    pub fn set_measure_policy(&mut self, id: NodeId, named: HandlerId) -> Option<()> {
+        let node = self.node_mut(id)?;
+        if node.policy == Some(named) {
+            return Some(());
         }
-        let claimed = handlers.claim(named, HandlerKind::Text, id)?;
-        let node = self.node_mut(id).unwrap();
-        if let Some(old) = node.value_change.replace(claimed) {
-            handlers.release(old, drops);
-        }
-        Ok(Some(()))
-    }
-
-    /// The policy a node holds, when it is not `named`: the pair whose equality
-    /// [`UiTree::set_measure_policy`] needs.
-    pub fn measure_policy_pair(
-        &self,
-        id: NodeId,
-        named: HandlerId,
-    ) -> Option<(HandlerId, HandlerId)> {
-        let current = self.node(id)?.policy?;
-        (current != named).then_some((named, current))
-    }
-
-    /// Gives a node its measure policy (D8 of `layout-primitive`): keeps the one it holds when
-    /// `named` is it or, as `equal` says, equal to it, and otherwise claims `named`, releases
-    /// the old one and marks the node for measuring.
-    pub fn set_measure_policy(
-        &mut self,
-        id: NodeId,
-        named: HandlerId,
-        equal: bool,
-        handlers: &mut HandlerTable,
-        drops: &mut Vec<FunctionValue>,
-    ) -> UiResult<Option<()>> {
-        let Some(node) = self.node(id) else {
-            return Ok(None);
-        };
-        if let Some(current) = node.policy {
-            if current == named || equal {
-                return Ok(Some(()));
-            }
-        }
-        let claimed = handlers.claim(named, HandlerKind::Measure, id)?;
-        let node = self.node_mut(id).unwrap();
-        if let Some(old) = node.policy.replace(claimed) {
-            handlers.release(old, drops);
-        }
+        node.policy = Some(named);
         self.mark_needs_measure(id);
-        Ok(Some(()))
+        Some(())
     }
 
     /// Marks every node measured by a measure policy for measuring, and the root, so that the
@@ -632,7 +450,7 @@ impl Iterator for Children<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handlers::release_functions;
+    use crate::handlers::{self, HandlerKind};
     use crate::properties::Role;
     use crate::test_support::{drops, handler, inline_handler, reset_drops};
 
@@ -711,8 +529,6 @@ mod tests {
     fn removal_marks_the_parent_and_release_goes_children_first() {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut out = Vec::new();
         let root = tree.root();
         let column = tree.create_kind(NodeKind::Column);
         let first = tree.create_kind(NodeKind::Box);
@@ -720,26 +536,30 @@ mod tests {
         tree.place_after(root, None, column);
         tree.place_after(column, None, first);
         tree.place_after(column, Some(first), second);
+        let mut ids = Vec::new();
         for (node, name) in [(column, "column"), (first, "first"), (second, "second")] {
-            let id = handlers.register(HandlerKind::Click, handler(name, || {}));
+            let id = handlers::register(HandlerKind::Click, handler(name, || {}));
             let chain = [Element::Clickable {
                 handler: id,
                 enabled: true,
                 role: None,
             }];
-            tree.set_chain_comparing(node, &chain, &mut handlers, &mut out)
-                .unwrap();
+            tree.set_chain(node, &chain).unwrap();
+            ids.push(id);
         }
         tree.set_text(first, "owned text");
         clean(&mut tree);
         tree.remove(root, column);
         assert!(tree.node(root).unwrap().needs_measure);
         assert!(tree.children(root).next().is_none());
-        tree.release(column, &mut handlers, &mut out);
-        release_functions(&mut out);
-        assert_eq!(drops(), ["drop second", "drop first", "drop column"]);
+        tree.release(column);
         assert!(tree.is_empty());
-        assert!(handlers.is_empty());
+        // The nodes named their handlers without owning them (D11 of `shareable-handlers`).
+        assert!(drops().is_empty());
+        for id in ids {
+            handlers::release(id);
+        }
+        assert_eq!(drops(), ["drop column", "drop first", "drop second"]);
         // Numbers are never reused.
         let next = tree.create_kind(NodeKind::Text);
         assert_eq!(tree.node(next).unwrap().number, 4);
@@ -789,116 +609,42 @@ mod tests {
         assert_eq!(tree.set_text(NodeId(12345), "x"), None);
     }
 
+    /// D10 of `shareable-handlers`: a chain's handlers compare by their words, so an equal
+    /// handler made again at the same position, which keeps its handle, changes nothing.
     #[test]
-    fn chains_claim_keep_and_release_handlers() {
+    fn chains_compare_handlers_by_their_words() {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut out = Vec::new();
         let node = tree.create_kind(NodeKind::Box);
         let clickable = |handler| Element::Clickable {
             handler,
             enabled: true,
             role: Some(Role::Button),
         };
-        let first = handlers.register(HandlerKind::Click, handler("first", || {}));
-        let change = tree
-            .set_chain_comparing(node, &[clickable(first)], &mut handlers, &mut out)
-            .unwrap()
-            .unwrap();
+        let first = handlers::register(HandlerKind::Click, handler("first", || {}));
+        let change = tree.set_chain(node, &[clickable(first)]).unwrap().unwrap();
         assert!(change.layout, "a new chain");
-        handlers.release_unclaimed(&mut out);
-        // The same entry again changes nothing.
-        let change = tree
-            .set_chain_comparing(node, &[clickable(first)], &mut handlers, &mut out)
-            .unwrap()
-            .unwrap();
+        // The same handle again changes nothing.
+        let change = tree.set_chain(node, &[clickable(first)]).unwrap().unwrap();
         assert!(!change.any());
-        // A handler owning captures is never equal: the new one is claimed, the old released.
-        let second = handlers.register(HandlerKind::Click, handler("second", || {}));
-        let change = tree
-            .set_chain_comparing(node, &[clickable(second)], &mut handlers, &mut out)
-            .unwrap()
-            .unwrap();
+        // Another handle changes the node's input.
+        let second = handlers::register(HandlerKind::Click, handler("second", || {}));
+        let change = tree.set_chain(node, &[clickable(second)]).unwrap().unwrap();
         assert!(change.input && !change.layout);
-        release_functions(&mut out);
-        assert_eq!(drops(), ["drop first"]);
-        // An equal keepable handler keeps the held entry; the new one stays pending.
-        let kept = handlers.register(HandlerKind::Click, inline_handler(3));
-        tree.set_chain_comparing(node, &[clickable(kept)], &mut handlers, &mut out)
-            .unwrap();
-        release_functions(&mut out);
+        // The node owns neither: dropping the element releases nothing.
+        tree.set_chain(node, &[]).unwrap();
+        assert!(drops().is_empty());
+        handlers::release(first);
+        handlers::release(second);
         assert_eq!(drops(), ["drop first", "drop second"]);
-        let equal = handlers.register(HandlerKind::Click, inline_handler(3));
-        let change = tree
-            .set_chain_comparing(node, &[clickable(equal)], &mut handlers, &mut out)
-            .unwrap()
-            .unwrap();
-        assert!(!change.any());
-        assert_eq!(
-            tree.node(node).unwrap().chain[0].element.handler(),
-            Some(kept)
-        );
-        handlers.release_unclaimed(&mut out);
-        assert_eq!(handlers.len(), 1);
-        // A stale entry is misuse.
-        assert_eq!(
-            tree.set_chain_comparing(node, &[clickable(equal)], &mut handlers, &mut out),
-            Err(crate::error::STALE_HANDLER)
-        );
-        // Dropping the element releases its entry.
-        tree.set_chain_comparing(node, &[], &mut handlers, &mut out)
-            .unwrap();
-        assert!(handlers.is_empty());
-        release_functions(&mut out);
     }
 
+    /// ui, "Nodes Name Handlers Their Groups Own": any number of nodes name one handler,
+    /// whatever its captures, and releasing them releases nothing of it.
     #[test]
-    fn a_changed_chain_takes_the_entries_it_names() {
-        let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut out = Vec::new();
-        let node = tree.create_kind(NodeKind::Box);
-        let clickable = |handler, enabled| Element::Clickable {
-            handler,
-            enabled,
-            role: None,
-        };
-        let first = handlers.register(HandlerKind::Click, inline_handler(3));
-        tree.set_chain_comparing(node, &[clickable(first, true)], &mut handlers, &mut out)
-            .unwrap();
-        // An equal handler in a changed chain: the node takes the new entry, which the
-        // composable passing the chain now keeps, and releases the old one.
-        let second = handlers.register(HandlerKind::Click, inline_handler(3));
-        tree.set_chain_comparing(node, &[clickable(second, false)], &mut handlers, &mut out)
-            .unwrap();
-        assert_eq!(
-            tree.node(node).unwrap().chain[0].element.handler(),
-            Some(second)
-        );
-        assert_eq!(handlers.owner(first), None);
-        // An equal handler in an equal chain: the node keeps its entry, as that composable
-        // keeps its old argument, and the new one stays pending.
-        let third = handlers.register(HandlerKind::Click, inline_handler(3));
-        tree.set_chain_comparing(node, &[clickable(third, false)], &mut handlers, &mut out)
-            .unwrap();
-        assert_eq!(
-            tree.node(node).unwrap().chain[0].element.handler(),
-            Some(second)
-        );
-        handlers.release_unclaimed(&mut out);
-        assert_eq!(handlers.len(), 1);
-        tree.set_chain_comparing(node, &[], &mut handlers, &mut out)
-            .unwrap();
-        release_functions(&mut out);
-    }
-
-    #[test]
-    fn a_shared_handler_is_duplicated_or_rejected() {
+    fn a_handler_is_named_by_any_number_of_nodes() {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut out = Vec::new();
         let a = tree.create_kind(NodeKind::Box);
         let b = tree.create_kind(NodeKind::Box);
         let clickable = |handler| Element::Clickable {
@@ -906,94 +652,66 @@ mod tests {
             enabled: true,
             role: None,
         };
-        let copy = handlers.register(HandlerKind::Click, inline_handler(1));
-        tree.set_chain_comparing(a, &[clickable(copy)], &mut handlers, &mut out)
-            .unwrap();
-        tree.set_chain_comparing(b, &[clickable(copy)], &mut handlers, &mut out)
-            .unwrap();
-        let held_by_b = tree.node(b).unwrap().chain[0].element.handler().unwrap();
-        assert_ne!(held_by_b, copy);
-        assert_eq!(handlers.len(), 2);
-        let owning = handlers.register(HandlerKind::Click, handler("owning", || {}));
-        tree.set_chain_comparing(a, &[clickable(owning)], &mut handlers, &mut out)
-            .unwrap();
+        let copy = handlers::register(HandlerKind::Click, inline_handler(1));
+        let owning = handlers::register(HandlerKind::Click, handler("owning", || {}));
+        for node in [a, b] {
+            tree.set_chain(node, &[clickable(copy), clickable(owning)])
+                .unwrap();
+        }
         assert_eq!(
-            tree.set_chain_comparing(b, &[clickable(owning)], &mut handlers, &mut out),
-            Err(crate::error::SHARED_HANDLER)
+            tree.node(b).unwrap().chain[1].element.handler(),
+            Some(owning)
         );
-        tree.release(a, &mut handlers, &mut out);
-        tree.release(b, &mut handlers, &mut out);
-        release_functions(&mut out);
-        assert!(handlers.is_empty());
+        tree.release(a);
+        tree.release(b);
+        assert!(drops().is_empty());
+        handlers::release(copy);
+        handlers::release(owning);
         assert_eq!(drops(), ["drop owning"]);
     }
 
     #[test]
-    fn a_text_field_holds_its_value_change_handler() {
+    fn a_text_field_names_its_value_change_handler() {
         reset_drops();
         let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut out = Vec::new();
         let field = tree.create_kind(NodeKind::TextField);
-        let first = handlers.register(HandlerKind::Text, handler("first", || {}));
-        tree.set_on_value_change(field, first, false, &mut handlers, &mut out)
-            .unwrap();
-        tree.set_on_value_change(field, first, false, &mut handlers, &mut out)
-            .unwrap();
-        let second = handlers.register(HandlerKind::Text, handler("second", || {}));
-        tree.set_on_value_change(field, second, false, &mut handlers, &mut out)
-            .unwrap();
-        release_functions(&mut out);
-        assert_eq!(drops(), ["drop first"]);
-        let click = handlers.register(HandlerKind::Click, inline_handler(0));
-        assert_eq!(
-            tree.set_on_value_change(field, click, false, &mut handlers, &mut out),
-            Err(crate::error::HANDLER_OF_ANOTHER_TYPE)
-        );
-        tree.release(field, &mut handlers, &mut out);
-        handlers.release_all(&mut out);
-        release_functions(&mut out);
+        let first = handlers::register(HandlerKind::Text, handler("first", || {}));
+        tree.set_on_value_change(field, first).unwrap();
+        let second = handlers::register(HandlerKind::Text, handler("second", || {}));
+        tree.set_on_value_change(field, second).unwrap();
+        assert_eq!(tree.node(field).unwrap().value_change, Some(second));
+        tree.release(field);
+        assert!(drops().is_empty());
+        handlers::release(first);
+        handlers::release(second);
         assert_eq!(drops(), ["drop first", "drop second"]);
     }
 
-    /// D8 of `layout-primitive`: an equal policy is kept, another replaces the old one and
-    /// marks the node, and releasing the node drops its policy.
+    /// D8 of `layout-primitive`: the policy a node names is kept with its measurement, and
+    /// another one marks the node.
     #[test]
-    fn a_node_holds_its_measure_policy() {
+    fn a_node_names_its_measure_policy() {
         use crate::test_support::{counting_policy, policy};
         let mut tree = UiTree::new(400, 300);
-        let mut handlers = HandlerTable::new();
-        let mut drops = Vec::new();
         let root = tree.root();
         let column = tree.create_kind(NodeKind::Column);
         tree.place_after(root, None, column);
-        let first = handlers.register(HandlerKind::Measure, policy(NodeKind::Column).unwrap());
-        tree.set_measure_policy(column, first, false, &mut handlers, &mut drops)
-            .unwrap();
+        let first = handlers::register(HandlerKind::Measure, policy(NodeKind::Column).unwrap());
+        tree.set_measure_policy(column, first).unwrap();
         assert_eq!(tree.node(column).unwrap().policy, Some(first));
         clean(&mut tree);
-        // An equal policy of a later pass is kept, and its own entry stays pending.
-        let equal = handlers.register(HandlerKind::Measure, policy(NodeKind::Column).unwrap());
-        let pair = tree.measure_policy_pair(column, equal);
-        assert_eq!(pair, Some((equal, first)));
-        assert!(handlers.equal(equal, first));
-        tree.set_measure_policy(column, equal, true, &mut handlers, &mut drops)
-            .unwrap();
-        assert_eq!(tree.node(column).unwrap().policy, Some(first));
-        assert!(!tree.needs_layout(), "an equal policy changes nothing");
-        handlers.release_unclaimed(&mut drops);
-        // Another policy replaces it, releases the old one and marks the node.
-        let other = handlers.register(HandlerKind::Measure, counting_policy());
-        assert!(!handlers.equal(other, first));
-        tree.set_measure_policy(column, other, false, &mut handlers, &mut drops)
-            .unwrap();
+        // The same policy, as a group that makes an equal one again keeps its handle, changes
+        // nothing.
+        tree.set_measure_policy(column, first).unwrap();
+        assert!(!tree.needs_layout(), "the same policy changes nothing");
+        // Another policy marks the node.
+        let other = handlers::register(HandlerKind::Measure, counting_policy());
+        tree.set_measure_policy(column, other).unwrap();
         assert_eq!(tree.node(column).unwrap().policy, Some(other));
-        assert_eq!(handlers.owner(first), None, "the old policy is released");
         assert!(tree.node(column).unwrap().needs_measure);
-        assert_eq!(handlers.len(), 1);
-        // Releasing the node drops its policy.
-        tree.release(column, &mut handlers, &mut drops);
-        assert!(handlers.is_empty());
-        crate::handlers::release_functions(&mut drops);
+        tree.release(column);
+        assert!(handlers::is_live(first) && handlers::is_live(other));
+        handlers::release(first);
+        handlers::release(other);
     }
 }

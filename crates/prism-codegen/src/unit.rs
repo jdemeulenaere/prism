@@ -161,6 +161,20 @@ impl CodeUnit {
     }
 }
 
+/// Whether a closure of environment `environment` is keepable: it owns every capture, each
+/// `Copy` (D9 of `compose-transform`). A keepable closure's descriptor has an environment
+/// equality entry, and a duplicate entry when its environment is allocated.
+pub(crate) fn is_keepable_environment(
+    environment: &crate::layout::EnvironmentLayout,
+    types: &prism_typed_tree::TypeTable,
+) -> bool {
+    environment.captures.iter().all(|field| field.owned)
+        && environment
+            .captures
+            .iter()
+            .all(|field| types.is_copy(&field.ty))
+}
+
 /// What lowering the bodies of one file shares: the module it declares into, and the unit's
 /// data objects and imports, each declared once.
 pub(crate) struct UnitContext<'m, M: Module> {
@@ -181,6 +195,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     slots: HashMap<String, DataId>,
     /// The descriptor of each closure body the unit builds a value of.
     descriptors: HashMap<BodyId, DataId>,
+    /// The descriptor of the call-handler glue of each plain function type the unit lends an
+    /// attached value as (D3 of `shareable-handlers`).
+    call_handler_descriptors: HashMap<Type, DataId>,
     /// The slot type record of each type the unit keeps or remembers (D20 of
     /// `compose-transform`).
     slot_types: HashMap<Type, DataId>,
@@ -211,6 +228,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             runtime: HashMap::new(),
             slots: HashMap::new(),
             descriptors: HashMap::new(),
+            call_handler_descriptors: HashMap::new(),
             slot_types: HashMap::new(),
             symbols: symbols_of(file),
             stack_limit: None,
@@ -392,6 +410,57 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
+    /// The descriptor of the plain views of the plain function type `ty`,
+    /// `<unit>#call-handler(<type>)#descriptor`, defined on first use with its glue and its
+    /// slot (D3 of `shareable-handlers`): a descriptor whose slot holds the address of the
+    /// glue `<unit>#call-handler(<type>)`, which calls the handler its environment word names,
+    /// with null environment entries, since a plain view owns nothing and is never kept.
+    pub fn call_handler_descriptor(&mut self, ty: &Type) -> Result<DataId, BackendError> {
+        if let Some(id) = self.call_handler_descriptors.get(ty) {
+            return Ok(*id);
+        }
+        let Type::Fn { params, ret, .. } = ty else {
+            return Err(BackendError::new(format!("a plain view of {}", ty)));
+        };
+        let signature = crate::representation::function_value_signature(
+            params,
+            ret,
+            self.call_conv,
+            self.pointer,
+        );
+        let symbol = format!(
+            "{}#call-handler({})",
+            self.name,
+            crate::glue::qualified_name(ty)
+        );
+        let code = self
+            .module
+            .declare_function(&symbol, Linkage::Local, &signature)?;
+        self.glue
+            .queue_call_handler(ty.clone(), symbol.clone(), code);
+        let word = self.pointer.bytes();
+        let slot =
+            self.module
+                .declare_data(&format!("{}#slot", symbol), Linkage::Local, false, false)?;
+        let mut description = DataDescription::new();
+        description.define(vec![0u8; word as usize].into_boxed_slice());
+        description.set_align(u64::from(word));
+        let reference = self.module.declare_func_in_data(code, &mut description);
+        description.write_function_addr(0, reference);
+        self.module.define_data(slot, &description)?;
+        let id =
+            self.module
+                .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
+        let mut description = DataDescription::new();
+        description.define(vec![0u8; 4 * word as usize].into_boxed_slice());
+        description.set_align(u64::from(word));
+        let slot = self.module.declare_data_in_data(slot, &mut description);
+        description.write_data_addr(0, slot, 0);
+        self.module.define_data(id, &description)?;
+        self.call_handler_descriptors.insert(ty.clone(), id);
+        Ok(id)
+    }
+
     /// The descriptor of the closure `body` of the unit's file, defined on first use (D3 of
     /// `closures`, D9 of `compose-transform`): four pointer-sized words. The address of the
     /// closure's slot, written as a relocation to the imported `<closure symbol>#slot` so that
@@ -433,11 +502,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
         // environments compare by their captures, and an allocated one is duplicated by
         // copying them (D9 of `compose-transform`).
         let capture_count = self.file.bodies[body].capture_count;
-        let keepable = environment.captures.iter().all(|field| field.owned)
-            && environment
-                .captures
-                .iter()
-                .all(|field| self.file.types.is_copy(&field.ty));
+        let keepable = is_keepable_environment(&environment, &self.file.types);
         if environment.captures.is_empty() {
             let equals = self.runtime_function("prism_rt_empty_environments_equal")?;
             let equals = self.module.declare_func_in_data(equals, &mut description);

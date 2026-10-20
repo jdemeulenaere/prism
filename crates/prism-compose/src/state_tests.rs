@@ -399,8 +399,14 @@ fn side_effects_run_after_the_pass_and_its_releases() {
                 unsafe { k.set_slot(record, (&mut *slot as *mut Tracked).cast()) }.unwrap();
                 k.end_group().unwrap();
             }
-            k.side_effect(effect(|| event("effect 1"))).unwrap();
-            k.side_effect(effect(|| event("effect 2"))).unwrap();
+            k.side_effect(crate::test_support::registered(effect(|| {
+                event("effect 1")
+            })))
+            .unwrap();
+            k.side_effect(crate::test_support::registered(effect(|| {
+                event("effect 2")
+            })))
+            .unwrap();
         }),
     )
     .unwrap();
@@ -427,10 +433,10 @@ fn a_side_effect_runs_as_a_handler_and_may_write() {
         Box::new(NodeTree::new()),
         content(move |k: Composer| {
             let keep = keep.clone();
-            k.side_effect(effect(move || {
+            k.side_effect(crate::test_support::registered(effect(move || {
                 write(cell, int, 1i64).unwrap();
                 keep.set(Some(create(int, 5i64).unwrap()));
-            }))
+            })))
             .unwrap();
         }),
     )

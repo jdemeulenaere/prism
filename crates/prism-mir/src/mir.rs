@@ -662,6 +662,16 @@ pub enum Rvalue {
     /// A bitwise operation on two `Int`s, without overflow checks: how composed MIR builds
     /// change words (D19 of `compose-transform`). No source operator lowers to it yet.
     Bits(BitOperator, Operand, Operand),
+    /// The handle of a registration of the function value, moved into the compose runtime's
+    /// handler table, of the attached form of its type (D12 and D13 of `shareable-handlers`).
+    /// Outside composable bodies, a registration local holds it unless a composition takes it.
+    Attach(Operand),
+    /// A copy of the handle the registration local at the place holds, which the borrow checker
+    /// sees as a shared borrow of that local held by the result (D8 of `shareable-handlers`).
+    Handle(Place),
+    /// The attached value lent as a value of its plain function type, which calls it and owns
+    /// nothing (D3 of `shareable-handlers`).
+    PlainView(Operand),
 }
 
 /// A bitwise operator of [`Rvalue::Bits`].
@@ -1147,6 +1157,10 @@ pub enum BorrowOrigin {
     /// reference the call gives keeps, whatever its type, so that no reference to the state's
     /// value outlives the guard that holds its flag (D3 of `owned-state`).
     StateGuard,
+    /// The loan of a registration local that the handle copied out of it holds, outside
+    /// composable bodies, so that no keeper of the handle outlives the registration (D8 of
+    /// `shareable-handlers`). Only [`Rvalue::Handle`] makes one.
+    Registration,
 }
 
 impl From<prism_typed_tree::BorrowOrigin> for BorrowOrigin {
@@ -1174,6 +1188,7 @@ impl BorrowOrigin {
             BorrowOrigin::Pattern => "pattern",
             BorrowOrigin::Guard => "guard",
             BorrowOrigin::StateGuard => "state guard",
+            BorrowOrigin::Registration => "registration",
         }
     }
 }

@@ -46,28 +46,63 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
     or_misuse(Composition::set_content(Handle(composition), content))
 }
 
-/// Starts a composition of the composable `content` with the node tree applier and runs its
-/// first pass, which calls the content with the composer and the force bit (D4 of
+/// Starts a composition of the composable `content`, the handle of a handler a temporary
+/// owns, which the composition takes (D8 of `shareable-handlers`), with the node tree applier,
+/// and runs its first pass, which calls the content with the composer and the force bit (D4 of
 /// `compose-library-in-prism`).
-///
-/// # Safety
-///
-/// `content` must point at a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
+pub extern "C" fn prism_compose_start_composable(content: u64) -> u64 {
+    let content = RootContent::Handler(Handle(content));
     or_misuse(Composition::start(Box::new(NodeTree::new()), content)).word()
 }
 
-/// Replaces a composition's content by the composable `content` and recomposes its root.
+/// Replaces a composition's content by the composable `content`, a handler the composition
+/// takes, and recomposes its root.
+#[no_mangle]
+pub extern "C" fn prism_compose_set_composable(composition: u64, content: u64) {
+    let content = RootContent::Handler(Handle(content));
+    or_misuse(Composition::set_content(Handle(composition), content))
+}
+
+/// Registers the function value at `function`, giving its handle (D12 of
+/// `shareable-handlers`): during a pass in the innermost group open, or the `remember` slot
+/// being computed, keeping the handle of an equal handler the group made at the same position
+/// in its last run; outside a pass for a temporary. When `framed` is 1, the value's environment
+/// is in the caller's frame and stays the caller's; otherwise the table takes the value over.
 ///
 /// # Safety
 ///
-/// `content` must point at a `compose () -> Unit` function value the caller gives up.
+/// `function` must point at a function value, given up unless `framed`, whose environment
+/// can be duplicated when `framed`.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
-    let content = RootContent::Composable(FunctionValue::read_from(content));
-    or_misuse(Composition::set_content(Handle(composition), content))
+pub unsafe extern "C" fn prism_compose_register_handler(function: *mut u8, framed: u8) -> u64 {
+    let function = FunctionValue::read_from(function);
+    crate::handlers::register(function, framed != 0).word()
+}
+
+/// Releases the handler `handle` when a temporary still owns it: the end of a registration
+/// local (D8 of `shareable-handlers`).
+#[no_mangle]
+pub extern "C" fn prism_compose_release_handler(handle: u64) {
+    crate::handlers::release_temporary(Handle(handle))
+}
+
+/// Copies the function value of the handler `handle` to `destination` and gives 1, or gives
+/// 0 when the handler was released, after which generated code raises `stale handler` at the
+/// call (D12 of `shareable-handlers`). The table keeps owning the value.
+///
+/// # Safety
+///
+/// `destination` must point at writable memory for a function value.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_handler(handle: u64, destination: *mut u8) -> u8 {
+    match crate::handlers::function(Handle(handle)) {
+        Some(function) => {
+            destination.cast::<FunctionValue>().write(function);
+            1
+        }
+        None => 0,
+    }
 }
 
 /// Runs a pass when a scope of the composition is invalid; 1 when it ran one.
@@ -482,13 +517,9 @@ pub extern "C" fn prism_compose_end_remember(composer: u64) {
     or_misuse(Composer(composer).end_remember())
 }
 
-/// Queues the side effect at `effect`, a `() -> Unit` function value, to run after the pass.
-///
-/// # Safety
-///
-/// `effect` must point at a `() -> Unit` function value the caller gives up.
+/// Queues the side effect `effect`, the handle of a `() -> Unit` handler its group owns, to
+/// run after the pass.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_side_effect(composer: u64, effect: *mut u8) {
-    let effect = FunctionValue::read_from(effect);
-    or_misuse(Composer(composer).side_effect(effect))
+pub extern "C" fn prism_compose_side_effect(composer: u64, effect: u64) {
+    or_misuse(Composer(composer).side_effect(Handle(effect)))
 }

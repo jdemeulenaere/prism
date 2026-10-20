@@ -73,29 +73,22 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_register_click",
         address: address(prism_ui_register_click as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_register_toggle",
         address: address(prism_ui_register_toggle as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_register_text",
         address: address(prism_ui_register_text as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
-        never_returns: false,
-    },
-    RuntimeFunction {
-        name: "prism_ui_handlers_equal",
-        address: address(prism_ui_handlers_equal as *const ()),
-        parameters: &[I64, I64],
-        result: Some(I8),
         never_returns: false,
     },
     RuntimeFunction {
@@ -108,14 +101,14 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_register_measure_policy",
         address: address(prism_ui_register_measure_policy as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_ui_register_layout_modifier",
         address: address(prism_ui_register_layout_modifier as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
         never_returns: false,
     },
@@ -192,7 +185,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_ui_run_app",
         address: address(prism_ui_run_app as *const ()),
-        parameters: &[Pointer, I64, I64, Pointer, Pointer],
+        parameters: &[Pointer, I64, I64, I64, I64],
         result: None,
         never_returns: false,
     },

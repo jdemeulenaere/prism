@@ -1,23 +1,34 @@
 module main
-fun main::keep(_1: (Bool) -> Unit): Unit @5:1
+fun main::keep(_1: attached (Bool) -> Unit): Unit @5:1
   local _0: Unit (return)
-  local _1 f: (Bool) -> Unit (argument)
+  local _1 f: attached (Bool) -> Unit (argument)
   bb0:
     _0 = const () @5:38
-    drop _1 -> bb1 @5:1
-  bb1:
     return @5:1
 fun main::row(_1: &Todo): Unit @6:1
   local _0: Unit (return)
   local _1 todo: &Todo (argument)
-  local _2: (Bool) -> Unit (temporary)
-  local _3: Unit (temporary)
+  local _2: attached (Bool) -> Unit (temporary)
+  local _3: (Bool) -> Unit (temporary)
+  local _4: attached (Bool) -> Unit (temporary)
+  local _5: Unit (temporary)
+  local _6: Unit (temporary)
   bb0:
     storage_live _2 @6:29
-    _2 = closure main::row#closure0 [weak (*_1).done] @6:29
-    storage_live _3 @6:24
-    _3 = call main::keep(move _2) -> bb1 @6:24
+    storage_live _3 @6:29
+    _3 = closure main::row#closure0 [weak (*_1).done] @6:29
+    storage_live _4 @6:29
+    _4 = attach move _3 @6:29
+    _2 = handle _4 @6:29
+    storage_live _5 @6:24
+    _5 = call main::keep(move _2) -> bb1 @6:24
   bb1:
+    storage_dead _5 @6:24
+    storage_live _6 @6:24
+    _6 = call builtin releaseHandler(copy _4) -> bb2 @6:24
+  bb2:
+    storage_dead _6 @6:24
+    storage_dead _4 @6:24
     storage_dead _3 @6:24
     storage_dead _2 @6:24
     _0 = const () @6:22

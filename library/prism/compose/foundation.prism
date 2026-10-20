@@ -1,8 +1,9 @@
 // The toolkit's foundation, after Jetpack Compose's `compose-foundation` artifact
 // (`androidx.compose.foundation` and its `shape`, `text` and `selection` packages): drawing and
 // input modifiers, rounded shapes, and the basic text and text field composables that material
-// is written over. A handler given to `clickable`, `toggleable` or `BasicTextField` moves into
-// the UI runtime's handler table, owned by the node that uses it.
+// is written over. A handler given to `clickable`, `toggleable` or `BasicTextField` is an
+// attached function value, owned by the group that made it: nodes name it by its handle, so one
+// handler may be given to any number of them.
 package prism.compose
 
 import ui

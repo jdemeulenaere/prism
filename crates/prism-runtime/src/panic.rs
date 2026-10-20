@@ -114,11 +114,14 @@ pub enum PanicKind {
     /// while the check drops top-level values; the detail is its name (D13 of
     /// `drop-and-clone-hooks`).
     TopLevelValueDropped = 18,
+    /// A call of an attached function value whose handler was released (D7 and D12 of
+    /// `shareable-handlers`): reported at the call, or without a location from a plain view.
+    StaleHandler = 19,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 19] = [
+    pub const ALL: [PanicKind; 20] = [
         PanicKind::IntegerOverflow,
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
@@ -138,6 +141,7 @@ impl PanicKind {
         PanicKind::EventScriptFailed,
         PanicKind::DisplayFailed,
         PanicKind::TopLevelValueDropped,
+        PanicKind::StaleHandler,
     ];
 
     /// The kind with code `code`.
@@ -180,6 +184,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
             "top-level value '{}' read after the allocation check dropped it",
             detail
         ),
+        PanicKind::StaleHandler => "stale handler".to_string(),
     }
 }
 
@@ -372,6 +377,7 @@ mod tests {
                 "A",
                 "top-level value 'A' read after the allocation check dropped it",
             ),
+            (PanicKind::StaleHandler, "", "stale handler"),
         ];
         assert_eq!(cases.len(), PanicKind::ALL.len());
         for (kind, detail, message) in cases {

@@ -1,13 +1,14 @@
 //! The scenario "Allocation-counting test" of the `ui` spec (design D19 of `ui-toolkit`): once
 //! its buffers have grown, an iteration of the frame loop whose handler, pass, layout and
-//! display list create nothing new allocates nothing, including the registration, comparison
-//! and release of a handler that owns one `Copy` word.
+//! display list create nothing new allocates nothing, including the registration and comparison
+//! of a handler that captures two `Copy` values.
 //!
 //! A counting global allocator counts the allocations of the test's own thread. The app is
 //! driven from Rust: each iteration clicks the button (its handler writes nothing), invalidates
-//! the root scope so that a pass follows, which registers the button's clickable handler again,
-//! finds it equal to the one the node holds and releases it at the end of the pass, then lays
-//! out (a clean tree) and rebuilds the display list.
+//! the root scope so that a pass follows, which registers the button's clickable handler, two
+//! `Copy` words built in the frame, again: the handler table finds it equal to the one its
+//! position held and keeps that handle (D5 of `shareable-handlers`), then the pass lays out (a
+//! clean tree) and rebuilds the display list.
 //!
 //! The scenario "The statistics allocate nothing" of `reactive-app-verification`'s `ui` delta
 //! drives an app through 100 frames of `App::run` with frame statistics on: a press and a
@@ -95,7 +96,14 @@ fn counter_screen() -> prism_runtime::FunctionValue {
         setters::set_text(text, "Count: 0").unwrap();
         k.end_group().unwrap();
         let button = node_group(k, 3, 3);
-        let handler = setters::register(HandlerKind::Click, inline_handler(1)).unwrap();
+        // A handler capturing two `Copy` values, built in the frame and registered as generated
+        // code does: equal to the one its position held, it keeps its handle and allocates
+        // nothing (D5 and D12 of `shareable-handlers`).
+        let environment = [1u64, 2u64];
+        let function = framed_pair_handler(&environment);
+        let handle = unsafe { prism_compose::handlers::register(function, true) };
+        let handler =
+            setters::register(HandlerKind::Click, prism_ui::HandlerId(handle.word())).unwrap();
         let chain = ModifierMirror::encode(&[
             background(0xFF67_50A4, Shape::new(0, 50)),
             clickable(handler, true, Some(Role::Button)),

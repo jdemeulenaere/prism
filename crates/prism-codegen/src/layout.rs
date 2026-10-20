@@ -259,6 +259,8 @@ impl<'t> LayoutTable<'t> {
                 align: pointer.bytes(),
                 shape: Shape::String,
             },
+            // An attached function value is one handle word (D12 of `shareable-handlers`).
+            Type::Fn { attached: true, .. } => Layout::scalar(types::I64),
             Type::Fn { .. } => Layout {
                 size: 2 * pointer.bytes(),
                 align: pointer.bytes(),

@@ -221,6 +221,8 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     /// equality glue for boxed contents. Asked only of types whose weight is small.
     fn calls(&self, ty: &Type) -> Result<bool, BackendError> {
         match ty {
+            // An attached value is a handle word, compared inline.
+            Type::Fn { attached: true, .. } => Ok(false),
             Type::String | Type::List(_) | Type::Fn { .. } => Ok(true),
             Type::Heap(inner) if needs_equality_glue(inner) => Ok(true),
             Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) => {
@@ -678,6 +680,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 self.parts(fields, left, right)?;
             }
             Type::Enum { .. } => self.enum_equality(ty, left, right)?,
+            // Attached values compare their handle words (D10 of `shareable-handlers`).
+            Type::Fn { attached: true, .. } => {
+                let (left, right) = (left.scalar()?, right.scalar()?);
+                let equal = self.builder.ins().icmp(IntCC::Equal, left, right);
+                self.join(equal);
+            }
             // Function values compare by descriptor and environment, in their equality glue
             // (D9 of `compose-transform`).
             Type::Fn { .. } => {

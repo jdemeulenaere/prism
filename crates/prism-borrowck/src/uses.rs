@@ -138,7 +138,10 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
-        | Rvalue::Subtype(operand) => operand_effects(operand, effects),
+        | Rvalue::Subtype(operand)
+        | Rvalue::Attach(operand)
+        | Rvalue::PlainView(operand) => operand_effects(operand, effects),
+        Rvalue::Handle(place) => use_place(place, UseKind::Borrowed, span, effects),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_effects(left, effects);
             operand_effects(right, effects);

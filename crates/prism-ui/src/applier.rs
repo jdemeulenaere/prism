@@ -11,7 +11,7 @@
 
 use crate::error::raise;
 use crate::handle::NodeId;
-use crate::thread::{with_state, State};
+use crate::thread::with_state;
 use prism_compose::{Applier, NodeHandle};
 
 /// The applier of an app's composition.
@@ -49,15 +49,7 @@ impl Applier for UiApplier {
     }
 
     fn release(&mut self, node: NodeHandle) {
-        with_state(|state| {
-            let State {
-                tree,
-                handlers,
-                drops,
-                ..
-            } = state;
-            tree.release(id(node), handlers, drops);
-        })
+        with_state(|state| state.tree.release(id(node)))
     }
 
     fn number(&self, node: NodeHandle) -> u64 {

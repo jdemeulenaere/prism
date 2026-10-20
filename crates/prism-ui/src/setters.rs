@@ -12,13 +12,12 @@ use crate::error::{
     UiError, UiResult, HANDLER_WITHOUT_APP, OUTSIDE_COMPOSITION, OUTSIDE_RUN_APP, STALE_NODE,
 };
 use crate::handle::{HandlerId, NodeId};
-use crate::handlers::{release_functions, Comparable, HandlerKind};
+use crate::handlers::{self, HandlerKind};
 use crate::modifier::ModifierMirror;
 use crate::properties::{Alignment, Arrangement, Color, TextStyle};
 use crate::runtime;
 use crate::thread::{with_state, State};
 use crate::tree::UiTree;
-use prism_runtime::FunctionValue;
 use std::borrow::Cow;
 
 /// Runs `update` on the tree once the pass and the node are checked.
@@ -98,92 +97,45 @@ pub fn set_enabled(node: NodeId, enabled: bool) -> UiResult<()> {
     })
 }
 
-/// Copies of the handlers of `pair`, to compare once the state is let go.
-fn comparables(
-    state: &State,
-    pair: Option<(HandlerId, HandlerId)>,
-) -> Option<(Option<Comparable>, Option<Comparable>)> {
-    let (a, b) = pair?;
-    Some((state.handlers.comparable(a), state.handlers.comparable(b)))
-}
-
-/// Whether the copied handlers are equal. Their environment equality entries are program
-/// code, which may compare handler ids again, so no state is borrowed here (D2); the entries
-/// stay live meanwhile, since comparing releases nothing.
-fn compare(copies: &Option<(Option<Comparable>, Option<Comparable>)>) -> bool {
-    copies
-        .as_ref()
-        .is_some_and(|(a, b)| Comparable::equal(a.as_ref(), b.as_ref()))
-}
-
-/// `prism_ui_set_modifier`: decodes the chain and sets it, claiming its handlers.
+/// `prism_ui_set_modifier`: decodes the chain, checks that each handler it names is live and
+/// of its element's kind, and sets it. The node names those handlers without owning them (D11
+/// of `shareable-handlers`).
 pub fn set_modifier(node: NodeId, modifier: &ModifierMirror) -> UiResult<()> {
     let chain = modifier.decode();
-    let copies = with_node(node, |state| {
-        let pairs = state.tree.handler_pairs(node, chain.as_slice());
-        Ok(pairs.map(|pair| comparables(state, pair)))
-    })?;
-    let equal = copies.each_ref().map(compare);
+    for element in chain.as_slice() {
+        if let Some(handler) = element.handler() {
+            handlers::check(handler, element.handler_kind())?;
+        }
+    }
     with_node(node, |state| {
-        let State {
-            tree,
-            handlers,
-            drops,
-            ..
-        } = state;
-        tree.set_chain(node, chain.as_slice(), &equal, handlers, drops)
-            .map(|_| ())
+        state.tree.set_chain(node, chain.as_slice()).map(|_| ())
     })
 }
 
 /// `prism_ui_set_on_value_change`: a text field's handler.
 pub fn set_on_value_change(node: NodeId, handler: HandlerId) -> UiResult<()> {
-    let copies = with_node(node, |state| {
-        Ok(comparables(
-            state,
-            state.tree.value_change_pair(node, handler),
-        ))
-    })?;
-    let equal = compare(&copies);
+    handlers::check(handler, HandlerKind::Text)?;
     with_node(node, |state| {
-        let State {
-            tree,
-            handlers,
-            drops,
-            ..
-        } = state;
-        tree.set_on_value_change(node, handler, equal, handlers, drops)
-            .map(|_| ())
+        state.tree.set_on_value_change(node, handler);
+        Ok(())
     })
 }
 
 /// `prism_ui_set_measure_policy`: a layout node's measure policy (D8 of `layout-primitive`),
-/// compared with the one it holds outside the state's borrow, as handlers are.
+/// which the node keeps with its measurement when it is the one it names.
 pub fn set_measure_policy(node: NodeId, policy: HandlerId) -> UiResult<()> {
-    let copies = with_node(node, |state| {
-        Ok(comparables(
-            state,
-            state.tree.measure_policy_pair(node, policy),
-        ))
-    })?;
-    let equal = compare(&copies);
+    handlers::check(policy, HandlerKind::Measure)?;
     with_node(node, |state| {
-        let State {
-            tree,
-            handlers,
-            drops,
-            ..
-        } = state;
-        tree.set_measure_policy(node, policy, equal, handlers, drops)
-            .map(|_| ())
+        state.tree.set_measure_policy(node, policy);
+        Ok(())
     })
 }
 
-/// `prism_ui_register_measure_policy`: moves a toolkit layout's policy into a pending entry,
-/// during a pass of the running app only, as the toolkit's setters check (D8 of
-/// `layout-primitive`); otherwise `function` is dropped and the result is the setters' misuse.
-pub fn register_measure_policy(function: FunctionValue) -> UiResult<HandlerId> {
-    let checked = match runtime::active_composition() {
+/// `prism_ui_register_measure_policy`: tags a toolkit layout's policy, during a pass of the
+/// running app only, as the toolkit's setters check (D8 of `layout-primitive`); otherwise the
+/// result is the setters' misuse.
+pub fn register_measure_policy(policy: HandlerId) -> UiResult<HandlerId> {
+    match runtime::active_composition() {
         None => Err(OUTSIDE_COMPOSITION),
         Some(active) => with_state(|state| {
             let app = state.app.as_mut().ok_or(OUTSIDE_RUN_APP)?;
@@ -196,45 +148,19 @@ pub fn register_measure_policy(function: FunctionValue) -> UiResult<HandlerId> {
                 }
             }
         }),
-    };
-    if let Err(error) = checked {
-        release_functions(&mut vec![function]);
-        return Err(error);
-    }
-    register(HandlerKind::Measure, function)
+    }?;
+    handlers::tag(policy, HandlerKind::Measure)
 }
 
-/// `prism_ui_register_click`, `_toggle` and `_text`: moves `function` into a pending entry of
-/// the handler table. With no app on the thread, `function` is dropped and the result is
-/// `ui misuse: modifier handlers are made only while runApp runs`.
-///
-/// A handler whose environment is a word owning nothing gives the id of a live entry holding
-/// an equal handler, when there is one, and is dropped (which runs nothing): so the handler
-/// that `Modifier.clickable { count.value += 1 }` builds on every pass is one entry, and the
-/// chains naming it name a live entry wherever they are kept.
-pub fn register(kind: HandlerKind, function: FunctionValue) -> UiResult<HandlerId> {
-    let interned = with_state(|state| state.app.map(|_| state.handlers.interned(kind, &function)));
-    let Some(interned) = interned else {
-        release_functions(&mut vec![function]);
+/// `prism_ui_register_click`, `_toggle`, `_text` and `_layout_modifier`: tags the handler
+/// `handler` with `kind` and gives its id, which a modifier element holds (D11 of
+/// `shareable-handlers`). With no app on the thread, the result is `ui misuse: modifier
+/// handlers are made only while runApp runs`.
+pub fn register(kind: HandlerKind, handler: HandlerId) -> UiResult<HandlerId> {
+    if with_state(|state| state.app.is_none()) {
         return Err(HANDLER_WITHOUT_APP);
-    };
-    if let Some((id, existing)) = interned {
-        if existing.equals_function(kind, &function) {
-            // SAFETY: an interned handler's environment owns nothing: it has no drop entry.
-            unsafe { function.release() };
-            return Ok(id);
-        }
     }
-    Ok(with_state(|state| state.handlers.register(kind, function)))
-}
-
-/// `prism_ui_handlers_equal`, comparing copies of the two handlers once the state is let go.
-pub fn handlers_equal(a: HandlerId, b: HandlerId) -> bool {
-    if a == b {
-        return true;
-    }
-    let copies = with_state(|state| comparables(state, Some((a, b))));
-    compare(&copies)
+    handlers::tag(handler, kind)
 }
 
 /// `prism_ui_modifier_overflow`: the misuse of a seventeenth element.
@@ -331,22 +257,23 @@ mod tests {
     fn registering_needs_an_app() {
         reset_drops();
         install_tree(10, 10);
-        assert_eq!(
-            register(HandlerKind::Click, handler("lost", || {})),
-            Err(HANDLER_WITHOUT_APP)
-        );
-        assert_eq!(drops(), ["drop lost"], "the handler is dropped");
+        let lost = handlers::register(HandlerKind::Click, handler("lost", || {}));
+        assert_eq!(register(HandlerKind::Click, lost), Err(HANDLER_WITHOUT_APP));
+        handlers::release(lost);
+        assert_eq!(drops(), ["drop lost"], "the handler is its temporary's");
         with_state(|state| state.app = Some(RunningApp { composition: None }));
-        let a = register(HandlerKind::Click, inline_handler(1)).unwrap();
-        let b = register(HandlerKind::Click, inline_handler(1)).unwrap();
-        assert!(handlers_equal(a, b));
-        with_state(|state| {
-            let State {
-                handlers, drops, ..
-            } = state;
-            handlers.release_all(drops);
-            state.app = None;
-        });
+        let a = handlers::register(HandlerKind::Click, inline_handler(1));
+        assert_eq!(register(HandlerKind::Click, a), Ok(a));
+        assert_eq!(
+            register(HandlerKind::Toggle, a),
+            Err(crate::error::HANDLER_OF_ANOTHER_TYPE)
+        );
+        handlers::release(a);
+        assert_eq!(
+            register(HandlerKind::Click, a),
+            Err(crate::error::STALE_HANDLER)
+        );
+        with_state(|state| state.app = None);
         release_dropped();
     }
 }

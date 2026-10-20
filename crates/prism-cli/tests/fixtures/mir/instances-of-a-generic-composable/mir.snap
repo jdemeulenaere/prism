@@ -8,13 +8,17 @@ compose fun <T : Copy> main::Show(_1: T): Unit @4:1
 fun main::main(): Unit @6:1
   local _0: Unit (return)
   local _1 c: Composition (user)
-  local _2: compose () -> Unit (temporary)
+  local _2: attached compose () -> Unit (temporary)
+  local _3: compose () -> Unit (temporary)
   bb0:
     storage_live _1 @7:5
     storage_live _2 @7:25
-    _2 = closure main::main#closure0 [] @7:25
+    storage_live _3 @7:25
+    _3 = closure main::main#closure0 [] @7:25
+    _2 = attach move _3 @7:25
     _1 = call prism/compose/runtime::composition(move _2) -> bb1 @7:13
   bb1:
+    storage_dead _3 @7:5
     storage_dead _2 @7:5
     _0 = const () @6:12
     drop _1 -> bb2 @11:1

@@ -452,7 +452,10 @@ impl Builder<'_> {
                 inner: Box::new(declared_slot),
             });
         }
-        let result = self.new_temporary(parameter_ty, span);
+        // The default of an `attached` parameter is a plain function value, attached here as an
+        // argument written at the call would be (D2 of `shareable-handlers`).
+        let attached = parameter_ty.is_attached().then(|| parameter_ty.clone());
+        let result = self.new_temporary(parameter_ty.unattached(), span);
         let callee = Callee::Default {
             function: function.clone(),
             parameter: index - usize::from(call.has_receiver) - usize::from(call.has_context),
@@ -470,7 +473,24 @@ impl Builder<'_> {
             true,
             span,
         );
-        Operand::Move(Place::local(result), span)
+        let Some(attached) = attached else {
+            return Operand::Move(Place::local(result), span);
+        };
+        if self.current.is_none() {
+            return Operand::Constant(Constant::Unit);
+        }
+        let handle = self.new_temporary(attached.clone(), span);
+        let operand = Operand::Move(Place::local(result), span);
+        self.record_operand_moved(&operand);
+        self.attach_value(
+            Some(&Place::local(handle)),
+            None,
+            operand,
+            &attached,
+            false,
+            span,
+        );
+        Operand::Move(Place::local(handle), span)
     }
 
     /// Evaluates the root temporary of a generator's borrowed default into the caller's slot
@@ -556,7 +576,8 @@ impl<'a> Builder<'a> {
         };
         let mut builder = Builder::new(file, types, bodies, tree, id, owner, span);
         builder.type_parameters = function.type_parameters.clone();
-        builder.set_return_type(parameter_ty.clone(), span);
+        // The default of an `attached` parameter is the plain function value the call attaches.
+        builder.set_return_type(parameter_ty.unattached(), span);
         let declared_inputs = function
             .default_inputs
             .get(index)

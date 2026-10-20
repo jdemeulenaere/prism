@@ -166,6 +166,13 @@ enum Adjustment {
         mutable: bool,
         origin: BorrowOrigin,
     },
+    /// A plain function value given where an attached one is expected (an `attached`
+    /// parameter): moved into a registration that gives its handle (D2 of
+    /// `shareable-handlers`).
+    Attach,
+    /// An attached value given where a plain function value is expected: lent as a plain view
+    /// that calls it (D3 of `shareable-handlers`).
+    PlainView,
 }
 
 /// Where a value is checked against an expected type, which decides the implicit borrows
@@ -1245,6 +1252,62 @@ impl TypeChecker {
         }
     }
 
+    /// Wraps the plain function value `id` in an `attach` coercion to the attached function
+    /// type of `expected` (itself, or the one under its nullable), converting it to that type's
+    /// plain form first (D2 of `shareable-handlers`). Whether a composition takes it is decided
+    /// with the call ([`Self::mark_taken`]).
+    fn attach(&mut self, id: ExpressionId, expected: &Type) -> ExpressionId {
+        let attached = match expected {
+            Type::Nullable(inner) => inner.as_ref().clone(),
+            other => other.clone(),
+        };
+        let id = self.coerce_to(id, &attached.unattached());
+        let span = self.builder.span_of(id);
+        let kind = ExpressionKind::Coerce {
+            value: id,
+            kind: CoercionKind::Attach { taken: false },
+        };
+        self.add(kind, attached, span)
+    }
+
+    /// Wraps the attached value `id` in a `plain view` coercion to its plain function type (D3
+    /// of `shareable-handlers`).
+    fn plain_view(&mut self, id: ExpressionId) -> ExpressionId {
+        let (plain, span) = (self.ty(id).unattached(), self.builder.span_of(id));
+        let kind = ExpressionKind::Coerce {
+            value: id,
+            kind: CoercionKind::PlainView,
+        };
+        self.add(kind, plain, span)
+    }
+
+    /// Marks the `attach` coercions of `arguments`, the arguments of a call of a function
+    /// annotated `@DrivesComposition`, as taken by the composition the callee drives (D8 of
+    /// `shareable-handlers`).
+    fn mark_taken(&mut self, arguments: &[Argument]) {
+        for argument in arguments {
+            let Argument::Written(mut id) = argument else {
+                continue;
+            };
+            loop {
+                match self.builder.kind(id).clone() {
+                    ExpressionKind::Coerce {
+                        value,
+                        kind: CoercionKind::Attach { .. },
+                    } => {
+                        self.builder.expression_mut(id).kind = ExpressionKind::Coerce {
+                            value,
+                            kind: CoercionKind::Attach { taken: true },
+                        };
+                        break;
+                    }
+                    ExpressionKind::Coerce { value, .. } => id = value,
+                    _ => break,
+                }
+            }
+        }
+    }
+
     /// Whether the node `id`, of the function type (or nullable of one) `found`, may be used as
     /// an `expected` (D8 of `closures`). Any value converts in place. A named function or
     /// variant constructor, which MIR lowers as an adapter closure, converts its own parameters
@@ -1614,11 +1677,17 @@ impl TypeChecker {
                     });
                     flags.push(ParameterKind::Plain);
                 }
-                lowered.extend(params.iter().map(|p| self.lower_type(p)));
+                lowered.extend(
+                    params
+                        .iter()
+                        .zip(parameter_kinds)
+                        .map(|(p, kind)| self.lower_type(p).of_parameter(*kind)),
+                );
                 flags.extend(parameter_kinds.iter().copied());
                 Type::Fn {
                     is_compose: *is_compose,
                     receiver: receiver.is_some(),
+                    attached: false,
                     params: lowered,
                     kinds: flags,
                     ret: Box::new(self.lower_type(return_type)),
@@ -1709,6 +1778,7 @@ impl TypeChecker {
                             Type::Fn {
                                 is_compose: self.is_in_compose(),
                                 receiver: receiver.is_some(),
+                                attached: false,
                                 kinds: vec![ParameterKind::Plain; params.len()],
                                 params,
                                 ret: Box::new(ret),
@@ -2339,7 +2409,10 @@ impl TypeChecker {
                     let type_parameters = type_parameters_from_abi(type_parameters);
                     let param_types = params
                         .iter()
-                        .map(|parameter| type_from_abi(&parameter.ty, &type_parameters))
+                        .map(|parameter| {
+                            type_from_abi(&parameter.ty, &type_parameters)
+                                .of_parameter(parameter.kind)
+                        })
                         .collect();
                     let param_names = params.iter().map(|p| p.name.clone()).collect();
                     let defaults = params
@@ -2349,6 +2422,7 @@ impl TypeChecker {
                     let fn_ty = Type::Fn {
                         is_compose: *is_compose,
                         receiver: false,
+                        attached: false,
                         params: param_types,
                         kinds: params.iter().map(|p| p.kind).collect(),
                         ret: Box::new(type_from_abi(return_type, &type_parameters)),
@@ -3374,6 +3448,7 @@ impl TypeChecker {
         let fn_ty = Type::Fn {
             is_compose: f.is_compose,
             receiver: false,
+            attached: false,
             params,
             kinds: f.params.iter().map(|p| p.kind).collect(),
             ret: Box::new(ret),
@@ -3400,7 +3475,8 @@ impl TypeChecker {
         if p.is_vararg && ty != Type::Error {
             Type::List(Box::new(ty))
         } else {
-            ty
+            // A parameter declared `attached` holds a handle (D1 of `shareable-handlers`).
+            ty.of_parameter(p.kind)
         }
     }
 
@@ -3988,8 +4064,13 @@ impl TypeChecker {
             // groups, so it is never a composable context (D17 of `compose-transform`).
             self.push_compose_context(false);
             let saved_in_default = std::mem::replace(&mut self.in_default, true);
+            // The default of an `attached` parameter is a plain function value, attached at
+            // the call as an argument written there would be (D2 of `shareable-handlers`).
+            let default_ty = p_ty.unattached();
             let default = p.default_value.as_ref().map(|default| {
-                self.with_consuming(true, |c| c.check_argument(default, &p_ty, Origin::Value))
+                self.with_consuming(true, |c| {
+                    c.check_argument(default, &default_ty, Origin::Value)
+                })
             });
             self.in_default = saved_in_default;
             self.pop_compose_context();
@@ -4062,6 +4143,7 @@ impl TypeChecker {
                         let inferred = Type::Fn {
                             is_compose: f.is_compose,
                             receiver: false,
+                            attached: false,
                             params: f.params.iter().map(|p| self.parameter_type(p)).collect(),
                             kinds: f.params.iter().map(|p| p.kind).collect(),
                             ret: Box::new(expr_ty),
@@ -4387,6 +4469,7 @@ impl TypeChecker {
             if let Type::Fn {
                 is_compose,
                 receiver: expected_receiver,
+                attached,
                 params: exp_params,
                 kinds: exp_kinds,
                 ret: exp_ret,
@@ -4403,6 +4486,13 @@ impl TypeChecker {
                     ClosureReturn::Expected(exp_ret),
                     expr.span,
                 );
+                // A closure given to an `attached` parameter is attached there (D2 of
+                // `shareable-handlers`).
+                let closure = if *attached {
+                    self.attach(closure, function_type)
+                } else {
+                    closure
+                };
                 return if nullable {
                     self.coerce_to(closure, expected)
                 } else {
@@ -4614,6 +4704,7 @@ impl TypeChecker {
         let ty = Type::Fn {
             is_compose,
             receiver,
+            attached: false,
             params: exp_params.to_vec(),
             kinds: (0..exp_params.len())
                 .map(|index| exp_kinds.get(index).copied().unwrap_or_default())
@@ -7167,6 +7258,7 @@ impl TypeChecker {
         params.push(Type::Fn {
             is_compose: false,
             receiver: false,
+            attached: false,
             params: Vec::new(),
             kinds: Vec::new(),
             ret: Box::new(value_parameter.as_type()),
@@ -7510,6 +7602,7 @@ impl TypeChecker {
                 params,
                 kinds: parameter_kinds,
                 ret,
+                ..
             } => {
                 // Composable context enforcement (first-class compose invariant, E4008)
                 if is_compose && !self.is_in_compose() {
@@ -8103,6 +8196,7 @@ impl TypeChecker {
                     Callee::External(path)
                 } else if self.drives_composition.contains(&path) {
                     self.reject_driving_call(&path, span);
+                    self.mark_taken(&arguments);
                     Callee::Function(path)
                 } else {
                     Callee::Function(path)
@@ -9394,6 +9488,7 @@ impl TypeChecker {
                         let path = extension.path(member);
                         if self.drives_composition.contains(&path) {
                             self.reject_driving_call(&path, span);
+                            self.mark_taken(&all_arguments);
                         }
                         Callee::Function(path)
                     }
@@ -10261,6 +10356,37 @@ impl TypeChecker {
     /// nullable view, or by copying a `Copy` value out of borrows. Reports nothing.
     fn coerce(&self, found: &Type, expected: &Type, site: Site) -> Coercion {
         let is_place = matches!(site, Site::Argument { is_place: true });
+        // A function value and an attached one differ in representation: a plain value given
+        // for an attached one is attached, an attached one given for a plain one lent through
+        // a plain view (D2 and D3 of `shareable-handlers`).
+        let expected_function = match expected {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        if expected_function.is_attached()
+            && matches!(
+                found,
+                Type::Fn {
+                    attached: false,
+                    ..
+                }
+            )
+            && found.is_assignable_to(&expected_function.unattached())
+        {
+            return Coercion::Fits(Adjustment::Attach);
+        }
+        if found.is_attached()
+            && matches!(
+                expected_function,
+                Type::Fn {
+                    attached: false,
+                    ..
+                }
+            )
+            && found.unattached().is_assignable_to(expected_function)
+        {
+            return Coercion::Fits(Adjustment::PlainView);
+        }
         if found.is_assignable_to(expected) {
             return Coercion::Fits(
                 if is_place && matches!(found, Type::Reference { mutable: true, .. }) {
@@ -10347,6 +10473,11 @@ impl TypeChecker {
         // is lent unchanged, since references are invariant.
         let converted_to = match coercion {
             Coercion::Fits(Adjustment::None) => Some(expected.clone()),
+            // An attached value is made from the plain value it fits.
+            Coercion::Fits(Adjustment::Attach) => Some(match expected {
+                Type::Nullable(inner) => inner.unattached(),
+                other => other.unattached(),
+            }),
             Coercion::Fits(Adjustment::BorrowTemporary) => {
                 Some(temporary_referent(&found, expected))
             }
@@ -10376,6 +10507,17 @@ impl TypeChecker {
                     self.consume(found_id)
                 } else {
                     found_id
+                };
+                self.coerce_to(id, expected)
+            }
+            Coercion::Fits(adjustment @ (Adjustment::Attach | Adjustment::PlainView)) => {
+                if deferred_move {
+                    self.check_move_source(expr, &found);
+                }
+                let id = self.consume(found_id);
+                let id = match adjustment {
+                    Adjustment::Attach => self.attach(id, expected),
+                    _ => self.plain_view(id),
                 };
                 self.coerce_to(id, expected)
             }
@@ -10516,6 +10658,14 @@ impl TypeChecker {
                 self.borrow(mutable, BorrowOrigin::Argument, referent)
             }
             Adjustment::NullableView => self.nullable_view_chain(found_id),
+            Adjustment::Attach => {
+                let id = self.consume(found_id);
+                self.attach(id, expected)
+            }
+            Adjustment::PlainView => {
+                let id = self.consume(found_id);
+                self.plain_view(id)
+            }
             Adjustment::BoxContents {
                 steps,
                 through_nullable,
@@ -12047,6 +12197,7 @@ fn closure_signature(declared: &Type) -> Option<ClosureSignature> {
             params,
             kinds: parameter_kinds,
             ret,
+            ..
         } => Some((
             *is_compose,
             *receiver,

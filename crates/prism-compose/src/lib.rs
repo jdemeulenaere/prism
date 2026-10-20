@@ -30,6 +30,7 @@ mod entry;
 mod functions;
 pub mod group;
 mod handle;
+pub mod handlers;
 pub mod reload;
 pub mod slot;
 pub mod state;

@@ -222,21 +222,6 @@ impl Node {
         }
     }
 
-    /// Every handler entry the node holds, into `out`.
-    pub fn held_handlers(&self, out: &mut impl FnMut(HandlerId)) {
-        for entry in &self.chain {
-            if let Some(handler) = entry.element.handler() {
-                out(handler);
-            }
-        }
-        if let Some(handler) = self.value_change {
-            out(handler);
-        }
-        if let Some(handler) = self.policy {
-            out(handler);
-        }
-    }
-
     /// The node's weight in a row or column: the first `weight` of its chain.
     pub fn weight(&self) -> Option<(f64, bool)> {
         self.chain.iter().find_map(|entry| match entry.element {

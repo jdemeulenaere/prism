@@ -113,6 +113,14 @@ pub fn effect(body: impl Fn() + 'static) -> FunctionValue {
     }
 }
 
+/// Registers `function` as generated code registers an attached value (D12 of
+/// `shareable-handlers`): during a pass, the innermost group open owns it; outside one, a
+/// temporary does.
+pub fn registered(function: FunctionValue) -> crate::Handle {
+    // SAFETY: the caller gives up a live function value.
+    unsafe { crate::handlers::register(function, false) }
+}
+
 /// A static descriptor whose slot holds `code` and whose environment needs no drop. Leaked
 /// once per call, so tests make it before what they measure.
 pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {

@@ -118,12 +118,15 @@ impl<'t> TypeFingerprints<'t> {
             // A receiver does not change the representation (D2 of `receiver-lambdas`).
             Type::Fn {
                 is_compose,
+                attached,
                 params,
                 kinds,
                 ret,
                 ..
             } => {
-                hasher.write_u8(12);
+                // An attached function type is a handle word, distinct from the plain one (D12
+                // of `shareable-handlers`).
+                hasher.write_u8(if *attached { 17 } else { 12 });
                 hasher.write_u8(u8::from(*is_compose));
                 hasher.write_u64(params.len() as u64);
                 let mut lowest = usize::MAX;

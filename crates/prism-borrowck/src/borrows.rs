@@ -142,6 +142,19 @@ impl BorrowSet {
                         });
                         by_location.entry(location).or_default().push(id);
                     }
+                    // A handle copied out of a registration local holds a shared loan of it
+                    // (D8 of `shareable-handlers`).
+                    Rvalue::Handle(place) => {
+                        let id = loans.alloc(Loan {
+                            place: place.clone(),
+                            mutable: false,
+                            location,
+                            span: statement.span,
+                            kind: LoanKind::Borrow(BorrowOrigin::Registration),
+                            of_reference: false,
+                        });
+                        by_location.entry(location).or_default().push(id);
+                    }
                     Rvalue::Closure {
                         body: closure,
                         captures,

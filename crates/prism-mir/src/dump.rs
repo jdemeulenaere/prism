@@ -374,6 +374,9 @@ impl Printer<'_> {
             }
             Rvalue::WrapNullable(operand) => format!("wrap {}", self.operand(operand)),
             Rvalue::Subtype(operand) => format!("subtype {}", self.operand(operand)),
+            Rvalue::Attach(operand) => format!("attach {}", self.operand(operand)),
+            Rvalue::Handle(place) => format!("handle {}", self.place(place)),
+            Rvalue::PlainView(operand) => format!("plain view {}", self.operand(operand)),
             Rvalue::Closure { body, captures } => {
                 // An owned capture is an operand, `move _1` or `copy _2`; elaborated MIR prints
                 // how the closure borrows each other capture (D10 of `borrowck-exclusivity`).

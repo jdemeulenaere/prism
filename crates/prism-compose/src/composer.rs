@@ -31,6 +31,7 @@ pub const SLOT_OUTSIDE_GROUP: Misuse = Misuse("slot outside a group");
 pub const NOT_STARTED: Misuse = Misuse("end of a group that was not started");
 pub const WRONG_KIND: Misuse = Misuse("group ended with the wrong kind");
 pub const LEFT_OPEN: Misuse = Misuse("group left open");
+pub const STALE_HANDLER: Misuse = Misuse("stale handler");
 
 /// No position.
 const NONE: u32 = u32::MAX;
@@ -412,6 +413,7 @@ impl Composer {
         with_state(|state| {
             check(state, self)?;
             state.creation_windows += 1;
+            state.remember_windows.push(None);
             Ok(())
         })
     }
@@ -425,17 +427,28 @@ impl Composer {
                 return Err(NO_SLOT);
             }
             state.creation_windows -= 1;
-            let slots = &state.groups.get(group).unwrap().slots;
-            match cursor.checked_sub(1).and_then(|index| slots.get(index)) {
-                Some(Slot::Typed { .. }) => Ok(()),
+            // The handlers the calculation registered belong to the slot it filled (D4 of
+            // `shareable-handlers`).
+            let window = state.remember_windows.pop().flatten();
+            let slots = &mut state.groups.get_mut(group).unwrap().slots;
+            match cursor.checked_sub(1).and_then(|index| slots.get_mut(index)) {
+                Some(Slot::Typed { handlers, .. }) => {
+                    if let Some((first, last)) = window {
+                        let previous = handlers.replace(first);
+                        if let Some(entry) = state.handlers.get_mut(last) {
+                            entry.next = previous;
+                        }
+                    }
+                    Ok(())
+                }
                 _ => Err(NO_SLOT),
             }
         })
     }
 
-    /// Queues the side effect `effect`, a `() -> Unit` function value the composition takes
-    /// over, to run after the pass (D13 of `state-handles`).
-    pub fn side_effect(self, effect: FunctionValue) -> ComposeResult<()> {
+    /// Queues the side effect `effect`, the handle of a `() -> Unit` handler its group owns, to
+    /// run after the pass (D13 of `state-handles`, D15 of `shareable-handlers`).
+    pub fn side_effect(self, effect: Handle) -> ComposeResult<()> {
         with_state(|state| {
             let pass = check(state, self)?;
             let record = state.compositions.get_mut(pass.composition).unwrap();
@@ -633,9 +646,12 @@ fn start(
         window_scope: group,
         window_old_last: None,
         replaced_node: None,
+        handler_cursor: None,
+        handler_last: None,
     };
     let record = state.groups.get_mut(group).unwrap();
     frame.old_end = record.children.len() as u32;
+    frame.handler_cursor = record.handlers;
     let mut node = None;
     match kind {
         GroupKind::Restart => {
@@ -888,6 +904,8 @@ fn skip_rest(state: &mut State, top: usize, pass: ActivePass) {
     let frame = &mut state.frames[top];
     frame.slot_cursor = slots;
     frame.next_old = frame.old_end;
+    // A skipped group keeps its handlers (D4 of `shareable-handlers`).
+    frame.handler_cursor = None;
 }
 
 /// Places the top-level nodes of `group`'s subtree again, in order, in the node context at
@@ -918,6 +936,10 @@ pub(crate) fn finish_frame(state: &mut State) {
     let frame = state.frames.pop().unwrap();
     let pass = state.active.unwrap().identifier;
     let group = frame.group;
+    // A window's group is its scope's parent, which did not run.
+    if frame.kind != FrameKind::Window {
+        crate::handlers::finish_group(state, group, frame.handler_cursor, frame.handler_last);
+    }
     for position in frame.old_start..frame.old_end {
         let child = state.groups.get(group).unwrap().children[position as usize];
         let record = state.groups.get_mut(child).unwrap();

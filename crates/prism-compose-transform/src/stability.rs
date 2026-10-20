@@ -8,8 +8,10 @@
 //! state object, kept as its weak handle and compared by identity, D13 of `owned-state`); when
 //! it is any other shared borrow `&T`, or a nullable of one, kept as its identity, its address
 //! and its source's version (D2 of `strong-skipping`); or when it is an `escaping` or
-//! `attached` function type that is not composable, or a nullable of one: such a value is kept
-//! when it is *keepable*, which only its descriptor says, at run time (D9). By-value values that
+//! `attached` function type that is not composable, or a nullable of one: an `escaping` value
+//! is kept when it is *keepable*, which only its descriptor says, at run time (D9), and an
+//! `attached` one always, as its handle, a `Copy` word compared by identity (D14 of
+//! `shareable-handlers`). By-value values that
 //! are not `Copy`, `&mut` borrows and composable content lambdas cannot be kept: a restart
 //! could pass them again only by cloning or aliasing. Deciding it costs one marker or
 //! capture-function lookup per parameter type, and nothing reads fields, bodies or other files.
@@ -21,6 +23,11 @@ use prism_typed_tree::{ParameterKind, Type, TypeTable};
 /// `attached` function value is kept as one (D9 of `owned-state`), a shared borrow as its
 /// identity (D1 of `strong-skipping`).
 pub fn is_keepable(ty: &Type, kind: ParameterKind, types: &TypeTable) -> bool {
+    // An attached value is a `Copy` handle, kept as a word and compared by identity (D14 of
+    // `shareable-handlers`); attached composable content is never kept, as before.
+    if ty.is_attached_value() {
+        return !is_composable_function(ty);
+    }
     if is_function_parameter(ty) {
         return kind.keeps() && !is_composable_function(ty);
     }
@@ -82,11 +89,19 @@ pub fn kept_type(ty: &Type, types: &TypeTable) -> Type {
     }
 }
 
-/// Whether `ty` is a function type or a nullable of one: a parameter kept as a function value.
+/// Whether `ty` is a function type that is not attached, or a nullable of one: a parameter kept
+/// as a function value. An attached value is a `Copy` handle, kept as a word (D14 of
+/// `shareable-handlers`).
 pub fn is_function_parameter(ty: &Type) -> bool {
     match ty {
-        Type::Fn { .. } => true,
-        Type::Nullable(inner) => matches!(**inner, Type::Fn { .. }),
+        Type::Fn { attached, .. } => !attached,
+        Type::Nullable(inner) => matches!(
+            **inner,
+            Type::Fn {
+                attached: false,
+                ..
+            }
+        ),
         _ => false,
     }
 }
@@ -149,6 +164,7 @@ mod tests {
         Type::Fn {
             is_compose,
             receiver: false,
+            attached: false,
             params: Vec::new(),
             kinds: Vec::new(),
             ret: Box::new(Type::Unit),
@@ -177,7 +193,11 @@ mod tests {
             ),
             (parameter(Some(TypeMarker::Copy)), ParameterKind::Plain),
             (function(false), ParameterKind::Escaping),
-            (function(false), ParameterKind::Attached),
+            (function(false).attached(), ParameterKind::Attached),
+            (
+                function(false).nullable().attached(),
+                ParameterKind::Attached,
+            ),
             (function(false).nullable(), ParameterKind::Escaping),
             (
                 Type::Reference {
@@ -215,6 +235,7 @@ mod tests {
             (parameter(Some(TypeMarker::Clone)), ParameterKind::Plain),
             (function(false), ParameterKind::Plain),
             (function(true), ParameterKind::Escaping),
+            (function(true).attached(), ParameterKind::Attached),
             (Type::List(Box::new(Type::Int)), ParameterKind::Plain),
         ];
         for (ty, kind) in &unkeepable {

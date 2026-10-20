@@ -1894,7 +1894,8 @@ fn composable_root_content_is_called_with_the_force_bit() {
 }
 
 /// The entry points of composable content (`prism_compose_start_composable`,
-/// `prism_compose_set_composable`) take the content over and run it as the root.
+/// `prism_compose_set_composable`) take the handler a temporary owns as the root content (D8 of
+/// `shareable-handlers`); setting the same content again keeps it, and disposing releases it.
 #[test]
 fn composable_content_through_the_entry_points() {
     let log = log();
@@ -1904,21 +1905,27 @@ fn composable_content_through_the_entry_points() {
     else {
         unreachable!()
     };
-    let mut content = std::mem::ManuallyDrop::new(content);
-    let c = unsafe {
-        crate::entry::prism_compose_start_composable((&mut *content as *mut FunctionValue).cast())
-    };
+    let content = unsafe { crate::handlers::register(content, false) };
+    let c = crate::entry::prism_compose_start_composable(content.word());
     let seen = log.clone();
     let crate::RootContent::Composable(next) =
         composable_content(move |_, changed| push(&seen, format!("set {}", changed)))
     else {
         unreachable!()
     };
-    let mut next = std::mem::ManuallyDrop::new(next);
-    unsafe {
-        crate::entry::prism_compose_set_composable(c, (&mut *next as *mut FunctionValue).cast())
-    };
-    assert_eq!(*log.borrow(), ["start 1", "set 1"]);
+    let next = unsafe { crate::handlers::register(next, false) };
+    crate::entry::prism_compose_set_composable(c, next.word());
+    // The temporaries' ends find their entries taken.
+    crate::handlers::release_temporary(content);
+    crate::handlers::release_temporary(next);
+    crate::entry::prism_compose_set_composable(c, next.word());
+    assert_eq!(*log.borrow(), ["start 1", "set 1", "set 1"]);
+    assert!(
+        !crate::handlers::is_live(content),
+        "the replaced content is released"
+    );
     crate::entry::prism_compose_dispose(c);
+    assert!(!crate::handlers::is_live(next));
+    assert_eq!(crate::handlers::live_count(), 0);
     assert_eq!(crate::live_compositions_report(), None);
 }

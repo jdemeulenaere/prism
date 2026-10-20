@@ -415,10 +415,12 @@ impl<'a> LoanFlow<'a> {
         location: Location,
     ) -> Vec<usize> {
         let mut items = match rvalue {
-            Rvalue::Use(operand) | Rvalue::WrapNullable(operand) | Rvalue::Subtype(operand) => {
-                self.operand_items(state, operand)
-            }
-            Rvalue::Borrow { place, .. } => self.held(state, place.local),
+            Rvalue::Use(operand)
+            | Rvalue::WrapNullable(operand)
+            | Rvalue::Subtype(operand)
+            | Rvalue::Attach(operand)
+            | Rvalue::PlainView(operand) => self.operand_items(state, operand),
+            Rvalue::Borrow { place, .. } | Rvalue::Handle(place) => self.held(state, place.local),
             Rvalue::Closure { captures, .. } => captures
                 .iter()
                 .flat_map(|capture| self.capture_items(state, capture))
@@ -431,7 +433,10 @@ impl<'a> LoanFlow<'a> {
             | Rvalue::Aggregate(..)
             | Rvalue::Template(_) => Vec::new(),
         };
-        if matches!(rvalue, Rvalue::Borrow { .. } | Rvalue::Closure { .. }) {
+        if matches!(
+            rvalue,
+            Rvalue::Borrow { .. } | Rvalue::Closure { .. } | Rvalue::Handle(_)
+        ) {
             items.extend(
                 self.borrows
                     .loans_at(location)
@@ -642,7 +647,9 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
-        | Rvalue::Subtype(operand) => vec![operand],
+        | Rvalue::Subtype(operand)
+        | Rvalue::Attach(operand)
+        | Rvalue::PlainView(operand) => vec![operand],
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => vec![left, right],
         Rvalue::Aggregate(_, operands) => operands.iter().collect(),
         Rvalue::Template(_) => rvalue.template_operands().collect(),
@@ -654,7 +661,7 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
                 Capture::Borrowed(_) | Capture::Weak(_) => None,
             })
             .collect(),
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) => Vec::new(),
+        Rvalue::Borrow { .. } | Rvalue::Handle(_) | Rvalue::Discriminant(_) => Vec::new(),
     }
 }
 

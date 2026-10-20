@@ -7,7 +7,7 @@ struct main::Todo @4:1
   field 0 val id: Int
   field 1 val done: MutableState<Bool>
 fun main::keep(f: attached (Bool) -> Unit): Unit @5:1
-  local %0 f: (Bool) -> Unit (attached parameter)
+  local %0 f: attached (Bool) -> Unit (attached parameter)
   block: Unit @5:38
 fun main::row(todo: &Todo): Unit @6:1
   local %0 todo: &Todo (parameter)
@@ -15,13 +15,14 @@ fun main::row(todo: &Todo): Unit @6:1
   block: Unit @6:22
     expression @6:24
       call main::keep: Unit @6:24
-        argument f: closure (%1 it) captures [weak %0 todo.done] (owning: passed to an attached parameter here @6:29): (Bool) -> Unit @6:29
-          block: Unit @6:31
-            assign @6:31
-              target: state place: Bool @6:31
-                handle: borrow (receiver): &MutableState<Bool> @6:31
-                  field 1 done: MutableState<Bool> @6:31
-                    deref: Todo @6:31
-                      local %0 todo: &Todo @6:31
-              value: copy: Bool @6:49
-                local %1 it: Bool @6:49
+        argument f: coerce attach: attached (Bool) -> Unit @6:29
+          closure (%1 it) captures [weak %0 todo.done] (owning: passed to an attached parameter here @6:29): (Bool) -> Unit @6:29
+            block: Unit @6:31
+              assign @6:31
+                target: state place: Bool @6:31
+                  handle: borrow (receiver): &MutableState<Bool> @6:31
+                    field 1 done: MutableState<Bool> @6:31
+                      deref: Todo @6:31
+                        local %0 todo: &Todo @6:31
+                value: copy: Bool @6:49
+                  local %1 it: Bool @6:49

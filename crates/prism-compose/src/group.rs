@@ -67,6 +67,9 @@ pub struct Group {
     /// The pass that last visited the group, and the pass that created it.
     pub visited: u64,
     pub created: u64,
+    /// The first of the handlers the group owns, in registration order (D4 of
+    /// `shareable-handlers`).
+    pub handlers: Option<Handle>,
 }
 
 impl Group {
@@ -91,6 +94,7 @@ impl Group {
             reset_slots: false,
             visited: 0,
             created: 0,
+            handlers: None,
         }
     }
 

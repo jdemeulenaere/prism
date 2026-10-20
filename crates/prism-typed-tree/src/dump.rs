@@ -77,7 +77,12 @@ impl TypedFile {
                             .get(index)
                             .map(|&local| self.bodies[f.body].locals[local].parameter_kind)
                             .unwrap_or_default();
-                        parameters.push(format!("{}: {}{}", name, kind, ty));
+                        // An attached parameter's type says `attached` itself.
+                        if kind.is_attached() && ty.is_attached_value() {
+                            parameters.push(format!("{}: {}", name, ty));
+                        } else {
+                            parameters.push(format!("{}: {}{}", name, kind, ty));
+                        }
                     }
                     let type_parameters = TypeParameter::render_list(&f.type_parameters);
                     writeln!(
@@ -301,6 +306,11 @@ impl Printer<'_> {
                 CoercionKind::WrapNullable => "coerce wrap nullable".to_string(),
                 CoercionKind::Diverge => "coerce diverge".to_string(),
                 CoercionKind::Subtype => "coerce subtype".to_string(),
+                CoercionKind::Attach { taken: false } => "coerce attach".to_string(),
+                CoercionKind::Attach { taken: true } => {
+                    "coerce attach taken by the composition".to_string()
+                }
+                CoercionKind::PlainView => "coerce plain view".to_string(),
             },
             ExpressionKind::FunctionReference(path) => format!("function {}", path),
             ExpressionKind::VariantConstructor {

@@ -715,9 +715,9 @@ impl TypeTable {
                     && self.marker_arguments_satisfy(id, arguments, |ty| self.is_copy(ty))
             }
             Type::Parameter(parameter) => parameter.bound == Some(TypeMarker::Copy),
-            Type::String | Type::Heap(_) | Type::List(_) | Type::Fn { .. } | Type::Opaque(_) => {
-                false
-            }
+            // An attached function value is a handle (D1 of `shareable-handlers`).
+            Type::Fn { attached, .. } => *attached,
+            Type::String | Type::Heap(_) | Type::List(_) | Type::Opaque(_) => false,
         }
     }
 
@@ -779,9 +779,17 @@ pub enum Type {
     /// receiver's borrow, `&T` or `&mut T` for `mut T.() -> R`, and is always plain. The kinds
     /// are part of the type's identity, but not of its representation: `converts_in_place`
     /// relates them by [`ParameterKind::converts_to`].
+    ///
+    /// With `attached`, an attached function type (D1 of `shareable-handlers`): a `Copy` handle
+    /// naming an entry of the compose runtime's handler table, one word, rendered
+    /// `attached () -> Unit`. The parameter of a function or function type declared `attached`
+    /// has such a type (or a nullable of one), and its kind is [`ParameterKind::Attached`]. It
+    /// never converts in place to or from the plain function type it names: the `attach` and
+    /// `plain view` coercions change the representation.
     Fn {
         is_compose: bool,
         receiver: bool,
+        attached: bool,
         params: Vec<Type>,
         kinds: Vec<ParameterKind>,
         ret: Box<Type>,
@@ -798,9 +806,86 @@ impl Type {
         Type::Fn {
             is_compose,
             receiver: false,
+            attached: false,
             kinds: vec![ParameterKind::Plain; params.len()],
             params,
             ret: Box::new(ret),
+        }
+    }
+
+    /// The type of a parameter declared with `kind`: for an `attached` one, its function type
+    /// (or the function type under its nullable) made attached (D1 of `shareable-handlers`);
+    /// any other type as it is.
+    pub fn of_parameter(self, kind: ParameterKind) -> Type {
+        if kind.is_attached() {
+            self.attached()
+        } else {
+            self
+        }
+    }
+
+    /// The attached form of a function type, or of the function type under a nullable; any
+    /// other type as it is.
+    pub fn attached(self) -> Type {
+        match self {
+            Type::Fn {
+                is_compose,
+                receiver,
+                params,
+                kinds,
+                ret,
+                ..
+            } => Type::Fn {
+                is_compose,
+                receiver,
+                attached: true,
+                params,
+                kinds,
+                ret,
+            },
+            Type::Nullable(inner) if matches!(*inner, Type::Fn { .. }) => {
+                Type::Nullable(Box::new(inner.attached()))
+            }
+            other => other,
+        }
+    }
+
+    /// The plain function type an attached one names, also under a nullable; any other type as
+    /// it is.
+    pub fn unattached(&self) -> Type {
+        match self {
+            Type::Fn {
+                is_compose,
+                receiver,
+                attached: true,
+                params,
+                kinds,
+                ret,
+            } => Type::Fn {
+                is_compose: *is_compose,
+                receiver: *receiver,
+                attached: false,
+                params: params.clone(),
+                kinds: kinds.clone(),
+                ret: ret.clone(),
+            },
+            Type::Nullable(inner) if inner.is_attached() => {
+                Type::Nullable(Box::new(inner.unattached()))
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// Whether the type is an attached function type (D1 of `shareable-handlers`).
+    pub fn is_attached(&self) -> bool {
+        matches!(self, Type::Fn { attached: true, .. })
+    }
+
+    /// Whether the type is an attached function type or a nullable of one.
+    pub fn is_attached_value(&self) -> bool {
+        match self {
+            Type::Nullable(inner) => inner.is_attached(),
+            other => other.is_attached(),
         }
     }
 
@@ -858,12 +943,14 @@ impl Type {
             Type::Fn {
                 is_compose,
                 receiver,
+                attached,
                 params,
                 kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
+                attached: *attached,
                 params: params.iter().map(|ty| ty.substitute(arguments)).collect(),
                 kinds: kinds.clone(),
                 ret: Box::new(ret.substitute(arguments)),
@@ -1018,6 +1105,7 @@ impl Type {
                 // share a representation (D2 of `receiver-lambdas`).
                 Type::Fn {
                     is_compose,
+                    attached,
                     params,
                     kinds,
                     ret,
@@ -1025,13 +1113,16 @@ impl Type {
                 },
                 Type::Fn {
                     is_compose: target_compose,
+                    attached: target_attached,
                     params: target_params,
                     kinds: target_kinds,
                     ret: target_ret,
                     ..
                 },
             ) => {
+                // An attached value is a word, a plain one two (D3 of `shareable-handlers`).
                 is_compose == target_compose
+                    && attached == target_attached
                     && params.len() == target_params.len()
                     && kinds
                         .iter()
@@ -1126,10 +1217,19 @@ impl Type {
             Type::Fn {
                 is_compose,
                 receiver,
+                attached,
                 params,
                 kinds,
                 ret,
-            } => render_function(*is_compose, *receiver, params, kinds, ret, Type::qualified),
+            } => render_function(
+                *is_compose,
+                *receiver,
+                *attached,
+                params,
+                kinds,
+                ret,
+                Type::qualified,
+            ),
             other => other.to_string(),
         }
     }
@@ -1166,13 +1266,22 @@ impl fmt::Display for Type {
             Type::Fn {
                 is_compose,
                 receiver,
+                attached,
                 params,
                 kinds,
                 ret,
             } => write!(
                 f,
                 "{}",
-                render_function(*is_compose, *receiver, params, kinds, ret, Type::to_string)
+                render_function(
+                    *is_compose,
+                    *receiver,
+                    *attached,
+                    params,
+                    kinds,
+                    ret,
+                    Type::to_string
+                )
             ),
             Type::Parameter(parameter) => write!(f, "{}", parameter.name),
             Type::Error => write!(f, "<error>"),
@@ -1180,17 +1289,22 @@ impl fmt::Display for Type {
     }
 }
 
-/// Renders a function type as written: `compose `, then the receiver (`mut Builder.`) when it
-/// has one, then its other parameters and its result.
+/// Renders a function type as written: `attached `, `compose `, then the receiver (`mut
+/// Builder.`) when it has one, then its other parameters and its result. A parameter's
+/// `attached` is its type's own.
 fn render_function(
     is_compose: bool,
     receiver: bool,
+    attached: bool,
     params: &[Type],
     kinds: &[ParameterKind],
     ret: &Type,
     render: impl Fn(&Type) -> String,
 ) -> String {
     let mut text = String::new();
+    if attached {
+        text.push_str("attached ");
+    }
     if is_compose {
         text.push_str("compose ");
     }
@@ -1210,11 +1324,12 @@ fn render_function(
         .enumerate()
         .skip(skipped)
         .map(|(index, param)| {
-            format!(
-                "{}{}",
-                kinds.get(index).copied().unwrap_or_default(),
+            let kind = kinds.get(index).copied().unwrap_or_default();
+            if kind.is_attached() && param.is_attached_value() {
                 render(param)
-            )
+            } else {
+                format!("{}{}", kind, render(param))
+            }
         })
         .collect();
     text.push_str(&format!("({}) -> {}", rendered.join(", "), render(ret)));
@@ -1255,6 +1370,7 @@ mod tests {
         Type::Fn {
             is_compose: false,
             receiver: false,
+            attached: false,
             kinds: vec![ParameterKind::Escaping; params.len()],
             params,
             ret: Box::new(ret),
@@ -1284,6 +1400,7 @@ mod tests {
         Type::Fn {
             is_compose: false,
             receiver: true,
+            attached: false,
             kinds: vec![ParameterKind::Plain; all.len()],
             params: all,
             ret: Box::new(ret),

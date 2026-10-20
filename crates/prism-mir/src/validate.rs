@@ -910,6 +910,31 @@ impl Validator<'_> {
                     }
                 }
             }
+            // A registration gives the attached form of the function value it takes, a handle
+            // copies a registration local's, and a plain view lends an attached value as its
+            // plain form (D13 of `shareable-handlers`).
+            Rvalue::Attach(operand) => {
+                if !ty.is_attached() {
+                    self.report(format!("{} attaches to a {}", at, ty));
+                }
+                let found = self.operand_type(operand, at);
+                self.expect(found, &ty.unattached(), &what);
+            }
+            Rvalue::Handle(place) => {
+                let found = self.place_type(place, at);
+                if !ty.is_attached() {
+                    self.report(format!("{} copies a handle to a {}", at, ty));
+                }
+                self.expect(found, ty, &what);
+            }
+            Rvalue::PlainView(operand) => {
+                if let Some(found) = self.operand_type(operand, at) {
+                    if !found.is_attached() {
+                        self.report(format!("{} lends a {} as a plain view", at, found));
+                    }
+                    self.expect(Some(found.unattached()), ty, &what);
+                }
+            }
             Rvalue::Unary(operator, operand) => {
                 let found = self.operand_type(operand, at);
                 let result = match operator {
@@ -1244,12 +1269,16 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
-        | Rvalue::Subtype(operand) => used_by_operand(operand, used),
+        | Rvalue::Subtype(operand)
+        | Rvalue::Attach(operand)
+        | Rvalue::PlainView(operand) => used_by_operand(operand, used),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             used_by_operand(left, used);
             used_by_operand(right, used);
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) => used_by_place(place, used),
+        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Handle(place) => {
+            used_by_place(place, used)
+        }
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 used_by_operand(operand, used);

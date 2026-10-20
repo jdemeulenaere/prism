@@ -18,7 +18,7 @@ use crate::runtime::{
     ParentDataMirror, PlaceableMirror,
 };
 use crate::setters;
-use prism_runtime::{FunctionValue, PrismString};
+use prism_runtime::PrismString;
 
 /// The value of `result`, or the runtime error it holds.
 fn or_raise<T>(result: UiResult<T>) -> T {
@@ -88,43 +88,23 @@ pub extern "C" fn prism_ui_set_on_value_change(node: u64, handler: u64) {
     ))
 }
 
-/// Registers a `clickable`'s `() -> Unit` handler, taken over, and gives its id.
-///
-/// # Safety
-///
-/// `handler` must point at a `() -> Unit` function value the caller gives up.
+/// Tags a `clickable`'s `() -> Unit` handler, the handle of an attached value, and gives its
+/// id, the same word (D11 of `shareable-handlers`).
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_click(handler: *mut u8) -> u64 {
-    let handler = FunctionValue::read_from(handler);
-    or_raise(setters::register(HandlerKind::Click, handler)).word()
+pub extern "C" fn prism_ui_register_click(handler: u64) -> u64 {
+    or_raise(setters::register(HandlerKind::Click, HandlerId(handler))).word()
 }
 
-/// Registers a `toggleable`'s `(Bool) -> Unit` handler, taken over, and gives its id.
-///
-/// # Safety
-///
-/// `handler` must point at a `(Bool) -> Unit` function value the caller gives up.
+/// Tags a `toggleable`'s `(Bool) -> Unit` handler and gives its id.
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_toggle(handler: *mut u8) -> u64 {
-    let handler = FunctionValue::read_from(handler);
-    or_raise(setters::register(HandlerKind::Toggle, handler)).word()
+pub extern "C" fn prism_ui_register_toggle(handler: u64) -> u64 {
+    or_raise(setters::register(HandlerKind::Toggle, HandlerId(handler))).word()
 }
 
-/// Registers a text field's `(String) -> Unit` handler, taken over, and gives its id.
-///
-/// # Safety
-///
-/// `handler` must point at a `(String) -> Unit` function value the caller gives up.
+/// Tags a text field's `(String) -> Unit` handler and gives its id.
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_text(handler: *mut u8) -> u64 {
-    let handler = FunctionValue::read_from(handler);
-    or_raise(setters::register(HandlerKind::Text, handler)).word()
-}
-
-/// `HandlerId`'s equality: 1 when the ids hold equal handlers.
-#[no_mangle]
-pub extern "C" fn prism_ui_handlers_equal(a: u64, b: u64) -> u8 {
-    setters::handlers_equal(HandlerId(a), HandlerId(b)) as u8
+pub extern "C" fn prism_ui_register_text(handler: u64) -> u64 {
+    or_raise(setters::register(HandlerKind::Text, HandlerId(handler))).word()
 }
 
 /// Ends the program: a seventeenth element was appended to a modifier chain.
@@ -133,30 +113,21 @@ pub extern "C" fn prism_ui_modifier_overflow() -> ! {
     raise(&setters::modifier_overflow())
 }
 
-/// Registers a layout's measure policy, taken over, and gives its id (D8 of
+/// Tags a layout's measure policy, the handle of an attached value, and gives its id (D8 of
 /// `layout-primitive`).
-///
-/// # Safety
-///
-/// `policy` must point at a `MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult`
-/// function value the caller gives up.
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_measure_policy(policy: *mut u8) -> u64 {
-    let policy = FunctionValue::read_from(policy);
-    or_raise(setters::register_measure_policy(policy)).word()
+pub extern "C" fn prism_ui_register_measure_policy(policy: u64) -> u64 {
+    or_raise(setters::register_measure_policy(HandlerId(policy))).word()
 }
 
-/// Registers a `Modifier.layout`'s step, taken over, and gives its id (D3 of
-/// `layout-in-prism`).
-///
-/// # Safety
-///
-/// `step` must point at a `MeasureScope.(Measurable, Constraints) -> MeasureResult` function
-/// value the caller gives up.
+/// Tags a `Modifier.layout`'s step and gives its id (D3 of `layout-in-prism`).
 #[no_mangle]
-pub unsafe extern "C" fn prism_ui_register_layout_modifier(step: *mut u8) -> u64 {
-    let step = FunctionValue::read_from(step);
-    or_raise(setters::register(HandlerKind::LayoutModifier, step)).word()
+pub extern "C" fn prism_ui_register_layout_modifier(step: u64) -> u64 {
+    or_raise(setters::register(
+        HandlerKind::LayoutModifier,
+        HandlerId(step),
+    ))
+    .word()
 }
 
 /// Gives a layout node its measure policy.
@@ -302,26 +273,27 @@ pub unsafe extern "C" fn prism_ui_parent_data(result: *mut ParentDataMirror, nod
     });
 }
 
-/// Runs an app titled `title` of `width` × `height` composing `content`, `runApp`'s
-/// composable content, which it takes over and calls with the composer and the force bit (D4
-/// of `compose-library-in-prism`), measuring its layout modifiers with `element_measurer`,
-/// which it takes over too (D2 of `layout-in-prism`), and returns when its events end.
+/// Runs an app titled `title` of `width` × `height` composing `content`, the handle of
+/// `runApp`'s composable content, which its composition takes and calls with the composer and
+/// the force bit (D4 of `compose-library-in-prism`, D8 of `shareable-handlers`), measuring its
+/// layout modifiers with the handler `element_measurer` (D2 of `layout-in-prism`), and returns
+/// when its events end.
 ///
 /// # Safety
 ///
-/// `title` must point at a string, `content` at a `compose () -> Unit` function value and
-/// `element_measurer` at a `MeasureScope.(&ModifierElement, Measurable, Constraints) ->
-/// MeasureResult` function value the caller gives up.
+/// `title` must point at a string.
 #[no_mangle]
 pub unsafe extern "C" fn prism_ui_run_app(
     title: *const PrismString,
     width: i64,
     height: i64,
-    content: *mut u8,
-    element_measurer: *mut u8,
+    content: u64,
+    element_measurer: u64,
 ) {
-    let content = prism_compose::RootContent::Composable(FunctionValue::read_from(content));
-    let element_measurer = FunctionValue::read_from(element_measurer);
+    // The app's composition takes its content, which the caller registered for it (D8 of
+    // `shareable-handlers`).
+    let content = prism_compose::RootContent::Handler(prism_compose::Handle(content));
+    let element_measurer = HandlerId(element_measurer);
     or_raise(run_app(
         (*title).as_str(),
         width,
@@ -429,8 +401,8 @@ mod tests {
     }
 
     fn register_without_app_in_child() -> ! {
-        let mut handler = std::mem::ManuallyDrop::new(inline_handler(0));
-        unsafe { prism_ui_register_click((&mut *handler as *mut FunctionValue).cast()) };
+        let handler = crate::handlers::register(HandlerKind::Click, inline_handler(0));
+        prism_ui_register_click(handler.word());
         unreachable!()
     }
 
@@ -467,17 +439,10 @@ mod tests {
         else {
             unreachable!()
         };
-        let mut content = std::mem::ManuallyDrop::new(content);
-        let mut steps = std::mem::ManuallyDrop::new(crate::test_support::element_measurer());
-        unsafe {
-            prism_ui_run_app(
-                &title,
-                10,
-                10,
-                (&mut *content as *mut FunctionValue).cast(),
-                (&mut *steps as *mut FunctionValue).cast(),
-            )
-        };
+        // Registered outside a pass, as `runApp`'s caller registers its content.
+        let content = unsafe { prism_compose::handlers::register(content, false) };
+        let steps = crate::test_support::element_measurer_handler();
+        unsafe { prism_ui_run_app(&title, 10, 10, content.word(), steps.word()) };
         unreachable!()
     }
 
@@ -493,30 +458,26 @@ mod tests {
         );
     }
 
+    /// D10 of `shareable-handlers`: an id is the handle's word, so two ids are equal exactly
+    /// when they name one handler.
     #[test]
-    fn handlers_compare_through_the_entry_point() {
+    fn handler_ids_are_handle_words() {
         crate::thread::with_state(|state| {
             state.app = Some(crate::thread::RunningApp { composition: None })
         });
-        let a = setters::register(HandlerKind::Click, inline_handler(3)).unwrap();
-        let b = setters::register(HandlerKind::Click, inline_handler(3)).unwrap();
-        let c = setters::register(HandlerKind::Click, inline_handler(4)).unwrap();
-        assert_eq!(prism_ui_handlers_equal(a.word(), b.word()), 1);
-        assert_eq!(prism_ui_handlers_equal(a.word(), c.word()), 0);
-        crate::thread::with_state(|state| {
-            let crate::thread::State {
-                handlers, drops, ..
-            } = state;
-            handlers.release_all(drops);
-            state.app = None;
-        });
-        crate::thread::release_dropped();
+        let a = crate::handlers::register(HandlerKind::Click, inline_handler(3));
+        assert_eq!(prism_ui_register_click(a.word()), a.word());
+        let b = crate::handlers::register(HandlerKind::Click, inline_handler(3));
+        assert_ne!(a, b, "two registrations outside a pass are two handlers");
+        crate::handlers::release(a);
+        crate::handlers::release(b);
+        crate::thread::with_state(|state| state.app = None);
     }
 
     /// The scenario "Measuring with no layout running": the measure entry point, called by a
     /// click handler of a running app with a child of a laid-out column.
     fn measure_outside_layout_in_child() -> ! {
-        use crate::test_support::{clickable, node_group};
+        use crate::test_support::{clickable, node_group, registered};
         let child = Rc::new(Cell::new(0u64));
         let seen = child.clone();
         let content = content(move |k| {
@@ -533,7 +494,7 @@ mod tests {
                 let mut placeable = std::mem::MaybeUninit::uninit();
                 unsafe { prism_ui_measure(placeable.as_mut_ptr(), target.get(), 0, &constraints) };
             });
-            let handler = setters::register(HandlerKind::Click, probe).unwrap();
+            let handler = registered(HandlerKind::Click, probe).unwrap();
             let chain = ModifierMirror::encode(&[
                 crate::test_support::size(100, 100),
                 clickable(handler, true, None),

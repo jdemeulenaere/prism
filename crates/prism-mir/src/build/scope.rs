@@ -32,6 +32,9 @@ struct ScopedLocal {
     marked: bool,
     /// For the local of a guard, the operation that ends it and the state's value type.
     guard: Option<(StateOperation, Type)>,
+    /// Whether the local is a registration local, whose end releases the registration it
+    /// holds (D8 of `shareable-handlers`).
+    registration: bool,
 }
 
 /// A scope: the locals it owns, in creation order, and the span its exit statements carry when
@@ -66,6 +69,7 @@ impl Scope {
             moved: false,
             marked: false,
             guard: None,
+            registration: false,
         });
     }
 
@@ -136,6 +140,9 @@ impl Builder<'_> {
             if let Some((end, value)) = &scoped.guard {
                 self.end_guard(scoped.local, *end, value, span);
             }
+            if scoped.registration {
+                self.end_registration(scoped.local, span);
+            }
             if !scoped.moved {
                 let ty = self.local_type(scoped.local).clone();
                 if self.needs_drop(&ty) {
@@ -187,8 +194,80 @@ impl Builder<'_> {
             moved: false,
             marked: true,
             guard: None,
+            registration: false,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
+    }
+
+    /// A new registration local of the attached type `ty`, owned by the scope at `scope_index`
+    /// and marked live: where that scope ends, a call of the built-in `releaseHandler` releases
+    /// the registration it holds, then its storage ends (D8 of `shareable-handlers`).
+    pub(super) fn new_registration_local(
+        &mut self,
+        ty: Type,
+        scope_index: usize,
+        span: Span,
+    ) -> LocalId {
+        if self.current.is_none() {
+            return LocalId::RETURN;
+        }
+        let local = self.add_local(LocalDeclaration {
+            ty,
+            kind: LocalKind::Temporary,
+            mutable: false,
+            name: None,
+            binding: None,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        self.scopes[scope_index].push(ScopedLocal {
+            local,
+            moved: false,
+            marked: true,
+            guard: None,
+            registration: true,
+        });
+        self.push_statement(StatementKind::StorageLive(local), span);
+        local
+    }
+
+    /// Ends the registration local `local`: releases the registration it holds, which does
+    /// nothing at run time when something else owns it by then.
+    fn end_registration(&mut self, local: LocalId, span: Span) {
+        if self.current.is_none() {
+            return;
+        }
+        let ty = self.locals[local].ty.clone();
+        // The call's `Unit` result goes to a local live only around it, since the scope's own
+        // locals are ending.
+        let unit = self.add_local(LocalDeclaration {
+            ty: Type::Unit,
+            kind: LocalKind::Temporary,
+            mutable: false,
+            name: None,
+            binding: None,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        self.push_statement(StatementKind::StorageLive(unit), span);
+        let target = self.new_block();
+        self.terminate(
+            TerminatorKind::Call {
+                callee: crate::mir::Callee::Builtin(
+                    prism_typed_tree::BuiltinFunction::ReleaseHandler,
+                ),
+                arguments: vec![Operand::Copy(Place::local(local), span)],
+                parameters: vec![ty],
+                parameter_kinds: vec![ParameterKind::Plain],
+                type_arguments: Vec::new(),
+                destination: Place::local(unit),
+                target: Some(target),
+                is_compose: false,
+            },
+            span,
+        );
+        self.current = Some(target);
+        self.push_statement(StatementKind::StorageDead(unit), span);
     }
 
     /// A new local holding the state object borrow of a guard, owned by the scope at
@@ -219,6 +298,7 @@ impl Builder<'_> {
             moved: false,
             marked: true,
             guard: Some((end, value)),
+            registration: false,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
         local
@@ -234,6 +314,7 @@ impl Builder<'_> {
             moved: false,
             marked: true,
             guard: None,
+            registration: false,
         });
     }
 
@@ -308,7 +389,9 @@ impl Builder<'_> {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
             | Rvalue::WrapNullable(operand)
-            | Rvalue::Subtype(operand) => self.record_operand_moved(operand),
+            | Rvalue::Subtype(operand)
+            | Rvalue::Attach(operand)
+            | Rvalue::PlainView(operand) => self.record_operand_moved(operand),
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                 self.record_operand_moved(left);
                 self.record_operand_moved(right);
@@ -330,7 +413,7 @@ impl Builder<'_> {
                     }
                 }
             }
-            Rvalue::Borrow { .. } | Rvalue::Discriminant(_) => {}
+            Rvalue::Borrow { .. } | Rvalue::Handle(_) | Rvalue::Discriminant(_) => {}
         }
     }
 

@@ -7,5 +7,6 @@ compose fun main::C(): Unit @4:1
   block: Unit @4:17
     expression @5:5
       call compose prism/compose/runtime::SideEffect: Unit @5:5
-        argument effect: closure (): () -> Unit @5:16
-          block: Unit @5:18
+        argument effect: coerce attach: attached () -> Unit @5:16
+          closure (): () -> Unit @5:16
+            block: Unit @5:18

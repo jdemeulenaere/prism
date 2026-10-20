@@ -147,6 +147,9 @@ impl Instance<'_> {
                 Rvalue::Bits(*operator, self.operand(left), self.operand(right))
             }
             Rvalue::Unary(operator, operand) => Rvalue::Unary(*operator, self.operand(operand)),
+            Rvalue::Attach(operand) => Rvalue::Attach(self.operand(operand)),
+            Rvalue::Handle(place) => Rvalue::Handle(self.place(place)),
+            Rvalue::PlainView(operand) => Rvalue::PlainView(self.operand(operand)),
             Rvalue::Discriminant(place) => Rvalue::Discriminant(self.place(place)),
             Rvalue::Aggregate(kind, operands) => Rvalue::Aggregate(
                 match kind {

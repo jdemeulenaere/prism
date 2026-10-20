@@ -4,8 +4,9 @@
 // styles, roles, `runApp`, and the layout primitive (`androidx.compose.ui.layout`): `Layout`,
 // `Constraints`, `Measurable`, `Placeable` and `MeasureScope`. With `package` visibility, it
 // also holds the node layer that the other toolkit modules of `prism.compose` are written over:
-// `Node`, `LeafNode`, `LayoutNode`, the node kinds and the UI runtime's setters, whose nodes,
-// handlers and measure policies live in `prism-ui`. A modifier is plain data, an ordered chain
+// `Node`, `LeafNode`, `LayoutNode`, the node kinds and the UI runtime's setters, whose nodes
+// live in `prism-ui`; the handlers and measure policies they name are attached function values,
+// which the groups that made them own. A modifier is plain data, an ordered chain
 // of elements that its node applies; no modifier composes.
 package prism.compose
 
@@ -15,15 +16,11 @@ import runtime
 // A node of the UI tree: one word naming a node of the UI runtime, `Copy`.
 package struct NodeId : Copy { package val word: Int }
 
-// A handler of the UI runtime's handler table, named by a modifier element: one word, `Copy`,
-// that no program constructs.
+// A handler named by a modifier element: the word of an attached function value's handle, an
+// entry of the compose runtime's handler table that the group that made it owns. `Copy`, no
+// program constructs one, and two ids are equal when they name one handler: a group that makes
+// an equal handler again at the same position keeps its handle.
 public struct HandlerId : Copy { package val word: Int }
-
-// Whether two ids name handlers with the same code and equal captures.
-public operator fun HandlerId.equals(other: &HandlerId): Bool = prism_ui_handlers_equal(
-    word,
-    other.word,
-)
 
 // A node group of `kind`: `update` receives its node on every pass, then `content` composes
 // its children. It starts no group but its node group, whose key is Compose's node key, 125:
@@ -90,24 +87,24 @@ package external fun prism_ui_set_enabled(node: Int, enabled: Bool): Unit
 // Gives a text field the handler its edits call.
 package external fun prism_ui_set_on_value_change(node: Int, handler: Int): Unit
 
-// Moves a click handler into the handler table, until a node claims it.
+// Marks a click handler as one and gives its id, the word of its handle; it moves nothing.
 package external fun prism_ui_register_click(handler: attached () -> Unit): Int
 
-// Moves a toggle handler into the handler table, until a node claims it.
+// Marks a toggle handler as one and gives its id; it moves nothing.
 package external fun prism_ui_register_toggle(handler: attached (Bool) -> Unit): Int
 
-// Moves a text field's edit handler into the handler table, until a node claims it.
+// Marks a text field's edit handler as one and gives its id; it moves nothing.
 package external fun prism_ui_register_text(handler: attached (String) -> Unit): Int
 
 // Ends the program: a chain cannot hold a seventeenth element.
 package external fun prism_ui_modifier_overflow(): Nothing
 
-// Moves a layout's measure policy into the handler table, until a node claims it.
+// Marks a layout's measure policy as one and gives its id; it moves nothing.
 package external fun prism_ui_register_measure_policy(
     policy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
 ): Int
 
-// Moves a `Modifier.layout`'s step into the handler table, until a node claims it.
+// Marks a `Modifier.layout`'s step as one and gives its id; it moves nothing.
 package external fun prism_ui_register_layout_modifier(
     measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult,
 ): Int
@@ -855,9 +852,6 @@ private external fun prism_ui_run_app(
     content: attached compose () -> Unit,
     elementMeasurer: attached MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult,
 )
-
-// Whether two handlers have the same code and equal captures.
-private external fun prism_ui_handlers_equal(a: Int, b: Int): Bool
 
 // Starts a node group.
 private external fun prism_compose_start_node_group(composer: Int, key: Int, kind: Int): Int

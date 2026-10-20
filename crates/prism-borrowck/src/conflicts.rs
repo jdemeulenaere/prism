@@ -255,7 +255,12 @@ fn rvalue_events(
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
-        | Rvalue::Subtype(operand) => operand_events(file, body, operand, events),
+        | Rvalue::Subtype(operand)
+        | Rvalue::Attach(operand)
+        | Rvalue::PlainView(operand) => operand_events(file, body, operand, events),
+        // A handle copied out of a registration local is a shared borrow of it (D8 of
+        // `shareable-handlers`).
+        Rvalue::Handle(place) => access(events, place, AccessKind::SharedBorrow, span),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_events(file, body, left, events);
             operand_events(file, body, right, events);
@@ -545,6 +550,40 @@ impl Checker<'_, '_> {
                         span: loan.span,
                         message: "the value of a state is borrowed here, holding its flag"
                             .to_string(),
+                    },
+                    related,
+                    notes,
+                    helps,
+                };
+            }
+            // The end of a registration local, with a keeper of the handle made from it still in
+            // use (D8 of `shareable-handlers`).
+            AccessKind::Drop | AccessKind::StorageDead
+                if loan.kind == LoanKind::Borrow(BorrowOrigin::Registration) =>
+            {
+                related.push(Label {
+                    span,
+                    message: "the handler is released here".to_string(),
+                });
+                if let Some(later) = later {
+                    related.push(later.label("borrow later used here"));
+                }
+                sort_labels(&mut related);
+                notes.push(
+                    "outside composable contexts, the handler made for this call is released at the end of its statement, or at the end of the block of the 'val' its call initializes"
+                        .to_string(),
+                );
+                helps.push(
+                    "bind the call's result with 'val' in the block that uses it, so that the handler lives as long as that block"
+                        .to_string(),
+                );
+                return BorrowError {
+                    kind: BorrowErrorKind::DroppedWhileBorrowed { name: None },
+                    primary: Label {
+                        span: loan.span,
+                        message:
+                            "the handler made for this call is released at the end of its statement"
+                                .to_string(),
                     },
                     related,
                     notes,

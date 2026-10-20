@@ -1,21 +1,19 @@
 //! The per-thread state of the UI toolkit (D2 of `ui-toolkit`).
 //!
-//! Each thread has its own node tree, handler table and at most one running app, in a
+//! Each thread has its own node tree and at most one running app, in a
 //! `thread_local!`, as `prism-compose`'s state is per thread. Prism runs an app on its program
 //! thread, and Rust tests run on many threads, each with its own state.
 //!
 //! **The re-entrancy rule.** Every operation borrows the state through [`with_state`], does its
-//! work and lets go of it before program code runs. Program code runs in four ways here: a
-//! composition's content, a handler, a measure policy during layout (`layout-primitive`), and
-//! the drop entry of a released handler. A handler's
-//! function value is copied out of its entry before it is called, and a released handler's
-//! value is moved to [`State::drops`] and dropped by [`release_dropped`] once nothing is
-//! borrowed. This matters most in the applier, which `prism-compose` calls while it holds its
-//! own state: releasing a node there only moves its handlers to `drops`, and the app drops them
-//! after the pass or the disposal returns, so no handler's drop entry runs inside the
-//! composition runtime.
+//! work and lets go of it before program code runs. Program code runs in three ways here: a
+//! composition's content, a handler, and a measure policy during layout (`layout-primitive`).
+//! A handler's function value is copied out of the compose runtime's handler table before it is
+//! called, and the handlers belong to the groups that made them, never to nodes (D11 of
+//! `shareable-handlers`), so releasing a node in the applier, which `prism-compose` calls while
+//! it holds its own state, runs no program code. Function values the toolkit drops itself go to
+//! [`State::drops`], dropped by [`release_dropped`] once nothing is borrowed.
 
-use crate::handlers::{release_functions, HandlerTable};
+use crate::handlers::release_functions;
 use crate::layout::LayoutState;
 use crate::tree::UiTree;
 use prism_compose::Handle;
@@ -34,9 +32,8 @@ pub struct RunningApp {
 #[derive(Debug)]
 pub struct State {
     pub tree: UiTree,
-    pub handlers: HandlerTable,
     pub app: Option<RunningApp>,
-    /// Released handlers' function values, dropped by [`release_dropped`].
+    /// Function values the toolkit gave up, dropped by [`release_dropped`].
     pub drops: Vec<FunctionValue>,
     /// The nodes left in the trees [`install_tree`] replaced, which a release path forgot: the
     /// allocation check reports them with the current tree's ([`live_nodes_report`]).
@@ -50,7 +47,6 @@ impl State {
     fn new() -> State {
         State {
             tree: UiTree::new(0, 0),
-            handlers: HandlerTable::new(),
             app: None,
             drops: Vec::new(),
             replaced_nodes: 0,
@@ -116,8 +112,6 @@ pub fn release_dropped() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handlers::HandlerKind;
-    use crate::test_support::{drops, handler, reset_drops};
 
     #[test]
     fn two_threads_have_independent_states() {
@@ -159,28 +153,5 @@ mod tests {
         })
         .join()
         .unwrap();
-    }
-
-    #[test]
-    fn released_handlers_are_dropped_outside_the_state() {
-        reset_drops();
-        // A drop entry that uses the state would panic on a nested borrow.
-        let id = with_state(|state| {
-            state
-                .handlers
-                .register(HandlerKind::Click, handler("probe", || {}))
-        });
-        crate::test_support::on_drop(Box::new(|| {
-            with_state(|state| assert!(state.handlers.is_empty()));
-        }));
-        with_state(|state| {
-            let State {
-                handlers, drops, ..
-            } = state;
-            handlers.release(id, drops);
-        });
-        release_dropped();
-        assert_eq!(drops(), ["drop probe"]);
-        assert!(with_state(|state| state.drops.is_empty()));
     }
 }

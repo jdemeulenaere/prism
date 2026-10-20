@@ -77,6 +77,7 @@ pub(crate) fn word_function() -> Type {
     Type::Fn {
         is_compose: false,
         receiver: false,
+        attached: false,
         params: vec![Type::Int],
         kinds: vec![ParameterKind::Plain],
         ret: Box::new(Type::Unit),
@@ -1946,14 +1947,16 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         Rvalue::Use(o)
                         | Rvalue::Unary(_, o)
                         | Rvalue::WrapNullable(o)
-                        | Rvalue::Subtype(o) => operand(o, &shift),
+                        | Rvalue::Subtype(o)
+                        | Rvalue::Attach(o)
+                        | Rvalue::PlainView(o) => operand(o, &shift),
                         Rvalue::Binary(_, a, b) | Rvalue::Bits(_, a, b) => {
                             operand(a, &shift);
                             operand(b, &shift);
                         }
-                        Rvalue::Borrow { place: p, .. } | Rvalue::Discriminant(p) => {
-                            place(p, &shift)
-                        }
+                        Rvalue::Borrow { place: p, .. }
+                        | Rvalue::Discriminant(p)
+                        | Rvalue::Handle(p) => place(p, &shift),
                         Rvalue::Aggregate(_, operands) => {
                             operands.iter_mut().for_each(|o| operand(o, &shift))
                         }

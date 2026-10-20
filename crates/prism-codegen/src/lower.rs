@@ -184,6 +184,9 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The frame words through which a bounds check passes the index and the size to its cold
     /// block, created on first use ([`BodyLowering::fail_if`]).
     failure_words: Option<ir::StackSlot>,
+    /// The temporaries holding a keepable closure value that a registration takes, whose
+    /// environment is built in this frame (D12 of `shareable-handlers`).
+    framed: HashSet<LocalId>,
 }
 
 /// How many words [`BodyLowering::fail_if`] carries to a cold block.
@@ -218,7 +221,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             environments: HashMap::new(),
             span: body.span,
             failure_words: None,
+            framed: HashSet::new(),
         };
+        lowering.framed = lowering.framed_closures();
         lowering.lower_body()?;
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
@@ -228,6 +233,52 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
 
     fn pointer(&self) -> ir::Type {
         self.context.pointer
+    }
+
+    /// The temporaries assigned a closure value whose environment is allocated and keepable,
+    /// once, and moved by a registration (`attach`): their environments are built in this
+    /// frame, so a registration equal to the one its position held allocates nothing (D12 of
+    /// `shareable-handlers`).
+    fn framed_closures(&self) -> HashSet<LocalId> {
+        let mut closures: HashMap<LocalId, (BodyId, usize)> = HashMap::new();
+        let mut attached = HashSet::new();
+        for (_, block) in self.body.blocks.iter() {
+            for statement in &block.statements {
+                let StatementKind::Assign(place, rvalue) = &statement.kind else {
+                    continue;
+                };
+                match rvalue.as_ref() {
+                    Rvalue::Closure { body, .. } => {
+                        if let Some(local) = place.as_local() {
+                            closures.entry(local).or_insert((*body, 0)).1 += 1;
+                        }
+                    }
+                    Rvalue::Attach(Operand::Move(moved, _)) => {
+                        if let Some(local) = moved.as_local() {
+                            attached.insert(local);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        closures
+            .into_iter()
+            .filter(|(local, (body, assignments))| {
+                *assignments == 1
+                    && attached.contains(local)
+                    && self.body.locals[*local].kind == LocalKind::Temporary
+                    && self
+                        .context
+                        .layouts
+                        .environment_layout(&self.context.file.bodies[*body])
+                        .is_ok_and(|layout| {
+                            layout.kind == EnvironmentKind::Allocated
+                                && crate::unit::is_keepable_environment(&layout, self.types())
+                        })
+            })
+            .map(|(local, _)| local)
+            .collect()
     }
 
     fn types(&self) -> &prism_typed_tree::TypeTable {
@@ -898,6 +949,25 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Rvalue::Template(parts) => self.template(place, parts, span),
             Rvalue::Closure { body, captures } => self.closure(place, *body, captures, span),
+            // A plain view of an attached value: the descriptor of the plain type's call-handler
+            // glue, and the handle as its inline environment word (D3 of
+            // `shareable-handlers`).
+            Rvalue::PlainView(operand) => {
+                let pointer = self.pointer();
+                let word = self.operand(operand, span)?.scalar()?;
+                let descriptor = self.context.call_handler_descriptor(&ty)?;
+                let descriptor = self.data(descriptor);
+                let destination = self.address(place)?;
+                let descriptor_offset = FunctionField::Descriptor.offset(pointer) as i32;
+                let environment_offset = FunctionField::Environment.offset(pointer) as i32;
+                self.builder
+                    .ins()
+                    .store(aligned(), descriptor, destination, descriptor_offset);
+                self.builder
+                    .ins()
+                    .store(aligned(), word, destination, environment_offset);
+                Ok(())
+            }
             Rvalue::Subtype(operand) => match self.operand_type(operand) {
                 // `Nothing?` to any nullable is `null`.
                 Some(Type::Nullable(inner)) if *inner == Type::Nothing => {
@@ -1073,6 +1143,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.fill_environment(address, &layout, captures, span)?;
                 self.builder.ins().load(pointer, aligned(), address, 0)
             }
+            // A registration's keepable environment is built in the frame, which the
+            // registration duplicates only when it keeps it (D12 of `shareable-handlers`).
+            EnvironmentKind::Allocated
+                if place
+                    .as_local()
+                    .is_some_and(|local| self.framed.contains(&local)) =>
+            {
+                let values = self.capture_values(&layout, captures, span)?;
+                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    layout.size.max(1),
+                    layout.align.max(1).trailing_zeros() as u8,
+                ));
+                let environment = self.builder.ins().stack_addr(pointer, slot, 0);
+                self.write_environment(environment, &layout, values)?;
+                environment
+            }
             EnvironmentKind::Allocated => {
                 let values = self.capture_values(&layout, captures, span)?;
                 let allocation = Layout {
@@ -1216,6 +1303,29 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         match rvalue {
             Rvalue::Use(operand) | Rvalue::Subtype(operand) => self.operand(operand, span),
             Rvalue::Borrow { place, .. } => Ok(Lowered::Scalar(self.address(place)?)),
+            // A registration takes the function value, or only reads it when its environment
+            // is in this frame (D12 of `shareable-handlers`).
+            Rvalue::Attach(operand) => {
+                let framed = operand
+                    .place()
+                    .and_then(Place::as_local)
+                    .is_some_and(|local| self.framed.contains(&local));
+                let function = match self.operand(operand, span)? {
+                    Lowered::Memory(address) => address,
+                    other => {
+                        return Err(BackendError::new(format!(
+                            "a registration of {:?}, which is not in memory",
+                            other
+                        )))
+                    }
+                };
+                let framed = self.builder.ins().iconst(types::I8, i64::from(framed));
+                let handle =
+                    self.call_runtime("prism_compose_register_handler", &[function, framed])?;
+                Ok(Lowered::Scalar(handle[0]))
+            }
+            // A handle is copied out of its registration local.
+            Rvalue::Handle(place) => self.read_place(place),
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
@@ -1628,6 +1738,60 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // descriptor names, and its environment passed after the result address (D6 of
                 // `closures`).
                 let function_value = match callee {
+                    // An attached value's function value is in the handler table, which gives
+                    // it by the handle, or the call raises `stale handler` (D12 of
+                    // `shareable-handlers`).
+                    Callee::Value(place, callee_span)
+                        if place.ty(self.body, self.types()).is_attached() =>
+                    {
+                        let pointer = self.pointer();
+                        let handle = self.read_place(place)?.scalar()?;
+                        let value =
+                            self.temporary(&place.ty(self.body, self.types()).unattached())?;
+                        let found =
+                            self.call_runtime("prism_compose_handler", &[handle, value])?[0];
+                        let stale = self.builder.ins().icmp_imm_s(IntCC::Equal, found, 0);
+                        let span = if callee_span.line > 0 {
+                            *callee_span
+                        } else {
+                            span
+                        };
+                        self.fail_if(stale, &[], span, |lowering, _, location| {
+                            let function = lowering.runtime_function("prism_rt_panic")?;
+                            let kind = lowering
+                                .builder
+                                .ins()
+                                .iconst(types::I32, i64::from(PanicKind::StaleHandler as u32));
+                            let detail = lowering.context.text("")?;
+                            let detail = lowering.data(detail);
+                            let pointer = lowering.pointer();
+                            let length = lowering.builder.ins().iconst(pointer, 0);
+                            let [file, file_length, line, column] = location;
+                            lowering.builder.ins().call(
+                                function,
+                                &[kind, detail, length, file, file_length, line, column],
+                            );
+                            Ok(())
+                        })?;
+                        let descriptor = self.builder.ins().load(
+                            pointer,
+                            aligned(),
+                            value,
+                            FunctionField::Descriptor.offset(pointer) as i32,
+                        );
+                        let environment = self.builder.ins().load(
+                            pointer,
+                            aligned(),
+                            value,
+                            FunctionField::Environment.offset(pointer) as i32,
+                        );
+                        let slot = self.builder.ins().load(pointer, aligned(), descriptor, 0);
+                        let code =
+                            self.builder
+                                .ins()
+                                .load(pointer, MemFlagsData::trusted(), slot, 0);
+                        Some((code, environment))
+                    }
                     Callee::Value(place, _) => {
                         let pointer = self.pointer();
                         let value = self.address(place)?;
@@ -1757,6 +1921,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let receiver = self.receiver(arguments, span)?;
                 let referent = self.read_location(Location::Memory(receiver), &result_type)?;
                 self.write_place(destination, referent, true)?;
+            }
+            // The end of a registration local (D8 of `shareable-handlers`).
+            Callee::Builtin(BuiltinFunction::ReleaseHandler) => {
+                let handle = self.argument_value(arguments, 0, span)?.scalar()?;
+                self.call_runtime("prism_compose_release_handler", &[handle])?;
             }
             Callee::Builtin(BuiltinFunction::StringLength) => {
                 // The stored count of characters (D2 and D4 of `runtime-strings-and-drops`).
@@ -2897,7 +3066,10 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                         Rvalue::Use(operand)
                         | Rvalue::Unary(_, operand)
                         | Rvalue::WrapNullable(operand)
-                        | Rvalue::Subtype(operand) => used.extend(operand_place(operand)),
+                        | Rvalue::Subtype(operand)
+                        | Rvalue::Attach(operand)
+                        | Rvalue::PlainView(operand) => used.extend(operand_place(operand)),
+                        Rvalue::Handle(place) => used.push(place),
                         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                             used.extend(operand_place(left));
                             used.extend(operand_place(right));

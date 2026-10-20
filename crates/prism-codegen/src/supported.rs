@@ -317,9 +317,12 @@ impl BodyChecker<'_> {
 
     fn rvalue(&self, destination: &Place, rvalue: &Rvalue) -> Option<Construct> {
         match rvalue {
-            Rvalue::Use(operand) | Rvalue::Unary(_, operand) | Rvalue::WrapNullable(operand) => {
-                self.operand(operand)
-            }
+            Rvalue::Use(operand)
+            | Rvalue::Unary(_, operand)
+            | Rvalue::WrapNullable(operand)
+            | Rvalue::Attach(operand)
+            | Rvalue::PlainView(operand) => self.operand(operand),
+            Rvalue::Handle(place) => self.place(place),
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                 self.operand(left).or_else(|| self.operand(right))
             }

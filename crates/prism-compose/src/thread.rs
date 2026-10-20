@@ -45,8 +45,12 @@ pub struct CompositionRecord {
     /// Set when disposing starts: the handle is stale from then on, while the releases that
     /// need the applier run.
     pub disposed: bool,
-    /// The side effects its passes queued, run after each pass (D13 of `state-handles`).
-    pub effects: Vec<FunctionValue>,
+    /// The side effects its passes queued, run after each pass (D13 of `state-handles`): the
+    /// handles of handlers their groups own (D15 of `shareable-handlers`).
+    pub effects: Vec<Handle>,
+    /// Its root content when it is a handler it owns (D8 of `shareable-handlers`), whose
+    /// root group then keeps no restart function.
+    pub content: Option<Handle>,
     /// Whether a reload was applied since its last pass, whose next pass then compares every
     /// kept argument (`compose-hot-reload`).
     pub reloaded: bool,
@@ -112,6 +116,10 @@ pub struct Frame {
     /// A node group's old node when its kind changed, released at the group's end, after the
     /// nodes of its removed children.
     pub replaced_node: Option<(Option<NodeHandle>, NodeHandle)>,
+    /// The group's next handler of its last run, which the next registration is matched with,
+    /// and the last handler this run registered (D5 of `shareable-handlers`).
+    pub handler_cursor: Option<Handle>,
+    pub handler_last: Option<Handle>,
 }
 
 /// The key of a group among its siblings: kind, key and data key.
@@ -131,6 +139,8 @@ pub enum Release {
     Group(Handle),
     Slot(Slot),
     Function(FunctionValue),
+    /// A handler replaced, left unmatched or given up in the pass (D6 of `shareable-handlers`).
+    Handler(Handle),
     Node {
         composition: Handle,
         parent: Option<NodeHandle>,
@@ -192,7 +202,12 @@ pub struct State {
     /// The error the last failed state operation recorded, for its location (D14).
     pub state_error: Option<crate::state::StateError>,
     /// A spare effect queue, swapped with a composition's while its effects run.
-    pub spare_effects: Vec<FunctionValue>,
+    pub spare_effects: Vec<Handle>,
+    /// The handlers of the thread (D11 of `shareable-handlers`).
+    pub handlers: Arena<crate::handlers::HandlerEntry>,
+    /// The handlers registered in each `remember` calculation running in a pass, as the first
+    /// and last entries of their list, which the slot the calculation fills owns.
+    pub remember_windows: Vec<Option<(Handle, Handle)>>,
     /// The body keys and retired slots of the reloads applied during the current pass, handled
     /// when it ends (D3 of `compose-hot-reload`).
     pub queued_reloads: Vec<(Vec<u64>, Vec<usize>)>,
@@ -246,6 +261,8 @@ impl State {
             releasing_pass: 0,
             state_error: None,
             spare_effects: Vec::new(),
+            handlers: Arena::new(),
+            remember_windows: Vec::new(),
             queued_reloads: Vec::new(),
             retired_in_pass: Vec::new(),
             reload_walk: Vec::new(),
@@ -279,17 +296,18 @@ pub fn live_compositions_report() -> Option<String> {
     })
 }
 
-/// The lines the allocation check writes for this thread's groups, slots and state cells still
-/// live when `main` returns, after the composition report (D6 of `reactive-app-verification`):
-/// `allocation check: groups still live at exit: <n>`, then `slots` and `state cells` in the
-/// same form, one line per non-zero count, in this order. `None` when a composition is still
+/// The lines the allocation check writes for this thread's groups, slots, state cells and
+/// handlers still live when `main` returns, after the composition report (D6 of
+/// `reactive-app-verification`, D11 of `shareable-handlers`): `allocation check: groups still
+/// live at exit: <n>`, then `slots`, `state cells` and `handlers` in the same form, one line
+/// per non-zero count, in this order. `None` when a composition is still
 /// live, since what it holds is expected to be live then, or when nothing is. Groups and cells
 /// are their arenas' live entries; slots are those of the live groups and those waiting in the
 /// release queue. It walks the groups once, at exit, so counting costs nothing before.
 pub fn live_objects_report() -> Option<String> {
-    let (groups, slots, cells) = with_state(|state| {
+    let (groups, slots, cells, handlers) = with_state(|state| {
         if state.live_compositions > 0 {
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
         }
         let held: usize = state
             .groups
@@ -301,13 +319,23 @@ pub fn live_objects_report() -> Option<String> {
             .iter()
             .filter(|release| matches!(release, Release::Slot(_)))
             .count();
-        (state.groups.len(), held + pending, state.cells.len())
+        (
+            state.groups.len(),
+            held + pending,
+            state.cells.len(),
+            state.handlers.len(),
+        )
     });
-    let lines: Vec<String> = [("groups", groups), ("slots", slots), ("state cells", cells)]
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(name, count)| format!("allocation check: {} still live at exit: {}", name, count))
-        .collect();
+    let lines: Vec<String> = [
+        ("groups", groups),
+        ("slots", slots),
+        ("state cells", cells),
+        ("handlers", handlers),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(name, count)| format!("allocation check: {} still live at exit: {}", name, count))
+    .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 

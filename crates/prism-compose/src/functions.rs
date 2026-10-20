@@ -31,15 +31,36 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_start_composable",
         address: address(prism_compose_start_composable as *const ()),
-        parameters: &[Pointer],
+        parameters: &[I64],
         result: Some(I64),
         never_returns: false,
     },
     RuntimeFunction {
         name: "prism_compose_set_composable",
         address: address(prism_compose_set_composable as *const ()),
-        parameters: &[I64, Pointer],
+        parameters: &[I64, I64],
         result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_compose_register_handler",
+        address: address(prism_compose_register_handler as *const ()),
+        parameters: &[Pointer, I8],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_compose_release_handler",
+        address: address(prism_compose_release_handler as *const ()),
+        parameters: &[I64],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_compose_handler",
+        address: address(prism_compose_handler as *const ()),
+        parameters: &[I64, Pointer],
+        result: Some(I8),
         never_returns: false,
     },
     RuntimeFunction {
@@ -332,7 +353,7 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_compose_side_effect",
         address: address(prism_compose_side_effect as *const ()),
-        parameters: &[I64, Pointer],
+        parameters: &[I64, I64],
         result: None,
         never_returns: false,
     },

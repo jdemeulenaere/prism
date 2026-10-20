@@ -86,7 +86,9 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
     }
     match ty {
         // A list owns its buffer, or may come to: an empty list grows (D13 of `collections`).
-        Type::String | Type::Heap(_) | Type::List(_) | Type::Fn { .. } => true,
+        Type::String | Type::Heap(_) | Type::List(_) => true,
+        // An attached function value is a handle, owning nothing (D12 of `shareable-handlers`).
+        Type::Fn { attached, .. } => !attached,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
         // A state object retires its state (D1 of `owned-state`).
         Type::Struct { id, .. } if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) => {
@@ -181,10 +183,21 @@ pub struct GlueTable {
     /// The drop function of each closure's allocated environment (D8 of `escaping-closures`).
     environment_drops: HashMap<BodyId, FuncId>,
     queued_environment_drops: Vec<(BodyId, String, FuncId)>,
+    /// The call-handler glue of each plain function type the unit lends attached values as,
+    /// still to lower (D3 of `shareable-handlers`).
+    queued_call_handlers: Vec<(Type, String, FuncId)>,
     /// The environment equality and duplicate functions of keepable closures (D9 of
     /// `compose-transform`), by closure and kind.
     environment_functions: HashMap<(BodyId, EnvironmentFunction), FuncId>,
     queued_environment_functions: Vec<(BodyId, EnvironmentFunction, String, FuncId)>,
+}
+
+impl GlueTable {
+    /// Queues the call-handler glue `symbol`, declared as `id`, of the plain function type
+    /// `ty`.
+    pub fn queue_call_handler(&mut self, ty: Type, symbol: String, id: FuncId) {
+        self.queued_call_handlers.push((ty, symbol, id));
+    }
 }
 
 /// A function of a keepable closure's environment (D9 of `compose-transform`).
@@ -231,6 +244,7 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
         Type::Fn {
             is_compose,
             receiver,
+            attached,
             params,
             kinds,
             ret,
@@ -248,10 +262,18 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
                 .iter()
                 .zip(kinds)
                 .skip(skipped)
-                .map(|(param, kind)| format!("{}{}", kind, qualified_name(param)))
+                .map(|(param, kind)| {
+                    // A parameter's `attached` is its type's own.
+                    if kind.is_attached() && param.is_attached_value() {
+                        qualified_name(param)
+                    } else {
+                        format!("{}{}", kind, qualified_name(param))
+                    }
+                })
                 .collect();
             format!(
-                "{}{}({}) -> {}",
+                "{}{}{}({}) -> {}",
+                if *attached { "attached " } else { "" },
                 if *is_compose { "compose " } else { "" },
                 receiver_name,
                 params.join(", "),
@@ -461,6 +483,25 @@ impl<M: Module> UnitContext<'_, M> {
                     function: function_ir,
                     contract: None,
                 });
+            } else if let Some((ty, symbol, id)) = self.glue.queued_call_handlers.pop() {
+                let Type::Fn { params, ret, .. } = &ty else {
+                    return Err(BackendError::new(format!("call-handler glue for {}", ty)));
+                };
+                let signature = crate::representation::function_value_signature(
+                    params,
+                    ret,
+                    self.call_conv,
+                    self.pointer,
+                );
+                let mut function =
+                    Function::with_name_signature(UserFuncName::user(0, id.as_u32()), signature);
+                GlueLowering::lower_call_handler(self, &ty, &mut function, builder_context)?;
+                lowered.push(LoweredFunction {
+                    symbol,
+                    id,
+                    function,
+                    contract: None,
+                });
             } else if let Some((body, symbol, id)) = self.glue.queued_environment_drops.pop() {
                 let signature = self.glue_signature(GlueKind::Drop);
                 let mut function =
@@ -548,12 +589,22 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 )))
             }
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
-            (GlueKind::Drop, Type::Fn { .. }) => lowering.drop_function_value(parameters[0])?,
+            (
+                GlueKind::Drop,
+                Type::Fn {
+                    attached: false, ..
+                },
+            ) => lowering.drop_function_value(parameters[0])?,
             // Two function values are equal when they have one descriptor whose environment
-            // equality entry finds their environments equal (D9 of `compose-transform`).
-            (GlueKind::Equals, Type::Fn { .. }) => {
-                lowering.function_equality(parameters[0], parameters[1])?
-            }
+            // equality entry finds their environments equal (D9 of `compose-transform`); two
+            // attached values when their handles are (D10 of `shareable-handlers`), which the
+            // comparison of their words gives below.
+            (
+                GlueKind::Equals,
+                Type::Fn {
+                    attached: false, ..
+                },
+            ) => lowering.function_equality(parameters[0], parameters[1])?,
             // A state object's drop retires its state (D7 of `owned-state`).
             (GlueKind::Drop, Type::Struct { id, .. })
                 if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) =>
@@ -650,6 +701,102 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     /// The drop function of the allocated environment of the closure `body`, at the address it
     /// takes (D8 of `escaping-closures`): each owned capture needing a drop is dropped by its
     /// glue, in capture order, then the allocation is freed.
+    /// The call-handler glue of the plain function type `ty` (D3 of `shareable-handlers`): the
+    /// code of a plain view, which receives the handle as its environment word, gets the
+    /// handler's function value from the compose runtime, raising `stale handler` without a
+    /// location when it was released, and calls it with the result address and the arguments
+    /// it received, giving its result.
+    fn lower_call_handler(
+        context: &'c mut UnitContext<'m, M>,
+        ty: &Type,
+        function: &'a mut Function,
+        builder_context: &'a mut FunctionBuilderContext,
+    ) -> Result<(), BackendError> {
+        let Type::Fn { params, ret, .. } = ty else {
+            return Err(BackendError::new(format!("call-handler glue for {}", ty)));
+        };
+        let pointer = context.pointer;
+        let signature = crate::representation::function_value_signature(
+            params,
+            ret,
+            context.call_conv,
+            pointer,
+        );
+        let builder = FunctionBuilder::new(function, builder_context);
+        let mut lowering = GlueLowering { context, builder };
+        let entry = lowering.builder.create_block();
+        lowering
+            .builder
+            .append_block_params_for_function_params(entry);
+        lowering.builder.switch_to_block(entry);
+        let mut arguments = lowering.builder.block_params(entry).to_vec();
+        lowering.check_stack()?;
+        // The environment word follows the result address, when there is one.
+        let position = usize::from(representation(ret, pointer) == Some(Representation::Memory));
+        let handle = arguments[position];
+        let slot = lowering
+            .builder
+            .create_sized_stack_slot(ir::StackSlotData::new(
+                ir::StackSlotKind::ExplicitSlot,
+                2 * pointer.bytes(),
+                pointer.bytes().trailing_zeros() as u8,
+            ));
+        let value = lowering.builder.ins().stack_addr(pointer, slot, 0);
+        let id = lowering.context.runtime_function("prism_compose_handler")?;
+        let handler = lowering
+            .context
+            .module
+            .declare_func_in_func(id, lowering.builder.func);
+        let call = lowering.builder.ins().call(handler, &[handle, value]);
+        let found = lowering.builder.inst_results(call)[0];
+        let stale = lowering.builder.create_block();
+        let live = lowering.builder.create_block();
+        lowering.builder.set_cold_block(stale);
+        lowering.builder.ins().brif(found, live, &[], stale, &[]);
+        lowering.builder.switch_to_block(stale);
+        let id = lowering
+            .context
+            .runtime_function("prism_rt_panic_without_location")?;
+        let panic = lowering
+            .context
+            .module
+            .declare_func_in_func(id, lowering.builder.func);
+        let kind = lowering
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(PanicKind::StaleHandler as u32));
+        lowering.builder.ins().call(panic, &[kind]);
+        lowering.builder.ins().trap(UNREACHABLE);
+        lowering.builder.switch_to_block(live);
+        let flags = MemFlagsData::trusted();
+        let descriptor = lowering.builder.ins().load(
+            pointer,
+            flags,
+            value,
+            FunctionField::Descriptor.offset(pointer) as i32,
+        );
+        let environment = lowering.builder.ins().load(
+            pointer,
+            flags,
+            value,
+            FunctionField::Environment.offset(pointer) as i32,
+        );
+        let slot = lowering.builder.ins().load(pointer, flags, descriptor, 0);
+        let code = lowering.builder.ins().load(pointer, flags, slot, 0);
+        arguments[position] = environment;
+        let signature = lowering.builder.import_signature(signature);
+        let call = lowering
+            .builder
+            .ins()
+            .call_indirect(signature, code, &arguments);
+        let results = lowering.builder.inst_results(call).to_vec();
+        lowering.builder.ins().return_(&results);
+        let config = lowering.context.module.target_config();
+        lowering.builder.seal_all_blocks();
+        lowering.builder.finalize(config);
+        Ok(())
+    }
+
     fn lower_environment_drop(
         context: &'c mut UnitContext<'m, M>,
         body: BodyId,

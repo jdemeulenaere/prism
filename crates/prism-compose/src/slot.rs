@@ -69,10 +69,13 @@ impl SlotType {
 pub enum Slot {
     /// A word slot: a 64-bit value and its type tag.
     Word { tag: i64, value: i64 },
-    /// A typed slot: its record and the block holding its value.
+    /// A typed slot: its record and the block holding its value, and the first of the
+    /// handlers it owns, which the `remember` calculation that filled it registered (D4 of
+    /// `shareable-handlers`).
     Typed {
         slot_type: *const SlotType,
         value: *mut u8,
+        handlers: Option<crate::handle::Handle>,
     },
 }
 
@@ -87,7 +90,11 @@ impl Slot {
         let record = &*slot_type;
         let value = allocate_block(record);
         std::ptr::copy_nonoverlapping(source, value, record.size);
-        Slot::Typed { slot_type, value }
+        Slot::Typed {
+            slot_type,
+            value,
+            handlers: None,
+        }
     }
 
     /// The record of a typed slot that matches `slot_type`, with its value's address.
