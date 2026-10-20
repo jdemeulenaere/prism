@@ -1,0 +1,9 @@
+x 0
+x 1
+drop n0
+true
+x 2
+drop n1
+true
+end
+drop n2

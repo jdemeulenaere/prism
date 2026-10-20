@@ -60,6 +60,10 @@ During a pass, an attached value registered for a call MUST belong to the innerm
 - **WHEN** `compose fun Show(t: &State<Int>, onShow: attached () -> Unit) { println("show ${t.value}"); onShow() }` and `compose fun Pair(n: Int, t: &State<Int>) { println("pair"); Show(t) { println("handler $n") } }` are declared and `fun main() { val t = mutableStateOf(0); val c = composition { Pair(1, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `pair`, `show 0`, `handler 1`, `show 1`, `handler 1` and `true`, one per line, and the exit status is 0: `Show` restarts alone from its kept handle, which `Pair`'s group still owns
 
+#### Scenario: A remember calculated again releases its last calculation's handlers
+- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `fun deliver(f: attached () -> Unit) { }` and `compose fun Screen(k: &State<Int>) { val key = k.value; val x = remember(key) { val n = Note("n$key"); deliver { println(n.text) }; key }; println("x $x") }` are declared and `fun main() { val k = mutableStateOf(0); val c = composition { Screen(k) }; k.value = 1; println(c.recompose()); k.value = 2; println(c.recompose()); println("end") }` runs with `--check-allocations`
+- **THEN** stdout is `x 0`, `x 1`, `drop n0`, `true`, `x 2`, `drop n1`, `true`, `end` and `drop n2`, one per line, and the exit status is 0: each new key forgets the slot's last value, and the handler its calculation made is released at the end of that pass
+
 ### Requirement: An Equal Handler Keeps Its Handle
 When a group runs again, its registrations MUST be matched in order with those of its previous run. A registration whose match has the same closure code and equal captures, all of them `Copy` or weak handles, MUST give the matched handle and discard the new value; any other MUST give a new handle, and the unmatched or replaced handles MUST be released at the end of the pass.
 

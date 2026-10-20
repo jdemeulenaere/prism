@@ -238,18 +238,10 @@ pub(crate) fn finish_group(
     cursor: Option<Handle>,
     last: Option<Handle>,
 ) {
-    let Some(first) = cursor else {
+    if cursor.is_none() {
         return;
-    };
-    let mut next = Some(first);
-    while let Some(handle) = next {
-        let Some(entry) = state.handlers.get_mut(handle) else {
-            break;
-        };
-        next = entry.next.take();
-        entry.owner = Owner::Released;
-        state.releases.push_back(Release::Handler(handle));
     }
+    release_list_at_end_of_pass(state, cursor);
     match last {
         Some(last) => {
             if let Some(entry) = state.handlers.get_mut(last) {
@@ -355,6 +347,20 @@ pub(crate) fn may_take_content(state: &State, handle: Handle) -> ComposeResult<(
         Some(entry) if entry.owner == Owner::Temporary => Ok(()),
         Some(_) => Err(CONTENT_KEPT),
         None => Err(crate::composer::STALE_HANDLER),
+    }
+}
+
+/// Queues the release of every entry of the owner list starting at `head`, in order, at the end
+/// of the pass: the handlers of a `remember` slot whose calculation ran again.
+pub(crate) fn release_list_at_end_of_pass(state: &mut State, head: Option<Handle>) {
+    let mut next = head;
+    while let Some(handle) = next {
+        let Some(entry) = state.handlers.get_mut(handle) else {
+            break;
+        };
+        next = entry.next.take();
+        entry.owner = Owner::Released;
+        state.releases.push_back(Release::Handler(handle));
     }
 }
 

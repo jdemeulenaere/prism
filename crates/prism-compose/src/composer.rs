@@ -428,17 +428,16 @@ impl Composer {
             }
             state.creation_windows -= 1;
             // The handlers the calculation registered belong to the slot it filled (D4 of
-            // `shareable-handlers`).
+            // `shareable-handlers`). A slot whose value was overwritten in place (a `Copy`
+            // value remembered again for new keys) still holds those of its last calculation,
+            // whose value is gone: they are released at the end of the pass, as a forgotten
+            // slot's are.
             let window = state.remember_windows.pop().flatten();
             let slots = &mut state.groups.get_mut(group).unwrap().slots;
             match cursor.checked_sub(1).and_then(|index| slots.get_mut(index)) {
                 Some(Slot::Typed { handlers, .. }) => {
-                    if let Some((first, last)) = window {
-                        let previous = handlers.replace(first);
-                        if let Some(entry) = state.handlers.get_mut(last) {
-                            entry.next = previous;
-                        }
-                    }
+                    let previous = std::mem::replace(handlers, window.map(|(first, _)| first));
+                    crate::handlers::release_list_at_end_of_pass(state, previous);
                     Ok(())
                 }
                 _ => Err(NO_SLOT),
