@@ -21,15 +21,19 @@ The compiler MUST treat any top-level declaration without an explicit visibility
 - **THEN** the symbol is accessible across all packages via module imports
 
 ### Requirement: Mandatory Explicit Types on Exported Declarations
-All declarations marked `public` or `package` MUST declare explicit parameter types and explicit return types.
+All declarations marked `public` or `package` MUST declare explicit parameter types and explicit return types, except that a function with a block body and no return type returns `Unit` at every visibility, as in Kotlin (user direction 2026-10-20). An expression body's type is never read from the body for an exported function.
 
 #### Scenario: Exported function with explicit types
 - **WHEN** a `public` or `package` function declares all parameter types and a return type (`public fun add(a: Int, b: Int): Int = a + b`)
 - **THEN** the declaration is valid and its ABI signature can be extracted in Phase 1 without inspecting the body
 
 #### Scenario: Exported function omitting return type
-- **WHEN** a `public` or `package` function omits its return type (`public fun compute(x: Int) = x * 2`)
+- **WHEN** a `public` or `package` function with an expression body omits its return type (`public fun compute(x: Int) = x * 2`)
 - **THEN** the compiler MUST emit a compile error requiring an explicit return type
+
+#### Scenario: Exported block body without a return type returns Unit
+- **WHEN** a `public` or `package` function, extension, `operator` function or `compose fun` with a block body omits its return type (`public fun log(x: Int) { println(x) }`, `public fun Counter.reset() { }`, `public compose fun Title() { }`)
+- **THEN** the declaration is valid and returns `Unit`, exactly as if it declared `: Unit`
 
 #### Scenario: Private function with inferred return type
 - **WHEN** a private function omits its return type (`fun localCompute(x: Int) = x * 2`)
@@ -1080,3 +1084,4 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 Decisions from `compose-library-in-prism` (item 10c of the review round, the compose half of the review's agreed item A4, user direction 2026-10-20 for writing the library in Prism over one composer-access primitive with no `unsafe`; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Annotations are one token** (D2, refined at implementation). `@` directly followed by a name lexes as one `Annotation(name)` token, and an `@` without a name is a lexer error (`E2001`), because the formatter's corpus tests insert comments and spaces between any two tokens; nothing may come between `@` and the name, as in Kotlin. Annotations come before `context(...)`, the visibility and every modifier, with no arguments; an annotation elsewhere is `E2001`.
+- **A block body without a return type returns `Unit` at every visibility** (`unit-return-inference` D1, D2, user direction 2026-10-20). Kotlin's rule: `public fun f() { }` needs no `: Unit`. The single-file compilation unit invariant is relaxed for block bodies only, whose type is syntactically `Unit`, so Phase 1 still reads no body; an exported expression body keeps declaring its type, since inferring it would make Phase 1 type bodies and let a body edit change importers' ABI.

@@ -14,7 +14,11 @@ Any `.prism` source file MUST compile independently into native machine code, wi
 
 #### Scenario: Explicit types on exported signatures
 - **WHEN** a declaration is marked `public` or `package`
-- **THEN** it MUST specify explicit parameter and return types to permit independent Phase 1 ABI extraction
+- **THEN** it MUST specify explicit parameter types and an explicit return type to permit independent Phase 1 ABI extraction, except that a function with a block body and no return type returns `Unit`, a type Phase 1 reads from the syntax alone (user direction 2026-10-20)
+
+#### Scenario: Block-bodied exports return Unit
+- **WHEN** `lib/greet.prism` declares `public fun greet(name: String) { println(name) }` without a return type, and `app/main.prism` imports `/lib/greet` and calls `greet("Ada")`
+- **THEN** both files check, Phase 1 records `greet` as returning `Unit` without reading its body, and the program prints `Ada`; `public fun twice(x: Int) = x * 2` is still rejected, since its type would come from its body
 
 ### Requirement: Zero Mandatory Build Files and Zero Marker Files
 A Prism workspace MUST require no build configuration files (`build.gradle`, `Cargo.toml`, `CMakeLists.txt`) and no marker files (`.prism-root`, `.git`).

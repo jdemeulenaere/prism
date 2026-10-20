@@ -127,8 +127,16 @@ Function calls and closures MUST validate argument count, argument types, defaul
 - **THEN** the call expression typechecks successfully
 
 #### Scenario: Exported function missing return type rejected with dedicated code
-- **WHEN** a `public` or `package` function declaration omits its return type annotation (e.g. `public fun greet(name: String) { }`)
-- **THEN** the type checker emits a missing return type error (`E4011`) naming the function, and does NOT report it as a call signature mismatch (`E4004`)
+- **WHEN** a `public` or `package` function declaration with an expression body omits its return type annotation (e.g. `public fun twice(x: Int) = x * 2`) and the type checker checks it
+- **THEN** the type checker emits a missing return type error (`E4011`) naming the function, with help suggesting a declared type or a block body, and does NOT report it as a call signature mismatch (`E4004`); `prism check` reports Phase 1's `E3001` for it first (`compilation-and-abi`)
+
+#### Scenario: A block body without a return type returns Unit at every visibility
+- **WHEN** a `public`, `package` or private function, extension, `operator` function or `compose fun` with a block body omits its return type (`public fun greet(name: String) { println(name) }`)
+- **THEN** the type checker accepts it with return type `Unit`, the same signature as with `: Unit` written, and a call of it has type `Unit` (`val u: Unit = greet("Ada")`)
+
+#### Scenario: A library declaration without a body or return type returns Unit
+- **WHEN** a bundled library file declares a `public` intrinsic or a private `external fun` without a return type
+- **THEN** its return type is `Unit`, as if it declared `: Unit`
 
 ### Requirement: Control Flow Type Unification and Return Validation
 Control flow expressions (`if`/`else`, `when`), blocks, and function return statements MUST satisfy type unification and exhaustiveness rules.
@@ -188,6 +196,10 @@ Control flow expressions (`if`/`else`, `when`), blocks, and function return stat
 #### Scenario: Return statement type verification
 - **WHEN** a `return expr` statement occurs inside a function declared with return type `T`
 - **THEN** `expr` must be compatible with `T`, and returning a value inside a `Unit` function or returning mismatched types emits a return type error (`E4005`)
+
+#### Scenario: Returning a value from a block body without a return type
+- **WHEN** a function with a block body and no return type, at any visibility, has `return x` where `x` is not `Unit` (`public fun f(x: Int) { if (x > 0) { return x } }`)
+- **THEN** the type checker emits `E4005` (expected `Unit`, found `Int`), with help saying that a block body without a return type returns `Unit` and suggesting the type to declare (`': Int'`); the return type is never inferred from `return` statements
 
 ### Requirement: User-Defined Struct and Nominal Type Validation
 The type checker MUST validate struct instantiations, field access expressions, and enum variant constructors.
@@ -1127,3 +1139,5 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 - **Construction needs every field visible** (D2). A construction gives every field, so a struct with a `private` field is built only in its file: Rust's rule for struct literals, and what makes a handle unforgeable without a second visibility to declare. Rejected: Kotlin's `private constructor` (a follow-up for a struct with public fields), constructing with only the visible fields (fields have no defaults).
 - **A hidden field is a visibility error, not a missing one** (D3, D9). Reads, writes, borrows, path captures and bare names reaching a hidden field are `E4007`, through any `&`, `&mut`, `Heap<T>` or `?.`, and when nothing else resolves the name the error names the field rather than saying `E4006` or `E4001`; a misspelled name that matches no field is still `E4006`. Copies, moves, `clone()`, drops, structural `==` and kept-value equality are the type's own operations and work everywhere. `E4007` is widened rather than a new code taken. Each check is one table lookup per field use.
 - **Checked once, where the code is written** (D11). A field access is checked in the file whose source holds it, with that file's privileges: generic bodies (checked once at their declaration) and default values (generated in the declaring file) keep the declaring file's access in every instance and caller, and code generic over `T` cannot name a field of whatever `T` is. The visibilities are a table of the checker's own, so typed trees, MIR, instance records and type fingerprints are unchanged; `prism dump-typed-tree` and composition dumps, being tools, still show hidden fields. Rejected: re-checking instances with the caller's privileges (per-instance checks, and library generics could not use their own types' fields).
+- **`Unit` for block bodies, never inferred from `return`** (`unit-return-inference` D1, D3, D5). A block body, or a library declaration's missing one, returns `Unit` at every visibility, the same signature as with `: Unit` written; the type checker gives it one branch of the signature match, at no cost. `return x` with a non-`Unit` `x` in such a body is `E4005`, with help naming the type to declare, instead of inferring the type from `return` statements (Kotlin does not either) or a new code. The help is given outside closures only, whose `return` has its own expected type.
+- **`E4011` stays for exported expression bodies** (`unit-return-inference` D4). Phase 1 reports them as `E3001` first, but the type checker also runs without Phase 1 (its tests, a future LSP), where it must not infer a type no ABI could carry. Retiring the code, or one code for both stages, were rejected.

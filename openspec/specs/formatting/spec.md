@@ -214,7 +214,7 @@ Comment text MUST be kept verbatim, except that trailing whitespace is removed f
 - **THEN** the result is `val a = 1 /* x  y */ // note\n`
 
 ### Requirement: Written Forms Are Preserved
-Where the syntax tree does not record how something was written, the formatter MUST keep the written form: the spelling of every literal (`0xFF`, `0b1010`, `1_000`, `1e3`, `'\n'`, `"\u{1F680}"`), parentheses around an expression (nested pairs collapse to one), an explicit `private`, the shorthand or block form of a struct, whether a shorthand field wrote `val`, and whether each branch or loop body is braced.
+Where the syntax tree does not record how something was written, the formatter MUST keep the written form: the spelling of every literal (`0xFF`, `0b1010`, `1_000`, `1e3`, `'\n'`, `"\u{1F680}"`), parentheses around an expression (nested pairs collapse to one), an explicit `private`, the shorthand or block form of a struct, whether a shorthand field wrote `val`, and whether each branch or loop body is braced. A block-bodied function's `: Unit` is likewise kept or left out as written.
 
 #### Scenario: Literals and parentheses kept
 - **WHEN** formatting `val mask = (0xFF_FF)` and `val n = ((a + b)) * c`
@@ -223,6 +223,10 @@ Where the syntax tree does not record how something was written, the formatter M
 #### Scenario: Struct forms and private kept
 - **WHEN** formatting `private struct Id(id:Int)` and `struct P{\nval x:Int}`
 - **THEN** the results are `private struct Id(id: Int)`, keeping `private`, the shorthand form and the field without `val`, and `struct P {\n    val x: Int\n}`, keeping the block form
+
+#### Scenario: A written Unit return type kept
+- **WHEN** formatting `public fun a():Unit{ }` and `public fun b(){ }`
+- **THEN** the results are `public fun a(): Unit {}` and `public fun b() {}`: the formatter neither removes a written `: Unit` nor adds one
 
 ### Requirement: Patterns and Destructuring Are Printed
 The formatter MUST print patterns as written, in the spacing of calls: constructor patterns like calls (`Shape.Rect(val w, _)`, `Point(y = 0)`), bindings as `val name` or `var name`, one space around `if` before a guard and around `as` in a destructuring entry, and destructuring declarations as `val (a, b as c) = value`. Pattern lists break like argument lists.
@@ -398,3 +402,4 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 Decisions from `compose-library-in-prism` (item 10c of the review round, the compose half of the review's agreed item A4, user direction 2026-10-20 for writing the library in Prism over one composer-access primitive with no `unsafe`; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Annotations on their own lines** (D2). Each annotation is printed on its own line above its declaration, in the order written, keeping comments above the first, as Kotlin's formatter does for declaration annotations.
+- **A written `: Unit` is kept, none is added** (`unit-return-inference` D6). Removing a redundant `: Unit` is a style rule (ktlint's optional one), which would rewrite programs beyond their layout; possible later as an opt-in lint.
