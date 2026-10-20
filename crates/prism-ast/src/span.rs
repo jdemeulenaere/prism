@@ -54,11 +54,9 @@ impl Span {
 
 impl fmt::Display for Span {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}-{}:{}",
-            self.line, self.column, self.start, self.end
-        )
+        // The position of the start, as editors and diagnostics print it. The byte offsets are
+        // not shown: `4:1-14:48` would read as a range of line:column pairs.
+        write!(f, "{}:{}", self.line, self.column)
     }
 }
 

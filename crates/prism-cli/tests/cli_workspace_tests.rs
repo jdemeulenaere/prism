@@ -320,6 +320,35 @@ fn test_cli_binary_abi_violation_e3001() {
     fs::remove_dir_all(&temp).ok();
 }
 
+/// The E3001 note names the declaration's position as `line:column`, not as a byte range printed
+/// like a pair of positions (`4:1-14:48` for a 13-line file).
+#[test]
+fn test_cli_binary_abi_violation_note_points_at_the_declaration() {
+    let temp = create_temp_dir("abi_e3001_note");
+    let file = temp.join("api.prism");
+    fs::write(
+        &file,
+        "\n\n\npublic fun compute(x: Int) = x * 2\n\nfun main() {\n}\n",
+    )
+    .unwrap();
+
+    let output = prism()
+        .arg("check")
+        .arg(&file)
+        .output()
+        .expect("failed to execute prism CLI");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("api.prism:4:1\n"), "{stderr}");
+    assert!(
+        stderr.contains("   = note: ABI violation at 4:1: public function 'compute'"),
+        "{stderr}"
+    );
+
+    fs::remove_dir_all(&temp).ok();
+}
+
 #[test]
 fn test_cli_binary_return_type_mismatch_e4005() {
     let temp = create_temp_dir("return_type_mismatch_e4005");
