@@ -72,7 +72,7 @@ const SIZES: &[usize] = &[256, 1024, 4096];
 /// conflict check's search among them). Their `borrow` time may grow at most `BORROW_GROWTH`
 /// per x4 on average from the smallest size to the largest, which leaves room for the slower
 /// memory accesses of larger programs, while a quadratic step grows x16.
-const LINEAR_BORROW: [&str; 9] = [
+const LINEAR_BORROW: [&str; 11] = [
     "handlers-kept-to-end",
     "live-handlers",
     "many-closures",
@@ -82,6 +82,8 @@ const LINEAR_BORROW: [&str; 9] = [
     "when-patterns",
     "state-accesses",
     "weak-captures",
+    "shared-handlers",
+    "plain-registrations",
 ];
 const BORROW_GROWTH: f64 = 4.6;
 /// The shapes whose borrow check is held to near-linear growth with heavier items: each item
@@ -536,6 +538,49 @@ fn weak_captures(n: usize) -> String {
         join(n, "\n", |i| format!(
             "keep {{ todo.done.value = true; todo.title.value = \"t{i}\"; count.value += 1 }}"
         )),
+    )
+}
+
+/// `n` composables each forwarding an attached parameter from inside a content lambda and
+/// sharing it among three handlers made in a loop (D18 of `shareable-handlers`): attaches,
+/// copies of handles in content lambdas and handlers, and kept attached arguments.
+fn shared_handlers(n: usize) -> String {
+    let mut source = String::from(
+        "compose fun Row(content: compose () -> Unit) { content() }\n\
+         compose fun Button(onClick: attached () -> Unit) { }\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "compose fun Item{i}(onSelect: attached (Int) -> Unit) {{\n\
+             Row {{ Button(onClick = {{ onSelect({i}) }}) }}\n\
+             for (k in 1..3) {{ Button(onClick = {{ onSelect(k) }}) }}\n\
+             }}"
+        )
+        .unwrap();
+    }
+    let calls = join(n, "\n", |i| {
+        format!("Item{i}(onSelect = {{ println(it) }})")
+    });
+    writeln!(
+        source,
+        "compose fun Screen() {{\n{calls}\n}}\nfun main() {{ val c = composition {{ Screen() }} }}"
+    )
+    .unwrap();
+    source
+}
+
+/// One plain function making `n` registrations for calls, each held by a registration local
+/// until its statement ends, through the borrow checker's loan flow (D8 and D18 of
+/// `shareable-handlers`).
+fn plain_registrations(n: usize) -> String {
+    format!(
+        "fun keep(f: attached (Int) -> Unit) {{ f(1) }}\n\
+         fun main() {{\n\
+         val base = 1\n\
+         {}\n\
+         }}\n",
+        join(n, "\n", |i| format!("keep {{ println(it + base + {i}) }}")),
     )
 }
 
@@ -1383,6 +1428,8 @@ fn shapes() -> Vec<Shape> {
             guarded_state_accesses,
         ),
         shape("weak-captures", true, SIZES, weak_captures),
+        shape("shared-handlers", true, SIZES, shared_handlers),
+        shape("plain-registrations", true, SIZES, plain_registrations),
         shape("borrowed-arguments", true, SIZES, borrowed_arguments),
         shape("many-captures", true, SIZES, many_captures),
         shape("field-path-captures", true, SIZES, field_path_captures),

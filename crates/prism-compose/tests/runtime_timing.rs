@@ -26,6 +26,11 @@
 //! pass: under `PRISM_ASSERT_TIMING=1` it fails when the time per cell of either grows by a
 //! factor of 2 or more from the smallest count to the largest.
 //!
+//! `re_registering_equal_handlers` (`shareable-handlers`, compose: "Handler Operations Take
+//! Constant Time") re-registers 1,000, 10,000 and 100,000 handlers equal to their positions'
+//! in one pass: under `PRISM_ASSERT_TIMING=1` it fails when the time per registration grows by a
+//! factor of 2 or more from the smallest count to the largest.
+//!
 //! `invalidating_after_a_reload` (`compose-hot-reload`, compose: "Invalidating after a reload
 //! in a large composition") applies reloads naming one affected body, the root's key, to the
 //! compositions of `runtime_timing`: it reports the median time per live group of finding and
@@ -399,5 +404,77 @@ fn retiring_many_states() {
                 growth
             );
         }
+    }
+}
+
+thread_local! {
+    static HANDLERS: Cell<u64> = const { Cell::new(0) };
+    static PAIR: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
+}
+
+unsafe extern "C" fn pair_code(_: *mut u8, _: u64) {}
+
+/// The root of `re_registering_equal_handlers`: one group registering `HANDLERS` handlers whose
+/// environments, two `Copy` words, are built in the frame, as generated code registers keepable
+/// closures (D12 of `shareable-handlers`).
+unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) {
+    let k = Composer(composer);
+    k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
+    let descriptor = PAIR.with(Cell::get).unwrap();
+    for index in 0..HANDLERS.with(Cell::get) {
+        let environment = [index, 7];
+        let function = prism_compose::test_support::framed_pair(descriptor, &environment);
+        std::hint::black_box(prism_compose::handlers::register(function, true));
+    }
+    k.end_group().unwrap();
+}
+
+/// The median time per registration of passes re-registering `count` equal handlers.
+fn measure_registrations(count: u64) -> Duration {
+    HANDLERS.with(|handlers| handlers.set(count));
+    PAIR.with(|pair| {
+        pair.set(Some(prism_compose::test_support::pair_descriptor(
+            pair_code,
+        )))
+    });
+    let root = descriptor(handlers_code);
+    let composition =
+        Composition::start(Box::new(NodeTree::new()), inline_function(root, 0)).unwrap();
+    let root_scope = Composition::root_scope(composition).unwrap();
+    let mut samples = Vec::new();
+    for _ in 0..10 {
+        invalidate(root_scope);
+        let started = Instant::now();
+        assert!(Composition::recompose(composition).unwrap());
+        samples.push(started.elapsed() / count as u32);
+        assert_eq!(prism_compose::handlers::live_count() as u64, count);
+    }
+    Composition::dispose(composition).unwrap();
+    median(samples)
+}
+
+/// compose: "Handler Operations Take Constant Time" (D5 and D18 of `shareable-handlers`): passes
+/// re-registering 1,000, 10,000 and 100,000 handlers equal to their positions' keep their
+/// handles; under `PRISM_ASSERT_TIMING=1` the time per registration may not grow by a factor
+/// of 2 or more from the smallest count to the largest.
+#[test]
+#[ignore]
+fn re_registering_equal_handlers() {
+    let results: Vec<(u64, Duration)> = [1_000, 10_000, 100_000]
+        .into_iter()
+        .map(|count| (count, measure_registrations(count)))
+        .collect();
+    println!("{:>8} {:>22}", "handlers", "time per registration");
+    for (count, time) in &results {
+        println!("{:>8} {:>22?}", count, time);
+    }
+    if std::env::var("PRISM_ASSERT_TIMING").as_deref() == Ok("1") {
+        let growth = results[2].1.as_secs_f64() / results[0].1.as_secs_f64();
+        println!("time per registration grows x{:.2}", growth);
+        assert!(
+            growth < 2.0,
+            "the time per registration grows x{:.2}",
+            growth
+        );
     }
 }

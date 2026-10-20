@@ -293,6 +293,22 @@ Decisions refined while implementing, beside the decision each refines:
 - **Layout dump.** `prism dump-layout` lists attached function types as `handle` entries (`handle attached () -> Unit (size 8, align 8)`).
 - **Spec correction.** "Disposing a composition frees the handlers of its groups" captured the `String` of `main` in a handler made inside the content lambda, which is `E4028` (the content lambda may run again, so it cannot give the string away); the scenario now makes the string inside the content.
 
+## Measurements
+
+**Compile time (task 11.1, 2026-10-21, release build, M4 Pro, idle).** The new shapes grow near-linearly: `shared-handlers` (n composables forwarding and sharing an attached parameter) `borrow` ×4.21 per ×4 on average, 4096 items in 63 ms `type`, 321 ms `borrow`, 1.0 s `clif`; `plain-registrations` (one function making n registrations) `borrow` ×4.44 per ×4, 4096 registrations in 60 ms `borrow`. The existing closure and handler shapes stay within their bounds (`many-closures` ×4.34, `weak-captures` ×4.18, `handlers-kept-to-end` ×4.44, `live-handlers` ×4.42). Every shape passes `PRISM_ASSERT_TIMING=1` except `when-patterns` (`borrow` ×4.70–4.76 per ×4), which has no function value and which `layout-in-prism` already recorded over the bound (×4.64–4.69) before this change.
+
+**Registration (task 11.2).** `re_registering_equal_handlers` in `crates/prism-compose/tests/runtime_timing.rs`: re-registering 1,000, 10,000 and 100,000 handlers equal to their positions' (two `Copy` words built in the frame) takes 7 ns per registration at every size (growth ×1.00).
+
+**Frames (task 11.3, release build, headless, five runs of 100 inputs).** The todo app now registers two callbacks per row and one for the filter row on every pass of `TodoScreen` (2,001 registrations for the 1,000-item screen), each equal to its position's and kept. Against `strong-skipping`'s numbers, measured before this change on the same machine model:
+
+| `large.prism` | recomposition median | frame median / p99 | allocations per frame |
+|---|---|---|---|
+| toggle, paced 100 ms | 0.047 ms (was 0.239 ms) | 0.461 / 0.676 ms (was 3.031 / 5.997 ms) | 11 |
+| typing, paced 100 ms | 0.502 ms (was 2.245 ms) | 0.774 / 1.532 ms (was 3.457 / 5.865 ms) | 3 |
+| toggle, back to back | 0.010 ms (was 0.010 ms) | 0.187 / 0.322 ms (was 0.171 / 0.305 ms) | 11 |
+
+Every target of `app_frame_timing` is met, including those `strong-skipping` missed (toggle and typing frame p99 under 4 ms, typing recomposition under 2 ms): the paced numbers depend on how far the core clocks down while the program sleeps, which differed between the two runs, so the comparison that isolates this change is the back-to-back toggle, unchanged. Frames that change nothing allocate nothing, live allocations stay constant over clicks and toggles, resize frames after the first allocate nothing, and the first frame takes 48.2 ms cold and 4.8 ms warm (targets 50 and 20 ms). Registration churn does not show, so D5's reuse needs no further fast path (the open question below is closed).
+
 ## Risks / Trade-offs
 
 - [The 1,000-item list makes 1,000 registrations on every pass of `TodoScreen`, each with an environment comparison] → no allocation when equal, an estimated 20–50 µs per pass; measured by `app_frame_timing` (task 11.3). If it shows, rows can take `todos` again or the registration can skip its comparison when the descriptor and environment words are bitwise equal.
@@ -310,5 +326,5 @@ Unreleased language: no compatibility layer. Programs keep compiling except the 
 
 ## Open Questions
 
-- Whether the registration entry should skip the environment comparison when the descriptor and the environment's bytes are identical (a bitwise fast path), if `app_frame_timing` shows the comparisons.
+- ~~Whether the registration entry should skip the environment comparison when the descriptor and the environment's bytes are identical (a bitwise fast path), if `app_frame_timing` shows the comparisons.~~ It does not show (see Measurements).
 - The exact wording of the `E5006` registration note and help, and of `content kept by another composition`, may be tuned during implementation.

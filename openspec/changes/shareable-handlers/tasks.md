@@ -49,9 +49,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 11. Compile time, frames and checks (D18, D19)
 
-- [ ] 11.1 Add the shapes `shared-handlers` and `plain-registrations` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine; growth must stay roughly linear (`LINEAR_BORROW` for the borrow stage), and the existing closure and handler shapes must not regress; record the numbers in `design.md`.
-- [ ] 11.2 Add a registration benchmark to `crates/prism-compose/tests/runtime_timing.rs` (re-registering 1,000, 10,000 and 100,000 equal handlers in one pass, near-linear) and run it under `PRISM_ASSERT_TIMING=1`.
-- [ ] 11.3 Run `crates/prism-cli/tests/app_frame_timing.rs` (release, idle machine, `PRISM_ASSERT_TIMING=1`) before and after the change and record in `design.md` the 1,000-item typing and toggle recomposition medians and the allocations per frame; steady-state frames must still allocate nothing.
+- [x] 11.1 Add the shapes `shared-handlers` and `plain-registrations` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine; growth must stay roughly linear (`LINEAR_BORROW` for the borrow stage), and the existing closure and handler shapes must not regress; record the numbers in `design.md`.
+- [x] 11.2 Add a registration benchmark to `crates/prism-compose/tests/runtime_timing.rs` (re-registering 1,000, 10,000 and 100,000 equal handlers in one pass, near-linear) and run it under `PRISM_ASSERT_TIMING=1`.
+- [x] 11.3 Run `crates/prism-cli/tests/app_frame_timing.rs` (release, idle machine, `PRISM_ASSERT_TIMING=1`) before and after the change and record in `design.md` the 1,000-item typing and toggle recomposition medians and the allocations per frame; steady-state frames must still allocate nothing.
 - [ ] 11.4 Update `openspec/specs/diagnostics/spec.md` (rows of `E5006`, `E5008`, `E5010`, `E4017` and `E4028`, D19) and AGENTS.md §3's lines for `type-system`, `references`, `compose`, `ui` and `code-generation` (attached function values as `Copy` handles owned by their group). Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets` and `cargo test --workspace`, all clean, and the opt-in window tests once (`PRISM_WINDOW_TESTS=1 cargo test -p prism-cli --test app_windows`), closing every window.
 
 ## Workflow follow-up
