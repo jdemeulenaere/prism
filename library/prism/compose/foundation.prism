@@ -63,7 +63,7 @@ public compose fun BasicText(
     text: &String,
     modifier: Modifier = Modifier,
     style: TextStyle = TextStyle.Default,
-): Unit {
+) {
     LeafNode(textKind) { node ->
         prism_ui_set_text(node.word, text)
         prism_ui_set_text_style(node.word, style.color.argb, style.fontSize.value)
@@ -79,7 +79,7 @@ public compose fun BasicTextField(
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     textStyle: TextStyle = TextStyle.Default,
-): Unit {
+) {
     val handler = prism_ui_register_text(onValueChange)
     LeafNode(textFieldKind) { node ->
         prism_ui_set_text(node.word, value)

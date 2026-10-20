@@ -757,6 +757,10 @@ pub struct TypeChecker {
     intrinsic_call: bool,
     /// Expected return type of the currently enclosing function.
     pub current_expected_return: Option<Type>,
+    /// Whether the function whose body is being checked returns `Unit` because it has a block
+    /// body without a return type, for the help of a value returned from it outside closures
+    /// (D3 of `unit-return-inference`).
+    unit_without_return_type: bool,
     /// Why the innermost enclosing closure has no implicit `it`, for the help of an unbound
     /// `it`; `None` when it has one (D6 of `implicit-it`).
     missing_implicit_parameter: Option<MissingImplicitParameter>,
@@ -823,6 +827,7 @@ impl TypeChecker {
             in_default: false,
             intrinsic_call: false,
             current_expected_return: None,
+            unit_without_return_type: false,
             missing_implicit_parameter: Some(MissingImplicitParameter::OutsideClosures),
             unannotated_private_fns: Vec::new(),
             in_function: false,
@@ -3348,16 +3353,19 @@ impl TypeChecker {
         let param_names: Vec<String> = f.params.iter().map(|p| p.name.clone()).collect();
         let defaults = declared_default_inputs(f);
 
+        // A block body, or a library declaration's missing one, returns `Unit` at every
+        // visibility (D1 and D5 of `unit-return-inference`); only an expression body's type
+        // comes from the body, which an exported function must declare instead.
         let ret = if let Some(annot) = &f.return_type {
             self.lower_type(annot)
+        } else if matches!(f.body, Some(FunctionBody::Block(_)) | None) {
+            Type::Unit
         } else if f.visibility != Visibility::Private {
             self.errors.push(TypeError::MissingReturnType {
                 function_name: f.name.clone(),
                 span: f.span,
             });
             Type::Error
-        } else if matches!(f.body, Some(FunctionBody::Block(_)) | None) {
-            Type::Unit
         } else {
             self.unannotated_private_fns.push(f.name.clone());
             Type::Error
@@ -4010,6 +4018,10 @@ impl TypeChecker {
         });
         let prev_ret = self.current_expected_return.take();
         self.current_expected_return = declared_ret.clone();
+        let prev_unit_without_return_type = std::mem::replace(
+            &mut self.unit_without_return_type,
+            f.return_type.is_none() && matches!(f.body, Some(FunctionBody::Block(_))),
+        );
 
         let mut return_type = declared_ret.clone().unwrap_or(Type::Error);
         if let Some(body) = &f.body {
@@ -4088,6 +4100,7 @@ impl TypeChecker {
         }
 
         self.current_expected_return = prev_ret;
+        self.unit_without_return_type = prev_unit_without_return_type;
         self.pop_compose_context();
         self.env.exit_scope();
         self.in_function = prev_in_func;
@@ -4136,6 +4149,35 @@ impl TypeChecker {
     }
 
     /// Checks `expr` against `expected` with the expectation origin `origin`.
+    /// Checks the operand of a `return` in a block body without a return type, which returns
+    /// `Unit`: a value of another type is `E4005` as in any `Unit` function, with help naming the
+    /// type to declare, since no return type is written (D3 of `unit-return-inference`).
+    fn check_return_from_unit_body(&mut self, expr: &Expr) -> ExpressionId {
+        let first_new_error = self.errors.len();
+        let value = self.check_expr_at(expr, &Type::Unit, Origin::Return);
+        for error in &mut self.errors[first_new_error..] {
+            if let TypeError::ReturnTypeMismatch {
+                expected: Type::Unit,
+                found,
+                help: help @ None,
+                ..
+            } = error
+            {
+                // `null` alone has no type worth suggesting (`Nothing?`).
+                let suggestion = match found {
+                    Type::Nothing | Type::Error => String::new(),
+                    Type::Nullable(inner) if **inner == Type::Nothing => String::new(),
+                    found => format!(", as in ': {}'", found),
+                };
+                *help = Some(format!(
+                    "a block body without a return type returns 'Unit'; declare the type it returns{}",
+                    suggestion
+                ));
+            }
+        }
+        value
+    }
+
     fn check_expr_at(&mut self, expr: &Expr, expected: &Type, origin: Origin) -> ExpressionId {
         // A returned value and an argument are consumed.
         let consuming = origin != Origin::Value || self.consuming;
@@ -4898,7 +4940,11 @@ impl TypeChecker {
                 let expected = self.current_expected_return.clone();
                 let value = if let Some(e) = opt_expr {
                     Some(if let Some(exp) = &expected {
-                        self.check_expr_at(e, exp, Origin::Return)
+                        if self.unit_without_return_type && !self.builder.in_closure() {
+                            self.check_return_from_unit_body(e)
+                        } else {
+                            self.check_expr_at(e, exp, Origin::Return)
+                        }
                     } else {
                         self.with_consuming(true, |c| c.infer_expr(e))
                     })
@@ -13649,16 +13695,83 @@ mod tests {
         assert!(checker.errors.is_empty(), "{:?}", checker.errors);
     }
 
+    /// type-system: "Exported function missing return type rejected with dedicated code": only an
+    /// expression body needs its type declared (D4 of `unit-return-inference`).
     #[test]
     fn test_exported_function_missing_return_type_e4011() {
         for src in [
-            "public fun greet(name: String) {\n}\n",
-            "package fun helper(x: Int) {\n}\n",
+            "public fun twice(x: Int) = x * 2\n",
+            "package fun helper(x: Int) = x\n",
+            "public fun Int.twice() = this * 2\n",
         ] {
             assert_eq!(error_codes(&check_source(src)), vec!["E4011"], "{}", src);
         }
         // Private functions may still omit the return type.
-        assert!(check_source("fun local(x: Int) {\n}\n").is_empty());
+        assert!(check_source("fun local(x: Int) {\n}\nfun twice(x: Int) = x * 2\n").is_empty());
+    }
+
+    /// type-system: "A block body without a return type returns Unit at every visibility" (D1 of
+    /// `unit-return-inference`).
+    #[test]
+    fn block_body_without_a_return_type_returns_unit_at_every_visibility() {
+        let src = "public fun greet(name: String) {\n}\n\
+                   package fun helper(x: Int) {\n}\n\
+                   public fun Int.show() {\n}\n\
+                   public compose fun Title() {\n}\n\
+                   fun main() {\n    val a: Unit = greet(\"Ada\")\n    val b: Unit = helper(1)\n    val c: Unit = 1.show()\n}\n";
+        assert!(check_source(src).is_empty(), "{:?}", check_source(src));
+        let checker = registered(src);
+        for name in ["greet", "helper"] {
+            match checker.env.lookup(name).map(|symbol| symbol.ty()) {
+                Some(Type::Fn { ret, .. }) => assert_eq!(ret.as_ref(), &Type::Unit, "{}", name),
+                other => panic!("{}: {:?}", name, other),
+            }
+        }
+    }
+
+    /// type-system: "Returning a value from a block body without a return type" (D3 of
+    /// `unit-return-inference`): `E4005`, with help naming the type to declare, outside closures
+    /// only.
+    #[test]
+    fn returning_a_value_from_a_block_body_without_a_return_type() {
+        let errors =
+            check_source("public fun f(x: Int) {\n    if (x > 0) {\n        return x\n    }\n}\n");
+        assert_eq!(error_codes(&errors), vec!["E4005"]);
+        match &errors[0] {
+            TypeError::ReturnTypeMismatch { help: Some(help), .. } => assert_eq!(
+                help,
+                "a block body without a return type returns 'Unit'; declare the type it returns, as in ': Int'"
+            ),
+            other => panic!("{:?}", other),
+        }
+        // `null` suggests no type; a closure's own return keeps the generic help.
+        let errors = check_source("fun g() {\n    return null\n}\n");
+        assert!(
+            matches!(&errors[..], [TypeError::ReturnTypeMismatch { help: Some(help), .. }]
+            if help == "a block body without a return type returns 'Unit'; declare the type it returns")
+        );
+        let errors = check_source("fun h() {\n    val k: () -> Int = { return \"s\" }\n}\n");
+        assert!(
+            matches!(
+                &errors[..],
+                [TypeError::ReturnTypeMismatch { help: None, .. }]
+            ),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// type-system: "A library declaration without a body or return type returns Unit" (D5 of
+    /// `unit-return-inference`).
+    #[test]
+    fn a_library_declaration_without_a_body_or_return_type_returns_unit() {
+        let file = prism_parser::parse_source(
+            "package prism.core\npublic intrinsic fun <T> print(value: &T)\nfun main() {\n    val u: Unit = print(1)\n}\n",
+        )
+        .expect("source must parse");
+        let mut checker = TypeChecker::new(Some("prism.core".to_string()), "prism/core");
+        checker.check_module(&file);
+        assert!(checker.errors.is_empty(), "{:?}", checker.errors);
     }
 
     /// A checker that has registered `src`, for querying the `Copy` and `Clone` predicates.

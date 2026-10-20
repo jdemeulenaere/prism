@@ -1,0 +1,2 @@
+// expect: E3001
+public fun twice(x: Int) = x * 2

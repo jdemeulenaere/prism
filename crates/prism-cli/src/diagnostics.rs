@@ -251,7 +251,10 @@ pub fn format_abi_error(path: &Path, source: Option<&str>, err: &AbiError) -> St
         }
     }
     out.push_str(&format!("   = note: {}\n", err));
-    out.push_str("   = help: all public and package declarations must declare explicit types for ABI extraction\n");
+    out.push_str(match err {
+        AbiError::MissingExplicitReturnType { .. } => "   = help: declare the type it returns, as in ': Int', or write a block body, which returns 'Unit'; public and package functions with an expression body declare their return type for ABI extraction\n",
+        _ => "   = help: all public and package declarations must declare explicit types for ABI extraction\n",
+    });
     out
 }
 
@@ -408,7 +411,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             out.push_str("   = help: return a value of the declared return type, or change the declared return type\n");
         }
         TypeError::MissingReturnType { .. } => {
-            out.push_str("   = help: add an explicit return type such as ': Unit'; public and package functions must declare return types for ABI extraction\n");
+            out.push_str("   = help: declare the type it returns, as in ': Int', or write a block body, which returns 'Unit'; public and package functions with an expression body declare their return type for ABI extraction\n");
         }
         TypeError::AmbiguousImport { .. } => {
             out.push_str("   = help: import only one of the modules that export this name\n");

@@ -1,0 +1,3 @@
+public fun a(): Unit {}
+
+public fun b() {}

@@ -9,14 +9,14 @@ import core
 public fun <T> listOf(vararg elements: T): List<T> = elements
 
 // Calls `action` on each element, in order.
-public fun <T> List<T>.forEach(action: (&T) -> Unit): Unit {
+public fun <T> List<T>.forEach(action: (&T) -> Unit) {
     for (element in this) {
         action(element)
     }
 }
 
 // Calls `action` on each element, in order, with its index.
-public fun <T> List<T>.forEachIndexed(action: (Int, &T) -> Unit): Unit {
+public fun <T> List<T>.forEachIndexed(action: (Int, &T) -> Unit) {
     var index = 0
     for (element in this) {
         action(index, element)

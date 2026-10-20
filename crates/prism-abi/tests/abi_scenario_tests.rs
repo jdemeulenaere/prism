@@ -216,6 +216,26 @@ fn exported_expression_body_without_return_type_is_rejected_for_both_visibilitie
     }
 }
 
+/// "Exported block body without a return type recorded as Unit" (D1 of
+/// `unit-return-inference`): recorded as `Unit`, with the hash of the source writing `: Unit`.
+#[test]
+fn exported_block_body_without_a_return_type_recorded_as_unit() {
+    let without =
+        "package lib\npublic fun log(x: Int) {\n    println(x)\n}\npackage fun Int.show() {\n}\n";
+    let with = "package lib\npublic fun log(x: Int): Unit {\n    println(x)\n}\npackage fun Int.show(): Unit {\n}\n";
+    let abi = extract(without);
+    assert_eq!(abi.symbols.len(), 2);
+    for symbol in &abi.symbols {
+        match symbol {
+            ExportedSymbol::Function { return_type, .. } => {
+                assert_eq!(return_type, &AbiType::Unit)
+            }
+            other => panic!("expected a function, got {:?}", other),
+        }
+    }
+    assert_hash_equal(without, with, "writing ': Unit' on a block body");
+}
+
 #[test]
 fn private_expression_body_without_return_type_is_accepted() {
     assert!(extract("fun add(a: Int, b: Int) = a + b\n")

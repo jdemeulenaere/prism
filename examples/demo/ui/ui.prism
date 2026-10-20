@@ -15,7 +15,7 @@ import /prism/compose/runtime
 import /prism/compose/ui
 
 // A counter: a button counting its clicks and a reset button disabled at zero.
-public compose fun CounterView(initialCount: Int = 0): Unit {
+public compose fun CounterView(initialCount: Int = 0) {
     val count = remember { mutableStateOf(initialCount) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

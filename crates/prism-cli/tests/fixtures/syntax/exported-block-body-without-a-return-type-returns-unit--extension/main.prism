@@ -1,0 +1,11 @@
+// expect: ok
+public struct Counter(var count: Int)
+
+public mut fun Counter.reset() {
+    count = 0
+}
+
+fun main() {
+    var c = Counter(3)
+    val u: Unit = c.reset()
+}

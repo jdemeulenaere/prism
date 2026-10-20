@@ -30,7 +30,7 @@ public operator fun HandlerId.equals(other: &HandlerId): Bool = prism_ui_handler
 // node groups match their old siblings in order, and a node of another kind is a new node.
 // Compose's `ComposeNode`.
 @ExplicitGroupsComposable
-package compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit): Unit {
+package compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit) {
     val composer = currentComposer()
     update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
     content()
@@ -39,7 +39,7 @@ package compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose (
 
 // A node group of `kind` without children: `update` receives its node on every pass.
 @ExplicitGroupsComposable
-package compose fun LeafNode(kind: Int, update: (NodeId) -> Unit): Unit {
+package compose fun LeafNode(kind: Int, update: (NodeId) -> Unit) {
     val composer = currentComposer()
     update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
     prism_compose_end_group(composer)
@@ -778,7 +778,7 @@ package compose fun LayoutNode(
     modifier: Modifier,
     update: (NodeId) -> Unit,
     content: compose () -> Unit,
-): Unit {
+) {
     val policy = prism_ui_register_measure_policy(measurePolicy)
     Node(
         kind,
@@ -799,7 +799,7 @@ package compose fun LeafLayoutNode(
     measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
     modifier: Modifier,
     update: (NodeId) -> Unit,
-): Unit {
+) {
     val policy = prism_ui_register_measure_policy(measurePolicy)
     LeafNode(kind) { node ->
         prism_ui_set_measure_policy(node.word, policy)
@@ -816,7 +816,7 @@ public compose fun Layout(
     content: compose () -> Unit,
     modifier: Modifier = Modifier,
     measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
-): Unit {
+) {
     LayoutNode(layoutKind, measurePolicy, modifier, { node -> }, content)
 }
 

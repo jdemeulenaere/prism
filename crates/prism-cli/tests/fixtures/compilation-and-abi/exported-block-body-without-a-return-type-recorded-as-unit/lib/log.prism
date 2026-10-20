@@ -1,0 +1,9 @@
+package lib
+import /prism/core
+
+public fun log(x: Int) {
+    println(x)
+}
+
+package fun Int.show() {
+}

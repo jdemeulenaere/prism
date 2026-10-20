@@ -41,7 +41,7 @@ Rejected:
 
 ### D3. `return value` in a block body without a return type is `E4005`, with help naming the missing type (autonomous)
 
-Such a body returns `Unit`, so `return x` with a non-`Unit` `x` is a return type mismatch (`E4005`, expected `Unit`), exactly as in a private function today; the type checker never infers a return type from `return` statements (neither does Kotlin). The help changes for this case only: "a block body without a return type returns 'Unit'; declare the type it returns, as in ': Int'" (the found type), instead of "change the declared return type", which names nothing written. The checker knows the case by a flag set with the function's expected return and cleared in closures and on-demand inference, as the expected return is.
+Such a body returns `Unit`, so `return x` with a non-`Unit` `x` is a return type mismatch (`E4005`, expected `Unit`), exactly as in a private function today; the type checker never infers a return type from `return` statements (neither does Kotlin). The help changes for this case only: "a block body without a return type returns 'Unit'; declare the type it returns, as in ': Int'" (the found type), instead of "change the declared return type", which names nothing written. The checker knows the case by a flag set and restored with the function's expected return, which on-demand inference of another body therefore also restores, and read only outside closures, whose `return` has its own expected type.
 
 Rejected:
 - **Inferring the type from `return` statements**: needs reading bodies for exported functions (D2), and Kotlin rejects it too.

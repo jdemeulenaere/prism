@@ -1,0 +1,6 @@
+// expect: E4005
+public fun f(x: Int) {
+    if (x > 0) {
+        return x
+    }
+}

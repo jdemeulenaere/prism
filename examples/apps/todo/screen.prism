@@ -10,14 +10,14 @@ import /prism/compose/ui
 import model
 
 // The app over an empty list.
-package compose fun TodoApp(): Unit {
+package compose fun TodoApp() {
     val todos = remember { mutableStateOf<List<Todo>>(listOf()) }
     TodoScreen(todos)
 }
 
 // The whole screen of the items `todos`: the draft, the filter and the next identifier are
 // remembered here, and each row's handlers capture the states they write.
-package compose fun TodoScreen(todos: &MutableState<List<Todo>>): Unit {
+package compose fun TodoScreen(todos: &MutableState<List<Todo>>) {
     val draft = remember { mutableStateOf("") }
     val filter = remember { mutableStateOf(Filter.All) }
     val nextId = remember { mutableStateOf(todos.value.size + 1) }
@@ -48,7 +48,7 @@ package compose fun TodoScreen(todos: &MutableState<List<Todo>>): Unit {
 }
 
 // The number of items left: a restart scope of its own, which a toggle recomposes alone.
-package compose fun LeftCount(todos: &State<List<Todo>>): Unit {
+package compose fun LeftCount(todos: &State<List<Todo>>) {
     Text("${activeCount(todos)} left")
 }
 
@@ -56,7 +56,7 @@ package compose fun LeftCount(todos: &State<List<Todo>>): Unit {
 // `onSelect: (Filter) -> Unit`, but a function value can be neither copied nor cloned, so three
 // buttons cannot share one `onSelect`: the composable takes the filter's state instead (a
 // follow-up of `reactive-app-verification` in `ROADMAP.md`).
-package compose fun FilterRow(filter: &MutableState<Filter>): Unit {
+package compose fun FilterRow(filter: &MutableState<Filter>) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { filter.value = Filter.All }, enabled = filter.value != Filter.All) {
             Text("All")
@@ -76,7 +76,7 @@ package compose fun FilterRow(filter: &MutableState<Filter>): Unit {
 // One item of `todos`: a checkbox showing whether it is done, its title and a button removing
 // it. A restart scope of its own, kept by its item's identity: a toggle recomposes this row
 // alone, and typing into the field skips it.
-package compose fun TodoRow(todo: &Todo, todos: &MutableState<List<Todo>>): Unit {
+package compose fun TodoRow(todo: &Todo, todos: &MutableState<List<Todo>>) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = todo.done.value, onCheckedChange = { todo.done.value = it })
         Spacer(Modifier.width(8.dp))

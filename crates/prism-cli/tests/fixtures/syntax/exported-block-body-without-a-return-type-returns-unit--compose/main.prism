@@ -1,0 +1,9 @@
+// expect: ok
+import /prism/compose/runtime
+
+public compose fun Title() {
+}
+
+public compose fun Screen() {
+    Title()
+}

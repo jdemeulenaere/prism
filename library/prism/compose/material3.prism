@@ -81,7 +81,7 @@ package compose fun SurfaceBox(
     modifier: Modifier,
     contentColor: Color,
     content: compose () -> Unit,
-): Unit {
+) {
     LayoutNode(
         boxKind,
         { measurables, constraints -> measureBox(measurables, constraints) },
@@ -103,7 +103,7 @@ public compose fun Surface(
     color: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: compose () -> Unit,
-): Unit {
+) {
     SurfaceBox(modifier.background(color, shape), contentColor, content)
 }
 
@@ -114,7 +114,7 @@ public compose fun Text(
     color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified,
     style: TextStyle = MaterialTheme.typography.bodyLarge,
-): Unit {
+) {
     val specified = color.argb >= 0 && color.argb <= 0xFFFFFFFF
     val drawn = if (specified) color else style.color
     val size = if (fontSize.value >= 0) fontSize else style.fontSize
@@ -130,7 +130,7 @@ public compose fun Button(
     shape: Shape = ButtonDefaults.shape,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
     content: compose RowScope.() -> Unit,
-): Unit {
+) {
     val container = if (enabled) colors.containerColor else colors.disabledContainerColor
     val label = if (enabled) colors.contentColor else colors.disabledContentColor
     val surface = modifier.background(container, shape).clickable(enabled, Role.Button, onClick)
@@ -154,7 +154,7 @@ public compose fun Checkbox(
     onCheckedChange: attached (Bool) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
-): Unit {
+) {
     val color = if (!enabled) {
         Color(0x611D1B20)
     } else if (checked) {
@@ -180,7 +180,7 @@ public compose fun TextField(
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
-): Unit {
+) {
     val unfocused = if (enabled) MaterialTheme.colorScheme.outline else Color(0x1F1D1B20)
     val focused = if (enabled) MaterialTheme.colorScheme.primary else Color(0x1F1D1B20)
     val framed = modifier

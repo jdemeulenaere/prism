@@ -313,6 +313,9 @@ fn test_cli_binary_abi_violation_e3001() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("error[E3001]: ABI specification violation"));
     assert!(stderr.contains("compute"));
+    assert!(stderr.contains(
+        "help: declare the type it returns, as in ': Int', or write a block body, which returns 'Unit'"
+    ));
 
     fs::remove_dir_all(&temp).ok();
 }
@@ -631,11 +634,12 @@ fn test_cli_binary_field_access_on_imported_struct_success() {
     fs::remove_dir_all(&temp).ok();
 }
 
+/// A block-bodied exported function without a return type returns `Unit` (D1 of
+/// `unit-return-inference`); E4011 is only reachable without Phase 1 (checker tests).
 #[test]
-fn test_cli_binary_missing_return_type_e4011() {
+fn test_cli_binary_block_bodied_export_without_return_type_checks() {
     let temp = create_temp_dir("missing_return_e4011");
     let file = temp.join("api.prism");
-    // Block-bodied exported function: passes ABI extraction but omits its return type
     fs::write(&file, "public fun greet(name: String) {\n}\n").unwrap();
 
     let output = prism()
@@ -644,13 +648,8 @@ fn test_cli_binary_missing_return_type_e4011() {
         .output()
         .expect("failed to execute prism CLI");
 
-    assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr
-        .contains("error[E4011]: exported function 'greet' must declare an explicit return type"));
-    assert!(stderr.contains("help: add an explicit return type such as ': Unit'"));
-    assert!(!stderr.contains("E4004"));
-    assert!(!stderr.contains("verify parameter counts"));
+    assert!(output.status.success(), "{}", stderr);
 
     fs::remove_dir_all(&temp).ok();
 }
@@ -1044,6 +1043,29 @@ fn has_full_hash(text: &str, label: &str) -> bool {
             digits.len() == 64 && digits.chars().all(|c| !c.is_ascii_uppercase())
         })
     })
+}
+
+/// compilation-and-abi: "Exported block body without a return type recorded as Unit": `prism
+/// abi` prints `: Unit`, with the hash of the file writing it (D1 of `unit-return-inference`).
+#[test]
+fn exported_block_body_without_a_return_type_recorded_as_unit() {
+    let without = "public fun log(x: Int) {\n}\npackage fun Int.show() {\n}\n";
+    let with = "public fun log(x: Int): Unit {\n}\npackage fun Int.show(): Unit {\n}\n";
+    let first = run_on_source("block_body_unit_without", &["abi"], without);
+    let second = run_on_source("block_body_unit_with", &["abi"], with);
+    assert!(first.status.success() && second.status.success());
+    let stdout = String::from_utf8_lossy(&first.stdout);
+    assert!(
+        stdout.contains("public fun log(x: Int): Unit"),
+        "{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("package fun Int.show(): Unit"),
+        "{}",
+        stdout
+    );
+    assert_eq!(stdout, String::from_utf8_lossy(&second.stdout));
 }
 
 /// compilation-and-abi: "Hashes printed in full".

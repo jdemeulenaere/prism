@@ -1,0 +1,6 @@
+package lib
+import /prism/core
+
+public fun greet(name: String) {
+    println(name)
+}

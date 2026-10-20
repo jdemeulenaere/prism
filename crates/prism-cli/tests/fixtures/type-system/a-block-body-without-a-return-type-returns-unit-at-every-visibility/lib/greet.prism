@@ -1,0 +1,10 @@
+package lib
+import /prism/core
+
+public fun greet(name: String) {
+    println("Hello, $name")
+}
+
+public fun Int.show() {
+    println(this)
+}

@@ -33,7 +33,7 @@ package fun addTodo(
     todos: &MutableState<List<Todo>>,
     draft: &MutableState<String>,
     nextId: &MutableState<Int>,
-): Unit {
+) {
     val title = draft.value.clone()
     if (title.length == 0) {
         return
@@ -45,7 +45,7 @@ package fun addTodo(
 }
 
 // Removes the item `id`, keeping the others in order; its state goes with it.
-package fun removeTodo(todos: &MutableState<List<Todo>>, id: Int): Unit {
+package fun removeTodo(todos: &MutableState<List<Todo>>, id: Int) {
     val index = todos.value.indexOfFirst { it.id == id }
     if (index >= 0) {
         todos.value.removeAt(index)

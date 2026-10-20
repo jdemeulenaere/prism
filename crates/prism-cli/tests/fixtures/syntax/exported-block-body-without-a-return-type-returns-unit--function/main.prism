@@ -1,0 +1,14 @@
+// expect: ok
+import /prism/core
+
+public fun log(x: Int) {
+    println(x)
+}
+
+package fun nothingToDo() {
+}
+
+fun main() {
+    val u: Unit = log(1)
+    nothingToDo()
+}

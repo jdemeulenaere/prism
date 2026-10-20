@@ -7,13 +7,13 @@ import /prism/core
 
 // One row of the screen. Its parameters are `Copy`, so it is skippable: a pass runs it again
 // only when its arguments change. The value it remembers is computed on its first pass alone.
-public compose fun CounterRow(label: Int, count: Int): Unit {
+public compose fun CounterRow(label: Int, count: Int) {
     val first = remember { count }
     println("row $label: $count (first $first)")
 }
 
 // `rows` rows, each counting a multiple of `step`.
-public compose fun CounterScreen(rows: Int, step: Int): Unit {
+public compose fun CounterScreen(rows: Int, step: Int) {
     for (i in 1..rows) {
         CounterRow(i, i * step)
     }

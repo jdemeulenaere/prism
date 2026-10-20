@@ -132,7 +132,7 @@ public compose fun Box(
     modifier: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.TopStart,
     content: compose BoxScope.() -> Unit,
-): Unit {
+) {
     LayoutNode(
         boxKind,
         { measurables, constraints -> measureBox(measurables, constraints) },
@@ -150,7 +150,7 @@ public compose fun Column(
     verticalArrangement: Arrangement = Arrangement.Top,
     horizontalAlignment: Alignment = Alignment.Start,
     content: compose ColumnScope.() -> Unit,
-): Unit {
+) {
     LayoutNode(
         columnKind,
         { measurables, constraints -> measureLine(true, measurables, constraints) },
@@ -171,7 +171,7 @@ public compose fun Row(
     horizontalArrangement: Arrangement = Arrangement.Start,
     verticalAlignment: Alignment = Alignment.Top,
     content: compose RowScope.() -> Unit,
-): Unit {
+) {
     LayoutNode(
         rowKind,
         { measurables, constraints -> measureLine(false, measurables, constraints) },
@@ -190,7 +190,7 @@ public compose fun Row(
 }
 
 // An empty node whose size comes from its modifier and its constraints.
-public compose fun Spacer(modifier: Modifier): Unit {
+public compose fun Spacer(modifier: Modifier) {
     LeafLayoutNode(
         spacerKind,
         { measurables, constraints -> layout(constraints.minWidth, constraints.minHeight) {} },

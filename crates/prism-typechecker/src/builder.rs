@@ -168,6 +168,11 @@ impl BodyBuilder {
         self.opened_closures > 0
     }
 
+    /// Whether the current point is inside a closure of the body.
+    pub(crate) fn in_closure(&self) -> bool {
+        !self.closures.is_empty()
+    }
+
     pub(crate) fn open_closure(&mut self) {
         self.opened_closures += 1;
         self.closures.push(OpenClosure {

@@ -36,7 +36,7 @@ public fun startMovableGroup(
 ): Unit = prism_compose_start_movable_group(composer, key, dataKey)
 
 // Starts a restart group of `key`.
-public fun startRestartGroup(composer: Int, key: Int): Unit {
+public fun startRestartGroup(composer: Int, key: Int) {
     prism_compose_start_restart_group(composer, key)
 }
 

@@ -15,7 +15,7 @@ public struct User {
 
 // Methods are extension functions. A `mut fun` borrows its receiver mutably, with nothing
 // written at the call site, and names in its body resolve to fields of `this`
-public mut fun User.rename(newName: &String): Unit {
+public mut fun User.rename(newName: &String) {
     name = newName.clone()
 }
 
@@ -23,12 +23,12 @@ public mut fun User.rename(newName: &String): Unit {
 public fun User.greet(): String = "Hello, " + name
 
 // Shared borrows are implicit at call sites, and calling a `mut fun` on a `&mut` reborrows it
-fun renameToAda(user: &mut User): Unit {
+fun renameToAda(user: &mut User) {
     user.rename("Ada")
 }
 
 // A free function taking `&mut` still needs an explicit `&mut` at the call site
-public fun updateName(user: &mut User, newName: String): Unit {
+public fun updateName(user: &mut User, newName: String) {
     user.name = newName
 }
 
@@ -40,12 +40,12 @@ fun renameLocal(original: User): String {
 }
 
 // Writing a whole value through a mutable borrow uses prefix `*`
-public fun resetCount(count: &mut Int): Unit {
+public fun resetCount(count: &mut Int) {
     *count = 0
 }
 
 // Compound assignment writes through a mutable borrow the same way
-public fun addToCount(count: &mut Int, amount: Int): Unit {
+public fun addToCount(count: &mut Int, amount: Int) {
     *count += amount
 }
 

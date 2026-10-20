@@ -32,7 +32,7 @@ This project strictly follows the **Elephant-Goldfish model** (see [Rensin, 2024
 
 Every code, grammar, or compiler change must uphold these. The normative text, with scenarios, is [`openspec/specs/system-invariants/spec.md`](openspec/specs/system-invariants/spec.md); keep this list as a one-line summary of it.
 
-1. **Single-file compilation units with explicit export boundaries**: each `.prism` file compiles independently. Default visibility is `private`; `package` is visible within the package directory, `public` across packages. `public` and `package` declarations must declare explicit parameter and return types.
+1. **Single-file compilation units with explicit export boundaries**: each `.prism` file compiles independently. Default visibility is `private`; `package` is visible within the package directory, `public` across packages. `public` and `package` declarations must declare explicit parameter and return types, except that a block body without a return type returns `Unit` (user, 2026-10-20).
 2. **Zero build files, zero marker files**: the workspace root comes from matching the file's path to its `package` declaration. Root-anchored imports use a leading slash (`import /core/fmt`), sibling imports a plain name (`import doo`).
 3. **Deterministic hermetic builds and compilation avoidance**: a file's artifact depends only on its content, its direct imports' ABI hashes, the compiler version and the target. Phase 1 extracts ABI hashes, Phase 2 checks bodies; editing a non-generic body causes zero downstream recompilation.
 4. **Kotlin-like syntax without ambiguity**: `fun`, `val`/`var`, `struct`, `enum`, `when`, `if` and `T?`, parsed deterministically.

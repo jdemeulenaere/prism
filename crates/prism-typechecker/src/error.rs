@@ -211,7 +211,9 @@ pub enum TypeError {
     /// lowering fixes (D12 of `generics`).
     InvalidTypeParameterName { message: String, span: Span },
 
-    /// E4011: A `public` or `package` function omits its explicit return type annotation.
+    /// E4011: A `public` or `package` function with an expression body omits its return type,
+    /// which would otherwise come from the body (D4 of `unit-return-inference`); a block body
+    /// without one returns `Unit`.
     MissingReturnType { function_name: String, span: Span },
 
     /// E4012: A name used by the file is exported by more than one of its imports.

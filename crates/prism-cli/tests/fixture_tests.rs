@@ -159,6 +159,10 @@ const UNFIXTURED_CODES: &[(&str, &str)] = &[
         "needs input nested more than 256 levels deep; see parser_tests.rs",
     ),
     (
+        "E4011",
+        "Phase 1 reports E3001 first for an exported expression body without a return type, in workspace and library files alike, so only the type checker run alone reaches it (unit-return-inference D4); see checker.rs's test_exported_function_missing_return_type_e4011",
+    ),
+    (
         "E6005",
         "needs a wrong external in the library, which only an injected module has, and library cases cannot run; see externals.rs and library_tests.rs",
     ),

@@ -1,0 +1,11 @@
+// expect: ok
+public struct Cell(var value: Int)
+
+public operator mut fun Cell.set(index: Int, value: Int) {
+    this.value = value
+}
+
+fun main() {
+    var c = Cell(0)
+    c[0] = 5
+}

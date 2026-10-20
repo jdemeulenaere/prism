@@ -1,0 +1,17 @@
+// expect: ok
+// entry: app/main.prism
+// run: 0
+package app
+import /lib/greet
+import /prism/core
+
+fun local() {
+    println("local")
+}
+
+fun main() {
+    val a: Unit = greet("Ada")
+    val b: Unit = 7.show()
+    val c: Unit = local()
+    println(a == b)
+}
