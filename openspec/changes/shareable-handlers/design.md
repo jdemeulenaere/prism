@@ -6,6 +6,8 @@ See `proposal.md` for motivation. This change implements review items **C1** and
 
 **Baseline.** The main specs as of `37038902` (`unit-return-inference` archived: block-bodied functions return `Unit` without `: Unit`, so the examples and the library no longer write it). Every MODIFIED block was copied from the current main text and keeps all of its scenarios; the two ui requirements whose scenarios no longer hold ("Handlers Are Owned by the Nodes That Use Them", "Handler Misuse") are REMOVED and replaced by ADDED ones that keep their surviving scenarios under the same names. `openspec validate shareable-handlers --strict` is clean.
 
+**Reconciliation before applying (task 1.1, 2026-10-20).** Since `37038902` the main specs changed once: `714e71a9` (borrowing zero-sized values) added the code-generation requirement "Borrowing a Value Without a Representation Needs No Storage", which this change does not modify, and `19e2987c` (the `E3001` note's span) changed no spec. Every MODIFIED block was compared with the current main requirement: each keeps all of the main requirement's scenarios, and every main line it leaves out is one this change rewrites on purpose; no ADDED requirement exists in the main specs and every REMOVED one does. Every file and function `tasks.md` names exists. `openspec validate shareable-handlers --strict` is clean with no INFO lines.
+
 Current state (main specs and code):
 
 - **Function values** are 16 bytes, a descriptor and an environment word (code-generation, "Function Values Are a Descriptor and an Environment"), neither `Copy` nor `Clone` (`escaping-closures` D11). A closure never moves its captures (ownership, "A Closure Does Not Move Its Captures").
