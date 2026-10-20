@@ -83,14 +83,17 @@ pub(crate) fn elaborate_body(
     let mut retargets: HashMap<BlockId, BlockId> = HashMap::new();
     for (block, block_data) in body.blocks.iter() {
         let mut statements = std::mem::take(&mut prefixes[block.index()]);
-        for (index, statement) in block_data.statements.iter().enumerate() {
+        // The copy's statements are moved into the rebuilt list, so each is cloned once.
+        let copied = std::mem::take(&mut elaborated.blocks[block].statements);
+        statements.reserve(copied.len());
+        for (index, statement) in copied.into_iter().enumerate() {
             let location = Location {
                 block,
                 statement: index,
             };
             let (before, after) = flag_updates(data, location, statement.span, &flag_of);
             statements.extend(before);
-            statements.push(statement.clone());
+            statements.push(statement);
             statements.extend(after);
         }
         let terminator = &block_data.terminator;

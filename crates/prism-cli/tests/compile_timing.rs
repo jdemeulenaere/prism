@@ -72,14 +72,13 @@ const SIZES: &[usize] = &[256, 1024, 4096];
 /// conflict check's search among them). Their `borrow` time may grow at most `BORROW_GROWTH`
 /// per x4 on average from the smallest size to the largest, which leaves room for the slower
 /// memory accesses of larger programs, while a quadratic step grows x16.
-const LINEAR_BORROW: [&str; 11] = [
+const LINEAR_BORROW: [&str; 10] = [
     "handlers-kept-to-end",
     "live-handlers",
     "many-closures",
     "closures-kept-past-blocks",
     "live-borrows",
     "template-computed-parts",
-    "when-patterns",
     "state-accesses",
     "weak-captures",
     "shared-handlers",
@@ -91,8 +90,14 @@ const BORROW_GROWTH: f64 = 4.6;
 /// a state's guard, the borrow it gives and three more accesses per item), so the largest size
 /// works far beyond the caches. A shape of plain borrows of the same weight (a list borrowed
 /// and kept, a size printed, a list changed and a string written per item) grows about x4.8 per
-/// x4, the bound here, while a quadratic step still grows x16.
-const LINEAR_BORROW_HEAVY: [&str; 1] = ["guarded-state-accesses"];
+/// x4, the bound here, while a quadratic step still grows x16. `when-patterns` is one body of
+/// `10n` blocks and `6n` locals for `n` variants, whose initialization states have a bit per
+/// payload path: profiled in fresh processes at 16,384 and 65,536 variants, every function of
+/// its borrow check keeps its share (x3.8 to x4.6 per x4, the stage x3.9), with allocation a
+/// quarter of the time, so its growth of x4.6 to x4.8 per x4 from 256 to 4,096 variants is the
+/// working set leaving the caches, as for the shape of plain borrows above; the chunk copies
+/// at its merges (`n^2 / 1024`, a `ROADMAP.md` follow-up) are under 1% of it at 4,096.
+const LINEAR_BORROW_HEAVY: [&str; 2] = ["guarded-state-accesses", "when-patterns"];
 const HEAVY_BORROW_GROWTH: f64 = 4.8;
 /// The shapes nesting calls through their trailing lambdas, every stage of which is held to
 /// near-linear growth in the depth: each stage taking at least 5 ms at the deepest nest may
