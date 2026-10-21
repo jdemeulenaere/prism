@@ -1374,6 +1374,24 @@ fn extension_properties(n: usize) -> String {
     source
 }
 
+/// `n` structs with field defaults, one reading an earlier field, one generic, each
+/// constructed by its own function leaving the defaulted fields out (D6 of
+/// `struct-field-defaults`): every default is checked once and lowered to one generator, and
+/// every omitted field costs one generator call.
+fn struct_field_defaults(n: usize) -> String {
+    let mut source = String::from("import /prism/collections\nimport /prism/core\n");
+    for i in 0..n {
+        writeln!(
+            source,
+            "struct S{i}<T> {{ val first: T, val items: List<T> = listOf(), val count: Int = {i}, val next: Int = count + 1 }}\n\
+             fun f{i}(): Int {{\n    val s = S{i}(\"a\", count = 2)\n    return s.next + s.items.size\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() { println(f0()) }\n");
+    source
+}
+
 /// `n` structs with a `private`, a `package` and an unmarked field, each constructed, read,
 /// written and matched by a named pattern in its own file (D10 of `field-visibility`): every
 /// field use pays the visibility lookup.
@@ -1558,6 +1576,7 @@ fn shapes() -> Vec<Shape> {
         shape("vararg-calls", true, SIZES, vararg_calls),
         shape("extension-properties", true, SIZES, extension_properties),
         shape("field-visibility", true, SIZES, field_visibility),
+        shape("struct-field-defaults", true, SIZES, struct_field_defaults),
     ]
 }
 

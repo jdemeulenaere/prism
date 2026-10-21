@@ -71,6 +71,7 @@ Rejected: **hashing only whether a default exists** (recompiling nothing when it
 ### D6. Costs (autonomous summary)
 
 - **Compile time.** Parsing: one optional expression per field. Checking: one default check per field with a default, in its own small scope. Lowering: one generator per default. ABI: one input set per field default. All linear; the new shape `struct-field-defaults` in `crates/prism-cli/tests/compile_timing.rs` grows the number of structs with defaulted fields and of constructions omitting them (256, 1,024, 4,096).
+- **Measured** (release build, `PRISM_ASSERT_TIMING=1`, 2026-10-22): every stage of `struct-field-defaults` grows x3.9 to x4.8 per x4 from 256 to 4,096 structs (type checking 4.1, 18.0 and 78.5 ms; instance planning, one instance per struct, x4.8 and x4.7), and the shapes that construct structs without defaults (`struct-fields`, `field-visibility`) keep their growth.
 - **Run time.** A construction omitting a field calls its generator (one direct call, borrows of the earlier fields it reads), as a call omitting an argument does. Constructions giving every field are unchanged.
 
 ### D7. Field defaults reuse the parameter-default machinery under the constructor's path (autonomous, apply)
