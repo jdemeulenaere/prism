@@ -47,7 +47,7 @@ See [`AGENTS.md`](AGENTS.md) for contributor and agent workflow guidelines.
 ### 4. First-Class `compose` Primitives & Hot Reload
 - The `compose` keyword (`compose fun`) is a native language modifier.
 - Recomposition keying, parameter change tracking, and slot-table tree reconciliation are intrinsic to the compiler and runtime.
-- Generational slot-table handles (`State<T>`, `NodeId`) are lightweight `Copy` IDs, allowing event callbacks to capture state without pointers or borrow-checker fighting.
+- State objects (`MutableState<T>`) are owned like any value and live in state holders, as Compose hoists state: composables take values and `attached` event callbacks, which capture states through generational handles, a runtime detail, and `NodeId` is a `Copy` ID.
 
 ### 5. Two-Tier Native Execution Engine
 - **Tier 1 (Cranelift JIT & Dylib)**: Sub-second compilation (<15ms) directly into memory for instant scripting (`prism run`), unit tests, and function-pointer hot reloading during UI development.
@@ -114,7 +114,7 @@ Frame times and allocations of the 1,000-item list:
 
 Plain programs run the same way, for example `./target/release/prism run examples/run/main.prism`. The other commands are `prism check <path>` and `prism fmt <path>`; `prism help` lists them all.
 
-Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Rows that take a borrowed item recompose with their list, and a composable cannot yet hand one event lambda to several handlers, so the todo app passes state handles where Compose would pass `onSelect: (Filter) -> Unit`. The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
+Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Rows that take a borrowed item skip while it is unchanged, but adding or removing an item reruns every row once, since a list has no per-element versions yet. The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
