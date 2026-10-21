@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+struct Item { val id: Int, val title: String }
+compose fun Count(n: () -> Int) { println("count ${n()}") }
+compose fun Screen(items: &State<List<Item>>, k: &State<Int>) {
+    println("screen")
+    for (item in items.value) {
+        key(item.id) { Count(n = { item.id * 100 + item.title.length + k.value }) }
+    }
+}
+fun main() {
+    val items = mutableStateOf(listOf(Item(1, "a" + "b"), Item(2, "c" + "de")))
+    val k = mutableStateOf(0)
+    val c = composition { Screen(items, k) }
+    val first = items.value.removeAt(0)
+    items.value.add(first)
+    k.value = 1
+    println(c.recompose())
+    k.value = 2
+    println(c.recompose())
+}
