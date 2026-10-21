@@ -11,12 +11,12 @@ The toolkit's callback parameters MUST be function references: `onClick` of `But
 - **WHEN** `prism abi` prints the ABIs of `/prism/compose/material3` and `/prism/compose/foundation`
 - **THEN** `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox` and `onValueChange` of `toggleable`, `TextField` and `BasicTextField` are shown as function references (`onClick: &() -> Unit`)
 
-### Requirement: Modifier Factories Taking Callbacks Are Composables
-`clickable`, `toggleable` and `Modifier.layout` MUST be composables annotated `@ExplicitGroupsComposable`, which start no group and remember nothing, so that the callback a node names outlives the node. Calling one outside a composable context MUST be `E4008`. This deviates from Jetpack Compose, whose `Modifier.clickable` is a plain function: Prism has no garbage collector to keep its callback alive, and the composable calling convention guarantees it.
+### Requirement: Modifiers Hold the Callbacks They Name
+`clickable`, `toggleable` and `Modifier.layout` MUST stay plain functions, as in Compose, and `Modifier` MUST be a keeper (references, "Values Built From Callbacks Hold Them"): a modifier holds the borrows of the callbacks it names, so it reaches nodes only through composable calls, and a closure written in a composable body for one of these factories is kept by the composition (references, "Closures Kept by the Composition Capture What Outlives Them").
 
-#### Scenario: A clickable modifier built outside composition rejected
-- **WHEN** `fun main() { val m = Modifier.clickable { } }` and `compose fun Screen() { val m = remember { Modifier.clickable { } } }` are checked, importing `/prism/compose/ui`, `/prism/compose/foundation` and `/prism/compose/runtime`
-- **THEN** the type checker emits `E4008` at `clickable` in each
+#### Scenario: A modifier stored past its callbacks rejected
+- **WHEN** a screen declares `val saved = remember { mutableStateOf(Modifier) }` and composes `Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }`, and `compose fun Keep(saved: &MutableState<Modifier>) { val m = Modifier.clickable { println("x") }; SideEffect { saved.value = m } }` is declared, importing the toolkit and the runtime
+- **THEN** the borrow checker emits `E5007` at each write of `saved.value`, a modifier holding a borrow given to a state
 
 ## MODIFIED Requirements
 
@@ -50,7 +50,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 - **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 400x40`, `    text #2 0,0 8x20 "a"`, `    text #3 200,0 8x20 "b"` and `    text #4 0,20 8x20 "c"`
 
 ### Requirement: The Layout Modifier
-`/prism/compose/ui` MUST declare `Modifier.layout(measure: &MeasureScope.(Measurable, Constraints) -> MeasureResult)`, a composable with explicit groups, which appends an element whose step is `measure`. The node MUST name the step function through a registration, as it names a handler. Two such elements MUST be equal when they name the same registration, which a step closure rebuilt equal at the same position keeps. `dump` MUST print the element as `layout`.
+`/prism/compose/ui` MUST declare `Modifier.layout(measure: &MeasureScope.(Measurable, Constraints) -> MeasureResult)`, which appends an element whose step is `measure`. The node MUST name the step function through a registration, as it names a handler. Two such elements MUST be equal when they name the same registration, which a step closure rebuilt equal at the same position keeps. `dump` MUST print the element as `layout`.
 
 #### Scenario: A layout modifier moves its content
 - **WHEN** a headless app of 400 × 300 composes `Text("a", modifier = Modifier.layout { measurable, constraints -> val p = measurable.measure(constraints); layout(p.width + 10, p.height) { p.place(10, 0) } }.background(Color.Red))` and its script is `dump` then `dump draw`
@@ -61,7 +61,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 - **THEN** stdout is `card` once: the recomposition after the click skips `Card`
 
 ### Requirement: Clickable and Toggleable Modifiers
-`clickable(enabled = true, role = null, onClick)` MUST make the bounds of the rest of the chain at its position a click target that calls `onClick`, and `toggleable(value, enabled = true, role = null, onValueChange)` one that calls `onValueChange(!value)`; both are composables with explicit groups ("Modifier Factories Taking Callbacks Are Composables").
+`clickable(enabled = true, role = null, onClick)` MUST make the bounds of the rest of the chain at its position a click target that calls `onClick`, and `toggleable(value, enabled = true, role = null, onValueChange)` one that calls `onValueChange(!value)`; both are plain functions whose result holds the callback ("Modifiers Hold the Callbacks They Name").
 
 #### Scenario: A clickable box
 - **WHEN** a headless app composes `Box(modifier = Modifier.size(40.dp).clickable { println("box") }) { }` and its script is `click 10 10`
@@ -88,22 +88,22 @@ A callback given to `clickable`, `toggleable`, a text field, a `Layout` or `Modi
 
 #### Scenario: A remembered clickable modifier keeps its handler
 - **WHEN** a headless app composes `compose fun Screen() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(20.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Text("${c.value}") } }` under `--check-allocations`, and its script is `click 5 5`, `click 5 5` and `dump`
-- **THEN** the dump holds a text node reading `2`, and the exit status is 0: each pass rebuilds an equal closure, which keeps its registration, and a `remember` calculation could not build the modifier, since `clickable` is a composable
+- **THEN** the dump holds a text node reading `2`, and the exit status is 0: each pass rebuilds an equal closure, which keeps its storage and its registration, while a `remember` calculation building the modifier would be `E5008`
 
 ### Requirement: Toolkit Handler Misuse
-Registering a toolkit callback during a pass of a composition that no app runs, and naming a released registration in a node, MUST end the program with `ui misuse: modifier handlers are made only while runApp runs` and `ui misuse: stale modifier handler`; building such a modifier outside composition is `E4008`.
+Registering a toolkit callback while no app runs a pass on the thread, and naming a released registration in a node, MUST end the program with `ui misuse: modifier handlers are made only while runApp runs` and `ui misuse: stale modifier handler`; a modifier holding a callback can only reach a node while its registration lives (references, "Values Built From Callbacks Hold Them"), so the second remains a safety net.
 
 #### Scenario: Handlers need a running app
-- **WHEN** `fun main() { val c = composition { val m = Modifier.clickable { } } }` runs
+- **WHEN** `fun main() { val m = Modifier.clickable { } }` runs
 - **THEN** stderr is exactly `panic: ui misuse: modifier handlers are made only while runApp runs` and a newline, and the exit status is 101
 
 #### Scenario: A modifier kept past the handler a handler made
-- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; val show = remember { mutableStateOf(true) }; if (show.value) { val m = Modifier.clickable { println("x") }; SideEffect { saved.value = m } }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { show.value = false }) { Text("hide") } } }` and its script is `click "hide"` then `click 5 5`
-- **THEN** stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the modifier written into the state names the registration of a branch the pass removed, and building one in the click handler would be `E4008`
+- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") } } }`
+- **THEN** the borrow checker emits `E5007` at `saved.value`: the modifier holds a borrow of the click handler's closure, a temporary of its statement, so it cannot be written into a state
 
 #### Scenario: A remembered modifier kept past its parent's handler
 - **WHEN** `compose fun Card(onClick: &() -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` is checked
-- **THEN** the type checker emits `E4008` at `clickable`: a remembered modifier cannot name a callback, so Compose's stale-lambda bug of a remembered modifier is a compile error
+- **THEN** the borrow checker emits `E5007`: a remembered modifier cannot hold the callback, so Compose's stale-lambda bug of a remembered modifier is a compile error
 
 ## REMOVED Requirements
 

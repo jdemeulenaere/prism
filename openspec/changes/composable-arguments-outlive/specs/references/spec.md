@@ -55,7 +55,7 @@ A reference argument of a composable call that is not durable, not reached throu
 - **THEN** the type checker emits `E4037` in `A`, labelling the `var` field `title`, and in `B`, labelling the owned local `b`, each with help suggesting a clone (`b.title.clone()`) or remembering the value
 
 ### Requirement: Closures Kept by the Composition Capture What Outlives Them
-A closure, function name or owned function value given to a function-reference parameter of a composable MUST be kept by the composition, and a closure kept so MUST capture each path by the first rule that applies: a `Copy` path whose fields are all `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last step that is not durable by a share, an owned local of the composable by move; a `var` local MUST be `E4028` and anything else `E4037`.
+A function value given to a function-reference parameter of a composable, and a closure literal in a composable body given to one of any callee, MUST be kept by the composition, capturing each path by the first rule that applies: a `Copy` path of `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last non-durable step by share, an owned local by move; a `var` local MUST be `E4028`, anything else `E4037`.
 
 #### Scenario: What a row's callbacks capture
 - **WHEN** `struct Todo { val id: Int, var done: Bool }`, `struct TodoList { val items: MutableState<List<Rc<Todo>>> }`, `fun TodoList.remove(id: Int) { }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(list: &TodoList) { for (todo in list.items.value) { Button(onClick = { list.remove(todo.id) }); Button(onClick = { todo.done = true }) } }` are checked
@@ -64,6 +64,21 @@ A closure, function name or owned function value given to a function-reference p
 #### Scenario: A closure capturing an element of a state's list rejected
 - **WHEN** `struct Todo { val id: Int, var done: Bool }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(items: &MutableState<List<Todo>>) { for (todo in items.value) { Button(onClick = { todo.done = true }) } }` are checked
 - **THEN** the type checker emits `E4037` at the capture of `todo`, saying that it may not outlive the composition, with help suggesting `List<Rc<Todo>>`
+
+#### Scenario: A modifier's callback in a composable body is kept
+- **WHEN** `struct Model { var n: Int }`, `fun Model.inc() { n += 1 }` and `compose fun Card(model: &Model) { Box(modifier = Modifier.size(20.dp).clickable { model.inc() }) { } }` are checked, importing the toolkit
+- **THEN** the file typechecks: the closure given to the plain function `clickable` is kept by `Card`'s group and captures a pointer to `model`
+
+### Requirement: Values Built From Callbacks Hold Them
+A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
+
+#### Scenario: A remembered modifier with a callback rejected
+- **WHEN** `compose fun A() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.clickable { c.value += 1 } } }` and `compose fun B(onClick: &() -> Unit) { val m = remember { Modifier.clickable(onClick = onClick) } }` are checked, importing the toolkit
+- **THEN** the borrow checker emits `E5008` in `A`, the calculation returning a borrow of its own closure, and `E5007` in `B`, a modifier holding a borrow given to `remember`'s result
+
+#### Scenario: A helper forwarding a callback into a modifier
+- **WHEN** `fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)` and `fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }` are checked, importing the toolkit
+- **THEN** the borrow checker accepts `selectable`, whose result is tied to `onSelect`, and emits `E5008` for `wrapped`, which returns a borrow of its own closure
 
 ### Requirement: Compositions Hold the Borrows of Their Content
 A closure given to a by-value function parameter of a `@DrivesComposition` function MUST own its environment and MAY hold borrows, which the keeper the call returns or writes through MUST hold, checked as any borrow (`E5003`, `E5005`, `E5006`, `E5008`). A keeper holding borrows stored in a field, payload, box, list, state or top-level value, or passed to a generic or `escaping` parameter, MUST be `E5007`.
