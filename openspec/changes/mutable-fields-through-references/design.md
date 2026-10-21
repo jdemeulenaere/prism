@@ -1,0 +1,146 @@
+# Design: mutable-fields-through-references
+
+## Context
+
+See `proposal.md`. Second packet of C9 (`docs/milestone-2-review-notes.md`, "C9: composable arguments outlive their composable", agreed by the user on 2026-10-21). The user's directions it implements: "anyone with a `&Todo` can mutate its fields. It just can't change the Todo we are referencing, just like Kotlin"; "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields"; and, from the Parts list, "`var` fields writable through any reference or share (simple fields freely; memory-owning fields with a run-time exclusivity guard, Swift's precedent, so `for (s in a.items) { b.items = listOf() }` is a located run-time error rather than a use after free)". Decisions the user took are marked **(user direction 2026-10-21)**; the others are **(autonomous)** and logged in `docs/decisions-for-review.md`.
+
+**Baseline.** The main specs as of `b2bf7990`. `struct-field-defaults` (proposed before this packet) touches none of the requirements modified here. Every MODIFIED block was copied from the current main text and keeps all of its scenarios, rewriting only those whose expected result this change reverses.
+
+**Dependencies.** None before it. `shared-references` (an `Rc` deref is a shared layer), `writable-extension-properties` (setters writing through `&this`), `composable-arguments-outlive` (a `var` field ends durability) and `library-state` (the state's value as a guarded field, handed out by its getter) rely on this packet's rules, in particular D5 and D6.
+
+Current state:
+
+- **Field writes** need every hop mutable: a `var` binding or a `&mut` root, `var` fields, no shared `&` (`contents_writable` in `crates/prism-typechecker/src/checker.rs`; type-system "Static Type Inference and Assignment Compatibility", scenario "Mutability of nested field places"). `fun g(u: &User) { u.age = 3 }`, `fun f(u: User) { u.age = 3 }` and a write in `fun User.bad()` are `E4003` (probed).
+- **The one precedent of run-time exclusivity is state** (`owned-state` D3, D4): outside composable contexts a borrow of a non-`Copy` state value holds the state's flag through a guard local from the borrow to the end of its statement or of its `val`'s block (mir "Flags Outside Composition End With Their Scope", lowered by `crates/prism-mir/src/build/state.rs`), a conflicting access is `panic: state accessed while borrowed`, a borrow used after its guard is `E5006`, and returning one from a plain function is `E5008`. A `Copy` read and a whole write hold the flag only during their call.
+- **Closures capture paths** (references, "Closures Capture Paths"), through `val` references and boxes, stopping at indices, safe navigations, states' values and calls.
+- **Compose identities** (compose, "A Borrowed Argument's Identity Is Its Address and Its Source's Version") trust parts of borrowed parameters and of remembered and top-level values to keep their data while their source's version is unchanged: true today because nothing can write through a shared borrow.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Kotlin's model for fields: anyone holding a reference may write its `var` fields; nobody but an exclusive owner replaces the whole value.
+- Memory safety without a garbage collector or reference counting: replacing a field whose value owns memory while something borrows into it is a located run-time error.
+- Zero run-time cost for `Copy` fields and for code that never borrows a guarded field; constant cost per guarded borrow otherwise.
+- Static errors wherever one body shows the conflict; linear compile time.
+
+**Non-Goals:**
+- `MutableState`'s value: it keeps its compiler-known flags until `library-state` makes it a guarded field like any other.
+- Eliding accesses statically (proving no alias exists) beyond D4's rule for writes; a later optimization.
+- Thread safety: accesses are per thread; Prism programs are single-threaded today.
+- Interior mutability of list elements or box contents outside `var` fields (`xs[0] = v` through `&List` stays `E4003`).
+
+## Decisions
+
+### D1. `var` fields are writable through any path (user direction 2026-10-21)
+
+A `var` field is a mutable place wherever it is reached: through `&T`, `&mut T`, an owned `val` or `var` binding (a parameter included), a `val` field, a list element, a box, a top-level value or `this` in any extension. It may be assigned, compound-assigned, borrowed with `&mut`, iterated with `&mut`, and be the receiver of a `mut fun`. `val` fields are never assigned and never mutably borrowed, through any path. The value a reference points at is never replaced through a shared reference: `*r = v` needs `&mut` at every layer, `mut fun` receivers that are not `var` fields need a `var` binding, `&mut` or a temporary, and list elements are written through a mutable list (references "Writing Through a Mutable Reference", collections "Writing Elements Needs a Mutable List", unchanged except for element *fields*).
+
+So `fun g(u: &User) { u.age = 3 }`, `fun User.bad() { this.name = "" }`, `val t = Todo(1); t.done = true` and `for (t in todos) { t.done = true }` all typecheck; `fun g(u: &User) { u.id = 3 }` (a `val` field) and `fun r(u: &User) { *u = User(...) }` stay `E4003`. The `E4003` help stops suggesting `for (x in &mut xs)` for field writes.
+
+**Compile-time cost.** One `var` test per hop instead of a mutability walk; no new pass.
+
+Rejected:
+- **Writable fields only through `&mut`** (today): not the user's model, and it forces `&mut` through composables, which cannot be held by several children.
+- **A separate `Cell`-like library type for interior mutability** (Rust): every Kotlin `var` field would need wrapping and unwrapping, against "just like Kotlin".
+
+### D2. Simple fields are unchecked; guarded fields are `var` fields of non-`Copy` types (user direction 2026-10-21 for the split; the classification autonomous)
+
+A `var` field whose declared type is `Copy` (by its markers; a type parameter only through a `Copy` bound) is *simple*: replacing it frees nothing, so reads, writes and borrows of it cost nothing more than today. Every other `var` field is *guarded*: `String`, `List<T>`, `Heap<T>`, structs and enums that are not `Copy`, function values, states, and unbounded type parameters. A borrow of a simple field through a shared path may see the value change under it, which is memory-safe since `Copy` values hold no pointer and own nothing (struct fields hold no references, syntax "Struct Field Borrow Prohibition").
+
+**Compile-time cost.** One marker lookup per field access.
+
+Rejected: **guarding every `var` field**: a check on every counter increment for no safety gain.
+
+### D3. Accesses: what a borrow or write of a guarded field holds, and for how long (user direction 2026-10-21 for the run-time guard; the rules autonomous)
+
+- **Borrows.** Every borrow of a guarded field, or of a place reached through one (an element of its list, a field of its struct, its box's contents), explicit or implicit (arguments, receivers, `for` iterables, `when` subjects, template parts, captures), holds an *access* to each guarded field its path crosses: shared for a shared borrow, exclusive for a mutable borrow or `mut fun` receiver at the field it ends at, and shared for the guarded fields before that one. An exclusive borrow taken through a shared layer of a place reached through a guarded field (an element `&mut a.items[0]`) also holds an exclusive access to that place's memory.
+- **Duration.** An access lasts from the borrow to the end of its statement, or to the end of the block of the `val` or `var` binding it initializes when that binding's type can hold a borrow (references "Values Hold Only the Borrows Their Type Can Reach"), on every path out of that scope: the scope today's state guards use, so `for (s in a.items) { ... }` holds its access for the whole loop.
+- **Writes.** An assignment or compound assignment of a guarded field is an exclusive access for the write alone.
+- **Conflicts.** Two accesses conflict when their memory overlaps (the same field, or one field inside the other) and at least one is exclusive; accesses held for one borrow never conflict with each other. A new access that conflicts with a held one ends the program with the run-time error `field accessed while borrowed`, located at the new access (the write, borrow or call that failed).
+
+So `for (s in a.items) { b.items = listOf() }` with `b` the same object as `a` fails at `b.items` on its first iteration; `val first = &a.items[0]; b.items.add(x)` fails at the call of `add`; `a.items[0].title = "x"` while another alias iterates `a.items` succeeds (the list is only read).
+
+**Compile-time cost.** One access decision per borrow or write of a field place, from its path and the scope the MIR builder already tracks for temporaries and state guards; linear.
+
+Rejected:
+- **Per-borrow precision (accesses ending at the borrow's last use)**: it needs the borrow checker's liveness fed back into lowering, which today's state guards avoided; the statement and binding scopes are the ones Prism already uses for temporaries and guards, and D6 removes the cases where they would be too long.
+- **One access per object instead of per field**: `for (s in a.items) { a.title = "x" }` would fail for no reason.
+
+### D4. Writes through owned and `&mut` roots need no check; borrows through them still take accesses (autonomous)
+
+A write or exclusive borrow of a guarded field whose path crosses no shared layer (no `&T`, and later no `Rc`) is checked statically, as today: the borrow checker rejects it while a borrow of an overlapping place or of a prefix is live in the body (`E5004`, `E5003`), and no other body can hold an access to memory reached only through an owned local or an exclusive borrow, since lending it shared would be a live loan. Borrows of guarded fields take accesses whatever their root, because a body may lend the owner shared while it borrows a field (`f(&a.items, &a)`), and the callee's write through its shared reference must see that access.
+
+**Compile-time cost.** One flag per path (whether it crosses a shared layer), known while typing the place.
+
+**Run-time cost.** Accesses for borrows rooted in locals cost the same as others (D8); a later optimization may elide those the borrow checker proves no shared loan can see (non-goal).
+
+Rejected: **a static rule forbidding a shared borrow of an owner while one of its guarded fields is borrowed**: it would reject harmless code (`f(&a.items, &a)` where `f` only reads) and still need the run-time check for paths through shared layers.
+
+### D5. Returned borrows hand their accesses to the caller (autonomous)
+
+A function, extension, closure or composable whose result type can hold a borrow returns with every access it took that is still held at its `return` (including those of open `val` blocks) left in place; its caller ends them where the call's temporary scope ends: the end of the statement holding the call, or the block of the binding the call initializes when that binding can hold a borrow. A function whose result holds no borrow ends every access it took before returning. So `fun first(a: &Bag): &String = &a.items[0]` is valid and `println(first(bag))` holds `bag.items` shared while `println` runs; and a getter returning a borrow of a guarded field (`library-state`'s `MutableState<T>.value`) needs no compiler knowledge of its type.
+
+This is the rule state values do not have today (a plain function returning a borrow of a state's value is `E5008`); `library-state` replaces that state rule with this one.
+
+**Compile-time cost.** None per body beyond the access scopes; per call whose result can hold a borrow, one saved depth (D8).
+
+Rejected:
+- **`E5008` for returned borrows of guarded fields** (today's state rule): getters could not lend a guarded value, so `library-state` could not be ordinary Prism.
+- **Access tokens returned beside the result**: an ABI change for every function returning a borrow, and the caller would end them at the borrow's last use, which lowering does not know (D3).
+
+### D6. Copy reads and assigned values end their accesses early (autonomous)
+
+- A borrow, or a returned borrow, used only to copy a `Copy` value out where it is read (copy-out, references "Copy-Out From References") holds its accesses only until the copy is made, as a `Copy` state read holds its flag only during its call today.
+- An assignment evaluates its value, then, when the value's type holds no borrow, ends the accesses taken while evaluating it, then writes the target. So `a.items = a.items.filter { it.done }` and `count.value = count.value + 1` (with `library-state`) write after their reads' accesses ended. A value that holds a borrow keeps them, and writing the target while they are held fails as D3 says.
+
+**Compile-time cost.** Two decisions at copy-outs and assignments, from the types alone.
+
+### D7. The borrow checker keeps its static rules and reports uses after an access (autonomous)
+
+- Conflicts visible in one body stay compile errors: a write or mutable borrow of a `var` field through a shared reference is a mutable loan of that place for the body's conflict checks, so `val s = &r.items; r.items = x; use(s)` is `E5004` at compile time.
+- A borrow of a guarded field, or anything derived from it, used after the scope of its access ended is `E5006` ("a borrow of the field 'items' outlives its access", labelling the end of the statement or block), as for state values today (`StateFlagEnded` generalizes to `FieldAccessEnded`). Help: bind the borrow with `val`, or copy or clone the value.
+- **Captured paths stop before a guarded field reached through a shared reference** (references "Closures Capture Paths"): a closure reading `r.items` with `r: &Bag` captures `*r` and takes its access each time its body runs, as a Kotlin lambda reads the property when it runs. A closure would otherwise hold an access for its binding's whole block. Paths through owned roots keep capturing the field (the borrow checker sees those conflicts).
+
+**Compile-time cost.** One more end condition in the capture walk (`captures.rs`); the `E5006` check reuses the state-guard path of `crates/prism-borrowck` with the guard's origin generalized.
+
+### D8. Representation: a per-thread access stack (user direction 2026-10-21: Swift's precedent; the layout autonomous)
+
+The runtime keeps, per thread, a stack of held accesses, each the start and size of the memory accessed, its kind and the group of the borrow that took it, as Swift's runtime keeps a per-thread set of active accesses for class properties. `prism_rt_access_begin(address, size, kind, location)` scans the stack for a conflicting entry (D3), ends the program located at `location` if one exists, and pushes the access; `prism_rt_access_depth()` gives the stack's depth and `prism_rt_access_end_to(depth)` ends every access above it. Scopes are nested and accesses end with them, so ends are always the top of the stack: a statement or binding block saves the depth where it starts and ends its accesses by restoring it; a call whose result can hold a borrow is bracketed by the caller's scope, not its own (D5). The stack lives in `crates/prism-runtime` (`access.rs`) so that every thread and the compose runtime share one mechanism. Struct layouts do not change.
+
+**Run-time cost.** A guarded borrow: one call that scans the held accesses (rarely more than a few) and pushes one entry, and a depth restore at its scope's end. A write through a shared layer: one scan. Simple fields and code without guarded fields: nothing. A loop over a guarded field pays once per loop, not per element. Measured by a new benchmark of a 1,000-element loop that borrows a guarded field per iteration.
+
+Rejected:
+- **A flag word per guarded field** (Rust's `RefCell`): constant-time checks, but every struct with a non-`Copy` `var` field grows by a word per such field, changing the layouts and hot-reload fingerprints of most program types.
+- **Deferring the drop of replaced values to a safe point** (old values stay valid while borrowed): unbounded memory in loops that write a field repeatedly, and a hidden garbage-collection-like cost the user rejected.
+
+### D9. Top-level values (autonomous)
+
+A top-level binding stays immutable (ownership, "No Mutable Top-Level State": a top-level `var` is `E2001`), but its value's `var` fields are writable through any path, as a top-level state's value already is. Top-level values live in the program's value table, which is writable memory (code-generation, "top-level storage in the program's value table"). Hot reload keeps their values across reloads under today's rules (hot-reload, "top-level values across reloads").
+
+Rejected: **rejecting top-level values whose types reach a `var` field**: it would also reject today's top-level states (execution, "A top-level state").
+
+### D10. Compose identities until `composable-arguments-outlive` (autonomous)
+
+Kept identities assume a borrowed part does not change while its source's version does not; a `var` field written through a shared reference breaks that assumption without a version. Until `composable-arguments-outlive` replaces identities by durability: a borrow of a part of a borrowed parameter, a remembered value or a top-level value reached through a `var` field (simple or guarded) has no identity, so its callee runs in a replaceable group, and a borrow of a top-level value's `var` field is not static (compose, "Callers Say What They Know of Each Argument"). Comparable lambdas' borrowed captures follow the same rule (compose, "Lambdas Given to Plain Parameters Are Kept by Their Identity" defers to the identity requirement).
+
+**Compile-time cost.** One `var` test per projection in `identity.rs`'s backward walk.
+
+### D11. Costs (autonomous summary)
+
+- **Compile time.** Linear: a marker test per field access, an access decision per borrow or write of a field, a flag per path. New shape `guarded-field-accesses` (bodies borrowing and writing guarded fields through references, in loops and nested blocks, at 256, 1,024 and 4,096) in `crates/prism-cli/tests/compile_timing.rs`.
+- **Run time.** D8. The examples have no guarded `var` field today, so their frame times are unchanged; `library-state` measures the state path again.
+
+## Risks / Trade-offs
+
+- **[Precision of the access rules]** → D3's rules (one access per guarded field crossed, exclusive accesses for exclusive borrows through shared layers) are the soundness argument; the reviewer should probe paths through lists of structs, boxes in `var` fields, nested `var` fields, `when` bindings into payloads, closures and returned borrows. Any hole is a use after free.
+- **[Run-time errors Kotlin would not have]** → `for (t in a.items) { a.items = listOf() }` is a run-time error in Prism and fine in Kotlin (which iterates the old list). The user chose the error. Static errors catch the cases visible in one body.
+- **[Accesses scoped to statements, not last uses]** → a borrow bound to a `val` holds its access to the block's end, so a later write in the same block fails at run time even after the borrow's last use. The borrow checker reports the same pattern statically when the write goes through the same root (`E5004`); through an alias it is a run-time error. Narrowing scopes to last uses is a possible later refinement.
+- **[Cost on hot paths]** → a guarded borrow per iteration of a hot loop pays a call; loops over guarded fields pay once.
+
+## Migration Plan
+
+No source changes: every program that typechecks today keeps its meaning (writes that were `E4003` become valid). Fixtures expecting `E4003` for `var`-field writes through shared paths are updated (type-system, extension-functions, collections scenarios rewritten in the MODIFIED blocks).
+
+## Open Questions
+
+None for the user beyond the recorded decisions.
