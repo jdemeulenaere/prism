@@ -272,6 +272,10 @@ pub struct StructField {
     pub is_var: bool, // true for `var`, false for `val`
     pub name: String,
     pub ty: Type,
+    /// The default value written after the type (`val count: Int = 0`), which a construction
+    /// omitting the field evaluates (D1 of `struct-field-defaults`).
+    pub default: Option<Expr>,
+    /// The field from its modifiers to its type, or to its default when it has one.
     pub span: Span,
 }
 

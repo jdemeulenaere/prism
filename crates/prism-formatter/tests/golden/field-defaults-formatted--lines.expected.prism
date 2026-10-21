@@ -1,0 +1,8 @@
+struct Todo {
+    // The id, from a counter.
+    private val id: Int = nextId()
+    val done: MutableState<Bool> = mutableStateOf(false)
+    val title: String
+}
+
+struct Point(val x: Int = 0, val y: Int = x)

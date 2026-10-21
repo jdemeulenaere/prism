@@ -13632,6 +13632,7 @@ mod tests {
                             name: "x".to_string(),
                             is_var: false,
                             ty: prism_ast::Type::named("Int", Span::dummy()),
+                            default: None,
                             span: Span::dummy(),
                         },
                         prism_ast::StructField {
@@ -13639,6 +13640,7 @@ mod tests {
                             name: "x".to_string(),
                             is_var: false,
                             ty: prism_ast::Type::named("Int", Span::dummy()),
+                            default: None,
                             span: Span::dummy(),
                         },
                     ],

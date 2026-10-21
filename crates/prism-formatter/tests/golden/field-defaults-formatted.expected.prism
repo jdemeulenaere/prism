@@ -1,0 +1,1 @@
+struct P { val x: Int = 0, val y: Int = x + 1 }

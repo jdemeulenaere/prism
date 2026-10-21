@@ -4,11 +4,11 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `syntax`, `type-system`, `compilation-and-abi`, `mir`, `execution` and `formatting` in `openspec/specs/` and the landed code, re-base the MODIFIED block on the current text, and get `openspec validate struct-field-defaults --strict` clean with no INFO lines.
+- [x] 1.1 Re-read `syntax`, `type-system`, `compilation-and-abi`, `mir`, `execution` and `formatting` in `openspec/specs/` and the landed code, re-base the MODIFIED block on the current text, and get `openspec validate struct-field-defaults --strict` clean with no INFO lines.
 
 ## 2. Syntax and formatting (D1, D5)
 
-- [ ] 2.1 Add `default: Option<Expr>` to `StructField` in `crates/prism-ast/src/decl.rs` and parse `= <expression>` after a field's type in `parse_struct` (`crates/prism-parser/src/parser.rs`); keep `E2001` for payload defaults and untyped fields, with messages.
+- [x] 2.1 Add `default: Option<Expr>` to `StructField` in `crates/prism-ast/src/decl.rs` and parse `= <expression>` after a field's type in `parse_struct` (`crates/prism-parser/src/parser.rs`); keep `E2001` for payload defaults and untyped fields, with messages.
 - [ ] 2.2 Print defaults in `crates/prism-formatter`, keeping one-line bodies; fixtures "Field defaults parse", "Defaults on payloads and untyped fields rejected", "Field defaults formatted".
 
 ## 3. Type checking (D1 to D3)

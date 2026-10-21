@@ -1450,15 +1450,14 @@ impl Parser {
                     return Err(Self::vararg_misplaced("a struct's field", self.peek().span));
                 }
                 let (fname, _) = self.expect_ident()?;
-                self.expect(TokenKind::Colon)?;
-                let fty = self.parse_type()?;
-                reject_stored_borrow(&fty, "Struct fields")?;
-                let f_end = fty.span;
+                let (fty, default) = self.parse_field_type_and_default(&fname)?;
+                let f_end = default.as_ref().map_or(fty.span, |default| default.span);
                 fields.push(StructField {
                     visibility: field_visibility,
                     is_var,
                     name: fname,
                     ty: fty,
+                    default,
                     span: f_start.merge(f_end),
                 });
                 if self.peek_kind() == &TokenKind::Comma {
@@ -1498,15 +1497,14 @@ impl Parser {
                     }
                 };
                 let (fname, _) = self.expect_ident()?;
-                self.expect(TokenKind::Colon)?;
-                let fty = self.parse_type()?;
-                reject_stored_borrow(&fty, "Struct fields")?;
-                let f_end = fty.span;
+                let (fty, default) = self.parse_field_type_and_default(&fname)?;
+                let f_end = default.as_ref().map_or(fty.span, |default| default.span);
                 fields.push(StructField {
                     visibility: field_visibility,
                     is_var,
                     name: fname,
                     ty: fty,
+                    default,
                     span: f_start.merge(f_end),
                 });
                 if self.peek_kind() == &TokenKind::Comma
@@ -1531,6 +1529,34 @@ impl Parser {
             intrinsic: None,
             span: start_span.merge(end_span),
         })
+    }
+
+    /// A struct field's `: Type` and its optional default value `= expression` (D1 of
+    /// `struct-field-defaults`), after its name `name`. A field always declares its type.
+    fn parse_field_type_and_default(
+        &mut self,
+        name: &str,
+    ) -> Result<(Type, Option<Expr>), ParseError> {
+        if self.peek_kind() != &TokenKind::Colon {
+            return Err(ParseError::new(
+                format!(
+                    "A struct field declares its type: 'val {}: Type', optionally followed by a default value ('= value'), found '{}'",
+                    name,
+                    self.peek_kind()
+                ),
+                self.peek().span,
+            ));
+        }
+        self.bump();
+        let ty = self.parse_type()?;
+        reject_stored_borrow(&ty, "Struct fields")?;
+        let default = if self.peek_kind() == &TokenKind::Eq {
+            self.bump();
+            Some(self.parse_expr(Precedence::Lowest)?)
+        } else {
+            None
+        };
+        Ok((ty, default))
     }
 
     /// An `intrinsic struct` from `struct` on: a name, optional type parameters and an optional
@@ -1605,8 +1631,22 @@ impl Parser {
                     if Self::visibility_of(self.peek_kind()).is_some() {
                         return Err(Self::misplaced_field_modifier(self.peek().span));
                     }
+                    if matches!(self.peek_kind(), TokenKind::Ident(_))
+                        && self.peek_ahead(1) == &TokenKind::Colon
+                    {
+                        return Err(ParseError::new(
+                            "An enum payload is a type, without a name or a default value: 'A(Int)'",
+                            self.peek().span,
+                        ));
+                    }
                     let payload = self.parse_type()?;
                     reject_stored_borrow(&payload, "Enum variant payloads")?;
+                    if self.peek_kind() == &TokenKind::Eq {
+                        return Err(ParseError::new(
+                            "An enum payload has no default value; only struct fields do",
+                            self.peek().span,
+                        ));
+                    }
                     vfields.push(payload);
                     if self.peek_kind() == &TokenKind::Comma {
                         self.bump();

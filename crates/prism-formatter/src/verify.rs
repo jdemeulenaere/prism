@@ -116,6 +116,9 @@ fn erase_declaration(declaration: &mut Declaration) {
             for field in &mut structure.fields {
                 erase(&mut field.span);
                 erase_type(&mut field.ty);
+                if let Some(default) = &mut field.default {
+                    erase_expression(default);
+                }
             }
         }
         Declaration::Enum(enumeration) => {

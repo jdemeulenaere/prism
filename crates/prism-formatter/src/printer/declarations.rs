@@ -409,10 +409,17 @@ impl<'a> Printer<'a> {
         } else {
             ""
         };
-        concat(vec![
+        let mut parts = vec![
             text(format!("{}{}{}: ", modifier, keyword, field.name)),
             self.ty(&field.ty),
-        ])
+        ];
+        // A default is printed after the type, as a parameter's is (D5 of
+        // `struct-field-defaults`).
+        if let Some(default) = &field.default {
+            parts.push(text(" = "));
+            parts.push(self.expression(default));
+        }
+        concat(parts)
     }
 
     fn enumeration(&mut self, enumeration: &EnumDecl) -> Document {

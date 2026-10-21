@@ -2108,3 +2108,93 @@ fn malformed_annotations_rejected() {
         );
     }
 }
+
+// --- struct-field-defaults ---
+
+/// syntax: "Field defaults parse" (D1 of `struct-field-defaults`).
+#[test]
+fn field_defaults_parse() {
+    let file = parse(concat!(
+        "struct Model { val count: Int = 0, var title: String = \"untitled\" }\n",
+        "struct Todo {\n",
+        "    private val id: Int = nextId()\n",
+        "    val done: MutableState<Bool> = mutableStateOf(false)\n",
+        "    val title: String\n",
+        "}\n",
+        "struct Point(val x: Int = 0, val y: Int = x)\n",
+    ));
+    let fields = |index: usize| {
+        let Declaration::Struct(s) = &file.declarations[index] else {
+            panic!("expected a struct");
+        };
+        s.fields
+            .iter()
+            .map(|f| {
+                (
+                    f.visibility,
+                    f.is_var,
+                    f.name.clone(),
+                    f.ty.to_string(),
+                    f.default.as_ref().map(|d| d.to_string()),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let field = |visibility, is_var, name: &str, ty: &str, default: Option<&str>| {
+        (
+            visibility,
+            is_var,
+            name.to_string(),
+            ty.to_string(),
+            default.map(str::to_string),
+        )
+    };
+    assert_eq!(
+        fields(0),
+        vec![
+            field(None, false, "count", "Int", Some("0")),
+            field(None, true, "title", "String", Some("\"untitled\"")),
+        ]
+    );
+    assert_eq!(
+        fields(1),
+        vec![
+            field(Some(Visibility::Private), false, "id", "Int", Some("nextId()")),
+            field(
+                None,
+                false,
+                "done",
+                "MutableState<Bool>",
+                Some("mutableStateOf(false)")
+            ),
+            field(None, false, "title", "String", None),
+        ]
+    );
+    assert_eq!(
+        fields(2),
+        vec![
+            field(None, false, "x", "Int", Some("0")),
+            field(None, false, "y", "Int", Some("x")),
+        ]
+    );
+}
+
+/// syntax: "Defaults on payloads and untyped fields rejected" (D1 of `struct-field-defaults`).
+#[test]
+fn defaults_on_payloads_and_untyped_fields_rejected() {
+    for (source, message) in [
+        ("enum E { A(n: Int = 1) }\n", "An enum payload is a type"),
+        ("enum E { A(Int = 1) }\n", "An enum payload has no default value"),
+        ("struct S { val n = 1 }\n", "A struct field declares its type"),
+        ("struct S(val n = 1)\n", "A struct field declares its type"),
+    ] {
+        let error = prism_parser::parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(message),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}
