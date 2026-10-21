@@ -1,0 +1,3 @@
+package lib
+
+public struct Model { private val id: Int = 7, public val title: String }

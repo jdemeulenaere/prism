@@ -45,7 +45,15 @@ pub fn lower_file(file: &TypedFile) -> MirFile {
         match item {
             Item::Function(function) => lower_function(file, &types, &mut bodies, function),
             Item::Value(value) => lower_value(file, &types, &mut bodies, value),
-            Item::Struct(_) | Item::Enum(_) => {}
+            // A struct's field defaults are its constructor's parameter defaults: the
+            // generators alone, since the constructor has no value (D2 of
+            // `struct-field-defaults`).
+            Item::Struct(structure) => {
+                if let Some(constructor) = structure.defaults_function() {
+                    lower_function(file, &types, &mut bodies, &constructor);
+                }
+            }
+            Item::Enum(_) => {}
         }
     }
     // The externals the file declares, with their signatures, which the backend checks

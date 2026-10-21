@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Model { val name: String, val label: String = "model " + name, val count: Int = 3 }
+
+fun main() {
+    println(Model("a").label)
+    println(Model("b", count = 5).count)
+    println(Model(name = "c", label = "x").label)
+}

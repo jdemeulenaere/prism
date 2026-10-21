@@ -1,0 +1,6 @@
+// expect: E4007
+// run: 1
+import /lib/model
+fun make(): Model = Model(title = "a")
+fun forge(): Model = Model(id = 1, title = "a")
+fun main() {}

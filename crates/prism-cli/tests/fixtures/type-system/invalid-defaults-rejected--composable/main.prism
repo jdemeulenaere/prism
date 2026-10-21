@@ -1,0 +1,4 @@
+// expect: E4008
+import /prism/compose/runtime
+
+struct D { val n: Int = remember { 0 } }

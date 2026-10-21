@@ -1,0 +1,6 @@
+// expect: E4004
+struct Todo { val id: Int, val title: String, var done: Bool = false }
+
+fun build() {
+    val a = Todo(1)
+}

@@ -1,0 +1,2 @@
+// expect: E4027
+struct Bag<T> { val n: Int = Bag<List<T>>().n + 1 }

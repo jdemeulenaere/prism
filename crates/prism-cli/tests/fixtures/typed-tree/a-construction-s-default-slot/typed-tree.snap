@@ -1,0 +1,13 @@
+module main
+struct main::Range2 @2:1
+  field 0 val start: Int
+  field 1 val end: Int
+  local %0 start: Int (parameter)
+  local %1 end: Int (parameter)
+  default end: binary +: Int @2:48
+    local %0 start: Int @2:48
+    literal 10: Int @2:56
+fun main::f(): Range2 @4:1
+  construct main::Range2: Range2 @4:19
+    field start: literal 1: Int @4:26
+    field end: default

@@ -19,7 +19,8 @@ use prism_typed_tree::instantiation::{
     cycle_generics, edges_of, generic_name, growing_cycles, InstantiationEdge,
 };
 use prism_typed_tree::{
-    Callee, ExpressionKind, FunctionItem, Item, NominalId, Type, TypeDef, TypeParameter, TypedFile,
+    Argument, Call, Callee, ConstructKind, DeclarationPath, ExpressionKind, FunctionItem, Item,
+    NominalId, Type, TypeDef, TypeParameter, TypedFile,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -53,38 +54,65 @@ fn display_name(item: &FunctionItem) -> String {
 }
 
 fn function_cycles(file: &TypedFile) -> Vec<TypeError> {
-    let generics: HashMap<String, &FunctionItem> = file
+    // A generic struct's field defaults are generators of its constructor, which a
+    // construction leaving a field out calls with its type arguments (D2 of
+    // `struct-field-defaults`).
+    let constructors: Vec<FunctionItem> = file
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Function(function) if !function.type_parameters.is_empty() => {
-                Some((generic_name(&function.path), function))
+            Item::Struct(structure) if !structure.type_parameters.is_empty() => {
+                structure.defaults_function()
             }
             _ => None,
         })
+        .collect();
+    let functions = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Function(function) if !function.type_parameters.is_empty() => Some(function),
+            _ => None,
+        })
+        .chain(&constructors);
+    let generics: HashMap<String, &FunctionItem> = functions
+        .map(|function| (generic_name(&function.path), function))
         .collect();
     if generics.is_empty() {
         return Vec::new();
     }
     let mut sites = Vec::new();
     let mut edges = Vec::new();
-    for item in &file.items {
-        let Item::Function(function) = item else {
-            continue;
-        };
-        if function.type_parameters.is_empty() {
-            continue;
-        }
+    let mut callers: Vec<&FunctionItem> = generics.values().copied().collect();
+    // Edges in item order, so a cycle is reported at the same site on every run.
+    callers.sort_by_key(|function| function.span.start);
+    for function in callers {
         let caller = generic_name(&function.path);
         // The body's arena holds its default values and closures too.
         for (_, expression) in file.bodies[function.body].expressions.iter() {
-            let ExpressionKind::Call(call) = &expression.kind else {
-                continue;
+            let (path, type_arguments) = match &expression.kind {
+                ExpressionKind::Call(Call {
+                    callee: Callee::Function(path),
+                    type_arguments,
+                    ..
+                }) => (path.clone(), type_arguments),
+                ExpressionKind::Construct {
+                    kind: ConstructKind::Struct(id),
+                    fields,
+                    ..
+                } if fields
+                    .iter()
+                    .any(|field| matches!(field.value, Argument::Default(_))) =>
+                {
+                    let Type::Struct { arguments, .. } = &expression.ty else {
+                        continue;
+                    };
+                    (DeclarationPath::constructor(id), arguments)
+                }
+                _ => continue,
             };
-            let Callee::Function(path) = &call.callee else {
-                continue;
-            };
-            if call.type_arguments.is_empty() || path.module != file.module {
+            let path = &path;
+            if type_arguments.is_empty() || path.module != file.module {
                 continue;
             }
             let callee = generic_name(path);
@@ -96,12 +124,7 @@ fn function_cycles(file: &TypedFile) -> Vec<TypeError> {
                 application: None,
                 own: true,
             });
-            edges.extend(edges_of(
-                &caller,
-                &callee,
-                &call.type_arguments,
-                sites.len() - 1,
-            ));
+            edges.extend(edges_of(&caller, &callee, type_arguments, sites.len() - 1));
         }
     }
     growing_cycles(&edges)

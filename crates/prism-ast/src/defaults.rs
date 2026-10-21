@@ -58,6 +58,23 @@ pub fn default_inputs(
     }
 }
 
+/// For each of `fields`, what its default value reads of the earlier fields, which are the
+/// inputs of its generator as a struct's constructor takes its fields as parameters (D2 of
+/// `struct-field-defaults`); `None` for a field without a default.
+pub fn field_default_inputs(fields: &[crate::decl::StructField]) -> Vec<Option<DefaultInputs>> {
+    let names: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
+    fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            field
+                .default
+                .as_ref()
+                .map(|default| default_inputs(default, None, false, &names[..index]))
+        })
+        .collect()
+}
+
 struct Reader<'a> {
     context: Option<&'a str>,
     receiver: bool,

@@ -26,6 +26,7 @@ None.
 - `syntax`: a field declaration may end with `= <expression>`.
 - `type-system`: constructions omitting fields with defaults; defaults checked like parameter defaults; hidden fields with defaults omitted where they are not visible.
 - `compilation-and-abi`: field defaults and their inputs in a struct's exported definition and its hash.
+- `typed-tree`: struct items holding their field defaults, and default slots in constructions (added at apply).
 - `mir`: field defaults lowered to generator bodies called by constructions.
 - `execution`: constructions run each omitted field's default once, in field order.
 - `formatting`: field defaults printed after the field's type.

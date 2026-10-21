@@ -1,0 +1,2 @@
+// expect: E4001
+struct B { val a: Int = b, val b: Int = 0 }

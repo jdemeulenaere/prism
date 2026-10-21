@@ -689,8 +689,12 @@ impl<'a> Graph<'a> {
                     ConstructKind::Variant { .. } => OwnershipReasonKind::StoredInPayload,
                 };
                 for field in fields {
-                    self.own(field.value, reason.clone());
-                    self.expression(field.value);
+                    // A field left out takes its default, made by its generator.
+                    let Argument::Written(value) = field.value else {
+                        continue;
+                    };
+                    self.own(value, reason.clone());
+                    self.expression(value);
                 }
             }
             ExpressionKind::Return { value: Some(value) } => {

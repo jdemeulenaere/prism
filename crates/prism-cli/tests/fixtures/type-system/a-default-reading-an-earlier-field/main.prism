@@ -1,0 +1,8 @@
+// expect: ok
+struct Range2 { val start: Int, val end: Int = start + 10 }
+struct Label { val text: String, val size: Int = text.length }
+
+fun build() {
+    val r = Range2(1)
+    val l = Label("abc")
+}

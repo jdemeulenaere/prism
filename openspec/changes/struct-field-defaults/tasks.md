@@ -9,24 +9,24 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 ## 2. Syntax and formatting (D1, D5)
 
 - [x] 2.1 Add `default: Option<Expr>` to `StructField` in `crates/prism-ast/src/decl.rs` and parse `= <expression>` after a field's type in `parse_struct` (`crates/prism-parser/src/parser.rs`); keep `E2001` for payload defaults and untyped fields, with messages.
-- [ ] 2.2 Print defaults in `crates/prism-formatter`, keeping one-line bodies; fixtures "Field defaults parse", "Defaults on payloads and untyped fields rejected", "Field defaults formatted".
+- [x] 2.2 Print defaults in `crates/prism-formatter`, keeping one-line bodies; fixtures "Field defaults parse", "Defaults on payloads and untyped fields rejected", "Field defaults formatted".
 
 ## 3. Type checking (D1 to D3)
 
-- [ ] 3.1 In `crates/prism-typechecker/src/checker.rs`, check each field default in a scope of the struct's type parameters and the earlier fields as shared borrows, reusing the parameter-default path (not composable, `E4008`; no moves, `E4017`), and compute its `DefaultInputs` with `prism_ast::default_inputs`.
-- [ ] 3.2 In `construct_struct`/`construct_struct_with`, bind arguments to fields with the call matcher (positional, named, trailing lambda), fill omitted fields from their defaults as explicit default slots of the `Construct` node (`crates/prism-typed-tree/src/tree.rs`), and apply D3's `E4007` rule.
-- [ ] 3.3 Fixtures: "Omitting defaulted fields", "A default reading an earlier field", "Invalid defaults rejected", "A handle cannot be forged", "A hidden field with a default is omitted".
+- [x] 3.1 In `crates/prism-typechecker/src/checker.rs`, check each field default in a scope of the struct's type parameters and the earlier fields as shared borrows, reusing the parameter-default path (not composable, `E4008`; no moves, `E4017`), and compute its `DefaultInputs` with `prism_ast::default_inputs`.
+- [x] 3.2 In `construct_struct`/`construct_struct_with`, bind arguments to fields with the call matcher (positional, named, trailing lambda), fill omitted fields from their defaults as explicit default slots of the `Construct` node (`crates/prism-typed-tree/src/tree.rs`), and apply D3's `E4007` rule.
+- [x] 3.3 Fixtures: "Omitting defaulted fields", "A default reading an earlier field", "Invalid defaults rejected", "A handle cannot be forged", "A hidden field with a default is omitted".
 
 ## 4. ABI (D4)
 
-- [ ] 4.1 Record per-field `has_default` and `DefaultInputs` in struct definitions (`crates/prism-abi/src/signature.rs`, `abi_type.rs`) and hash each default's syntax; import them so other files' constructions match arguments the same way.
-- [ ] 4.2 Fixtures: "Changing a field default", "A body edit beside a field default" (build-cache style, as the parameter-default case).
+- [x] 4.1 Record per-field `has_default` and `DefaultInputs` in struct definitions (`crates/prism-abi/src/signature.rs`, `abi_type.rs`) and hash each default's syntax; import them so other files' constructions match arguments the same way.
+- [x] 4.2 Fixtures: "Changing a field default", "A body edit beside a field default" (build-cache style, as the parameter-default case).
 
 ## 5. Lowering and code (D2)
 
-- [ ] 5.1 Add `BodyOwner::FieldDefault { structure, field, name }` and `Callee::FieldDefault` in `crates/prism-mir/src/mir.rs` (codec, dump, validate, instantiate), lower each default to a generator in `crates/prism-mir/src/build/`, and lower constructions with default slots to calls of the generators in field order; keep generic generators in generic records and instantiate them like parameter defaults (`summary.rs` requests).
-- [ ] 5.2 Give the generators symbols and slots in `crates/prism-codegen` as parameter-default generators have.
-- [ ] 5.3 Fixtures: "A construction calling a field default", "Defaults run once per construction", "A generic field default".
+- [x] 5.1 Lower each default to a generator in `crates/prism-mir/src/build/`, and lower constructions with default slots to calls of the generators in field order; keep generic generators in generic records and instantiate them like parameter defaults (`summary.rs` requests). Applied as D7: the generators are the parameter-default generators (`BodyOwner::Default`, `Callee::Default`) of the constructor path `<module>::<Struct>`, so no new variants, and a generic struct's record has no function body.
+- [x] 5.2 Give the generators symbols and slots in `crates/prism-codegen` as parameter-default generators have.
+- [x] 5.3 Fixtures: "A construction calling a field default", "Defaults run once per construction", "A generic field default".
 
 ## 6. Timing and checks
 

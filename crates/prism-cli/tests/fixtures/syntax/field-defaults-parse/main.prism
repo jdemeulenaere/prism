@@ -1,0 +1,11 @@
+// expect: ok
+import /prism/compose/runtime
+
+struct Model { val count: Int = 0, var title: String = "untitled" }
+
+fun nextId(): Int = 1
+
+struct Todo {
+    private val id: Int = nextId()
+    val done: MutableState<Bool> = mutableStateOf(false)
+}

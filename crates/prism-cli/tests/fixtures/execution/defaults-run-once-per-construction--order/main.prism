@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun made(n: Int): Int {
+    println("default $n")
+    return n
+}
+
+fun given(n: Int): Int {
+    println("given $n")
+    return n
+}
+
+struct Parts { val a: Int = made(1), val b: Int, val c: Int = made(3) + b }
+
+fun main() {
+    val p = Parts(b = given(2))
+    println(p.a + p.b + p.c)
+    val q = Parts(given(10), given(20))
+    println(q.a + q.b + q.c)
+}

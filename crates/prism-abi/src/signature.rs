@@ -44,6 +44,15 @@ impl AbiParameter {
     }
 }
 
+/// A struct field's default value as a struct's exported definition records it (D4 of
+/// `struct-field-defaults`): the span-free hash of its syntax, which the ABI hash covers, and the
+/// earlier fields it reads, which an importer's construction borrows for its generator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbiFieldDefault {
+    pub syntax: String,
+    pub inputs: prism_ast::DefaultInputs,
+}
+
 /// What provides an exported function's code (D5 and D6 of `standard-library`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FunctionKind {
@@ -120,6 +129,9 @@ pub enum ExportedSymbol {
         /// field and for an explicit `public`, which mean the same (D6 of `field-visibility`).
         /// Hidden fields stay in `fields`, since importers lay values out.
         field_visibilities: Vec<Visibility>,
+        /// The default value of each field, in the order of `fields`, `None` for a field
+        /// without one (D4 of `struct-field-defaults`).
+        field_defaults: Vec<Option<AbiFieldDefault>>,
         /// Whether it is an `intrinsic struct` of the bundled library, without fields, whose
         /// layout the compiler provides and is no part of the ABI (D16 of
         /// `compose-transform`).
@@ -264,6 +276,7 @@ impl ExportedSymbol {
                 marker_parameters,
                 fields,
                 field_visibilities,
+                field_defaults,
                 intrinsic,
                 equality,
                 drop_hook,
@@ -293,6 +306,20 @@ impl ExportedSymbol {
                     };
                     hasher.write_u8(u8::from(*is_var) | hidden << 1);
                     fty.hash_into(hasher);
+                }
+                // A struct without field defaults keeps the bytes it always had; one with them
+                // adds each default's syntax, as a parameter's (D4 of `struct-field-defaults`).
+                if field_defaults.iter().any(Option::is_some) {
+                    hasher.write_str("defaults");
+                    for default in field_defaults {
+                        match default {
+                            Some(default) => {
+                                hasher.write_u8(1);
+                                hasher.write_str(&default.syntax);
+                            }
+                            None => hasher.write_u8(0),
+                        }
+                    }
                 }
                 // A type without an equality operator keeps the bytes it always had.
                 if *equality {
@@ -1247,6 +1274,20 @@ impl FileAbi {
                         .iter()
                         .map(|field| field.visibility.unwrap_or(Visibility::Public))
                         .collect();
+                    let field_defaults = s
+                        .fields
+                        .iter()
+                        .zip(prism_ast::field_default_inputs(&s.fields))
+                        .map(|(field, inputs)| {
+                            let default = field.default.as_ref()?;
+                            let mut hasher = DeterministicHasher::new();
+                            hash_expr_span_free(default, &mut hasher);
+                            Some(AbiFieldDefault {
+                                syntax: hasher.finish().to_hex(),
+                                inputs: inputs?,
+                            })
+                        })
+                        .collect();
 
                     symbols.push(ExportedSymbol::Struct {
                         visibility: vis,
@@ -1256,6 +1297,7 @@ impl FileAbi {
                         marker_parameters: struct_header(s).marker_parameters,
                         fields,
                         field_visibilities,
+                        field_defaults,
                         intrinsic: s.is_intrinsic(),
                         equality: equality.contains(s.name.as_str()),
                         drop_hook: hooks.drop.contains(s.name.as_str()),

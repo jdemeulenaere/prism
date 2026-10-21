@@ -17,21 +17,23 @@ use crate::mir::{
 use prism_typed_tree::{ArenaId, DeclarationPath, NominalId, Type, TypeTable};
 use std::collections::HashMap;
 
-/// The record of one generic function or extension.
+/// The record of one generic function or extension, or of the field defaults of one generic
+/// struct, which are the parameter defaults of its constructor (D4 of `struct-field-defaults`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenericRecord {
-    /// The generic's declaration path.
+    /// The generic's declaration path, or its constructor's for a struct
+    /// ([`DeclarationPath::constructor`]).
     pub path: DeclarationPath,
-    /// Its body.
-    pub function: Body,
+    /// Its body; `None` for a struct's, whose constructor has no body.
+    pub function: Option<Body>,
     /// The generators of its default values, in parameter order.
     pub defaults: Vec<Body>,
     /// The closures lowered in its body and its defaults, in body order.
     pub closures: Vec<Body>,
     /// The definitions and markers of the structs and enums the bodies mention.
     pub types: TypeTable,
-    /// The id in the generic's file of the function, of each default and of each closure, in
-    /// the order of those fields, which closures name their parents by.
+    /// The id in the generic's file of the function (unused without one), of each default and
+    /// of each closure, in the order of those fields, which closures name their parents by.
     pub function_id: BodyId,
     pub default_ids: Vec<BodyId>,
     pub closure_ids: Vec<BodyId>,
@@ -51,7 +53,7 @@ impl GenericRecord {
                 BodyOwner::Function(path) if !body.type_parameters.is_empty() => {
                     records.push(GenericRecord {
                         path: path.clone(),
-                        function: body.clone(),
+                        function: Some(body.clone()),
                         defaults: Vec::new(),
                         closures: Vec::new(),
                         types: TypeTable::new(),
@@ -63,7 +65,23 @@ impl GenericRecord {
                     Some(records.len() - 1)
                 }
                 BodyOwner::Default { function, .. } => {
-                    let record = by_path.get(function).copied();
+                    let mut record = by_path.get(function).copied();
+                    // The first field default of a generic struct starts the record of its
+                    // constructor, which has no body of its own.
+                    if record.is_none() && !body.type_parameters.is_empty() {
+                        records.push(GenericRecord {
+                            path: function.clone(),
+                            function: None,
+                            defaults: Vec::new(),
+                            closures: Vec::new(),
+                            types: TypeTable::new(),
+                            function_id: id,
+                            default_ids: Vec::new(),
+                            closure_ids: Vec::new(),
+                        });
+                        by_path.insert(function, records.len() - 1);
+                        record = Some(records.len() - 1);
+                    }
                     if let Some(record) = record {
                         records[record].defaults.push(body.clone());
                         records[record].default_ids.push(id);
@@ -86,7 +104,9 @@ impl GenericRecord {
         }
         for record in &mut records {
             let mut ids = Vec::new();
-            for body in std::iter::once(&record.function)
+            for body in record
+                .function
+                .iter()
                 .chain(&record.defaults)
                 .chain(&record.closures)
             {
@@ -101,7 +121,7 @@ impl GenericRecord {
     /// for a call of it, the generator of the default value of `parameter` for a default.
     pub fn body_for(&self, callee: &Callee) -> Option<(BodyId, &Body)> {
         match callee {
-            Callee::Function(_) => Some((self.function_id, &self.function)),
+            Callee::Function(_) => self.function.as_ref().map(|body| (self.function_id, body)),
             Callee::Default { parameter, .. } => self
                 .defaults
                 .iter()

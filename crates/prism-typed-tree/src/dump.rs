@@ -40,6 +40,22 @@ impl TypedFile {
                     )
                     .unwrap();
                     dump_fields(&mut out, &s.fields);
+                    // The defaults, as the parameter defaults of the struct's constructor (D2 of
+                    // `struct-field-defaults`).
+                    if let Some(defaults) = &s.defaults {
+                        let body = &self.bodies[defaults.body];
+                        let mut printer = Printer {
+                            types: &self.types,
+                            body,
+                            out: &mut out,
+                        };
+                        printer.locals();
+                        for ((name, _, _), default) in s.fields.iter().zip(&body.defaults) {
+                            if let Some(default) = default {
+                                printer.expression(*default, 1, &format!("default {}", name));
+                            }
+                        }
+                    }
                 }
                 Item::Enum(e) => {
                     writeln!(
@@ -514,7 +530,10 @@ impl Printer<'_> {
                         Some(name) => format!("field {}", name),
                         None => format!("payload {}", index),
                     };
-                    self.expression(field.value, depth, &label);
+                    match field.value {
+                        Argument::Written(value) => self.expression(value, depth, &label),
+                        Argument::Default(_) => self.line(depth, &label, "default"),
+                    }
                 }
             }
             ExpressionKind::Range { start, end, .. } => {

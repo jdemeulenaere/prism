@@ -1,0 +1,10 @@
+// expect: ok
+struct Todo { val id: Int, val title: String, var done: Bool = false }
+struct Model { val count: Int = 0, val step: Int = 1 }
+
+fun build() {
+    val a = Todo(1, "a")
+    val b = Todo(id = 2, title = "b", done = true)
+    val c = Model()
+    val d = Model(step = 5)
+}

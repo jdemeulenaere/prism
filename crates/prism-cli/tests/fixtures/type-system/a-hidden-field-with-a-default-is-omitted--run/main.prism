@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /lib/model
+import /prism/core
+
+fun make(): Model = Model(title = "a")
+
+fun main() {
+    println(make().describe())
+}

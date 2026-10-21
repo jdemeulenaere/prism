@@ -1,0 +1,5 @@
+package lib
+
+import /prism/collections
+
+public struct Bag<T> { public val items: List<T> = listOf(), public val label: String = "bag" }

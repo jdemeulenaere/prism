@@ -518,6 +518,12 @@ pub enum HiddenFieldUse {
     Access,
     /// A construction of its struct, which gives every field.
     Construction,
+    /// A construction of its struct with field defaults, which gives every field without a
+    /// default (D3 of `struct-field-defaults`).
+    ConstructionWithoutDefault,
+    /// A construction giving it although it has a default, which its own file's generator
+    /// makes when the construction leaves it out (D3 of `struct-field-defaults`).
+    ConstructionGivingDefaulted,
     /// A positional struct pattern, which gives every field.
     PositionalPattern,
     /// A named sub-pattern naming it, or a positional one standing for it before named ones.
@@ -978,6 +984,14 @@ impl TypeError {
                     HiddenFieldUse::Construction => format!(
                         "'{}' cannot be constructed here: a construction gives every field, and {}",
                         struct_name, hidden
+                    ),
+                    HiddenFieldUse::ConstructionWithoutDefault => format!(
+                        "'{}' cannot be constructed here: a construction gives every field without a default value, and {}",
+                        struct_name, hidden
+                    ),
+                    HiddenFieldUse::ConstructionGivingDefaulted => format!(
+                        "'{}' cannot be constructed here with '{}' given: {}; leave it out to take its default value, naming the fields after it",
+                        struct_name, field, hidden
                     ),
                     HiddenFieldUse::PositionalPattern => format!(
                         "a positional pattern of '{}' gives every field, and {}; name the fields to match instead",

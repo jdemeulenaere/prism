@@ -73,7 +73,19 @@ Rejected: **hashing only whether a default exists** (recompiling nothing when it
 - **Compile time.** Parsing: one optional expression per field. Checking: one default check per field with a default, in its own small scope. Lowering: one generator per default. ABI: one input set per field default. All linear; the new shape `struct-field-defaults` in `crates/prism-cli/tests/compile_timing.rs` grows the number of structs with defaulted fields and of constructions omitting them (256, 1,024, 4,096).
 - **Run time.** A construction omitting a field calls its generator (one direct call, borrows of the earlier fields it reads), as a call omitting an argument does. Constructions giving every field are unchanged.
 
-## Risks / Trade-offs
+### D7. Field defaults reuse the parameter-default machinery under the constructor's path (autonomous, apply)
+
+Implementation note from applying the packet. Rather than new `BodyOwner::FieldDefault` and `Callee::FieldDefault` variants (as `tasks.md` 5.1 first named them), a struct's field defaults are the parameter defaults of its **constructor path** `<module>::<Struct>` (`DeclarationPath::constructor`), whose declared parameters are the fields: each generator is a `BodyOwner::Default { function: <module>::<Struct>, parameter: <field index>, name: <field> }` body called as `Callee::Default`. The typed tree's `StructItem` gains `defaults: Option<FieldDefaults>` (the constructor path, a body with one parameter local and one default slot per field and no value, and each field's `DefaultInputs`), which `StructItem::defaults_function` presents to MIR lowering and validation as a function item without a value; a construction's omitted field is `Argument::Default(inputs)` in its `ConstructField`. So symbols (`<module>::<Struct>#default(<field>)`), slots, hot-reload contracts, instance requests and planning, and the borrow checker's default rule are shared with parameter defaults unchanged. The one extension is that a generic record may have no function body (`GenericRecord::function: Option<Body>`): a generic struct's record holds only its field defaults' generators, keyed by its constructor path. No function can share that path, since a file declares one top-level declaration per name, and a companion `val` of the same name is a `BodyOwner::Value`, named differently.
+
+Rejected: **new owner and callee variants**, which would duplicate every match over defaults (codec tags, dumps, symbols, records, summaries, instance requests, elision) for no difference in behaviour; a future field-specific behaviour can split them then.
+
+**Compile-time cost.** None beyond D2.
+
+### D8. Field defaults in both struct forms, and the `E4007` messages (autonomous, apply)
+
+The shorthand form accepts defaults too (`struct Point(val x: Int = 0, val y: Int = x)`), as Kotlin's primary constructors do; the syntax requirement names no form. `E4007` for a construction keeps its message for structs without defaults ("a construction gives every field") and says, for a struct with defaults, either that a construction gives every field without a default value, or that a hidden field with a default was given and should be left out, naming the fields after it. The `E4017` of a default moving an earlier field calls it a field rather than a parameter.
+
+## Risks / Trade-offs## Risks / Trade-offs
 
 - **[Positional arguments and hidden fields]** → a positional construction across files cannot skip a hidden field in the middle; the error names the field and suggests naming the later ones. Kotlin has the same constraint for private constructor parameters only through overloads.
 - **[A default with side effects runs at every construction]** → as in Kotlin; `val id: Int = nextId()` is the intended use.

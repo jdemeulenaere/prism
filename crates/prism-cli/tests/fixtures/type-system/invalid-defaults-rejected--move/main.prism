@@ -1,0 +1,2 @@
+// expect: E4017
+struct C { val s: String, val t: String = s }

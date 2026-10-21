@@ -634,6 +634,7 @@ fn run_abi(path: &str) {
                 marker_parameters,
                 fields,
                 field_visibilities,
+                field_defaults,
                 equality,
                 drop_hook,
                 clone_hook,
@@ -644,7 +645,8 @@ fn run_abi(path: &str) {
                 let f_str = fields
                     .iter()
                     .zip(field_visibilities)
-                    .map(|((f, is_var, t), visibility)| {
+                    .zip(field_defaults)
+                    .map(|(((f, is_var, t), visibility), default)| {
                         // An unmarked field and an explicit `public` print alike (D6 of
                         // `field-visibility`).
                         let modifier = match visibility {
@@ -652,7 +654,11 @@ fn run_abi(path: &str) {
                             hidden => format!("{} ", hidden),
                         };
                         let keyword = if *is_var { "var" } else { "val" };
-                        format!("{}{} {}: {}", modifier, keyword, f, t)
+                        // A default prints as a parameter's, by the hash of its syntax.
+                        let default = default
+                            .as_ref()
+                            .map_or(String::new(), |default| format!(" = {}", default.syntax));
+                        format!("{}{} {}: {}{}", modifier, keyword, f, t, default)
                     })
                     .collect::<Vec<_>>()
                     .join(", ");

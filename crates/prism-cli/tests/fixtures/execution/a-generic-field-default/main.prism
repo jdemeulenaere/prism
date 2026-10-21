@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Bag<T> { val items: List<T> = listOf() }
+
+fun main() {
+    val b = Bag<String>()
+    println(b.items.size)
+}

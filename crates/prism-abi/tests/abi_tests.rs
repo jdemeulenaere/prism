@@ -195,6 +195,29 @@ mod tests {
         assert_ne!(abi1.abi_hash, abi2.abi_hash);
     }
 
+    /// compilation-and-abi: "Changing a field default" and "A body edit beside a field
+    /// default" (D4 of `struct-field-defaults`): a field default's syntax is part of the ABI
+    /// hash, and adding one changes it, while a private body beside it does not.
+    #[test]
+    fn test_field_default_change_alters_abi_hash() {
+        let hash = |src: &str| {
+            let ast = parse_source(src).expect("Parse");
+            FileAbi::extract(&ast, "test/file", &no_imports)
+                .expect("ABI")
+                .abi_hash
+        };
+        let model = |default: &str, helper: &str| {
+            format!(
+                "public struct Model {{ public val count: Int{} }}\nfun helper(): Int = {}\n",
+                default, helper
+            )
+        };
+        let base = hash(&model(" = 0", "1"));
+        assert_ne!(base, hash(&model(" = 1", "1")));
+        assert_ne!(base, hash(&model("", "1")));
+        assert_eq!(base, hash(&model(" = 0", "2")));
+    }
+
     #[test]
     fn test_default_value_pattern_and_guard_changes_alter_abi_hash() {
         let hash = |src: &str| {

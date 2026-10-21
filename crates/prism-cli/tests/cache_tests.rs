@@ -283,6 +283,59 @@ fn a_property_s_type_is_part_of_the_abi() {
     );
 }
 
+/// The files of "Changing a field default" and "A body edit beside a field default"
+/// (`compilation-and-abi`): a library exporting a struct whose field has a default, and an
+/// importer constructing it without that field.
+const MODEL: &str =
+    "package lib\npublic struct Model { public val count: Int = 0 }\nfun helper(): Int = 1\n";
+const MODEL_MAIN: &str =
+    "package app\nimport /lib/model\nimport /prism/core\nfun main() { println(Model().count) }\n";
+
+/// compilation-and-abi: "Changing a field default" (D4 of `struct-field-defaults`).
+#[test]
+fn changing_a_field_default() {
+    let workspace = Workspace::new(
+        "field-default",
+        &[("lib/model.prism", MODEL), ("app/main.prism", MODEL_MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "0\n");
+    workspace.write(
+        "lib/model.prism",
+        &MODEL.replace("count: Int = 0", "count: Int = 1"),
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "1\n");
+    assert!(
+        explained.contains(&"checked lib/model.prism".to_string())
+            && explained.contains(&"checked app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
+/// compilation-and-abi: "A body edit beside a field default" (D4 of `struct-field-defaults`).
+#[test]
+fn a_body_edit_beside_a_field_default() {
+    let workspace = Workspace::new(
+        "field-default-body",
+        &[("lib/model.prism", MODEL), ("app/main.prism", MODEL_MAIN)],
+    );
+    workspace.run_explain("app/main.prism");
+    workspace.write(
+        "lib/model.prism",
+        &MODEL.replace("helper(): Int = 1", "helper(): Int = 2"),
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "0\n");
+    assert!(
+        explained.contains(&"checked lib/model.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
 /// compilation-and-abi: "Instances of generic members": `isEmpty`, `isNotEmpty` and `indices`
 /// are generics of `/prism/core`, which files call without importing it, directly or through
 /// another generic, and whose instances are planned for the program and cached like an import's

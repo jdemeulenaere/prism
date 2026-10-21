@@ -300,11 +300,17 @@ fn generic_summary(record: &GenericRecord, record_hash: [u8; 32]) -> GenericSumm
     // The body each body of the record belongs to: `None` for the function, `Some(i)` for the
     // `i`-th default. Closures follow their parents in body order.
     let mut roots: HashMap<BodyId, Option<usize>> = HashMap::new();
-    roots.insert(record.function_id, None);
+    if record.function.is_some() {
+        roots.insert(record.function_id, None);
+    }
     for (index, id) in record.default_ids.iter().enumerate() {
         roots.insert(*id, Some(index));
     }
-    let mut calls: Vec<InstanceRequest> = InstanceRequest::of_body(&record.function).collect();
+    let mut calls: Vec<InstanceRequest> = record
+        .function
+        .iter()
+        .flat_map(InstanceRequest::of_body)
+        .collect();
     let mut defaults: Vec<DefaultSummary> = record
         .defaults
         .iter()
@@ -336,7 +342,7 @@ fn generic_summary(record: &GenericRecord, record_hash: [u8; 32]) -> GenericSumm
     // as they are (D11 of `drop-and-clone-hooks`): one walk for the function and its closures,
     // and one for each default and its closures, since each is instantiated alone.
     if HookWalk::new(&record.types).is_some() {
-        let targets = std::iter::once((None, &record.function)).chain(
+        let targets = record.function.iter().map(|body| (None, body)).chain(
             record
                 .defaults
                 .iter()
@@ -357,7 +363,8 @@ fn generic_summary(record: &GenericRecord, record_hash: [u8; 32]) -> GenericSumm
     }
     let composable_bodies = record
         .function
-        .body_key
+        .as_ref()
+        .and_then(|body| body.body_key)
         .into_iter()
         .chain(
             record
@@ -368,7 +375,14 @@ fn generic_summary(record: &GenericRecord, record_hash: [u8; 32]) -> GenericSumm
         .collect();
     GenericSummary {
         path: record.path.clone(),
-        type_parameters: record.function.type_parameters.clone(),
+        // A struct's record has its type parameters on its defaults.
+        type_parameters: record
+            .function
+            .iter()
+            .chain(&record.defaults)
+            .next()
+            .map(|body| body.type_parameters.clone())
+            .unwrap_or_default(),
         record_hash,
         calls,
         defaults,

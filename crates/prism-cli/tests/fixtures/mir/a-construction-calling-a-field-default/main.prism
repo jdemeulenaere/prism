@@ -1,0 +1,4 @@
+// expect: ok
+struct Range2 { val start: Int, val end: Int = start + 10 }
+
+fun f(): Range2 = Range2(1)

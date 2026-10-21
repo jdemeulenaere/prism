@@ -9,7 +9,7 @@ use crate::mir::{
 use prism_ast::{Literal, Span};
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
-    CoercionKind, ConstructKind, ExpressionId, ExpressionKind, ForIteration, NominalId,
+    Argument, CoercionKind, ConstructKind, ExpressionId, ExpressionKind, ForIteration, NominalId,
     StatementId, StatementKind as TreeStatementKind, TemplatePart, Type,
 };
 
@@ -101,10 +101,37 @@ impl Builder<'_> {
                 fields,
                 evaluation_order,
             } => {
+                // A construction leaving fields out calls their generators after its written
+                // values (D2 of `struct-field-defaults`).
+                if let (ConstructKind::Struct(structure), true) = (
+                    kind,
+                    fields
+                        .iter()
+                        .any(|field| matches!(field.value, Argument::Default(_))),
+                ) {
+                    let (structure, fields) = (structure.clone(), fields.clone());
+                    let order = evaluation_order.clone();
+                    self.lower_construction_with_defaults(
+                        destination,
+                        &structure,
+                        &fields,
+                        &order,
+                        &ty,
+                        span,
+                    );
+                    return;
+                }
                 let mut order: Vec<usize> = evaluation_order.clone();
                 order.extend((0..fields.len()).filter(|index| !evaluation_order.contains(index)));
-                let values: Vec<ExpressionId> =
-                    order.iter().map(|&index| fields[index].value).collect();
+                let values: Vec<ExpressionId> = order
+                    .iter()
+                    .map(|&index| match fields[index].value {
+                        Argument::Written(value) => value,
+                        Argument::Default(_) => {
+                            panic!("internal error: a payload left out of a construction")
+                        }
+                    })
+                    .collect();
                 let mut operands: Vec<Option<Operand>> = vec![None; fields.len()];
                 for (index, operand) in order.into_iter().zip(self.ordered_operands(&values)) {
                     operands[index] = Some(operand);
@@ -434,7 +461,11 @@ impl Builder<'_> {
             | ExpressionKind::Unary { operand: value, .. } => self.may_write(*value),
             ExpressionKind::Index { base, index } => any(&[*base, *index]),
             ExpressionKind::Construct { fields, .. } => {
-                fields.iter().any(|field| self.may_write(field.value))
+                // A default's generator is a call, which may write.
+                fields.iter().any(|field| match field.value {
+                    Argument::Written(value) => self.may_write(value),
+                    Argument::Default(_) => true,
+                })
             }
             ExpressionKind::Range { start, end, .. } => any(&[*start, *end]),
             ExpressionKind::Binary { left, right, .. }

@@ -77,7 +77,17 @@ impl TypedFile {
                 }
             }
         }
-        for item in &self.items {
+        // A struct's field defaults are the parameter defaults of its constructor (D2 of
+        // `struct-field-defaults`).
+        let constructors: Vec<Item> = self
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Struct(s) => s.defaults_function().map(Item::Function),
+                _ => None,
+            })
+            .collect();
+        for item in self.items.iter().chain(&constructors) {
             let (body_id, owner, type_parameters) = match item {
                 Item::Function(f) => (f.body, f.path.to_string(), &f.type_parameters[..]),
                 Item::Value(v) => (v.body, v.path.to_string(), &[][..]),
@@ -837,10 +847,22 @@ impl Validator<'_> {
                         }
                     }
                 }
-                if evaluation_order.len() != fields.len()
-                    || evaluation_order.iter().any(|&i| i >= fields.len())
-                {
+                // The order lists each written field once; a field left out takes its default
+                // after them (D2 of `struct-field-defaults`).
+                let written: Vec<usize> = (0..fields.len())
+                    .filter(|&index| matches!(fields[index].value, Argument::Written(_)))
+                    .collect();
+                let mut ordered = evaluation_order.clone();
+                ordered.sort_unstable();
+                if ordered != written {
                     self.report(format!("construction {} has a bad evaluation order", id.0));
+                }
+                if fields
+                    .iter()
+                    .any(|f| matches!(f.value, Argument::Default(_)))
+                    && !matches!(kind, ConstructKind::Struct(_))
+                {
+                    self.report(format!("construction {} leaves out a payload", id.0));
                 }
                 // A field's value has its declared type with the construction's type arguments.
                 let arguments = match &ty {
@@ -850,8 +872,11 @@ impl Validator<'_> {
                     _ => Vec::new(),
                 };
                 for field in fields.clone() {
-                    self.expression(field.value);
-                    self.expect_type(field.value, &field.ty.substitute(&arguments), "field value");
+                    let Argument::Written(value) = field.value else {
+                        continue;
+                    };
+                    self.expression(value);
+                    self.expect_type(value, &field.ty.substitute(&arguments), "field value");
                 }
             }
             ExpressionKind::Range { start, end, .. } => {

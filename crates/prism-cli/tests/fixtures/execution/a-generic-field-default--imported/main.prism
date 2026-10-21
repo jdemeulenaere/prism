@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /lib/bag
+import /prism/collections
+import /prism/core
+
+fun main() {
+    val b = Bag<String>()
+    val c = Bag(listOf(1, 2), label = "ints")
+    println(b.items.size)
+    println(c.label)
+    println(c.items.size)
+}

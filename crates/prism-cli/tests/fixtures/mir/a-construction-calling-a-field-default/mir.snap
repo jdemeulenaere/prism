@@ -1,0 +1,25 @@
+module main
+default main::Range2 end(_1: &Int): Int @2:48
+  local _0: Int (return)
+  local _1 start: &Int (argument)
+  bb0:
+    _0 = copy (*_1) + const 10 @2:48
+    return @2:48
+fun main::f(): Range2 @4:1
+  local _0: Range2 (return)
+  local _1: Int (temporary)
+  local _2: &Int (temporary)
+  local _3: Int (temporary)
+  bb0:
+    storage_live _1 @4:26
+    _1 = const 1 @4:26
+    storage_live _2 @4:19
+    _2 = &_1 (default) @4:19
+    storage_live _3 @4:19
+    _3 = call default main::Range2 end(move _2) -> bb1 @4:19
+  bb1:
+    _0 = struct main::Range2(move _1, move _3) @4:19
+    storage_dead _3 @4:19
+    storage_dead _2 @4:19
+    storage_dead _1 @4:19
+    return @4:1

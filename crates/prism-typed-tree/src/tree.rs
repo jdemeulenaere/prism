@@ -98,7 +98,57 @@ pub struct StructItem {
     pub marker_parameters: Vec<u32>,
     /// The fields as `(name, is_var, type)`, in declaration order: a field is named by its index.
     pub fields: Vec<(String, bool, Type)>,
+    /// The fields' default values, when any field has one (D2 of `struct-field-defaults`).
+    pub defaults: Option<FieldDefaults>,
     pub span: Span,
+}
+
+/// The default values of a struct's fields, checked and lowered as the parameter defaults of
+/// its constructor, whose parameters are the fields (D2 of `struct-field-defaults`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDefaults {
+    /// The constructor's path, `<module>::<Struct>`, which names the generators: the default of
+    /// field `i` is the generator of declared parameter `i` of this path.
+    pub path: DeclarationPath,
+    /// The body holding the defaults: one parameter local per field, in field order, and one
+    /// default slot per field; it has no value.
+    pub body: BodyId,
+    /// For each field, what its default reads of the earlier fields;
+    /// [`prism_ast::DefaultInputs::ALL`] for one without a default.
+    pub inputs: Vec<prism_ast::DefaultInputs>,
+}
+
+impl StructItem {
+    /// The function item whose parameter defaults are the struct's field defaults: the
+    /// constructor named by [`FieldDefaults::path`], taking the fields, without a value.
+    pub fn defaults_function(&self) -> Option<FunctionItem> {
+        let defaults = self.defaults.as_ref()?;
+        Some(FunctionItem {
+            path: defaults.path.clone(),
+            visibility: self.visibility,
+            is_compose: false,
+            explicit_groups: false,
+            type_parameters: self.type_parameters.clone(),
+            receiver: None,
+            context: None,
+            parameters: self
+                .fields
+                .iter()
+                .map(|(name, _, ty)| (name.clone(), ty.clone()))
+                .collect(),
+            default_inputs: defaults.inputs.clone(),
+            return_type: Type::Struct {
+                id: self.id.clone(),
+                arguments: self
+                    .type_parameters
+                    .iter()
+                    .map(|parameter| Type::Parameter(parameter.clone()))
+                    .collect(),
+            },
+            body: defaults.body,
+            span: self.span,
+        })
+    }
 }
 
 /// An enum declaration.
@@ -151,6 +201,13 @@ impl DeclarationPath {
             name: name.into(),
             context: None,
         }
+    }
+
+    /// The path of the constructor of struct `id`, `<module>::<Struct>`, which names the
+    /// generators of its field defaults (D2 of `struct-field-defaults`). No function shares
+    /// it, since a file declares one top-level declaration per name.
+    pub fn constructor(id: &crate::types::NominalId) -> Self {
+        Self::new(id.module.clone(), id.name.clone())
     }
 
     /// The path of the extension `name` on `receiver`, declared in `module`.
@@ -495,7 +552,13 @@ impl ExpressionKind {
                     }))
                     .collect()
             }
-            ExpressionKind::Construct { fields, .. } => fields.iter().map(|f| f.value).collect(),
+            ExpressionKind::Construct { fields, .. } => fields
+                .iter()
+                .filter_map(|f| match f.value {
+                    Argument::Written(value) => Some(value),
+                    Argument::Default(_) => None,
+                })
+                .collect(),
             ExpressionKind::Range { start, end, .. } => vec![*start, *end],
             ExpressionKind::Binary { left, right, .. }
             | ExpressionKind::Logical { left, right, .. } => {
@@ -1095,7 +1158,9 @@ pub struct ConstructField {
     /// The field's declared type, which mentions a generic struct's or enum's type parameters;
     /// the value has it with the construction's type arguments substituted.
     pub ty: Type,
-    pub value: ExpressionId,
+    /// The written value, or, for a struct field left out, its default: a call of its
+    /// generator (D2 of `struct-field-defaults`).
+    pub value: Argument,
 }
 
 /// One branch of a `when`.

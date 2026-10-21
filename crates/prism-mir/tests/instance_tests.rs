@@ -55,7 +55,7 @@ fn instance(source: &str, name: &str, arguments: &[Type]) -> String {
         .expect("a generic of that name");
     let mut types = record.types.clone();
     types.extend_from(&file.types.restricted_to(arguments));
-    let body = prism_mir::instantiate(&record.function, arguments, &types);
+    let body = prism_mir::instantiate(record.function.as_ref().unwrap(), arguments, &types);
     let mut bodies = Arena::new();
     bodies.alloc(body);
     let instance = MirFile {

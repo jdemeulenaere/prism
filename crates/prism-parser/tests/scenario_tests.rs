@@ -2159,7 +2159,13 @@ fn field_defaults_parse() {
     assert_eq!(
         fields(1),
         vec![
-            field(Some(Visibility::Private), false, "id", "Int", Some("nextId()")),
+            field(
+                Some(Visibility::Private),
+                false,
+                "id",
+                "Int",
+                Some("nextId()")
+            ),
             field(
                 None,
                 false,
@@ -2184,8 +2190,14 @@ fn field_defaults_parse() {
 fn defaults_on_payloads_and_untyped_fields_rejected() {
     for (source, message) in [
         ("enum E { A(n: Int = 1) }\n", "An enum payload is a type"),
-        ("enum E { A(Int = 1) }\n", "An enum payload has no default value"),
-        ("struct S { val n = 1 }\n", "A struct field declares its type"),
+        (
+            "enum E { A(Int = 1) }\n",
+            "An enum payload has no default value",
+        ),
+        (
+            "struct S { val n = 1 }\n",
+            "A struct field declares its type",
+        ),
         ("struct S(val n = 1)\n", "A struct field declares its type"),
     ] {
         let error = prism_parser::parse_source(source).expect_err(source);

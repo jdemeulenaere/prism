@@ -733,6 +733,16 @@ pub struct TypeChecker {
     /// struct's package (D1 and D3 of `field-visibility`). A struct without such a field has
     /// no entry, so its fields cost one failed lookup here.
     field_visibilities: HashMap<NominalId, FieldVisibilities>,
+    /// The structs, the file's own and imported, with a field that has a default value: for
+    /// each field, what its default reads of the earlier fields, `None` for a field without one
+    /// (D1 of `struct-field-defaults`). A struct without defaults has no entry.
+    field_defaults: HashMap<NominalId, Vec<Option<prism_ast::DefaultInputs>>>,
+    /// Whether the defaults being checked are a struct's field defaults, whose inputs are
+    /// fields rather than parameters.
+    in_field_defaults: bool,
+    /// The checked field defaults of the file's own structs, by struct name, which the typed
+    /// tree's struct items take (D2 of `struct-field-defaults`).
+    struct_defaults: HashMap<String, prism_typed_tree::FieldDefaults>,
     /// While a parameter's default value is checked: the bindings it borrows (`this` and the
     /// earlier parameters), and the number of closures open around the default. Moving one of
     /// them outside a closure of the default is a move out of a borrow (D11 of `borrowck-moves`).
@@ -824,6 +834,9 @@ impl TypeChecker {
             seen_nominals: HashMap::new(),
             exported_nominals: HashSet::new(),
             field_visibilities: HashMap::new(),
+            field_defaults: HashMap::new(),
+            in_field_defaults: false,
+            struct_defaults: HashMap::new(),
             default_inputs: None,
             bound_spreads: HashSet::new(),
             type_parameter_scope: Vec::new(),
@@ -2607,8 +2620,21 @@ impl TypeChecker {
                     type_parameters,
                     fields,
                     field_visibilities,
+                    field_defaults,
                     ..
                 } => {
+                    // An importer binds a construction's arguments as the struct's file does
+                    // (D4 of `struct-field-defaults`).
+                    if field_defaults.iter().any(Option::is_some) {
+                        self.field_defaults
+                            .entry(NominalId::new(abi.module.clone(), name.clone()))
+                            .or_insert_with(|| {
+                                field_defaults
+                                    .iter()
+                                    .map(|default| default.as_ref().map(|default| default.inputs))
+                                    .collect()
+                            });
+                    }
                     if let Some(visibilities) = FieldVisibilities::of(
                         *visibility,
                         abi.package.clone(),
@@ -2951,6 +2977,12 @@ impl TypeChecker {
                             .map(|f| f.visibility.unwrap_or(Visibility::Public)),
                     ) {
                         self.field_visibilities.insert(id.clone(), visibilities);
+                    }
+                    let defaults = prism_ast::field_default_inputs(&s.fields);
+                    if defaults.iter().any(Option::is_some) {
+                        self.field_defaults.insert(id.clone(), defaults);
+                    } else {
+                        self.field_defaults.remove(&id);
                     }
                     self.types
                         .replace_definition(id, TypeDef::Struct { parameters, fields });
@@ -3721,6 +3753,9 @@ impl TypeChecker {
                 Declaration::Function(f) => {
                     self.check_function_body(f);
                 }
+                Declaration::Struct(s) if s.fields.iter().any(|f| f.default.is_some()) => {
+                    self.check_struct_defaults(s)
+                }
                 Declaration::Var(v) => self.check_top_level_var(v),
                 // A getter is checked as the extension function it is (D6 of
                 // `core-library-in-prism`).
@@ -3756,6 +3791,7 @@ impl TypeChecker {
                         visibility: s.visibility,
                         marker: s.marker,
                         fields,
+                        defaults: self.struct_defaults.remove(&s.name),
                         span: s.span,
                     }));
                 }
@@ -3823,6 +3859,93 @@ impl TypeChecker {
         }
         let body = self.file.bodies.alloc(built);
         self.file.items.entry(span).or_insert_with(|| item(body));
+    }
+
+    /// Checks the default values of the fields of struct `s` as the parameter defaults of its
+    /// constructor, whose parameters are the fields (D2 of `struct-field-defaults`): each
+    /// against its field's type, with the struct's type parameters and the earlier fields in
+    /// scope, the fields borrowed, never moved, outside any composable context.
+    fn check_struct_defaults(&mut self, s: &prism_ast::StructDecl) {
+        let id = NominalId::new(self.module_path.clone(), s.name.clone());
+        // A duplicate struct (`E4010`) keeps the first one's defaults.
+        if self.struct_defaults.contains_key(&s.name) {
+            return;
+        }
+        let Some(fields) = self.struct_fields(&id) else {
+            return;
+        };
+        if fields.len() != s.fields.len() {
+            return;
+        }
+        let parameters = type_parameters_of(&s.type_parameters);
+        let defaults = self.with_type_parameters(parameters, |c| {
+            c.check_struct_defaults_in_scope(s, &id, &fields)
+        });
+        self.struct_defaults.insert(s.name.clone(), defaults);
+    }
+
+    fn check_struct_defaults_in_scope(
+        &mut self,
+        s: &prism_ast::StructDecl,
+        id: &NominalId,
+        fields: &[(String, bool, Type)],
+    ) -> prism_typed_tree::FieldDefaults {
+        let path = DeclarationPath::constructor(id);
+        let previous = self.start_body(path.clone());
+        let prev_in_func = std::mem::replace(&mut self.in_function, true);
+        self.in_field_defaults = true;
+        let outer_candidates = std::mem::take(&mut self.context_candidates);
+        self.env.enter_scope();
+        // A default's generator runs at the construction, outside any group, so it is never a
+        // composable context (D17 of `compose-transform`).
+        self.push_compose_context(false);
+        for (field, (name, _, ty)) in s.fields.iter().zip(fields) {
+            // A default borrows the earlier fields as a parameter default borrows the earlier
+            // parameters (D11 of `borrowck-moves`).
+            let inputs = (
+                self.builder.body_mut().parameters.clone(),
+                self.builder.closure_depth(),
+            );
+            let saved_inputs = self.default_inputs.replace(inputs);
+            let saved_in_default = std::mem::replace(&mut self.in_default, true);
+            let default = field.default.as_ref().map(|default| {
+                self.with_consuming(true, |c| c.check_argument(default, ty, Origin::Value))
+            });
+            self.in_default = saved_in_default;
+            self.default_inputs = saved_inputs;
+            self.builder.body_mut().defaults.push(default);
+            let sym = self.bind_local(
+                name,
+                ty.clone(),
+                Mutability::Val,
+                LocalKind::Parameter,
+                field.span,
+            );
+            let local = Self::local_of(&sym).expect("a bound local");
+            self.builder.body_mut().parameters.push(local);
+            self.define_local(sym);
+        }
+        self.pop_compose_context();
+        self.env.exit_scope();
+        self.context_candidates = outer_candidates;
+        self.in_function = prev_in_func;
+        self.in_field_defaults = false;
+        let built = std::mem::replace(&mut self.builder, previous);
+        let has_closures = built.has_closures();
+        let mut built = built.finish();
+        if has_closures {
+            let errors = decide_captures(&mut built, &self.types, BodyKind::Function);
+            self.errors.extend(errors);
+        }
+        let body = self.file.bodies.alloc(built);
+        prism_typed_tree::FieldDefaults {
+            path,
+            body,
+            inputs: prism_ast::field_default_inputs(&s.fields)
+                .into_iter()
+                .map(|inputs| inputs.unwrap_or(prism_ast::DefaultInputs::ALL))
+                .collect(),
+        }
     }
 
     /// Checks a top-level variable's initializer: against its annotation, which is the
@@ -8251,7 +8374,7 @@ impl TypeChecker {
                         Argument::Written(value) => Some(ConstructField {
                             name: None,
                             ty: ty.clone(),
-                            value: *value,
+                            value: Argument::Written(*value),
                         }),
                         Argument::Default(_) => None,
                     })
@@ -8315,11 +8438,21 @@ impl TypeChecker {
             return self.error_node(children, span);
         }
         let fields = self.struct_fields(&id).unwrap_or_default();
-        // A construction gives every field, so each must be visible (D2 of
-        // `field-visibility`): the first hidden one is reported.
-        if let Some((index, visibility)) = self.first_hidden_field(&id) {
-            let error =
-                self.hidden_field_error(&id, index, visibility, HiddenFieldUse::Construction, span);
+        let defaults = self.field_defaults.get(&id).cloned();
+        // Every field a construction gives, or leaves out without a default, must be visible
+        // (D2 of `field-visibility`, D3 of `struct-field-defaults`): the first hidden one is
+        // reported. A hidden field with a default left out is made by its own file's generator.
+        if let Some((index, visibility)) =
+            self.first_hidden_constructed_field(&id, &fields, defaults.as_deref(), args)
+        {
+            let usage = match &defaults {
+                None => HiddenFieldUse::Construction,
+                Some(defaults) if defaults.get(index).is_some_and(Option::is_some) => {
+                    HiddenFieldUse::ConstructionGivingDefaulted
+                }
+                Some(_) => HiddenFieldUse::ConstructionWithoutDefault,
+            };
+            let error = self.hidden_field_error(&id, index, visibility, usage, span);
             self.errors.push(error);
             let children = args
                 .iter()
@@ -8331,11 +8464,24 @@ impl TypeChecker {
         let field_types: Vec<Type> = fields.iter().map(|(_, _, ty)| ty.clone()).collect();
         if type_parameters.is_empty() {
             self.reject_type_arguments(&format!("struct '{}'", id.name), type_arguments);
-            let mapped =
-                self.construct_struct_with(&id, &fields, args, span, &mut |c, index, value| {
+            let mapped = self.construct_struct_with(
+                &id,
+                &fields,
+                defaults.as_deref(),
+                args,
+                span,
+                &mut |c, index, value| {
                     Some(c.check_expr_at(value, &field_types[index], Origin::Argument))
-                });
-            return self.build_construction(id, Vec::new(), &fields, mapped, span);
+                },
+            );
+            return self.build_construction(
+                id,
+                Vec::new(),
+                &fields,
+                defaults.as_deref(),
+                mapped,
+                span,
+            );
         }
         let signature = GenericSignature {
             owner: format!("struct '{}'", id.name),
@@ -8348,10 +8494,14 @@ impl TypeChecker {
             receiver: None,
         };
         let mut state = self.start_generic_arguments(&signature, type_arguments, expected);
-        let mapped =
-            self.construct_struct_with(&id, &fields, args, span, &mut |c, index, value| {
-                c.generic_argument(&mut state, index, value)
-            });
+        let mapped = self.construct_struct_with(
+            &id,
+            &fields,
+            defaults.as_deref(),
+            args,
+            span,
+            &mut |c, index, value| c.generic_argument(&mut state, index, value),
+        );
         let mapped = match mapped {
             Ok((mut values, order)) => {
                 let (solution, fitted) = self.finish_generic_arguments(state, span);
@@ -8362,16 +8512,56 @@ impl TypeChecker {
             }
             Err(children) => (Err(children), Vec::new()),
         };
-        self.build_construction(id, mapped.1, &fields, mapped.0, span)
+        self.build_construction(id, mapped.1, &fields, defaults.as_deref(), mapped.0, span)
+    }
+
+    /// The first field of struct `id` that a construction with `args` gives, or leaves out
+    /// without a default, and that is hidden in this file, with its visibility (D3 of
+    /// `struct-field-defaults`). Which fields `args` give is read from their names and
+    /// positions alone, as [`Self::construct_struct_with`] binds them: positional arguments in
+    /// field order, named ones by name, a trailing lambda to the last field.
+    fn first_hidden_constructed_field(
+        &self,
+        id: &NominalId,
+        fields: &[(String, bool, Type)],
+        defaults: Option<&[Option<prism_ast::DefaultInputs>]>,
+        args: &[CallArg],
+    ) -> Option<(usize, Visibility)> {
+        let Some(defaults) = defaults else {
+            return self.first_hidden_field(id);
+        };
+        self.field_visibilities.get(id)?;
+        let mut given = vec![false; fields.len()];
+        let mut position = 0;
+        for arg in args {
+            let index = if arg.is_trailing_lambda {
+                fields.len().checked_sub(1)
+            } else if let Some(name) = &arg.name {
+                fields.iter().position(|(field, _, _)| field == name)
+            } else {
+                position += 1;
+                Some(position - 1)
+            };
+            if let Some(slot) = index.and_then(|index| given.get_mut(index)) {
+                *slot = true;
+            }
+        }
+        (0..fields.len()).find_map(|index| {
+            let visibility = self.hidden_field(id, index)?;
+            let has_default = defaults.get(index).is_some_and(Option::is_some);
+            (given[index] || !has_default).then_some((index, visibility))
+        })
     }
 
     /// The node of a construction of struct `id` with `type_arguments` whose fields were checked
-    /// into `mapped`, or an error node keeping the checked fields.
+    /// into `mapped`, or an error node keeping the checked fields. A field left out takes its
+    /// default from `defaults` (D2 of `struct-field-defaults`).
     fn build_construction(
         &mut self,
         id: NominalId,
         type_arguments: Vec<Type>,
         fields: &[(String, bool, Type)],
+        defaults: Option<&[Option<prism_ast::DefaultInputs>]>,
         mapped: Result<(Vec<Option<ExpressionId>>, Vec<usize>), CheckedArguments>,
         span: Span,
     ) -> ExpressionId {
@@ -8382,10 +8572,18 @@ impl TypeChecker {
         let fields = fields
             .iter()
             .zip(values)
-            .map(|((name, _, ty), value)| ConstructField {
+            .enumerate()
+            .map(|(index, ((name, _, ty), value))| ConstructField {
                 name: Some(name.clone()),
                 ty: ty.clone(),
-                value: value.expect("every field is given"),
+                value: match value {
+                    Some(value) => Argument::Written(value),
+                    None => Argument::Default(
+                        defaults
+                            .and_then(|defaults| defaults.get(index).copied().flatten())
+                            .expect("every field without a default is given"),
+                    ),
+                },
             })
             .collect();
         let kind = ExpressionKind::Construct {
@@ -8400,14 +8598,22 @@ impl TypeChecker {
         self.add(kind, ty, span)
     }
 
+    /// Binds `args` to the fields of struct `id` as a call binds arguments to parameters, and
+    /// checks each with `check`: positional arguments in field order, named ones by name, a
+    /// trailing lambda to the last field. A field left out must have a default in `defaults`
+    /// (D1 of `struct-field-defaults`); its value is `None`.
     fn construct_struct_with<'a>(
         &mut self,
         id: &NominalId,
         fields: &[(String, bool, Type)],
+        defaults: Option<&[Option<prism_ast::DefaultInputs>]>,
         args: &'a [CallArg],
         span: Span,
         check: &mut ArgumentChecker<'a, '_>,
     ) -> Result<(Vec<Option<ExpressionId>>, Vec<usize>), CheckedArguments> {
+        let has_default = |index: usize| {
+            defaults.is_some_and(|defaults| defaults.get(index).is_some_and(Option::is_some))
+        };
         let name = id.name.clone();
         let mut values: Vec<Option<ExpressionId>> = vec![None; fields.len()];
         let mut evaluation_order = Vec::new();
@@ -8418,7 +8624,10 @@ impl TypeChecker {
         let trailing_lambda_in_order = args
             .last()
             .is_none_or(|last| !last.is_trailing_lambda || args.len() == fields.len());
-        if !has_named && trailing_lambda_in_order {
+        // Fewer positional arguments than fields leave the trailing ones to their defaults,
+        // which the binding below reports when one has none.
+        let leaves_defaults = args.len() < fields.len() && defaults.is_some();
+        if !has_named && trailing_lambda_in_order && !leaves_defaults {
             if args.len() != fields.len() {
                 self.errors.push(TypeError::CallSignatureMismatch {
                     message: format!(
@@ -8545,7 +8754,7 @@ impl TypeChecker {
             }
 
             for (idx, (f_name, _, _)) in fields.iter().enumerate() {
-                if !field_assigned[idx] {
+                if !field_assigned[idx] && !has_default(idx) {
                     self.errors.push(TypeError::CallSignatureMismatch {
                         message: format!(
                             "missing required field '{}' in struct '{}' instantiation",
@@ -10851,7 +11060,15 @@ impl TypeChecker {
     fn move_source(&self, expr: &Expr) -> Option<(String, bool)> {
         let source = match &expr.kind {
             ExprKind::Ident(name) if self.is_default_input(name) => (
-                format!("parameter '{}', which a default value borrows", name),
+                format!(
+                    "{} '{}', which a default value borrows",
+                    if self.in_field_defaults {
+                        "field"
+                    } else {
+                        "parameter"
+                    },
+                    name
+                ),
                 true,
             ),
             ExprKind::This if self.is_default_input(THIS) => {

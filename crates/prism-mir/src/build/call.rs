@@ -2,14 +2,15 @@
 
 use super::{BodySlots, Builder, Preallocated};
 use crate::mir::{
-    Body, BodyId, BodyOwner, BorrowOrigin, Callee, Constant, Operand, Place, Projection, Rvalue,
-    TerminatorKind,
+    AggregateKind, Body, BodyId, BodyOwner, BorrowOrigin, Callee, Constant, Operand, Place,
+    Projection, Rvalue, TerminatorKind,
 };
 use prism_ast::{DefaultInputs, Span};
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Argument, BorrowOrigin as TreeBorrowOrigin, BuiltinFunction, Call, Callee as TreeCallee,
-    ExpressionId, ExpressionKind, FunctionItem, SafeNavigationOrigin, Type, TypeTable, TypedFile,
+    ConstructField, DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, NominalId,
+    SafeNavigationOrigin, Type, TypeTable, TypedFile,
 };
 
 /// A receiver that a call borrows: its place is evaluated before the written arguments and
@@ -491,6 +492,130 @@ impl Builder<'_> {
             span,
         );
         Operand::Move(Place::local(handle), span)
+    }
+
+    /// A construction of struct `structure` leaving fields out (D2 of `struct-field-defaults`):
+    /// the written values in source order, each in a temporary unless it is a constant no
+    /// default borrows, then each omitted field's generator in field order with shared borrows
+    /// of the earlier values its default reads, then the struct, as a call evaluates its
+    /// arguments and defaults.
+    pub(super) fn lower_construction_with_defaults(
+        &mut self,
+        destination: Option<&Place>,
+        structure: &NominalId,
+        fields: &[ConstructField],
+        evaluation_order: &[usize],
+        ty: &Type,
+        span: Span,
+    ) {
+        let type_arguments = match ty {
+            Type::Struct { arguments, .. } => arguments.clone(),
+            _ => Vec::new(),
+        };
+        let generator_reads: Vec<(usize, DefaultInputs)> = fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| match field.value {
+                Argument::Default(inputs) => Some((index, generator_inputs(&field.ty, inputs))),
+                Argument::Written(_) => None,
+            })
+            .collect();
+        let mut operands: Vec<Option<Operand>> = vec![None; fields.len()];
+        for &index in evaluation_order {
+            let Argument::Written(value) = fields[index].value else {
+                panic!("internal error: a construction evaluates an omitted field");
+            };
+            let borrowed_by_default = generator_reads
+                .iter()
+                .any(|&(default, inputs)| default > index && inputs.reads(index));
+            operands[index] = Some(self.argument(value, borrowed_by_default));
+        }
+        for &(index, inputs) in &generator_reads {
+            let operand = self.field_default(
+                structure,
+                fields,
+                index,
+                inputs,
+                &type_arguments,
+                &operands,
+                span,
+            );
+            operands[index] = Some(operand);
+        }
+        if self.current.is_none() {
+            return;
+        }
+        let operands = operands
+            .into_iter()
+            .map(|operand| operand.expect("every field is evaluated"))
+            .collect();
+        let kind = AggregateKind::Struct {
+            id: structure.clone(),
+            arguments: type_arguments,
+        };
+        let destination = self.destination_or_temporary(destination, ty, span);
+        self.assign(destination, Rvalue::Aggregate(kind, operands), span);
+    }
+
+    /// The value of the omitted field `index` of a construction of `structure`: a call of the
+    /// generator of its default, the default of parameter `index` of the struct's constructor,
+    /// with shared borrows of the earlier values among `inputs` (D2 of
+    /// `struct-field-defaults`). Fields hold no borrow, so the generator takes no slot.
+    #[allow(clippy::too_many_arguments)]
+    fn field_default(
+        &mut self,
+        structure: &NominalId,
+        fields: &[ConstructField],
+        index: usize,
+        inputs: DefaultInputs,
+        type_arguments: &[Type],
+        operands: &[Option<Operand>],
+        span: Span,
+    ) -> Operand {
+        let mut arguments = Vec::new();
+        let mut parameters = Vec::new();
+        for (earlier, operand) in operands.iter().enumerate().take(index) {
+            if !inputs.reads(earlier) {
+                continue;
+            }
+            let declared = fields[earlier].ty.clone();
+            let place = match operand {
+                Some(Operand::Move(place, _)) => place.clone(),
+                _ if self.current.is_none() => return Operand::Constant(Constant::Unit),
+                _ => panic!(
+                    "internal error: field {} is not held in a temporary",
+                    earlier
+                ),
+            };
+            let borrow = self.new_temporary(shared(declared.substitute(type_arguments)), span);
+            let rvalue = Rvalue::Borrow {
+                mutable: false,
+                origin: BorrowOrigin::Default,
+                place,
+            };
+            self.assign(Place::local(borrow), rvalue, span);
+            arguments.push(Operand::Move(Place::local(borrow), span));
+            parameters.push(shared(declared));
+        }
+        let result = self.new_temporary(fields[index].ty.substitute(type_arguments), span);
+        let callee = Callee::Default {
+            function: DeclarationPath::constructor(structure),
+            parameter: index,
+            name: fields[index].name.clone().unwrap_or_default(),
+        };
+        let parameter_kinds = vec![ParameterKind::Plain; parameters.len()];
+        self.emit_call(
+            callee,
+            arguments,
+            parameters,
+            parameter_kinds,
+            type_arguments.to_vec(),
+            Place::local(result),
+            false,
+            true,
+            span,
+        );
+        Operand::Move(Place::local(result), span)
     }
 
     /// Evaluates the root temporary of a generator's borrowed default into the caller's slot

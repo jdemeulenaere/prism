@@ -1,0 +1,4 @@
+error[E4007]: 'Model' cannot be constructed here with 'id' given: the field 'id' of 'Model' is private to 'lib/model'; leave it out to take its default value, naming the fields after it
+  --> main.prism:5:22
+    5 | fun forge(): Model = Model(id = 1, title = "a")
+      |                      ^
