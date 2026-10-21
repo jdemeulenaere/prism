@@ -748,6 +748,24 @@ An attached value given to a plain function parameter MUST be lowered as a `plai
 - **WHEN** `prism dump-mir` runs on a file declaring `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { runNow(onClick) }`
 - **THEN** `g` passes `runNow` a temporary assigned `plain view` of a copy of `onClick`, which no `drop` follows
 
+### Requirement: Comparable Lambdas Capture Versions and Identities
+In composed MIR, a closure a composable body gives to a plain non-composable function parameter of a composable call returning `Unit`, which borrows its captures and whose captures all have an identity, MUST capture the version of each reference capture and each capture reached through a reference after its other captures, as a composable closure does, and MUST record one capture identity per capture local: `address`, `value` or `version`. Any other closure MUST record none.
+
+#### Scenario: A provider's captures in composed MIR
+- **WHEN** `prism dump-mir --composed` runs on a file declaring `compose fun Count(n: () -> Int) {}` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>) { val list = &items.value; val k = tick.value; Count(n = { list.size + k }) }`
+- **THEN** `main::Screen` builds the closure value from a borrow of `(*list)`, a borrow of `k` and a borrow of the local holding the version it derives for `list`, and the closure's body has the capture locals `*list`, `k` and `$version(*list)` and is marked `comparable [address, value, version]`
+
+#### Scenario: A closure given to a plain function records no identity
+- **WHEN** `prism dump-mir --composed` runs on a file declaring `fun run(f: () -> Int): Int = f()` and `compose fun Screen(s: &String) { println(run { s.length }) }`
+- **THEN** the closure's body has the single capture local `*s` and is not marked `comparable`
+
+### Requirement: Skippable Bodies Keep Lambdas
+A skippable body MUST test each plain function argument with `keepable_lambda` before its restart group, taking its replaceable path when it is not keepable, and keep it with `keep_lambda` of its function type, which gives its bits as `keep` does. Its restart closure MUST read it with `kept_lambda` of its function type and pass it to the composable moved.
+
+#### Scenario: A skippable body keeping a lambda
+- **WHEN** `compose fun Count(n: () -> Int) { println(n()) }` is composed
+- **THEN** `prism dump-mir --composed` shows `main::Count` call `composer keepable_lambda` with a borrow of `n` and switch on its result to a path that starts a replaceable group, then call `composer keep_lambda<() -> Int>` with its composer, a borrow of `n` and its bits, and the body `main::Count#restart` read `composer kept_lambda<() -> Int>` slot 0 and call `main::Count` with it moved and the force bit
+
 ## Design Rationale
 Decisions from `mir-lowering` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-mir` crate lowering the typed tree to a place-based control-flow graph, with `prism dump-mir` for snapshot tests; the rest decided while proposing, implementing and reviewing the change and logged in `docs/decisions-for-review.md`). The consumers are the borrow checker (`borrowck-moves`, `borrowck-exclusivity`, `borrowck-elision`), drop elaboration, closure conversion, the Cranelift backend, `hot-reload` and `compose-transform`.
 
@@ -893,3 +911,8 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 - **The current composer is a copy** (D3). `currentComposer()` lowers to a copy of `$composer`: no call, no group, and no region needs a group because of it.
 - **Explicit-groups bodies** (D5). The annotation reaches the transform as `Body::explicit_groups` (encoded by the codec, dumped as `compose explicit_groups fun`); such a body gets no body group, keep, skipping test or restart closure, and its calls pass its composer and change words as usual.
 - **Library composables called as declarations** (D13). The `BuiltinFunction` and `ComposerOperation` variants of the moved declarations were removed and their codec tags retired, never reused; every cache entry is keyed by the compiler identity, so the format version stayed. Dumps show calls of `prism/compose/runtime::composition`, `Node` and `LeafNode` instead, and the group key of a composable lambda given to a library function hashes the callee's declaration path.
+
+Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: a composable keeps a borrowing lambda given to a plain function parameter by its descriptor and captures, compared at the receiving site; the MIR shape decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the semantics are in the `compose` Design Rationale):
+
+- **Comparability lives only in composed MIR** (D9). The typed tree already records what each capture is and how the closure takes it (`path-captures`), and whether a closure is comparable depends on the call it reaches, known only after lowering. So the compose transform marks a comparable closure with captures by `Body::capture_identities`, one `CaptureIdentity` (`address`, `value`, `version`) per capture local, its hidden version captures last; instances and the codec carry it, `prism dump-mir --composed` prints `comparable [...]` after the closure's header, and the validator checks one identity per capture local or none. A comparable closure that is not composable gets its hidden capture locals and identities and no other rewrite. Rejected: a typed-tree flag on closures.
+- **Three composer operations** (D9). `keepable_lambda(&f) -> Bool` before the restart group, `keep_lambda<F>(composer, &f, bits) -> Int` in the keeping prologue, giving bits as `keep` does, and `kept_lambda<F> slot i (composer) -> F` in restart closures, each naming the parameter's function type so the backend passes its slot type record. Cost: constant per lambda argument; the scan that finds comparable closures is one pass over each composable body's calls and single assignments.
