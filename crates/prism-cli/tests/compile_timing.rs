@@ -620,6 +620,59 @@ fn borrowed_arguments(n: usize) -> String {
     source
 }
 
+/// `n` composables, each giving `Count` a lambda with an address, a value and a reference
+/// capture, and one capturing a field of a borrowed item (`comparable-borrowing-lambdas`): the
+/// search for comparable lambdas, their hidden captures and identities, and their kept-lambda
+/// records and entries.
+fn comparable_lambdas(n: usize) -> String {
+    let mut source = String::from(
+        "struct Item { val id: Int, val title: String }\n\
+         compose fun Count(n: () -> Int) { }\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "compose fun Screen{i}(items: &State<List<Item>>, item: &Item, tick: &State<Int>) {{\n\
+             val list = &items.value\n\
+             val k = tick.value + {i}\n\
+             Count(n = {{ list.size + k + item.title.length }})\n\
+             Count(n = {{ item.id + {i} }})\n\
+             }}"
+        )
+        .unwrap();
+    }
+    writeln!(
+        source,
+        "fun main() {{ val items = mutableStateOf(listOf(Item(1, \"a\"))); val item = Item(2, \"b\"); \
+         val tick = mutableStateOf(0); val c = composition {{ Screen{}(items, item, tick) }} }}",
+        n - 1
+    )
+    .unwrap();
+    source
+}
+
+/// One lambda given to a composable, capturing `n` locals and `n` places reached through a
+/// borrowed parameter (`comparable-borrowing-lambdas`): the width of one kept-lambda record
+/// and of its entries.
+fn lambda_captures(n: usize) -> String {
+    let mut source = String::from("compose fun Count(n: () -> Int) { }\n");
+    writeln!(
+        source,
+        "struct Wide {{ {} }}",
+        join(n, ", ", |i| format!("val s{i}: String"))
+    )
+    .unwrap();
+    writeln!(
+        source,
+        "compose fun Screen(wide: &Wide, tick: &State<Int>) {{\n{}\nCount(n = {{ var t = 0\n{}\n{}\nt }})\n}}",
+        join(n, "\n", |i| format!("val v{i} = tick.value + {i}")),
+        join(n, "\n", |i| format!("t += v{i}")),
+        join(n, "\n", |i| format!("t += wide.s{i}.length")),
+    )
+    .unwrap();
+    source
+}
+
 /// One closure capturing `n` locals.
 fn many_captures(n: usize) -> String {
     format!(
@@ -1436,6 +1489,8 @@ fn shapes() -> Vec<Shape> {
         shape("shared-handlers", true, SIZES, shared_handlers),
         shape("plain-registrations", true, SIZES, plain_registrations),
         shape("borrowed-arguments", true, SIZES, borrowed_arguments),
+        shape("comparable-lambdas", true, SIZES, comparable_lambdas),
+        shape("lambda-captures", true, SIZES, lambda_captures),
         shape("many-captures", true, SIZES, many_captures),
         shape("field-path-captures", true, SIZES, field_path_captures),
         shape("nested-path-captures", true, DEPTHS, nested_path_captures),

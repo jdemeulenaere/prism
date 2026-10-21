@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Count(n: () -> Int) { println("count ${n()}") }
+fun two(): Int = 2
+compose fun Screen(tick: &State<Int>) {
+    println("screen ${tick.value}")
+    Count(n = two)
+}
+fun main() {
+    val tick = mutableStateOf(0)
+    val c = composition { Screen(tick) }
+    tick.value = 1
+    println(c.recompose())
+}

@@ -1,0 +1,4 @@
+package lib
+import /prism/compose/material3
+
+public compose fun LeftCount(left: () -> Int) { Text("${left()} left") }
