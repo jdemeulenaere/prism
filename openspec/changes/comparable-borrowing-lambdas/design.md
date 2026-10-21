@@ -18,6 +18,7 @@ Reconciled with the main specs at `1900b99f` (2026-10-21, after `shareable-handl
 
 **Non-Goals:**
 - Nullable plain function parameters, owning closures given to plain parameters (an `escaping` value lent to one), and plain views of attached values: all stay unkeepable at run time (`ROADMAP.md` follow-ups).
+- Lambdas capturing a function value (`{ size(s) }` for a plain parameter `size`): the captured value has no identity of its own, so the lambda is not comparable (found while implementing; a follow-up could compare it through the captured lambda's kept identity).
 - Memoizing lambdas at the call site (Compose's compiler); per-element versions of lists; stability inference.
 
 ## Decisions
@@ -94,6 +95,16 @@ A kept lambda's identity starts with its descriptor, static data of its closure'
 ### D12. Allocation check (autonomous)
 
 A kept block is a slot: created, overwritten and released by the slot table, counted among live slots by `--check-allocations`, freed when its group leaves or the composition is disposed, and holding nothing that needs a drop.
+
+## Implementation Notes
+
+- **D3: every closure without captures has a record** (autonomous). The backend gives the unit's shared record to the descriptor of every closure that captures nothing, marked or not, since nothing about such a closure depends on its author; only closures with captures need the transform's identities.
+- **D8: the header is checked on the known path too** (autonomous). With `same` or `static` bits, `keep_lambda` reads past a kept block only when it records the same function type and descriptor; a block of another closure of the same size there is overwritten, so a later restart never calls a closure its caller no longer gives.
+- **D4: hot reload with changed captures**, probed under `--watch`: after `{ n.value }` became `{ n.value + m.value }`, the reload noted that the closure's captures changed, the caller passed a lambda of a new descriptor and size, the callee stored it in a new slot and ran, and the old block was released at the end of the pass, under `--check-allocations`.
+
+## Measurements
+
+`PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture`, release build: `comparable-lambdas` (two lambdas per composable, 256 to 4,096 composables) grows x4.4 and x4.7 per x4 in `compose` (130 ms at 4,096, against 165 ms for `borrowed-arguments`), and every stage stays under x5; `lambda-captures` (one lambda with 3n captures) grows at most x4.8 per x4 (`clif`). The other compose shapes keep their growth (`borrowed-arguments` x4.3 to x4.8 in `compose`, `composable-lambdas` x4.7, `nested-compose-ui` x2.2 per doubling). The run's two failures (`operator-uses` in `mir`, `drop-hooks` in `abi`) were a loaded machine: rerun alone, they passed. The runtime test `kept_lambdas_allocate_nothing_in_steady_state` keeps 1,000 lambdas for 100 passes with the same captures and 100 with changing ones, with no allocation after the second pass of each series.
 
 ## Risks / Trade-offs
 

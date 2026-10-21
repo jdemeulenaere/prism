@@ -529,9 +529,15 @@ Follow-ups of `layout-in-prism`:
 - [ ] The cold first frame (48.5–52 ms against the 50 ms target on a loaded machine) is mostly code generation of library units compiled whole: for the todo app, 16.7 ms of 30 ms (`/prism/compose/ui` 5.4, `layout` 4.9, `material3` 3.8, `foundation` 2.0 ms). Compiling only the library functions a program reaches needs per-function code entries in the build cache (a unit's artifact is keyed by its content alone, so a partial one would depend on the program, against the hermetic-builds invariant) and the function table defining the rest when a reload reaches them: an OpenSpec change of `code-generation` and `build-cache`, not a plain fix (review analysis; with "compiling library functions on first use" of `layout-primitive` above and "Compiling files in parallel", the cheaper alternative).
 
 Follow-ups of `hoisted-state`:
-- [ ] Deferred-read provider lambdas that skip (`LeftCount(left: () -> Int)`, Compose's `() -> T` for hot values such as scroll offsets): a plain function-value parameter is not comparable across passes today (non-goal of the change; C8 (c), `comparable-borrowing-lambdas`).
+- [x] Deferred-read provider lambdas that skip (`LeftCount(left: () -> Int)`, Compose's `() -> T` for hot values such as scroll offsets): a plain function-value parameter is not comparable across passes today (non-goal of the change; C8 (c), `comparable-borrowing-lambdas`). Done by `comparable-borrowing-lambdas` (2026-10-21, awaiting review): a composable keeps a borrowing lambda given to a plain function parameter by its descriptor and captures, and skips when they are the same.
 - [ ] Reading `todo.done` without `.value`, through `by` delegation above (C3, non-goal of the change).
 - [ ] Inline two-word closure environments, so a forwarding callback capturing a handle and a `Copy` word (`{ onToggle(todo.id, it) }`) keeps no allocation: the 1,000-item screen holds one environment per row for it (D2, found in the review of the change).
+
+Follow-ups of `comparable-borrowing-lambdas`:
+- [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
+- [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).
+- [ ] Lambdas capturing a function value (`{ size(s) }` for a plain parameter `size`), comparable through the captured lambda's own kept identity (non-goal; found while implementing).
+- [ ] Memoizing lambdas at the call site, as Compose's compiler does, if a profile ever shows the receiving-site comparison (the user chose the receiving site, C8 (c)).
 
 Follow-ups of `shareable-handlers`:
 - [ ] Attached values in fields, enum payloads, lists, boxes, states and top-level values (Compose's `data class Action(val label: String, val onClick: () -> Unit)`), through a keeper-like owner that the group releasing a handle can reach (non-goal of the change).

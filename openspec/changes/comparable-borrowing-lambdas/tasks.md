@@ -38,5 +38,5 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 7. Checks and records
 
-- [ ] 7.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries.
-- [ ] 7.2 Mark C8 (c) done in `docs/milestone-2-review-notes.md`, add the follow-ups to `ROADMAP.md`, and keep `docs/decisions-for-review.md` in step with `design.md`.
+- [x] 7.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries.
+- [x] 7.2 Mark C8 (c) done in `docs/milestone-2-review-notes.md`, add the follow-ups to `ROADMAP.md`, and keep `docs/decisions-for-review.md` in step with `design.md`.
