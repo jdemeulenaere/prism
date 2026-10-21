@@ -8,7 +8,8 @@
 // helpers `map` and `joinToString`. Last, it composes a screen of composables in a
 // composition: the first pass prints both rows, setting the same content again skips them,
 // and a larger step runs both rows again, each still remembering its first count. Then a
-// counter reads a state that its click handler writes twice: recomposing runs its label alone.
+// composition passes a state's value to a counter, and its click handler writes the state
+// twice: recomposing runs the counter and its label again with the new count.
 package run
 
 import /prism/collections
@@ -118,7 +119,7 @@ fun main() {
     println(screens.recompose())
 
     val clicks = mutableStateOf(0)
-    val counter = composition { Counter(clicks) }
+    val counter = composition { Counter(clicks.value) }
     val click = clicker(clicks)
     click()
     click()

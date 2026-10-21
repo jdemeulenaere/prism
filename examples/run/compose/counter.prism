@@ -3,24 +3,26 @@ package run.compose
 import /prism/compose/runtime
 import /prism/core
 
-// A counter for the reference program of `prism run` (examples/run/main.prism). Its label
-// reads a state that a click handler writes, so a click recomposes the label alone: running
-// the composition, clicking twice and recomposing prints `counter 1`, `count 0`, `count 2` and
-// `true`.
+// A counter for the reference program of `prism run` (examples/run/main.prism). Its
+// composables take the count as a value, as Compose's stateless composables do: the
+// composition's content reads the state and passes its value down, and a click handler, an
+// ordinary function, writes it. Running the composition, clicking twice and recomposing prints
+// `counter 1`, `count 0`, `count 2` and `true`: the counter and its label run again with the
+// new count, and the title skips.
 
 // The title of a counter. Its parameter is `Copy`, so it is skippable and runs once.
 public compose fun CounterTitle(n: Int) {
     println("counter $n")
 }
 
-// The label of a counter: it reads `count`, so writing the state recomposes it. A borrowed
-// state is compared by identity, so it is skippable too.
-public compose fun CounterLabel(count: &State<Int>) {
-    println("count ${count.value}")
+// The label of a counter. Its parameter is `Copy` too, so it runs again only when the count
+// changes.
+public compose fun CounterLabel(count: Int) {
+    println("count $count")
 }
 
-// A counter of clicks.
-public compose fun Counter(count: &State<Int>) {
+// A counter showing `count` clicks.
+public compose fun Counter(count: Int) {
     CounterTitle(1)
     CounterLabel(count)
 }
