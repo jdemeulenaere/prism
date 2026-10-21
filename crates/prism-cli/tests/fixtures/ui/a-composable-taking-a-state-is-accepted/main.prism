@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+
+// Compose's deferred read: the label takes the state and reads it itself, so a click reruns
+// the label alone while the screen skips.
+compose fun Label(count: &State<Int>) {
+    Text("count ${count.value}")
+}
+
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Button(onClick = { count.value += 1 }) {
+            Text("+")
+        }
+        Label(count)
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

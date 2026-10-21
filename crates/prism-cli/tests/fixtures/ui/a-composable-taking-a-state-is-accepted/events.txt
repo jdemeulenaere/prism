@@ -1,0 +1,4 @@
+dump recompositions
+click "+"
+dump recompositions
+dump

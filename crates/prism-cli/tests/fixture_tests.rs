@@ -1496,3 +1496,61 @@ fn example_app_sessions() {
         problems.join("\n")
     );
 }
+
+/// example-apps: "The examples' composables take no state" (`hoisted-state`): no composable
+/// declared under `examples/` takes a `State` or a `MutableState`, in a parameter, its receiver
+/// or its context. Composables take values and `attached` callbacks; states live in state
+/// holders that ordinary functions write, as Compose hoists state.
+#[test]
+fn the_examples_composables_take_no_state() {
+    let names_a_state_type = |text: &str| {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| word == "State" || word == "MutableState")
+    };
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut files = Vec::new();
+    prism_files(&examples, &mut files);
+    let mut composables = 0;
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap();
+        let parsed = prism_parser::parse_source(&source)
+            .unwrap_or_else(|error| panic!("{} does not parse: {:?}", file.display(), error));
+        for declaration in &parsed.declarations {
+            let prism_ast::Declaration::Function(function) = declaration else {
+                continue;
+            };
+            if !function.is_compose {
+                continue;
+            }
+            composables += 1;
+            let mut types: Vec<String> = function
+                .params
+                .iter()
+                .map(|parameter| parameter.ty.to_string())
+                .collect();
+            types.extend(
+                function
+                    .receiver
+                    .iter()
+                    .map(|receiver| receiver.ty.to_string()),
+            );
+            types.extend(
+                function
+                    .context
+                    .iter()
+                    .map(|context| context.ty.to_string()),
+            );
+            for text in types {
+                assert!(
+                    !names_a_state_type(&text),
+                    "{}: the composable {} takes a state ({}): hoist it into a state holder and \
+                     pass its value and a callback",
+                    file.display(),
+                    function.name,
+                    text
+                );
+            }
+        }
+    }
+    assert!(composables > 10, "only {} composables found", composables);
+}

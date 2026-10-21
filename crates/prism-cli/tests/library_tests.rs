@@ -793,6 +793,74 @@ fn the_toolkit_s_handler_parameters_in_the_abi() {
     }
 }
 
+/// Whether the type text `text` names a state type, `State` or `MutableState`, anywhere: as
+/// the type itself, behind a borrow or nullable, as a type argument or inside a function type.
+fn names_a_state_type(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| word == "State" || word == "MutableState")
+}
+
+/// ui: "Toolkit composables take no state" (`hoisted-state`): no public composable of the
+/// toolkit modules takes a `State` or a `MutableState`, in a parameter, its receiver or its
+/// context; each takes values and `attached` event callbacks, as Compose's do.
+#[test]
+fn toolkit_composables_take_no_state() {
+    assert!(names_a_state_type("&MutableState<Int>"));
+    assert!(names_a_state_type(
+        "(prism/compose/runtime::State<Bool>) -> Unit"
+    ));
+    assert!(!names_a_state_type("attached (String) -> Unit"));
+    assert!(!names_a_state_type("StateHolder"));
+    let modules = [
+        "prism/compose/ui",
+        "prism/compose/foundation",
+        "prism/compose/layout",
+        "prism/compose/material3",
+    ];
+    let abis =
+        prism_cli::library_abis(&modules).unwrap_or_else(|error| panic!("{}", error.render()));
+    assert_eq!(abis.len(), modules.len());
+    let mut checked = Vec::new();
+    for symbol in abis.iter().flat_map(|abi| abi.symbols.iter()) {
+        let prism_abi::ExportedSymbol::Function {
+            visibility: prism_ast::Visibility::Public,
+            is_compose: true,
+            receiver,
+            context,
+            name,
+            params,
+            ..
+        } = symbol
+        else {
+            continue;
+        };
+        let mut types: Vec<String> = params
+            .iter()
+            .map(prism_abi::AbiParameter::signature_text)
+            .collect();
+        types.extend(receiver.iter().map(|receiver| receiver.ty.to_string()));
+        types.extend(context.iter().map(|context| context.to_string()));
+        for text in types {
+            assert!(
+                !names_a_state_type(&text),
+                "the toolkit composable {} takes a state ({}): take its value and an attached \
+                 callback instead",
+                name,
+                text
+            );
+        }
+        checked.push(name.clone());
+    }
+    for expected in ["Text", "Column", "Box", "Button", "Checkbox", "TextField"] {
+        assert!(
+            checked.iter().any(|name| name == expected),
+            "{} is among the checked composables {:?}",
+            expected,
+            checked
+        );
+    }
+}
+
 /// standard-library: "listOf is written in Prism" (D10 of `vararg`): an ordinary generic
 /// function with a vararg, which the intrinsic catalog no longer lists.
 #[test]

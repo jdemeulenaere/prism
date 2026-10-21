@@ -1,0 +1,11 @@
+recompositions
+  main::Label ran 1 skipped 0
+  main::Screen ran 1 skipped 0
+recompositions
+  main::Label ran 1 skipped 0
+window 400x300
+  column #1 0,0 58x60
+    box #2 0,0 58x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #3 0,0 58x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #4 25,10 8x20 "+"
+    text #5 0,40 56x20 "count 1"
