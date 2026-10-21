@@ -1,0 +1,7 @@
+// expect: E6004
+// entry: a/main.prism
+// run: 1
+package a
+import /a/x
+import /prism/core
+fun main() { println(Box<Int>().total) }

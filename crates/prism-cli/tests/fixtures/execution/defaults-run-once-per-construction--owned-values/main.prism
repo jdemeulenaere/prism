@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Inner { val s: String }
+operator mut fun Inner.drop() { println("drop inner $s") }
+
+struct M { val a: Inner = Inner("default a"), val b: String, val c: Inner = Inner("default c " + b) }
+
+fun make(stop: Bool): Int {
+    val m = M(a = Inner("given a"), b = if (stop) return 1 else "b")
+    println(m.c.s)
+    return 0
+}
+
+fun loop() {
+    var i = 0
+    while (i < 3) {
+        val m = M(b = if (i == 1) { i += 1; continue } else if (i == 2) break else "x$i")
+        println(m.c.s)
+        i += 1
+    }
+}
+
+fun main() {
+    println(make(true))
+    println(make(false))
+    loop()
+    val n = M(b = "n").c.s.length
+    println(n)
+}

@@ -1,0 +1,3 @@
+package a
+import /a/x
+public fun <T> pong(n: Int): Int = Box<T>(n = n).total

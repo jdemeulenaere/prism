@@ -1,0 +1,3 @@
+package a
+import /a/y
+public struct Box<T> { public val n: Int = 0, public val total: Int = if (n > 3) n else pong<List<T>>(n + 1) }

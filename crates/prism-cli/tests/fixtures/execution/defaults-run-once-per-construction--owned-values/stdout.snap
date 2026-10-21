@@ -1,0 +1,12 @@
+drop inner given a
+1
+default c b
+drop inner given a
+drop inner default c b
+0
+default c x0
+drop inner default a
+drop inner default c x0
+drop inner default a
+drop inner default c n
+11

@@ -1,0 +1,6 @@
+error[E6004]: polymorphic recursion across files: 'a/x::Box' instantiates itself through 'a/y::pong' with 'List<T>' for 'T'
+  --> a/x.prism:3:89
+    3 | public struct Box<T> { public val n: Int = 0, public val total: Int = if (n > 3) n else pong<List<T>>(n + 1) }
+      |                                                                                         ^
+   = note: the cycle 'a/x::Box' -> 'a/y::pong' -> 'a/x::Box' would need infinitely many instances
+   = help: pass the same type arguments on every recursive call, or wrap the value in a non-generic type

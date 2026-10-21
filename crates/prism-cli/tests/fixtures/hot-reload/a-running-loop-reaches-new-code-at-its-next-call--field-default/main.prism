@@ -1,0 +1,8 @@
+import /prism/core
+
+struct P<T> { val x: T, val y: Int = 1 }
+struct Q { val p: P<Int> = P(5), val z: Int = p.y }
+fun main() { var i = 0; while (i < 4) { println(P(i).y + Q().z); i += 1 } }
+// expect: ok
+// run: 0
+// watch: edits
