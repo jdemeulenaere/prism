@@ -6,7 +6,7 @@ See `proposal.md`. Third packet of C9 (`docs/milestone-2-review-notes.md`, agree
 
 **Baseline.** The main specs as of `b2bf7990`, plus the deltas of `mutable-fields-through-references` (D1, D3, D7 of that packet: `var` fields writable through shared layers, accesses, captured paths stopping before guarded fields). Every MODIFIED block was copied from the current main text; the implementer re-bases them once `mutable-fields-through-references` has landed.
 
-**Dependencies.** Needs `mutable-fields-through-references` (writes through a share). `composable-arguments-outlive` and `composable-callbacks-outlive` keep shares in the composition; `examples-with-model-objects` uses them. A note for `composable-callbacks-outlive`: this packet modifies ownership "Built-In Copy Types", which that packet modifies again (removing `attached`).
+**Dependencies.** Needs `mutable-fields-through-references` (writes through a share). `composable-arguments-outlive` keeps shares in the composition; `examples-with-model-objects` uses them. A note for `composable-arguments-outlive`: this packet modifies ownership "Built-In Copy Types", which that packet modifies again (removing `attached`).
 
 Current state:
 

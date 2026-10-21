@@ -4,7 +4,7 @@
 
 C9, "composable arguments outlive their composable" (`docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21), lists struct field default values as its first part: a model object such as `struct CounterModel { val count: MutableState<Int> = mutableStateOf(0) }` is remembered with `remember { CounterModel() }`, as Kotlin's `class CounterModel { val count = mutableStateOf(0) }` is. Today every field must be given at every construction (`struct Model { val count: Int = 0 }` is `E2001`), so model objects need a factory function per struct and a library struct cannot keep a field initialized by its own file (an observation handle) while letting other files construct it.
 
-This is the first of the ordered packets that implement C9: `struct-field-defaults`, `mutable-fields-through-references`, `shared-references`, `writable-extension-properties`, `composable-arguments-outlive`, `composable-callbacks-outlive`, `library-state` and `examples-with-model-objects`. It depends on none of them.
+This is the first of the ordered packets that implement C9: `struct-field-defaults`, `mutable-fields-through-references`, `shared-references`, `writable-extension-properties`, `composable-arguments-outlive`, `library-state` and `examples-with-model-objects`. It depends on none of them.
 
 ## What Changes
 

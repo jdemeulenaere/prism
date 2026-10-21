@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md`. Seventh packet of C9 (`docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21). The user's direction: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of" — "`MutableState`/`State`/`mutableStateOf` become ordinary Prism in `/prism/compose/runtime`, with no compiler knowledge (no state places, state versions, intrinsic state handles or state-specific checks). Observation goes through the compose runtime's ordinary entry points, as Compose's snapshot state does." Decisions the user took are marked **(user direction 2026-10-21)**; the others are **(autonomous)** and logged in `docs/decisions-for-review.md`.
+See `proposal.md`. Sixth packet of C9 (`docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21). The user's direction: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of" — "`MutableState`/`State`/`mutableStateOf` become ordinary Prism in `/prism/compose/runtime`, with no compiler knowledge (no state places, state versions, intrinsic state handles or state-specific checks). Observation goes through the compose runtime's ordinary entry points, as Compose's snapshot state does." Decisions the user took are marked **(user direction 2026-10-21)**; the others are **(autonomous)** and logged in `docs/decisions-for-review.md`.
 
 **Baseline.** The main specs as of `b2bf7990`, plus every earlier C9 packet. `composable-arguments-outlive` removes weak references, versions, capture functions and `WeakReference` and modifies `standard-library`'s state declarations and "Intrinsic Structs", which this packet rewrites or removes; the implementer re-bases on the landed text.
 

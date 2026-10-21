@@ -6,7 +6,7 @@ C9 (`docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21): "I ju
 
 Today states are intrinsic structs: the type checker types `s.value` by its own rule (state places, `E4017` and `E4031`/`E4032` checks), the MIR lowers state operations and flags, code generation knows state handles as words, and the runtime stores values in cells retired and freed after the next pass. After `mutable-fields-through-references` (a `var` field written through `&MutableState<T>`, guarded by accesses that a getter hands to its caller), `writable-extension-properties` (`var` properties with setters) and `composable-arguments-outlive` (no weak captures, no versions), none of that is needed.
 
-Seventh C9 packet; `examples-with-model-objects` follows it.
+Sixth C9 packet; `examples-with-model-objects` follows it.
 
 ## What Changes
 

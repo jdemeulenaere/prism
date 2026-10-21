@@ -6,7 +6,7 @@ See `proposal.md`. This is the first packet of C9 ("composable arguments outlive
 
 **Baseline.** The main specs as of `b2bf7990` (C9 recorded in the review notes). Every MODIFIED block was copied from the current main text and keeps all of its scenarios.
 
-**Order of the C9 packets.** `struct-field-defaults` (this) → `mutable-fields-through-references` → `shared-references` → `writable-extension-properties` → `composable-arguments-outlive` → `composable-callbacks-outlive` → `library-state` → `examples-with-model-objects`. This packet depends on none of the others and none of them changes what it specifies; `library-state` (a hidden observation field with a default) and `examples-with-model-objects` (`CounterModel()`) rely on it.
+**Order of the C9 packets.** `struct-field-defaults` (this) → `mutable-fields-through-references` → `shared-references` → `writable-extension-properties` → `composable-arguments-outlive` → `library-state` → `examples-with-model-objects`. This packet depends on none of the others and none of them changes what it specifies; `library-state` (a hidden observation field with a default) and `examples-with-model-objects` (`CounterModel()`) rely on it.
 
 Current state:
 

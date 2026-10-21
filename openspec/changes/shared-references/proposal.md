@@ -4,7 +4,7 @@
 
 C9 (`docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21) gives data with a lifetime of its own a reference-counted owner: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and "capturing a shared value takes a share automatically, so you don't write `.clone()` before every lambda" (SGTM). Automatic reference counting of every value (Swift's classes) is rejected: `Rc<T>` is opt-in, for values such as a todo item that a list, a row of the screen and its handlers all refer to (`List<Rc<Todo>>`). Today the only owners are single owners, so an item removed from a list while a handler still refers to it can only be handled by weak references, which C9 removes.
 
-Third C9 packet, after `mutable-fields-through-references` (writes through a share are writes through a shared layer, guarded by its accesses). `composable-arguments-outlive` and `composable-callbacks-outlive` keep shares in the composition; `examples-with-model-objects` uses `List<Rc<Todo>>`.
+Third C9 packet, after `mutable-fields-through-references` (writes through a share are writes through a shared layer, guarded by its accesses). `composable-arguments-outlive` keeps shares in the composition; `examples-with-model-objects` uses `List<Rc<Todo>>`.
 
 ## What Changes
 
