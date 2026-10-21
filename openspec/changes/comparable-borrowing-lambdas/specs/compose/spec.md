@@ -131,5 +131,5 @@ Comparing a lambda with the kept one, and keeping a new lambda of the same closu
 After a reload of the unit that builds a lambda, the composable that kept it MUST run its body with the lambda its caller gives in the next pass, whether or not the composable's own file was reloaded.
 
 #### Scenario: An edited provider reaches a composable of another file
-- **WHEN** a watch session runs a headless app whose `Screen` calls `LeftCount(left = { 1 })`, `LeftCount` being declared in another file as `compose fun LeftCount(left: () -> Int) { Text("${left()} left") }`, dumps it, edits the lambda to `{ 2 }` and dumps it again
-- **THEN** the first dump shows `1 left` and the second `2 left`
+- **WHEN** a watch session runs a headless app whose `Screen` remembers `val n = remember { mutableStateOf(1) }` and calls `LeftCount(left = { n.value })`, `LeftCount` being declared in another file as `compose fun LeftCount(left: () -> Int) { Text("${left()} left") }`, dumps it, edits the lambda to `{ n.value + 1 }` and dumps it again
+- **THEN** the first dump shows `1 left` and the second `2 left`, `LeftCount` having run once after the reload

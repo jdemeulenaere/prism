@@ -314,6 +314,63 @@ pub unsafe extern "C" fn prism_compose_kept_slot(
     or_misuse(Composer(composer).kept_slot(index, slot_type))
 }
 
+/// Whether the plain function value at `function` can be kept by its identity: its closure is
+/// comparable and none of its versions is `0` (D6 of `comparable-borrowing-lambdas`).
+///
+/// # Safety
+///
+/// `function` must point at a live function value.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_lambda_keepable(function: *const u8) -> u8 {
+    crate::composer::lambda_keepable(function.cast::<FunctionValue>()) as u8
+}
+
+/// Keeps the plain function value at `function`, of the function type `function_type`, by its
+/// identity in the slot at the cursor, by the change bits `passed` its caller gave; the bits the
+/// body now knows, plus 4 when the lambda changed (D8 of `comparable-borrowing-lambdas`). The
+/// function value stays the caller's.
+///
+/// # Safety
+///
+/// `function_type` must be a valid record, and `function` a live function value whose closure is
+/// comparable.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_keep_lambda(
+    composer: u64,
+    function_type: *const SlotType,
+    function: *const u8,
+    passed: i64,
+) -> i64 {
+    or_misuse(Composer(composer).keep_lambda(
+        function_type,
+        function.cast::<FunctionValue>(),
+        passed,
+    ))
+}
+
+/// During a restart, writes to `destination` the lambda of the function type `function_type`
+/// kept in slot `index` of the restarted scope's group, calling its closure with the
+/// environment the slot holds; the misuse `no slot to read` otherwise (D4 of
+/// `comparable-borrowing-lambdas`).
+///
+/// # Safety
+///
+/// `function_type` must be a valid record, and `destination` writable for a function value.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_kept_lambda(
+    composer: u64,
+    index: i64,
+    function_type: *const SlotType,
+    destination: *mut u8,
+) {
+    let index = usize::try_from(index).unwrap_or(usize::MAX);
+    or_misuse(Composer(composer).kept_lambda(
+        index,
+        function_type,
+        destination.cast::<FunctionValue>(),
+    ))
+}
+
 // State cells (D14 of `state-handles`). Each operation that can fail records its error and
 // returns a failure result: a null address, the word 0 or the status 0, after which generated
 // code calls `prism_compose_state_error` with the access's location.

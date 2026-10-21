@@ -69,6 +69,16 @@ pub fn compose_file(file: &MirFile) -> MirFile {
             composed.bodies[id].body_key = Some(keys.body(id).0);
         }
     }
+    // A comparable lambda gets its hidden version captures and its capture identities, and no
+    // other rewrite: it is not composable (D3 of `comparable-borrowing-lambdas`).
+    for id in hidden.lambdas() {
+        let body = &mut composed.bodies[id];
+        if body.is_compose {
+            continue;
+        }
+        rewrite::append_hidden_capture_locals(body, hidden.of_body(id), false);
+        body.capture_identities = hidden.identities_of(id).to_vec();
+    }
     appended.bodies.sort_by_key(|(id, _)| id.index());
     for (id, body) in appended.bodies {
         let allocated = composed.bodies.alloc(body);

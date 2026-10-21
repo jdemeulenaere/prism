@@ -207,6 +207,15 @@ pub enum EnvironmentFunction {
     Equals,
     /// `<closure>#duplicate-environment(environment word) -> environment word`.
     Duplicate,
+    /// `<closure>#identified-environment(environment) -> Bool`: none of a comparable
+    /// closure's version captures is `0` (D7 of `comparable-borrowing-lambdas`).
+    Identified,
+    /// `<closure>#equals-kept-environment(kept environment, environment) -> Bool`: a kept
+    /// lambda's environment holds the same captures as an environment of its closure.
+    EqualsKept,
+    /// `<closure>#keep-environment(kept environment, environment)`: fills a kept lambda's
+    /// environment and copies from an environment of its closure.
+    Keep,
 }
 
 /// The symbol of the glue of `kind` for `ty` in the unit named `module` (a file's module or an
@@ -365,6 +374,9 @@ impl<M: Module> UnitContext<'_, M> {
         let suffix = match function {
             EnvironmentFunction::Equals => "equals-environment",
             EnvironmentFunction::Duplicate => "duplicate-environment",
+            EnvironmentFunction::Identified => "identified-environment",
+            EnvironmentFunction::EqualsKept => "equals-kept-environment",
+            EnvironmentFunction::Keep => "keep-environment",
         };
         let symbol = format!("{}#{}", self.symbol(body), suffix);
         let signature = self.environment_function_signature(function);
@@ -389,10 +401,33 @@ impl<M: Module> UnitContext<'_, M> {
         self.environment_function(body, EnvironmentFunction::Duplicate)
     }
 
+    /// `<closure>#identified-environment` of the comparable closure `body`.
+    pub fn environment_identified(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
+        self.environment_function(body, EnvironmentFunction::Identified)
+    }
+
+    /// `<closure>#equals-kept-environment` of the comparable closure `body`.
+    pub fn kept_environment_equality(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
+        self.environment_function(body, EnvironmentFunction::EqualsKept)
+    }
+
+    /// `<closure>#keep-environment` of the comparable closure `body`.
+    pub fn environment_keep(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
+        self.environment_function(body, EnvironmentFunction::Keep)
+    }
+
     fn environment_function_signature(&self, function: EnvironmentFunction) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         match function {
-            EnvironmentFunction::Equals => {
+            EnvironmentFunction::Identified => {
+                signature.params.push(AbiParam::new(self.pointer));
+                signature.returns.push(AbiParam::new(types::I8));
+            }
+            EnvironmentFunction::Keep => {
+                signature.params.push(AbiParam::new(self.pointer));
+                signature.params.push(AbiParam::new(self.pointer));
+            }
+            EnvironmentFunction::Equals | EnvironmentFunction::EqualsKept => {
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.returns.push(AbiParam::new(types::I8));
@@ -925,6 +960,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let pointer = lowering.context.pointer;
         let flags = MemFlagsData::trusted();
         match function {
+            EnvironmentFunction::Identified
+            | EnvironmentFunction::EqualsKept
+            | EnvironmentFunction::Keep => {
+                lowering.lower_kept_environment_function(body, function, &parameters)?;
+            }
             EnvironmentFunction::Equals => {
                 // An inline environment arrives as the word itself, spilled to be read.
                 let addresses: Vec<Value> = parameters
@@ -986,6 +1026,126 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
         lowering.builder.finalize(config);
+        Ok(())
+    }
+
+    /// The body of a kept-lambda entry of the comparable closure `body` (D4 and D7 of
+    /// `comparable-borrowing-lambdas`). Every capture is borrowed, so the environment holds
+    /// one pointer per capture. An address capture is its pointer; a value or version capture
+    /// is the value it points at, which a kept environment holds as a copy in its block, its
+    /// word pointing at that copy. Identified tests every version against `0`; equality
+    /// compares addresses and references by word and other values with `==` of their type;
+    /// keep copies addresses and values, then points each value's word at its copy. Linear in
+    /// the captures.
+    fn lower_kept_environment_function(
+        &mut self,
+        body: BodyId,
+        function: EnvironmentFunction,
+        parameters: &[Value],
+    ) -> Result<(), BackendError> {
+        use prism_mir::CaptureIdentity;
+        let file = self.context.file;
+        let closure = &file.bodies[body];
+        let layout = self
+            .context
+            .layouts
+            .kept_lambda_layout(closure)
+            .map_err(|construct| {
+                BackendError::new(format!(
+                    "no layout for a kept lambda: {}",
+                    construct.description()
+                ))
+            })?;
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let mut all = self.builder.ins().iconst(types::I8, 1);
+        for (index, identity) in closure.capture_identities.iter().enumerate() {
+            let offset = layout.environment.captures[index].offset as i32;
+            let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
+            let ty = &closure.locals[local].ty;
+            let copy = layout.copies[index];
+            match (function, identity, copy) {
+                (EnvironmentFunction::Identified, CaptureIdentity::Version, _) => {
+                    let place = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[0], offset);
+                    let version = self.builder.ins().load(types::I64, flags, place, 0);
+                    let present = self.builder.ins().icmp_imm_s(IntCC::NotEqual, version, 0);
+                    all = self.builder.ins().band(all, present);
+                }
+                (EnvironmentFunction::Identified, _, _) => {}
+                (EnvironmentFunction::EqualsKept, CaptureIdentity::Address, _) => {
+                    let kept = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[0], offset);
+                    let live = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[1], offset);
+                    let equal = self.builder.ins().icmp(IntCC::Equal, kept, live);
+                    all = self.builder.ins().band(all, equal);
+                }
+                (EnvironmentFunction::EqualsKept, _, Some(copy)) => {
+                    let kept = self.add(parameters[0], copy);
+                    let live = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[1], offset);
+                    let equal = if crate::representation::is_identity_type(ty) {
+                        // A reference is identified by its address, never by its referent.
+                        let kept = self.builder.ins().load(pointer, flags, kept, 0);
+                        let live = self.builder.ins().load(pointer, flags, live, 0);
+                        self.builder.ins().icmp(IntCC::Equal, kept, live)
+                    } else {
+                        let (left, right) = match representation(ty, pointer) {
+                            Some(Representation::Scalar(machine)) => (
+                                Compared::Scalar(self.builder.ins().load(machine, flags, kept, 0)),
+                                Compared::Scalar(self.builder.ins().load(machine, flags, live, 0)),
+                            ),
+                            Some(Representation::Memory) => {
+                                (Compared::Memory(kept), Compared::Memory(live))
+                            }
+                            Some(Representation::Empty) | None => continue,
+                        };
+                        let mut functions = HashMap::new();
+                        let mut comparison =
+                            Comparison::new(&mut self.builder, &mut *self.context, &mut functions);
+                        comparison.equality(ty, left, right)?
+                    };
+                    all = self.builder.ins().band(all, equal);
+                }
+                (EnvironmentFunction::Keep, CaptureIdentity::Address, _) => {
+                    let live = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[1], offset);
+                    self.builder.ins().store(flags, live, parameters[0], offset);
+                }
+                (EnvironmentFunction::Keep, _, Some(copy)) => {
+                    let kept = self.add(parameters[0], copy);
+                    let live = self
+                        .builder
+                        .ins()
+                        .load(pointer, flags, parameters[1], offset);
+                    let value_layout = self.layout(ty)?;
+                    self.copy(kept, live, &value_layout);
+                    self.builder.ins().store(flags, kept, parameters[0], offset);
+                }
+                _ => {
+                    return Err(BackendError::new(format!(
+                        "no kept-lambda entry {:?} for a {} capture",
+                        function,
+                        identity.name()
+                    )))
+                }
+            }
+        }
+        match function {
+            EnvironmentFunction::Keep => self.builder.ins().return_(&[]),
+            _ => self.builder.ins().return_(&[all]),
+        };
         Ok(())
     }
 

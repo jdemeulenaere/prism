@@ -239,6 +239,11 @@ impl Instance<'_> {
                 index: *index,
                 ty: self.substitute(ty),
             },
+            Operation::KeepLambda(ty) => Operation::KeepLambda(self.substitute(ty)),
+            Operation::KeptLambda { index, ty } => Operation::KeptLambda {
+                index: *index,
+                ty: self.substitute(ty),
+            },
             other => other.clone(),
         }
     }

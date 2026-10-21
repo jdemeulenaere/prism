@@ -201,6 +201,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The slot type record of each type the unit keeps or remembers (D20 of
     /// `compose-transform`).
     slot_types: HashMap<Type, DataId>,
+    /// The kept-lambda record the unit's closures without captures share, once defined (D7 of
+    /// `comparable-borrowing-lambdas`).
+    empty_kept_lambda: Option<DataId>,
     /// The symbol of each body of the file, by id, built once ([`symbols_of`]).
     symbols: Vec<String>,
     stack_limit: Option<DataId>,
@@ -230,6 +233,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             descriptors: HashMap::new(),
             call_handler_descriptors: HashMap::new(),
             slot_types: HashMap::new(),
+            empty_kept_lambda: None,
             symbols: symbols_of(file),
             stack_limit: None,
             fingerprints: TypeFingerprints::new(&file.types),
@@ -452,7 +456,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             self.module
                 .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
         let mut description = DataDescription::new();
-        description.define(vec![0u8; 4 * word as usize].into_boxed_slice());
+        description.define(vec![0u8; 5 * word as usize].into_boxed_slice());
         description.set_align(u64::from(word));
         let slot = self.module.declare_data_in_data(slot, &mut description);
         description.write_data_addr(0, slot, 0);
@@ -462,10 +466,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
     }
 
     /// The descriptor of the closure `body` of the unit's file, defined on first use (D3 of
-    /// `closures`, D9 of `compose-transform`): four pointer-sized words. The address of the
+    /// `closures`, D9 of `compose-transform`): five pointer-sized words. The address of the
     /// closure's slot, written as a relocation to the imported `<closure symbol>#slot` so that
     /// a repointed slot is followed by every value built before; the environment's drop entry;
-    /// and the environment equality and duplicate entries of a keepable closure, or null.
+    /// the environment equality and duplicate entries of a keepable closure, or null; and the
+    /// kept-lambda record of a comparable closure, or null (D7 of
+    /// `comparable-borrowing-lambdas`).
     pub fn descriptor(&mut self, body: BodyId) -> Result<DataId, BackendError> {
         if let Some(id) = self.descriptors.get(&body) {
             return Ok(*id);
@@ -477,7 +483,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 .declare_data(&descriptor_symbol(&symbol), Linkage::Local, false, false)?;
         let mut description = DataDescription::new();
         let word = self.pointer.bytes();
-        description.define(vec![0u8; 4 * word as usize].into_boxed_slice());
+        description.define(vec![0u8; 5 * word as usize].into_boxed_slice());
         description.set_align(u64::from(word));
         let slot_global = self.module.declare_data_in_data(slot, &mut description);
         description.write_data_addr(0, slot_global, 0);
@@ -519,8 +525,111 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 description.write_function_addr(3 * word, duplicate);
             }
         }
+        // A closure capturing nothing is comparable by its descriptor alone; one the compose
+        // transform marked by its captures' identities (D7 of `comparable-borrowing-lambdas`).
+        let kept = if environment.captures.is_empty() {
+            Some(self.empty_kept_lambda()?)
+        } else if !self.file.bodies[body].capture_identities.is_empty() {
+            Some(self.kept_lambda(body)?)
+        } else {
+            None
+        };
+        if let Some(kept) = kept {
+            let kept = self.module.declare_data_in_data(kept, &mut description);
+            description.write_data_addr(4 * word, kept, 0);
+        }
         self.module.define_data(id, &description)?;
         self.descriptors.insert(body, id);
+        Ok(id)
+    }
+
+    /// The kept-lambda record of the comparable closure `body`, `<closure symbol>#kept-lambda`
+    /// (D7 of `comparable-borrowing-lambdas`): laid out as `prism_compose::KeptLambda`, the
+    /// slot type of its kept form (the shared fingerprint, the block's size and alignment, no
+    /// drop and no equality entry, and its name) and its identified, equals and keep entries.
+    fn kept_lambda(&mut self, body: BodyId) -> Result<DataId, BackendError> {
+        let layout = self
+            .layouts
+            .kept_lambda_layout(&self.file.bodies[body])
+            .map_err(|construct| {
+                BackendError::new(format!(
+                    "no layout for a kept lambda: {}",
+                    construct.description()
+                ))
+            })?;
+        let symbol = self.symbol(body).to_string();
+        let identified = if self.file.bodies[body]
+            .capture_identities
+            .contains(&prism_mir::CaptureIdentity::Version)
+        {
+            Some(self.environment_identified(body)?)
+        } else {
+            None
+        };
+        let equals = self.kept_environment_equality(body)?;
+        let keep = self.environment_keep(body)?;
+        self.kept_lambda_record(
+            &format!("{}#kept-lambda", symbol),
+            &format!("kept {}", symbol),
+            layout.size,
+            layout.align,
+            [identified, Some(equals), Some(keep)],
+        )
+    }
+
+    /// The kept-lambda record the unit's closures without captures share, `<unit>#kept-lambda`:
+    /// a block of the header alone, and no entries.
+    fn empty_kept_lambda(&mut self) -> Result<DataId, BackendError> {
+        if let Some(id) = self.empty_kept_lambda {
+            return Ok(id);
+        }
+        let word = self.pointer.bytes();
+        let id = self.kept_lambda_record(
+            &format!("{}#kept-lambda", self.name),
+            "kept lambda",
+            2 * word,
+            word,
+            [None, None, None],
+        )?;
+        self.empty_kept_lambda = Some(id);
+        Ok(id)
+    }
+
+    /// Defines the kept-lambda record `symbol`: a slot type named `name` of the shared
+    /// fingerprint, `size` and `align`, then the identified, equals and keep entries.
+    fn kept_lambda_record(
+        &mut self,
+        symbol: &str,
+        name: &str,
+        size: u32,
+        align: u32,
+        entries: [Option<FuncId>; 3],
+    ) -> Result<DataId, BackendError> {
+        let text = self.text(name)?;
+        let id = self
+            .module
+            .declare_data(symbol, Linkage::Local, false, false)?;
+        let word = self.pointer.bytes() as usize;
+        let mut bytes = vec![0u8; 32 + 9 * word];
+        for (index, part) in prism_compose::KEPT_LAMBDA_FINGERPRINT.iter().enumerate() {
+            bytes[8 * index..8 * index + 8].copy_from_slice(&part.to_le_bytes());
+        }
+        bytes[32..32 + word].copy_from_slice(&u64::from(size).to_le_bytes()[..word]);
+        bytes[32 + word..32 + 2 * word].copy_from_slice(&u64::from(align).to_le_bytes()[..word]);
+        bytes[32 + 5 * word..32 + 6 * word]
+            .copy_from_slice(&(name.len() as u64).to_le_bytes()[..word]);
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(word as u64);
+        let text = self.module.declare_data_in_data(text, &mut description);
+        description.write_data_addr((32 + 4 * word) as u32, text, 0);
+        for (index, entry) in entries.into_iter().enumerate() {
+            if let Some(entry) = entry {
+                let entry = self.module.declare_func_in_data(entry, &mut description);
+                description.write_function_addr((32 + (6 + index) * word) as u32, entry);
+            }
+        }
+        self.module.define_data(id, &description)?;
         Ok(id)
     }
 

@@ -337,6 +337,27 @@ pub static COMPOSE_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: false,
     },
     RuntimeFunction {
+        name: "prism_compose_lambda_keepable",
+        address: address(prism_compose_lambda_keepable as *const ()),
+        parameters: &[Pointer],
+        result: Some(I8),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_compose_keep_lambda",
+        address: address(prism_compose_keep_lambda as *const ()),
+        parameters: &[I64, Pointer, Pointer, I64],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_compose_kept_lambda",
+        address: address(prism_compose_kept_lambda as *const ()),
+        parameters: &[I64, I64, Pointer, Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
         name: "prism_compose_begin_remember",
         address: address(prism_compose_begin_remember as *const ()),
         parameters: &[I64],

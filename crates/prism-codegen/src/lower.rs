@@ -2206,6 +2206,37 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let destination = self.address(destination)?;
                 self.duplicate_function(destination, value, &ty)?;
             }
+            // A plain lambda is kept by its identity, through its closure's kept-lambda record
+            // (D8 of `comparable-borrowing-lambdas`): the operations pass the function value's
+            // address, and the function type's slot type that the kept block records.
+            Operation::KeepableLambda => {
+                let function = word(self, 0)?;
+                let keepable = self.call_runtime("prism_compose_lambda_keepable", &[function])?[0];
+                self.write_place(destination, Lowered::Scalar(keepable), false)?;
+            }
+            Operation::KeepLambda(ty) => {
+                let composer = word(self, 0)?;
+                let record = self.context.slot_type(ty)?;
+                let record = self.data(record);
+                let function = word(self, 1)?;
+                let passed = word(self, 2)?;
+                let result = self.call_runtime(
+                    "prism_compose_keep_lambda",
+                    &[composer, record, function, passed],
+                )?;
+                self.write_place(destination, Lowered::Scalar(result[0]), false)?;
+            }
+            Operation::KeptLambda { index, ty } => {
+                let composer = word(self, 0)?;
+                let record = self.context.slot_type(ty)?;
+                let record = self.data(record);
+                let index = self.builder.ins().iconst(types::I64, i64::from(*index));
+                let destination = self.address(destination)?;
+                self.call_runtime(
+                    "prism_compose_kept_lambda",
+                    &[composer, index, record, destination],
+                )?;
+            }
             Operation::BeginRemember | Operation::EndRemember => {
                 let composer = word(self, 0)?;
                 let name = match operation {

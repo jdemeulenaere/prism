@@ -201,6 +201,18 @@ impl Validator<'_> {
         if body.locals.len() <= body.argument_count + body.capture_count {
             self.report("fewer locals than arguments and captures".to_string());
         }
+        // A comparable closure identifies each of its captures, and only composed MIR has
+        // comparable closures (D9 of `comparable-borrowing-lambdas`).
+        if !body.capture_identities.is_empty()
+            && (self.file.phase != MirPhase::Composed
+                || body.capture_identities.len() != body.capture_count)
+        {
+            self.report(format!(
+                "{} capture identities for {} captures",
+                body.capture_identities.len(),
+                body.capture_count
+            ));
+        }
         // Capture modes are the borrow checker's: none as lowered, one per capture local once
         // elaborated (D10 of `borrowck-exclusivity`).
         let expected_modes = match self.file.phase {

@@ -1,0 +1,4 @@
+// expect: ok
+import /prism/core
+
+compose fun Count(n: () -> Int) { println(n()) }

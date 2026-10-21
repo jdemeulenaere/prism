@@ -174,6 +174,11 @@ pub struct Body {
     /// widened from, as the typed tree records it (D10 of `path-captures`), for diagnostics.
     /// Empty when no capture was widened.
     pub capture_widenings: Vec<Option<prism_typed_tree::Widening>>,
+    /// For a comparable closure with captures, how a composable keeping it identifies each
+    /// capture local, in capture order (D2 and D9 of `comparable-borrowing-lambdas`): set by the
+    /// compose transform on the borrowing closures a composable body gives to a plain function
+    /// parameter of a composable call. Empty for every other body.
+    pub capture_identities: Vec<CaptureIdentity>,
     /// The blocks; `bb0` is the entry.
     pub blocks: Arena<BlockId, BasicBlock>,
     /// The regions of a composable body that contain composable calls, each run in a group of
@@ -323,6 +328,33 @@ impl Body {
                 LocalKind::Return | LocalKind::Argument | LocalKind::Capture | LocalKind::DropFlag
             )
         })
+    }
+}
+
+/// How a composable that keeps a comparable closure identifies one of its captures (D2 of
+/// `comparable-borrowing-lambdas`). The closure borrows every capture, so its environment holds
+/// one pointer per capture local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptureIdentity {
+    /// A place reached through a reference: identified by its address, the environment's word,
+    /// with the version of a hidden capture.
+    Address,
+    /// A `Copy` value without borrows, a state object or a reference: identified by its value,
+    /// compared with `==` of its type (a state object and a reference by their word), and kept
+    /// as a copy.
+    Value,
+    /// A hidden version capture: an `Int` that must not be `0`, compared and kept as a value.
+    Version,
+}
+
+impl CaptureIdentity {
+    /// The identity's name in dumps.
+    pub fn name(self) -> &'static str {
+        match self {
+            CaptureIdentity::Address => "address",
+            CaptureIdentity::Value => "value",
+            CaptureIdentity::Version => "version",
+        }
     }
 }
 
@@ -1053,6 +1085,17 @@ pub enum ComposerOperation {
     Keepable,
     /// `(&function value) -> function value`: a duplicate of a keepable function value.
     Duplicate,
+    /// `(&function value) -> Bool`: whether a plain function value can be kept by its identity:
+    /// its closure is comparable and none of its versions is `0` (D6 of
+    /// `comparable-borrowing-lambdas`).
+    KeepableLambda,
+    /// `(composer, &function value, passed bits) -> Int`: keeps a plain function argument of
+    /// type `F` by its identity in the slot at the cursor, by the change bits as `Keep` does
+    /// (D8 of `comparable-borrowing-lambdas`).
+    KeepLambda(Type),
+    /// `(composer) -> F`: during a restart, the lambda of type `ty` kept in slot `index` of the
+    /// scope's group, calling the closure with the environment the slot holds.
+    KeptLambda { index: u32, ty: Type },
     /// `(composer)`: before a `remember` calculation that runs, opens the window whose state
     /// cells belong to the slot the result is stored in (D11 of `state-handles`).
     BeginRemember,
@@ -1079,6 +1122,9 @@ impl ComposerOperation {
             ComposerOperation::KeptVersion { .. } => "kept_version",
             ComposerOperation::Keepable => "keepable",
             ComposerOperation::Duplicate => "duplicate",
+            ComposerOperation::KeepableLambda => "keepable_lambda",
+            ComposerOperation::KeepLambda(_) => "keep_lambda",
+            ComposerOperation::KeptLambda { .. } => "kept_lambda",
             ComposerOperation::BeginRemember => "begin_remember",
             ComposerOperation::EndRemember => "end_remember",
         }
@@ -1091,7 +1137,9 @@ impl ComposerOperation {
             | ComposerOperation::SetSlot(ty)
             | ComposerOperation::Keep(ty)
             | ComposerOperation::KeptParameter { ty, .. }
-            | ComposerOperation::KeptVersion { ty, .. } => Some(ty),
+            | ComposerOperation::KeptVersion { ty, .. }
+            | ComposerOperation::KeepLambda(ty)
+            | ComposerOperation::KeptLambda { ty, .. } => Some(ty),
             _ => None,
         }
     }

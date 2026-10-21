@@ -105,24 +105,28 @@ static UNIT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_unit),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 static BOOL_DESCRIPTOR: Descriptor = Descriptor {
     slot: &BOOL_SLOT,
     drop_environment: Some(drop_bool),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 static TEXT_DESCRIPTOR: Descriptor = Descriptor {
     slot: &TEXT_SLOT,
     drop_environment: Some(drop_text),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 static INLINE_DESCRIPTOR: Descriptor = Descriptor {
     slot: &INLINE_SLOT,
     drop_environment: None,
     equals_environment: Some(inline_words_equal),
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 
 /// The environment equality entry of an inline environment of one `Copy` word, as generated
@@ -218,6 +222,7 @@ static PAIR_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_pair),
     equals_environment: Some(pairs_equal),
     duplicate_environment: Some(duplicate_pair),
+    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_pair(environment: *mut u8) {
@@ -700,6 +705,7 @@ macro_rules! policy_descriptor {
             drop_environment: None,
             equals_environment: Some(prism_rt_empty_environments_equal_entry),
             duplicate_environment: None,
+            kept_lambda: std::ptr::null(),
         };
     };
 }
@@ -1003,6 +1009,7 @@ static STEP_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: None,
     equals_environment: Some(prism_rt_empty_environments_equal_entry),
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 
 /// The element measurer of Rust trees and apps: the steps of the built-in layout modifiers,

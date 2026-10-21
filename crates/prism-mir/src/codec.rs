@@ -1038,6 +1038,26 @@ impl Codec for CaptureMode {
     }
 }
 
+impl Codec for crate::mir::CaptureIdentity {
+    fn encode(&self, encoder: &mut Encoder) {
+        use crate::mir::CaptureIdentity as Identity;
+        encoder.u8(match self {
+            Identity::Address => 0,
+            Identity::Value => 1,
+            Identity::Version => 2,
+        });
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        use crate::mir::CaptureIdentity as Identity;
+        Some(match decoder.u8()? {
+            0 => Identity::Address,
+            1 => Identity::Value,
+            2 => Identity::Version,
+            _ => return None,
+        })
+    }
+}
+
 impl Codec for LocalKind {
     fn encode(&self, encoder: &mut Encoder) {
         encoder.u8(match self {
@@ -1529,6 +1549,16 @@ impl Codec for crate::mir::ComposerOperation {
                 index.encode(encoder);
                 ty.encode(encoder);
             }
+            Operation::KeepableLambda => encoder.u8(24),
+            Operation::KeepLambda(ty) => {
+                encoder.u8(25);
+                ty.encode(encoder);
+            }
+            Operation::KeptLambda { index, ty } => {
+                encoder.u8(26);
+                index.encode(encoder);
+                ty.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1559,6 +1589,12 @@ impl Codec for crate::mir::ComposerOperation {
             19 => Operation::BeginRemember,
             20 => Operation::EndRemember,
             23 => Operation::KeptVersion {
+                index: decoder.decode()?,
+                ty: decoder.decode()?,
+            },
+            24 => Operation::KeepableLambda,
+            25 => Operation::KeepLambda(decoder.decode()?),
+            26 => Operation::KeptLambda {
                 index: decoder.decode()?,
                 ty: decoder.decode()?,
             },
@@ -1944,6 +1980,7 @@ impl Codec for Body {
             capture_modes,
             ownership_reason,
             capture_widenings,
+            capture_identities,
             blocks,
             groups,
             origin,
@@ -1964,6 +2001,7 @@ impl Codec for Body {
         capture_modes.encode(encoder);
         ownership_reason.encode(encoder);
         capture_widenings.encode(encoder);
+        capture_identities.encode(encoder);
         blocks.encode(encoder);
         groups.encode(encoder);
         origin.encode(encoder);
@@ -1983,6 +2021,7 @@ impl Codec for Body {
             capture_modes: decoder.decode()?,
             ownership_reason: decoder.decode()?,
             capture_widenings: decoder.decode()?,
+            capture_identities: decoder.decode()?,
             blocks: decoder.decode()?,
             groups: decoder.decode()?,
             origin: decoder.decode()?,

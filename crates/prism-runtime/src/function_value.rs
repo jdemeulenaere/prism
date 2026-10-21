@@ -5,12 +5,13 @@
 //! A function value is 16 bytes (D2 and D3 of `closures`): the address of its closure's
 //! descriptor, never null, and its environment word, which is the address of its environment,
 //! null when the closure captures nothing, or the environment itself when it fits in one word
-//! (D9 of `escaping-closures`). A descriptor is four words (D9 of `compose-transform`): the
+//! (D9 of `escaping-closures`). A descriptor is five words (D9 of `compose-transform`): the
 //! address of the function-table slot of the closure's code; the environment's drop entry, or
 //! null when the environment is borrowed or held inline; the environment equality entry of a
-//! keepable closure, or null when the closure is not keepable; and the duplicate entry of a
-//! keepable closure whose environment is allocated, or null. Closure code takes `(result?,
-//! environment, parameters...)` with the host's C calling convention.
+//! keepable closure, or null when the closure is not keepable; the duplicate entry of a
+//! keepable closure whose environment is allocated, or null; and the kept-lambda record of a
+//! comparable closure, or null (D7 of `comparable-borrowing-lambdas`). Closure code takes
+//! `(result?, environment, parameters...)` with the host's C calling convention.
 //!
 //! Calls load the code from the slot each time, so a slot repointed by a hot reload is followed
 //! by every value built before it. Nothing here keeps a code address.
@@ -34,6 +35,11 @@ pub struct Descriptor {
     /// the environment's address and giving a new allocation holding a copy of its captures;
     /// null when a copy of the environment word is a duplicate.
     pub duplicate_environment: Option<unsafe extern "C" fn(*const u8) -> *mut u8>,
+    /// The kept-lambda record of a comparable closure, which the compose runtime reads when a
+    /// composable keeps the closure given to a plain function parameter by its identity; null
+    /// when the closure is not comparable (D7 of `comparable-borrowing-lambdas`). Opaque here:
+    /// only `prism-compose` knows its layout.
+    pub kept_lambda: *const u8,
 }
 
 impl Descriptor {
@@ -45,6 +51,7 @@ impl Descriptor {
             drop_environment: None,
             equals_environment: None,
             duplicate_environment: None,
+            kept_lambda: std::ptr::null(),
         }
     }
 }
@@ -438,6 +445,7 @@ mod tests {
             drop_environment: Some(drop_pair),
             equals_environment: Some(pairs_equal),
             duplicate_environment: Some(duplicate_pair),
+            kept_lambda: std::ptr::null(),
         };
         let pair = |a: i64, b: i64| FunctionValue {
             descriptor: &allocated,

@@ -2368,6 +2368,37 @@ fn entries_of_closures() {
     assert!(!dump.contains("main::main#closure1#duplicate-environment"));
 }
 
+/// code-generation: "Entries of a comparable closure" (`comparable-borrowing-lambdas`): the
+/// lambda a composable gives to a plain function parameter of a composable has a kept-lambda
+/// record with its three entries, and one given to a plain function has none.
+#[test]
+fn entries_of_a_comparable_closure() {
+    let directory = single_file(
+        "comparable_closure_entries",
+        "import /prism/core
+import /prism/compose/runtime
+         compose fun Count(n: () -> Int) {}
+         fun run(f: () -> Int): Int = f()
+         compose fun Screen(items: &State<List<String>>) { val list = &items.value; Count(n = { list.size }); println(run { list.size }) }
+",
+    );
+    let output = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let dump = stdout(&output);
+    for entry in [
+        "identified-environment",
+        "equals-kept-environment",
+        "keep-environment",
+    ] {
+        assert!(
+            dump.contains(&format!("function main::Screen#closure0#{}\n", entry)),
+            "{}",
+            dump
+        );
+        assert!(!dump.contains(&format!("main::Screen#closure1#{}", entry)));
+    }
+}
+
 /// execution: "Events without headless mode": `--events` needs `--headless`, and nothing runs.
 #[test]
 fn events_without_headless_mode() {

@@ -259,50 +259,9 @@ impl<'a> Rewriter<'a> {
     /// For a composable closure, appends one `Int` capture local per hidden version capture
     /// after its captures, renumbering every later local (D6 of `strong-skipping`).
     fn add_hidden_captures(&mut self) {
-        let hidden = self.hidden.of_body(self.id);
-        if hidden.is_empty() {
-            return;
-        }
-        let first_capture = self.body.argument_count + 1;
-        let first = first_capture + self.body.capture_count;
-        renumber_locals(&mut self.body, first, hidden.len());
-        let old = std::mem::take(&mut self.body.locals).into_vec();
-        let mut locals = Arena::new();
-        let mut old = old.into_iter();
-        for _ in 0..first {
-            locals.alloc(old.next().expect("the arguments and the captures"));
-        }
-        for capture in hidden {
-            let captured = LocalId((first_capture + capture.capture) as u32);
-            let name = locals[captured].name.clone().unwrap_or_default();
-            let local = locals.alloc(LocalDeclaration {
-                ty: Type::Int,
-                kind: LocalKind::Capture,
-                mutable: false,
-                name: Some(format!("$version({})", name)),
-                binding: None,
-                parameter_kind: ParameterKind::Plain,
-                span: self.span,
-            });
-            self.hidden_locals.push((captured, local, capture.kind));
-        }
-        for local in old {
-            locals.alloc(local);
-        }
-        self.body.locals = locals;
-        let widened = self.body.capture_widenings.len() == self.body.capture_count;
-        self.body.capture_count += hidden.len();
-        let mode = if crate::identity::HiddenCaptures::owns_captures(self.file, self.id) {
-            prism_mir::CaptureMode::Owned
-        } else {
-            prism_mir::CaptureMode::Shared
-        };
-        for _ in hidden {
-            self.body.capture_modes.push(mode);
-            if widened {
-                self.body.capture_widenings.push(None);
-            }
-        }
+        let hidden = self.hidden.of_body(self.id).to_vec();
+        let owning = crate::identity::HiddenCaptures::owns_captures(self.file, self.id);
+        self.hidden_locals = append_hidden_capture_locals(&mut self.body, &hidden, owning);
     }
 
     /// Finds the versions of the reference locals that reach borrowed arguments and hidden
@@ -1507,8 +1466,15 @@ impl<'a> Rewriter<'a> {
             for &index in &functions {
                 let keepable = self.temporary(Type::Bool);
                 let borrow = self.parameter_borrow(index);
+                // A plain lambda is kept by its identity when its closure is comparable and none
+                // of its versions is `0` (D6 of `comparable-borrowing-lambdas`).
+                let operation = if self.is_lambda_parameter(index) {
+                    ComposerOperation::KeepableLambda
+                } else {
+                    ComposerOperation::Keepable
+                };
                 self.operation(
-                    ComposerOperation::Keepable,
+                    operation,
                     vec![Operand::Move(Place::local(borrow), span)],
                     vec![self.body.locals[borrow].ty.clone()],
                     Place::local(keepable),
@@ -1617,6 +1583,13 @@ impl<'a> Rewriter<'a> {
         restarted
     }
 
+    /// Whether declared parameter `index` is a plain function parameter, kept by its lambda's
+    /// identity (D1 of `comparable-borrowing-lambdas`).
+    fn is_lambda_parameter(&self, index: usize) -> bool {
+        let local = &self.body.locals[LocalId((index + 1) as u32)];
+        crate::stability::is_lambda_parameter(&local.ty, local.parameter_kind)
+    }
+
     /// A shared borrow of declared parameter `index`, in a new temporary.
     fn parameter_borrow(&mut self, index: usize) -> LocalId {
         let ty = self.declared_type(index);
@@ -1679,6 +1652,36 @@ impl<'a> Rewriter<'a> {
             Rvalue::Bits(BitOperator::And, self.copy(passed), Self::int(3)),
             span,
         );
+        if self.is_lambda_parameter(index) {
+            // A plain lambda is kept by its identity, its closure and captures, in a block the
+            // runtime compares and fills (D4 and D8 of `comparable-borrowing-lambdas`).
+            let result = self.temporary(Type::Int);
+            let borrow = self.parameter_borrow(index);
+            let borrow_type = self.body.locals[borrow].ty.clone();
+            let composer = self.composer();
+            self.operation(
+                ComposerOperation::KeepLambda(ty),
+                vec![
+                    composer,
+                    Operand::Move(Place::local(borrow), span),
+                    self.copy(passed),
+                ],
+                vec![Type::Int, borrow_type, Type::Int],
+                Place::local(result),
+                span,
+            );
+            self.assign(
+                bits,
+                Rvalue::Bits(BitOperator::And, self.copy(result), Self::int(3)),
+                span,
+            );
+            self.assign(
+                dirty,
+                Rvalue::Bits(BitOperator::Or, self.copy(dirty), self.copy(result)),
+                span,
+            );
+            return;
+        }
         if let Some(version) = self.identity_version(index) {
             // A borrow is kept as its identity, its address and version, compared by its two
             // words (D7 of `strong-skipping`).
@@ -1914,6 +1917,63 @@ struct IntrinsicCall {
     destination: Place,
     target: Option<BlockId>,
     span: Span,
+}
+
+/// Appends one `Int` capture local, `$version(<path>)`, per hidden version capture of the closure
+/// `body` after its captures, renumbering every later local, with the capture mode its closure
+/// takes them by (D6 of `strong-skipping`, D3 of `comparable-borrowing-lambdas`). Gives, per
+/// hidden capture, the capture local it versions, its own local and its kind.
+pub(crate) fn append_hidden_capture_locals(
+    body: &mut Body,
+    hidden: &[crate::identity::HiddenCapture],
+    owning: bool,
+) -> Vec<(LocalId, LocalId, HiddenKind)> {
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let span = body.span;
+    let first_capture = body.argument_count + 1;
+    let first = first_capture + body.capture_count;
+    renumber_locals(body, first, hidden.len());
+    let old = std::mem::take(&mut body.locals).into_vec();
+    let mut locals = Arena::new();
+    let mut old = old.into_iter();
+    for _ in 0..first {
+        locals.alloc(old.next().expect("the arguments and the captures"));
+    }
+    let mut added = Vec::with_capacity(hidden.len());
+    for capture in hidden {
+        let captured = LocalId((first_capture + capture.capture) as u32);
+        let name = locals[captured].name.clone().unwrap_or_default();
+        let local = locals.alloc(LocalDeclaration {
+            ty: Type::Int,
+            kind: LocalKind::Capture,
+            mutable: false,
+            name: Some(format!("$version({})", name)),
+            binding: None,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        added.push((captured, local, capture.kind));
+    }
+    for local in old {
+        locals.alloc(local);
+    }
+    body.locals = locals;
+    let widened = body.capture_widenings.len() == body.capture_count;
+    body.capture_count += hidden.len();
+    let mode = if owning {
+        prism_mir::CaptureMode::Owned
+    } else {
+        prism_mir::CaptureMode::Shared
+    };
+    for _ in hidden {
+        body.capture_modes.push(mode);
+        if widened {
+            body.capture_widenings.push(None);
+        }
+    }
+    added
 }
 
 /// Renumbers every local of `body` from `first` on by `by`, in its blocks: places, operands,

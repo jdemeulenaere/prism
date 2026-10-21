@@ -8,7 +8,8 @@
 //! only the runtime's own allocations are counted.
 
 use prism_compose::test_support::{
-    descriptor, framed_pair, inline_function, inline_word, pair_descriptor, slot_type,
+    descriptor, framed_pair, inline_function, inline_word, kept_lambda_descriptor, pair_descriptor,
+    slot_type,
 };
 use prism_compose::{invalidate, Composer, Composition, GroupKind, Handle, NodeTree, States};
 use prism_runtime::Descriptor;
@@ -26,6 +27,10 @@ thread_local! {
     static STATE: Cell<(u64, usize)> = const { Cell::new((0, 0)) };
     static HOLDER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
     static PAIR: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
+    static KEEPER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
+    static LAMBDA: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
+    static LAMBDA_TYPE: Cell<usize> = const { Cell::new(0) };
+    static CAPTURED: Cell<i64> = const { Cell::new(0) };
 }
 
 fn count() {
@@ -227,4 +232,72 @@ fn rebuilding_equal_handlers_allocates_nothing() {
     );
     Composition::dispose(composition).unwrap();
     assert_eq!(prism_compose::handlers::live_count(), 0);
+}
+
+/// One lambda keeper: a restart group that keeps a lambda whose environment, two pointers at a
+/// value and a version, is built in the frame, as a composable keeps a borrowing lambda given
+/// to a plain function parameter (D4 of `comparable-borrowing-lambdas`).
+fn keeper(k: Composer, index: u64) {
+    k.start_group(GroupKind::Restart, 4, 0).unwrap();
+    let (value, version) = (CAPTURED.with(Cell::get) + index as i64, 2i64);
+    let environment = [&value as *const i64, &version as *const i64];
+    let function = prism_runtime::FunctionValue {
+        descriptor: LAMBDA.with(Cell::get).unwrap(),
+        environment: environment.as_ptr() as *mut u8,
+    };
+    let function_type = LAMBDA_TYPE.with(Cell::get) as *const prism_compose::SlotType;
+    let bits = unsafe { k.keep_lambda(function_type, &function, 0) }.unwrap();
+    std::hint::black_box(bits);
+    let restart = inline_function(KEEPER.with(Cell::get).unwrap(), index);
+    k.end_restart_group(restart).unwrap();
+}
+
+unsafe extern "C" fn keeper_code(environment: *mut u8, composer: u64) {
+    keeper(Composer(composer), inline_word(environment));
+}
+
+unsafe extern "C" fn keepers_code(_: *mut u8, composer: u64) {
+    for index in 0..CHILDREN {
+        keeper(Composer(composer), index);
+    }
+}
+
+unsafe extern "C" fn lambda_code(_: *mut u8, _: u64) {}
+
+/// compose: "Kept lambdas in steady state" (D4 of `comparable-borrowing-lambdas`): 1,000
+/// restart groups each keep a lambda; 100 passes give each the same lambda, then 100 give each
+/// a lambda of the same closure with another capture, which is kept in place: neither series
+/// allocates or frees after its first passes.
+#[test]
+fn kept_lambdas_allocate_nothing_in_steady_state() {
+    KEEPER.with(|keeper| keeper.set(Some(descriptor(keeper_code))));
+    LAMBDA.with(|lambda| lambda.set(Some(kept_lambda_descriptor(lambda_code))));
+    let function_type = slot_type::<[u64; 2]>("() -> Int");
+    LAMBDA_TYPE.with(|ty| ty.set(function_type as *const _ as usize));
+    let root = descriptor(keepers_code);
+    let composition =
+        Composition::start(Box::new(NodeTree::new()), inline_function(root, 0)).unwrap();
+    let root_scope = Composition::root_scope(composition).unwrap();
+    for changing in [false, true] {
+        let mut counts = Vec::with_capacity(100);
+        for pass in 0..100 {
+            if changing {
+                CAPTURED.with(|captured| captured.set(pass + 1));
+            }
+            EVENTS.with(|events| events.set(0));
+            COUNTING.with(|counting| counting.set(true));
+            invalidate(root_scope);
+            let ran = Composition::recompose(composition).unwrap();
+            COUNTING.with(|counting| counting.set(false));
+            assert!(ran);
+            counts.push(EVENTS.with(Cell::get));
+        }
+        assert!(
+            counts[2..].iter().all(|count| *count == 0),
+            "allocations and frees per pass, captures changing: {}: {:?}",
+            changing,
+            counts
+        );
+    }
+    Composition::dispose(composition).unwrap();
 }

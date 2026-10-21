@@ -53,6 +53,6 @@ pub use composition::{active_composer, Composition, RootContent};
 pub use functions::{compose_function, COMPOSE_FUNCTIONS};
 pub use group::GroupKind;
 pub use handle::{Arena, Handle};
-pub use slot::{Slot, SlotType};
+pub use slot::{KeptLambda, Slot, SlotType, KEPT_LAMBDA_FINGERPRINT, KEPT_LAMBDA_HEADER};
 pub use state::{finish_report, StateError, States};
 pub use thread::{active_composition, active_scope, live_compositions_report, live_objects_report};

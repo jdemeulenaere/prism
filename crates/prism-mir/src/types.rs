@@ -197,6 +197,7 @@ mod tests {
             capture_modes: Vec::new(),
             ownership_reason: None,
             capture_widenings: Vec::new(),
+            capture_identities: Vec::new(),
             blocks: Arena::new(),
             groups: Arena::new(),
             origin: None,

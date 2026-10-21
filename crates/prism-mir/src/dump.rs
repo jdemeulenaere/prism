@@ -137,6 +137,15 @@ impl MirFile {
                 .unwrap();
             }
         }
+        // A comparable closure's capture identities (D9 of `comparable-borrowing-lambdas`).
+        if !body.capture_identities.is_empty() {
+            let identities: Vec<&str> = body
+                .capture_identities
+                .iter()
+                .map(|identity| identity.name())
+                .collect();
+            writeln!(out, "  comparable [{}]", identities.join(", ")).unwrap();
+        }
         for (local, declaration) in body.locals.iter() {
             let name = match &declaration.name {
                 Some(name) => format!(" {}", name),
@@ -507,10 +516,15 @@ fn composer_operation(operation: &crate::mir::ComposerOperation) -> String {
         | Operation::StartMovableGroup { key } => {
             format!(" key 0x{:016x} /* {} */", key.hash, key.label)
         }
-        Operation::Changed(ty) | Operation::SetSlot(ty) | Operation::Keep(ty) => {
+        Operation::Changed(ty)
+        | Operation::SetSlot(ty)
+        | Operation::Keep(ty)
+        | Operation::KeepLambda(ty) => {
             format!("<{}>", ty.qualified())
         }
-        Operation::KeptParameter { index, ty } | Operation::KeptVersion { index, ty } => {
+        Operation::KeptParameter { index, ty }
+        | Operation::KeptVersion { index, ty }
+        | Operation::KeptLambda { index, ty } => {
             format!(" {}<{}>", index, ty.qualified())
         }
         _ => String::new(),
@@ -652,6 +666,7 @@ pub(crate) mod tests {
             capture_modes: Vec::new(),
             ownership_reason: None,
             capture_widenings: Vec::new(),
+            capture_identities: Vec::new(),
             blocks,
             groups: Arena::new(),
             origin: None,

@@ -64,6 +64,48 @@ impl SlotType {
     }
 }
 
+/// The static record of a comparable closure, which its descriptor's fifth word names (D7 of
+/// `comparable-borrowing-lambdas`): the slot type of its kept form and three entries generated
+/// for the closure. A kept lambda is a block of `slot_type.size` bytes holding the slot type of
+/// the parameter's function type, the closure's descriptor, an environment of the closure's
+/// layout, at [`KEPT_LAMBDA_HEADER`], and the copies its environment points at, so the
+/// descriptor and the environment form a function value calling the closure.
+#[repr(C)]
+#[derive(Debug)]
+pub struct KeptLambda {
+    /// The kept form's slot type: [`KEPT_LAMBDA_FINGERPRINT`], the block's size and
+    /// alignment, no drop and no equality entry.
+    pub slot_type: SlotType,
+    /// Gives 1 when none of an environment's version captures is `0`; `None` when the closure
+    /// has none.
+    pub identified: Option<unsafe extern "C" fn(*const u8) -> u8>,
+    /// Gives 1 when a kept environment holds the same captures as an environment; `None` when
+    /// the closure captures nothing.
+    pub equals: Option<unsafe extern "C" fn(*const u8, *const u8) -> u8>,
+    /// Fills a kept environment from an environment; `None` when the closure captures
+    /// nothing.
+    pub keep: Option<unsafe extern "C" fn(*mut u8, *const u8)>,
+}
+
+// SAFETY: a kept-lambda record is static, read-only data.
+unsafe impl Sync for KeptLambda {}
+unsafe impl Send for KeptLambda {}
+
+/// The fingerprint every kept-lambda record's slot type shares, a fixed constant that a
+/// structural fingerprint, a BLAKE3 hash, matches only by collision: blocks of two closures with the same size may overwrite each
+/// other, since they hold plain bytes that every keep writes whole, and a restart checks the
+/// function type recorded in the block, not the closure (D7 of `comparable-borrowing-lambdas`).
+pub const KEPT_LAMBDA_FINGERPRINT: [u64; 4] = [
+    0x6b65_7074_2d6c_616d,
+    0x6264_6120_7072_6973,
+    0x6d20_6b65_7074_206c,
+    0x616d_6264_6120_0001,
+];
+
+/// The offset of a kept lambda's environment in its block: after the slot type of the
+/// parameter's function type and the closure's descriptor.
+pub const KEPT_LAMBDA_HEADER: usize = 16;
+
 /// One slot of a group.
 #[derive(Debug)]
 pub enum Slot {
@@ -93,6 +135,19 @@ impl Slot {
         Slot::Typed {
             slot_type,
             value,
+            handlers: None,
+        }
+    }
+
+    /// A typed slot of `slot_type` whose new block the caller fills before anything reads it.
+    ///
+    /// # Safety
+    ///
+    /// `slot_type` must be a valid record of a type without a drop entry.
+    pub unsafe fn typed_uninitialized(slot_type: *const SlotType) -> Slot {
+        Slot::Typed {
+            slot_type,
+            value: allocate_block(&*slot_type),
             handlers: None,
         }
     }

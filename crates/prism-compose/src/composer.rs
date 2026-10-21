@@ -11,7 +11,7 @@
 use crate::applier::NodeHandle;
 use crate::group::{Group, GroupKind};
 use crate::handle::Handle;
-use crate::slot::{Slot, SlotType};
+use crate::slot::{KeptLambda, Slot, SlotType, KEPT_LAMBDA_FINGERPRINT, KEPT_LAMBDA_HEADER};
 use crate::thread::{with_state, ActivePass, Frame, FrameKind, GroupKey, KeyMap, Release, State};
 use prism_runtime::FunctionValue;
 
@@ -324,6 +324,150 @@ impl Composer {
         }
     }
 
+    /// Keeps the plain function value at `function`, an argument of type `function_type` of a
+    /// skippable composable, by its identity in the slot at the cursor, by the change bits
+    /// `passed` as [`Composer::keep`] does (D8 of `comparable-borrowing-lambdas`): the slot is
+    /// a block of the closure's kept-lambda record holding `function_type`, the descriptor and
+    /// a kept environment. Uncertain compares the descriptor and then the captures through the
+    /// record's equality entry, different stores the lambda, and same or static read past the
+    /// kept slot, storing it when missing, except in the pass after a reload, which compares.
+    /// Storing overwrites a block of the same size in place and allocates only for a new slot.
+    /// The function value stays the caller's.
+    ///
+    /// # Safety
+    ///
+    /// `function_type` must be a valid record and `function` a live function value whose
+    /// descriptor names a kept-lambda record, as [`lambda_keepable`] checks.
+    pub unsafe fn keep_lambda(
+        self,
+        function_type: *const SlotType,
+        function: *const FunctionValue,
+        passed: i64,
+    ) -> ComposeResult<i64> {
+        let lambda = Lambda::of(function_type, function)?;
+        match passed & 3 {
+            UNCERTAIN => Ok(if self.lambda_changed(&lambda)? {
+                DIFFERENT | KEEP_CHANGED
+            } else {
+                SAME
+            }),
+            DIFFERENT => {
+                with_state(|state| -> ComposeResult<()> {
+                    slot_position(state, self)?;
+                    lambda.store(state);
+                    Ok(())
+                })?;
+                Ok(DIFFERENT | KEEP_CHANGED)
+            }
+            known => {
+                let compare = with_state(|state| -> ComposeResult<bool> {
+                    if check(state, self)?.compare_kept_arguments {
+                        return Ok(true);
+                    }
+                    let (group, cursor) = slot_position(state, self)?;
+                    let slots = &state.groups.get(group).unwrap().slots;
+                    let kept = lambda.kept_in(slots.get(cursor));
+                    if kept.is_some_and(|block| lambda.has_header(block)) {
+                        advance(state);
+                    } else {
+                        lambda.store(state);
+                    }
+                    Ok(false)
+                })?;
+                if compare && self.lambda_changed(&lambda)? {
+                    return Ok(DIFFERENT | KEEP_CHANGED);
+                }
+                Ok(known)
+            }
+        }
+    }
+
+    /// Compares `lambda` with the kept lambda at the cursor: `false` when it is kept there with
+    /// the same function type, descriptor and captures, moving past it; otherwise `true` after
+    /// storing it there. The equality entry is program code (an `equals` operator of a
+    /// captured value), so it runs outside the runtime's state.
+    unsafe fn lambda_changed(self, lambda: &Lambda) -> ComposeResult<bool> {
+        let kept = with_state(|state| -> ComposeResult<Option<*mut u8>> {
+            let (group, cursor) = slot_position(state, self)?;
+            let slots = &state.groups.get(group).unwrap().slots;
+            Ok(lambda
+                .kept_in(slots.get(cursor))
+                .filter(|block| lambda.has_header(*block)))
+        })?;
+        let equal = match kept {
+            Some(block) => match (*lambda.record).equals {
+                Some(equals) => {
+                    equals(
+                        block.add(KEPT_LAMBDA_HEADER),
+                        (*lambda.function).environment,
+                    ) != 0
+                }
+                None => true,
+            },
+            None => false,
+        };
+        with_state(|state| -> ComposeResult<bool> {
+            let (group, cursor) = slot_position(state, self)?;
+            let slots = &state.groups.get(group).unwrap().slots;
+            if equal && kept.is_some() && lambda.kept_in(slots.get(cursor)) == kept {
+                advance(state);
+                Ok(false)
+            } else {
+                lambda.store(state);
+                Ok(true)
+            }
+        })
+    }
+
+    /// During a restart, before the restart function starts a group, the lambda kept in slot
+    /// `index` of the restarted scope's group, written to `destination` as a function value of
+    /// the closure's descriptor and the block's environment (D4 of
+    /// `comparable-borrowing-lambdas`). The slot must hold a kept lambda recorded for
+    /// `function_type`; otherwise, and outside a restart, the misuse `no slot to read`, so a
+    /// slot kept for another function type is never called with this one's signature.
+    ///
+    /// # Safety
+    ///
+    /// `function_type` must be a valid record and `destination` writable for a function value.
+    pub unsafe fn kept_lambda(
+        self,
+        index: usize,
+        function_type: *const SlotType,
+        destination: *mut FunctionValue,
+    ) -> ComposeResult<()> {
+        let block = with_state(|state| -> ComposeResult<*mut u8> {
+            check(state, self)?;
+            let frame = state.frames.last().unwrap();
+            if frame.kind != FrameKind::Window {
+                return Err(NO_SLOT);
+            }
+            let slots = &state.groups.get(frame.window_scope).unwrap().slots;
+            match slots.get(index) {
+                Some(Slot::Typed {
+                    slot_type, value, ..
+                }) if (**slot_type).fingerprint == KEPT_LAMBDA_FINGERPRINT
+                    && (**slot_type).size >= KEPT_LAMBDA_HEADER =>
+                {
+                    let recorded = value.cast::<*const SlotType>().read();
+                    if (*recorded).matches(&*function_type) {
+                        Ok(*value)
+                    } else {
+                        Err(NO_SLOT)
+                    }
+                }
+                _ => Err(NO_SLOT),
+            }
+        })?;
+        destination.write(FunctionValue {
+            descriptor: block
+                .add(8)
+                .cast::<*const prism_runtime::Descriptor>()
+                .read(),
+            environment: block.add(KEPT_LAMBDA_HEADER),
+        });
+        Ok(())
+    }
+
     /// During a restart, before the restart function starts a group, the address of the value
     /// of slot `index` of the restarted scope's group when that slot has `slot_type`: how a
     /// restart function reads the arguments its composable kept (D10 of `compose-transform`).
@@ -488,6 +632,111 @@ pub(crate) fn invalidate_in(state: &mut State, scope: Handle) {
             record.queue.push(scope);
         }
         _ => {}
+    }
+}
+
+/// Whether the plain function value at `function` can be kept by its identity: its descriptor
+/// names a kept-lambda record, and none of its versions is `0` (D6 of
+/// `comparable-borrowing-lambdas`). The record's entry is generated code that only reads the
+/// environment.
+///
+/// # Safety
+///
+/// `function` must be a live function value.
+pub unsafe fn lambda_keepable(function: *const FunctionValue) -> bool {
+    let record = (*(*function).descriptor).kept_lambda.cast::<KeptLambda>();
+    if record.is_null() {
+        return false;
+    }
+    match (*record).identified {
+        Some(identified) => identified((*function).environment) != 0,
+        None => true,
+    }
+}
+
+/// A lambda being kept: the parameter's function type, the function value and its closure's
+/// kept-lambda record.
+struct Lambda {
+    function_type: *const SlotType,
+    function: *const FunctionValue,
+    record: *const KeptLambda,
+}
+
+impl Lambda {
+    unsafe fn of(
+        function_type: *const SlotType,
+        function: *const FunctionValue,
+    ) -> ComposeResult<Lambda> {
+        let record = (*(*function).descriptor).kept_lambda.cast::<KeptLambda>();
+        if record.is_null() {
+            return Err(Misuse("a lambda that cannot be kept"));
+        }
+        Ok(Lambda {
+            function_type,
+            function,
+            record,
+        })
+    }
+
+    /// The slot type of the lambda's kept form.
+    fn slot_type(&self) -> *const SlotType {
+        // SAFETY: the record is valid static data.
+        unsafe { &(*self.record).slot_type }
+    }
+
+    /// The block of `slot` when it is a kept lambda of the same size as this one's.
+    unsafe fn kept_in(&self, slot: Option<&Slot>) -> Option<*mut u8> {
+        slot.and_then(|slot| slot.typed_match(self.slot_type()))
+    }
+
+    /// Whether `block` records this lambda's function type and descriptor.
+    unsafe fn has_header(&self, block: *mut u8) -> bool {
+        let recorded = block.cast::<*const SlotType>().read();
+        let descriptor = block
+            .add(8)
+            .cast::<*const prism_runtime::Descriptor>()
+            .read();
+        (*recorded).matches(&*self.function_type) && descriptor == (*self.function).descriptor
+    }
+
+    /// Stores the lambda at the cursor of the innermost open group and moves past it: over a
+    /// block of the same size in place, else in a new slot, any slot there forgotten until the
+    /// end of the pass. The record's keep entry only copies memory, so it runs inside the
+    /// runtime's state.
+    unsafe fn store(&self, state: &mut State) {
+        let frame = *state.frames.last().unwrap();
+        let cursor = frame.slot_cursor as usize;
+        let slots = &mut state.groups.get_mut(frame.group).unwrap().slots;
+        let block = match slots.get_mut(cursor) {
+            Some(slot) => match slot.typed_match(self.slot_type()) {
+                Some(block) => block,
+                None => {
+                    let old = std::mem::replace(slot, Slot::typed_uninitialized(self.slot_type()));
+                    let block = slot
+                        .typed_match(self.slot_type())
+                        .expect("the slot just made");
+                    state.releases.push_back(Release::Slot(old));
+                    block
+                }
+            },
+            None => {
+                let slot = Slot::typed_uninitialized(self.slot_type());
+                let block = slot
+                    .typed_match(self.slot_type())
+                    .expect("the slot just made");
+                slots.push(slot);
+                block
+            }
+        };
+        block.cast::<*const SlotType>().write(self.function_type);
+        block
+            .add(8)
+            .cast::<*const prism_runtime::Descriptor>()
+            .write((*self.function).descriptor);
+        if let Some(keep) = (*self.record).keep {
+            keep(block.add(KEPT_LAMBDA_HEADER), (*self.function).environment);
+        }
+        advance(state);
     }
 }
 

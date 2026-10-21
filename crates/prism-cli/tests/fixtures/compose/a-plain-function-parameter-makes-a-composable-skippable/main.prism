@@ -1,0 +1,5 @@
+// expect: ok
+compose fun N(f: () -> Int) {}
+compose fun O(f: (() -> Int)?) {}
+compose fun P(f: compose () -> Int) {}
+compose fun Q(n: Int, f: (Int) -> Bool) {}

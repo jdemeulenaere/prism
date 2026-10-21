@@ -11,7 +11,9 @@
 //! `attached` function type that is not composable, or a nullable of one: an `escaping` value
 //! is kept when it is *keepable*, which only its descriptor says, at run time (D9), and an
 //! `attached` one always, as its handle, a `Copy` word compared by identity (D14 of
-//! `shareable-handlers`). By-value values that
+//! `shareable-handlers`); or when it is a plain function type that is not composable and not
+//! nullable, kept by the identity of its lambda when the lambda is comparable, at run time (D1
+//! of `comparable-borrowing-lambdas`). By-value values that
 //! are not `Copy`, `&mut` borrows and composable content lambdas cannot be kept: a restart
 //! could pass them again only by cloning or aliasing. Deciding it costs one marker or
 //! capture-function lookup per parameter type, and nothing reads fields, bodies or other files.
@@ -29,7 +31,7 @@ pub fn is_keepable(ty: &Type, kind: ParameterKind, types: &TypeTable) -> bool {
         return !is_composable_function(ty);
     }
     if is_function_parameter(ty) {
-        return kind.keeps() && !is_composable_function(ty);
+        return !is_composable_function(ty) && (kind.keeps() || is_lambda_parameter(ty, kind));
     }
     if is_shared_reference(ty) {
         return true;
@@ -104,6 +106,21 @@ pub fn is_function_parameter(ty: &Type) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Whether a parameter of type `ty`, declared with `kind`, is a plain function parameter kept by
+/// its lambda's identity: a function type that is not composable, not attached and not
+/// nullable, declared neither `escaping` nor `attached` (D1 of `comparable-borrowing-lambdas`).
+pub fn is_lambda_parameter(ty: &Type, kind: ParameterKind) -> bool {
+    kind == ParameterKind::Plain
+        && matches!(
+            ty,
+            Type::Fn {
+                is_compose: false,
+                attached: false,
+                ..
+            }
+        )
 }
 
 fn is_composable_function(ty: &Type) -> bool {
@@ -199,6 +216,8 @@ mod tests {
                 ParameterKind::Attached,
             ),
             (function(false).nullable(), ParameterKind::Escaping),
+            // A plain lambda is kept by its identity (D1 of `comparable-borrowing-lambdas`).
+            (function(false), ParameterKind::Plain),
             (
                 Type::Reference {
                     mutable: false,
@@ -233,7 +252,8 @@ mod tests {
             ),
             (parameter(None), ParameterKind::Plain),
             (parameter(Some(TypeMarker::Clone)), ParameterKind::Plain),
-            (function(false), ParameterKind::Plain),
+            (function(false).nullable(), ParameterKind::Plain),
+            (function(true), ParameterKind::Plain),
             (function(true), ParameterKind::Escaping),
             (function(true).attached(), ParameterKind::Attached),
             (Type::List(Box::new(Type::Int)), ParameterKind::Plain),

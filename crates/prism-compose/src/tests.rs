@@ -782,6 +782,124 @@ fn a_restart_reads_its_kept_slots() {
     Composition::dispose(d).unwrap();
 }
 
+/// `keep_lambda` and `kept_lambda` (D4, D6 and D8 of `comparable-borrowing-lambdas`): a lambda
+/// is kept as a block holding its function type, descriptor and copies of its captures;
+/// uncertain compares them, different stores, same reads past; a restart calls the kept
+/// lambda with the block's environment, and a slot kept for another function type, or a
+/// lambda with a zero version, is never read as this one.
+#[test]
+fn keeping_lambdas_by_their_identity() {
+    unsafe extern "C" fn code(_: *mut u8, _: u64) {}
+    let descriptor = kept_lambda_descriptor(code);
+    let other_descriptor = kept_lambda_descriptor(code);
+    let function_type = slot_type::<[u64; 2]>("() -> Int");
+    let other_type = slot_type::<[u64; 2]>("() -> Bool");
+    let value = Rc::new(Cell::new(1i64));
+    let version = Rc::new(Cell::new(2i64));
+    let bits = Rc::new(Cell::new(UNCERTAIN));
+    let use_other = Rc::new(Cell::new(false));
+    let results: Rc<RefCell<Vec<i64>>> = Rc::default();
+    type Read = Result<(i64, i64, bool), Misuse>;
+    let restarted: Rc<RefCell<Vec<Read>>> = Rc::default();
+    let scope: Rc<Cell<Option<Handle>>> = Rc::default();
+    let (v, w, b, o, r, s, x) = (
+        value.clone(),
+        version.clone(),
+        bits.clone(),
+        use_other.clone(),
+        results.clone(),
+        scope.clone(),
+        restarted.clone(),
+    );
+    let c = Composition::start(
+        tree(),
+        content(move |k| unsafe {
+            k.start_group(GroupKind::Restart, 9, 0).unwrap();
+            s.set(Some(k.current_scope().unwrap()));
+            let (number, word) = (v.get(), w.get());
+            let environment = [&number as *const i64, &word as *const i64];
+            let function = FunctionValue {
+                descriptor: if o.get() {
+                    other_descriptor
+                } else {
+                    descriptor
+                },
+                environment: environment.as_ptr() as *mut u8,
+            };
+            assert!(lambda_keepable(&function));
+            r.borrow_mut()
+                .push(k.keep_lambda(function_type, &function, b.get()).unwrap());
+            let x = x.clone();
+            k.end_restart_group(content(move |k| {
+                let mut kept = std::mem::MaybeUninit::<FunctionValue>::uninit();
+                let mut read = |function_type| {
+                    k.kept_lambda(0, function_type, kept.as_mut_ptr())
+                        .map(|()| {
+                            let kept = kept.assume_init_read();
+                            let words = kept.environment as *const [*const i64; 2];
+                            (*(*words)[0], *(*words)[1], kept.descriptor == descriptor)
+                        })
+                };
+                x.borrow_mut().push(read(other_type));
+                x.borrow_mut().push(read(function_type));
+                k.start_group(GroupKind::Restart, 9, 0).unwrap();
+                k.skip_to_group_end().unwrap();
+                k.end_restart_group(content(|_| {})).unwrap();
+            }))
+            .unwrap();
+        }),
+    )
+    .unwrap();
+    let pass = |number: i64, passed: i64, other: bool| {
+        value.set(number);
+        bits.set(passed);
+        use_other.set(other);
+        invalidate(Composition::root_scope(c).unwrap());
+        Composition::recompose(c).unwrap();
+    };
+    pass(1, UNCERTAIN, false);
+    pass(3, UNCERTAIN, false);
+    pass(3, SAME, false);
+    pass(3, UNCERTAIN, true);
+    pass(3, UNCERTAIN, false);
+    assert_eq!(
+        *results.borrow(),
+        [
+            DIFFERENT | KEEP_CHANGED,
+            SAME,
+            DIFFERENT | KEEP_CHANGED,
+            SAME,
+            DIFFERENT | KEEP_CHANGED,
+            DIFFERENT | KEEP_CHANGED
+        ]
+    );
+    // A restart reads the kept copies, not the frame that built the lambda.
+    invalidate(scope.get().unwrap());
+    assert!(Composition::recompose(c).unwrap());
+    assert_eq!(*restarted.borrow(), [Err(NO_SLOT), Ok((3, 2, true))]);
+    // A zero version, or a closure without a record, is not keepable.
+    let (number, zero) = (1i64, 0i64);
+    let environment = [&number as *const i64, &zero as *const i64];
+    let unidentified = FunctionValue {
+        descriptor,
+        environment: environment.as_ptr() as *mut u8,
+    };
+    let plain = FunctionValue {
+        descriptor: descriptor_without_record(),
+        environment: std::ptr::null_mut(),
+    };
+    unsafe {
+        assert!(!lambda_keepable(&unidentified));
+        assert!(!lambda_keepable(&plain));
+    }
+    Composition::dispose(c).unwrap();
+}
+
+fn descriptor_without_record() -> &'static prism_runtime::Descriptor {
+    unsafe extern "C" fn code(_: *mut u8, _: u64) {}
+    descriptor(code)
+}
+
 /// compose: "A restart function that starts another key".
 #[test]
 fn a_restart_function_that_starts_another_key() {

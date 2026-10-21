@@ -29,6 +29,7 @@ static CONTENT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_closure),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_closure(environment: *mut u8, composer: u64) {
@@ -60,6 +61,7 @@ static COMPOSABLE_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_composable),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_composable(environment: *mut u8, composer: u64, changed: u64) {
@@ -92,6 +94,7 @@ static EFFECT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_effect),
     equals_environment: None,
     duplicate_environment: None,
+    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_effect(environment: *mut u8) {
@@ -131,6 +134,7 @@ pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descript
         drop_environment: None,
         equals_environment: None,
         duplicate_environment: None,
+        kept_lambda: std::ptr::null(),
     }))
 }
 
@@ -149,6 +153,7 @@ pub fn keepable_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static
         drop_environment: None,
         equals_environment: Some(inline_words_equal),
         duplicate_environment: None,
+        kept_lambda: std::ptr::null(),
     }))
 }
 
@@ -175,6 +180,58 @@ pub fn pair_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Des
         drop_environment: Some(drop_pair),
         equals_environment: Some(pairs_equal),
         duplicate_environment: Some(duplicate_pair),
+        kept_lambda: std::ptr::null(),
+    }))
+}
+
+unsafe extern "C" fn pair_identified(environment: *const u8) -> u8 {
+    let words = environment as *const [*const i64; 2];
+    (*(*words)[1] != 0) as u8
+}
+
+unsafe extern "C" fn pair_equals_kept(kept: *const u8, environment: *const u8) -> u8 {
+    let kept = kept as *const [*const i64; 2];
+    let live = environment as *const [*const i64; 2];
+    (*(*kept)[0] == *(*live)[0] && *(*kept)[1] == *(*live)[1]) as u8
+}
+
+unsafe extern "C" fn pair_keep(kept: *mut u8, environment: *const u8) {
+    let words = kept as *mut [*const i64; 2];
+    let copies = kept.add(16) as *mut [i64; 2];
+    let live = environment as *const [*const i64; 2];
+    *copies = [*(*live)[0], *(*live)[1]];
+    *words = [&(*copies)[0], &(*copies)[1]];
+}
+
+/// A static descriptor of a comparable lambda whose slot holds `code`, as generated code gives
+/// a borrowing closure capturing an `Int` value and a version (D7 of
+/// `comparable-borrowing-lambdas`): its environment, built in the caller's frame, is two
+/// pointers, at the value and at the version, and its kept-lambda record keeps copies of both.
+/// Leaked once per call.
+pub fn kept_lambda_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+    let slot: &'static AtomicUsize =
+        Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
+    let name = "kept test lambda";
+    let record: &'static crate::slot::KeptLambda = Box::leak(Box::new(crate::slot::KeptLambda {
+        slot_type: SlotType {
+            fingerprint: crate::slot::KEPT_LAMBDA_FINGERPRINT,
+            size: crate::slot::KEPT_LAMBDA_HEADER + 32,
+            alignment: 8,
+            drop: None,
+            equals: None,
+            name: name.as_ptr(),
+            name_length: name.len(),
+        },
+        identified: Some(pair_identified),
+        equals: Some(pair_equals_kept),
+        keep: Some(pair_keep),
+    }));
+    Box::leak(Box::new(Descriptor {
+        slot,
+        drop_environment: None,
+        equals_environment: None,
+        duplicate_environment: None,
+        kept_lambda: (record as *const crate::slot::KeptLambda).cast(),
     }))
 }
 

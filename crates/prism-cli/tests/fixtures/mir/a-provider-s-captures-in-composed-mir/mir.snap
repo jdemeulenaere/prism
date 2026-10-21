@@ -1,0 +1,67 @@
+module main
+compose fun main::Count(_1: () -> Int): Unit @4:1
+  local _0: Unit (return)
+  local _1 n: () -> Int (argument)
+  bb0:
+    _0 = const () @4:33
+    drop _1 -> bb1 @4:1
+  bb1:
+    return @4:1
+compose fun main::Screen(_1: &State<List<String>>, _2: &State<Int>): Unit @5:1
+  local _0: Unit (return)
+  local _1 items: &State<List<String>> (argument)
+  local _2 tick: &State<Int> (argument)
+  local _3 list: &List<String> (user)
+  local _4: &State<List<String>> (temporary)
+  local _5: &List<String> (temporary)
+  local _6 k: Int (user)
+  local _7: &State<Int> (temporary)
+  local _8: &Int (temporary)
+  local _9: () -> Int (temporary)
+  local _10: Unit (temporary)
+  bb0:
+    storage_live _3 @6:5
+    storage_live _4 @6:17
+    _4 = &(*_1) (receiver) @6:17
+    storage_live _5 @6:17
+    _5 = call state read<List<String>>(copy _4) -> bb1 @6:17
+  bb1:
+    _3 = &(*_5) (written) @6:16
+    storage_dead _5 @6:5
+    storage_dead _4 @6:5
+    storage_live _6 @7:5
+    storage_live _7 @7:13
+    _7 = &(*_2) (receiver) @7:13
+    storage_live _8 @7:13
+    _8 = call state read<Int>(copy _7) -> bb2 @7:13
+  bb2:
+    _6 = copy (*_8) @7:13
+    storage_dead _8 @7:5
+    storage_dead _7 @7:5
+    storage_live _9 @8:15
+    _9 = closure main::Screen#closure0 [(*_3), _6] @8:15
+    storage_live _10 @8:5
+    _10 = call compose main::Count(move _9) -> bb3 @8:5
+  bb3:
+    storage_dead _10 @8:5
+    storage_dead _9 @8:5
+    _0 = const () @5:68
+    storage_dead _6 @9:1
+    storage_dead _3 @9:1
+    return @5:1
+closure main::Screen#closure0(): Int @8:15
+  local _0: Int (return)
+  local _1 *list: List<String> (capture)
+  local _2 k: Int (capture)
+  local _3: Int (temporary)
+  local _4: &List<String> (temporary)
+  bb0:
+    storage_live _3 @8:17
+    storage_live _4 @8:17
+    _4 = &_1 (receiver) @8:17
+    _3 = call builtin size<String>(move _4) -> bb1 @8:17
+  bb1:
+    _0 = move _3 + copy _2 @8:17
+    storage_dead _4 @8:17
+    storage_dead _3 @8:17
+    return @8:15

@@ -105,13 +105,21 @@ pub(crate) fn restart_body(
     // One block per kept argument, read in parameter order, and one per kept version.
     let mut reads: Vec<(ComposerOperation, LocalId)> = Vec::new();
     for (index, (local, ty)) in kept.iter().zip(&kept_types).enumerate() {
-        reads.push((
+        // A plain lambda is called with the environment its slot holds (D4 of
+        // `comparable-borrowing-lambdas`).
+        let parameter = &composed.locals[LocalId((index + 1) as u32)];
+        let operation = if crate::stability::is_lambda_parameter(ty, parameter.parameter_kind) {
+            ComposerOperation::KeptLambda {
+                index: index as u32,
+                ty: ty.clone(),
+            }
+        } else {
             ComposerOperation::KeptParameter {
                 index: index as u32,
                 ty: ty.clone(),
-            },
-            *local,
-        ));
+            }
+        };
+        reads.push((operation, *local));
         if let Some(version) = versions[index] {
             reads.push((
                 ComposerOperation::KeptVersion {
@@ -251,6 +259,7 @@ pub(crate) fn restart_body(
         capture_modes: Vec::new(),
         ownership_reason: None,
         capture_widenings: Vec::new(),
+        capture_identities: Vec::new(),
         blocks,
         groups: Arena::new(),
         origin: None,

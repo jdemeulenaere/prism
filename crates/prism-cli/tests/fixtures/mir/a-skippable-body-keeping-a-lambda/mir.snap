@@ -1,0 +1,19 @@
+module main
+compose fun main::Count(_1: () -> Int): Unit @4:1
+  local _0: Unit (return)
+  local _1 n: () -> Int (argument)
+  local _2: Int (temporary)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _2 @4:43
+    _2 = call _1() -> bb1 @4:43
+  bb1:
+    storage_live _3 @4:35
+    _3 = call builtin println(move _2) -> bb2 @4:35
+  bb2:
+    storage_dead _3 @4:35
+    storage_dead _2 @4:35
+    _0 = const () @4:33
+    drop _1 -> bb3 @4:1
+  bb3:
+    return @4:1

@@ -526,6 +526,7 @@ impl<'a> Builder<'a> {
             capture_modes: Vec::new(),
             ownership_reason: self.ownership_reason,
             capture_widenings: self.capture_widenings,
+            capture_identities: Vec::new(),
             blocks,
             groups: self.groups,
             origin: self.origin,

@@ -23,8 +23,8 @@
 
 use crate::stability::has_version_word;
 use prism_mir::{
-    Body, BodyId, Callee, Capture, CaptureMode, Constant, LocalId, LocalKind, MirFile, Operand,
-    Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    Body, BodyId, Callee, Capture, CaptureIdentity, CaptureMode, Constant, LocalId, LocalKind,
+    MirFile, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
 use prism_typed_tree::{ArenaId, Type, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -63,11 +63,15 @@ pub(crate) struct HiddenCapture {
     pub kind: HiddenKind,
 }
 
-/// The hidden version captures of each composable closure of a file, settled before any body
-/// is composed, since a closure's author and the closure itself both need them (D6).
+/// The hidden version captures of each composable closure and comparable lambda of a file,
+/// settled before any body is composed, since a closure's author and the closure itself both
+/// need them (D6; D3 of `comparable-borrowing-lambdas`).
 #[derive(Debug, Default)]
 pub(crate) struct HiddenCaptures {
     bodies: HashMap<BodyId, Vec<HiddenCapture>>,
+    /// The capture identities of each comparable lambda with captures, its hidden captures
+    /// included (D2 of `comparable-borrowing-lambdas`).
+    identities: HashMap<BodyId, Vec<CaptureIdentity>>,
 }
 
 impl HiddenCaptures {
@@ -92,11 +96,12 @@ impl HiddenCaptures {
                 }
             }
         }
+        let lambdas = lambda_arguments(file, &constructions);
         let mut hidden = HiddenCaptures::default();
         let mut ids: Vec<BodyId> = constructions.keys().copied().collect();
         ids.sort_by_key(|id| id.index());
         for id in ids {
-            hidden.settle(file, id, &constructions);
+            hidden.settle(file, id, &constructions, &lambdas);
         }
         hidden
     }
@@ -107,6 +112,7 @@ impl HiddenCaptures {
         file: &MirFile,
         id: BodyId,
         constructions: &HashMap<BodyId, (BodyId, Vec<Capture>)>,
+        lambdas: &HashSet<BodyId>,
     ) {
         if self.bodies.contains_key(&id) {
             return;
@@ -117,12 +123,17 @@ impl HiddenCaptures {
             return;
         };
         let parent_body = &file.bodies[*parent];
-        if !body.is_compose || !parent_body.is_compose {
+        let lambda = !body.is_compose && lambdas.contains(&id);
+        if (!body.is_compose && !lambda) || !parent_body.is_compose {
             self.bodies.insert(id, Vec::new());
             return;
         }
         if constructions.contains_key(parent) {
-            self.settle(file, *parent, constructions);
+            self.settle(file, *parent, constructions, lambdas);
+        }
+        if lambda {
+            self.settle_lambda(file, id, *parent, captures);
+            return;
         }
         let assigned = assigned_locals(body);
         let mut list = Vec::new();
@@ -162,6 +173,86 @@ impl HiddenCaptures {
         self.bodies.insert(id, list);
     }
 
+    /// Settles a comparable lambda `id` built by the composable body `parent` from `captures`
+    /// (D2 and D3 of `comparable-borrowing-lambdas`): each capture is a value (`Copy` without
+    /// borrows, a state object, or a reference with a hidden version) or an address (another
+    /// place reached through a reference, with a hidden version), and each hidden capture a
+    /// version. A lambda with any other capture, or owning its captures, is not comparable and
+    /// gets nothing. Constant work per capture.
+    fn settle_lambda(&mut self, file: &MirFile, id: BodyId, parent: BodyId, captures: &[Capture]) {
+        self.bodies.insert(id, Vec::new());
+        if Self::owns_captures(file, id) {
+            return;
+        }
+        let body = &file.bodies[id];
+        let parent_body = &file.bodies[parent];
+        let types = &file.types;
+        let mut hidden = Vec::new();
+        let mut identities = Vec::with_capacity(captures.len());
+        for (index, capture) in captures.iter().enumerate() {
+            let local = LocalId((body.argument_count + 1 + index) as u32);
+            let Some(declaration) = body.locals.get(local) else {
+                return;
+            };
+            let Capture::Borrowed(place) = capture else {
+                return;
+            };
+            if body.capture_modes.get(index) != Some(&CaptureMode::Shared) {
+                return;
+            }
+            let ty = &declaration.ty;
+            let identity = if is_reference(ty) {
+                if matches!(ty, prism_typed_tree::Type::Reference { mutable: true, .. }) {
+                    return;
+                }
+                hidden.push(HiddenCapture {
+                    capture: index,
+                    kind: HiddenKind::Reference,
+                });
+                CaptureIdentity::Value
+            } else if (types.is_copy(ty) && ty.reference_outside_functions().is_none())
+                || types.has_capture_function(ty)
+            {
+                CaptureIdentity::Value
+            } else {
+                let through_reference = match place_root(parent_body, types, place) {
+                    PlaceRoot::Referent => true,
+                    PlaceRoot::Own => self.is_hidden_place(parent, parent_body, place.local),
+                    PlaceRoot::Unknown => false,
+                };
+                if !through_reference {
+                    return;
+                }
+                hidden.push(HiddenCapture {
+                    capture: index,
+                    kind: HiddenKind::Place,
+                });
+                CaptureIdentity::Address
+            };
+            identities.push(identity);
+        }
+        identities.extend(hidden.iter().map(|_| CaptureIdentity::Version));
+        if !identities.is_empty() {
+            self.identities.insert(id, identities);
+        }
+        self.bodies.insert(id, hidden);
+    }
+
+    /// The capture identities of the comparable lambda `id` with captures, its hidden captures
+    /// included; empty for any other body.
+    pub(crate) fn identities_of(&self, id: BodyId) -> &[CaptureIdentity] {
+        self.identities
+            .get(&id)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// The comparable lambdas with captures, which are not composable: their bodies get their
+    /// hidden capture locals and identities and nothing else.
+    pub(crate) fn lambdas(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.identities.keys().copied()
+    }
+
     /// Whether `local` of the closure `id` is a capture with a hidden version of a place.
     fn is_hidden_place(&self, id: BodyId, body: &Body, local: LocalId) -> bool {
         let Some(index) = capture_index(body, local) else {
@@ -185,6 +276,84 @@ impl HiddenCaptures {
     pub(crate) fn of_body(&self, id: BodyId) -> &[HiddenCapture] {
         self.bodies.get(&id).map(Vec::as_slice).unwrap_or_default()
     }
+}
+
+/// The closures each composable body of `file` gives to a plain function parameter of a
+/// composable call returning `Unit`, directly or through locals assigned once by a closure
+/// value, a move or copy, or a conversion (D3 of `comparable-borrowing-lambdas`). One scan of
+/// each composable body's statements and calls.
+fn lambda_arguments(
+    file: &MirFile,
+    constructions: &HashMap<BodyId, (BodyId, Vec<Capture>)>,
+) -> HashSet<BodyId> {
+    let mut lambdas = HashSet::new();
+    if constructions.is_empty() {
+        return lambdas;
+    }
+    for (_, body) in file.bodies.iter() {
+        if !body.is_compose {
+            continue;
+        }
+        // Per local, its one assignment, or `None` once it is assigned twice.
+        let mut assigned: HashMap<LocalId, Option<&Rvalue>> = HashMap::new();
+        for (_, block) in body.blocks.iter() {
+            for statement in &block.statements {
+                if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                    if let Some(local) = place.as_local() {
+                        assigned
+                            .entry(local)
+                            .and_modify(|once| *once = None)
+                            .or_insert(Some(rvalue.as_ref()));
+                    }
+                }
+            }
+        }
+        for (_, block) in body.blocks.iter() {
+            let TerminatorKind::Call {
+                callee,
+                arguments,
+                parameters,
+                parameter_kinds,
+                destination,
+                is_compose: true,
+                ..
+            } = &block.terminator.kind
+            else {
+                continue;
+            };
+            if matches!(callee, Callee::Builtin(_))
+                || destination.ty(body, &file.types) != prism_typed_tree::Type::Unit
+            {
+                continue;
+            }
+            for ((argument, parameter), kind) in
+                arguments.iter().zip(parameters).zip(parameter_kinds)
+            {
+                if !crate::stability::is_lambda_parameter(parameter, *kind) {
+                    continue;
+                }
+                let mut operand = argument;
+                // Each step follows a local assigned once, so the walk ends.
+                for _ in 0..body.locals.len() {
+                    let (Operand::Move(place, _) | Operand::Copy(place, _)) = operand else {
+                        break;
+                    };
+                    let Some(Some(rvalue)) = place.as_local().and_then(|l| assigned.get(&l)) else {
+                        break;
+                    };
+                    match rvalue {
+                        Rvalue::Closure { body: closure, .. } => {
+                            lambdas.insert(*closure);
+                            break;
+                        }
+                        Rvalue::Use(next) | Rvalue::Subtype(next) => operand = next,
+                        _ => break,
+                    }
+                }
+            }
+        }
+    }
+    lambdas
 }
 
 /// The capture index of `local` in `body`, when it is a capture local.

@@ -366,6 +366,39 @@ impl<'t> LayoutTable<'t> {
         })
     }
 
+    /// The kept form of the comparable closure `closure` (D4 of `comparable-borrowing-lambdas`):
+    /// after a header of two words (the function type's slot type and the descriptor), an
+    /// environment of the closure's own frame layout, then a copy of each value and version
+    /// capture, placed in capture order by its alignment. A closure capturing nothing keeps the
+    /// header alone.
+    pub fn kept_lambda_layout(&self, closure: &Body) -> Result<KeptLambdaLayout, Construct> {
+        let environment = self.environment_layout(closure)?;
+        let mut end = environment.size;
+        let mut align = environment.align.max(self.pointer.bytes());
+        let mut copies = Vec::with_capacity(closure.capture_count);
+        for index in 0..closure.capture_count {
+            let identity = closure.capture_identities.get(index).copied();
+            if matches!(identity, None | Some(prism_mir::CaptureIdentity::Address)) {
+                copies.push(None);
+                continue;
+            }
+            let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
+            let layout = self.layout(&closure.locals[local].ty)?;
+            let field_align = layout.align.max(1);
+            end = round_up(end, field_align);
+            copies.push(Some(end));
+            end += layout.storage_size();
+            align = align.max(field_align);
+        }
+        let header = 2 * self.pointer.bytes();
+        Ok(KeptLambdaLayout {
+            size: round_up(header + end, align),
+            align,
+            environment,
+            copies,
+        })
+    }
+
     fn struct_layout(&self, fields: &[(String, bool, Type)]) -> Result<Layout, Construct> {
         let members: Vec<(String, Type)> = fields
             .iter()
@@ -486,6 +519,19 @@ pub struct EnvironmentLayout {
     pub align: u32,
     /// One field per capture, in capture order.
     pub captures: Vec<EnvironmentField>,
+}
+
+/// The kept form of a comparable closure (D4 of `comparable-borrowing-lambdas`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptLambdaLayout {
+    /// The block's size: the two-word header, the environment and the copies.
+    pub size: u32,
+    pub align: u32,
+    /// The closure's environment, which the block holds after its header.
+    pub environment: EnvironmentLayout,
+    /// Per capture, in capture order: for a value or version capture, the offset of its copy
+    /// from the start of the block's environment.
+    pub copies: Vec<Option<u32>>,
 }
 
 /// The smallest unsigned integer numbering `count` variants: 8, 16 or 32 bits (D6).
