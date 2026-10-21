@@ -1,0 +1,65 @@
+## ADDED Requirements
+
+### Requirement: The State Library
+`/prism/compose/runtime` MUST declare in Prism, over the compose runtime's observation entry points, `State<T>` (its value in a private `var` field, beside an observation record its drop hook releases), `MutableState<T>` (its `State<T>` in an `@Embedded` field), `mutableStateOf`, both `value` properties, `update`, `SnapshotStateList<T>`, `mutableStateListOf` and `SideEffect`; only `remember`, `key` and `currentComposer` stay intrinsic.
+
+#### Scenario: Signatures of the state library
+- **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
+- **THEN** it holds `public struct State<T>`, `public struct MutableState<T>`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, `public val <T> State<T>.value: &T`, `public var <T> MutableState<T>.value: &T`, `@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T)`, `public struct SnapshotStateList<T>`, `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>` and `public compose fun SideEffect(effect: &() -> Unit)`, and no `intrinsic` state declaration
+
+#### Scenario: A program's own state type beside the library's
+- **WHEN** a file that does not import `/prism/compose/runtime` declares `struct MutableState<T> { var v: T }` and `fun main() { val s = MutableState(1); s.v = 2; println(s.v) }`
+- **THEN** it runs and prints `2`: nothing in the compiler names the library's state types
+
+### Requirement: Embedded Fields
+A library struct MAY annotate one `val` field `@Embedded`: a borrow of the struct then converts to a borrow of that field where the field's type is expected, and lookups that miss on the struct continue on the field's type (type-system, "Mutable State Handles Convert to Read-Only Ones", "Lookups on a Mutable Handle Fall Back to State"). A workspace file using `@Embedded` MUST be `E3002`; two embedded fields, or one on a `var` field, MUST be `E4029`.
+
+#### Scenario: Misused embedded fields in the library
+- **WHEN** a library test module declares `public struct A { @Embedded val x: Int, @Embedded val y: Int }` and `public struct B { @Embedded var x: Int }`
+- **THEN** the type checker emits `E4029` for each
+
+### Requirement: Caller Tracking
+A library function or property accessor MAY be annotated `@TrackCaller`: its located run-time errors, and those of the `@TrackCaller` functions it calls, MUST be reported at the location of its own call (code-generation, "Caller-Tracking Functions Take Their Call's Location"). A workspace file using it MUST be `E3002`.
+
+#### Scenario: An unremembered state located at the program's call
+- **WHEN** `compose fun Bad() { val s = mutableStateOf(0) }` is declared in `app/main.prism`, `mutableStateOf(0)` starting at line 3, column 33, and `fun main() { val c = composition { Bad() } }` runs
+- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:3:33`, each followed by a newline, and the exit status is 101
+
+### Requirement: Structural Equality of Type Parameters
+`/prism/core` MUST declare `public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Bool`, which for each instance compares with `T`'s equality (its `equals` operator, or structural equality, through shares' contents), compares function values by closure code and captures, and is `false` for a type without equality.
+
+#### Scenario: Equality through a type parameter
+- **WHEN** `fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)` is declared and `fun main() { println(same(1, 1)); println(same("a" + "b", "ab")); println(same(listOf(1), listOf(2))) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `true` and `false`, one per line, and the exit status is 0
+
+## MODIFIED Requirements
+
+### Requirement: Library Annotations
+The library MAY use five annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, `@DrivesComposition` on a function that is not composable, `@Embedded` on a struct's `val` field ("Embedded Fields") and `@TrackCaller` on a function or accessor ("Caller Tracking"). A struct annotated `@Keeper` MUST be a keeper (references, "Weak Captures Keep Their States Borrowed"). Calling a `@DrivesComposition` function in a composable context MUST be `E4030`. The compiler MUST find these properties only through the annotations.
+
+#### Scenario: A keeper declared by its annotation
+- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `public fun hold(content: attached () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`
+- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the weak capture of `s` and the later use of `h`
+
+#### Scenario: A function that drives compositions
+- **WHEN** a library test module `/prism/test` declares `@DrivesComposition public fun drive(): Unit {}`, and a workspace file importing it declares `compose fun Screen() { drive() }` and `fun later() { drive() }`
+- **THEN** the type checker emits `E4030` at `drive` in `Screen`, and accepts `later`
+
+## REMOVED Requirements
+
+### Requirement: The State Declarations of the Compose Runtime Module
+**Reason**: The state declarations are written in Prism (user direction 2026-10-21); see "The State Library".
+**Migration**: `update`'s transform borrows the value (`(&T) -> T`); in-place changes use `mutableStateListOf`.
+
+### Requirement: The Value of a State Is Typed by Its Own Rule
+**Reason**: `value` is an ordinary property of the library, typed as any property.
+**Migration**: None.
+
+### Requirement: Intrinsic Structs
+**Reason**: The catalog held only `State` and `MutableState`, now library structs; `intrinsic struct` is removed.
+**Migration**: None.
+
+### Requirement: Intrinsic Structs Have No Conditional Markers
+**Reason**: No intrinsic struct remains; `MutableState<Int>` is not `Copy` because it holds a field that is not.
+**Migration**: The scenario "A state of an Int is not Copy" holds through the struct's fields.
+
