@@ -8,15 +8,15 @@ A struct construction MUST bind its arguments to fields as a call binds argument
 - **THEN** every construction typechecks, and `Todo(1)` is rejected with `E4004` naming `title`
 
 ### Requirement: Field Defaults Are Checked Like Parameter Defaults
-A field's default MUST be typechecked against the field's type in a scope holding only the struct's type parameters and the earlier fields, read as shared borrows: a mismatch MUST emit `E4002`, and a later field, `this` or an unknown name `E4001`. A default MUST NOT move an earlier field (`E4017`), and MUST NOT be a composable context (`E4008`).
+A field's default MUST be typechecked against the field's type in a scope holding only the struct's type parameters and the earlier fields, read as shared borrows: a mismatch MUST emit `E4002`, and a later field, `this` or an unknown name `E4001`. A default MUST NOT move an earlier field (`E4017`), nor let a closure it returns own one (`E4028`), and MUST NOT be a composable context (`E4008`).
 
 #### Scenario: A default reading an earlier field
 - **WHEN** `struct Range2 { val start: Int, val end: Int = start + 10 }` and `struct Label { val text: String, val size: Int = text.length }` are declared
 - **THEN** both typecheck
 
 #### Scenario: Invalid defaults rejected
-- **WHEN** `struct A { val n: Int = "s" }`, `struct B { val a: Int = b, val b: Int = 0 }`, `struct C { val s: String, val t: String = s }` and `struct D { val n: Int = remember { 0 } }` are checked, with `/prism/compose/runtime` imported for the last
-- **THEN** the type checker emits `E4002` for `A`, `E4001` for `B`, `E4017` for `C` and `E4008` for `D`
+- **WHEN** `struct A { val n: Int = "s" }`, `struct B { val a: Int = b, val b: Int = 0 }`, `struct C { val s: String, val t: String = s }`, `struct D { val n: Int = remember { 0 } }` and `struct F { val s: String, val f: () -> Int = { s.length } }` are checked, with `/prism/compose/runtime` imported for `D`
+- **THEN** the type checker emits `E4002` for `A`, `E4001` for `B`, `E4017` for `C`, `E4008` for `D`, noting that default values are not composable, and `E4028` for `F`, noting that a default only borrows the earlier fields
 
 ## MODIFIED Requirements
 

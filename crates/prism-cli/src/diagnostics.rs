@@ -396,9 +396,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::InvalidComposeContext {
             in_default: true, ..
         } => {
-            out.push_str("   = note: default values are not composable: a default is evaluated by the caller before the call, outside the callee's groups\n");
+            out.push_str("   = note: default values are not composable: a default is evaluated before the call or construction that leaves it out, outside the callee's groups\n");
             out.push_str(
-                "   = help: pass the value at each call, or compute it in the composable's body\n",
+                "   = help: give the value at each call or construction, or compute it in the composable's body\n",
             );
         }
         TypeError::InvalidComposeContext { .. } => {

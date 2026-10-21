@@ -507,7 +507,8 @@ pub enum CaptureRefusal {
     Variable,
     /// The binding is a capture of the enclosing closure, which may be called again.
     EnclosingClosure,
-    /// The binding is an earlier parameter, which a default value only borrows.
+    /// The binding is an earlier parameter, or an earlier field of a struct's field default
+    /// (D2 of `struct-field-defaults`), which a default value only borrows.
     DefaultValueInput,
 }
 
@@ -545,7 +546,7 @@ impl CaptureRefusal {
                 name, name
             ),
             CaptureRefusal::DefaultValueInput => format!(
-                "a default value only borrows the earlier parameters, so it cannot give '{}' away",
+                "a default value only borrows the earlier parameters or fields, so it cannot give '{}' away",
                 name
             ),
         }

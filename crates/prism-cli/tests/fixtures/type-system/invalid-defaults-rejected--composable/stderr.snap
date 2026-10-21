@@ -1,0 +1,6 @@
+error[E4008]: composable function 'remember' can only be invoked within a composable context (inside a 'compose fun' or composable closure)
+  --> main.prism:5:25
+    5 | struct D { val n: Int = remember { 0 } }
+      |                         ^
+   = note: default values are not composable: a default is evaluated before the call or construction that leaves it out, outside the callee's groups
+   = help: give the value at each call or construction, or compute it in the composable's body
