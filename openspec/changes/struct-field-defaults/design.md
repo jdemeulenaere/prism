@@ -1,0 +1,85 @@
+# Design: struct-field-defaults
+
+## Context
+
+See `proposal.md`. This is the first packet of C9 ("composable arguments outlive their composable", `docs/milestone-2-review-notes.md`, agreed by the user on 2026-10-21: "let's go with this one. Please plan for it, implement it and adapt the examples accordingly"). Its "Parts" list starts with "struct field default values (`val count: MutableState<Int> = mutableStateOf(0)`, so `CounterModel()` works)". Decisions the user took are marked **(user direction 2026-10-21)**; every other decision the user might take differently is **(autonomous)** and logged in `docs/decisions-for-review.md`. Compile speed is a primary criterion (AGENTS.md §5): each decision states its compile-time cost.
+
+**Baseline.** The main specs as of `b2bf7990` (C9 recorded in the review notes). Every MODIFIED block was copied from the current main text and keeps all of its scenarios.
+
+**Order of the C9 packets.** `struct-field-defaults` (this) → `mutable-fields-through-references` → `shared-references` → `writable-extension-properties` → `composable-arguments-outlive` → `composable-callbacks-outlive` → `library-state` → `examples-with-model-objects`. This packet depends on none of the others and none of them changes what it specifies; `library-state` (a hidden observation field with a default) and `examples-with-model-objects` (`CounterModel()`) rely on it.
+
+Current state:
+
+- A struct field is `visibility? (val|var) name: Type` (`StructField` in `crates/prism-ast/src/decl.rs`, `parse_struct` in `crates/prism-parser/src/parser.rs`); `= ...` after a field's type is `E2001` ("Expected a newline, ',' or ';' between struct fields, found '='", probed on the release binary).
+- A construction `User(...)` is checked by `construct_struct`/`construct_struct_with` in `crates/prism-typechecker/src/checker.rs` and produces `ExpressionKind::Construct { kind, fields }` with one `ConstructField` per field in declaration order; every field must be given (`E4004` otherwise).
+- Function parameters already have defaults: checked in a scope holding only the earlier parameters (type-system, "Function Signature and Invocation Typechecking"), not a composable context (`E4008`), lowered to a generator body per parameter (`BodyOwner::Default`, mir "Default Values Are Generator Bodies") taking shared borrows of exactly the inputs the default may read (`DefaultInputs`, recorded in the ABI by `crates/prism-abi/src/signature.rs`), with generic generators instantiated per call.
+- A construction needs every field visible (`E4007`, type-system "Constructing a Struct Needs Every Field Visible", `field-visibility` D4), which keeps library handles unforgeable.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Kotlin's constructor defaults for struct fields, so model objects are constructed as `CounterModel()`.
+- One mechanism for parameter and field defaults: the same checks, generator bodies, ABI inputs and instantiation.
+- Library structs keep fields that only their file initializes, without a factory function.
+- Linear compile time: one generator per field default.
+
+**Non-Goals:**
+- Defaults on enum payloads (Kotlin has no positional payload defaults either); a follow-up if wanted.
+- `init` blocks, secondary constructors, computed fields.
+- Defaults reading later fields, `this`, or the struct's other defaults out of order.
+
+## Decisions
+
+### D1. A field may declare a default, omitted at constructions as a parameter's is (user direction 2026-10-21)
+
+`val name: Type = expression` and `var name: Type = expression` are accepted in struct bodies, on one line with the others (`struct P { val x: Int = 0, val y: Int = 0 }`) or each on its own line. A construction binds its arguments to fields exactly as a call binds them to parameters: positional arguments first, in field order, then named ones, then a trailing lambda to the last field (type-system, "Trailing Lambdas Bind to the Last Parameter"); a field left unset takes its default, and one without a default is `E4004` as today. So `CounterModel()`, `Todo(1, "Buy milk")` with `done` defaulted, and `Todo(id = 1, title = "x", done = mutableStateOf(true))` all work.
+
+**Compile-time cost.** None beyond argument matching, which already handles defaults for calls.
+
+### D2. A field default is checked and lowered as a parameter default of the constructor (autonomous)
+
+The struct's fields act as the constructor's parameters: a default is type-checked against the field's type in a scope holding only the earlier fields (by name, as shared borrows; an unknown or later name is `E4001`, a mismatch `E4002`), with the struct's type parameters in scope; it is a consuming position for its own value, never moves an earlier field (ownership, "A Default Value Does Not Move Earlier Parameters"), and is not a composable context (`E4008`, so `val n: Int = remember { 0 }` is rejected). Each default is lowered to a generator body owned by the struct's file, `BodyOwner::FieldDefault { structure, field, name }`, that takes shared borrows of the earlier field values its `DefaultInputs` say it may read and returns the field's value; a construction omitting the field evaluates the given arguments in source order into temporaries, then calls the generators of the omitted fields in field order, then builds the struct.
+
+Rejected:
+- **Evaluating the default inside the constructor** (a constructor function per struct): Prism constructs structs in place, with no constructor body; a function per struct would add a call to every construction, defaults or not.
+- **Copying the default expression into each construction** (C++ default member initializers): every importer would type-check and lower the expression against the exporter's imports, which it may not have (the same reason parameter defaults are generators).
+
+**Compile-time cost.** One generator body per field default, checked and lowered once in its own file; one call per omitted field. Linear.
+
+### D3. A hidden field with a default may be omitted where it is not visible (autonomous)
+
+"Constructing a Struct Needs Every Field Visible" becomes: a construction is rejected with `E4007` when a field it gives, or a field without a default it omits, is not visible. A hidden field with a default is initialized by its own file's generator, never by the constructing file, so nothing is forged: `public struct Handle : Copy { private val word: Int }` still cannot be constructed outside its file, while `public struct Model { private val id: Int = nextId(), val title: String }` can be constructed anywhere as `Model(title = "a")`, and `Model(id = 1, title = "a")` outside its file is `E4007`. Positional arguments bind visible and hidden fields alike in field order, so a positional argument landing on a hidden field is `E4007` (name the visible fields after it instead).
+
+Rejected: **keeping the rule as is**, so a struct with any hidden field is constructed only in its file: `library-state`'s `MutableState` (a hidden observation word initialized by its default) would need a factory function for every construction, and so would every model object with private state.
+
+**Compile-time cost.** One visibility and default test per field of a construction, as today.
+
+### D4. Field defaults are part of the struct's exported definition (autonomous)
+
+A struct's definition in the ABI gains, per field, whether it has a default and its default's inputs (`DefaultInputs`), and its ABI hash covers the default's syntax, as it covers parameter defaults (compilation-and-abi, "Changing a default parameter value"). So editing a field's default changes the exporter's hash and recompiles its importers, exactly as editing a parameter default does; the generator itself is a body of the exporter, called by symbol, so its code is the exporter's alone. Generic structs keep their generators in the generic record (compilation-and-abi, "generic records"), instantiated with the construction's type arguments as generic parameter defaults are.
+
+Rejected: **hashing only whether a default exists** (recompiling nothing when it changes): importers' MIR calls the generator by path with inputs the ABI records, so a default whose inputs change must recompile them; distinguishing the two cases is a later optimization shared with parameter defaults.
+
+**Compile-time cost.** A few bytes per field default in the ABI; no new pass.
+
+### D5. Formatting prints the default after the type (autonomous)
+
+`prism fmt` prints `val name: Type = expression` with the expression formatted as an initializer, on the field's line; a struct body on one line stays on one line when it fits (formatting, "Struct and Enum Bodies"). Comments before a field stay with it.
+
+### D6. Costs (autonomous summary)
+
+- **Compile time.** Parsing: one optional expression per field. Checking: one default check per field with a default, in its own small scope. Lowering: one generator per default. ABI: one input set per field default. All linear; the new shape `struct-field-defaults` in `crates/prism-cli/tests/compile_timing.rs` grows the number of structs with defaulted fields and of constructions omitting them (256, 1,024, 4,096).
+- **Run time.** A construction omitting a field calls its generator (one direct call, borrows of the earlier fields it reads), as a call omitting an argument does. Constructions giving every field are unchanged.
+
+## Risks / Trade-offs
+
+- **[Positional arguments and hidden fields]** → a positional construction across files cannot skip a hidden field in the middle; the error names the field and suggests naming the later ones. Kotlin has the same constraint for private constructor parameters only through overloads.
+- **[A default with side effects runs at every construction]** → as in Kotlin; `val id: Int = nextId()` is the intended use.
+
+## Migration Plan
+
+No source changes: every existing construction gives every field.
+
+## Open Questions
+
+None for the user beyond the recorded decisions.
