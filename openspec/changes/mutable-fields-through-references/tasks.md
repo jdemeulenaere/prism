@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `references`, `type-system`, `extension-functions`, `collections`, `ownership`, `mir`, `code-generation`, `execution` and `compose` in `openspec/specs/` and the landed code (including `struct-field-defaults` if it landed), re-base the MODIFIED blocks on the current text, and get `openspec validate mutable-fields-through-references --strict` clean with no INFO lines.
+- [x] 1.1 Re-read `references`, `type-system`, `extension-functions`, `collections`, `ownership`, `mir`, `code-generation`, `execution` and `compose` in `openspec/specs/` and the landed code (including `struct-field-defaults` if it landed), re-base the MODIFIED blocks on the current text, and get `openspec validate mutable-fields-through-references --strict` clean with no INFO lines.
 
 ## 2. Type checking (D1, D2, D7)
 

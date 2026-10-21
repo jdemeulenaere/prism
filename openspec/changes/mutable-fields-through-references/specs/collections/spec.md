@@ -9,5 +9,5 @@ Assigning `xs[i] = v`, compound-assigning `xs[i] += v`, borrowing `&mut xs[i]` a
 
 #### Scenario: Writing a field of an element of a shared list
 - **WHEN** `struct Todo { var done: Bool }` is declared and `fun f(xs: &List<Todo>) { xs[0].done = true }` and `struct Bag { var items: List<Int> }` with `fun g(b: &Bag) { b.items[0] = 1 }` are checked
-- **THEN** both typecheck: `done` is a `var` field, and `b.items` is a `var` field, so its list is a mutable place whose write holds an exclusive access to it
+- **THEN** both typecheck: `done` is a `var` field, and `b.items` is a `var` field, so its list is a mutable place
 
