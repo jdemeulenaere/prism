@@ -1500,9 +1500,25 @@ fn example_app_sessions() {
 /// example-apps: "The examples' composables take no state" (`hoisted-state`): no composable
 /// declared under `examples/` takes a `State` or a `MutableState`, in a parameter, its receiver
 /// or its context. Composables take values and `attached` callbacks; states live in state
-/// holders that ordinary functions write, as Compose hoists state.
+/// holders that ordinary functions write, as Compose hoists state. The sessions' reload copies
+/// (`<name>.prism.v<n>`) are example sources too, so they are read with the `.prism` files.
 #[test]
 fn the_examples_composables_take_no_state() {
+    fn reload_copies(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                reload_copies(&path, out);
+            } else if name.contains(".prism.v") {
+                out.push(path);
+            }
+        }
+    }
     let names_a_state_type = |text: &str| {
         text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|word| word == "State" || word == "MutableState")
@@ -1510,6 +1526,13 @@ fn the_examples_composables_take_no_state() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files = Vec::new();
     prism_files(&examples, &mut files);
+    let sources = files.len();
+    reload_copies(&examples, &mut files);
+    assert!(
+        files.len() > sources,
+        "no reload copy found under {}",
+        examples.display()
+    );
     let mut composables = 0;
     for file in &files {
         let source = fs::read_to_string(file).unwrap();

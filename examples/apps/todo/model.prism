@@ -39,11 +39,13 @@ package fun TodoList.add(title: String) {
     items.value.add(Todo(id, title, mutableStateOf(false)))
 }
 
-// Marks the item `id` done or not, writing only that item's state.
+// Marks the item `id` done or not, writing only that item's state: the list is only read, so
+// no composable that shows it reruns.
 package fun TodoList.toggle(id: Int, done: Bool) {
     for (todo in items.value) {
         if (todo.id == id) {
             todo.done.value = done
+            break
         }
     }
 }

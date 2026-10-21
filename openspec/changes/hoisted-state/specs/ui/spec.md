@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Toolkit Composables Take Values and Callbacks
-As Compose hoists state, every public composable of the toolkit modules MUST take the values it shows and its events as `attached` callbacks, and none MUST take a `State` or a `MutableState`, in a parameter, its receiver or its context, so that an app keeps its states in state holders that ordinary functions write. This is guidance, not a compiler rule: a composable an app declares that takes a state, to read it late as Compose's deferred reads do, MUST be accepted without a diagnostic.
+As Compose hoists state, every public composable of the toolkit modules MUST take what it shows as values, its content as composable lambdas and its events as `attached` callbacks, and MUST NOT take a `State` or a `MutableState` in any parameter, receiver or context type. This is guidance, not a compiler rule: an app's composable that takes a state, to read it late as Compose's deferred reads do, MUST be accepted without a diagnostic.
 
 #### Scenario: Toolkit composables take no state
 - **WHEN** the library's tests read the public composables of `/prism/compose/ui`, `/prism/compose/foundation`, `/prism/compose/layout` and `/prism/compose/material3` from their ABIs

@@ -75,6 +75,18 @@ The root composable now reads `list.items.value`, so an add or a remove writes a
 
 "Known limits" drops the stale sentence about passing state handles where Compose would pass `onSelect` (fixed by `shareable-handlers`) and the claim that rows recompose with their list (fixed by `strong-skipping`), keeping the limit that remains: an add or a remove reruns every row once, with no per-element versions. The vision bullet describing `State<T>` as a `Copy` ID (stale since `owned-state`) describes owned states in holders, composables taking values and callbacks, and generational handles as a runtime detail.
 
+## Review Notes
+
+Found by the review (2026-10-21), beside the decision each refines:
+
+- **D2: one more environment per row.** The row's forwarding callbacks `{ onToggle(todo.id, it) }` and `{ onRemove(todo.id) }` each capture a handle and an identifier, two words, so each keeps an allocated environment, where `{ todo.done.value = it }` fitted in one word: the 1,000-item screen holds about 1,000 more live allocations (64,176 instead of 63,174 after each frame), still constant across frames, and its first frame allocates as many more. A toggle's `TodoList.toggle` scans the list until it finds the item and stops there; on 1,000 items that is a few microseconds, invisible beside the event's dispatch.
+- **D3: reload copies are checked too.** The sessions' reload copies (`editing-the-row-layout-keeps-the-list.screen.prism.v2`, `relabelling-keeps-the-count.main.prism.v2`) are full example sources that a hot-reload session swaps in, so `the_examples_composables_take_no_state` reads them with the `.prism` files. Both tests were checked against regressions: a toolkit composable taking `attached (&State<Int>) -> Unit`, an example composable with a `MutableState<Int>` receiver, one taking `Heap<State<Int>>?` and a reload copy taking `&State<Int>` each fail them.
+- **The `ui` requirement's wording.** Toolkit composables also take content lambdas, so the requirement names three kinds of parameter (values, composable content, `attached` callbacks) and states the rule as MUST NOT.
+
+## Measurements
+
+**Frames (review, release build, headless, the machine shared with another agent's builds).** An A/B of `large.prism` before (`764c20c4`) and after this change, alternating four times over 100 toggles and 100 keystrokes paced 30 ms apart, shows no difference beyond the run-to-run spread: toggle recomposition medians 0.11 to 0.20 ms either way, typing recomposition medians 1.2 to 2.4 ms either way, frame p99 4.1 to 6.1 ms either way. `app_frame_timing` meets the toggle recomposition, counter, idle, allocation, resize and first-frame targets (44.4 ms cold, 4.3 ms warm) and misses the paced toggle frame p99 and the typing targets, as `strong-skipping` did on a clocked-down core, with the same numbers before the change; back to back, a toggle's frame takes 0.18 ms median and 0.44 ms p99.
+
 ## Risks / Trade-offs
 
 - [The add session's snapshot changes] → D5: one added line, explained; the scenario's counts hold.

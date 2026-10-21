@@ -28,5 +28,5 @@ Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its
 Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and `attached` callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(todos, onAdd, onToggle, onRemove)`, given the holder's items and callbacks that call the holder's functions, with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(todos)`.
 
 #### Scenario: The examples' composables take no state
-- **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/`, whatever its visibility
+- **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/` or in a session's reload copy of one (`<name>.prism.v<n>`), whatever its visibility
 - **THEN** no parameter, receiver or context type of any of them names `State` or `MutableState`
