@@ -58,6 +58,17 @@ A toolkit composable composed in a composition that `runApp` did not start MUST 
 - **WHEN** `fun main() { val c = composition { Text("a") } }` runs
 - **THEN** stderr is exactly `panic: ui misuse: toolkit composables run only inside runApp` and a newline, and the exit status is 101
 
+### Requirement: Toolkit Composables Take Values and Callbacks
+As Compose hoists state, every public composable of the toolkit modules MUST take what it shows as values, its content as composable lambdas and its events as `attached` callbacks, and MUST NOT take a `State` or a `MutableState` in any parameter, receiver or context type. This is guidance, not a compiler rule: an app's composable that takes a state, to read it late as Compose's deferred reads do, MUST be accepted without a diagnostic.
+
+#### Scenario: Toolkit composables take no state
+- **WHEN** the library's tests read the public composables of `/prism/compose/ui`, `/prism/compose/foundation`, `/prism/compose/layout` and `/prism/compose/material3` from their ABIs
+- **THEN** no parameter, receiver or context type of any of them names `State` or `MutableState`, and `Text`, `Column`, `Box`, `Button`, `Checkbox` and `TextField` are among them
+
+#### Scenario: A composable taking a state is accepted
+- **WHEN** a headless app declares `compose fun Label(count: &State<Int>) { Text("count ${count.value}") }` and a screen remembering `val count = remember { mutableStateOf(0) }` that composes `Button(onClick = { count.value += 1 }) { Text("+") }` and `Label(count)`, and its script is `dump recompositions`, `click "+"`, `dump recompositions` and `dump`, under `--check-allocations`
+- **THEN** it checks with no diagnostic and exits with status 0, the second section lists `ran 1 skipped 0` for `Label` alone, and the dump shows the text `count 1`
+
 ### Requirement: Layout Composables
 `/prism/compose/layout` MUST declare `Column(modifier, verticalArrangement, horizontalAlignment, content)`, `Row(modifier, horizontalArrangement, verticalAlignment, content)` and `Box(modifier, contentAlignment, content)`, each with the defaults `Modifier`, `Arrangement.Top` or `Arrangement.Start`, and `Alignment.Start`, `Alignment.Top` or `Alignment.TopStart`, and a composable content lambda with the receiver `ColumnScope`, `RowScope` or `BoxScope` as the last parameter.
 
@@ -939,3 +950,7 @@ Decisions from `shareable-handlers` (review items C1 and C5, agreed with the use
 
 - **Nodes name handlers their groups own** (D10, D11). A `HandlerId` is a handle's word, compared as one, so a `Modifier`'s equality glue runs no program code; the `prism_ui_register_*` externals check that an app runs and tag the entry with its kind, and any number of nodes name one handler whatever its captures. A node given its policy or layout step again keeps its measurement. An event reaching a node that names a released handler, through a chain the program kept (a remembered modifier built from a parent's handle), is `ui misuse: stale modifier handler` (at review: it was silently dropped). Rejected: ownership by node (counting to share), environment equality of `HandlerId`s (re-entering the UI runtime).
 - **Steady state and frames** (D12, D18). Equal handlers rebuilt on a pass allocate nothing, whatever their environments (keepable closures are built in the frame and duplicated only for a new entry); the todo app's 2,001 registrations per pass of its 1,000-item screen leave every `app_frame_timing` target met (paced toggle recomposition 0.047 ms, typing 0.50 ms, back-to-back toggle frames unchanged).
+
+Decisions from `hoisted-state` (review item C8's decisions (a), (b) and (d), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`, after the user's direction of 2026-10-20 for Compose's `value` plus `onValueChange` shape while keeping `MutableState`; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **State hoisting is guidance, checked by tests** (D3, user decision (b)). The toolkit already took values and `attached` callbacks; a library test reads the public composables of the four toolkit modules from their ABIs and fails if any parameter, receiver or context type names `State` or `MutableState`, inside function types too, and `example-apps` checks the examples' composables the same way from their parsed declarations. No compiler error or warning: one would forbid Compose's own deferred reads, a composable taking a state to read it as late as possible, which stays accepted and recomposes alone (a fixture pins it). The tests cost nothing at compile time. Rejected: a compiler warning (the compiler has none, and it would be the rule the user declined); a text search of the sources (it reads comments and strings).

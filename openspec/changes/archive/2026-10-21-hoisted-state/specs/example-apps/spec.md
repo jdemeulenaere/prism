@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The Todo App Adds Items From Its Text Field
-The todo app MUST hold its items in a state holder `TodoList` that its root composable remembers: a `MutableState<List<Todo>>` and the next item's identifier, changed only by the holder's functions `add`, `toggle` and `remove`, each item holding its done state in a `MutableState<Bool>` of its own. Clicking `Add` MUST append an item, not done, whose title is the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
+The todo app MUST hold its items in a remembered state holder `TodoList`: a `MutableState<List<Todo>>` and the next identifier, changed only by its functions `add`, `toggle` and `remove`, each item holding its done state in a `MutableState<Bool>`. Clicking `Add` MUST append an item, not done, whose title is the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
 
 #### Scenario: Adding, toggling and removing
 - **WHEN** the session `adding-toggling-and-removing` adds `Milk`, `Eggs` and `Bread` by `click textfield`, `type` and `click "Add"`, then runs `click checkbox 2`, `click "Remove" 1` and `dump`
@@ -12,7 +12,7 @@ The todo app MUST hold its items in a state holder `TodoList` that its root comp
 - **THEN** the dump shows no row and `0 left`
 
 ### Requirement: Rows Toggle and Remove Their Item
-Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, through the holder's `toggle`, and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onToggle, onRemove)`, given its item and two `attached` callbacks that the screen makes and the row forwards to its checkbox and its `Remove` button from inside its row's content, as Compose's stateless composables do.
+Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, through the holder's `toggle`, and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onToggle, onRemove)`, given its item and two `attached` callbacks that the screen makes and the row forwards to its checkbox and its `Remove` button from inside its row's content.
 
 #### Scenario: Toggling an item back
 - **WHEN** the session `toggling-an-item-back` adds `Milk`, runs `click checkbox 1`, `dump`, `click checkbox 1` and `dump`
