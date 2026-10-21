@@ -66,6 +66,32 @@ Known gaps raised during Milestone 2, for discussion (details in `ROADMAP.md`):
 
 After C8, a full review of the language, the Compose layer, the compiler and the process (published for the user as a private page, "Prism Design Review"). It asks the user to decide: (A) function parameters of composables attached by default, with versioned captures so `onClick = { item.toggle() }` works; (B) traits as Kotlin interfaces, with an orphan rule for `operator fun` first; (C) `when` borrowing by default, `Copy` inferred for file-private types, mutating owned closures; (D) borrows in type arguments; (E) Milestone 3 order (LSP groundwork first, a "Prism for compilers" language step in parallel); (F) CI, per-fixture tests and slimmer process documents; (G) the prelude. Plain fixes it found (implicit `this` for extension properties, E5007's help naming `escaping` instead of `attached`, opaque unknown type names, E4010 cascades) wait for the user's go-ahead.
 
+## C9: composable arguments outlive their composable (agreed 2026-10-21)
+
+**Agreed by the user (2026-10-21): "let's go with this one. Please plan for it, implement it and adapt the examples accordingly."** It supersedes recommendation 1 of the full review (attached-by-default plus versioned captures), the weak captures of states, and the `Rc`-everywhere alternative discussed before it.
+
+The user's directions in the discussion:
+- "I don't want to do the hack with the 'weak ticket' for `MutableState`": weak captures of states are removed.
+- "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of": `MutableState`/`State`/`mutableStateOf` become ordinary Prism in `/prism/compose/runtime`, with no compiler knowledge (no state places, state versions, intrinsic state handles or state-specific checks). Observation goes through the compose runtime's ordinary entry points, as Compose's snapshot state does.
+- "`&Todo` is really just a reference to a `Todo`, and if that `Todo` has mutable fields (whether normal `var` or a `MutableState`), then anyone with a `&Todo` can mutate its fields. It just can't change the Todo we are referencing, just like Kotlin." Likewise "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields."
+- "I really just want the compiler to have some kind of understanding that in a `compose fun`, any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable, allowing us to just pass references (of mutable or immutable objects, it doesn't matter) around." And for lambdas: "lambda references like `onClick: &() -> Unit`".
+- "Capturing a shared value takes a share automatically, so you don't write `.clone()` before every lambda": SGTM. `Rc<T>` exists for data with its own lifetime. Automatic reference counting of every value (Swift's classes) is rejected.
+
+**The rule.** Whatever is passed to a `compose fun` outlives that composable. Composable signatures take plain references to values and lambdas (no `attached`, no `Rc` needed in signatures). The caller guarantees it at each argument, by where the argument comes from:
+
+| Argument | How it outlives the callee | Cost |
+|---|---|---|
+| durable: a remembered value, a top-level value, the caller's own parameter, or a `val` field of one | already lives longer (the callee's group is nested in the caller's) | free |
+| inside an `Rc` (an item of `List<Rc<Todo>>`) | the composition keeps a share while the callee's group lives | a count increment |
+| a temporary: a lambda literal, `"Count: $n"`, `CounterModel(...)` | moved into a composition slot of the call until the next pass replaces it | a move |
+| a reference into something destroyable separately (an item of a plain `List<Todo>`, a memory-owning `var` field) | cannot be guaranteed | compile error with help (`Rc`, the containing object, or a copy) |
+
+Callbacks then capture plain pointers to what outlives them; a lambda literal is a temporary stored by the composition (today's handler table as an implementation detail); lambda parameters are copyable references, so one callback goes to several children. Skipping compares references by address; changes that must redraw go through the library's states, as in Compose.
+
+**Parts (from the discussion):** struct field default values (`val count: MutableState<Int> = mutableStateOf(0)`, so `CounterModel()` works); `var` fields writable through any reference or share (simple fields freely; memory-owning fields with a run-time exclusivity guard, Swift's precedent, so `for (s in a.items) { b.items = listOf() }` is a located run-time error rather than a use after free); `Rc<T>` with automatic shares on capture; the outlives rule; `MutableState` as a pure library; removal of `attached`, weak captures, the state-version provenance of kept borrows and the comparable-borrowing-lambdas identity blocks where the rule replaces them; examples adapted (the counter with a remembered model and methods, the todo list over `List<Rc<Todo>>` with `{ todo.toggle() }` in its rows). Risks named in the discussion: hot reload resetting a remembered value that children still reference (they must re-run in the same pass and the old value be freed at its end), and the run-time guard's cost.
+
+**Status:** being proposed and implemented by subagents (2026-10-21), one packet at a time.
+
 ## Agreed changes
 
 **Every agreed item is done (2026-10-20):** A1, A2′ with A2‴ and A2b, A3 and A4, and with them the findings F2 and F3; A2 was superseded by A2′. The last, A4's layout part, ended with `layout-in-prism`. Open items remain in the other sections (F1, F4's part (c), F5, C2 to C4; C1 and C5 are done since 2026-10-21).
