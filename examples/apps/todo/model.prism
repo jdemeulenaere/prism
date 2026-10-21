@@ -1,5 +1,6 @@
-// The todo app's model: its items, each holding its own done state, its filters, and the
-// operations the screen's callbacks call over the states they use, as Compose hoists state.
+// The todo app's model: its items, each holding its own done state, the state holder that
+// keeps the list, with the ordinary functions that change it, and the filters. Composables
+// take the items as values and call back into the holder, as Compose hoists state.
 package apps.todo
 
 import /prism/collections
@@ -11,6 +12,48 @@ package struct Todo {
     val id: Int
     val title: String
     val done: MutableState<Bool>
+}
+
+// The app's state holder, as Compose's hoisted state classes: the items and the next item's
+// identifier, each a state. Only the functions below write them; the screen is given the
+// items' value and callbacks that call these functions.
+package struct TodoList {
+    val items: MutableState<List<Todo>>
+    val nextId: MutableState<Int>
+}
+
+// A holder of `todos`, numbering new items after them.
+package fun todoListOf(todos: List<Todo>): TodoList {
+    val nextId = todos.size + 1
+    return TodoList(mutableStateOf(todos), mutableStateOf(nextId))
+}
+
+// Adds an item, not done, titled `title` and numbered by `nextId`; an empty title adds
+// nothing.
+package fun TodoList.add(title: String) {
+    if (title.length == 0) {
+        return
+    }
+    val id = nextId.value
+    nextId.value = id + 1
+    items.value.add(Todo(id, title, mutableStateOf(false)))
+}
+
+// Marks the item `id` done or not, writing only that item's state.
+package fun TodoList.toggle(id: Int, done: Bool) {
+    for (todo in items.value) {
+        if (todo.id == id) {
+            todo.done.value = done
+        }
+    }
+}
+
+// Removes the item `id`, keeping the others in order; its state goes with it.
+package fun TodoList.remove(id: Int) {
+    val index = items.value.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        items.value.removeAt(index)
+    }
 }
 
 // Which items the list shows.
@@ -37,33 +80,8 @@ package fun Filter.shows(todo: &Todo): Bool = when (this) {
     Filter.Done -> todo.done.value
 }
 
-// Adds an item, not done, titled by `draft`, numbered by `nextId`, and clears the draft; an
-// empty draft adds nothing.
-package fun addTodo(
-    todos: &MutableState<List<Todo>>,
-    draft: &MutableState<String>,
-    nextId: &MutableState<Int>,
-) {
-    val title = draft.value.clone()
-    if (title.length == 0) {
-        return
-    }
-    val id = nextId.value
-    nextId.value = id + 1
-    todos.value.add(Todo(id, title, mutableStateOf(false)))
-    draft.value = ""
-}
-
-// Removes the item `id`, keeping the others in order; its state goes with it.
-package fun removeTodo(todos: &MutableState<List<Todo>>, id: Int) {
-    val index = todos.value.indexOfFirst { it.id == id }
-    if (index >= 0) {
-        todos.value.removeAt(index)
-    }
-}
-
-// How many items are not done.
-package fun activeCount(todos: &State<List<Todo>>): Int = todos.value.count { !it.done.value }
+// How many of `todos` are not done.
+package fun activeCount(todos: &List<Todo>): Int = todos.count { !it.done.value }
 
 // `count` items titled `Item 1` to `Item <count>`, every third one done.
 package fun sampleTodos(count: Int): List<Todo> {
