@@ -1,4 +1,4 @@
-// expect: ok
+// expect: E5001
 import /prism/core
 
 struct Counter { var n: Int, val label: String }

@@ -1,0 +1,5 @@
+// expect: ok
+struct User { var name: String, var age: Int, val id: Int }
+fun g(u: &User) { u.age = 3; u.name = "x"; u.age += 1 }
+fun h(u: User) { u.age = 3 }
+fun k(us: &List<User>) { for (u in us) { u.age = 0 } }

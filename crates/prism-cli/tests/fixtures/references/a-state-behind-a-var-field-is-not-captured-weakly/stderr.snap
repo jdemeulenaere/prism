@@ -4,6 +4,7 @@ error[E5007]: a closure that captures the reference 'h' cannot escape
       |                            ^^^^^^^^^^^^^^^^^^ passed to an attached parameter here
   --> main.prism:7:30
     7 | fun row(h: &Holder) { keep({ h.s.value += 1 }) }
-      |                              ^^^ 'h' is captured here
+      |                              ^ 'h' is captured here
    = note: a closure that escapes owns what it captures, and a reference cannot be owned
+   = note: a closure captures a state read through a reference weakly only when every field on the way is a 'val' and no reference on the way is mutable
    = help: make a weak reference before the closure, 'val sRef = h.s.weak()', and use 'sRef.get()' inside it

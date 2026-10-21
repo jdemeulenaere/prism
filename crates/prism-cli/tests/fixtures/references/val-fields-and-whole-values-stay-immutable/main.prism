@@ -1,0 +1,4 @@
+// expect: E4003
+struct User { var name: String, var age: Int, val id: Int }
+fun a(u: &User) { u.id = 3 }
+fun b(u: &User, v: User) { *u = v }

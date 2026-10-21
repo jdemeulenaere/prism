@@ -1344,7 +1344,8 @@ pub enum WideningReason {
     VariableBinding,
     /// The path dereferences a `&mut` reference, whose referent may be replaced.
     MutableReference,
-    /// The path reads a `var` field through a reference.
+    /// The path reads a `var` field, which any reference may write (D7 of
+    /// `mutable-fields-through-references`).
     VariableField,
 }
 
@@ -1354,7 +1355,7 @@ impl WideningReason {
             WideningReason::NotCopy => "not Copy",
             WideningReason::VariableBinding => "a var binding",
             WideningReason::MutableReference => "through a mutable reference",
-            WideningReason::VariableField => "a var field through a reference",
+            WideningReason::VariableField => "a var field",
         }
     }
 }

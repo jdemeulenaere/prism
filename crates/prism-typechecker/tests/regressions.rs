@@ -91,28 +91,34 @@ fn assert_codes(src: &str, expected: &[&str]) {
 
 const ORDER: &str = "struct User {\n    var name: String\n}\nstruct Order {\n    var user: User\n    val frozen: User\n}\n";
 
-// Mutable places: every hop of an assignment target must be mutable.
+// Mutable places: the last field of an assignment target must be `var`, whatever its path (D1 of
+// `mutable-fields-through-references`).
 
 #[test]
-fn nested_field_write_through_shared_reference_rejected() {
-    assert_codes(
-        &format!("{ORDER}fun r(o: &Order) {{\n    o.user.name = \"x\"\n}}\n"),
-        &["E4003"],
-    );
+fn nested_field_write_through_shared_reference_accepted() {
+    assert_ok(&format!(
+        "{ORDER}fun r(o: &Order) {{\n    o.user.name = \"x\"\n}}\n"
+    ));
 }
 
 #[test]
-fn nested_field_write_through_val_binding_rejected() {
-    assert_codes(
-        &format!("{ORDER}fun m() {{\n    val o = Order(User(\"a\"), User(\"b\"))\n    o.user.name = \"x\"\n}}\n"),
-        &["E4003"],
-    );
+fn nested_field_write_through_val_binding_accepted() {
+    assert_ok(&format!(
+        "{ORDER}fun m() {{\n    val o = Order(User(\"a\"), User(\"b\"))\n    o.user.name = \"x\"\n}}\n"
+    ));
 }
 
 #[test]
-fn nested_field_write_through_val_field_rejected() {
+fn nested_field_write_through_val_field_accepted() {
+    assert_ok(&format!(
+        "{ORDER}fun r(o: &mut Order) {{\n    o.frozen.name = \"x\"\n}}\n"
+    ));
+}
+
+#[test]
+fn val_field_write_rejected_through_any_path() {
     assert_codes(
-        &format!("{ORDER}fun r(o: &mut Order) {{\n    o.frozen.name = \"x\"\n}}\n"),
+        &format!("{ORDER}fun r(o: &mut Order) {{\n    o.frozen = User(\"x\")\n}}\n"),
         &["E4003"],
     );
 }
@@ -132,22 +138,26 @@ fn field_write_through_mutable_reference_held_in_val_accepted() {
     ));
 }
 
-// Mutable borrows of fields check the base place.
+// Mutable borrows of fields need a `var` field, whatever its path.
 
 const POINT: &str = "struct P {\n    var x: Int\n}\nfun bump(r: &mut Int) {\n}\n";
 
 #[test]
-fn mutable_borrow_of_field_through_shared_reference_rejected() {
-    assert_codes(
-        &format!("{POINT}fun f(p: &P) {{\n    bump(&mut p.x)\n}}\n"),
-        &["E4003"],
-    );
+fn mutable_borrow_of_field_through_shared_reference_accepted() {
+    assert_ok(&format!("{POINT}fun f(p: &P) {{\n    bump(&mut p.x)\n}}\n"));
 }
 
 #[test]
-fn mutable_borrow_of_field_of_val_binding_rejected() {
+fn mutable_borrow_of_field_of_val_binding_accepted() {
+    assert_ok(&format!(
+        "{POINT}fun g() {{\n    val p = P(1)\n    bump(&mut p.x)\n}}\n"
+    ));
+}
+
+#[test]
+fn mutable_borrow_of_val_field_rejected() {
     assert_codes(
-        &format!("{POINT}fun g() {{\n    val p = P(1)\n    bump(&mut p.x)\n}}\n"),
+        &format!("struct Q {{\n    val x: Int\n}}\nfun bump(r: &mut Int) {{\n}}\nfun f(q: &mut Q) {{\n    bump(&mut q.x)\n}}\n"),
         &["E4003"],
     );
 }

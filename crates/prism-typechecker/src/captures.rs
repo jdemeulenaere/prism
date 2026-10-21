@@ -147,8 +147,13 @@ struct PathEntry {
     node: Option<ExpressionId>,
     /// Whether the path dereferences a `&mut` reference.
     mutable_reference: bool,
-    /// Whether the path reads a `var` field after dereferencing a reference.
+    /// Whether the path reads a `var` field, which any reference may write (D7 of
+    /// `mutable-fields-through-references`).
     variable_field: bool,
+    /// For a path that stops before a guarded field reached through a shared reference, the
+    /// path the use reads, up to that field (D7 of `mutable-fields-through-references`): what
+    /// an owning closure would have to copy.
+    cut: Option<Vec<CaptureProjection>>,
     /// For a whole binding a nested closure owns, the path it was widened from.
     widened: Option<Widening>,
     /// How the closure takes the path, once decided.
@@ -290,11 +295,12 @@ impl<'a> Graph<'a> {
             node: None,
             mutable_reference: false,
             variable_field: false,
+            cut: None,
             widened: None,
             mode: CaptureMode::Borrowed,
             reborrowed: false,
         };
-        let mut through_reference = false;
+        let mut through_shared_reference = false;
         for &node in chain.iter().rev() {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
@@ -304,7 +310,7 @@ impl<'a> Graph<'a> {
                     Type::Reference { mutable, .. }
                         if entry.projections.is_empty() && !binding.mutable =>
                     {
-                        through_reference = true;
+                        through_shared_reference = !*mutable;
                         entry.mutable_reference = *mutable;
                         CaptureProjection::Deref
                     }
@@ -314,14 +320,24 @@ impl<'a> Graph<'a> {
                     let Type::Struct { id: nominal, .. } = &body.expressions[*base].ty else {
                         break;
                     };
-                    if through_reference {
-                        let variable = self
-                            .types
-                            .struct_fields(nominal)
-                            .and_then(|fields| fields.get(*index))
-                            .is_some_and(|(_, variable, _)| *variable);
-                        entry.variable_field |= variable;
+                    // A guarded field reached through a shared reference is read each time the
+                    // closure runs, taking its access then, as a Kotlin lambda reads a property
+                    // when it runs (D7 of `mutable-fields-through-references`).
+                    if through_shared_reference && self.types.is_guarded_field(nominal, *index) {
+                        let mut cut = entry.projections.clone();
+                        cut.push(CaptureProjection::Field(*index));
+                        entry.cut = Some(cut);
+                        break;
                     }
+                    // A `var` field may be written through any path, so a copy of it made where
+                    // the closure is built could be stale (D7 of
+                    // `mutable-fields-through-references`).
+                    let variable = self
+                        .types
+                        .struct_fields(nominal)
+                        .and_then(|fields| fields.get(*index))
+                        .is_some_and(|(_, variable, _)| *variable);
+                    entry.variable_field |= variable;
                     CaptureProjection::Field(*index)
                 }
                 _ => unreachable!("a place chain holds fields and dereferences"),
@@ -1110,7 +1126,7 @@ impl<'a> Graph<'a> {
                 entry
                     .refusal(local.mutable, self.body, types)
                     .map(|reason| Widening {
-                        projections: entry.projections.clone(),
+                        projections: entry.cut.clone().unwrap_or_else(|| entry.projections.clone()),
                         reason,
                     })
             })
@@ -1367,6 +1383,7 @@ impl PathEntry {
             node: None,
             mutable_reference: false,
             variable_field: false,
+            cut: None,
             widened: None,
             mode: CaptureMode::Borrowed,
             reborrowed: false,
@@ -1392,6 +1409,8 @@ impl PathEntry {
         };
         if variable {
             Some(WideningReason::VariableBinding)
+        } else if self.cut.is_some() {
+            Some(WideningReason::VariableField)
         } else if self.node.is_none() || !types.is_copy(ty) {
             Some(WideningReason::NotCopy)
         } else if self.mutable_reference {
@@ -1872,7 +1891,9 @@ mod tests {
         assert_eq!(path_list(&paths(&file, "a")[0]), vec![("t.id", Copied)]);
         assert_eq!(path_list(&paths(&file, "b")[0]), vec![("*r", Copied)]);
         assert_eq!(path_list(&paths(&file, "c")[0]), vec![("u.id", Copied)]);
-        assert_eq!(path_list(&paths(&file, "d")[0]), vec![("c.n", Copied)]);
+        // A `var` field may be written through any path, so it is not copied (D7 of
+        // `mutable-fields-through-references`).
+        assert_eq!(path_list(&paths(&file, "d")[0]), vec![("c", Moved)]);
         assert_eq!(path_list(&paths(&file, "e")[0]), vec![("u", Moved)]);
         // References are `Copy`: the closure owns the reference itself, which the borrow
         // checker rejects as it escapes.

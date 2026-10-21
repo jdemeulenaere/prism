@@ -8,10 +8,10 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 2. Type checking (D1, D2, D7)
 
-- [ ] 2.1 In `crates/prism-typechecker/src/checker.rs`, make a `var` field a mutable place through any path: replace the `contents_writable` walk for field targets with "the last field is `var`", keep it for `*r = v`, list elements and non-field `mut fun` receivers; drop the `for (x in &mut xs)` help for field writes; keep `E4003` texts for `val` fields.
+- [x] 2.1 In `crates/prism-typechecker/src/checker.rs`, make a `var` field a mutable place through any path: replace the `contents_writable` walk for field targets with "the last field is `var`", keep it for `*r = v`, list elements and non-field `mut fun` receivers; drop the `for (x in &mut xs)` help for field writes; keep `E4003` texts for `val` fields.
 - [ ] 2.2 Classify each field place as simple or guarded (D2) and whether its path crosses a shared layer (D4), recorded on the typed tree's field places (`crates/prism-typed-tree/src/tree.rs`) for lowering.
-- [ ] 2.3 In `crates/prism-typechecker/src/captures.rs`, end captured paths before a guarded field reached through a shared reference (D7).
-- [ ] 2.4 Fixtures: "Writing fields through a shared reference", "Val fields and whole values stay immutable", "A field write is seen through every reference", the rewritten type-system, extension-functions and collections scenarios, "Mutable receiver on a var field through a shared reference", "A path stops before a guarded field reached through a reference", "A var field of a top-level value".
+- [x] 2.3 In `crates/prism-typechecker/src/captures.rs`, end captured paths before a guarded field reached through a shared reference (D7).
+- [x] 2.4 Fixtures: "Writing fields through a shared reference", "Val fields and whole values stay immutable", "A field write is seen through every reference", the rewritten type-system, extension-functions and collections scenarios, "Mutable receiver on a var field through a shared reference", "A path stops before a guarded field reached through a reference", "A var field of a top-level value".
 
 ## 3. MIR and borrow checker (D3 to D7)
 

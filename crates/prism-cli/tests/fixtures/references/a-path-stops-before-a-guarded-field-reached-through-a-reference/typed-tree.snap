@@ -1,0 +1,22 @@
+module main
+struct main::Bag @2:1
+  field 0 var items: List<Int>
+  field 1 var count: Int
+fun main::run(f: () -> Int): Int @3:1
+  local %0 f: () -> Int (parameter)
+  call value: Int @3:30
+    callee: local %0 f: () -> Int @3:30
+fun main::f(b: &Bag): Int @4:1
+  local %0 b: &Bag (parameter)
+  call main::run: Int @4:23
+    argument f: closure () captures [borrow %0 *b]: () -> Int @4:27
+      block: Int @4:29
+        tail: binary +: Int @4:29
+          call builtin size<Int>: Int @4:29
+            receiver: borrow (receiver): &List<Int> @4:29
+              field 0 items: List<Int> @4:29
+                deref: Bag @4:29
+                  local %0 b: &Bag @4:29
+          field 1 count: Int @4:44
+            deref: Bag @4:44
+              local %0 b: &Bag @4:44

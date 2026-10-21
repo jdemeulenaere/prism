@@ -1,0 +1,7 @@
+// expect: ok
+struct User { var name: String }
+struct Order { var user: User, val frozen: User }
+fun bump(s: &mut String) {}
+fun r(o: &Order) { o.user.name = "x"; o.frozen.name = "y"; bump(&mut o.user.name) }
+fun m() { val o = Order(User("a"), User("b")); o.user.name = "x"; o.frozen.name = "y" }
+fun n(os: &List<Order>) { os[0].user.name = "x" }

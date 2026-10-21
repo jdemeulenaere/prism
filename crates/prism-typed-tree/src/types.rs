@@ -368,6 +368,17 @@ impl TypeTable {
         }
     }
 
+    /// Whether field `index` of struct `id` is guarded (D2 of
+    /// `mutable-fields-through-references`): a `var` field whose declared type is not `Copy`,
+    /// a type parameter counting as `Copy` only through its bound. Replacing a guarded field may
+    /// free what a borrow into it reaches, so borrows and writes of it take run-time accesses;
+    /// a `var` field of a `Copy` type is simple, and costs nothing.
+    pub fn is_guarded_field(&self, id: &NominalId, index: usize) -> bool {
+        self.struct_fields(id)
+            .and_then(|fields| fields.get(index))
+            .is_some_and(|(_, is_var, ty)| *is_var && !self.is_copy(ty))
+    }
+
     /// The variants of enum `id`, if its definition is known.
     pub fn enum_variants(&self, id: &NominalId) -> Option<&[(String, Vec<Type>)]> {
         match self.definitions.get(id) {

@@ -1839,6 +1839,7 @@ impl TypeChecker {
                 temporary,
                 call,
                 mutable,
+                writable,
                 needed,
             },
         );
@@ -1939,13 +1940,29 @@ impl TypeChecker {
     /// receiver borrow (now mutable) and the types of the call and its temporary. The
     /// indexed value's own place is made mutable in turn.
     pub(super) fn make_accessors_mutable(&mut self, mut id: ExpressionId) {
+        // Below a `var` field, which is a mutable place whatever its path, an accessor switches
+        // only where the indexed value is a mutable place, so that a write through a `&mut`
+        // stays exclusive; elsewhere the shared `get` serves it (D1 of
+        // `mutable-fields-through-references`).
+        let mut optional = false;
         loop {
             match self.builder.kind(id).clone() {
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
+                ExpressionKind::Field { base, index, .. } => {
+                    optional |= self.is_var_field(base, index);
                     id = base
                 }
+                ExpressionKind::Index { base, .. } => id = base,
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
                 ExpressionKind::Deref { .. } => {
+                    if optional
+                        && !self
+                            .builder
+                            .accessor_places
+                            .get(&id)
+                            .is_some_and(|place| place.writable)
+                    {
+                        return;
+                    }
                     let Some(place) = self.builder.accessor_places.remove(&id) else {
                         return;
                     };
@@ -1998,9 +2015,13 @@ impl TypeChecker {
     pub(super) fn accessor_write_help(&self, mut id: ExpressionId) -> Option<String> {
         loop {
             match self.builder.kind(id) {
-                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
+                ExpressionKind::Field { base, index, .. } => {
+                    if self.is_var_field(*base, *index) {
+                        return None;
+                    }
                     id = *base
                 }
+                ExpressionKind::Index { base, .. } => id = *base,
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
                 ExpressionKind::Deref { .. } => {
                     let place = self.builder.accessor_places.get(&id)?;
@@ -2021,6 +2042,17 @@ impl TypeChecker {
                 _ => return None,
             }
         }
+    }
+
+    /// Whether field `index` of the struct value `base` is a `var` field.
+    pub(super) fn is_var_field(&self, base: ExpressionId, index: usize) -> bool {
+        let Type::Struct { id, .. } = self.ty(base) else {
+            return false;
+        };
+        self.types
+            .struct_fields(&id)
+            .and_then(|fields| fields.get(index))
+            .is_some_and(|(_, is_var, _)| *is_var)
     }
 
     /// Adds the help of [`Self::accessor_write_help`] to the last error when it is an

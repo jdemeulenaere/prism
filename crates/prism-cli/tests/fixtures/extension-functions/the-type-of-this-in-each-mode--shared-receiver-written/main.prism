@@ -1,4 +1,4 @@
-// expect: E4003
+// expect: ok
 struct User {
     var name: String
 }

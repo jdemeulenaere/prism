@@ -1,0 +1,4 @@
+// expect: E4003
+struct User { var name: String }
+struct Order { var user: User, val frozen: User }
+fun r(o: &mut Order) { o.frozen = User("x") }

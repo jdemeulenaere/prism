@@ -4,6 +4,8 @@ struct Bag { var items: List<Item> }
 
 operator fun Bag.get(index: Int): &Item = &items[index]
 
+// A `var` field of the element is written through the shared `get`.
 fun f(b: &mut Bag) {
     b[0].count = 1
+    val m: &mut Item = &mut b[0]
 }

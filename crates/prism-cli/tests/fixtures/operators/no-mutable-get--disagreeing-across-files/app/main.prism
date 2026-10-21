@@ -10,5 +10,5 @@ import /shared/get
 // The `mut` `get` of another file returns another element type than the shared one: a write
 // cannot use it, and the help says how it must be declared.
 fun f(b: &mut Bag) {
-    b[0].count = 3
+    val m: &mut Item = &mut b[0]
 }

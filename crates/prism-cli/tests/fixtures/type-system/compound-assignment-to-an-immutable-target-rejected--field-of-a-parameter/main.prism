@@ -1,4 +1,4 @@
-// expect: E4003
+// expect: ok
 struct P { val x: Int; var y: Int }
 fun f(q: P) {
     q.y += 1

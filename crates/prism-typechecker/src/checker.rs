@@ -5853,7 +5853,7 @@ impl TypeChecker {
                     (None, ExprKind::MemberAccess { member, .. }) if !writable => {
                         self.errors.push(TypeError::ImmutabilityViolation {
                             message: format!(
-                                "cannot take mutable borrow '&mut' of field '{}': it is a 'val' field or is reached through a 'val' binding, 'val' field or shared '&' borrow",
+                                "cannot take mutable borrow '&mut' of immutable 'val' struct field '{}'",
                                 member
                             ),
                             span,
@@ -5932,11 +5932,11 @@ impl TypeChecker {
                 },
                 _,
             ) => {
-                let (field_id, base_ty, base_writable, is_var) =
+                let (field_id, base_ty, is_var) =
                     match self.type_name_member(base, member, target.span) {
-                        Some((node, is_var)) => (node, self.ty(node), false, is_var),
+                        Some((node, is_var)) => (node, self.ty(node), is_var),
                         None => {
-                            let (base_id, base_writable) = self.infer_place(base);
+                            let (base_id, _) = self.infer_place(base);
                             // `s.value = v` writes the state through a runtime call (D5 of
                             // `state-handles`).
                             if let Some(state_target) =
@@ -5947,7 +5947,7 @@ impl TypeChecker {
                             let base_ty = self.ty(base_id);
                             let (field_id, is_var) =
                                 self.build_member_access(base_id, member, false, target.span);
-                            (field_id, base_ty, base_writable, is_var)
+                            (field_id, base_ty, is_var)
                         }
                     };
                 // A part of a state's value is changed only through `edit`.
@@ -5985,29 +5985,8 @@ impl TypeChecker {
                         });
                         (field_id, field_ty, false)
                     }
-                    Some(true) if !contents_writable(&base_ty, base_writable) => {
-                        // The variable of a loop iterating shared (D9 of `collections`, D11 of
-                        // `operator-conventions`).
-                        let loop_help = binding_name(base)
-                            .and_then(|name| self.env.lookup(name))
-                            .and_then(|sym| self.shared_loop_variables.get(&sym.span))
-                            .map(|iterable| {
-                                format!(
-                                    "iterate mutably to change the elements: 'for ({} in &mut {})'",
-                                    base, iterable
-                                )
-                            });
-                        self.errors.push(TypeError::ImmutabilityViolation {
-                            message: format!(
-                                "cannot assign to field '{}' of a value that is not mutable (a 'val' binding or field, or a shared '&' borrow)",
-                                member
-                            ),
-                            span,
-                            help: loop_help,
-                        });
-                        self.explain_accessor_write(field_id);
-                        (field_id, field_ty, false)
-                    }
+                    // A `var` field is writable through any path (D1 of
+                    // `mutable-fields-through-references`).
                     Some(true) => (field_id, field_ty, true),
                     None => {
                         if field_ty != Type::Error {
@@ -8847,7 +8826,12 @@ impl TypeChecker {
             // A field of a type that is not a function type calls its `invoke` (D12 of
             // `operator-conventions`).
             if !is_safe_nav && operators::calls_invoke(&field_ty) {
-                let writable = is_var.unwrap_or(true) && contents_writable(&receiver_ty, writable);
+                let writable = match is_var {
+                    // A `var` field is a mutable place whatever its path (D1 of
+                    // `mutable-fields-through-references`).
+                    Some(is_var) => is_var,
+                    None => contents_writable(&receiver_ty, writable),
+                };
                 return self.invoke_value(callee, field, true, writable, args, expected, span);
             }
             return self.call_with_type(
@@ -11846,10 +11830,12 @@ impl TypeChecker {
     /// Infers a place expression (a binding or a field path such as `o.user.name`), returning
     /// its node together with whether the place itself may be written.
     ///
-    /// A binding is writable when it is `var`. A field is writable when it is `var` and the value
-    /// holding it is writable, where a `&mut` hop grants and a `&` hop denies write access
-    /// regardless of the binding that holds the reference. Any other expression is a temporary,
-    /// which is writable unless it is reached through a shared reference.
+    /// A binding is writable when it is `var`. A field is writable when it is `var`, whatever the
+    /// path that reaches it, through a `val` binding, a `val` field or a shared `&` borrow
+    /// included (D1 of `mutable-fields-through-references`): a reference cannot be re-pointed by
+    /// its holder, but the fields its referent declares `var` can be written. Any other
+    /// expression is a temporary, which is writable unless it is reached through a shared
+    /// reference.
     fn infer_place(&mut self, expr: &Expr) -> (ExpressionId, bool) {
         if let Some(field) = self.implicit_this_field(expr) {
             return self.infer_place(&field);
@@ -11876,8 +11862,7 @@ impl TypeChecker {
                 if let Some((node, _)) = self.type_name_member(target, member, expr.span) {
                     return (node, true);
                 }
-                let (base, base_writable) = self.infer_place(target);
-                let base_ty = self.ty(base);
+                let (base, _) = self.infer_place(target);
                 let (node, is_var) =
                     self.build_member_access(base, member, *is_safe_nav, expr.span);
                 // An enum variant is a fresh temporary rather than a field. Whether a state's
@@ -11887,7 +11872,9 @@ impl TypeChecker {
                     // A property read is a temporary, writable unless reached through a shared
                     // borrow (D6 of `core-library-in-prism`).
                     _ if self.builder.property_read_spans.contains(&expr.span) => true,
-                    Some(is_var) => is_var && contents_writable(&base_ty, base_writable),
+                    // A `var` field is a mutable place whatever its path (D1 of
+                    // `mutable-fields-through-references`).
+                    Some(is_var) => is_var,
                     None => true,
                 };
                 (node, writable)
@@ -13157,7 +13144,8 @@ mod tests {
         checker.check_statement(&assign_val_field);
         assert!(checker.errors.iter().any(|e| e.code() == "E4003"));
 
-        // u.age = 21 -> E4003 (immutable binding 'u')
+        // u.age = 21 is accepted: a `var` field is writable through any path, a `val` binding
+        // included (D1 of `mutable-fields-through-references`).
         let assign_val_binding = statement(StatementKind::Assign {
             target: expr(ExprKind::MemberAccess {
                 target: Box::new(expr(ExprKind::Ident("u".to_string()))),
@@ -13173,7 +13161,7 @@ mod tests {
                 .iter()
                 .filter(|e| e.code() == "E4003")
                 .count(),
-            2
+            1
         );
 
         // var u2 = User(2, 30)

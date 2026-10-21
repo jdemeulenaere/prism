@@ -19,18 +19,18 @@ operator mut fun Bag.next(cursor: &mut Int): &mut Item {
 
 fun f(b: &mut Bag) {
     for (item in b) {
-        item.name = "x"
+        *item = Item("x")
     }
 }
 fun g() {
     var b = Bag(listOf())
     for (item in b) {
-        item.name = "x"
+        *item = Item("x")
     }
 }
 fun h() {
     var b = Bag(listOf())
     for (item in &mut b) {
-        item.name = "x"
+        *item = Item("x")
     }
 }

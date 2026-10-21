@@ -60,6 +60,8 @@ pub(crate) struct AccessorPlace {
     /// The `mut` `get` a write calls instead, if the indexed type has one agreeing with the
     /// shared one.
     pub(crate) mutable: Option<MutableAccessor>,
+    /// Whether the indexed value is a mutable place, so that the `mut` `get` may be called.
+    pub(crate) writable: bool,
     /// The help of a write when there is none: the declaration it needs (`operator mut fun
     /// Bag.get(index: Int): &mut Item`), or how a disagreeing one must change.
     pub(crate) needed: String,
