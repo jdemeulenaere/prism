@@ -1213,6 +1213,21 @@ Plain functions, composables, handlers and side effects MUST be able to make, co
 - **WHEN** `fun twice(f: () -> Unit) { f(); f() }` and `fun run(onClick: attached () -> Unit) { twice(onClick) }` are declared and `fun main() { run { println("click") } }` runs with `--check-allocations`
 - **THEN** stdout is `click` twice, and the exit status is 0
 
+### Requirement: Field Defaults Run at Each Construction
+A construction omitting fields with defaults MUST run each omitted field's default exactly once, after its given arguments and in field order, and the struct MUST own the values the defaults make, dropped once with it.
+
+#### Scenario: Defaults run once per construction
+- **WHEN** a program declares `struct Model { val name: String, val label: String = "model " + name, val count: Int = 3 }` and prints `Model("a").label`, `Model("b", count = 5).count` and `Model(name = "c", label = "x").label` with `--check-allocations`
+- **THEN** stdout is `model a`, `5` and `x`, one per line, and the exit status is 0
+
+#### Scenario: A generic field default
+- **WHEN** a program declares `struct Bag<T> { val items: List<T> = listOf() }` and runs `val b = Bag<String>()`, `println(b.items.size)` with `--check-allocations`
+- **THEN** stdout is `0`, and the exit status is 0
+
+#### Scenario: Owned defaults are freed once
+- **WHEN** a struct's fields `a` and `c` default to values whose type has a drop hook, after a field `b` without one, and a program run with `--check-allocations` builds it with `a` given and `b` holding a `return`, a `continue` or a `break`, then in a loop, then as a temporary read for one field
+- **THEN** no default runs for a construction whose written argument left it, every hook runs exactly once, after the program's last use of its value, and the exit status is 0
+
 ## Design Rationale
 
 Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
@@ -1321,3 +1336,7 @@ Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, p
 - **Top-level values are never dropped by the program; the allocation check drops them with their hooks** (D13): it already released their memory in reverse order of initialization, and running hooks keeps resources held by top-level values from being reported live. The check marks each value dropped in its accessor's state byte before dropping it (`TOP_LEVEL_VALUE_DROPPED`), and the accessor then returns 1 (0 while initializing), so a reader tests `address < 2` in one compare and a hook reading a dropped value raises `top-level value '<name>' read after the allocation check dropped it`, located, instead of reading freed memory; a value a hook initializes is registered and dropped in turn, until none is left. The output of hooks run by the check is flushed before its report. Rejected: never running them (resources reported as leaks), rejecting top-level values whose type reaches a hook, dropping top-level values at every exit (C++'s static destruction order).
 - **A runtime error in a hook ends the program, and exiting runs no hook** (D14): there is no unwinding, so the remaining values are not dropped. Rejected: running the remaining drops after a panic.
 - **A hook meets the borrow flags of states** (found in review): assigning a state's value drops the old value while the cell is borrowed, so a hook of that value reading the same state stops with `state accessed while borrowed`, and a clone hook writing the state being cloned likewise; neither can reach freed memory.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Defaults run after the written arguments, once per construction, in field order** (D2). As Kotlin evaluates its arguments before the constructor runs its defaults; the struct owns what they make. Constructions giving every field are unchanged. Found in review: an early exit in a written argument runs no default, and owned defaults are freed exactly once ("Owned defaults are freed once").

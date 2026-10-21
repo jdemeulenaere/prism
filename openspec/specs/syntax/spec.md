@@ -968,6 +968,17 @@ An extension property without `intrinsic` MUST have a getter, MUST NOT have an i
 - **WHEN** parsing `val Heap<User>.size: Int get() = 0` and `val <T> T.me: Int get() = 1`
 - **THEN** the parser reports `E2001` for each, the first saying that reads look through `Heap`, so the property is declared on its contents, and the second that a bare type parameter cannot be a receiver
 
+### Requirement: Struct Field Default Values
+A struct field declaration MUST accept an optional default value after its type: `=` followed by an expression (`val count: Int = 0`, `private var title: String = ""`), on one line with other fields or on its own line. A default MUST NOT be written on an enum payload, and a field without a type annotation MUST still be rejected. Each violation MUST be `E2001`.
+
+#### Scenario: Field defaults parse
+- **WHEN** parsing `struct Model { val count: Int = 0, var title: String = "untitled" }` and a struct whose body puts `private val id: Int = nextId()` and `val done: MutableState<Bool> = mutableStateOf(false)` on lines of their own
+- **THEN** each field parses with its visibility, mutability, name, type and default expression, and the fields keep their order
+
+#### Scenario: Defaults on payloads and untyped fields rejected
+- **WHEN** parsing `enum E { A(n: Int = 1) }` and `struct S { val n = 1 }`
+- **THEN** the parser reports `E2001` for each
+
 ## Design Rationale
 Prism chooses Kotlin-like ergonomics combined with value ownership semantics to eliminate GC pauses without lifetime annotation complexity. Decisions from `lexer-parser`:
 
@@ -1085,3 +1096,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 
 - **Annotations are one token** (D2, refined at implementation). `@` directly followed by a name lexes as one `Annotation(name)` token, and an `@` without a name is a lexer error (`E2001`), because the formatter's corpus tests insert comments and spaces between any two tokens; nothing may come between `@` and the name, as in Kotlin. Annotations come before `context(...)`, the visibility and every modifier, with no arguments; an annotation elsewhere is `E2001`.
 - **A block body without a return type returns `Unit` at every visibility** (`unit-return-inference` D1, D2, user direction 2026-10-20). Kotlin's rule: `public fun f() { }` needs no `: Unit`. The single-file compilation unit invariant is relaxed for block bodies only, whose type is syntactically `Unit`, so Phase 1 still reads no body; an exported expression body keeps declaring its type, since inferring it would make Phase 1 type bodies and let a body edit change importers' ABI.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A field may end with `= <expression>`** (D1, D8, user direction 2026-10-21). Kotlin's constructor-parameter defaults, in both struct forms (`struct Point(val x: Int = 0, val y: Int = x)` as Kotlin's primary constructors); enum payloads take none, as Kotlin's positional payloads have none. Cost: one optional expression per field.

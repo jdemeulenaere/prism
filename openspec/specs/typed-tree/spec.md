@@ -500,6 +500,13 @@ A function value given to an `attached` parameter MUST be wrapped in an `attach`
 - **WHEN** `prism dump-typed-tree` runs on `fun main() { val c = composition { } }` with `import /prism/compose/runtime`
 - **THEN** the argument of `composition` is an `attach` coercion marked as taken by the composition
 
+### Requirement: Field Defaults in the Typed Tree
+A struct item with field defaults MUST hold them as the defaults of its constructor: one parameter binding per field and one default slot per field, each default typed over the bindings of the earlier fields. A construction leaving out a field MUST hold an explicit default slot for it in its place among the fields, in declaration order, and its evaluation order MUST list only the written fields.
+
+#### Scenario: A construction's default slot
+- **WHEN** `prism dump-typed-tree` runs on a file declaring `struct Range2 { val start: Int, val end: Int = start + 10 }` and `fun f(): Range2 = Range2(1)`
+- **THEN** the struct item prints the default of `end` as an addition of the binding `start` and `10`, and the construction in `f` prints the literal `1` for `start` and a default slot for `end`
+
 ## Design Rationale
 Decisions from `typed-tree` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-typed-tree` crate produced by the type checker, with resolved bindings, a type on every node, normalized calls and explicit adjustments; the rest decided while proposing and implementing the change and logged in `docs/decisions-for-review.md`):
 
@@ -579,3 +586,7 @@ Decisions from `operator-conventions` (planned autonomously on 2026-10-20 for pa
 Decisions from `compose-library-in-prism` (item 10c of the review round, the compose half of the review's agreed item A4, user direction 2026-10-20 for writing the library in Prism over one composer-access primitive with no `unsafe`; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **`currentComposer` is a built-in; the moved declarations are not** (D3, D13). `currentComposer()` is a call of its built-in, of type `Int`; `SideEffect`, `composition` and the other declarations written in Prism are calls of their declaration paths, and typed-tree dumps of files importing `/prism/compose/runtime` list `Composition` and `RecomposeScope` with their fields, as for any imported struct.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Field defaults are the constructor's parameter defaults** (D7). A struct item holds `FieldDefaults`: the constructor path `<module>::<Struct>`, one body with a parameter binding and a default slot per field and no value, and each field's inputs, which `StructItem::defaults_function` presents to lowering and validation as a function item; a construction's omitted field is `Argument::Default` in its `ConstructField`, and its evaluation order lists only the written fields. Rejected: new owner and callee variants for field defaults, which would duplicate every match over defaults (codecs, dumps, symbols, records, summaries, instance requests) for no difference in behaviour.

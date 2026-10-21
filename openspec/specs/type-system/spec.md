@@ -313,11 +313,15 @@ Where a field is not visible, reading, writing or borrowing it, capturing its pa
 - **THEN** stdout is `true` then `false`, and the exit status is 0
 
 ### Requirement: Constructing a Struct Needs Every Field Visible
-A construction of a struct, positional or named, MUST be rejected with `E4007` where any of its fields is not visible, naming the first such field. A struct with a `private` field MUST therefore be constructed only in its own file.
+A construction of a struct, positional or named, MUST be rejected with `E4007` where a field it gives, or a field without a default value that it omits, is not visible, naming the first such field. A struct with a `private` field without a default MUST therefore be constructed only in its own file, while a hidden field with a default MAY be omitted anywhere the struct is visible, since its own file's default initializes it.
 
 #### Scenario: A handle cannot be forged
 - **WHEN** `lib/handle.prism` exports `public struct Handle : Copy { private val word: Int }` and `public fun make(): Handle = Handle(7)`, and a file importing `/lib/handle` declares `fun forge(): Handle = Handle(7)` and `fun named(): Handle = Handle(word = 7)`
 - **THEN** `lib/handle.prism` typechecks, and the type checker emits `E4007` for each construction in the importing file, naming the private field `word`
+
+#### Scenario: A hidden field with a default is omitted
+- **WHEN** `lib/model.prism` exports `public struct Model { private val id: Int = 7, public val title: String }`, and a file importing `/lib/model` declares `fun make(): Model = Model(title = "a")` and `fun forge(): Model = Model(id = 1, title = "a")`
+- **THEN** `make` typechecks, and the type checker emits `E4007` for `forge`, naming the private field `id`
 
 ### Requirement: Parameterless Closures Are Checked as Closures
 A closure without parameters, including a trailing lambda or brace argument, MUST be typechecked as a function value, never as an eagerly evaluated block. When checked against an expected function type, its body MUST be checked in that type's composable context. When the expected type is not a function type, the closure MUST be rejected with the mismatch code of the site where it is checked: `E4004` for an argument, `E4005` for a returned value and `E4002` elsewhere.
@@ -1038,6 +1042,24 @@ An attached value given to a plain function parameter, neither `escaping` nor `a
 - **WHEN** `fun runNow(f: () -> Unit) { f() }` is declared and `fun g(onClick: attached () -> Unit) { runNow(onClick); runNow(onClick) }` is checked
 - **THEN** the file passes `prism check`
 
+### Requirement: Constructions Omit Fields With Defaults
+A struct construction MUST bind its arguments to fields as a call binds arguments to parameters: positional arguments in field order, then named ones, then a trailing lambda to the last field. A field left unset MUST take its default value, and one without a default MUST be reported missing (`E4004`).
+
+#### Scenario: Omitting defaulted fields
+- **WHEN** `struct Todo { val id: Int, val title: String, var done: Bool = false }` and `struct Model { val count: Int = 0, val step: Int = 1 }` are declared and a body runs `Todo(1, "a")`, `Todo(id = 2, title = "b", done = true)`, `Model()` and `Model(step = 5)`
+- **THEN** every construction typechecks, and `Todo(1)` is rejected with `E4004` naming `title`
+
+### Requirement: Field Defaults Are Checked Like Parameter Defaults
+A field's default MUST be typechecked against the field's type in a scope holding only the struct's type parameters and the earlier fields, read as shared borrows: a mismatch MUST emit `E4002`, and a later field, `this` or an unknown name `E4001`. A default MUST NOT move an earlier field (`E4017`), nor let a closure it returns own one (`E4028`), and MUST NOT be a composable context (`E4008`).
+
+#### Scenario: A default reading an earlier field
+- **WHEN** `struct Range2 { val start: Int, val end: Int = start + 10 }` and `struct Label { val text: String, val size: Int = text.length }` are declared
+- **THEN** both typecheck
+
+#### Scenario: Invalid defaults rejected
+- **WHEN** `struct A { val n: Int = "s" }`, `struct B { val a: Int = b, val b: Int = 0 }`, `struct C { val s: String, val t: String = s }`, `struct D { val n: Int = remember { 0 } }` and `struct F { val s: String, val f: () -> Int = { s.length } }` are checked, with `/prism/compose/runtime` imported for `D`
+- **THEN** the type checker emits `E4002` for `A`, `E4001` for `B`, `E4017` for `C`, `E4008` for `D`, noting that default values are not composable, and `E4028` for `F`, noting that a default only borrows the earlier fields
+
 ## Design Rationale
 Decisions from `type-checker-core` and `resolve-nominal-type-annotations`:
 
@@ -1180,3 +1202,10 @@ Decisions from `shareable-handlers` (review items C1 and C5, agreed with the use
 - **`attached` is part of the function type** (D1). `attached () -> Unit` is a type of its own, `Copy`, one word naming a handler; the flag is written where `attached` was (before a parameter's type) and inferred for locals and captures, and the parameter keeps its `attached` kind for the passes that ask where a value goes. Rejected: a binding mode beside the type (every copy, capture and kept slot would carry it), `Copy` function values with `Copy` environments (a `String` capture could not be shared, and each copy's lifetime would be its holder's), plain function-typed composable parameters attached by default (a later sugar for the user). Cost: a flag compared with the type's other flags.
 - **Attached values are made only at `attached` parameters** (D2). A closure, named function, variant constructor or owned function value given to one is wrapped in an `attach` coercion; a borrowing value stays `E5007`; a default value is generated as a plain value and attached at the call. A local of attached type is always a copy. Rejected: `attached` on local declarations (an owner of its own outside composables; addable later).
 - **Lent as plain views; function types convert only through adapters** (D3). An attached value expected as a plain function value is a plain view (per-type glue calling the handle, no allocation); the escape check decides where it may go (`E5010`). Function types differing by `attached` on a parameter no longer convert in place, their parameters being represented differently; named functions still adapt. Rejected: adapter closures for function values (hidden registrations), copying environments for `escaping` callees.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Constructions bind arguments as calls do** (D1, user direction 2026-10-21). Positional arguments in field order, then named ones, then a trailing lambda to the last field; a field left out takes its default, one without a default is `E4004`. So `CounterModel()` works as Kotlin's `CounterModel()` does. Cost: none beyond the argument matching calls already do.
+- **A field default is a parameter default of the struct's constructor** (D2). It is checked once, in its own file, against the field's type with the struct's type parameters and the earlier fields in scope as shared borrows: never moving them (`E4017`), nor giving them to a closure it returns (`E4028`), never a composable context (`E4008`). Rejected: evaluating defaults inside a constructor function (Prism builds structs in place, and every construction would pay a call), and copying the default's expression into each construction (C++'s default member initializers; importers would check it against imports they may not have). Cost: one check per default, linear.
+- **A hidden field with a default may be left out where it is hidden** (D3). A construction is `E4007` only where a field it gives, or a field without a default it leaves out, is hidden: the hidden field is then made by its own file's generator, so a handle without a default stays unforgeable while a model object with private state is built anywhere. A positional argument landing on a hidden field is `E4007`, whose message suggests naming the fields after it (D8). Rejected: keeping every hidden field out of other files' constructions, which would need a factory function per struct with private state (`library-state`'s `MutableState` among them).
+- **Found in review.** Field defaults run after the written arguments, so a `return`, `break` or `continue` in a written argument runs none; a default's runtime error is located in the default; recursion through generic field defaults is `E4027` in a file and `E6004` across files. The `E4008` and `E4028` notes of a default name constructions and fields as well as calls and parameters.

@@ -525,6 +525,17 @@ Phase 1 MUST record whether each parameter of an exported function is a vararg, 
 - **WHEN** the exported `public fun sum(xs: List<Int>): Int` of `lib/math` becomes `public fun sum(vararg xs: Int): Int` while an importer calls `sum(listOf(1))`
 - **THEN** the file's ABI hash changes, and the importer is checked again and rejected with `E4004`, since `listOf(1)` is not an `Int`
 
+### Requirement: Field Defaults in the ABI
+A struct's exported definition MUST record, for each field, whether it has a default value and which earlier fields that default may read, and the ABI hash MUST cover each default's syntax, so that editing a field's default recompiles the files that import the struct, as editing a parameter's default does, and editing anything else of the struct's file does not.
+
+#### Scenario: Changing a field default
+- **WHEN** `lib/model.prism` exports `public struct Model { public val count: Int = 0 }`, `app/main.prism` imports it and constructs `Model()`, and the default changes to `1`
+- **THEN** the ABI hash of `lib/model` changes, `app/main` is checked and compiled again, and running it reads `1`
+
+#### Scenario: A body edit beside a field default
+- **WHEN** a private function body of `lib/model.prism` changes and its struct's field defaults do not
+- **THEN** the ABI hash of `lib/model` is unchanged and `app/main` is reused from the cache
+
 ## Design Rationale
 - **The ABI comes from the AST and the direct imports' exported type names, never from bodies.** Explicit types on exported declarations let Phase 1 run before any body is checked (`type-checker-core`). Phase 1a reads each file's exported struct and enum names from its AST alone. Phase 1b then binds each nominal name in an exported signature to the file's own declarations or to the one direct import exporting it, reading only those 1a outputs, so import cycles still work and no body is read (`typechecker-soundness`, D4).
 - **ABI types are structured trees, not strings** (`typechecker-soundness`, D4). Importers once re-parsed `Display` strings, which split higher-order types wrongly and resolved names in the importer's scope. A tree recorded once is exact, hashing it structurally (a tag byte per node) covers structure rather than formatting, and each bound nominal type records whether it is a struct or an enum, so an importer can type a value of a type whose module it does not import. A balanced-parenthesis string parser was rejected: two parsers can drift, and names would still bind in the wrong scope. The module path is part of the hash, because it is part of every exported type's identity.
@@ -620,3 +631,8 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 Decisions from `compose-library-in-prism` (item 10c of the review round, the compose half of the review's agreed item A4, user direction 2026-10-20 for writing the library in Prism over one composer-access primitive with no `unsafe`; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Annotations in the ABI** (D12). `@Keeper` is a flag of a struct's ABI entry and of every reachable definition of it, since a file can hold a `Composition` reached through another module's signature without importing `/prism/compose/runtime`, and its borrow checker must still see a keeper; `@DrivesComposition` is a flag of a function's entry. Both are hashed and printed. `@ExplicitGroupsComposable` is not in the ABI: it changes only its own body's lowering. Cost: two flags per exported symbol in Phase 1.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Field defaults are part of a struct's exported definition** (D4). Each field records whether it has a default and the earlier fields it reads, and the ABI hash covers each default's span-free syntax (a struct without defaults keeps its bytes), so editing a default recompiles the struct's importers, as editing a parameter default does, while other body edits of its file recompile nothing. Rejected: hashing only whether a default exists (importers call the generator with the inputs the ABI records; telling the two cases apart is a later optimization shared with parameter defaults). Cost: a few bytes per default, no new pass.
+- **A generic struct's record holds only its defaults' generators** (D7). Keyed by the constructor path `<module>::<Struct>`, with no function body, instantiated with a construction's type arguments as generic parameter defaults are, and requested by file summaries like them; an edit of a generic default changes the record's hash and re-instantiates it, an edit of another struct's default does not.

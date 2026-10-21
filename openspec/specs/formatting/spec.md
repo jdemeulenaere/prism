@@ -345,6 +345,13 @@ The formatter MUST print an extension property's header (`val`, type parameters,
 - **WHEN** formatting `val Box.area:Int get(){ return w*h }`
 - **THEN** the result is `val Box.area: Int get() {`, then `    return w * h` and `}`, each on its own line
 
+### Requirement: Field Defaults Are Printed
+`prism fmt` MUST print a field's default after its type, as `= ` followed by the formatted expression, and keep a struct body with defaults on one line when it was written on one line, has no comments and fits.
+
+#### Scenario: Field defaults formatted
+- **WHEN** formatting `struct P { val x: Int=0,val y:Int = x+1 }`
+- **THEN** the result is `struct P { val x: Int = 0, val y: Int = x + 1 }`, and formatting it again changes nothing
+
 ## Design Rationale
 
 Decisions from `prism-fmt` (planned autonomously on 2026-10-17, reviewed on 2026-10-18, and logged in `docs/decisions-for-review.md`):
@@ -403,3 +410,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 
 - **Annotations on their own lines** (D2). Each annotation is printed on its own line above its declaration, in the order written, keeping comments above the first, as Kotlin's formatter does for declaration annotations.
 - **A written `: Unit` is kept, none is added** (`unit-return-inference` D6). Removing a redundant `: Unit` is a style rule (ktlint's optional one), which would rewrite programs beyond their layout; possible later as an opt-in lint.
+
+Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Defaults printed after the field's type** (D5). `val name: Type = expression`, the expression formatted as an initializer on the field's line; a one-line struct body stays on one line when it fits, and comments before a field stay with it. The meaning check compares defaults.
