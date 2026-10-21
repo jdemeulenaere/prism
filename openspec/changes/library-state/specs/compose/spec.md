@@ -20,7 +20,7 @@
 - **THEN** stdout is `ax`, and the exit status is 0: the getter lends the old value, `+` makes a new one and the setter writes it
 
 ### Requirement: A State's Value Is Lent by Its Getter
-`s.value` MUST be a call of the library's getter, which lends the state's value as a borrow of a guarded field: it MAY be read in place, borrowed and iterated in any context, and its access lasts to the end of the reading statement, or of the block of the `val` it initializes. Moving the value out MUST be `E4017`, and changing it in place through `value` (a `mut fun` call, a mutable borrow, a write of a part) MUST be `E4003`, with help naming `mutableStateListOf`, `update` or a replacement.
+`s.value` MUST call the library's `@ObservableRead` getter, which lends the value: it MAY be read in place, borrowed, iterated and given to composables; outside a pass its access lasts to the end of the reading statement or its `val` block. Moving the value out MUST be `E4017`, and changing it in place through `value` (a `mut fun` call, a mutable borrow, a part write) MUST be `E4003`, with help naming `mutableStateListOf`, `update` or a replacement.
 
 #### Scenario: Iterating a list state in a composable
 - **WHEN** `struct Todo { val title: String }` and `compose fun Todos(todos: &State<List<Todo>>) { println("count ${todos.value.size}"); for (todo in todos.value) { println(todo.title) } }` are declared and `fun main() { val todos = mutableStateOf(listOf(Todo("a"), Todo("b"))); val c = composition { Todos(todos) } }` runs with `--check-allocations`

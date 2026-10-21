@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: The State Library
-`/prism/compose/runtime` MUST declare in Prism, over the compose runtime's observation entry points, `State<T>` (its value in a private `var` field, beside an observation record its drop hook releases), `MutableState<T>` (its `State<T>` in an `@Embedded` field), `mutableStateOf`, both `value` properties, `update`, `SnapshotStateList<T>`, `mutableStateListOf` and `SideEffect`; only `remember`, `key` and `currentComposer` stay intrinsic.
+`/prism/compose/runtime` MUST declare in Prism, over the compose runtime's observation entry points, `State<T>` (its value in a private `var` field of type `Rc<T>`, beside an observation record), `MutableState<T>` (its `State<T>` in an `@Embedded` field), `mutableStateOf`, both `value` properties, `update`, `SnapshotStateList<T>`, `mutableStateListOf` and `SideEffect`; only `remember`, `key` and `currentComposer` stay intrinsic.
 
 #### Scenario: Signatures of the state library
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
-- **THEN** it holds `public struct State<T>`, `public struct MutableState<T>`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, `public val <T> State<T>.value: &T`, `public var <T> MutableState<T>.value: &T`, `@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T)`, `public struct SnapshotStateList<T>`, `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>` and `public compose fun SideEffect(effect: &() -> Unit)`, and no `intrinsic` state declaration
+- **THEN** it holds `public struct State<T>`, `public struct MutableState<T>`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, `@ObservableRead public val <T> State<T>.value: &T`, `@ObservableRead public var <T> MutableState<T>.value: &T`, `@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T)`, `public struct SnapshotStateList<T>`, `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>` and `public compose fun SideEffect(effect: &() -> Unit)`, and no `intrinsic` state declaration
 
 #### Scenario: A program's own state type beside the library's
 - **WHEN** a file that does not import `/prism/compose/runtime` declares `struct MutableState<T> { var v: T }` and `fun main() { val s = MutableState(1); s.v = 2; println(s.v) }`
@@ -25,6 +25,21 @@ A library function or property accessor MAY be annotated `@TrackCaller`: its loc
 - **WHEN** `compose fun Bad() { val s = mutableStateOf(0) }` is declared in `app/main.prism`, `mutableStateOf(0)` starting at line 3, column 33, and `fun main() { val c = composition { Bad() } }` runs
 - **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:3:33`, each followed by a newline, and the exit status is 101
 
+### Requirement: Observable Reads
+A library getter returning a borrow MAY be annotated `@ObservableRead` (`E3002` in workspace files): its borrow stays valid until each composition that registered the read has ended a later pass, and moves to new storage when the value changes. `/prism/compose/runtime` MUST declare `public intrinsic fun <T> keepForReaders(value: T, record: Int)`, keeping `value` until each composition reading `record` has ended its next pass, after its releases, or dropping it at once without readers.
+
+#### Scenario: A state's value given to a child without a copy
+- **WHEN** `compose fun Label(s: &String) { println("label $s") }` and `compose fun Screen(name: &MutableState<String>) { Label(name.value) }` are declared and `fun main() { val name = mutableStateOf("a" + "b"); val c = composition { Screen(name) }; name.value = "c" + "d"; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `label ab`, `label cd` and `true`, one per line, and the exit status is 0: the write gave the value new storage, so `Label` compared different and ran again, and the old value lived until the pass ended
+
+#### Scenario: A text field showing its state
+- **WHEN** a headless app composes `compose fun Echo() { val draft = remember { mutableStateOf("") }; Column { TextField(value = draft.value, onValueChange = { draft.value = it }); Text(draft.value) } }` under `--check-allocations`, and its script is `click textfield`, `type "ab"` and `dump`
+- **THEN** the dump shows the text field and the text reading `ab`, and the exit status is 0
+
+#### Scenario: A kept value outlives the write until its readers recompose
+- **WHEN** a Rust test of `prism-compose` registers a reader of a record during a pass of a composition, keeps a value with a recording drop entry for that record, records a mark, runs the composition's next pass and records a second mark, then keeps a second value for a record without readers
+- **THEN** the first drop is recorded once, between the two marks, and the second at once
+
 ### Requirement: Structural Equality of Type Parameters
 `/prism/core` MUST declare `public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Bool`, which for each instance compares with `T`'s equality (its `equals` operator, or structural equality, through shares' contents), compares function values by closure code and captures, and is `false` for a type without equality.
 
@@ -35,7 +50,7 @@ A library function or property accessor MAY be annotated `@TrackCaller`: its loc
 ## MODIFIED Requirements
 
 ### Requirement: Library Annotations
-The library MAY use five annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, `@DrivesComposition` on a function that is not composable, `@Embedded` on a struct's `val` field ("Embedded Fields") and `@TrackCaller` on a function or accessor ("Caller Tracking"). A struct annotated `@Keeper` MUST be a keeper (references, "Weak Captures Keep Their States Borrowed"). Calling a `@DrivesComposition` function in a composable context MUST be `E4030`. The compiler MUST find these properties only through the annotations.
+The library MAY use six annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, `@DrivesComposition` on a function that is not composable, `@Embedded` on a struct's `val` field ("Embedded Fields"), `@TrackCaller` on a function or accessor ("Caller Tracking") and `@ObservableRead` on a function or getter returning a borrow ("Observable Reads"). A struct annotated `@Keeper` MUST be a keeper (references, "Weak Captures Keep Their States Borrowed"). Calling a `@DrivesComposition` function in a composable context MUST be `E4030`. The compiler MUST find these properties only through the annotations.
 
 #### Scenario: A keeper declared by its annotation
 - **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `public fun hold(content: attached () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`

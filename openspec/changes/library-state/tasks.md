@@ -11,15 +11,18 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 - [ ] 2.1 Add `structurallyEqual` to the intrinsic catalog (`crates/prism-typechecker/src/intrinsics.rs`) and `library/prism/core.prism`, lowered to the type's equality glue per instance (`crates/prism-codegen/src/equality.rs`), `false` for types without equality, closure code and captures for function values; fixture "Equality through a type parameter".
 - [ ] 2.2 Add the library annotations `@Embedded` (borrow conversion and lookup fallback in `checker.rs`, generalizing `read_only_handle` of `checker/state.rs`; `E4029` and `E3002` rules) and `@TrackCaller` (hidden location argument decided from the callee's ABI entry, `crates/prism-abi`; located errors and calls inside annotated bodies use it, `crates/prism-mir`, `crates/prism-codegen/src/lower.rs`); fixtures "Misused embedded fields in the library", "Adding caller tracking changes the ABI".
 
-## 3. The observation runtime (D9)
+- [ ] 2.3 Add the library annotation `@ObservableRead` (D13): recorded in ABI entries (`crates/prism-abi`), `E3002` in workspace files, and in `crates/prism-typechecker/src/durability.rs` the result of a call of an annotated function or getter is a durable root; fixture "A getter without the annotation rejected".
+
+## 3. The observation runtime (D9, D13)
 
 - [ ] 3.1 Rewrite `crates/prism-compose/src/state.rs` as observation records (generational words, readers registered once per scope, forgotten on write and when scopes leave), with `prism_compose_observable_create`, `_read`, `_write`, `_release`, `prism_compose_in_pass` and `prism_compose_in_remember` (honouring the program-code mark of top-level initializers) in `entry.rs`; keep the old state entry points until group 5.
-- [ ] 3.2 Rust tests: reads registering once, writes invalidating and forgetting, released records; `tests/runtime_timing.rs` and `tests/allocations.rs` on records ("Many readers of one state", "Steady-state reads allocate nothing").
+- [ ] 3.2 Add `keepForReaders` (D13): an intrinsic of `/prism/compose/runtime` lowered to a compose runtime entry taking the value's address and drop glue, which keeps it, tagged with the compositions of the record's current readers, until each has ended its next pass (after its releases) or is disposed, and drops it at once without readers; Rust test "A kept value outlives the write until its readers recompose".
+- [ ] 3.3 Rust tests: reads registering once, writes invalidating and forgetting, released records; `tests/runtime_timing.rs` and `tests/allocations.rs` on records ("Many readers of one state", "Steady-state reads allocate nothing").
 
 ## 4. The state library (D1 to D4, D6)
 
-- [ ] 4.1 Write `State<T>`, `MutableState<T>`, `Observer`, `mutableStateOf`, the `value` properties, `update`, `SnapshotStateList<T>` and `mutableStateListOf` in `library/prism/compose/runtime.prism`, with `@TrackCaller` on every function and accessor that can raise a state error, the run-time checks of D6 and the equality of D3; remove the intrinsic state declarations from the catalog.
-- [ ] 4.2 Migrate `examples/apps/todo/model.prism` (`items: SnapshotStateList<Rc<Todo>>`, its `add`/`remove` over the list) and every fixture changing a state's value in place.
+- [ ] 4.1 Write `State<T>` (value as `Rc<T>`, a drop hook calling `keepForReaders`), `MutableState<T>`, `Observer`, `mutableStateOf`, the `value` properties, `update`, `SnapshotStateList<T>` and `mutableStateListOf` in `library/prism/compose/runtime.prism`, with `@TrackCaller` on every function and accessor that can raise a state error, the run-time checks of D6, the equality of D3 and `keepForReaders` before every replacement (D13), `@ObservableRead` on both `value` getters; remove the intrinsic state declarations from the catalog.
+- [ ] 4.2 Migrate `examples/apps/todo/model.prism` (`items: SnapshotStateList<Rc<Todo>>`, its `add`/`remove` over the list) and every fixture changing a state's value in place; remove the `.clone()`s `composable-arguments-outlive` added for states' values given to composables (`TextField(value = draft.value, ...)` in the todo app and the tour).
 - [ ] 4.3 Fixtures for every compose, standard-library, code-generation and execution scenario of this change; rerun the compose fixtures of states (reads, writes, equal writes, errors) unchanged.
 
 ## 5. Remove the compiler's state (D8)

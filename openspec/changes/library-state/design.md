@@ -35,28 +35,29 @@ Current state:
 
 ```
 public struct State<T> {
-    private var stored: T
+    private var stored: Rc<T>
     private val observer: Observer = Observer(prism_compose_observable_create())
 }
+operator mut fun <T> State<T>.drop() { keepForReaders(stored.clone(), observer.word) }
 public struct MutableState<T> { @Embedded private val state: State<T> }
 
 @TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>
-public val <T> State<T>.value: &T get()          // registers the read, lends `stored`
-public var <T> MutableState<T>.value: &T get() set(value)
+@ObservableRead public val <T> State<T>.value: &T get()   // registers the read, lends the contents of `stored`
+@ObservableRead public var <T> MutableState<T>.value: &T get() set(value)
 @TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T)
 ```
 
-`Observer` is a private struct of the file holding the runtime's record word, with a drop hook that releases the record. `State<T>` and `MutableState<T>` are move-only (a struct with a non-`Copy` field), invariant, and compare by `==` structurally, which includes their observation records, distinct for distinct states, so two states are equal only when they are the same state, as today's identity comparison.
+`Observer` is a private struct of the file holding the runtime's record word, with a drop hook that releases the record. The value is held through an `Rc` so that each write gives it new storage and the replaced value can be kept alive for the composition's readers (D13); `State`'s drop hook hands its current value to them the same way. `State<T>` and `MutableState<T>` are move-only (a struct with a non-`Copy` field), invariant, and compare by `==` structurally, which includes their observation records, distinct for distinct states, so two states are equal only when they are the same state, as today's identity comparison.
 
 **Compile-time cost.** None in the compiler; the library's generic bodies are instantiated per value type used, as any generic library code.
 
 ### D2. Reads register the current scope and lend the value (user direction 2026-10-21 for observation through ordinary entry points; the shape autonomous)
 
-`State<T>.value`'s getter calls `prism_compose_observable_read(observer.word)`, which registers the innermost restart scope of the running pass as a reader (once per record and scope, as today) and does nothing outside a pass, then returns `&stored`. The borrow of the guarded field `stored` hands its access to the caller (`mutable-fields-through-references` D5): it lasts to the end of the caller's statement, or of the block of the `val` the read initializes, and a `Copy` value copied out ends it at once (D6). So `count.value + 1`, `for (t in todos.value)` and `println(name.value?.length ?: 0)` read as today, and a conflicting write while the value is borrowed is `field accessed while borrowed` instead of `state accessed while borrowed`.
+`State<T>.value`'s getter calls `prism_compose_observable_read(observer.word)`, which registers the innermost restart scope of the running pass as a reader (once per record and scope, as today) and does nothing outside a pass, then returns a borrow of `stored`'s contents. The borrow through the guarded field `stored` hands its access to the caller (`mutable-fields-through-references` D5): it lasts to the end of the caller's statement, or of the block of the `val` the read initializes, and a `Copy` value copied out ends it at once (D6). So `count.value + 1`, `for (t in todos.value)` and `println(name.value?.length ?: 0)` read as today, and a conflicting write while the value is borrowed is `field accessed while borrowed` instead of `state accessed while borrowed`.
 
 ### D3. Writes invalidate readers unless the value is equal (autonomous)
 
-`MutableState<T>.value`'s setter checks that no pass runs (`prism_compose_in_pass()`; otherwise `state written during composition`, D6), compares the new value with `stored` through `structurallyEqual` (D5), and when they differ writes `stored` (an exclusive access to a guarded field) and calls `prism_compose_observable_write(observer.word)`, which invalidates the readers and forgets them. An equal value is dropped and invalidates nothing. `update(transform)` calls `transform(&stored)` and writes the result as the setter does, invalidating its readers whatever it returns (as `update` does today). A compound assignment `count.value += 1` is a getter read and a setter call (`writable-extension-properties` D4).
+`MutableState<T>.value`'s setter checks that no pass runs (`prism_compose_in_pass()`; otherwise `state written during composition`, D6), compares the new value with `stored` through `structurallyEqual` (D5), and when they differ hands the current share to `keepForReaders` (D13), writes `stored = Rc(value)` (an exclusive access to a guarded field; new storage, so every reference to the old value differs by address) and calls `prism_compose_observable_write(observer.word)`, which invalidates the readers and forgets them. An equal value is dropped and invalidates nothing. `update(transform)` calls `transform(&stored)` and writes the result as the setter does, invalidating its readers whatever it returns (as `update` does today). A compound assignment `count.value += 1` is a getter read and a setter call (`writable-extension-properties` D4).
 
 A state's value is no longer changed in place through `value`: the getter lends it shared, so `todos.value.add(x)` is `E4003`. Lists that change in place are `SnapshotStateList<T>` (D4); other values are replaced (`s.value = next`) or updated (`s.update { ... }`).
 
@@ -115,12 +116,37 @@ A remembered state is a remembered value of a library struct type; its slot's ty
 - **Compile time.** Less: no state rules, no flags, no state operations; library generics instantiated per value type. The shapes `state-accesses` and `guarded-state-accesses` are replaced by `library-state-uses` (reads, writes and compound assignments of states of `Int`, `String` and a list type in composables and handlers).
 - **Run time.** A read: the getter call, one runtime call, and the access of the guarded field. A write: the setter call, the in-pass check, the equality test, an access and the invalidation. No cell allocation per state. Measured with the 1,000-item sessions and `crates/prism-compose/tests/runtime_timing.rs` against today's numbers.
 
+### D13. A state's value stays valid until its readers recompose: `@ObservableRead` (revised 2026-10-22 at the orchestrator's request; autonomous)
+
+*Why.* After `composable-arguments-outlive`, a borrow returned by a call is not durable, so `Text(name.value)` and `TextField(value = draft.value, ...)`, the most common lines of Compose code, would need a clone per pass. The guarantee they need is the one Compose's snapshots give: a value read during composition stays valid until the composables that read it have recomposed.
+
+**The annotation.** `@ObservableRead`, a library-only annotation (`E3002` in workspace files) on a function or property getter returning a borrow, states: "the borrow this call returns stays valid at least until every composition whose scopes registered the read has ended a later pass, and the value it points at gets a new address whenever it changes". The compiler treats the result of a call of such a function (from its ABI entry) as a durable root for composable arguments and kept closures' captures (`composable-arguments-outlive` D2), whatever its receiver; the steps below it follow D2 (a `var` field still ends durability). The compiler knows the annotation, never the state types. Plain `var` fields and getters without the annotation keep `E4037` and its help.
+
+**The library's side.** `State<T>` holds its value as `Rc<T>`. Before a write replaces it, the setter (and `update`, and `State`'s drop hook) calls `keepForReaders(stored.clone(), observer.word)`, a generic intrinsic of `/prism/compose/runtime` (composition protocol, as `remember` is; lowered to a compose runtime call with the value and its drop glue): when the record has readers, the runtime keeps the share until each composition those readers belong to has ended its next pass (or is disposed), then drops it; with no reader, it drops it at once. Readers are registered only during passes and forgotten on each write, so "the record has readers" is exactly "a composition may hold a reference into this value". The write then puts the new value in a new `Rc`, so the old and new values never share an address.
+
+**Soundness.**
+- *Skipped children.* A caller that read the state is a reader and is invalidated by the write; in the next pass it reruns and passes the new value's address, which differs from the kept one, so children compare different and run again (no stale UI); an equal write changes nothing and children keep skipping correctly.
+- *Restart alone.* A child keeping a pointer into the old value restarts alone only when its ancestors are valid, but the reader ancestor that gave it the pointer was invalidated by the write, and invalid scopes recompose in tree order, so the ancestor runs first and passes the new address or removes the child.
+- *Events between a write and the pass.* No pass is needed before the next event: the old value is kept until the readers' compositions have passed, so a handler of a child not yet recomposed reads (or writes the `var` fields of) the old value, which is alive, as a Compose handler sees its snapshot. Writes through such a handler to the old value's own fields are not seen by the new value; values that must be shared across writes are `Rc` items, as the todo list's are.
+- *Several writes before a pass.* The first write after a read keeps the old value; later writes find no reader (they were forgotten) and drop the values they replace at once, which no composition saw, so memory stays bounded by one kept value per state and pass.
+- *Several compositions.* The kept value waits for every composition whose scopes read it, each of which recomposes its readers in its next pass.
+- *Dropped states.* A state dropped while read (its item removed) hands its value to the readers the same way, so children removed in the same pass never point at freed memory.
+- *Hot reload.* A kept value keeps its drop glue (old modules stay mapped); a reset state is a new state with new storage (`composable-arguments-outlive` D9).
+- *Outside passes.* Borrows of the value in handlers and plain code still hold the guarded field's access (`mutable-fields-through-references`), so a write while one is held is `field accessed while borrowed`.
+
+**Compile-time cost.** One ABI flag per call. **Run-time cost.** One allocation per write (the new `Rc`, as Compose allocates a state record per write); one runtime entry per write and drop, keeping a share only when the state has readers; kept shares freed at the end of the next pass of their compositions.
+
+Rejected:
+- **A clone at each call** (`Text(name.value.clone())`): a copy per pass for the most common line.
+- **Making every call result durable when its inputs are**: unsound for getters of plain `var` fields (`composable-arguments-outlive` D2).
+- **Deferring every replaced value to the next pass, read or not**: unbounded memory for loops writing a state outside composition.
+
 ## Risks / Trade-offs
 
 - **[Writes in composable contexts become run-time errors]** → `E4031` caught `count.value += 1` in a composable body at compile time; now it is `state written during composition` when it runs. Compose reports neither statically.
 - **[In-place changes of a state's value]** → `todos.value.add(x)` is `E4003`; the help names `mutableStateListOf`. Any program changing a state's list in place migrates.
-- **[`TextField(value = draft.value.clone())`]** → unchanged from `composable-arguments-outlive`.
-- **[Two library annotations]** → `@Embedded` and `@TrackCaller` are library-only for now; making them available to programs is a separate decision.
+- **[Kept old values]** → a state read during composition keeps its previous value alive until its readers' compositions have passed (D13): at most one per state and pass.
+- **[Three library annotations]** → `@Embedded`, `@TrackCaller` and `@ObservableRead` are library-only for now; making them available to programs is a separate decision.
 
 ## Migration Plan
 
