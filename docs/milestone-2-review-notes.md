@@ -57,10 +57,10 @@ Known gaps raised during Milestone 2, for discussion (details in `ROADMAP.md`):
 
 **Decisions for you:**
 
-- **(a) Toggle through the holder or in place?** `onToggle = { id, done -> list.toggle(id, done) }` up to the holder (unidirectional data flow), or the screen writing `todo.done.value = it` itself (also common in Compose with model classes). Recommendation: through the holder; one forwarding handle per row costs about 7 ns per screen pass.
-- **(b) Enforce it?** A compile error for state parameters on composables would forbid Compose's own deferred-read pattern. Recommendation: guidance and the library test only, no new error.
+- **(a) Toggle through the holder or in place?** `onToggle = { id, done -> list.toggle(id, done) }` up to the holder (unidirectional data flow), or the screen writing `todo.done.value = it` itself (also common in Compose with model classes). Recommendation: through the holder; one forwarding handle per row costs about 7 ns per screen pass. **Agreed by the user (2026-10-21).**
+- **(b) Enforce it?** A compile error for state parameters on composables would forbid Compose's own deferred-read pattern. Recommendation: guidance and the library test only, no new error. **Agreed by the user (2026-10-21).**
 - **(c) Deferred-read lambdas, a gap the probe found:** `LeftCount(left: () -> Int)` (Compose's `() -> T` provider for hot values such as scroll offsets) never skips, because a plain function-value parameter is not comparable across passes, and `attached` would forbid capturing the borrowed list (`E5007`). This is not needed for C8, since passing the list covers it. Recommendation: a later follow-up, when scrolling or animation needs it: make plain function-value parameters of composables comparable by code slot plus captures (provenance identity for borrowed captures), as Compose's strong skipping remembers lambdas by their captures. Its compile-time cost is linear: equality glue per closure shape.
-- **(d) Immutable items instead?** `Todo(id, title, done: Bool)` replaced in the list would rerun every row on each toggle, because skipping compares borrowed items by identity, not deeply (your earlier decision). Recommendation: keep per-item state; `by` (C3) would later let it read `todo.done` as in Compose.
+- **(d) Immutable items instead?** (Today's app already keeps per-item state; this only confirms keeping it.) `Todo(id, title, done: Bool)` replaced in the list would rerun every row on each toggle, because skipping compares borrowed items by identity, not deeply (your earlier decision). Recommendation: keep per-item state; `by` (C3) would later let it read `todo.done` as in Compose.
 
 ## Agreed changes
 
