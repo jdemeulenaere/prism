@@ -1976,11 +1976,98 @@ fn extension_properties_without_a_getter_rejected() {
     for (source, needle) in [
         ("val String.twice: Int\nfun f() {}\n", "needs a getter"),
         ("val Int.half: Int = 2\n", "get() = 2"),
-        ("var Int.twice: Int get() = 2\n", "read-only"),
+        ("var Int.twice: Int get() = 2\n", "set(value) { ... }"),
         ("compose val Int.x: Int get() = 1\n", "compose"),
         (
             "val <T, R> List<T>.other: Int get() = 0\n",
             "'R' does not occur in the receiver type",
+        ),
+    ] {
+        let error = prism_parser::parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(needle),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}
+
+/// syntax: "Writable properties parse" (D1 of `writable-extension-properties`).
+#[test]
+fn writable_properties_parse() {
+    let file = parse(concat!(
+        "var Counter.count: Int get() = n set(value) { n = value }\n",
+        "public var <T> Box<T>.value: &T\n",
+        "\n",
+        "    get() = &stored\n",
+        "\n",
+        "    set(value: T) { stored = value }\n",
+        "fun f() {}\n",
+    ));
+    assert_eq!(file.declarations.len(), 3);
+    let setters: Vec<(bool, String, Option<String>, String)> = file.declarations[..2]
+        .iter()
+        .map(|d| match d {
+            Declaration::ExtensionProperty(p) => {
+                let setter = p.setter.as_ref().expect("a setter");
+                (
+                    p.writable,
+                    setter.parameter.clone(),
+                    setter.parameter_type.as_ref().map(ToString::to_string),
+                    p.setter_parameter_type().to_string(),
+                )
+            }
+            _ => panic!("expected properties"),
+        })
+        .collect();
+    assert_eq!(
+        setters,
+        vec![
+            (true, "value".into(), None, "Int".into()),
+            (true, "value".into(), Some("T".into()), "T".into()),
+        ]
+    );
+    let Declaration::ExtensionProperty(property) = &file.declarations[0] else {
+        panic!("expected a property");
+    };
+    let setter = property.setter_function().expect("a setter function");
+    assert_eq!(setter.name, "count#set");
+    assert_eq!(setter.params.len(), 1);
+}
+
+/// syntax: "set as an identifier".
+#[test]
+fn set_as_an_identifier() {
+    let file = parse(concat!(
+        "fun set(set: Int): Int = set\n",
+        "struct S { val set: Int }\n",
+        "val Int.twice: Int get() = this * 2\n",
+        "fun g(s: S): Int = set(s.set)\n",
+    ));
+    assert_eq!(file.declarations.len(), 4);
+}
+
+/// syntax: "Misplaced setters rejected".
+#[test]
+fn misplaced_setters_rejected() {
+    for (source, needle) in [
+        (
+            "val Int.twice: Int get() = 2 set(v) { }\n",
+            "declared 'val'",
+        ),
+        (
+            "var Int.twice: Int set(v) { } get() = 2\n",
+            "needs a getter",
+        ),
+        (
+            "var Int.twice: Int get() = 2 set(v) { } set(w) { }\n",
+            "already has a setter",
+        ),
+        (
+            "var Box.r: &mut Int get() = &mut n set(v) { }\n",
+            "cannot have the type '&mut Int'",
         ),
     ] {
         let error = prism_parser::parse_source(source).expect_err(source);

@@ -1,0 +1,12 @@
+// expect: ok
+struct Counter { var n: Int }
+
+struct Box<T> { var stored: T }
+
+var Counter.count: Int get() = n set(value) { n = value }
+
+public var <T> Box<T>.value: &T
+
+    get() = &stored
+
+    set(value: T) { stored = value }

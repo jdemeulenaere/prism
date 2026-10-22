@@ -304,6 +304,34 @@ fn getters_formatted() {
     assert_eq!(stdout(&again), stdout(&output));
 }
 
+/// formatting: "A setter formatted" (D5 of `writable-extension-properties`), with an expression
+/// setter and a written parameter type kept, and a comment before the setter.
+#[test]
+fn a_setter_formatted() {
+    let output = prism_with_input(
+        &["fmt", "-"],
+        "var Counter.count:Int get()=n set( value ){n=value}\n",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "var Counter.count: Int get() = n\n    set(value) {\n        n = value\n    }\n"
+    );
+    let again = prism_with_input(&["fmt", "-"], &stdout(&output));
+    assert_eq!(stdout(&again), stdout(&output));
+    let output = prism_with_input(
+        &["fmt", "-"],
+        "var <T> Box<T>.value:&T get()=&stored\n// Replaces it.\nset(value:T)=put( value )\n",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "var <T> Box<T>.value: &T get() = &stored\n    // Replaces it.\n    set(value: T) = put(value)\n"
+    );
+    let again = prism_with_input(&["fmt", "-"], &stdout(&output));
+    assert_eq!(stdout(&again), stdout(&output));
+}
+
 /// formatting: "A getter with a block formatted".
 #[test]
 fn a_getter_with_a_block_formatted() {

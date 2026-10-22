@@ -154,6 +154,17 @@ fn erase_declaration(declaration: &mut Declaration) {
                     FunctionBody::Expr(expression) => erase_expression(expression),
                 }
             }
+            if let Some(setter) = &mut property.setter {
+                erase(&mut setter.span);
+                erase(&mut setter.parameter_span);
+                if let Some(ty) = &mut setter.parameter_type {
+                    erase_type(ty);
+                }
+                match &mut setter.body {
+                    FunctionBody::Block(block) => erase_block(block),
+                    FunctionBody::Expr(expression) => erase_expression(expression),
+                }
+            }
         }
     }
 }

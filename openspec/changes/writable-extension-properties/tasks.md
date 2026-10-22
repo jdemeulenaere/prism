@@ -8,8 +8,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 2. Syntax and formatting (D1, D2, D5)
 
-- [ ] 2.1 In `crates/prism-ast/src/decl.rs`, give extension properties an optional setter (parameter name, optional type, body); parse it in `crates/prism-parser/src/parser.rs` after the getter, with the `E2001` cases of the syntax delta; make `set` contextual like `get`.
-- [ ] 2.2 Print setters in `crates/prism-formatter`. Fixtures: "Writable properties parse", "set as an identifier", the rewritten and new scenarios of "Extension Property Declarations Are Restricted", "A setter formatted".
+- [x] 2.1 In `crates/prism-ast/src/decl.rs`, give extension properties an optional setter (parameter name, optional type, body); parse it in `crates/prism-parser/src/parser.rs` after the getter, with the `E2001` cases of the syntax delta; make `set` contextual like `get`.
+- [x] 2.2 Print setters in `crates/prism-formatter`. Fixtures: "Writable properties parse", "set as an identifier", the rewritten and new scenarios of "Extension Property Declarations Are Restricted", "A setter formatted".
 
 ## 3. Checking (D2 to D4)
 

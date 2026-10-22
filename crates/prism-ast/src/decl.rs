@@ -3,7 +3,7 @@
 use crate::expr::Expr;
 use crate::span::Span;
 use crate::statement::Block;
-use crate::types::{ParameterKind, Type};
+use crate::types::{ParameterKind, Type, TypeKind};
 use std::fmt;
 
 /// Declaration visibility modifier.
@@ -366,9 +366,10 @@ pub struct TopLevelVarDecl {
 }
 
 /// An extension property: `intrinsic val <T> List<T>.size: Int` of the bundled library, typed
-/// by its declaration and lowered by the compiler (D6 of `standard-library`), or a read-only
-/// property with a getter, `val Int.dp: Dp get() = Dp(this)`, in any file (D5 of
-/// `core-library-in-prism`). Both are read without parentheses.
+/// by its declaration and lowered by the compiler (D6 of `standard-library`), or a property
+/// with a getter, `val Int.dp: Dp get() = Dp(this)`, in any file (D5 of
+/// `core-library-in-prism`), writable when declared `var` with a setter after its getter (D1 of
+/// `writable-extension-properties`). Both are read without parentheses.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExtensionPropertyDecl {
     /// The annotations written before the declaration, in order.
@@ -381,12 +382,31 @@ pub struct ExtensionPropertyDecl {
     pub receiver: Type,
     pub name: String,
     pub ty: Type,
-    /// Whether it is declared `intrinsic var`, which can also be assigned (D4 of
-    /// `state-handles`), rather than `intrinsic val`.
+    /// Whether it is declared `var`, which can also be assigned: an `intrinsic var` (D4 of
+    /// `state-handles`), or a property with a setter (D1 of `writable-extension-properties`).
     pub writable: bool,
     /// The getter, `get() = expression` or `get() { ... }`; `None` exactly for an intrinsic
     /// property.
     pub getter: Option<Getter>,
+    /// The setter, `set(value) { ... }` or `set(value) = expression`; present exactly for a
+    /// `var` property that is not intrinsic.
+    pub setter: Option<Setter>,
+    pub span: Span,
+}
+
+/// What the name of a setter's function adds to its property's name (D8 of
+/// `writable-extension-properties`): `count#set`, which no source can name.
+pub const SETTER_SUFFIX: &str = "#set";
+
+/// The setter of a writable extension property: its parameter's name, the parameter's type
+/// when written (`set(value: T)`), its body, and its span, from the `set` keyword to the end of
+/// the body.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Setter {
+    pub parameter: String,
+    pub parameter_span: Span,
+    pub parameter_type: Option<Type>,
+    pub body: FunctionBody,
     pub span: Span,
 }
 
@@ -438,6 +458,56 @@ impl ExtensionPropertyDecl {
             body: Some(getter.body.clone()),
             library: None,
             span: self.span,
+        })
+    }
+
+    /// The type a setter's parameter has (D2 of `writable-extension-properties`): the
+    /// property's type, or `T` for a property of type `&T`, whose setter replaces the value.
+    pub fn setter_parameter_type(&self) -> Type {
+        match &self.ty.kind {
+            TypeKind::Reference {
+                mutable: false,
+                inner,
+            } => (**inner).clone(),
+            _ => self.ty.clone(),
+        }
+    }
+
+    /// The setter as the extension function it is checked and compiled as (D3 and D8 of
+    /// `writable-extension-properties`): a function named like the property with
+    /// [`SETTER_SUFFIX`], with a shared receiver of the receiver type, the property's type
+    /// parameters, one parameter of [`Self::setter_parameter_type`] and a `Unit` result,
+    /// spanning the setter. `None` for a property without a setter.
+    pub fn setter_function(&self) -> Option<FunctionDecl> {
+        let setter = self.setter.as_ref()?;
+        let mut parameter_type = self.setter_parameter_type();
+        parameter_type.span = setter.parameter_span;
+        Some(FunctionDecl {
+            annotations: Vec::new(),
+            context: None,
+            visibility: self.visibility,
+            is_compose: false,
+            is_capture: false,
+            is_operator: false,
+            receiver: Some(Box::new(Receiver {
+                ty: self.receiver.clone(),
+                mode: ReceiverMode::Shared,
+                span: self.receiver.span,
+            })),
+            name: format!("{}{}", self.name, SETTER_SUFFIX),
+            type_parameters: self.type_parameters.clone(),
+            params: vec![Param {
+                name: setter.parameter.clone(),
+                ty: parameter_type,
+                kind: ParameterKind::Plain,
+                default_value: None,
+                is_vararg: false,
+                span: setter.parameter_span,
+            }],
+            return_type: Some(Type::unit(setter.span)),
+            body: Some(setter.body.clone()),
+            library: None,
+            span: setter.span,
         })
     }
 }

@@ -1,0 +1,6 @@
+// expect: ok
+fun set(set: Int): Int = set
+
+struct S { val set: Int }
+
+fun g(s: S): Int = set(s.set)

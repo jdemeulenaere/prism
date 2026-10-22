@@ -13,6 +13,17 @@ A `var` declaration with a receiver and without `intrinsic` MUST declare a writa
 
 ## MODIFIED Requirements
 
+### Requirement: Intrinsic Writable Properties
+`intrinsic var`, optionally after a visibility modifier, MUST declare an extension property as `intrinsic val` does, with an optional type parameter list, a receiver type, `.`, the name, `:` and its type, and no initializer. A `var` declaration with a receiver and without `intrinsic` MUST declare a property with a getter and a setter (syntax, "Extension Property Setters"), and one without them, or an `intrinsic var` with an initializer, MUST be rejected with `E2001`.
+
+#### Scenario: A writable intrinsic property parses
+- **WHEN** parsing `public intrinsic var <T> MutableState<T>.value: T`
+- **THEN** it is an intrinsic extension property marked writable, with type parameter `T`, receiver `MutableState<T>`, name `value` and type `T`
+
+#### Scenario: Writable extension properties need intrinsic
+- **WHEN** parsing `var Int.twice: Int` or `intrinsic var Int.twice: Int = 2`
+- **THEN** the parser reports `E2001`
+
 ### Requirement: Extension Property Declarations Are Restricted
 An extension property without `intrinsic` MUST have a getter and MUST NOT have an initializer; a `var` one MUST have a setter after its getter, and a `val` one MUST NOT have a setter. A `var` property MUST NOT have a `&mut` type. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>`, `Rc<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
 

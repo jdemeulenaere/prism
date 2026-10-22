@@ -1,0 +1,4 @@
+// expect: E2001
+struct Box { var n: Int }
+
+var Box.r: &mut Int get() = &mut n set(v) { }

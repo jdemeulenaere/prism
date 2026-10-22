@@ -1056,11 +1056,12 @@ impl Parser {
 
     /// An extension property from `val` or `var` on: `val <T> List<T>.size: Int`. An
     /// `intrinsic` one (`library`) has no initializer and no getter (D6 of `standard-library`),
-    /// and `var` declares a writable one (D4 of `state-handles`). Any other one is read-only and
-    /// has a getter after its type, on the same line or the next, `get() = expression` or
-    /// `get() { ... }`, where `get` is a keyword at that position only (D5 of
-    /// `core-library-in-prism`). Every type parameter must occur in the receiver type, so a
-    /// read solves them from the receiver alone.
+    /// and `var` declares a writable one (D4 of `state-handles`). Any other one has a getter
+    /// after its type, on the same line or the next, `get() = expression` or `get() { ... }`,
+    /// where `get` is a keyword at that position only (D5 of `core-library-in-prism`), and a
+    /// `var` one a setter after its getter, `set(value) { ... }` or `set(value) = expression`,
+    /// `set` a keyword there only (D1 of `writable-extension-properties`). Every type parameter
+    /// must occur in the receiver type, so a read solves them from the receiver alone.
     fn parse_extension_property(
         &mut self,
         visibility: Visibility,
@@ -1077,12 +1078,6 @@ impl Parser {
             return Err(ParseError::new(
                 "An external declaration is a function: 'external fun name(...)'; properties are 'intrinsic val'",
                 span,
-            ));
-        }
-        if writable && library.is_none() {
-            return Err(ParseError::new(
-                "An extension property is read-only: declare it with 'val' and a getter, as in 'val Int.twice: Int get() = this * 2'",
-                keyword.span,
             ));
         }
         let what = if library.is_some() {
@@ -1182,8 +1177,24 @@ impl Parser {
                 parameter.span,
             ));
         }
-        let at_getter = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "get")
-            && self.peek_ahead(1) == &TokenKind::LParen;
+        // A setter takes a value to store, which a `&mut` reference could not be (D2 of
+        // `writable-extension-properties`).
+        if writable && library.is_none() {
+            if let prism_ast::types::TypeKind::Reference { mutable: true, .. } = &ty.kind {
+                return Err(ParseError::new(
+                    format!(
+                        "A 'var' extension property cannot have the type '{}': its setter takes a value to store, so declare it 'val', or give it the type '&{}' with a setter taking the new value",
+                        ty,
+                        match &ty.kind {
+                            prism_ast::types::TypeKind::Reference { inner, .. } => inner.to_string(),
+                            _ => unreachable!(),
+                        }
+                    ),
+                    ty.span,
+                ));
+            }
+        }
+        let at_getter = self.at_accessor("get");
         if library.is_some() {
             if at_getter {
                 return Err(ParseError::new(
@@ -1207,6 +1218,7 @@ impl Parser {
                 ty: ty.clone(),
                 writable,
                 getter: None,
+                setter: None,
                 span: start_span.merge(ty.span),
             });
         }
@@ -1236,24 +1248,55 @@ impl Parser {
         let get_span = self.bump().span; // 'get'
         self.expect(TokenKind::LParen)?;
         self.expect(TokenKind::RParen)?;
-        let (body, end_span) = match self.peek_kind() {
-            TokenKind::Eq => {
-                self.bump();
-                let expr = self.parse_expr(Precedence::Lowest)?;
-                let span = expr.span;
-                (FunctionBody::Expr(expr), span)
-            }
-            TokenKind::LBrace => {
-                let block = self.parse_block_expr()?;
-                let span = block.span;
-                (FunctionBody::Block(block), span)
-            }
-            _ => {
+        let (body, mut end_span) = self.parse_accessor_body("get()")?;
+        // The setter of a `var` property follows its getter, on the same line or the next
+        // (D1 of `writable-extension-properties`).
+        let setter = if self.at_accessor("set") {
+            let set_span = self.peek().span;
+            if !writable {
                 return Err(ParseError::new(
-                    "Expected '= expression' or '{ ... }' after 'get()'",
-                    self.peek().span,
-                ))
+                    format!(
+                        "The property '{}' is declared 'val', so it has no setter: declare it 'var' to assign it",
+                        name
+                    ),
+                    set_span,
+                ));
             }
+            self.bump(); // 'set'
+            self.expect(TokenKind::LParen)?;
+            let (parameter, parameter_span) = self.expect_ident()?;
+            let parameter_type = if self.peek_kind() == &TokenKind::Colon {
+                self.bump();
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            self.expect(TokenKind::RParen)?;
+            let (body, body_end) = self.parse_accessor_body("set(...)")?;
+            end_span = body_end;
+            if self.at_accessor("set") {
+                return Err(ParseError::new(
+                    format!("The property '{}' already has a setter", name),
+                    self.peek().span,
+                ));
+            }
+            Some(Setter {
+                parameter,
+                parameter_span,
+                parameter_type,
+                body,
+                span: set_span.merge(body_end),
+            })
+        } else if writable {
+            return Err(ParseError::new(
+                format!(
+                    "The 'var' property '{}' needs a setter after its getter: a 'var' property declares one, as in 'set(value) {{ ... }}'",
+                    name
+                ),
+                name_span.merge(end_span),
+            ));
+        } else {
+            None
         };
         Ok(ExtensionPropertyDecl {
             annotations: Vec::new(),
@@ -1263,13 +1306,43 @@ impl Parser {
             receiver,
             name,
             ty,
-            writable: false,
+            writable,
             getter: Some(Getter {
                 body,
                 span: get_span,
             }),
+            setter,
             span: start_span.merge(end_span),
         })
+    }
+
+    /// Whether the cursor is at the accessor `word` (`get` or `set`) followed by `(`: a
+    /// keyword at that position only.
+    fn at_accessor(&self, word: &str) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(name) if name == word)
+            && self.peek_ahead(1) == &TokenKind::LParen
+    }
+
+    /// The body of an accessor after `what` (`get()`): `= expression` or a block, with its
+    /// span.
+    fn parse_accessor_body(&mut self, what: &str) -> Result<(FunctionBody, Span), ParseError> {
+        match self.peek_kind() {
+            TokenKind::Eq => {
+                self.bump();
+                let expr = self.parse_expr(Precedence::Lowest)?;
+                let span = expr.span;
+                Ok((FunctionBody::Expr(expr), span))
+            }
+            TokenKind::LBrace => {
+                let block = self.parse_block_expr()?;
+                let span = block.span;
+                Ok((FunctionBody::Block(block), span))
+            }
+            _ => Err(ParseError::new(
+                format!("Expected '= expression' or '{{ ... }}' after '{}'", what),
+                self.peek().span,
+            )),
+        }
     }
 
     /// Rejects a receiver that starts with `&` or `(`: a receiver is a single type name, and the

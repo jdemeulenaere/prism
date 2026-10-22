@@ -186,6 +186,32 @@ impl<'a> Printer<'a> {
                         }
                     }
                 }
+                // The setter on the next line, indented one level (D5 of
+                // `writable-extension-properties`).
+                if let Some(setter) = &property.setter {
+                    let comments = self.comments_before(setter.span.start);
+                    let mut header = vec![
+                        hard_line(),
+                        comments,
+                        text(format!("set({}", setter.parameter)),
+                    ];
+                    if let Some(ty) = &setter.parameter_type {
+                        header.push(text(": "));
+                        header.push(self.ty(ty));
+                    }
+                    header.push(text(")"));
+                    match &setter.body {
+                        FunctionBody::Expr(body) => {
+                            header.push(text(" = "));
+                            header.push(self.expression(body));
+                        }
+                        FunctionBody::Block(block) => {
+                            header.push(text(" "));
+                            header.push(self.block(block));
+                        }
+                    }
+                    parts.push(indent(concat(header)));
+                }
                 concat(parts)
             }
         }
