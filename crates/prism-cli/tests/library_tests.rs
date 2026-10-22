@@ -405,7 +405,7 @@ fn signatures_of_the_compose_module() {
             "@Keeper Composition [\"handle: Int\"] [Private]",
             "MutableState @Embedded(0) [\"state: State<T>\"] [Private]",
             "RecomposeScope [\"word: Int\"] [Private]",
-            "SnapshotStateList [\"items: List<T>\", \"observer: Observer\"] [Private, Private]",
+            "SnapshotStateList [\"items: List<T>\", \"length: Int\", \"observer: Observer\"] [Private, Private, Private]",
             "State [\"stored: Rc<T>\", \"observer: Observer\"] [Private, Private]",
         ]
     );

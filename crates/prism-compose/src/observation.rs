@@ -26,7 +26,7 @@ use crate::handle::Handle;
 use crate::slot::{allocate_block, free_block, SlotType};
 use crate::thread::{with_state, State};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Whether a composition was started, on any thread of the process. Until then no thread runs
 /// a pass, so a top-level initializer may create states without opening a creation window: a
@@ -40,6 +40,30 @@ pub(crate) fn mark_in_use() {
     if !IN_USE.load(Ordering::Relaxed) {
         IN_USE.store(true, Ordering::Relaxed);
     }
+}
+
+/// How many passes are running, on all threads of the process. While it is 0, no thread runs a
+/// pass, so a read registers no reader and a write or a creation breaks no rule: the state
+/// library's reads, write checks and creation checks return after one load, without the
+/// thread's state (the read path of `library-state`'s review). A pass on another thread only
+/// sends this thread's calls the slow way, which looks at its own state.
+static RUNNING_PASSES: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts a pass that starts on this thread.
+pub(crate) fn pass_started() {
+    RUNNING_PASSES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts the end of a pass [`pass_started`] counted.
+pub(crate) fn pass_ended() {
+    RUNNING_PASSES.fetch_sub(1, Ordering::Relaxed);
+}
+
+/// Whether a pass may be running on this thread: false only when none runs anywhere. The
+/// thread that starts and ends a pass reads its own counts back in program order.
+#[inline]
+pub fn passes_may_run() -> bool {
+    RUNNING_PASSES.load(Ordering::Relaxed) != 0
 }
 
 /// The report of compositions still live when `main` returns, which the allocation check
@@ -366,13 +390,14 @@ impl Observations {
     /// Ends the program with `state written during composition` at `location` while a pass
     /// runs on the thread.
     pub fn check_write() -> bool {
-        with_state(|state| state.active.is_none())
+        !passes_may_run() || with_state(|state| state.active.is_none())
     }
 
     /// Whether a state may be created now: outside passes, or in a creation window (a
     /// `remember` calculation or a top-level initializer).
     pub fn check_create() -> bool {
-        with_state(|state| state.active.is_none() || state.creation_windows > 0)
+        !passes_may_run()
+            || with_state(|state| state.active.is_none() || state.creation_windows > 0)
     }
 
     /// Opens the program scope of a top-level initializer (D11 of `state-handles`), a creation

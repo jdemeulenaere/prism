@@ -1,4 +1,4 @@
-reload: applied main.prism (8 instances)
+reload: applied main.prism (5 instances)
 reload: the captures of main::Counter#closure0 changed; values made before keep calling its previous version
 reload: the captures of main::Counter#closure1 changed; values made before keep calling its previous version
 watch: main returned with status 0; waiting for changes

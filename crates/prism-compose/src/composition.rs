@@ -221,6 +221,7 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         state.pass_counter += 1;
         let record = state.compositions.get_mut(composition).unwrap();
         let compare_kept_arguments = std::mem::take(&mut record.reloaded);
+        crate::observation::pass_started();
         state.active = Some(ActivePass {
             identifier: state.pass_counter,
             composition,
@@ -442,6 +443,7 @@ fn inside_removed_group(state: &State, group: Handle) -> bool {
 /// Ends the active pass: the scopes invalidated during it go to their compositions' queues.
 fn end_pass(state: &mut State) {
     state.active = None;
+    crate::observation::pass_ended();
     state.retired_in_pass.clear();
     for index in 0..state.deferred.len() {
         let scope = state.deferred[index];

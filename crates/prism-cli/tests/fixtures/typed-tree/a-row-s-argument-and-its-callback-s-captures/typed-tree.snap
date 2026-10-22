@@ -9,7 +9,8 @@ import struct prism/compose/runtime::RecomposeScope : Copy
   field 0 val word: Int
 import struct prism/compose/runtime::SnapshotStateList<T>
   field 0 var items: List<T>
-  field 1 val observer: Observer
+  field 1 var length: Int
+  field 2 val observer: Observer
 import struct prism/compose/runtime::State<T>
   field 0 var stored: Rc<T>
   field 1 val observer: Observer

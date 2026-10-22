@@ -760,11 +760,11 @@ Beginning an access MUST cost one call, a scan of the held accesses and one push
 - **THEN** the loop begins one access, before its first iteration, and ends it once
 
 ### Requirement: A Share Is a Pointer to the Contents of a Counted Allocation
-An `Rc<T>` value MUST be a non-null pointer to the contents of one allocation made through the runtime when the share is constructed, which holds a count word right before the contents, padded to their alignment, set to 1. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. Clone glue MUST increment the count. Each `Rc` type a unit drops or clones MUST have its own glue, named after it.
+An `Rc<T>` value MUST be a non-null pointer to the contents of one allocation made through the runtime when the share is constructed, which holds a count word right before the contents, padded to their alignment, set to 1. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. A clone MUST increment the count in place, with no glue of its own. Each `Rc` type a unit drops MUST have its own drop glue, named after it.
 
 #### Scenario: Share glue in the IR dump
 - **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Rc<Todo> { val u = t.clone(); return u }`
-- **THEN** it prints `function main#clone(Rc<main::Todo>)`, incrementing the count, and `function main#drop(Rc<main::Todo>)`, calling `main#drop(main::Todo)` and freeing the allocation only on the path where the count reached zero
+- **THEN** `main::f` increments the count in place, no `main#clone(Rc<main::Todo>)` is printed, and it prints `function main#drop(Rc<main::Todo>)`, calling `main#drop(main::Todo)` and freeing the allocation only on the path where the count reached zero
 
 ### Requirement: Share Drop Glue Frees After the Last Share
 Drop glue of an `Rc<T>` MUST decrement the count and, when it reaches zero, run the drop glue of `T` on the contents, hooks included, and free the allocation exactly once.

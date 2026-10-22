@@ -1627,6 +1627,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         ty: &Type,
         arguments: &[Value],
     ) -> Result<(), BackendError> {
+        // A share's clone is written in place, without glue (`clone_share_inline`).
+        if let (GlueKind::Clone, Type::Rc(_), [destination, source]) = (kind, ty, arguments) {
+            crate::glue::clone_share_inline(
+                &mut self.builder,
+                self.context.pointer,
+                *destination,
+                *source,
+            );
+            return Ok(());
+        }
         let glue = self
             .context
             .glue(kind, ty)?
@@ -1923,7 +1933,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
             }
             Callee::Builtin(BuiltinFunction::Clone)
-                if self.context.glue(GlueKind::Clone, &result_type)?.is_some() =>
+                if matches!(result_type, Type::Rc(_))
+                    || self.context.glue(GlueKind::Clone, &result_type)?.is_some() =>
             {
                 // A value that owns storage is cloned by its glue, into the destination, or into
                 // memory copied to it when it is a variable (a box).
@@ -2080,12 +2091,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_place(destination, Lowered::Scalar(equal), false)?;
             }
             // The value moves into the compose runtime with its type's record, which drops it
-            // when its readers have recomposed (D13 of `library-state`).
+            // when its readers have recomposed (D13 of `library-state`); the record holds no
+            // equality glue, which keeping never uses.
             Callee::Builtin(BuiltinFunction::KeepForReaders) => {
                 let ty = type_arguments
                     .first()
                     .ok_or_else(|| BackendError::new("keepForReaders without its type argument"))?;
-                let slot_type = self.context.slot_type(ty)?;
+                let slot_type = self.context.kept_type(ty)?;
                 let slot_type = self.data(slot_type);
                 let value = self.slot_value(&arguments[0], ty, span)?;
                 let record = self.argument_value(arguments, 1, span)?.scalar()?;

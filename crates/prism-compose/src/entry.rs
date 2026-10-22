@@ -329,9 +329,13 @@ pub extern "C" fn prism_compose_observable_create() -> u64 {
 }
 
 /// Registers the current scope of the running pass as a reader of `record`, once; nothing
-/// outside a pass.
+/// outside a pass. While no pass runs anywhere it returns at once, without looking `record`
+/// up: the state library's own words are never stale, and a read registers nothing then.
 #[no_mangle]
 pub extern "C" fn prism_compose_observable_read(record: u64) {
+    if !crate::observation::passes_may_run() {
+        return;
+    }
     or_misuse(Observations::read(record))
 }
 

@@ -211,7 +211,8 @@ pub(crate) struct UnitContext<'m, M: Module> {
     descriptors: HashMap<BodyId, DataId>,
     /// The slot type record of each type the unit keeps or remembers (D20 of
     /// `compose-transform`).
-    slot_types: HashMap<Type, DataId>,
+    /// Slot type records by type and whether they hold equality glue.
+    slot_types: HashMap<(Type, bool), DataId>,
     /// The holes table of each type the unit begins accesses to, `None` for a type without
     /// holes (see [`Self::access_holes`]).
     access_holes: HashMap<Type, Option<DataId>>,
@@ -461,7 +462,18 @@ impl<'m, M: Module> UnitContext<'m, M> {
     /// `compose-transform`), laid out as `prism_compose::SlotType`: the type's fingerprint, its
     /// size and alignment, its drop glue or null, its equality glue, and its name.
     pub fn slot_type(&mut self, ty: &Type) -> Result<DataId, BackendError> {
-        if let Some(id) = self.slot_types.get(ty) {
+        self.slot_type_record(ty, true)
+    }
+
+    /// The record of `ty` for a value the compose runtime only keeps and drops,
+    /// `<unit>#kept-type(<type>)`: a slot type record without equality glue, so that keeping a
+    /// value (`keepForReaders`, D13 of `library-state`) generates no equality code for its type.
+    pub fn kept_type(&mut self, ty: &Type) -> Result<DataId, BackendError> {
+        self.slot_type_record(ty, false)
+    }
+
+    fn slot_type_record(&mut self, ty: &Type, equality: bool) -> Result<DataId, BackendError> {
+        if let Some(id) = self.slot_types.get(&(ty.clone(), equality)) {
             return Ok(*id);
         }
         let layout = self.layouts.layout(ty).map_err(|construct| {
@@ -479,13 +491,19 @@ impl<'m, M: Module> UnitContext<'m, M> {
             Some(crate::glue::Glue::Generated(id)) => Some(id),
             None => None,
         };
-        let equals = if identity {
-            self.identity_glue(ty)?
+        let equals = if !equality {
+            None
+        } else if identity {
+            Some(self.identity_glue(ty)?)
         } else {
-            self.equality_glue(ty)?
+            Some(self.equality_glue(ty)?)
         };
         let (size, align) = (layout.storage_size() as usize, u64::from(layout.align));
-        let symbol = format!("{}#slot-type({})", self.name, name);
+        let symbol = if equality {
+            format!("{}#slot-type({})", self.name, name)
+        } else {
+            format!("{}#kept-type({})", self.name, name)
+        };
         let id = self
             .module
             .declare_data(&symbol, Linkage::Local, false, false)?;
@@ -503,12 +521,14 @@ impl<'m, M: Module> UnitContext<'m, M> {
             let drop = self.module.declare_func_in_data(drop, &mut description);
             description.write_function_addr((32 + 2 * word) as u32, drop);
         }
-        let equals = self.module.declare_func_in_data(equals, &mut description);
-        description.write_function_addr((32 + 3 * word) as u32, equals);
+        if let Some(equals) = equals {
+            let equals = self.module.declare_func_in_data(equals, &mut description);
+            description.write_function_addr((32 + 3 * word) as u32, equals);
+        }
         let text = self.module.declare_data_in_data(text, &mut description);
         description.write_data_addr((32 + 4 * word) as u32, text, 0);
         self.module.define_data(id, &description)?;
-        self.slot_types.insert(ty.clone(), id);
+        self.slot_types.insert((ty.clone(), equality), id);
         Ok(id)
     }
 

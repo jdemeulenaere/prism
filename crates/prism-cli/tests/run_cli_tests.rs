@@ -769,11 +769,19 @@ fn share_glue_in_the_ir_dump() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let headers = function_headers(&dump);
-    for glue in ["main#clone(Rc<main::Todo>)", "main#drop(Rc<main::Todo>)"] {
-        assert!(headers.contains(&glue), "no {} in {:?}", glue, headers);
-    }
-    // A clone increments the count, the word before the contents, and allocates nothing.
-    let clone = function_ir(&dump, "main#clone(Rc<main::Todo>)");
+    assert!(
+        headers.contains(&"main#drop(Rc<main::Todo>)"),
+        "no drop glue in {:?}",
+        headers
+    );
+    // A clone increments the count, the word before the contents, in place: no clone glue,
+    // and no allocation (`library-state`'s review).
+    assert!(
+        !headers.contains(&"main#clone(Rc<main::Todo>)"),
+        "clone glue in {:?}",
+        headers
+    );
+    let clone = function_ir(&dump, "main::f");
     assert!(clone.contains("iadd") && clone.contains("-8"), "{}", clone);
     assert!(!clone.contains("prism_rt_allocate"), "{}", clone);
     // A drop decrements it and, only where it reached zero, drops the contents, then frees.

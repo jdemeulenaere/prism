@@ -965,14 +965,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     /// The clone glue of an `Rc<T>`: one more share of the source's allocation, its count
     /// incremented (D5 of `shared-references`).
     fn clone_share(&mut self, destination: Value, source: Value) {
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let shared = self.builder.ins().load(pointer, flags, source, 0);
-        let offset = -(pointer.bytes() as i32);
-        let count = self.builder.ins().load(pointer, flags, shared, offset);
-        let count = self.builder.ins().iadd_imm_s(count, 1);
-        self.builder.ins().store(flags, count, shared, offset);
-        self.builder.ins().store(flags, shared, destination, 0);
+        clone_share_inline(&mut self.builder, self.context.pointer, destination, source);
     }
 
     /// The drop glue of a function value at `address` (D9 of `closures`): the drop entry of its
@@ -1211,13 +1204,23 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         );
     }
 
-    /// Calls the glue of `kind` for `ty` on `arguments`, if `ty` has any.
+    /// Calls the glue of `kind` for `ty` on `arguments`, if `ty` has any. A share's clone is
+    /// written in place: four instructions rather than a glue function per `Rc` type.
     fn call_glue(
         &mut self,
         kind: GlueKind,
         ty: &Type,
         arguments: &[Value],
     ) -> Result<(), BackendError> {
+        if let (GlueKind::Clone, Type::Rc(_), [destination, source]) = (kind, ty, arguments) {
+            clone_share_inline(
+                &mut self.builder,
+                self.context.pointer,
+                *destination,
+                *source,
+            );
+            return Ok(());
+        }
         if let Some(glue) = self.context.glue(kind, ty)? {
             let reference = self.context.glue_reference(glue, self.builder.func)?;
             self.builder.ins().call(reference, arguments);
@@ -1446,6 +1449,24 @@ pub(crate) struct ElementLoop {
 /// it while it may run Prism code (an `equals` operator, a clone hook), so that the code cannot
 /// replace the field under the walk; raises `field accessed while borrowed`, without a
 /// location, when an exclusive access holds it. Returns the access's position.
+/// One more share of the `Rc` at `source`, written to `destination`: its allocation's count,
+/// the word before its contents, incremented (D5 of `shared-references`). Generated code does
+/// this in place at every clone of a share, so no `Rc` type needs clone glue of its own.
+pub(crate) fn clone_share_inline(
+    builder: &mut FunctionBuilder<'_>,
+    pointer: cranelift_codegen::ir::Type,
+    destination: Value,
+    source: Value,
+) {
+    let flags = MemFlagsData::trusted();
+    let shared = builder.ins().load(pointer, flags, source, 0);
+    let offset = -(pointer.bytes() as i32);
+    let count = builder.ins().load(pointer, flags, shared, offset);
+    let count = builder.ins().iadd_imm_s(count, 1);
+    builder.ins().store(flags, count, shared, offset);
+    builder.ins().store(flags, shared, destination, 0);
+}
+
 pub(crate) fn begin_glue_access<M: Module>(
     builder: &mut FunctionBuilder<'_>,
     context: &mut UnitContext<'_, M>,

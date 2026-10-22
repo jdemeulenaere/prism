@@ -89,7 +89,7 @@ operator mut fun Observer.drop() {
 // give the value it read to the composables it calls.
 public struct State<T> {
     private var stored: Rc<T>
-    private val observer: Observer = Observer(prism_compose_observable_create())
+    private val observer: Observer
 }
 
 // Hands the value to the compositions that read it, which keep it until they recompose.
@@ -108,7 +108,7 @@ public struct MutableState<T> {
 @TrackCaller
 public fun <T> mutableStateOf(value: T): MutableState<T> {
     prism_compose_check_create()
-    return MutableState(State(Rc(value)))
+    return MutableState(State(Rc(value), Observer(prism_compose_observable_create())))
 }
 
 // The value of the state, lent: during a pass, the current scope becomes a reader, recomposed
@@ -122,12 +122,21 @@ public val <T> State<T>.value: &T get() {
 }
 
 // The value of the state, as `State<T>`'s; an assignment replaces it, outside composition,
-// recomposing its readers unless the new value is equal to the old one.
+// recomposing its readers unless the new value is equal to the old one. The getter reads the
+// embedded state's fields itself rather than calling its getter: one call per read.
 @ObservableRead
 @TrackCaller
-public var <T> MutableState<T>.value: &T get() = state.value
+public var <T> MutableState<T>.value: &T
+    get() {
+        prism_compose_observable_read(state.observer.word)
+        return &state.stored
+    }
     set(value) {
-        state.write(value)
+        prism_compose_check_write()
+        if (structurallyEqual(value, state.stored)) {
+            return
+        }
+        state.replace(value)
     }
 
 // Replaces the value with what `transform` makes of it, outside composition, recomposing the
@@ -137,16 +146,6 @@ public fun <T> MutableState<T>.update(transform: (&T) -> T) {
     prism_compose_check_write()
     val next = transform(state.stored)
     state.replace(next)
-}
-
-// Replaces the value with `value` unless they are equal, outside composition.
-@TrackCaller
-private fun <T> State<T>.write(value: T) {
-    prism_compose_check_write()
-    if (structurallyEqual(value, stored)) {
-        return
-    }
-    replace(value)
 }
 
 // Replaces the value with `value` in new storage and invalidates the readers. The old value
@@ -163,29 +162,32 @@ private fun <T> State<T>.replace(value: T) {
 
 // An observable list, after Compose's `SnapshotStateList<T>`: a composable that reads it (its
 // size, an element, a search or an iteration) is recomposed when it changes. It changes in
-// place, outside composition.
+// place, outside composition. It keeps its length in a field of its own, a `Copy` field
+// that reads need no access to, so a loop's `hasNext` costs no runtime call.
 public struct SnapshotStateList<T> {
     private var items: List<T>
-    private val observer: Observer = Observer(prism_compose_observable_create())
+    private var length: Int
+    private val observer: Observer
 }
 
 // A state list of the given elements, in order. In a composable, create it in `remember`.
 @TrackCaller
 public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
     prism_compose_check_create()
-    return SnapshotStateList(elements)
+    val length = elements.size
+    return SnapshotStateList(elements, length, Observer(prism_compose_observable_create()))
 }
 
 // The number of elements.
 public val <T> SnapshotStateList<T>.size: Int get() {
     prism_compose_observable_read(observer.word)
-    return items.size
+    return length
 }
 
 // Whether the list has no element.
 public fun <T> SnapshotStateList<T>.isEmpty(): Bool {
     prism_compose_observable_read(observer.word)
-    return items.size == 0
+    return length == 0
 }
 
 // The element at `index`, lent.
@@ -199,7 +201,7 @@ public operator fun <T> SnapshotStateList<T>.get(index: Int): &T {
 public fun <T> SnapshotStateList<T>.indexOfFirst(predicate: (&T) -> Bool): Int {
     prism_compose_observable_read(observer.word)
     var index = 0
-    while (index < items.size) {
+    while (index < length) {
         if (predicate(items[index])) {
             return index
         }
@@ -211,13 +213,13 @@ public fun <T> SnapshotStateList<T>.indexOfFirst(predicate: (&T) -> Bool): Int {
 // How many elements satisfy `predicate`.
 public fun <T> SnapshotStateList<T>.count(predicate: (&T) -> Bool): Int {
     prism_compose_observable_read(observer.word)
-    var count = 0
+    var satisfying = 0
     for (element in items) {
         if (predicate(element)) {
-            count += 1
+            satisfying += 1
         }
     }
-    return count
+    return satisfying
 }
 
 // The whole list, lent.
@@ -233,7 +235,7 @@ public operator fun <T> SnapshotStateList<T>.iterator(): Int {
 }
 
 // Whether the loop has an element at `cursor`.
-public operator fun <T> SnapshotStateList<T>.hasNext(cursor: &Int): Bool = cursor < items.size
+public operator fun <T> SnapshotStateList<T>.hasNext(cursor: &Int): Bool = cursor < length
 
 // The element at `cursor`, lent, moving the cursor on.
 public operator fun <T> SnapshotStateList<T>.next(cursor: &mut Int): &T {
@@ -247,6 +249,7 @@ public operator fun <T> SnapshotStateList<T>.next(cursor: &mut Int): &T {
 public fun <T> SnapshotStateList<T>.add(element: T) {
     prism_compose_check_write()
     items.add(element)
+    length += 1
     prism_compose_observable_write(observer.word)
 }
 
@@ -255,6 +258,7 @@ public fun <T> SnapshotStateList<T>.add(element: T) {
 public fun <T> SnapshotStateList<T>.removeAt(index: Int): T {
     prism_compose_check_write()
     val removed = items.removeAt(index)
+    length -= 1
     prism_compose_observable_write(observer.word)
     return removed
 }
@@ -264,9 +268,10 @@ public fun <T> SnapshotStateList<T>.removeAt(index: Int): T {
 public fun <T> SnapshotStateList<T>.remove(element: &T): Bool {
     prism_compose_check_write()
     var index = 0
-    while (index < items.size) {
+    while (index < length) {
         if (structurallyEqual(items[index], element)) {
             items.removeAt(index)
+            length -= 1
             prism_compose_observable_write(observer.word)
             return true
         }
@@ -280,6 +285,7 @@ public fun <T> SnapshotStateList<T>.remove(element: &T): Bool {
 public fun <T> SnapshotStateList<T>.clear() {
     prism_compose_check_write()
     items.clear()
+    length = 0
     prism_compose_observable_write(observer.word)
 }
 
