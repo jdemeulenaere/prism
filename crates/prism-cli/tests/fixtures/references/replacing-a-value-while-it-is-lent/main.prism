@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Sub { val id: Int, var name: String }
+struct Model { var sub: Sub }
+
+fun swap(s: &Sub, m: &Model) { m.sub = Sub(2, "n"); println(s.name) }
+
+fun main() { val m = Model(Sub(1, "a")); swap(m.sub, m) }

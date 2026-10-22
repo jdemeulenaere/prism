@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Sub { var tags: List<String> }
+struct Model { var sub: Sub }
+
+fun grow(first: &String, s: &Sub) { s.tags.add("q"); println(first) }
+
+fun main() { val m = Model(Sub(listOf("t"))); grow(m.sub.tags[0], m.sub) }

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Key { val k: String }
+struct Box { var items: List<Key> }
+struct Holder { var boxed: Box }
+
+val G: Holder = Holder(Box(listOf(Key("a"), Key("b"))))
+
+operator fun Key.equals(other: &Key): Bool { G.boxed.items = listOf(); return k == other.k }
+
+fun same(b: &Box, o: &Box): Bool = b == o
+
+fun main() { val o = Box(listOf(Key("a"), Key("b"))); println(same(G.boxed, o)) }

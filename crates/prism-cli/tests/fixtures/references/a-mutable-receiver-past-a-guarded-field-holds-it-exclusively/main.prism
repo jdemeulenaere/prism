@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Sub { var name: String }
+struct Model { var sub: Sub }
+
+mut fun Sub.shout() { name = name + "!" }
+
+fun f(m: &Model) { m.sub.shout() }
+
+fun main() { val m = Model(Sub("a")); m.sub.shout(); println(m.sub.name); f(m) }

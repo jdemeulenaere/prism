@@ -816,14 +816,18 @@ A kept lambda MUST be a slot block holding, in order, the slot type record of th
 - **THEN** stdout is `count 11`, `count 16` and `true`, one per line, and the exit status is 0
 
 ### Requirement: Accesses Live on a Per-Thread Stack
-The runtime MUST keep, per thread, a stack of held field accesses, each with the start and size of its memory and its kind. Beginning an access MUST end the program with `field accessed while borrowed`, located at the access, when it overlaps a held access and one of them is exclusive, and push it otherwise. Ending accesses MUST mark them ended and pop the ended accesses at the top, since a binding's block may hold an access taken after one of its statement's. Struct layouts MUST NOT change.
+The runtime MUST keep, per thread, a stack of held field accesses, each with the start and size of its memory, its kind and its holes: a static table of the offsets and sizes of the guarded fields its value holds through fields and nullables, outermost only. Beginning an access MUST end the program with `field accessed while borrowed`, located at the access, when it overlaps a held access and one of them is exclusive, unless the exclusive one lies within a hole of the shared one, and push it otherwise. Ending accesses MUST mark them ended and pop the ended accesses at the top, since a binding's block may hold an access taken after one of its statement's. Struct layouts MUST NOT change.
 
 #### Scenario: Accesses in a Rust test
 - **WHEN** a Rust test begins a shared access to 24 bytes at an address, begins a second shared access inside them, then an exclusive access to 8 bytes after them, then restores the depth saved before the first
 - **THEN** every begin succeeds, the depth goes from 0 to 3 and back to 0, and an exclusive access inside the first range begun before the restore is refused, which generated code reports as `field accessed while borrowed`
 
+#### Scenario: Writes within a hole of a shared access
+- **WHEN** a Rust test begins a shared access to 24 bytes whose holes table names 16 bytes at offset 8, then exclusive accesses to those 16 bytes, to 8 bytes inside them, to the 24 bytes and to their first 8, then, once it ended, an exclusive access to the hole and the shared access after it
+- **THEN** the exclusive accesses within the hole succeed and the other two are refused, and the shared access begins beside the exclusive one its hole holds
+
 ### Requirement: Accesses Cost Constant Work Per Borrow
-Beginning an access MUST cost one call, a scan of the held accesses and one push, and ending an access one call. Reads, writes and borrows of `var` fields of `Copy` types MUST make no access call, and code that borrows no guarded field MUST make none but the depth reads around calls whose result holds a reference.
+Beginning an access MUST cost one call, a scan of the held accesses and one push, and ending an access one call; only an overlap reads a holes table, whose size is fixed by the accessed type. Reads, writes and borrows of `var` fields of `Copy` types MUST make no access call, and code that borrows no guarded field MUST make none but the depth reads around calls whose result holds a reference.
 
 #### Scenario: A loop over a guarded field
 - **WHEN** a program declares `struct Bag { var items: List<Int> }` and sums a 1,000-element `bag.items` through a `&Bag` with one `for` loop

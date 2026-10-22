@@ -11,38 +11,96 @@
 //! A call whose result can hold a borrow is bracketed by [`prism_rt_access_depth`], so its
 //! caller ends what the callee left held with its result.
 //!
+//! A shared access to a value names the guarded fields it holds by value, its holes: writing
+//! inside one replaces nothing the access's holder reaches without an access of its own, since
+//! every borrow, write and glue walk into a guarded field begins one. So an exclusive access
+//! within a hole of a held shared one, or a shared one whose hole holds a held exclusive one,
+//! does not conflict with it: a setter or a method with a shared receiver writes a field of a
+//! value reached through a guarded `var` field while its caller lends that value, as Kotlin
+//! writes through any reference, while replacing the lent value itself still conflicts.
+//!
 //! Beginning an access costs a scan of the held accesses, rarely more than a few, and a push;
-//! ending one, a mark and the pops it allows.
+//! ending one, a mark and the pops it allows. Holes are read only when two accesses overlap.
 
 use std::cell::RefCell;
 
-/// One held access: the memory `[start, end)` and whether it is exclusive.
+/// One held access: the memory `[start, end)`, whether it is exclusive, and its holes.
 #[derive(Debug, Clone, Copy)]
 struct Access {
     start: usize,
     end: usize,
     exclusive: bool,
     ended: bool,
+    /// Null, or a static table of `u32`s: a count, then the offset from `start` and the size of
+    /// each guarded field the accessed value holds by value (its holes), outermost only.
+    holes: *const u32,
+}
+
+impl Access {
+    /// Whether `[start, end)` lies within one of this access's holes.
+    fn hole_holds(&self, start: usize, end: usize) -> bool {
+        if self.holes.is_null() {
+            return false;
+        }
+        // SAFETY: generated code passes a table it defined as static data, a count and that
+        // many pairs, which lives as long as the code that holds the access.
+        unsafe {
+            let count = std::ptr::read_unaligned(self.holes) as usize;
+            (0..count).any(|index| {
+                let offset = std::ptr::read_unaligned(self.holes.add(1 + 2 * index)) as usize;
+                let size = std::ptr::read_unaligned(self.holes.add(2 + 2 * index)) as usize;
+                let hole = self.start + offset;
+                hole <= start && end <= hole + size.max(1)
+            })
+        }
+    }
+
+    /// Whether this held access conflicts with a new access to `[start, end)`.
+    fn conflicts(&self, start: usize, end: usize, exclusive: bool, holes: *const u32) -> bool {
+        if self.ended || !(exclusive || self.exclusive) || !(self.start < end && start < self.end) {
+            return false;
+        }
+        let new = Access {
+            start,
+            end,
+            exclusive,
+            ended: false,
+            holes,
+        };
+        let within_hole = match (self.exclusive, exclusive) {
+            (false, true) => self.hole_holds(start, end),
+            (true, false) => new.hole_holds(self.start, self.end),
+            _ => false,
+        };
+        !within_hole
+    }
 }
 
 thread_local! {
     static ACCESSES: RefCell<Vec<Access>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Begins an access to the `size` bytes at `address`, exclusive when `exclusive` is not 0:
-/// its position on the stack, or -1 when it conflicts with a held access, after which
-/// generated code raises `field accessed while borrowed` at its location. A zero-sized value
+/// Begins an access to the `size` bytes at `address`, exclusive when `exclusive` is not 0,
+/// with the holes table `holes` (null for none): its position on the stack, or -1 when it
+/// conflicts with a held access, after which generated code raises `field accessed while
+/// borrowed` at its location. Two accesses conflict when their memory overlaps and one is
+/// exclusive, unless the exclusive one lies within a hole of the shared one. A zero-sized value
 /// counts as one byte, so that two accesses to it still meet.
 #[no_mangle]
-pub extern "C" fn prism_rt_access_begin(address: *const u8, size: usize, exclusive: u8) -> i64 {
+pub extern "C" fn prism_rt_access_begin(
+    address: *const u8,
+    size: usize,
+    exclusive: u8,
+    holes: *const u32,
+) -> i64 {
     let start = address as usize;
     let end = start + size.max(1);
     let exclusive = exclusive != 0;
     ACCESSES.with(|accesses| {
         let mut accesses = accesses.borrow_mut();
-        let conflicts = accesses.iter().any(|held| {
-            !held.ended && (exclusive || held.exclusive) && held.start < end && start < held.end
-        });
+        let conflicts = accesses
+            .iter()
+            .any(|held| held.conflicts(start, end, exclusive, holes));
         if conflicts {
             return -1;
         }
@@ -51,6 +109,7 @@ pub extern "C" fn prism_rt_access_begin(address: *const u8, size: usize, exclusi
             end,
             exclusive,
             ended: false,
+            holes,
         });
         (accesses.len() - 1) as i64
     })
@@ -112,19 +171,22 @@ mod tests {
         let base = memory.as_ptr();
         let depth = prism_rt_access_depth();
         assert_eq!(depth, 0);
-        let first = prism_rt_access_begin(base, 24, 0);
+        let first = prism_rt_access_begin(base, 24, 0, std::ptr::null());
         assert_eq!(first, 0);
-        let inner = prism_rt_access_begin(base.wrapping_add(8), 8, 0);
+        let inner = prism_rt_access_begin(base.wrapping_add(8), 8, 0, std::ptr::null());
         assert_eq!(inner, 1);
-        let after = prism_rt_access_begin(base.wrapping_add(24), 8, 1);
+        let after = prism_rt_access_begin(base.wrapping_add(24), 8, 1, std::ptr::null());
         assert_eq!(after, 2);
         assert_eq!(prism_rt_access_depth(), 3);
         // An exclusive access inside the first range conflicts with it.
-        assert_eq!(prism_rt_access_begin(base.wrapping_add(16), 8, 1), -1);
+        assert_eq!(
+            prism_rt_access_begin(base.wrapping_add(16), 8, 1, std::ptr::null()),
+            -1
+        );
         prism_rt_access_end(depth, 3);
         assert_eq!(prism_rt_access_depth(), 0);
         // Once it ended, the same access succeeds.
-        let again = prism_rt_access_begin(base.wrapping_add(16), 8, 1);
+        let again = prism_rt_access_begin(base.wrapping_add(16), 8, 1, std::ptr::null());
         assert_eq!(again, 0);
         prism_rt_access_end(again, again + 1);
         assert_eq!(held_accesses(), 0);
@@ -135,15 +197,18 @@ mod tests {
         clear_accesses();
         let memory = [0u8; 32];
         let base = memory.as_ptr();
-        let statement = prism_rt_access_begin(base, 8, 0);
-        let binding = prism_rt_access_begin(base.wrapping_add(8), 8, 0);
+        let statement = prism_rt_access_begin(base, 8, 0, std::ptr::null());
+        let binding = prism_rt_access_begin(base.wrapping_add(8), 8, 0, std::ptr::null());
         prism_rt_access_end(statement, statement + 1);
         assert_eq!(prism_rt_access_depth(), 2);
         // The ended access no longer conflicts.
-        let write = prism_rt_access_begin(base, 8, 1);
+        let write = prism_rt_access_begin(base, 8, 1, std::ptr::null());
         assert_eq!(write, 2);
         prism_rt_access_end(write, write + 1);
-        assert_eq!(prism_rt_access_begin(base.wrapping_add(8), 8, 1), -1);
+        assert_eq!(
+            prism_rt_access_begin(base.wrapping_add(8), 8, 1, std::ptr::null()),
+            -1
+        );
         prism_rt_access_end(binding, binding + 1);
         assert_eq!(prism_rt_access_depth(), 0);
         // A record that holds no access ends nothing.
@@ -151,13 +216,44 @@ mod tests {
         assert_eq!(prism_rt_access_depth(), 0);
     }
 
+    /// "Writes within a hole of a shared access" (the `code-generation` spec): a shared access
+    /// to a value holding a guarded field at offset 8 lets an exclusive access to that field,
+    /// or within it, begin, but not one to the whole value or to its other bytes; and a shared
+    /// access whose hole holds a held exclusive one begins beside it.
+    #[test]
+    fn writes_within_a_hole_of_a_shared_access() {
+        clear_accesses();
+        let memory = [0u8; 32];
+        let base = memory.as_ptr();
+        let holes: [u32; 3] = [1, 8, 16];
+        let lent = prism_rt_access_begin(base, 24, 0, holes.as_ptr());
+        let field = prism_rt_access_begin(base.wrapping_add(8), 16, 1, std::ptr::null());
+        assert_eq!((lent, field), (0, 1));
+        prism_rt_access_end(field, field + 1);
+        let inside = prism_rt_access_begin(base.wrapping_add(16), 8, 1, std::ptr::null());
+        assert_eq!(inside, 1);
+        prism_rt_access_end(inside, inside + 1);
+        assert_eq!(prism_rt_access_begin(base, 24, 1, std::ptr::null()), -1);
+        assert_eq!(prism_rt_access_begin(base, 8, 1, std::ptr::null()), -1);
+        prism_rt_access_end(lent, lent + 1);
+        let write = prism_rt_access_begin(base.wrapping_add(8), 16, 1, std::ptr::null());
+        let lent = prism_rt_access_begin(base, 24, 0, holes.as_ptr());
+        assert_eq!((write, lent), (0, 1));
+        assert_eq!(
+            prism_rt_access_begin(base.wrapping_add(8), 8, 0, std::ptr::null()),
+            -1
+        );
+        prism_rt_access_end(write, lent + 1);
+        assert_eq!(held_accesses(), 0);
+    }
+
     #[test]
     fn shared_accesses_never_conflict() {
         clear_accesses();
         let memory = [0u8; 8];
         let base = memory.as_ptr();
-        let first = prism_rt_access_begin(base, 8, 0);
-        let second = prism_rt_access_begin(base, 8, 0);
+        let first = prism_rt_access_begin(base, 8, 0, std::ptr::null());
+        let second = prism_rt_access_begin(base, 8, 0, std::ptr::null());
         assert_eq!((first, second), (0, 1));
         prism_rt_access_end(first, second + 1);
         assert_eq!(held_accesses(), 0);

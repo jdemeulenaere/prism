@@ -1703,10 +1703,29 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         destination: Value,
         source: Value,
     ) -> Result<(), BackendError> {
+        // A clone hook the glue reaches may write the source through another reference, so a
+        // guarded field it walks holds a shared access meanwhile.
+        let guarded = |lowering: &Self, member: &Member| match ty {
+            Type::Struct { id, .. } => {
+                let types = &lowering.context.file.types;
+                types
+                    .field_index(id, &member.name)
+                    .is_some_and(|index| types.is_guarded_field(id, index))
+                    && types.clone_may_run_code(&member.ty)
+            }
+            _ => false,
+        };
         self.for_owning_parts(GlueKind::Clone, ty, layout, source, |lowering, member| {
             let to = lowering.add(destination, member.offset);
             let from = lowering.add(source, member.offset);
-            lowering.call_glue(GlueKind::Clone, &member.ty, &[to, from])
+            if guarded(lowering, member) {
+                let position =
+                    begin_glue_access(&mut lowering.builder, lowering.context, from, &member.ty)?;
+                lowering.call_glue(GlueKind::Clone, &member.ty, &[to, from])?;
+                end_glue_access(&mut lowering.builder, lowering.context, position)
+            } else {
+                lowering.call_glue(GlueKind::Clone, &member.ty, &[to, from])
+            }
         })
     }
 }
@@ -1746,6 +1765,68 @@ pub(crate) struct ElementLoop {
 /// Starts a loop over the elements of `stride` bytes of the list at `list`, whose size is read
 /// once, here (D15 of `collections`). Generated code is for 64-bit targets, where an `Int` is a
 /// pointer-sized word.
+/// Begins a shared access to the guarded field of type `ty` at `address` for glue that walks
+/// it while it may run Prism code (an `equals` operator, a clone hook), so that the code cannot
+/// replace the field under the walk; raises `field accessed while borrowed`, without a
+/// location, when an exclusive access holds it. Returns the access's position.
+pub(crate) fn begin_glue_access<M: Module>(
+    builder: &mut FunctionBuilder<'_>,
+    context: &mut UnitContext<'_, M>,
+    address: Value,
+    ty: &Type,
+) -> Result<Value, BackendError> {
+    let pointer = context.pointer;
+    let size = context
+        .layouts
+        .layout(ty)
+        .map_err(|construct| {
+            BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+        })?
+        .size;
+    let size = builder.ins().iconst(pointer, i64::from(size));
+    let shared = builder.ins().iconst(types::I8, 0);
+    let holes = match context.access_holes(ty)? {
+        Some(table) => {
+            let global = data_global(builder.func, table);
+            builder.ins().symbol_value(pointer, global)
+        }
+        None => builder.ins().iconst(pointer, 0),
+    };
+    let begin = context.runtime_function("prism_rt_access_begin")?;
+    let begin = context.module.declare_func_in_func(begin, builder.func);
+    let call = builder.ins().call(begin, &[address, size, shared, holes]);
+    let position = builder.inst_results(call)[0];
+    let failed = builder.ins().icmp_imm_s(IntCC::SignedLessThan, position, 0);
+    let failure = builder.create_block();
+    let success = builder.create_block();
+    builder.set_cold_block(failure);
+    builder.ins().brif(failed, failure, &[], success, &[]);
+    builder.switch_to_block(failure);
+    let panic = context.runtime_function("prism_rt_panic_without_location")?;
+    let panic = context.module.declare_func_in_func(panic, builder.func);
+    let kind = builder.ins().iconst(
+        types::I32,
+        i64::from(PanicKind::FieldAccessedWhileBorrowed as u32),
+    );
+    builder.ins().call(panic, &[kind]);
+    builder.ins().trap(UNREACHABLE);
+    builder.switch_to_block(success);
+    Ok(position)
+}
+
+/// Ends the access at `position` that [`begin_glue_access`] began.
+pub(crate) fn end_glue_access<M: Module>(
+    builder: &mut FunctionBuilder<'_>,
+    context: &mut UnitContext<'_, M>,
+    position: Value,
+) -> Result<(), BackendError> {
+    let next = builder.ins().iadd_imm_s(position, 1);
+    let end = context.runtime_function("prism_rt_access_end")?;
+    let end = context.module.declare_func_in_func(end, builder.func);
+    builder.ins().call(end, &[position, next]);
+    Ok(())
+}
+
 pub(crate) fn begin_element_loop(
     builder: &mut FunctionBuilder<'_>,
     pointer: ir::Type,

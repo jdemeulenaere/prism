@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Sub { var name: String, var count: Int, var tags: List<String> }
+struct Model { var sub: Sub, var items: List<String> }
+
+fun Sub.rename(n: String) { name = n }
+fun Sub.tag(t: String) { tags.add(t) }
+fun Model.addItem(x: String) { items.add(x) }
+fun rename(s: &Sub, n: String) { s.name = n }
+
+fun edit(m: &Model) {
+    m.sub.rename("b")
+    m.sub.tag("t")
+    m.addItem("i")
+    rename(m.sub, m.sub.name + "c")
+    m.sub.count = 3
+    println("${m.sub.name} ${m.sub.count} ${m.sub.tags.size} ${m.items.size}")
+}
+
+fun main() {
+    val m = Model(Sub("a", 0, listOf()), listOf())
+    m.sub.rename("x")
+    rename(m.sub, "y")
+    println(m.sub.name)
+    edit(m)
+}

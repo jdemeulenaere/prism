@@ -596,6 +596,39 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         Ok(())
     }
 
+    /// Joins the comparison of the guarded field `field` of `left` and `right`, whose
+    /// comparison may run an `equals` operator: each side holds a shared access meanwhile, so
+    /// that the operator cannot replace the field under the comparison through another
+    /// reference (`writable-extension-properties`).
+    fn guarded_part(
+        &mut self,
+        field: &Member,
+        left: Operand,
+        right: Operand,
+    ) -> Result<(), BackendError> {
+        let mut positions = Vec::new();
+        self.flush();
+        for side in [left, right] {
+            let (base, offset) = side.memory()?;
+            let address = self
+                .builder
+                .ins()
+                .iadd_imm_s(base, i64::from(offset) + i64::from(field.offset));
+            positions.push(crate::glue::begin_glue_access(
+                self.builder,
+                self.context,
+                address,
+                &field.ty,
+            )?);
+        }
+        self.parts(std::slice::from_ref(field), left, right)?;
+        self.flush();
+        for position in positions.into_iter().rev() {
+            crate::glue::end_glue_access(self.builder, self.context, position)?;
+        }
+        Ok(())
+    }
+
     /// Joins `left == right` over values of `ty`, the shape of `ty` expanded inline and its
     /// parts compared by [`Self::part`].
     fn expand(&mut self, ty: &Type, left: Operand, right: Operand) -> Result<(), BackendError> {
@@ -675,12 +708,19 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 self.join(equal);
             }
             _ if self.has_equality_operator(ty) => self.call_equals(ty, left, right)?,
-            Type::Struct { .. } => {
+            Type::Struct { id, .. } => {
                 let layout = self.layout(ty)?;
                 let Shape::Struct { fields } = &layout.shape else {
                     return Err(BackendError::new(format!("a comparison of {}", ty)));
                 };
-                self.parts(fields, left, right)?;
+                for (index, field) in fields.iter().enumerate() {
+                    let types = &self.context.file.types;
+                    if types.is_guarded_field(id, index) && types.equality_may_run_code(&field.ty) {
+                        self.guarded_part(field, left, right)?;
+                    } else {
+                        self.parts(std::slice::from_ref(field), left, right)?;
+                    }
+                }
             }
             Type::Enum { .. } => self.enum_equality(ty, left, right)?,
             // Attached values compare their handle words (D10 of `shareable-handlers`).

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Key : Clone { val k: String }
+struct Box : Clone { var items: List<Key> }
+struct Holder { var boxed: Heap<Box> }
+
+val G: Holder = Holder(Heap(Box(listOf(Key("a"), Key("b")))))
+
+operator fun Key.clone(): Key { G.boxed.items = listOf(); return Key(k + "!") }
+
+fun Box.dup(): Box = this.clone()
+
+fun main() { val d = G.boxed.dup(); println(d.items.size) }

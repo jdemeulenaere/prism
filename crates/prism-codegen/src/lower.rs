@@ -565,7 +565,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// Begins an access to the memory of `place` (D8 of `mutable-fields-through-references`):
-    /// a runtime call with its address and size, whose failure is the located runtime error
+    /// a runtime call with its address, its size and the holes table of its type, whose failure is the located runtime error
     /// `field accessed while borrowed`, and whose position goes to `record`.
     fn begin_access(
         &mut self,
@@ -583,7 +583,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .builder
             .ins()
             .iconst(types::I8, i64::from(u8::from(exclusive)));
-        let position = self.call_runtime("prism_rt_access_begin", &[address, size, exclusive])?[0];
+        let holes = match self.context.access_holes(&ty)? {
+            Some(table) => self.data(table),
+            None => self.builder.ins().iconst(pointer, 0),
+        };
+        let position =
+            self.call_runtime("prism_rt_access_begin", &[address, size, exclusive, holes])?[0];
         let failed = self
             .builder
             .ins()

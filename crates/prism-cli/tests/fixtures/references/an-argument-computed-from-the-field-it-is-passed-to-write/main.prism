@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Sub { var name: String }
+struct Model { var sub: Sub }
+
+fun Sub.rename(n: String) { name = n }
+
+fun main() { val m = Model(Sub("a")); m.sub.rename(m.sub.name + "!"); m.sub.rename("${m.sub.name.length}"); println(m.sub.name) }

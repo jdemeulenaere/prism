@@ -252,8 +252,14 @@ impl Builder<'_> {
             // A setter's value is an assignment's: evaluated in a scope of its own, whose
             // accesses end before the setter runs when it holds no borrow, so a getter lending
             // the field the setter replaces no longer holds it (D6 of
-            // `mutable-fields-through-references`, D4 of `writable-extension-properties`).
-            if call.operator == Some(SpelledOperator::Assign) && index + 1 == count {
+            // `mutable-fields-through-references`, D4 of `writable-extension-properties`). So
+            // is any argument that holds no borrow and borrows a guarded field to compute its
+            // value: `s.rename(s.name + "!")` reads `name` before `rename` writes it.
+            let setter_value = call.operator == Some(SpelledOperator::Assign) && index + 1 == count;
+            if setter_value
+                || (holds_no_borrow(&self.expression(value).ty)
+                    && self.borrows_guarded_field(value))
+            {
                 operands[index] = Some(self.isolated_argument(value, borrowed_by_default));
                 continue;
             }

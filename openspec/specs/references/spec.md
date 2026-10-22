@@ -1003,12 +1003,38 @@ A write of a guarded field MUST be an exclusive access for the write alone, and 
 - **WHEN** `struct Counter { var n: Int }` is declared and `fun f(a: &Counter, b: &Counter) { val r = &a.n; b.n = 5; println(r) }` and `fun main() { val c = Counter(1); f(c, c) }` run
 - **THEN** stdout is `5`, and the exit status is 0
 
+### Requirement: Writes Inside a Lent Value Do Not Conflict With Its Loan
+A shared access to a value MUST NOT conflict with an exclusive access lying within a guarded field that the value holds without an indirection between (a hole of the shared access), in either order: every borrow, write and glue walk into that field takes an access of its own, so writing there replaces nothing the shared access's holder reaches without one. Anyone with a shared reference to a value reached through a guarded `var` field may then write its `var` fields, as in Kotlin, while replacing the value itself, or a part of it outside its guarded fields, still conflicts.
+
+#### Scenario: Writing inside a value lent from a guarded field
+- **WHEN** `struct Sub { var name: String, var count: Int, var tags: List<String> }`, `struct Model { var sub: Sub, var items: List<String> }`, `fun Sub.rename(n: String) { name = n }`, `fun Sub.tag(t: String) { tags.add(t) }`, `fun Model.addItem(x: String) { items.add(x) }` and `fun rename(s: &Sub, n: String) { s.name = n }` are declared, and `main` renames `m.sub` through both, then calls `edit(m)`, where `fun edit(m: &Model)` calls `m.sub.rename("b")`, `m.sub.tag("t")`, `m.addItem("i")` and `rename(m.sub, m.sub.name + "c")`, sets `m.sub.count = 3` and prints the fields, with `--check-allocations`
+- **THEN** stdout is `y` and `bc 3 1 1`, one per line, and the exit status is 0; so are a setter assigned through a guarded field (`h.box.value = "b"` with `var box: Box<String>`) and a method writing fields of a value reached through a share's guarded field
+
+#### Scenario: Replacing a value while it is lent
+- **WHEN** `struct Sub { val id: Int, var name: String }`, `struct Model { var sub: Sub }` and `fun swap(s: &Sub, m: &Model) { m.sub = Sub(2, "n"); println(s.name) }` are declared and `fun main() { val m = Model(Sub(1, "a")); swap(m.sub, m) }` runs
+- **THEN** stderr is `panic: field accessed while borrowed` located at `m.sub` in `swap`, and the exit status is 101: `id` lies outside every guarded field of `Sub`; a write of `s.name` while the caller lends `m.sub.name` too, and `s.tags.add("q")` while the caller lends `m.sub.tags[0]`, fail the same way
+
+#### Scenario: A mutable receiver past a guarded field holds it exclusively
+- **WHEN** `struct Sub { var name: String }`, `struct Model { var sub: Sub }`, `mut fun Sub.shout() { name = name + "!" }` and `fun f(m: &Model) { m.sub.shout() }` are declared and `fun main() { val m = Model(Sub("a")); m.sub.shout(); println(m.sub.name); f(m) }` runs
+- **THEN** stdout is `a!`, then stderr is `panic: field accessed while borrowed` located at the read of `name` in `shout`, and the exit status is 101: the receiver, a mutable borrow through a shared reference, holds `sub` exclusively, and the `mut fun`'s own reads of its fields are not told apart from another reference's; a method with a shared receiver writes the same fields
+
 ### Requirement: Replacing an Element Takes Its Guarded Field
 A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, and a mutable borrow of such a place that is not `Copy`, MUST take an exclusive access to the last guarded field before it: a borrow reaching into that element through the field's value in another body holds an access to the field only. A `Copy` place past the field owns nothing and MUST take an exclusive access to its own memory only.
 
 #### Scenario: Replacing an element while a callee iterates into it
 - **WHEN** `struct Bag { var items: List<List<String>> }` is declared and `fun h(xs: &List<List<String>>, b: &Bag) { for (x in xs[0]) { b.items[0] = listOf(); println(x) } }` and `fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }` run
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items[0]` in the assignment, and the exit status is 101: the write would free the list the loop walks
+
+### Requirement: Glue Running Prism Code Holds Accesses
+Equality glue and clone glue MUST hold a shared access to each guarded field they walk while comparing or cloning it may run Prism code (an `equals` operator, a clone hook, or a function value's captures reaching one), so that the code cannot replace the field under the walk through another reference. A conflict MUST end the program with `field accessed while borrowed`, located at the conflicting access in the code run.
+
+#### Scenario: An equals operator replacing the list it is compared in
+- **WHEN** `struct Key { val k: String }`, `struct Box { var items: List<Key> }`, `struct Holder { var boxed: Heap<Box> }`, `val G: Holder` holding two keys, `operator fun Key.equals(other: &Key): Bool { G.boxed.items = listOf(); return k == other.k }` and `fun Box.same(o: &Box): Bool = this == o` are declared and `main` prints `G.boxed.same(o)` for an equal `o`
+- **THEN** stderr is `panic: field accessed while borrowed` located at `G.boxed.items` in the operator, and the exit status is 101: the operator would free the list being compared, and its own receiver; so does `same(G.boxed, o)` with `var boxed: Box` and `fun same(b: &Box, o: &Box): Bool = b == o`
+
+#### Scenario: A clone hook replacing the list it is cloned from
+- **WHEN** `Key` and `Box` above are declared `: Clone`, `Key` with a clone hook that runs `G.boxed.items = listOf()`, and `fun Box.dup(): Box = this.clone()`, and `main` calls `G.boxed.dup()`
+- **THEN** stderr is `panic: field accessed while borrowed` located at `G.boxed.items` in the hook, and the exit status is 101
 
 ### Requirement: A Function Value Called in a Guarded Field Holds an Access
 A call of a function value held in a guarded field, or in a place reached through one, MUST hold the shared accesses a borrow of the value would take, from after its arguments are evaluated to the end of the call when its result holds no borrow.
@@ -1040,7 +1066,7 @@ A function, extension, closure or composable whose result type can hold a borrow
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items`, and the exit status is 101
 
 ### Requirement: Copy Reads and Assigned Values End Their Accesses Early
-A borrow of a guarded field, or a returned borrow holding accesses, that is used only to copy a `Copy` value out MUST hold its accesses only until the copy is made. An assignment MUST evaluate its value, then, when the value's type holds no borrow, end the accesses taken while evaluating it, and then write its target.
+A borrow of a guarded field, or a returned borrow holding accesses, that is used only to copy a `Copy` value out MUST hold its accesses only until the copy is made. An assignment MUST evaluate its value, then, when the value's type holds no borrow, end the accesses taken while evaluating it, and then write its target. Likewise, a call argument whose type holds no borrow MUST end the accesses taken while evaluating it before the call.
 
 #### Scenario: Replacing a field with a value computed from it
 - **WHEN** `struct Bag { var items: List<Int> }` is declared and `fun main() { val bag = Bag(listOf(1, 2, 3)); val r = &bag; r.items = r.items.map { it * 2 }; println(r.items[2]) }` runs with `--check-allocations`, with `/prism/collections` imported
@@ -1048,6 +1074,10 @@ A borrow of a guarded field, or a returned borrow holding accesses, that is used
 
 #### Scenario: A copied element does not hold its access
 - **WHEN** `struct Bag { var items: List<Int> }` is declared and `fun f(a: &Bag, b: &Bag) { val n: Int = a.items[0]; b.items = listOf(n + 1); println(b.items[0]) }` and `fun main() { val bag = Bag(listOf(1)); f(bag, bag) }` run with `--check-allocations`
+- **THEN** stdout is `2`, and the exit status is 0
+
+#### Scenario: An argument computed from the field it is passed to write
+- **WHEN** `struct Sub { var name: String }`, `struct Model { var sub: Sub }` and `fun Sub.rename(n: String) { name = n }` are declared and `fun main() { val m = Model(Sub("a")); m.sub.rename(m.sub.name + "!"); m.sub.rename("${m.sub.name.length}"); println(m.sub.name) }` runs with `--check-allocations`
 - **THEN** stdout is `2`, and the exit status is 0
 
 ### Requirement: A Borrow of a Guarded Field Cannot Outlive Its Access
@@ -1232,3 +1262,10 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 - **A share reads like a shared reference** (D2, user direction): every read that looks through a box looks through a share, a share lends its contents to `&T` and `(&T)?` parameters, and only the contents' `var` fields are writable, an `Rc` dereference being a shared layer for guarded fields' accesses. Rejected: `&mut` access to a unique share's contents (Rust's `get_mut`), which needs a run-time uniqueness check Kotlin's model does not.
 - **Two shares of one value guard its fields together** (apply): every share reaches the same memory, so the run-time guard of `mutable-fields-through-references` covers aliasing shares, and a share held in a guarded field is replaced under that field's exclusive access. A share's count needs no access: the last share is dropped only when no other share, and so no borrow through one, exists.
 - **`when` on a share matches its contents as a borrowed referent** (apply): bindings borrow, since the contents are never moved out (`E4017` naming "the contents of 'Rc'", with help cloning through a borrow).
+
+Decisions from the review of `writable-extension-properties` (2026-10-22, a plain fix following the user's direction for C9 in `docs/milestone-2-review-notes.md`: "anyone with a `&Todo` can mutate its fields... just like Kotlin"; logged in `docs/decisions-for-review.md` as D9 of the change):
+
+- **Writes inside a lent value do not conflict with its loan.** A shared access names its value's holes, the guarded fields it holds by value through fields and nullables, and an exclusive access within one does not conflict with it. Every borrow, write and glue walk into a guarded field takes an access of its own, so the holder of the outer access reaches without one only the bytes outside the holes, which such a write never replaces; replacing the lent value, or a part outside its guarded fields, still conflicts. So setters and methods with shared receivers write the fields of a value reached through a guarded `var` field, as Kotlin writes through any reference. Rejected: telling a call's own receiver access apart (an alias runs in a callee of the call too), and exclusive accesses for replacing the field alone with ranges unchanged (a one-field value's range is its field's).
+- **Glue holds accesses while it may run Prism code.** Equality and clone glue walked guarded fields without accesses, so an `equals` operator or clone hook replacing the walked field through another reference freed memory under the walk when the field was reached through a box or a share; the holes would have widened that to every field. Types reaching no hook take no access in their glue.
+- **Owned arguments end the accesses of their evaluation before the call**, as an assignment's value does, so `s.rename(s.name + "!")` works.
+- **A `mut fun` receiver past a guarded field keeps its exclusive access without holes**: its writes through `&mut this` take no access, so its reads cannot be told from another reference's, and an alias's borrow could survive one of those writes. A follow-up in `ROADMAP.md` records what lifting it needs.

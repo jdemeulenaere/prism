@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Todo { var title: String, var tags: List<String> }
+struct Row { var todo: Todo }
+
+fun Todo.retitle(t: String) { tags.add(t + "!"); title = t }
+
+fun main() { val r = Rc(Row(Todo("a", listOf()))); val s = r.clone(); s.todo.retitle("b"); println("${r.todo.title} ${r.todo.tags.size}") }

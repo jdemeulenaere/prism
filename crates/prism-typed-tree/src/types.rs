@@ -635,11 +635,37 @@ impl TypeTable {
         !self.clone_hooks.is_empty() && self.reaches_hook(ty, &self.clone_hooks)
     }
 
+    /// Whether comparing values of `ty` with `==` may run Prism code: an `equals` operator it
+    /// reaches as [`TypeTable::reaches_drop_hook`] says, or one a function value's captures
+    /// may reach. Equality glue holds accesses to the guarded fields whose comparison may, so
+    /// that the code it runs cannot free what it walks (`writable-extension-properties`).
+    pub fn equality_may_run_code(&self, ty: &Type) -> bool {
+        !self.equality_operators.is_empty() && self.reaches(ty, &self.equality_operators, true)
+    }
+
+    /// Whether cloning a value of `ty` may run a clone hook, function values' captures
+    /// counted, as [`TypeTable::equality_may_run_code`] says for `equals` operators.
+    pub fn clone_may_run_code(&self, ty: &Type) -> bool {
+        !self.clone_hooks.is_empty() && self.reaches(ty, &self.clone_hooks, true)
+    }
+
     fn reaches_hook(&self, ty: &Type, hooks: &std::collections::BTreeSet<NominalId>) -> bool {
+        self.reaches(ty, hooks, false)
+    }
+
+    fn reaches(
+        &self,
+        ty: &Type,
+        hooks: &std::collections::BTreeSet<NominalId>,
+        functions: bool,
+    ) -> bool {
         let mut seen = std::collections::HashSet::new();
         let mut pending = vec![ty.clone()];
         while let Some(ty) = pending.pop() {
             match ty {
+                Type::Fn {
+                    attached: false, ..
+                } if functions => return true,
                 Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
                     pending.push(*inner)
                 }

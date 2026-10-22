@@ -201,6 +201,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The slot type record of each type the unit keeps or remembers (D20 of
     /// `compose-transform`).
     slot_types: HashMap<Type, DataId>,
+    /// The holes table of each type the unit begins accesses to, `None` for a type without
+    /// holes (see [`Self::access_holes`]).
+    access_holes: HashMap<Type, Option<DataId>>,
     /// The kept-lambda record the unit's closures without captures share, once defined (D7 of
     /// `comparable-borrowing-lambdas`).
     empty_kept_lambda: Option<DataId>,
@@ -233,6 +236,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             descriptors: HashMap::new(),
             call_handler_descriptors: HashMap::new(),
             slot_types: HashMap::new(),
+            access_holes: HashMap::new(),
             empty_kept_lambda: None,
             symbols: symbols_of(file),
             stack_limit: None,
@@ -294,6 +298,73 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let id = self.define_bytes(&name, text.as_bytes())?;
         self.texts.insert(text.to_string(), id);
         Ok(id)
+    }
+
+    /// The holes table of an access to a value of `ty`, defined on first use: a count, then the
+    /// offset and size of each guarded field the value holds by value, through fields and
+    /// nullables but not through boxes, lists or enum payloads, outermost only (see the
+    /// runtime's `access` module). `None` when it holds none. Leaving a hole out only makes
+    /// accesses conflict more, so the walk stops where it cannot see.
+    pub fn access_holes(&mut self, ty: &Type) -> Result<Option<DataId>, BackendError> {
+        if let Some(id) = self.access_holes.get(ty) {
+            return Ok(*id);
+        }
+        let mut holes = Vec::new();
+        self.collect_holes(ty, 0, &mut holes)?;
+        let id = if holes.is_empty() {
+            None
+        } else {
+            let mut bytes = Vec::with_capacity(4 + 8 * holes.len());
+            bytes.extend_from_slice(&(holes.len() as u32).to_le_bytes());
+            for (offset, size) in &holes {
+                bytes.extend_from_slice(&offset.to_le_bytes());
+                bytes.extend_from_slice(&size.to_le_bytes());
+            }
+            let name = format!("{}#holes{}", self.name, self.access_holes.len());
+            Some(self.define_bytes(&name, &bytes)?)
+        };
+        self.access_holes.insert(ty.clone(), id);
+        Ok(id)
+    }
+
+    fn collect_holes(
+        &self,
+        ty: &Type,
+        offset: u32,
+        holes: &mut Vec<(u32, u32)>,
+    ) -> Result<(), BackendError> {
+        let layout = self.layouts.layout(ty).map_err(|construct| {
+            BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+        })?;
+        match (&layout.shape, ty) {
+            (crate::layout::Shape::Struct { fields }, Type::Struct { id, .. }) => {
+                for (index, field) in fields.iter().enumerate() {
+                    if self.file.types.is_guarded_field(id, index) {
+                        let size = self
+                            .layouts
+                            .layout(&field.ty)
+                            .map_err(|construct| {
+                                BackendError::new(format!(
+                                    "no layout for {}: {}",
+                                    field.ty,
+                                    construct.description()
+                                ))
+                            })?
+                            .size;
+                        if size > 0 {
+                            holes.push((offset + field.offset, size));
+                        }
+                    } else {
+                        self.collect_holes(&field.ty, offset + field.offset, holes)?;
+                    }
+                }
+            }
+            (crate::layout::Shape::Nullable { payload }, _) => {
+                self.collect_holes(&payload.ty, offset + payload.offset, holes)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// The runtime function `name`, imported with the signature its table entry records.

@@ -85,7 +85,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_access_begin",
         address: RuntimeAddress(prism_rt_access_begin as *const u8),
-        parameters: &[Pointer, Pointer, I8],
+        parameters: &[Pointer, Pointer, I8, Pointer],
         result: Some(I64),
         never_returns: false,
     },
