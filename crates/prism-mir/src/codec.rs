@@ -1067,6 +1067,7 @@ impl Codec for LocalKind {
             LocalKind::User => 3,
             LocalKind::Temporary => 4,
             LocalKind::DropFlag => 5,
+            LocalKind::AccessRecord => 6,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1077,6 +1078,7 @@ impl Codec for LocalKind {
             3 => LocalKind::User,
             4 => LocalKind::Temporary,
             5 => LocalKind::DropFlag,
+            6 => LocalKind::AccessRecord,
             _ => return None,
         })
     }
@@ -1641,6 +1643,33 @@ impl Codec for StatementKind {
                 encoder.u8(6);
                 group.encode(encoder);
             }
+            StatementKind::BeginAccess {
+                place,
+                exclusive,
+                record,
+                holder,
+            } => {
+                encoder.u8(7);
+                place.encode(encoder);
+                exclusive.encode(encoder);
+                record.encode(encoder);
+                holder.encode(encoder);
+            }
+            StatementKind::AccessDepth { record, holder } => {
+                encoder.u8(8);
+                record.encode(encoder);
+                holder.encode(encoder);
+            }
+            StatementKind::EndAccesses {
+                start,
+                end,
+                handed_over,
+            } => {
+                encoder.u8(9);
+                start.encode(encoder);
+                end.encode(encoder);
+                handed_over.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1656,6 +1685,21 @@ impl Codec for StatementKind {
             },
             5 => StatementKind::GroupStart(decoder.decode()?),
             6 => StatementKind::GroupEnd(decoder.decode()?),
+            7 => StatementKind::BeginAccess {
+                place: decoder.decode()?,
+                exclusive: decoder.decode()?,
+                record: decoder.decode()?,
+                holder: decoder.decode()?,
+            },
+            8 => StatementKind::AccessDepth {
+                record: decoder.decode()?,
+                holder: decoder.decode()?,
+            },
+            9 => StatementKind::EndAccesses {
+                start: decoder.decode()?,
+                end: decoder.decode()?,
+                handed_over: decoder.decode()?,
+            },
             _ => return None,
         })
     }

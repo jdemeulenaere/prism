@@ -216,7 +216,20 @@ pub(crate) fn finish_tracking() -> Option<String> {
     let report = *FINISH_REPORT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let first = report.and_then(|report| report());
+    let mut first = report.and_then(|report| report());
+    // Every access a run takes ends with its scope: one still held is an internal error the
+    // check reports (D8 of `mutable-fields-through-references`).
+    let held = crate::access::held_accesses();
+    if held > 0 {
+        let line = format!(
+            "allocation check: internal error: field accesses still held at exit: {}",
+            held
+        );
+        first = Some(match first {
+            Some(first) => format!("{}\n{}", first, line),
+            None => line,
+        });
+    }
     let leaks = with_tracking(|tracking| tracking.allocations.leak_report());
     match (first, leaks) {
         (Some(first), Some(leaks)) => Some(format!("{}\n{}", first, leaks)),

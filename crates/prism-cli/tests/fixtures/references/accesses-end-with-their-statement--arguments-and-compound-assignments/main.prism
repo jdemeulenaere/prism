@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<Int>, var name: String }
+// An argument holding no borrow ends its accesses before the receiver's exclusive one.
+fun f(b: &Bag) { b.items.add(b.items.size); b.items.add(b.items[0] + b.items.size); b.name += "!"; b.name = b.name + "?" }
+fun main() { val bag = Bag(listOf(1), "a"); f(bag); println(bag.items.size); println(bag.items[2]); println(bag.name) }

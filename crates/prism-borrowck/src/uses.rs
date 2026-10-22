@@ -60,6 +60,16 @@ pub fn statement_effects(statement: &Statement) -> Vec<PlaceEffect> {
         }
         // Region markers read, write, move and drop nothing (D6 of `compose-transform`).
         StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+        // An access writes its record; its end reads the records (D8 of
+        // `mutable-fields-through-references`).
+        StatementKind::BeginAccess { record, .. } | StatementKind::AccessDepth { record, .. } => {
+            effects.push(PlaceEffect::Init(*record))
+        }
+        StatementKind::EndAccesses { start, end, .. } => {
+            for record in std::iter::once(start).chain(end) {
+                effects.push(PlaceEffect::Use(Place::local(*record), UseKind::Used, span));
+            }
+        }
     }
     effects
 }

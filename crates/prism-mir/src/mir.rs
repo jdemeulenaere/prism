@@ -325,7 +325,11 @@ impl Body {
         self.locals.get(local).is_some_and(|declaration| {
             matches!(
                 declaration.kind,
-                LocalKind::Return | LocalKind::Argument | LocalKind::Capture | LocalKind::DropFlag
+                LocalKind::Return
+                    | LocalKind::Argument
+                    | LocalKind::Capture
+                    | LocalKind::DropFlag
+                    | LocalKind::AccessRecord
             )
         })
     }
@@ -410,6 +414,11 @@ pub enum LocalKind {
     /// guards holds a value (D12 of `borrowck-moves`). Only elaborated MIR has drop flags; they
     /// follow every other local and have no storage markers.
     DropFlag,
+    /// An `Int` recording a field access's position on the access stack, or a depth (D8 of
+    /// `mutable-fields-through-references`): `-1` from the body's entry and again once its
+    /// accesses end, so a scope ending on a path that took none ends nothing. It has no storage
+    /// markers.
+    AccessRecord,
 }
 
 /// A basic block: straight-line statements, then one terminator.
@@ -453,6 +462,37 @@ pub enum StatementKind {
     /// The region `GroupId` ends, on a path that leaves it: falling through, or by `return`,
     /// `break` or `continue`.
     GroupEnd(GroupId),
+    /// Begins a run-time access to the memory of `place`, exclusive or shared, located at the
+    /// statement's span (D3 and D8 of `mutable-fields-through-references`): a conflicting access
+    /// another borrow holds ends the program with `field accessed while borrowed`. The `Int`
+    /// local `record` receives the access's position on the per-thread access stack, which an
+    /// [`StatementKind::EndAccesses`] of it ends. `holder`, when present, is the local whose
+    /// value borrows through the access: the borrow checker keeps it tied to `record`, so a use
+    /// of it after the access ended is `E5006`.
+    BeginAccess {
+        place: Place,
+        exclusive: bool,
+        record: LocalId,
+        holder: Option<LocalId>,
+    },
+    /// Writes the depth of the access stack to the `Int` local `record`: before and after a
+    /// call whose result can hold a borrow, which brackets the accesses its callee leaves held
+    /// (D5 of `mutable-fields-through-references`). `holder`, on the depth after the call, is
+    /// the call's destination, tied to `record` as [`StatementKind::BeginAccess`] ties its
+    /// holder.
+    AccessDepth {
+        record: LocalId,
+        holder: Option<LocalId>,
+    },
+    /// Ends the accesses from the position `start` holds up to the depth `end` holds, or the
+    /// one access at `start` without `end`. When `handed_over`, the body is returning a result
+    /// that can hold a borrow: the accesses stay held for the caller, which ends them (D5 of
+    /// `mutable-fields-through-references`), and the borrow checker unties their holders.
+    EndAccesses {
+        start: LocalId,
+        end: Option<LocalId>,
+        handed_over: bool,
+    },
 }
 
 impl StatementKind {

@@ -1,0 +1,5 @@
+// expect: ok
+import /prism/core
+
+struct Bag { var items: List<Int> }
+fun f(b: &Bag) { b.items.add(1); println(1) }

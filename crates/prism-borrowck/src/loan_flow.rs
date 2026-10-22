@@ -702,6 +702,44 @@ impl Analysis for LoanFlow<'_> {
                 self.clear(state, *local)
             }
             StatementKind::Read(_) | StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+            // A field access ties its holder to its record (D7 of
+            // `mutable-fields-through-references`).
+            StatementKind::BeginAccess {
+                holder: Some(holder),
+                ..
+            }
+            | StatementKind::AccessDepth {
+                holder: Some(holder),
+                ..
+            } => {
+                let items: Vec<usize> = self
+                    .borrows
+                    .loans_at(location)
+                    .iter()
+                    .map(|loan| loan.index())
+                    .collect();
+                self.give(state, *holder, &items);
+            }
+            StatementKind::BeginAccess { .. }
+            | StatementKind::AccessDepth { .. }
+            | StatementKind::EndAccesses {
+                handed_over: false, ..
+            } => {}
+            // Accesses handed over to the caller with a returned borrow tie nothing in this
+            // body any more (D5 of `mutable-fields-through-references`).
+            StatementKind::EndAccesses {
+                start,
+                end,
+                handed_over: true,
+            } => {
+                let items: Vec<usize> = std::iter::once(start)
+                    .chain(end)
+                    .flat_map(|record| self.borrows.loans_of(*record))
+                    .filter(|loan| self.borrows.loans[**loan].kind == LoanKind::Access)
+                    .map(|loan| loan.index())
+                    .collect();
+                state.remove_items(&items);
+            }
             // The parts carry the source's loans, fitted to their types; the source moved (D16
             // of `payload-patterns`).
             StatementKind::Destructure { source, parts, .. } => {
@@ -851,10 +889,14 @@ mod tests {
             .unwrap_or_else(|| panic!("no local {}", name));
         let mut cursor = flow.cursor(f);
         let state = cursor.seek(location).clone();
+        // A field access's tie is named by the accesses' own tests.
         let mut names: Vec<String> = flow
             .analysis
             .holds(&state, local)
             .into_iter()
+            .filter(|item| {
+                !matches!(item, Item::Loan(loan) if borrows.loans[*loan].kind == LoanKind::Access)
+            })
             .map(|item| match item {
                 Item::Loan(loan) => {
                     let loan = &borrows.loans[loan];
@@ -1119,7 +1161,14 @@ fun f(s: String): Int = greet(s)
         };
         let result = arguments[1].place().expect("a temporary").local;
         let mut cursor = flow.cursor(f);
-        let held = flow.analysis.holds(cursor.seek(call), result);
+        let held: Vec<Item> = flow
+            .analysis
+            .holds(cursor.seek(call), result)
+            .into_iter()
+            .filter(|item| {
+                !matches!(item, Item::Loan(loan) if borrows.loans[*loan].kind == LoanKind::Access)
+            })
+            .collect();
         assert_eq!(held.len(), 1, "{:?}", held);
         let Item::Loan(loan) = held[0] else {
             panic!("not a loan")

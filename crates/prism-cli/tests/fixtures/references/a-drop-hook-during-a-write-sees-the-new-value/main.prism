@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct C { val x: Int }
+struct B { val n: Int }
+// The hook reads the field being replaced through the top-level value: it sees the new value,
+// never one being freed.
+operator mut fun B.drop() { println(Global.inner.c.x) }
+struct Inner { val c: Heap<C>, val b: Heap<B>? }
+struct Holder { var inner: Inner }
+val Global: Holder = Holder(Inner(Heap(C(1)), Heap(B(1))))
+fun main() {
+    Global.inner = Inner(Heap(C(2)), null)
+    println(Global.inner.c.x)
+}

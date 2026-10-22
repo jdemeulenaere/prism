@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Todo { val id: Int, var title: String, var done: Bool }
+fun Todo.toggle() { done = !done }
+fun Todo.rename(t: String) { title = t }
+fun main() {
+    val todos = listOf(Todo(1, "a", false), Todo(2, "b", false))
+    for (t in todos) { t.toggle() }
+    todos[1].rename("c")
+    for (t in todos) { println("${t.title} ${t.done}") }
+}

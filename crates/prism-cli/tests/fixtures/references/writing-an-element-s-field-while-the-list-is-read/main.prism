@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Todo { var title: String }
+struct Bag { var items: List<Todo> }
+fun f(a: &Bag, b: &Bag) { for (t in a.items) { b.items[0].title = "y" } }
+fun main() { val bag = Bag(listOf(Todo("x"))); f(bag, bag); println(bag.items[0].title) }

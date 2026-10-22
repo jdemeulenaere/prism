@@ -23,6 +23,7 @@
 //! This crate depends on nothing, so Tier 2 can link it into native executables without
 //! Cranelift (D1).
 
+mod access;
 mod allocation;
 pub mod allocation_counter;
 mod double;
@@ -36,6 +37,9 @@ pub mod reload;
 mod stack;
 mod string;
 
+pub use access::{
+    held_accesses, prism_rt_access_begin, prism_rt_access_depth, prism_rt_access_end,
+};
 pub use allocation::{
     allocation_layout, allocation_statistics, prism_rt_allocate, prism_rt_free,
     prism_rt_reallocate, prism_rt_register_top_level_value, set_finish_report, test_lock,

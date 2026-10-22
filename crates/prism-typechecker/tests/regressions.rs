@@ -157,7 +157,7 @@ fn mutable_borrow_of_field_of_val_binding_accepted() {
 #[test]
 fn mutable_borrow_of_val_field_rejected() {
     assert_codes(
-        &format!("struct Q {{\n    val x: Int\n}}\nfun bump(r: &mut Int) {{\n}}\nfun f(q: &mut Q) {{\n    bump(&mut q.x)\n}}\n"),
+        "struct Q {\n    val x: Int\n}\nfun bump(r: &mut Int) {\n}\nfun f(q: &mut Q) {\n    bump(&mut q.x)\n}\n",
         &["E4003"],
     );
 }

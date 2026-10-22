@@ -1,0 +1,6 @@
+// expect: E5004
+import /prism/collections
+
+struct Bag { var items: List<String> }
+fun greet(s: &String) {}
+fun f(r: &Bag) { val s = &r.items[0]; r.items = listOf(); greet(s) }

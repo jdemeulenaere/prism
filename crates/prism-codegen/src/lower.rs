@@ -184,6 +184,9 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The frame words through which a bounds check passes the index and the size to its cold
     /// block, created on first use ([`BodyLowering::fail_if`]).
     failure_words: Option<ir::StackSlot>,
+    /// The blocks whose first statement, the write of a replaced value, was lowered with the
+    /// drop of the old value before it ([`BodyLowering::replace`]).
+    replaced: HashSet<prism_mir::BlockId>,
     /// The temporaries holding a keepable closure value that a registration takes, whose
     /// environment is built in this frame (D12 of `shareable-handlers`).
     framed: HashSet<LocalId>,
@@ -221,6 +224,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             environments: HashMap::new(),
             span: body.span,
             failure_words: None,
+            replaced: HashSet::new(),
             framed: HashSet::new(),
         };
         lowering.framed = lowering.framed_closures();
@@ -368,9 +372,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 continue;
             }
             self.builder.switch_to_block(self.blocks[index]);
-            self.lower_block(block)?;
+            self.lower_block(prism_mir::BlockId(index as u32), block)?;
             while let Some(next) = self.continuation.take() {
-                self.lower_block(&self.body.blocks[next])?;
+                self.lower_block(next, &self.body.blocks[next])?;
             }
         }
         Ok(())
@@ -437,7 +441,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // Cranelift's SSA construction visit every merge once per flag.
                 Some(Representation::Scalar(_))
                     if self.borrowed.contains(&local)
-                        || declaration.kind == LocalKind::DropFlag =>
+                        || declaration.kind == LocalKind::DropFlag
+                        || declaration.kind == LocalKind::AccessRecord =>
                 {
                     let layout = self.layout(&declaration.ty)?;
                     Storage::Slot(self.slot(&layout))
@@ -471,8 +476,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(self.builder.ins().stack_addr(pointer, slot, 0))
     }
 
-    fn lower_block(&mut self, block: &BasicBlock) -> Result<(), BackendError> {
-        for statement in &block.statements {
+    fn lower_block(
+        &mut self,
+        id: prism_mir::BlockId,
+        block: &BasicBlock,
+    ) -> Result<(), BackendError> {
+        let skipped = usize::from(self.replaced.remove(&id));
+        for statement in &block.statements[skipped..] {
             self.span = statement.span;
             match &statement.kind {
                 StatementKind::Assign(place, rvalue) => {
@@ -482,6 +492,46 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
                 | StatementKind::Read(_) => {}
+                StatementKind::BeginAccess {
+                    place,
+                    exclusive,
+                    record,
+                    ..
+                } => self.begin_access(place, *exclusive, *record, statement.span)?,
+                StatementKind::AccessDepth { record, .. } => {
+                    let depth = self.call_runtime("prism_rt_access_depth", &[])?[0];
+                    self.write_place(&Place::local(*record), Lowered::Scalar(depth), false)?;
+                }
+                StatementKind::EndAccesses {
+                    start,
+                    end,
+                    handed_over,
+                } => {
+                    // Accesses handed over with a returned borrow stay held for the caller
+                    // (D5 of `mutable-fields-through-references`).
+                    if !*handed_over {
+                        let first = self.read_place(&Place::local(*start))?.scalar()?;
+                        match end {
+                            // A call that left nothing held, the usual case, calls nothing.
+                            Some(end) => {
+                                let last = self.read_place(&Place::local(*end))?.scalar()?;
+                                let left =
+                                    self.builder.ins().icmp(IntCC::SignedLessThan, first, last);
+                                let ending = self.builder.create_block();
+                                let next = self.builder.create_block();
+                                self.builder.ins().brif(left, ending, &[], next, &[]);
+                                self.builder.switch_to_block(ending);
+                                self.call_runtime("prism_rt_access_end", &[first, last])?;
+                                self.builder.ins().jump(next, &[]);
+                                self.builder.switch_to_block(next);
+                            }
+                            None => {
+                                let last = self.builder.ins().iadd_imm_s(first, 1);
+                                self.call_runtime("prism_rt_access_end", &[first, last])?;
+                            }
+                        }
+                    }
+                }
                 // Composed MIR has no region marker (D19 of `compose-transform`).
                 StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {
                     return Err(BackendError::new(
@@ -512,6 +562,75 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         self.span = block.terminator.span;
         self.terminator(&block.terminator.kind, block.terminator.span)
+    }
+
+    /// Begins an access to the memory of `place` (D8 of `mutable-fields-through-references`):
+    /// a runtime call with its address and size, whose failure is the located runtime error
+    /// `field accessed while borrowed`, and whose position goes to `record`.
+    fn begin_access(
+        &mut self,
+        place: &Place,
+        exclusive: bool,
+        record: LocalId,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let ty = place.ty(self.body, self.types());
+        let size = self.layout(&ty)?.size;
+        let address = self.address(place)?;
+        let pointer = self.pointer();
+        let size = self.builder.ins().iconst(pointer, i64::from(size));
+        let exclusive = self
+            .builder
+            .ins()
+            .iconst(types::I8, i64::from(u8::from(exclusive)));
+        let position = self.call_runtime("prism_rt_access_begin", &[address, size, exclusive])?[0];
+        let failed = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedLessThan, position, 0);
+        self.check(failed, PanicKind::FieldAccessedWhileBorrowed, "", span)?;
+        self.write_place(&Place::local(record), Lowered::Scalar(position), false)
+    }
+
+    /// Lowers the drop of `place`, of type `ty`, that the write of a new value at the start of
+    /// `target` follows, as a replacement, when `place` is reached through a reference: the old
+    /// value is moved to the stack, the new one written, then the old one dropped. A drop hook
+    /// that reaches the place through another reference (a top-level value) then sees the new
+    /// value, never one being freed (D3 of `mutable-fields-through-references`). Returns
+    /// whether it did.
+    fn replace(
+        &mut self,
+        place: &Place,
+        ty: &Type,
+        target: prism_mir::BlockId,
+    ) -> Result<bool, BackendError> {
+        // Only a write the drop alone leads to: no other path reaches it without the drop.
+        if !place.projections.contains(&Projection::Deref)
+            || !self.continued[target.0 as usize]
+            || self.context.glue(GlueKind::Drop, ty)?.is_none()
+        {
+            return Ok(false);
+        }
+        let Some(statement) = self.body.blocks[target].statements.first() else {
+            return Ok(false);
+        };
+        let StatementKind::Assign(written, rvalue) = &statement.kind else {
+            return Ok(false);
+        };
+        if written != place {
+            return Ok(false);
+        }
+        let Location::Memory(address) = self.location(place)? else {
+            return Ok(false);
+        };
+        let old = self.read_location(Location::Memory(address), ty)?;
+        let temporary = self.temporary(ty)?;
+        self.write_location(Location::Memory(temporary), ty, old, false)?;
+        self.span = statement.span;
+        self.assign(written, rvalue, statement.span)?;
+        self.call_glue(GlueKind::Drop, ty, &[temporary])?;
+        self.replaced.insert(target);
+        Ok(true)
     }
 
     // Places.
@@ -2831,11 +2950,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let stride = self.builder.ins().iconst(pointer, i64::from(layout.size));
                 self.call_runtime("prism_rt_list_reverse", &[list, stride])?;
             }
-            // The elements are dropped and the buffer kept.
+            // The elements are dropped and the buffer kept. The list is emptied first, so a
+            // drop hook reaching it through another reference (a top-level value) sees no
+            // element being dropped (D3 of `mutable-fields-through-references`).
             BuiltinFunction::ListClear => {
-                drop_list_elements(self.context, &mut self.builder, list, &element)?;
                 let zero = self.builder.ins().iconst(pointer, 0);
-                self.set_list_word(list, ListField::Size, zero);
+                if self.context.glue(GlueKind::Drop, &element)?.is_some() {
+                    let list_type = Type::List(Box::new(element.clone()));
+                    let old = self.temporary(&list_type)?;
+                    for field in [ListField::Pointer, ListField::Size, ListField::Capacity] {
+                        let word = self.list_word(list, field);
+                        self.set_list_word(old, field, word);
+                    }
+                    self.set_list_word(list, ListField::Size, zero);
+                    drop_list_elements(self.context, &mut self.builder, old, &element)?;
+                } else {
+                    self.set_list_word(list, ListField::Size, zero);
+                }
             }
             BuiltinFunction::ListContains | BuiltinFunction::ListIndexOf => {
                 let searched = self.argument_value(arguments, 1, span)?.scalar()?;
@@ -2990,6 +3121,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // `codegen-aggregates`). Drop flags are tested before the drop, in the MIR.
             TerminatorKind::Drop { place, target } => {
                 let ty = place.ty(self.body, self.types());
+                if self.replace(place, &ty, *target)? {
+                    self.go_to(*target);
+                    return Ok(());
+                }
                 if self.context.glue(GlueKind::Drop, &ty)?.is_some() {
                     // Glue takes the value's address: a box in a variable is spilled first.
                     let address = match self.location(place)? {
@@ -3139,6 +3274,24 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
+                StatementKind::BeginAccess { place, record, .. } => {
+                    mention(&mut seen, place.local, block, false);
+                    for projection in &place.projections {
+                        if let Projection::Index(index) = projection {
+                            mention(&mut seen, *index, block, false);
+                        }
+                    }
+                    mention(&mut seen, *record, block, true);
+                }
+                StatementKind::AccessDepth { record, .. } => {
+                    mention(&mut seen, *record, block, true)
+                }
+                StatementKind::EndAccesses { start, end, .. } => {
+                    mention(&mut seen, *start, block, false);
+                    if let Some(end) = end {
+                        mention(&mut seen, *end, block, false);
+                    }
+                }
             }
         }
         match &data.terminator.kind {

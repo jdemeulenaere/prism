@@ -144,7 +144,10 @@ impl Validator<'_> {
                 Some(kind) => declaration.kind == kind,
                 None => matches!(
                     declaration.kind,
-                    LocalKind::User | LocalKind::Temporary | LocalKind::DropFlag
+                    LocalKind::User
+                        | LocalKind::Temporary
+                        | LocalKind::DropFlag
+                        | LocalKind::AccessRecord
                 ),
             };
             if !fits {
@@ -446,6 +449,13 @@ impl Validator<'_> {
         }
     }
 
+    /// Checks that `record` is a declared `Int` local, which an access statement writes or
+    /// reads (D8 of `mutable-fields-through-references`).
+    fn access_record(&mut self, record: crate::LocalId, at: &str) {
+        let found = self.place_type(&Place::local(record), at);
+        self.expect(found, &Type::Int, &format!("{} access record", at));
+    }
+
     fn expect(&mut self, found: Option<Type>, expected: &Type, what: &str) {
         if let Some(found) = found {
             if &found != expected {
@@ -489,6 +499,30 @@ impl Validator<'_> {
                 StatementKind::GroupStart(group) | StatementKind::GroupEnd(group) => {
                     if !self.body.groups.contains(*group) {
                         self.report(format!("{} marks g{}, which is not a region", at, group.0));
+                    }
+                }
+                StatementKind::BeginAccess {
+                    place,
+                    record,
+                    holder,
+                    ..
+                } => {
+                    self.place_type(place, &at);
+                    self.access_record(*record, &at);
+                    if let Some(holder) = holder {
+                        self.place_type(&Place::local(*holder), &at);
+                    }
+                }
+                StatementKind::AccessDepth { record, holder } => {
+                    self.access_record(*record, &at);
+                    if let Some(holder) = holder {
+                        self.place_type(&Place::local(*holder), &at);
+                    }
+                }
+                StatementKind::EndAccesses { start, end, .. } => {
+                    self.access_record(*start, &at);
+                    if let Some(end) = end {
+                        self.access_record(*end, &at);
                     }
                 }
             }
@@ -811,6 +845,7 @@ impl Validator<'_> {
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
+                access => used_by_access(access, &mut used),
             }
             self.check_no_drop_flag(&used, &at);
         }
@@ -1204,6 +1239,7 @@ impl Validator<'_> {
                         used.extend(parts.iter().map(|(_, target)| *target));
                     }
                     StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+                    access => used_by_access(access, &mut used),
                 }
                 self.check_live(&used, &must, &at);
             }
@@ -1253,6 +1289,32 @@ impl Validator<'_> {
                 self.report(format!("{} uses _{} while it may be dead", at, local.0));
             }
         }
+    }
+}
+
+/// Pushes onto `used` the locals an access statement names: its place's, its record and its
+/// holder, or the records it ends.
+fn used_by_access(statement: &StatementKind, used: &mut Vec<crate::LocalId>) {
+    match statement {
+        StatementKind::BeginAccess {
+            place,
+            record,
+            holder,
+            ..
+        } => {
+            used_by_place(place, used);
+            used.push(*record);
+            used.extend(*holder);
+        }
+        StatementKind::AccessDepth { record, holder } => {
+            used.push(*record);
+            used.extend(*holder);
+        }
+        StatementKind::EndAccesses { start, end, .. } => {
+            used.push(*start);
+            used.extend(*end);
+        }
+        _ => {}
     }
 }
 

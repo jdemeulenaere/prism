@@ -1,0 +1,8 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+// A field of an unbounded type parameter is guarded.
+struct Holder<T> { var value: T }
+fun <T> put(a: &Holder<T>, b: &Holder<T>, x: T): Int { val r = &a.value; b.value = x; return 1 }
+fun main() { val h = Holder("a"); println(put(h, h, "b")) }

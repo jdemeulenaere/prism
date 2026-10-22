@@ -843,7 +843,7 @@ impl Escapes<'_> {
                             ),
                         }
                     }
-                    LoanKind::Borrow(_) => {
+                    LoanKind::Borrow(_) | LoanKind::Access => {
                         let borrowed =
                             places::place_name(self.body, &self.file.types, &loan_data.place);
                         let borrowed_quoted = places::quoted(&borrowed);

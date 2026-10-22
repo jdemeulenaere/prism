@@ -91,7 +91,11 @@ impl Builder<'_> {
                     origin,
                     place,
                 };
+                // A borrow initializing a binding holds its accesses for the binding's block
+                // (D3 of `mutable-fields-through-references`).
+                self.pending_access_scope = self.extended_accesses.remove(&id);
                 self.assign(destination, rvalue, span);
+                self.pending_access_scope = None;
             }
             ExpressionKind::Coerce { value, kind } => {
                 self.lower_coercion(destination, id, *value, *kind, &ty, span)
@@ -194,7 +198,12 @@ impl Builder<'_> {
                 close_brace,
             } => self.lower_block(destination, statements, *tail, *close_brace, span),
             ExpressionKind::Return { value } => self.lower_return(*value, span),
-            ExpressionKind::Call(call) => self.lower_call(destination, call, &ty, span),
+            ExpressionKind::Call(call) => {
+                // A call initializing a binding holds what its callee leaves held for the
+                // binding's block (D5 of `mutable-fields-through-references`).
+                let access_scope = self.extended_accesses.remove(&id);
+                self.lower_call(destination, call, &ty, access_scope, span)
+            }
             ExpressionKind::SafeNavigation { chain, .. } => {
                 self.lower_chain(destination, *chain, &ty, false, span)
             }
@@ -218,7 +227,13 @@ impl Builder<'_> {
             } => self.lower_when(destination, *subject, branches, *exhaustive, &ty, span),
             ExpressionKind::Break { target } => self.lower_break(*target, span),
             ExpressionKind::Continue { target } => self.lower_continue(*target, span),
-            ExpressionKind::Closure { .. } => self.lower_closure(destination, id),
+            ExpressionKind::Closure { .. } => {
+                // A closure initializing a binding holds its captures' accesses for the
+                // binding's block (D3 of `mutable-fields-through-references`).
+                self.pending_access_scope = self.extended_accesses.remove(&id);
+                self.lower_closure(destination, id);
+                self.pending_access_scope = None;
+            }
             ExpressionKind::Local(_)
             | ExpressionKind::TopLevelValue(_)
             | ExpressionKind::Field { .. }
@@ -697,7 +712,7 @@ impl Builder<'_> {
                 let tail_span = self.expression(tail).span;
                 self.push_scope(tail_span);
                 self.expression_into(destination, tail);
-                self.pop_scope();
+                self.pop_scope_into(destination);
             }
             None => {
                 if let Some(destination) = destination {
@@ -705,7 +720,7 @@ impl Builder<'_> {
                 }
             }
         }
-        self.pop_scope();
+        self.pop_scope_into(destination);
     }
 
     /// Gives a `Unit` destination its value.
@@ -726,7 +741,7 @@ impl Builder<'_> {
         if self.current.is_none() {
             return;
         }
-        self.exit_scopes_to(1, Some(span));
+        self.exit_scopes_returning(1, span);
         let mut block = self.return_block.take();
         self.goto_lazy(&mut block, span);
         self.return_block = block;
@@ -866,6 +881,9 @@ impl Builder<'_> {
         self.preallocate_extended_temporaries(initializer);
         self.extend_registrations(initializer);
         let local = self.declare_binding(binding, span);
+        if super::call::may_hold_borrow(&self.locals[local].ty, self.types) {
+            self.extend_accesses(initializer);
+        }
         self.push_scope(span);
         self.expression_into(Some(&Place::local(local)), initializer);
         self.pop_scope();
@@ -1074,18 +1092,47 @@ impl Builder<'_> {
         let exclusive = super::state::StateAccess::Exclusive;
         let (mut operand, place) = if self.indexes(target) {
             let place = self.place_with_access(target, exclusive);
-            (self.operand(value), place)
+            (self.write_value(target, value), place)
         } else {
-            let operand = self.operand(value);
+            let operand = self.write_value(target, value);
             (operand, self.place_with_access(target, exclusive))
         };
+        let mut access = None;
         if self.needs_drop(&target_ty) {
             let value = self.expression(value);
             let (value_ty, value_span) = (value.ty.clone(), value.span);
             operand = self.stabilize(operand, value_ty, value_span);
+            // A write that may free what a borrow of another holds is an exclusive access,
+            // which the old value's drop is part of (D3 of
+            // `mutable-fields-through-references`).
+            if self.current.is_some() {
+                access = self.begin_write_access(&place, target_span);
+            }
             self.emit_drop(place.clone(), span);
         }
         self.assign(place, Rvalue::Use(operand), target_span);
+        self.end_write_access(access, target_span);
+    }
+
+    /// The operand of the value `value` written to `target`: evaluated in a scope of its own,
+    /// whose accesses end before the write, when the target is reached through a guarded field
+    /// and the value holds no borrow (D6 of `mutable-fields-through-references`), so
+    /// `r.items = r.items.filter { it > 0 }` writes after its reads.
+    fn write_value(&mut self, target: ExpressionId, value: ExpressionId) -> Operand {
+        let expression = self.expression(value);
+        let (ty, span) = (expression.ty.clone(), expression.span);
+        let isolated = self.needs_drop(&self.expression(target).ty)
+            && super::call::holds_no_borrow(&ty)
+            && self.writes_through_shared_layer(target)
+            && self.borrows_guarded_field(target);
+        if !isolated || self.current.is_none() {
+            return self.operand(value);
+        }
+        let local = self.new_temporary(ty, span);
+        self.push_scope(span);
+        self.expression_into(Some(&Place::local(local)), value);
+        self.pop_scope();
+        Operand::Move(Place::local(local), span)
     }
 
     /// Gives the current block's last statement the span `span` when it writes `place` an

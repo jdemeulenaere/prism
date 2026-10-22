@@ -1,0 +1,5 @@
+// expect: E5006
+// run: 1
+struct Bag { var items: List<String> }
+fun f(a: &Bag): Int { var first: &String = &"z"; if (a.items.size > 0) { first = &a.items[0] }; return first.length }
+fun main() {}

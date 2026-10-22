@@ -1,0 +1,432 @@
+//! Field accesses (D3 to D8 of `mutable-fields-through-references`).
+//!
+//! A `var` field of a type that is not `Copy` is guarded: replacing it may free what a borrow
+//! into it reaches. So the places a body borrows or writes take run-time accesses on a
+//! per-thread stack, which a conflicting access of another borrow makes a located
+//! `field accessed while borrowed`:
+//!
+//! - a borrow, explicit or implied, a closure's borrowed capture included, takes a shared
+//!   access to each guarded field its place crosses, the innermost of each run of fields
+//!   between two indirections (a dereference or an element), since a run's inner fields lie in
+//!   its outer ones' memory. A mutable borrow through a shared layer (a shared reference, or a
+//!   capture through one) takes the last of them exclusive, or, past an indirection after it,
+//!   an exclusive access to the borrowed place itself; one through no shared layer takes none,
+//!   the borrow checker seeing its conflicts (D4);
+//! - a write of a value that owns memory through a shared layer, past a guarded field, takes an
+//!   exclusive access to the written place for the write alone, the old value's drop included.
+//!
+//! An access is recorded in an `Int` local of the scope that holds the borrow: the statement's,
+//! or the block of the binding the borrow, or the call whose result it is, initializes. The
+//! scope's end ends it, or hands it over to the caller on the way out of a body whose result
+//! can hold a borrow (D5). A call whose result can hold a borrow is bracketed by two depth
+//! records, so the caller ends what its callee left held. Each access costs a constant number of
+//! statements.
+
+use super::Builder;
+use crate::mir::{
+    Callee, Capture, LocalId, LocalKind, Operand, Place, Projection, Rvalue, StatementKind,
+};
+use crate::types::projection_type;
+use prism_ast::Span;
+use prism_typed_tree::{ExpressionId, ExpressionKind, Type};
+
+/// What a place is accessed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Borrow { mutable: bool },
+    Write,
+}
+
+impl Builder<'_> {
+    /// Pops the innermost scope, whose value goes to `destination`: when it is the return place
+    /// of a body whose result can hold a borrow, the scope's accesses are handed over to the
+    /// caller rather than ended (D5 of `mutable-fields-through-references`).
+    pub(super) fn pop_scope_into(&mut self, destination: Option<&Place>) {
+        let returning = destination == Some(&Place::return_place());
+        let returning = self.returning || returning;
+        let saved = std::mem::replace(&mut self.returning, returning);
+        self.pop_scope();
+        self.returning = saved;
+    }
+
+    /// Exits the scopes down to `depth` for a `return`, handing over their accesses when the
+    /// body's result can hold a borrow.
+    pub(super) fn exit_scopes_returning(&mut self, depth: usize, jump: Span) {
+        let saved = std::mem::replace(&mut self.returning, true);
+        self.exit_scopes_to(depth, Some(jump));
+        self.returning = saved;
+    }
+
+    /// The accesses `place` takes when used as `kind`: each with its place and whether it is
+    /// exclusive.
+    fn place_accesses(&self, place: &Place, kind: Use) -> Vec<(Place, bool)> {
+        let declaration = &self.locals[place.local];
+        // A borrowed capture through a shared reference is a shared layer (D4).
+        let mut shared_layer =
+            declaration.kind == LocalKind::Capture && self.shared_captures.contains(&place.local);
+        let mut ty = declaration.ty.clone();
+        let mut accesses = Vec::new();
+        // The innermost guarded field of the current run, as a prefix length.
+        let mut guarded: Option<usize> = None;
+        // Whether a guarded field was crossed before the last indirection.
+        let mut crossed = false;
+        for (index, projection) in place.projections.iter().enumerate() {
+            match projection {
+                Projection::Field(field) => {
+                    if let Type::Struct { id, .. } = &ty {
+                        if self.types.is_guarded_field(id, *field) {
+                            guarded = Some(index + 1);
+                        }
+                    }
+                }
+                Projection::Deref | Projection::Index(_) | Projection::View => {
+                    if let Some(length) = guarded.take() {
+                        accesses.push((prefix(place, length), false));
+                        crossed = true;
+                    }
+                    if matches!(
+                        (projection, &ty),
+                        (Projection::Deref, Type::Reference { mutable: false, .. })
+                    ) || *projection == Projection::View
+                    {
+                        shared_layer = true;
+                    }
+                }
+                Projection::Payload | Projection::VariantField { .. } => {}
+            }
+            ty = match projection_type(&ty, *projection, self.types) {
+                Some(next) => next,
+                None => return Vec::new(),
+            };
+        }
+        let last_run = guarded.is_some();
+        if let Some(length) = guarded {
+            accesses.push((prefix(place, length), false));
+        }
+        match kind {
+            Use::Borrow { mutable: false } => accesses,
+            // Through no shared layer, the borrow checker sees every conflict (D4).
+            _ if !shared_layer => Vec::new(),
+            Use::Borrow { mutable: true } => {
+                if last_run {
+                    if let Some(last) = accesses.last_mut() {
+                        last.1 = true;
+                    }
+                } else if crossed {
+                    accesses.push((place.clone(), true));
+                }
+                accesses
+            }
+            // A write replaces one value: only one that owns memory, reached through a guarded
+            // field, needs its place to be held by no borrow.
+            Use::Write => {
+                if (last_run || crossed) && !self.is_copy(&ty) {
+                    vec![(place.clone(), true)]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    }
+
+    /// The scope the accesses of a borrow held by `holder` belong to: the binding block its
+    /// initializer extends them to, or the scope that owns `holder` when it is a temporary of
+    /// an enclosing scope (a value converted or chosen by a branch), within the innermost loop
+    /// iteration, or the innermost.
+    fn access_scope(&mut self, holder: Option<LocalId>) -> usize {
+        let innermost = self.scope_depth() - 1;
+        if let Some(scope) = self.pending_access_scope.take() {
+            return scope;
+        }
+        let Some(holder) =
+            holder.filter(|holder| self.locals[*holder].kind == LocalKind::Temporary)
+        else {
+            return innermost;
+        };
+        let Some(owner) = self.scope_of(holder) else {
+            return innermost;
+        };
+        // A record of a scope outside the loop would be overwritten by the next iteration.
+        let iteration = self
+            .loops
+            .last()
+            .map_or(0, |context| context.continue_depth);
+        owner.max(iteration).min(innermost)
+    }
+
+    /// Begins `accesses`, each recorded in a new record of the scope at `scope`, tied to
+    /// `holder`.
+    fn begin_accesses(
+        &mut self,
+        accesses: Vec<(Place, bool)>,
+        scope: usize,
+        holder: Option<LocalId>,
+        span: Span,
+    ) {
+        for (place, exclusive) in accesses {
+            let record = self.new_access_record(scope, None, span);
+            self.push_statement(
+                StatementKind::BeginAccess {
+                    place,
+                    exclusive,
+                    record,
+                    holder,
+                },
+                span,
+            );
+        }
+    }
+
+    /// Takes the accesses of the borrows `rvalue` makes, just assigned to `destination`: a
+    /// borrow's, or a closure's borrowed captures'.
+    pub(super) fn begin_borrow_accesses(
+        &mut self,
+        destination: &Place,
+        rvalue: &Rvalue,
+        span: Span,
+    ) {
+        let mut accesses = Vec::new();
+        match rvalue {
+            Rvalue::Borrow { mutable, place, .. } => {
+                accesses = self.place_accesses(place, Use::Borrow { mutable: *mutable });
+            }
+            // A capture's mode is decided by the borrow checker; a capture through a shared
+            // reference stops before a guarded field, so one that crosses one is reached
+            // through an owner whose exclusive borrows are checked statically, and its access
+            // is shared (D7).
+            Rvalue::Closure { captures, .. } => {
+                for capture in captures {
+                    if let Capture::Borrowed(place) = capture {
+                        accesses.extend(self.place_accesses(place, Use::Borrow { mutable: false }));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let scope = self.access_scope(destination.as_local());
+        if accesses.is_empty() {
+            return;
+        }
+        self.begin_accesses(accesses, scope, Some(destination.local), span);
+    }
+
+    /// Begins the exclusive access a write of the place `place` takes, if any, returning its
+    /// record: ended right after the write by [`Self::end_write_access`].
+    pub(super) fn begin_write_access(&mut self, place: &Place, span: Span) -> Option<LocalId> {
+        let (accessed, _) = self.place_accesses(place, Use::Write).pop()?;
+        let record = self.new_record_local(span);
+        self.push_statement(
+            StatementKind::BeginAccess {
+                place: accessed,
+                exclusive: true,
+                record,
+                holder: None,
+            },
+            span,
+        );
+        Some(record)
+    }
+
+    /// Ends the access of a write that [`Self::begin_write_access`] began.
+    pub(super) fn end_write_access(&mut self, record: Option<LocalId>, span: Span) {
+        let Some(record) = record else {
+            return;
+        };
+        if self.current.is_none() {
+            return;
+        }
+        self.push_statement(
+            StatementKind::EndAccesses {
+                start: record,
+                end: None,
+                handed_over: false,
+            },
+            span,
+        );
+        let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(-1)));
+        self.assign(Place::local(record), none, span);
+    }
+
+    /// Whether a call of `callee` whose result is `destination` is bracketed by depth records,
+    /// so that the caller ends the accesses the callee leaves held with its result (D5): a
+    /// call of Prism code whose result holds a reference.
+    pub(super) fn brackets_call(&self, callee: &Callee, destination: &Place) -> bool {
+        matches!(
+            callee,
+            Callee::Function(_) | Callee::Value(..) | Callee::Default { .. }
+        ) && holds_reference(&self.place_type(destination))
+    }
+
+    /// The record of the depth before a bracketed call, owned by the scope of its result.
+    pub(super) fn begin_call_bracket(
+        &mut self,
+        access_scope: Option<usize>,
+        destination: &Place,
+        span: Span,
+    ) -> (LocalId, usize) {
+        self.pending_access_scope = access_scope;
+        let scope = self.access_scope(destination.as_local());
+        let record = self.new_record_local(span);
+        self.push_statement(
+            StatementKind::AccessDepth {
+                record,
+                holder: None,
+            },
+            span,
+        );
+        (record, scope)
+    }
+
+    /// The record of the depth after a bracketed call, which ends what the call left held,
+    /// tied to its result `destination`.
+    pub(super) fn end_call_bracket(
+        &mut self,
+        (start, scope): (LocalId, usize),
+        destination: &Place,
+        span: Span,
+    ) {
+        if self.current.is_none() {
+            return;
+        }
+        let end = self.new_access_record(scope, Some(start), span);
+        self.push_statement(
+            StatementKind::AccessDepth {
+                record: end,
+                holder: Some(destination.local),
+            },
+            span,
+        );
+    }
+
+    /// Records in `extended_accesses` the borrows, calls and closures whose value may be the
+    /// value of `value`, the initializer of a binding of the innermost scope, through
+    /// coercions, conversions, the places borrowed, branches and block tails: their accesses
+    /// last as long as the binding (D3 and D5). A record taken on some paths only is `-1` on
+    /// the others.
+    pub(super) fn extend_accesses(&mut self, value: ExpressionId) {
+        let scope = self.scope_depth() - 1;
+        let mut pending = vec![value];
+        while let Some(id) = pending.pop() {
+            let expression = self.expression(id);
+            match &expression.kind {
+                ExpressionKind::Coerce { value, .. }
+                | ExpressionKind::Temporary { value }
+                | ExpressionKind::SafeNavigation { chain: value, .. } => pending.push(*value),
+                ExpressionKind::Borrow { place, .. } => {
+                    self.extended_accesses.insert(id, scope);
+                    pending.push(*place);
+                }
+                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
+                    pending.push(*base)
+                }
+                ExpressionKind::Deref { pointer } => pending.push(*pointer),
+                ExpressionKind::NonNullPayload { nullable } => pending.push(*nullable),
+                ExpressionKind::Call(_) | ExpressionKind::Closure { .. } => {
+                    self.extended_accesses.insert(id, scope);
+                }
+                ExpressionKind::If {
+                    then_branch,
+                    else_branch: Some(else_branch),
+                    ..
+                } => {
+                    pending.push(*then_branch);
+                    pending.push(*else_branch);
+                }
+                ExpressionKind::When { branches, .. } => {
+                    pending.extend(branches.iter().map(|branch| branch.body));
+                }
+                ExpressionKind::Elvis { nullable, fallback } => {
+                    pending.push(*nullable);
+                    pending.push(*fallback);
+                }
+                ExpressionKind::Block {
+                    tail: Some(tail), ..
+                } => pending.push(*tail),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether the place expression `id` is reached through a shared layer, so that a write of
+    /// it takes an access (D4): a shared reference, a top-level value, or a capture through a
+    /// shared reference.
+    pub(super) fn writes_through_shared_layer(&self, mut id: ExpressionId) -> bool {
+        loop {
+            match &self.expression(id).kind {
+                ExpressionKind::Field { base, .. } | ExpressionKind::Index { base, .. } => {
+                    id = *base
+                }
+                ExpressionKind::NonNullPayload { nullable } => id = *nullable,
+                ExpressionKind::Deref { pointer } => {
+                    if matches!(
+                        self.expression(*pointer).ty,
+                        Type::Reference { mutable: false, .. }
+                    ) {
+                        return true;
+                    }
+                    id = *pointer;
+                }
+                ExpressionKind::TopLevelValue(_) => return true,
+                ExpressionKind::Local(binding) => {
+                    let root = match self.bindings.get(binding) {
+                        Some(place) => Some(place.local),
+                        None => self
+                            .path_bindings
+                            .iter()
+                            .find(|((captured, _), _)| captured == binding)
+                            .map(|(_, local)| *local),
+                    };
+                    return root.is_some_and(|local| self.shared_captures.contains(&local));
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether the expression `id` borrows a place through a guarded field outside closures,
+    /// memoized so that each node is visited once per body: a call whose operands do ends their
+    /// accesses with itself when its result holds no borrow (D6).
+    pub(super) fn borrows_guarded_field(&mut self, id: ExpressionId) -> bool {
+        if let Some(&known) = self.borrows_guarded.get(&id) {
+            return known;
+        }
+        let kind = self.expression(id).kind.clone();
+        let found = match kind {
+            ExpressionKind::Field { base, index, .. } => {
+                let guarded = match &self.expression(base).ty {
+                    Type::Struct { id, .. } => self.types.is_guarded_field(id, index),
+                    _ => false,
+                };
+                guarded || self.borrows_guarded_field(base)
+            }
+            ExpressionKind::Closure { .. } => false,
+            kind => {
+                let mut statements = Vec::new();
+                kind.children(&mut statements)
+                    .into_iter()
+                    .any(|child| self.borrows_guarded_field(child))
+            }
+        };
+        self.borrows_guarded.insert(id, found);
+        found
+    }
+}
+
+/// Whether a value of type `ty` holds a reference outside function types: what a result that
+/// can carry a borrow through a field access is (D5). A function value that a body returns or
+/// that escapes owns its captures, and holds no borrow.
+pub(super) fn holds_reference(ty: &Type) -> bool {
+    match ty {
+        Type::Reference { .. } => true,
+        Type::Nullable(inner) | Type::Heap(inner) => holds_reference(inner),
+        _ => false,
+    }
+}
+
+/// The place made of the local of `place` and its first `length` projections.
+fn prefix(place: &Place, length: usize) -> Place {
+    Place {
+        local: place.local,
+        projections: place.projections[..length].to_vec(),
+    }
+}

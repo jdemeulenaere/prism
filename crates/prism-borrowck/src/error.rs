@@ -57,6 +57,9 @@ pub enum BorrowErrorKind {
     /// `E5006`: a borrow of a state's value outlives the guard that holds the state's flag
     /// outside composable contexts (D3 of `owned-state`).
     StateFlagEnded,
+    /// A borrow of a guarded field, or of a place reached through one, used after the scope
+    /// of its access ended (D7 of `mutable-fields-through-references`), naming the field.
+    FieldAccessEnded { field: Option<String> },
     /// `E5007`: a function value that may hold a borrow escapes; `holder` says what holds it
     /// (D6 of `escaping-closures`).
     EscapingClosure { holder: EscapingHolder },
@@ -173,6 +176,7 @@ impl BorrowError {
             BorrowErrorKind::MoveOutWhileBorrowed { .. } => "E5005",
             BorrowErrorKind::DroppedWhileBorrowed { .. } => "E5006",
             BorrowErrorKind::StateFlagEnded => "E5006",
+            BorrowErrorKind::FieldAccessEnded { .. } => "E5006",
             BorrowErrorKind::EscapingClosure { .. } => "E5007",
             BorrowErrorKind::DanglingBorrowReturn { .. } => "E5008",
             BorrowErrorKind::UntiedBorrowReturn { .. } => "E5009",
@@ -211,6 +215,12 @@ impl BorrowError {
             }
             BorrowErrorKind::StateFlagEnded => {
                 return "a borrow of a state's value outlives the state's flag".to_string()
+            }
+            BorrowErrorKind::FieldAccessEnded { field: Some(field) } => {
+                return format!("a borrow of the field '{}' outlives its access", field)
+            }
+            BorrowErrorKind::FieldAccessEnded { field: None } => {
+                return "a borrow of a field outlives its access".to_string()
             }
             BorrowErrorKind::EscapingClosure { holder } => {
                 return match holder {

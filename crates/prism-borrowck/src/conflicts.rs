@@ -115,6 +115,29 @@ pub(crate) fn location_events(
                 StatementKind::StorageLive(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
+                StatementKind::BeginAccess { record, .. }
+                | StatementKind::AccessDepth { record, .. } => {
+                    destination_events(&Place::local(*record), span, &mut events)
+                }
+                // The end of a field access ends what borrows through it (D7 of
+                // `mutable-fields-through-references`): the record its holders are tied to
+                // ends as a local's storage does.
+                StatementKind::EndAccesses {
+                    start,
+                    end,
+                    handed_over,
+                } => {
+                    for record in std::iter::once(start).chain(end) {
+                        access(&mut events, &Place::local(*record), AccessKind::Read, span);
+                    }
+                    if !handed_over {
+                        events.push(Event::Access {
+                            place: Place::local(end.unwrap_or(*start)),
+                            kind: AccessKind::StorageDead,
+                            span,
+                        });
+                    }
+                }
             }
         }
         None => {
@@ -483,6 +506,20 @@ impl Checker<'_, '_> {
         places::place_name(self.body, &self.file.types, place)
     }
 
+    /// The name of the guarded field the access tied by `loan` begins at, from its
+    /// `BeginAccess` statement: the last field of its place.
+    fn accessed_field(&self, _location: Location, loan: LoanId) -> Option<String> {
+        let location = self.borrows.loans[loan].location;
+        let statement = self.body.blocks[location.block]
+            .statements
+            .get(location.statement)?;
+        let StatementKind::BeginAccess { place, .. } = &statement.kind else {
+            return None;
+        };
+        let name = self.name(place)?;
+        Some(name.rsplit('.').next().unwrap_or(&name).to_string())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn error(
         &self,
@@ -550,6 +587,45 @@ impl Checker<'_, '_> {
                         span: loan.span,
                         message: "the value of a state is borrowed here, holding its flag"
                             .to_string(),
+                    },
+                    related,
+                    notes,
+                    helps,
+                };
+            }
+            // The end of a field access, with a borrow through it still in use (D7 of
+            // `mutable-fields-through-references`).
+            AccessKind::Drop | AccessKind::StorageDead if loan.kind == LoanKind::Access => {
+                related.push(Label {
+                    span,
+                    message: "the field's access ends here".to_string(),
+                });
+                if let Some(later) = later {
+                    related.push(later.label("borrow later used here"));
+                }
+                sort_labels(&mut related);
+                notes.push(
+                    "a borrow of a 'var' field of a type that is not 'Copy', or of anything reached through one, holds an access to the field until its statement ends, or until the end of the block of the 'val' it initializes, since any reference may write the field"
+                        .to_string(),
+                );
+                helps.push(
+                    "bind the borrow with 'val' in the block that uses it, or copy or clone the value"
+                        .to_string(),
+                );
+                let field = self.accessed_field(location, loan_id);
+                return BorrowError {
+                    kind: BorrowErrorKind::FieldAccessEnded {
+                        field: field.clone(),
+                    },
+                    primary: Label {
+                        span: loan.span,
+                        message: match field {
+                            Some(field) => format!(
+                                "the field '{}' is borrowed here, holding its access",
+                                field
+                            ),
+                            None => "a field is borrowed here, holding its access".to_string(),
+                        },
                     },
                     related,
                     notes,
@@ -781,7 +857,7 @@ impl Checker<'_, '_> {
                     "borrowed by this 'for' loop here".to_string()
                 },
             }),
-            LoanKind::Borrow(_) => related.push(Label {
+            LoanKind::Borrow(_) | LoanKind::Access => related.push(Label {
                 span: loan.span,
                 message: if !conflict {
                     format!("{} is borrowed here", places::quoted(&borrowed))

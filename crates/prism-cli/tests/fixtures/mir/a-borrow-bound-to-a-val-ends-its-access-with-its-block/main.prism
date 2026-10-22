@@ -1,0 +1,5 @@
+// expect: ok
+import /prism/core
+
+struct Bag { var items: List<Int> }
+fun g(b: &Bag): Int { val items = &b.items; println(items.size); return 1 }

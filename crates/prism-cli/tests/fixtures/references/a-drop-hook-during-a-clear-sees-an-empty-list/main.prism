@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct C { val x: Int }
+struct Item { val c: Heap<C> }
+struct Bag { var items: List<Item> }
+val Global: Bag = Bag(listOf(Item(Heap(C(1))), Item(Heap(C(2)))))
+// The list is emptied before its elements drop: the hook finds no element, never a dropped one.
+operator mut fun C.drop() { println(Global.items[0].c.x) }
+fun main() { Global.items.clear() }

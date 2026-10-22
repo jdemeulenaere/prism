@@ -112,6 +112,16 @@ impl Builder<'_> {
             });
             closure.capture_count += 1;
             closure.capture_widenings.push(capture.widened.clone());
+            // A path through a shared reference reaches memory others may reach too: a write
+            // through it is a write through a shared layer (D4 of
+            // `mutable-fields-through-references`).
+            if matches!(
+                capture.projections.first(),
+                Some(prism_typed_tree::CaptureProjection::Deref)
+            ) && matches!(binding.ty, Type::Reference { mutable: false, .. })
+            {
+                closure.shared_captures.insert(local);
+            }
             if weak {
                 closure.weak_captures.insert(local);
             }

@@ -213,7 +213,20 @@ impl Instance<'_> {
                 StatementKind::assign(self.place(place), self.rvalue(rvalue))
             }
             StatementKind::Read(place) => StatementKind::Read(self.place(place)),
-            StatementKind::StorageLive(_)
+            StatementKind::BeginAccess {
+                place,
+                exclusive,
+                record,
+                holder,
+            } => StatementKind::BeginAccess {
+                place: self.place(place),
+                exclusive: *exclusive,
+                record: *record,
+                holder: *holder,
+            },
+            StatementKind::AccessDepth { .. }
+            | StatementKind::EndAccesses { .. }
+            | StatementKind::StorageLive(_)
             | StatementKind::StorageDead(_)
             | StatementKind::Destructure { .. }
             | StatementKind::GroupStart(_)

@@ -11,6 +11,9 @@
 //!
 //! A guard of a state's flag (D3 of `owned-state`) is a local of the scope it ends with: where
 //! the scope ends, on every path, the call ending the guard takes the local's place of the drop.
+//! So is the record of a field access (D3 of `mutable-fields-through-references`): where its
+//! scope ends, its accesses end, or, on the way out of a body whose result can hold a borrow, are
+//! handed over to the caller (D5).
 
 use super::Builder;
 use crate::mir::{
@@ -35,6 +38,17 @@ struct ScopedLocal {
     /// Whether the local is a registration local, whose end releases the registration it
     /// holds (D8 of `shareable-handlers`).
     registration: bool,
+    /// For the record of a field access, the accesses its end ends (D3 of
+    /// `mutable-fields-through-references`).
+    access: Option<AccessEnd>,
+}
+
+/// The accesses the end of an access record ends: from the position `start` holds, through
+/// the depth `end` holds, or the one access at `start`.
+#[derive(Debug, Clone, Copy)]
+struct AccessEnd {
+    start: LocalId,
+    end: Option<LocalId>,
 }
 
 /// A scope: the locals it owns, in creation order, and the span its exit statements carry when
@@ -70,6 +84,7 @@ impl Scope {
             marked: false,
             guard: None,
             registration: false,
+            access: None,
         });
     }
 
@@ -140,6 +155,9 @@ impl Builder<'_> {
             if let Some((end, value)) = &scoped.guard {
                 self.end_guard(scoped.local, *end, value, span);
             }
+            if let Some(access) = scoped.access {
+                self.end_access_record(access, span);
+            }
             if scoped.registration {
                 self.end_registration(scoped.local, span);
             }
@@ -195,6 +213,7 @@ impl Builder<'_> {
             marked: true,
             guard: None,
             registration: false,
+            access: None,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
     }
@@ -226,6 +245,7 @@ impl Builder<'_> {
             marked: true,
             guard: None,
             registration: true,
+            access: None,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
         local
@@ -299,9 +319,84 @@ impl Builder<'_> {
             marked: true,
             guard: Some((end, value)),
             registration: false,
+            access: None,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
         local
+    }
+
+    /// A new access record owned by the scope at `scope_index`: where that scope ends, the
+    /// access it records ends, or, after `range_start`, the accesses from the position that
+    /// record holds through the depth this one holds (D3 and D5 of
+    /// `mutable-fields-through-references`). A record is `-1` from the body's entry, so it
+    /// may be taken on some paths through its scope only.
+    pub(super) fn new_access_record(
+        &mut self,
+        scope_index: usize,
+        range_start: Option<LocalId>,
+        span: Span,
+    ) -> LocalId {
+        let local = self.new_record_local(span);
+        let access = match range_start {
+            Some(start) => AccessEnd {
+                start,
+                end: Some(local),
+            },
+            None => AccessEnd {
+                start: local,
+                end: None,
+            },
+        };
+        self.scopes[scope_index].push(ScopedLocal {
+            local,
+            moved: false,
+            marked: false,
+            guard: None,
+            registration: false,
+            access: Some(access),
+        });
+        local
+    }
+
+    /// A new record local, `-1` from the body's entry and without storage markers.
+    pub(super) fn new_record_local(&mut self, span: Span) -> LocalId {
+        let local = self.add_local(LocalDeclaration {
+            ty: Type::Int,
+            kind: LocalKind::AccessRecord,
+            mutable: false,
+            name: None,
+            binding: None,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        self.access_records.push(local);
+        local
+    }
+
+    /// Ends the accesses of the record `access` on the current path, unless they are handed
+    /// over to the caller with a returned borrow, and makes its records `-1` again (D3 and D5
+    /// of `mutable-fields-through-references`).
+    fn end_access_record(&mut self, access: AccessEnd, span: Span) {
+        let handed_over = self.returning && self.returns_borrow;
+        self.push_statement(
+            StatementKind::EndAccesses {
+                start: access.start,
+                end: access.end,
+                handed_over,
+            },
+            span,
+        );
+        if !handed_over {
+            let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(-1)));
+            self.assign(Place::local(access.start), none, span);
+        }
+    }
+
+    /// The index of the scope that owns `local`, if an open one does.
+    pub(super) fn scope_of(&self, local: LocalId) -> Option<usize> {
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.positions.contains_key(&local))
     }
 
     /// Adds `local` to the innermost scope without marking it live: the caller marks it live on
@@ -315,6 +410,7 @@ impl Builder<'_> {
             marked: true,
             guard: None,
             registration: false,
+            access: None,
         });
     }
 

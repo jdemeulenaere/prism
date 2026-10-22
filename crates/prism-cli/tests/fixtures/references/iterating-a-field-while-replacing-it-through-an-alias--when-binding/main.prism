@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+enum Shape { Circle(String), Square(Int) }
+struct Holder { var shape: Shape }
+// `r` borrows a payload of the field's value, which the write would free.
+fun f(a: &Holder, b: &Holder) {
+    when (&a.shape) {
+        Shape.Circle(val r) -> { b.shape = Shape.Square(1); println(r) }
+        Shape.Square(val s) -> println(s)
+    }
+}
+fun main() { val h = Holder(Shape.Circle("x")); f(h, h) }

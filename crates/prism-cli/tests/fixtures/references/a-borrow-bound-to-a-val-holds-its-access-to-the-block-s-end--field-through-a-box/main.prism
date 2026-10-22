@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<String> }
+struct Node { var next: Heap<Bag> }
+fun f(a: &Node, b: &Node) { val s = &a.next.items[0]; b.next = Heap(Bag(listOf("y"))); println(s) }
+fun main() { val n = Node(Heap(Bag(listOf("x")))); f(n, n) }

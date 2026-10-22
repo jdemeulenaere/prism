@@ -148,7 +148,7 @@ impl Builder<'_> {
             self.open_region(step, span);
         }
         self.expression_into(destination, branch);
-        self.pop_scope();
+        self.pop_scope_into(destination);
         self.current
     }
 
@@ -526,7 +526,7 @@ impl Builder<'_> {
         });
         let end = self.lower_branch_in(block, destination, branch.body, step);
         self.current = end;
-        self.pop_scope();
+        self.pop_scope_into(destination);
         self.current
     }
 

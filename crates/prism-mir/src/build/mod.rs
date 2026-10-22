@@ -10,6 +10,7 @@
 //! The typed tree's error-free invariants are the lowering's preconditions: a node that cannot
 //! occur in a tree without type errors is an internal compiler error (a panic naming the node).
 
+mod access;
 mod call;
 mod closure;
 mod comparison;
@@ -335,6 +336,29 @@ pub(crate) struct Builder<'a> {
     deferred_guard: Option<state::DeferredGuard>,
     /// Whether each expression asked reads a state place, for the scope of a call's guards.
     reads_state: HashMap<ExpressionId, bool>,
+    /// Whether each expression asked borrows a guarded field, for the scope of a call's
+    /// accesses (D6 of `mutable-fields-through-references`).
+    borrows_guarded: HashMap<ExpressionId, bool>,
+    /// The borrows and calls whose accesses belong to the block of the binding their value
+    /// initializes, with the index of that block's scope (D3 and D5 of
+    /// `mutable-fields-through-references`).
+    extended_accesses: HashMap<ExpressionId, usize>,
+    /// The scope the accesses of the next borrow assigned belong to, when a binding's
+    /// initializer extends them.
+    pending_access_scope: Option<usize>,
+    /// The scope the accesses of the next call's result belong to, when a binding's
+    /// initializer extends them.
+    call_access_scope: Option<usize>,
+    /// The locals recording field accesses, each `-1` from the body's entry.
+    access_records: Vec<LocalId>,
+    /// The capture locals whose path dereferences a shared reference: a write through one is a
+    /// write through a shared layer (D4 of `mutable-fields-through-references`).
+    shared_captures: HashSet<LocalId>,
+    /// Whether the body's result can hold a borrow, so that the accesses held at its returns
+    /// are handed over to the caller (D5 of `mutable-fields-through-references`).
+    returns_borrow: bool,
+    /// Whether the scopes being exited are left by a return.
+    returning: bool,
     /// Per capture local, the path its whole binding was widened from.
     capture_widenings: Vec<Option<prism_typed_tree::Widening>>,
     scopes: Vec<Scope>,
@@ -395,6 +419,14 @@ impl<'a> Builder<'a> {
             defer_guard: false,
             deferred_guard: None,
             reads_state: HashMap::new(),
+            borrows_guarded: HashMap::new(),
+            extended_accesses: HashMap::new(),
+            pending_access_scope: None,
+            call_access_scope: None,
+            access_records: Vec::new(),
+            shared_captures: HashSet::new(),
+            returns_borrow: false,
+            returning: false,
             capture_widenings: Vec::new(),
             scopes: Vec::new(),
             loops: Vec::new(),
@@ -430,6 +462,7 @@ impl<'a> Builder<'a> {
             self.locals.is_empty(),
             "the return place is the first local"
         );
+        self.returns_borrow = access::holds_reference(&ty);
         self.locals.alloc(LocalDeclaration {
             ty,
             kind: LocalKind::Return,
@@ -487,7 +520,7 @@ impl<'a> Builder<'a> {
         let span = self.tree.expressions[value].span;
         self.push_scope(span);
         self.expression_into(Some(&Place::return_place()), value);
-        self.pop_scope();
+        self.pop_scope_into(Some(&Place::return_place()));
         if self.current.is_some() {
             match self.return_block {
                 Some(block) => self.goto(block, self.span),
@@ -506,12 +539,29 @@ impl<'a> Builder<'a> {
         self.terminate(TerminatorKind::Return, self.span);
     }
 
-    fn finish(self) -> Body {
+    fn finish(mut self) -> Body {
         assert!(
             self.current.is_none(),
             "every block of {:?} ends",
             self.owner
         );
+        // Each access record holds no position until its access begins (D8 of
+        // `mutable-fields-through-references`).
+        if !self.access_records.is_empty() {
+            let span = self.span;
+            let entry: Vec<Statement> = self
+                .access_records
+                .iter()
+                .map(|record| Statement {
+                    kind: StatementKind::assign(
+                        Place::local(*record),
+                        Rvalue::Use(crate::mir::Operand::Constant(crate::mir::Constant::Int(-1))),
+                    ),
+                    span,
+                })
+                .collect();
+            self.blocks[0].statements.splice(0..0, entry);
+        }
         let mut built = Vec::new();
         for (index, block) in self.blocks.into_iter().enumerate() {
             built.push(BasicBlock {
@@ -571,7 +621,15 @@ impl<'a> Builder<'a> {
             return;
         }
         self.record_operands_moved(&rvalue);
-        self.push_statement(StatementKind::assign(place, rvalue), span);
+        // A borrow through a guarded field takes its accesses once its value is assigned (D3
+        // of `mutable-fields-through-references`).
+        let borrows = matches!(rvalue, Rvalue::Borrow { .. } | Rvalue::Closure { .. });
+        if borrows {
+            self.push_statement(StatementKind::assign(place.clone(), rvalue.clone()), span);
+            self.begin_borrow_accesses(&place, &rvalue, span);
+        } else {
+            self.push_statement(StatementKind::assign(place, rvalue), span);
+        }
     }
 
     /// Ends the current block with `kind`; there is no current block afterwards.

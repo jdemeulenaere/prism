@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<Int> }
+fun sum(b: &Bag): Int {
+    var total = 0
+    for (x in b.items) { total += x }
+    return total
+}
+fun main() {
+    val bag = Bag(listOf())
+    for (i in 0..<1000) { bag.items.add(i) }
+    println(sum(bag))
+}

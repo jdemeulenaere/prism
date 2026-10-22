@@ -73,6 +73,17 @@ pub(crate) fn shared_variables(
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
                 | StatementKind::GroupEnd(_) => {}
+                StatementKind::BeginAccess { place, record, .. } => {
+                    place_reads(place, &mut |local| note(local, false));
+                    note(*record, true);
+                }
+                StatementKind::AccessDepth { record, .. } => note(*record, true),
+                StatementKind::EndAccesses { start, end, .. } => {
+                    note(*start, false);
+                    if let Some(end) = end {
+                        note(*end, false);
+                    }
+                }
             }
         }
         match &data.terminator.kind {

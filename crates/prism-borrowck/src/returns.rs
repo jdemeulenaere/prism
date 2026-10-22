@@ -120,11 +120,16 @@ pub(crate) fn check_returns(
                 (items, block.terminator.span)
             }
         };
+        // A field access the result is tied to is handed over to the caller with it (D5 of
+        // `mutable-fields-through-references`): it borrows nothing the body owns.
         let items: Vec<Item> = flow
             .analysis
             .fitting(items, body.return_type())
             .into_iter()
             .map(|item| borrows.item(item))
+            .filter(|item| {
+                !matches!(item, Item::Loan(loan) if borrows.loans[*loan].kind == LoanKind::Access)
+            })
             .collect();
         errors.extend(checker.check_write(&items, span));
     }

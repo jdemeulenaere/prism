@@ -29,7 +29,7 @@ struct PendingReceiver {
 
 /// Whether a value of `ty` may hold a borrow its call's operands lent: a reference, a function
 /// value or a keeper, or a nullable or box of one.
-fn may_hold_borrow(ty: &Type, types: &TypeTable) -> bool {
+pub(super) fn may_hold_borrow(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference { .. } | Type::Fn { .. } => true,
         Type::Nullable(inner) | Type::Heap(inner) => may_hold_borrow(inner, types),
@@ -59,7 +59,7 @@ fn shared(ty: Type) -> Type {
 
 /// Whether a value of type `ty` can hold no borrow: no reference, function value or type
 /// parameter, at any depth (struct and enum fields never hold borrows).
-fn holds_no_borrow(ty: &Type) -> bool {
+pub(super) fn holds_no_borrow(ty: &Type) -> bool {
     match ty {
         Type::Int
         | Type::Float
@@ -102,6 +102,7 @@ impl Builder<'_> {
         destination: Option<&Place>,
         call: &Call,
         ty: &Type,
+        access_scope: Option<usize>,
         span: Span,
     ) {
         if matches!(&call.callee, TreeCallee::Builtin(builtin) if builtin.is_state_operation()) {
@@ -113,21 +114,27 @@ impl Builder<'_> {
         if self.guards_end_with_call(call, ty) {
             let destination = self.destination_or_temporary(destination, ty, span);
             self.push_scope(span);
-            self.lower_call_operands_and_call(Some(&destination), call, ty, span);
+            self.lower_call_operands_and_call(Some(&destination), call, ty, None, span);
             self.pop_scope();
             return;
         }
-        self.lower_call_operands_and_call(destination, call, ty, span)
+        self.lower_call_operands_and_call(destination, call, ty, access_scope, span)
     }
 
-    /// Whether the guards a call's operands take end with the call: outside composable contexts,
-    /// for a call whose result holds no borrow and one of whose operands reads a state's value.
+    /// Whether the guards and accesses a call's operands take end with the call: for a call
+    /// whose result holds no borrow and one of whose operands, outside composable contexts,
+    /// reads a state's value, or borrows a guarded field (D6 of
+    /// `mutable-fields-through-references`), so `b.items.add(b.items.size)` takes the shared
+    /// access of `size` and the exclusive one of `add` one after the other.
     fn guards_end_with_call(&mut self, call: &Call, ty: &Type) -> bool {
-        if self.is_compose || may_hold_borrow(ty, self.types) {
+        if may_hold_borrow(ty, self.types) {
             return false;
         }
         call.arguments.iter().any(|argument| match argument {
-            Argument::Written(value) => self.reads_state_place(*value),
+            Argument::Written(value) => {
+                (!self.is_compose && self.reads_state_place(*value))
+                    || self.borrows_guarded_field(*value)
+            }
             Argument::Default(_) => false,
         })
     }
@@ -159,6 +166,7 @@ impl Builder<'_> {
         destination: Option<&Place>,
         call: &Call,
         ty: &Type,
+        access_scope: Option<usize>,
         span: Span,
     ) {
         let callee = match &call.callee {
@@ -260,6 +268,7 @@ impl Builder<'_> {
         }
         let parameters = call.parameters.iter().map(|(_, ty)| ty.clone()).collect();
         let destination = self.destination_or_temporary(destination, ty, span);
+        self.call_access_scope = access_scope;
         self.emit_call(
             callee,
             arguments,
@@ -288,12 +297,17 @@ impl Builder<'_> {
         returns: bool,
         span: Span,
     ) {
+        let access_scope = self.call_access_scope.take();
         if self.current.is_none() {
             return;
         }
         for argument in &arguments {
             self.record_operand_moved(argument);
         }
+        // What the callee leaves held with a result that can hold a borrow, the caller ends
+        // where the result's scope ends (D5 of `mutable-fields-through-references`).
+        let bracket = (returns && self.brackets_call(&callee, &destination))
+            .then(|| self.begin_call_bracket(access_scope, &destination, span));
         let target = returns.then(|| self.new_block());
         let kind = TerminatorKind::Call {
             callee,
@@ -301,12 +315,15 @@ impl Builder<'_> {
             parameters,
             parameter_kinds,
             type_arguments,
-            destination,
+            destination: destination.clone(),
             target,
             is_compose,
         };
         self.terminate(kind, span);
         self.current = target;
+        if let Some(bracket) = bracket {
+            self.end_call_bracket(bracket, &destination, span);
+        }
     }
 
     /// The borrow of the receiver `pending` of `call`, its argument `index`, in a temporary.

@@ -94,6 +94,7 @@ pub fn start(arguments: Vec<String>, check_allocations: bool) {
     });
     LINES.store(0, Ordering::SeqCst);
     start_tracking(check_allocations);
+    crate::access::clear_accesses();
 }
 
 /// Ends a run whose `main` returned: flushes the output and gives the exit status, `0`, or,

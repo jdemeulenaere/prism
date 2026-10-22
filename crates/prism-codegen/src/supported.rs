@@ -311,7 +311,10 @@ impl BodyChecker<'_> {
             StatementKind::StorageLive(_)
             | StatementKind::StorageDead(_)
             | StatementKind::GroupStart(_)
-            | StatementKind::GroupEnd(_) => None,
+            | StatementKind::GroupEnd(_)
+            | StatementKind::AccessDepth { .. }
+            | StatementKind::EndAccesses { .. } => None,
+            StatementKind::BeginAccess { place, .. } => self.place(place),
         }
     }
 

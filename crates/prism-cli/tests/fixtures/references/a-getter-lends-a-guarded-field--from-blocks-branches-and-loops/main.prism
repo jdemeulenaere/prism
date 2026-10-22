@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<String> }
+fun Bag.first(): &String = &items[0]
+fun Bag.firstAgain(): &String = first()
+fun Bag.firstBlock(): &String { val s = &items[0]; return s }
+fun Bag.firstTail(): &String { val s = &items[0]; s }
+fun Bag.pick(c: Bool): &String = if (c) &items[0] else &items[1]
+fun Bag.find(c: Bool): &String {
+    if (c) { return &items[0] }
+    for (s in items) { if (s == "q") return s }
+    return &items[1]
+}
+fun f(a: &Bag, b: &Bag) {
+    println(a.firstAgain()); println(a.firstBlock()); println(a.firstTail()); println(a.pick(false)); println(a.find(false))
+    b.items = listOf("z", "w")
+    println(a.firstAgain()); println(a.firstBlock()); println(a.firstTail()); println(a.pick(true)); println(a.find(true))
+}
+fun main() {
+    val bag = Bag(listOf("x", "y", "q"))
+    f(bag, bag)
+    var total = 0
+    for (i in 0..1000) { val s = bag.first(); total += s.length + bag.firstTail().length }
+    println(total)
+}

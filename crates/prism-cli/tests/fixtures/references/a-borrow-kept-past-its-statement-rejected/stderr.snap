@@ -1,0 +1,12 @@
+error[E5006]: a borrow of the field 'items' outlives its access
+  --> main.prism:4:82
+    4 | fun f(a: &Bag): Int { var first: &String = &"z"; if (a.items.size > 0) { first = &a.items[0] }; return first.length }
+      |                                                                                  ^^^^^^^^^^^ the field 'items' is borrowed here, holding its access
+  --> main.prism:4:74
+    4 | fun f(a: &Bag): Int { var first: &String = &"z"; if (a.items.size > 0) { first = &a.items[0] }; return first.length }
+      |                                                                          ^^^^^^^^^^^^^^^^^^^ the field's access ends here
+  --> main.prism:4:104
+    4 | fun f(a: &Bag): Int { var first: &String = &"z"; if (a.items.size > 0) { first = &a.items[0] }; return first.length }
+      |                                                                                                        ^^^^^ borrow later used here
+   = note: a borrow of a 'var' field of a type that is not 'Copy', or of anything reached through one, holds an access to the field until its statement ends, or until the end of the block of the 'val' it initializes, since any reference may write the field
+   = help: bind the borrow with 'val' in the block that uses it, or copy or clone the value

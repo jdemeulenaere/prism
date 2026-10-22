@@ -158,6 +158,7 @@ impl MirFile {
                 LocalKind::User => "user",
                 LocalKind::Temporary => "temporary",
                 LocalKind::DropFlag => "drop flag",
+                LocalKind::AccessRecord => "access record",
             };
             let var = if declaration.mutable { ", var" } else { "" };
             writeln!(
@@ -200,6 +201,34 @@ impl MirFile {
                         )
                     ),
                     StatementKind::GroupEnd(group) => format!("group_end g{}", group.0),
+                    StatementKind::BeginAccess {
+                        place,
+                        exclusive,
+                        record,
+                        holder,
+                    } => format!(
+                        "_{} = access begin {} {}{}",
+                        record.0,
+                        if *exclusive { "exclusive" } else { "shared" },
+                        printer.place(place),
+                        holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
+                    ),
+                    StatementKind::AccessDepth { record, holder } => format!(
+                        "_{} = access depth{}",
+                        record.0,
+                        holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
+                    ),
+                    StatementKind::EndAccesses {
+                        start,
+                        end,
+                        handed_over,
+                    } => {
+                        let verb = if *handed_over { "hand over" } else { "end" };
+                        match end {
+                            Some(end) => format!("access {} _{}.._{}", verb, start.0, end.0),
+                            None => format!("access {} _{}", verb, start.0),
+                        }
+                    }
                 };
                 writeln!(out, "    {} {}", text, position(statement.span)).unwrap();
             }

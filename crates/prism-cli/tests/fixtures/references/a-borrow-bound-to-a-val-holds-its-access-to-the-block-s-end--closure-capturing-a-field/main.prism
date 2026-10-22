@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<String> }
+fun clear(b: &Bag) { b.items = listOf() }
+// The closure captures `bag.items`, a guarded field of an owned value: its access lasts as long
+// as `f`.
+fun main() { val bag = Bag(listOf("x")); val f = { bag.items.size }; clear(bag); println(f()) }

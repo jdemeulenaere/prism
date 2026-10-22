@@ -148,6 +148,15 @@ impl Builder<'_> {
         if self.may_repoint(target, value) {
             place = self.pin_referent(target, place, target_span);
         }
+        // The read of a target reached through a guarded field ends its access before the
+        // write takes its own (D6 of `mutable-fields-through-references`).
+        let isolated = !self.is_copy(&ty)
+            && self.writes_through_shared_layer(target)
+            && self.borrows_guarded_field(target);
+        let result = isolated.then(|| self.new_temporary(ty.clone(), span));
+        if isolated {
+            self.push_scope(span);
+        }
         let (left, right) = if self.is_copy(&ty) {
             let mut left = Operand::Copy(place.clone(), target_span);
             if self.may_write(value) {
@@ -166,15 +175,30 @@ impl Builder<'_> {
             (left, self.comparison_operand(value))
         };
         if self.current.is_none() {
+            if isolated {
+                self.pop_scope();
+            }
             return;
         }
         let rvalue = Rvalue::Binary(operator, left, right);
         if self.needs_drop(&ty) {
-            let result = self.new_temporary(ty, span);
-            self.assign(Place::local(result), rvalue, span);
+            let result = match result {
+                Some(result) => {
+                    self.assign(Place::local(result), rvalue, span);
+                    self.pop_scope();
+                    result
+                }
+                None => {
+                    let result = self.new_temporary(ty, span);
+                    self.assign(Place::local(result), rvalue, span);
+                    result
+                }
+            };
+            let access = self.begin_write_access(&place, target_span);
             self.emit_drop(place.clone(), span);
             let moved = Operand::Move(Place::local(result), span);
             self.assign(place, Rvalue::Use(moved), target_span);
+            self.end_write_access(access, target_span);
         } else {
             self.assign(place, rvalue, target_span);
         }
@@ -203,22 +227,41 @@ impl Builder<'_> {
             );
         }
         let place = self.place_with_access(target, super::state::StateAccess::Exclusive);
+        let moved = function.mode == ReceiverMode::Consuming;
+        // The receiver's borrow of a target reached through a guarded field ends its access
+        // before the write takes its own (D6 of `mutable-fields-through-references`).
+        let isolated = !moved
+            && self.needs_drop(&ty)
+            && self.writes_through_shared_layer(target)
+            && self.borrows_guarded_field(target);
+        let early_result = isolated.then(|| self.new_temporary(ty.clone(), span));
+        if isolated {
+            self.push_scope(span);
+        }
         let argument = self.operand(value);
         if self.current.is_none() {
+            if isolated {
+                self.pop_scope();
+            }
             return;
         }
-        let moved = function.mode == ReceiverMode::Consuming;
         let receiver = self.compound_receiver(function, place.clone(), &ty, target_span);
-        let result = self.new_temporary(ty.clone(), span);
+        let result = early_result.unwrap_or_else(|| self.new_temporary(ty.clone(), span));
         self.call_compound_function(function, receiver, argument, Place::local(result), span);
+        if isolated {
+            self.pop_scope();
+        }
         if self.current.is_none() {
             return;
         }
+        let mut access = None;
         if !moved && self.needs_drop(&ty) {
+            access = self.begin_write_access(&place, target_span);
             self.emit_drop(place.clone(), span);
         }
         let result = Operand::Move(Place::local(result), span);
         self.assign(place, Rvalue::Use(result), target_span);
+        self.end_write_access(access, target_span);
     }
 
     /// The receiver operand of a compound assignment's operator function: a shared borrow of
@@ -291,13 +334,16 @@ impl Builder<'_> {
         else {
             return place;
         };
+        // A shared reference stays a shared layer, so the write through it keeps its access
+        // (D4 of `mutable-fields-through-references`).
+        let mutable = self.outermost_dereference_is_mutable(target);
         let reference = Type::Reference {
-            mutable: true,
+            mutable,
             inner: Box::new(referent),
         };
         let pointer = self.new_temporary(reference, span);
         let rvalue = Rvalue::Borrow {
-            mutable: true,
+            mutable,
             origin: BorrowOrigin::Operator,
             place: Place {
                 local: place.local,
@@ -310,6 +356,19 @@ impl Builder<'_> {
             .projections
             .extend_from_slice(&place.projections[position + 1..]);
         pinned
+    }
+
+    /// Whether the outermost dereference along the place expression `id` is of a `&mut`
+    /// reference or a box.
+    fn outermost_dereference_is_mutable(&self, id: ExpressionId) -> bool {
+        match &self.expression(id).kind {
+            ExpressionKind::Deref { pointer } => !matches!(
+                self.expression(*pointer).ty,
+                Type::Reference { mutable: false, .. }
+            ),
+            ExpressionKind::Field { base, .. } => self.outermost_dereference_is_mutable(*base),
+            _ => true,
+        }
     }
 
     /// The type of the outermost dereference along the place expression `id` (the referent

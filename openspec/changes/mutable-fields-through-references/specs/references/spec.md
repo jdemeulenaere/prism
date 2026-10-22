@@ -41,6 +41,17 @@ A write of a guarded field MUST be an exclusive access for the write alone, and 
 - **WHEN** `struct Counter { var n: Int }` is declared and `fun f(a: &Counter, b: &Counter) { val r = &a.n; b.n = 5; println(r) }` and `fun main() { val c = Counter(1); f(c, c) }` run
 - **THEN** stdout is `5`, and the exit status is 0
 
+### Requirement: A Replaced Value Is Dropped After the Write
+A write of a value reached through a reference MUST store the new value before the old one is dropped, so that a drop hook reaching the place through another reference sees the new value, and clearing a list MUST empty it before its elements are dropped. An access the write holds lasts through the drop, so a hook borrowing the field being written ends the program with `field accessed while borrowed`.
+
+#### Scenario: A drop hook during a write sees the new value
+- **WHEN** `struct B { val n: Int }` has a drop hook printing `Global.inner.c.x`, `struct Inner { val c: Heap<C>, val b: Heap<B>? }` with `struct C { val x: Int }`, `struct Holder { var inner: Inner }` and `val Global: Holder = Holder(Inner(Heap(C(1)), Heap(B(1))))` are declared and `main` runs `Global.inner = Inner(Heap(C(2)), null)` and prints `Global.inner.c.x` with `--check-allocations`
+- **THEN** stdout is `2` and `2`, one per line, and the exit status is 0
+
+#### Scenario: A drop hook during a clear sees an empty list
+- **WHEN** `struct Item { val c: Heap<C> }`, `struct Bag { var items: List<Item> }` and `val Global: Bag` holding two items are declared, `C`'s drop hook prints `Global.items[0].c.x`, and `main` runs `Global.items.clear()`
+- **THEN** stderr is `panic: list index 0 out of range for size 0` and the location of the hook's read, and the exit status is 101: the hook finds no element, never a dropped one
+
 ### Requirement: Returned Borrows Hand Their Accesses to the Caller
 A function, extension, closure or composable whose result type can hold a borrow MUST return with the accesses it still holds at its return left held, and its caller MUST end them where the call's temporary scope ends: the end of the statement holding the call, or the block of the binding the call initializes when that binding can hold a borrow. A function whose result holds no borrow MUST end its accesses before it returns.
 

@@ -2,6 +2,7 @@
 //! symbol, address and signature, from which the code generator declares its imports and the JIT
 //! resolves them.
 
+use crate::access::{prism_rt_access_begin, prism_rt_access_depth, prism_rt_access_end};
 use crate::allocation::{
     prism_rt_allocate, prism_rt_free, prism_rt_reallocate, prism_rt_register_top_level_value,
 };
@@ -81,6 +82,27 @@ use RuntimeType::{Pointer, F64, I32, I64, I8};
 
 /// Every `extern "C"` function of the runtime, once each.
 pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
+    RuntimeFunction {
+        name: "prism_rt_access_begin",
+        address: RuntimeAddress(prism_rt_access_begin as *const u8),
+        parameters: &[Pointer, Pointer, I8],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_access_depth",
+        address: RuntimeAddress(prism_rt_access_depth as *const u8),
+        parameters: &[],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_access_end",
+        address: RuntimeAddress(prism_rt_access_end as *const u8),
+        parameters: &[I64, I64],
+        result: None,
+        never_returns: false,
+    },
     RuntimeFunction {
         name: "prism_rt_reallocate",
         address: RuntimeAddress(prism_rt_reallocate as *const u8),
@@ -345,6 +367,7 @@ mod tests {
     /// so a function added without a table entry fails this test.
     fn exported_functions() -> HashSet<String> {
         let sources = [
+            include_str!("access.rs"),
             include_str!("output.rs"),
             include_str!("panic.rs"),
             include_str!("double.rs"),

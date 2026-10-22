@@ -36,6 +36,10 @@ pub enum LoanKind {
         index: usize,
         weak: bool,
     },
+    /// A field access's tie of its holder to its record (D7 of
+    /// `mutable-fields-through-references`): a shared loan of the record, whose end of storage,
+    /// where the access ends, is `E5006` while the holder is used.
+    Access,
 }
 
 /// One borrow made in a body.
@@ -123,6 +127,28 @@ impl BorrowSet {
                     block,
                     statement: index,
                 };
+                // A field access ties its holder to its record.
+                if let StatementKind::BeginAccess {
+                    record,
+                    holder: Some(_),
+                    ..
+                }
+                | StatementKind::AccessDepth {
+                    record,
+                    holder: Some(_),
+                } = &statement.kind
+                {
+                    let id = loans.alloc(Loan {
+                        place: Place::local(*record),
+                        mutable: false,
+                        location,
+                        span: statement.span,
+                        kind: LoanKind::Access,
+                        of_reference: false,
+                    });
+                    by_location.entry(location).or_default().push(id);
+                    continue;
+                }
                 let StatementKind::Assign(_, rvalue) = &statement.kind else {
                     continue;
                 };
@@ -295,9 +321,11 @@ fun run(f: () -> Int): Int = f()
     fn loans(source: &str) -> (Vec<(LoanKind, bool)>, BorrowSet) {
         let file = elaborate(&format!("{}{}", DECLARATIONS, source));
         let set = BorrowSet::gather(&file, body(&file, "f"));
+        // A field access's tie is a loan of its own, which the accesses' tests check.
         let loans = set
             .loans
             .iter()
+            .filter(|(_, loan)| loan.kind != LoanKind::Access)
             .map(|(_, loan)| (loan.kind, loan.mutable))
             .collect();
         (loans, set)
@@ -371,10 +399,11 @@ fun run(f: () -> Int): Int = f()
                 true
             )]
         );
+        // The capture of the guarded field `u.name` is tied to its access by a second loan.
         assert_eq!(set.inputs, vec![LocalId(1)]);
-        assert_eq!(set.item_count(), 2);
-        assert_eq!(set.item(1), Item::Input(LocalId(1)));
-        assert_eq!(set.item_index(Item::Input(LocalId(1))), 1);
+        assert_eq!(set.item_count(), 3);
+        assert_eq!(set.item(2), Item::Input(LocalId(1)));
+        assert_eq!(set.item_index(Item::Input(LocalId(1))), 2);
     }
 
     #[test]
