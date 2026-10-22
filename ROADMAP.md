@@ -550,6 +550,13 @@ Follow-ups of `mutable-fields-through-references`:
 - [ ] A compound assignment through a box re-reads its target after its value: `a.boxed.n += g(b)` writes into the box `g` installed, where Kotlin writes the object it read first; memory-safe (found in the review of the change).
 - [ ] Interior mutability of list elements and box contents outside `var` fields (`xs[0] = v` through `&List`), and access stacks shared across threads (non-goals of the change).
 
+Follow-ups of `shared-references`:
+- [ ] `Weak<T>`, a share that does not keep its value alive, so that cycles of shares (parent links, observers) can be broken; today they leak and the allocation check reports them (D6, non-goal of the change).
+- [ ] Identity comparison of shares (`===`, Kotlin's referential equality); `==` compares contents (D3, non-goal of the change).
+- [ ] Operations on a unique share: taking the contents out (`Rc.unwrap`) or borrowing them mutably (`get_mut`) when the count is 1 (D2, non-goal of the change).
+- [ ] Atomic counts and shares across threads, once programs have threads (non-goal of the change).
+- [ ] A share's count updated inline at its clone and drop sites rather than through the glue calls (1.7 ns per share taken and dropped, release build), and an owning closure's share taken without the borrow temporary and `clone` call (apply measurement of the change).
+
 Follow-ups of `comparable-borrowing-lambdas`:
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).

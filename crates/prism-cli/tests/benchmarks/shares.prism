@@ -1,0 +1,15 @@
+import /prism/core
+
+// A share taken and dropped per iteration, 10 million times: one count increment and one
+// decrement with its test (D5 of `shared-references`).
+struct Counter { val n: Int }
+
+fun main() {
+    val r = Rc(Counter(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        val s = r.clone()
+        total += s.n
+    }
+    println(total)
+}

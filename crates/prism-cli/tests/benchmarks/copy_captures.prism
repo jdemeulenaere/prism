@@ -1,0 +1,16 @@
+import /prism/core
+
+// The loop of share_captures.prism with a closure copying an `Int` instead: its baseline.
+struct Counter { val n: Int }
+
+struct Button { val onClick: () -> Int }
+
+fun main() {
+    val r = Counter(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        val b = Button({ r.n })
+        total += b.onClick()
+    }
+    println(total)
+}

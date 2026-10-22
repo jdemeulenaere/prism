@@ -1415,6 +1415,34 @@ fn guarded_field_accesses(n: usize) -> String {
     source
 }
 
+/// `n` functions whose owning closures capture paths through shares (D4 of
+/// `shared-references`): a share of a reference's `Rc`, of a `val` field holding one, of one
+/// past a guarded field and of a whole binding, beside a copied path, each found by one test per
+/// captured path.
+fn shared_captures(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\n\
+         struct Todo { val title: String, var done: Bool }\n\
+         struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }\n\
+         struct Button { val onClick: () -> Unit }\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun f{i}(c: &Rc<Todo>, b: &Board, t: Rc<Todo>): Button {{\n    \
+             val k = Button({{ c.done = !c.done; println(t.title) }})\n    \
+             k.onClick()\n    \
+             return Button({{ println(b.current.title + b.next.title); println(b.id + {i}) }})\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun main() {\n    val t = Rc(Todo(\"a\", false))\n    \
+         val b = Board(t.clone(), t.clone(), 1)\n    f0(t, b, t.clone()).onClick()\n}\n",
+    );
+    source
+}
+
 /// `n` structs with a `private`, a `package` and an unmarked field, each constructed, read,
 /// written and matched by a named pattern in its own file (D10 of `field-visibility`): every
 /// field use pays the visibility lookup.
@@ -1606,6 +1634,7 @@ fn shapes() -> Vec<Shape> {
             SIZES,
             guarded_field_accesses,
         ),
+        shape("shared-captures", true, SIZES, shared_captures),
     ]
 }
 

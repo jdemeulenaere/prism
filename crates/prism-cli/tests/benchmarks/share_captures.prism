@@ -1,0 +1,17 @@
+import /prism/core
+
+// An owning closure built per iteration, 10 million times, taking a share of what it reads
+// (D4 of `shared-references`): one environment, one increment and one decrement each.
+struct Counter { val n: Int }
+
+struct Button { val onClick: () -> Int }
+
+fun main() {
+    val r = Rc(Counter(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        val b = Button({ r.n })
+        total += b.onClick()
+    }
+    println(total)
+}

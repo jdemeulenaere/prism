@@ -1,0 +1,14 @@
+import /prism/core
+
+// The loop of shares.prism reading through a borrow of the share instead: its baseline.
+struct Counter { val n: Int }
+
+fun main() {
+    val r = Rc(Counter(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        val s: &Counter = &r
+        total += s.n
+    }
+    println(total)
+}
