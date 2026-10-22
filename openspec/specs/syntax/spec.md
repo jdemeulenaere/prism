@@ -610,7 +610,7 @@ An assignment target MAY start with one or more prefix `*` operators followed by
 - **THEN** both parse as multiplication
 
 ### Requirement: Extension Function Declarations
-A function declaration MAY name a receiver type before its name, `fun T.name(...)`, which declares an extension function on `T`. The receiver MUST be a single type name, optionally with type arguments (`fun <T> Box<T>.get()`, `fun Box<Int>.sum()`). A receiver that is one of the function's own type parameters, a `Heap<...>` receiver, a `?`, a `&` or `&mut`, or a parenthesized or function type MUST be rejected with `E2001`, with a message saying what receivers may be.
+A function declaration MAY name a receiver type before its name, `fun T.name(...)`, which declares an extension function on `T`. The receiver MUST be a single type name, optionally with type arguments (`fun <T> Box<T>.get()`, `fun Box<Int>.sum()`). A receiver that is one of the function's own type parameters, a `Heap<...>` or `Rc<...>` receiver, a `?`, a `&` or `&mut`, or a parenthesized or function type MUST be rejected with `E2001`, with a message saying what receivers may be.
 
 #### Scenario: Extension declarations
 - **WHEN** parsing `fun User.greet(): String = "Hi " + name`, `public fun Int.squared(): Int = this * this` and `public compose fun User.Avatar(): Unit { }`
@@ -635,6 +635,10 @@ A function declaration MAY name a receiver type before its name, `fun T.name(...
 #### Scenario: Qualified receiver rejected
 - **WHEN** parsing `fun models.User.greet(): String = "x"`
 - **THEN** the parser reports `E2001`, since type names are not qualified
+
+#### Scenario: A share is no receiver
+- **WHEN** a file declares `struct Todo { val n: Int }` and `fun Rc<Todo>.twice(): Int = n * 2`
+- **THEN** the parser emits `E2001`, saying that calls look through `Rc`, so the extension is declared on its contents
 
 ### Requirement: Receiver Mode Modifiers
 `mut` or `consuming` MAY appear directly before `fun` in a declaration that has a receiver, after any visibility, `external`, `intrinsic` and `compose` modifiers, to declare the receiver mode. On a declaration without a receiver, before a visibility, `external`, `intrinsic` or `compose` modifier, or twice, they MUST be rejected with `E2001`.
@@ -818,7 +822,7 @@ A `fun` declaration without `external` or `intrinsic` MUST have a body, an `=` e
 - **THEN** the parser reports `E2001`
 
 ### Requirement: Receivers of Function Types
-The receiver of a function type MUST be a single type name, optionally with type arguments, and MAY be a type parameter in scope. A nullable, `&` or `&mut`, parenthesized, function or `Heap<...>` receiver MUST be rejected with `E2001`, with the message an extension receiver of that form gets, and `consuming` before a receiver MUST be rejected with `E2001`, saying that a function type's receiver is shared or `mut`.
+The receiver of a function type MUST be a single type name, optionally with type arguments, and MAY be a type parameter in scope. A nullable, `&` or `&mut`, parenthesized, function, `Heap<...>` or `Rc<...>` receiver MUST be rejected with `E2001`, with the message an extension receiver of that form gets, and `consuming` before a receiver MUST be rejected with `E2001`, saying that a function type's receiver is shared or `mut`.
 
 #### Scenario: Receiver forms
 - **WHEN** parsing `fun <T> with(receiver: &T, block: T.() -> Unit) { }`, `fun f(a: List<Int>.(Int) -> Bool) { }` and `fun g(h: (ColumnScope.() -> Unit)?) { }`
@@ -958,7 +962,7 @@ A `val` declaration with a receiver and without `intrinsic` MUST declare an exte
 - **THEN** each `get` parses as a function, parameter, variable, member, field or callee name
 
 ### Requirement: Extension Property Declarations Are Restricted
-An extension property without `intrinsic` MUST have a getter, MUST NOT have an initializer, and MUST NOT be `var`. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
+An extension property without `intrinsic` MUST have a getter, MUST NOT have an initializer, and MUST NOT be `var`. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>`, `Rc<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
 
 #### Scenario: Extension properties without a getter rejected
 - **WHEN** parsing `val String.twice: Int` followed by a newline and `fun f() {}`, `val Int.half: Int = 2`, `var Int.twice: Int get() = 2`, `compose val Int.x: Int get() = 1`, and `val <T, R> List<T>.other: Int get() = 0`
@@ -1100,3 +1104,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **A field may end with `= <expression>`** (D1, D8, user direction 2026-10-21). Kotlin's constructor-parameter defaults, in both struct forms (`struct Point(val x: Int = 0, val y: Int = x)` as Kotlin's primary constructors); enum payloads take none, as Kotlin's positional payloads have none. Cost: one optional expression per field.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **No extensions on `Rc<...>`** (apply): calls look through shares, so extension receivers, extension property receivers, function type receivers and context parameter types of the form `Rc<...>` are `E2001`, as `Heap<...>` ones are. Rejected: extensions on `Rc<T>`, which compete with looking through the share.

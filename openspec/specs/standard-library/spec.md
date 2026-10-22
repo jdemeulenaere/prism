@@ -317,7 +317,7 @@ A library name a file imports MUST behave as a name of any imported module: a to
 - **THEN** the first typechecks, the call resolving to `lib/util`'s extension, and the second is rejected with `E4012` naming `lib/util` and `prism/collections`
 
 ### Requirement: Built-In Types and Their Members Need No Import
-The built-in types `Int`, `Double`, `Bool`, `Char`, `String`, `Unit`, `Nothing`, `List`, `Heap` and `Range`, and their members, MUST be in scope in every workspace file without an import. A built-in type's members MUST be the compiler's built-in members (`clone()`, `unbox()`) and the extensions that the member module `/prism/core` declares on it, intrinsic or written in Prism.
+The built-in types `Int`, `Double`, `Bool`, `Char`, `String`, `Unit`, `Nothing`, `List`, `Heap`, `Rc` and `Range`, and their members, MUST be in scope in every workspace file without an import. A built-in type's members MUST be the compiler's built-in members (`clone()`, `unbox()`) and the extensions that the member module `/prism/core` declares on it, intrinsic or written in Prism.
 
 #### Scenario: Members need no import
 - **WHEN** a file without imports declares `fun f(xs: &mut List<Int>, s: &String): Int { xs.add(1); if (xs.isEmpty()) return 0; return xs.size + s.length + 42.toString().length + xs.indexOf(1) + xs.indices.end }`
@@ -326,6 +326,10 @@ The built-in types `Int`, `Double`, `Bool`, `Char`, `String`, `Unit`, `Nothing`,
 #### Scenario: An extension of a built-in type from another module is imported
 - **WHEN** a file without imports declares `fun f(): Int { val d = 16.dp; return 0 }`
 - **THEN** the type checker emits `E4006` for `dp`, with help naming `import /prism/compose/ui`
+
+#### Scenario: A share needs no import
+- **WHEN** a file without imports declares `fun f(r: &Rc<String>): Rc<String> = r.clone()` and `fun g(): Int = Rc(1)`
+- **THEN** the file typechecks
 
 ### Requirement: Intrinsic Functions Are Only Called
 A library intrinsic function MUST only be called: naming it without a call MUST be rejected with `E4013`, since it has no code to name.
@@ -481,3 +485,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 Decisions from `layout-primitive` (item 11a of the review round; planned autonomously on 2026-10-20 and logged in `docs/decisions-for-review.md`):
 
 - **`Int.toDouble()` and `Double.toInt()`** (D15). Weights need both conversions, which every user layout needs too, so they are public intrinsics of `/prism/core` with Kotlin's names and semantics: the nearest `Double`, and truncation toward zero with NaN giving 0 and saturation at `Int`'s bounds, lowered inline to `fcvt_from_sint` and `fcvt_to_sint_sat`. Rejected: a native weight-share helper, trapping conversions.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **`Rc` is a built-in type name** (D1), in scope everywhere without an import like `Heap` and `List`, with no library declaration.

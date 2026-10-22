@@ -545,14 +545,14 @@ A closure that owns at least one capture, unless its environment is held inline,
 - **THEN** the body of `make` calls the runtime's allocation function once and `main::make#closure0` calls none, and `prism run --check-allocations main.prism` prints `6`, reports no live allocation and exits with status 0
 
 ### Requirement: Owned Environments Are Freed by Their Drop Function
-Each closure with an environment that is allocated MUST have a function `<closure symbol>#drop-environment` in its code unit, named by its descriptor's drop entry, that drops each owned capture needing a drop, in capture order, and then frees the environment. Dropping the function value MUST run it exactly once.
+Each closure with an environment that is allocated, or held inline with a capture needing a drop, MUST have a function `<closure symbol>#drop-environment` in its code unit, named by its descriptor's drop entry, that drops each owned capture needing a drop, in capture order, and then frees the environment when it is allocated. Dropping the function value MUST run it exactly once.
 
 #### Scenario: The environment's drop function in the IR dump
 - **WHEN** `fun make(s: String, n: Int): () -> Int = { s.length + n }` is declared and `prism dump-clif main.prism` runs
 - **THEN** it prints the function `main::make#closure0#drop-environment`, which drops a `String` and calls the runtime's free function, and the data `main::make#closure0#descriptor` names it as its drop entry
 
 ### Requirement: Small Owned Environments Are Held in the Function Value
-When an owned environment's layout fits in one pointer-sized word and none of its captures needs a drop, the function value MUST hold the environment's bytes in its environment word, its descriptor's drop entry MUST be null, and building it MUST NOT allocate.
+When an owned environment's layout fits in one pointer-sized word, the function value MUST hold the environment's bytes in its environment word, and building it MUST NOT allocate. Its descriptor's drop entry MUST be null when none of its captures needs a drop, and otherwise its drop function, which drops the word's capture in place (a share, D5 of `shared-references`).
 
 #### Scenario: A handler capturing one handle allocates nothing
 - **WHEN** `struct Handle : Copy { val id: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(h: Handle): Button = Button({ h.id * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val b = button(Handle(21)); println(b.onClick()) }`
@@ -561,6 +561,10 @@ When an owned environment's layout fits in one pointer-sized word and none of it
 #### Scenario: A handler copying a field through a borrow allocates nothing
 - **WHEN** `struct Todo { val id: Int, val count: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(t: &Todo): Button = Button({ t.id * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val t = Todo(21, 3); val b = button(t); println(b.onClick()) }`
 - **THEN** no function of the file calls the runtime's allocation function, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
+
+#### Scenario: A handler sharing one value allocates nothing
+- **WHEN** `struct Todo { val n: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(t: &Rc<Todo>): Button = Button({ t.n * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val t = Rc(Todo(21)); val b = button(t); println(b.onClick()) }`
+- **THEN** `main::button` does not call the runtime's allocation function, `main::button#closure0#drop-environment` calls `main#drop(Rc<main::Todo>)` and frees nothing, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
 
 ### Requirement: Lists Are a Pointer, a Size and a Capacity
 A `List<T>` value MUST be 24 bytes with the alignment of a pointer: a pointer to its elements at offset 0, its size (the number of elements) at 8 and its capacity (the number of elements its buffer holds) at 16. Element `i` MUST be at `i` times the element's stride (its size rounded up to its alignment) from the pointer. Aggregates MUST lay out a list like any field of that size and alignment, and `prism dump-layout` MUST show list types with their fields `pointer`, `size` and `capacity`.
@@ -825,6 +829,27 @@ Beginning an access MUST cost one call, a scan of the held accesses and one push
 - **WHEN** a program declares `struct Bag { var items: List<Int> }` and sums a 1,000-element `bag.items` through a `&Bag` with one `for` loop
 - **THEN** the loop begins one access, before its first iteration, and ends it once
 
+### Requirement: A Share Is a Pointer to the Contents of a Counted Allocation
+An `Rc<T>` value MUST be a non-null pointer to the contents of one allocation made through the runtime when the share is constructed, which holds a count word right before the contents, padded to their alignment, set to 1. Reads through a share MUST be those of a box. `Rc<T>?` MUST stay one pointer, `null` being 0. Clone glue MUST increment the count. Each `Rc` type a unit drops or clones MUST have its own glue, named after it.
+
+#### Scenario: Share glue in the IR dump
+- **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Todo { val title: String }` and `fun f(t: Rc<Todo>): Rc<Todo> { val u = t.clone(); return u }`
+- **THEN** it prints `function main#clone(Rc<main::Todo>)`, incrementing the count, and `function main#drop(Rc<main::Todo>)`, calling `main#drop(main::Todo)` and freeing the allocation only on the path where the count reached zero
+
+### Requirement: Share Drop Glue Frees After the Last Share
+Drop glue of an `Rc<T>` MUST decrement the count and, when it reaches zero, run the drop glue of `T` on the contents, hooks included, and free the allocation exactly once.
+
+#### Scenario: Shares in a generic body
+- **WHEN** `struct Todo { val title: String }` with `operator mut fun Todo.drop() { println("drop $title") }`, `struct Holder<T> { val value: T }` and `fun <T> share(x: T): Rc<T> = Rc(x)` are declared and `fun main() { val a = share(Todo("a")); val h = Holder(a.clone()); println(h.value.title) }` runs with `--check-allocations`
+- **THEN** stdout is `a` then `drop a`, and the exit status is 0
+
+### Requirement: Shares Compare Their Contents
+`==` and `!=` on `Rc<T>` MUST compare the contents with `T`'s equality, as for `Heap<T>`, and a share type MUST have equality exactly when its contents' type does.
+
+#### Scenario: Equal contents of distinct shares
+- **WHEN** a program prints `Rc("a" + "b") == Rc("ab")` and `Rc(1) != Rc(1)`
+- **THEN** stdout is `true` and `false`
+
 ## Design Rationale
 
 Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
@@ -1003,3 +1028,8 @@ Decisions from `mutable-fields-through-references` (C9, agreed with the user on 
 
 - **A per-thread access stack** (D8, Swift's precedent for the guard; the layout autonomous). Each held access is its memory range and kind; beginning one scans the held ones, rarely more than a few, and ending marks and pops. Records, not saved depths, end a scope's accesses, since a binding's block may hold an access taken after one of its statement's. Struct layouts and hot-reload fingerprints do not change. Rejected: a flag word per guarded field (`RefCell`'s; it grows every struct with a non-`Copy` `var` field), deferring the drop of replaced values to a safe point (unbounded memory, a hidden collector).
 - **Measured** (release, idle machine): one guarded access begun and ended 3.9 ns, one call returning a reference 2.0 ns more than before for its depth bracket, whether or not guarded fields are involved; the examples' frame times unchanged.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A share points at its contents** (D5, revised while applying): the count word sits right before them, padded to their alignment, so every read through a share is exactly a box's and the backend's dereference, equality and pattern paths needed no new case. Rejected: a pointer to the count word, with an offset on every read.
+- **One-word environments that need a drop are inline** (apply): a closure owning one share (or one `Heap`) keeps it in its environment word, and its drop entry drops the word in place and frees nothing. Measured (release, idle machine): an owning closure taking one share costs 3.5 ns over one copying an `Int`, 16.6 ns before; a share taken and dropped costs 1.7 ns over a borrow.

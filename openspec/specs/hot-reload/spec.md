@@ -278,6 +278,13 @@ When a frame loop stops deferring reloads to its reload points, a reload that is
 - **WHEN** a Rust test requests a reload while a program defers reloads to reload points, and the program then stops deferring them and calls a function
 - **THEN** the reload is applied at that call
 
+### Requirement: Shares Keep Their Counts Across Reloads
+A share made before a reload MUST keep its count and contents: closures and values holding shares keep them, the new code reads and writes through them, and every share is still dropped exactly once.
+
+#### Scenario: A share held by a closure across a reload
+- **WHEN** `struct Counter { var n: Int }`, `struct Button { val onClick: () -> Unit }` and `fun bump(c: &Counter) { c.n += 1; println(c.n) }` are declared and `fun main() { val c = Rc(Counter(0)); val b = Button({ bump(c) }); var i = 0; while (i < 3) { b.onClick(); i += 1 } }` runs under `after line 1: edit main.prism main.prism.v2`, where `main.prism.v2` makes `bump` add 10, with `--check-allocations`
+- **THEN** stdout holds `1`, `11` and `21`, and stderr is exactly `reload: applied main.prism` and `watch: main returned with status 0; waiting for changes`
+
 ## Design Rationale
 
 Decisions from `hot-reload` (planned autonomously on 2026-10-17, implemented and reviewed on 2026-10-18, and logged in `docs/decisions-for-review.md`). How slots, stack checks and top-level storage work is in the Design Rationale of `code-generation`.
@@ -307,3 +314,7 @@ Decisions from `compose-hot-reload` (planned autonomously on 2026-10-18, impleme
 Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the user decided in A4 that there is no `unsafe` layer for now, so hooks serve types wrapping runtime handles, not raw memory):
 
 - **Type fingerprints cover hooks; hook bodies reload like functions** (D12): a reload that edits a hook's body keeps its contract, so its slot is repointed and every later drop or clone runs the new body, whichever code made the value; a reload that adds or removes a hook changes the fingerprint of the type (`drop hook` and `clone hook` written for a type with them, a type without hooks keeping its bytes), so every contract mentioning it changes and values made before are dropped and cloned by glue of the code that made them, as for a changed field. A layout change splits the fingerprint too, so an old value never reaches a hook compiled for another layout. Rejected: representation-only fingerprints (a value made without a hook released by one that acquired nothing, or the reverse leak), refusing reloads that add or remove hooks.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Shares keep their counts across reloads** (apply): a share is an ordinary heap value, so a reload changes no count; a closure whose captures changed (one share inline, two allocated) keeps its old code, descriptor and drop entry for values made before.

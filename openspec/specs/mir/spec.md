@@ -215,7 +215,7 @@ Code after an expression of type `Nothing` MUST NOT be lowered, and every block 
 - **THEN** the body of `f` has no call of `g`
 
 ### Requirement: Calls Name Their Callee
-A call MUST name its callee: a declaration path for an own or imported function, extension or extension property getter, the built-in `clone`, `length`, `get` (a string's character), `Heap` (constructing a box), `unbox`, `print` or `println`, a function-typed place, or a default value's generator. It MUST pass one operand per parameter in parameter order, the receiver first, and be marked composable when its callee is composable.
+A call MUST name its callee: a declaration path for an own or imported function, extension or extension property getter, the built-in `clone`, `length`, `get` (a string's character), `Heap` (constructing a box), `Rc` (constructing a share), `unbox`, `print` or `println`, a function-typed place, or a default value's generator. It MUST pass one operand per parameter in parameter order, the receiver first, and be marked composable when its callee is composable.
 
 #### Scenario: Imported function named by its module
 - **WHEN** `models/user.prism` declares `public fun greet(n: Int): Int = n`, and a file importing `/models/user` declares `fun hello(): Int = greet(1)`
@@ -224,6 +224,10 @@ A call MUST name its callee: a declaration path for an own or imported function,
 #### Scenario: Composable calls are marked
 - **WHEN** `compose fun Label() {}`, `fun log() {}` and `compose fun Screen() { Label(); log() }` are declared
 - **THEN** the body of `Screen` is composable, its call of `Label` is marked composable, and its call of `log` is not
+
+#### Scenario: Share built-ins are calls
+- **WHEN** `fun f(n: Int): Int { val r = Rc(n); val s = r.clone(); return s }` is lowered
+- **THEN** the MIR of `f` calls `builtin Rc<Int>` with the value of `n` into `r`, then `builtin clone` with a receiver borrow of `r` into `s`, and returns a copy of the dereference of `s`
 
 ### Requirement: Receivers Lead the Operands of Calls
 The first operand of a call of an extension, of an extension property getter, or of `clone`, `length`, `get` or `unbox` MUST be the receiver, whose type the path or the built-in names. So MUST the first argument of an extension's or getter's body. No other call has one.
@@ -788,6 +792,13 @@ A borrow or write of a guarded field MUST lower to a located call beginning its 
 - **WHEN** `prism dump-mir` runs on a file declaring `struct Counter { var n: Int }` and `fun h(c: &Counter): Int { c.n += 1; return c.n }`
 - **THEN** the body has no access call
 
+### Requirement: Shares Are Owned Captures Taken by Clone
+A closure value that shares a captured path MUST be built from a move of a temporary that the enclosing body fills, where the closure is built, by the built-in `clone` of a shared receiver borrow of the path's `Rc` place, taking the accesses of that borrow as any borrow does. The closure's capture local MUST be of the `Rc` type, and its body MUST read the rest of the path through it.
+
+#### Scenario: A share capture in MIR
+- **WHEN** `struct Counter { var n: Int }` is declared and `prism dump-mir` runs on `fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }`
+- **THEN** the MIR of `clicker` calls `builtin clone` with a receiver borrow of `*_1` into a temporary and builds the closure value from a move of that temporary, and the closure's body writes the field `n` of the dereference of its capture local
+
 ## Design Rationale
 Decisions from `mir-lowering` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-mir` crate lowering the typed tree to a place-based control-flow graph, with `prism dump-mir` for snapshot tests; the rest decided while proposing, implementing and reviewing the change and logged in `docs/decisions-for-review.md`). The consumers are the borrow checker (`borrowck-moves`, `borrowck-exclusivity`, `borrowck-elision`), drop elaboration, closure conversion, the Cranelift backend, `hot-reload` and `compose-transform`.
 
@@ -942,3 +953,7 @@ Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with t
 Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Field defaults are generators of the constructor path** (D2, D7). Each default is a `BodyOwner::Default` body of `<module>::<Struct>` for the field's index, called as `Callee::Default`, so symbols (`<module>::<Struct>#default(<field>)`), slots, hot-reload contracts, instance planning and the borrow checker's default rule are those of parameter defaults. A construction leaving fields out evaluates its written values in source order, into temporaries when a default borrows them, then calls the omitted fields' generators in field order with shared borrows of the earlier values they read, then builds the struct; one giving every field is lowered as before. Cost: one direct call per omitted field.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A share is taken by `clone`** (D4, apply): the enclosing body borrows the `Rc` place shared, calls the built-in `clone` into a temporary and moves it into the closure value, so the borrow's accesses are those of any borrow; since no share is taken past a `var` field, it crosses no guarded field. `Rc(value)` is the built-in `RcAllocate` (`builtin Rc<T>`). Rejected: a dedicated share instruction.

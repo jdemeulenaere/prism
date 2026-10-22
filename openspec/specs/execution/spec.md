@@ -1239,6 +1239,21 @@ A conflicting access to a guarded field (references, "Writes of Guarded Fields A
 - **WHEN** a program declares `struct Todo { val id: Int, var title: String, var done: Bool }` and `fun Todo.toggle() { done = !done }`, `fun Todo.rename(t: String) { title = t }`, builds `val todos = listOf(Todo(1, "a", false), Todo(2, "b", false))`, runs `for (t in todos) { t.toggle() }`, `todos[1].rename("c")` and prints each item's title and `done` with `--check-allocations`
 - **THEN** stdout is `a true` and `c true`, one per line, and the exit status is 0
 
+### Requirement: Shared Values Are Freed After Their Last Share
+A value in an `Rc` MUST be dropped exactly once, with its hooks, when its last share is dropped, wherever the shares are held (locals, fields, list elements, closures, nullables, top-level values), and its allocation freed. A cycle of shares MUST NOT be freed, and `--check-allocations` MUST report its allocations as leaks.
+
+#### Scenario: Shares held by a list and a closure
+- **WHEN** a program declares `struct Todo { val title: String }` with `operator mut fun Todo.drop() { println("drop $title") }`, builds `val t = Rc(Todo("a"))`, `val xs = listOf(t.clone(), t.clone())` and `val f = { println(t.title) }`, then prints `"start"`, calls `f()` and returns, with `--check-allocations`
+- **THEN** stdout is `start`, `a` and `drop a`, one per line, and the exit status is 0
+
+#### Scenario: A cycle is reported as a leak
+- **WHEN** a program declares `struct Node { var next: Rc<Node>? }` and runs `val a = Rc(Node(null)); a.next = a.clone()` with `--check-allocations`
+- **THEN** stderr holds `allocation check: allocations still live at exit: 1 (` followed by the allocation's size, and the exit status is 102
+
+#### Scenario: Shares in nullables and top-level values
+- **WHEN** a program declares `struct Counter { var n: Int }` and `val GLOBAL = Rc(Counter(5))`, and its `main` runs `GLOBAL.n += 1; val g: Rc<Counter>? = GLOBAL.clone(); val none: Rc<Counter>? = null; println(GLOBAL.n + (g?.n ?: 0) + (none?.n ?: 100))` with `--check-allocations`
+- **THEN** stdout is `112`, and the exit status is 0: the top-level share is dropped by the allocation check with the others
+
 ## Design Rationale
 
 Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
@@ -1351,3 +1366,7 @@ Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, p
 Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Defaults run after the written arguments, once per construction, in field order** (D2). As Kotlin evaluates its arguments before the constructor runs its defaults; the struct owns what they make. Constructions giving every field are unchanged. Found in review: an early exit in a written argument runs no default, and owned defaults are freed exactly once ("Owned defaults are freed once").
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A share's contents are dropped, hooks included, exactly once, after the last share** (D5); cycles are reported by `--check-allocations` as leaks (D6). The review probed early returns, `break`, `when` arms, moves under drop flags, generic instances, unrun closures, lists of shares removed, cleared and cloned, hooks taking new shares through other shared values and cycles broken by a write: every count balanced.

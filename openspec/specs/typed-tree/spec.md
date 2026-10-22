@@ -507,6 +507,13 @@ A struct item with field defaults MUST hold them as the defaults of its construc
 - **WHEN** `prism dump-typed-tree` runs on a file declaring `struct Range2 { val start: Int, val end: Int = start + 10 }` and `fun f(): Range2 = Range2(1)`
 - **THEN** the struct item prints the default of `end` as an addition of the binding `start` and `10`, and the construction in `f` prints the literal `1` for `start` and a default slot for `end`
 
+### Requirement: Share Captures Are Recorded
+A capture that an owning closure takes as a share MUST be recorded with the mode share and the path of the `Rc` it shares, and `prism dump-typed-tree` MUST print it as `share` followed by that path.
+
+#### Scenario: A share capture in the tree
+- **WHEN** `struct Todo { val title: String, var done: Bool }` and `struct Button { val onClick: () -> Unit }` are declared and `prism dump-typed-tree` runs on `fun f(t: Rc<Todo>, c: &Rc<Todo>): Button = Button({ t.done = c.done })`
+- **THEN** the closure's captures print as `share t` and `share *c`, with the reason "stored in a field here"
+
 ## Design Rationale
 Decisions from `typed-tree` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-typed-tree` crate produced by the type checker, with resolved bindings, a type on every node, normalized calls and explicit adjustments; the rest decided while proposing and implementing the change and logged in `docs/decisions-for-review.md`):
 
@@ -590,3 +597,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Field defaults are the constructor's parameter defaults** (D7). A struct item holds `FieldDefaults`: the constructor path `<module>::<Struct>`, one body with a parameter binding and a default slot per field and no value, and each field's inputs, which `StructItem::defaults_function` presents to lowering and validation as a function item; a construction's omitted field is `Argument::Default` in its `ConstructField`, and its evaluation order lists only the written fields. Rejected: new owner and callee variants for field defaults, which would duplicate every match over defaults (codecs, dumps, symbols, records, summaries, instance requests) for no difference in behaviour.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Share captures are a capture mode** (D4): `CaptureMode::Share`, printed `share <path>`, recorded on the path of the `Rc` shared, decided in `captures.rs` before an owning closure's paths merge, so a path that reaches no share keeps its earlier decision. A share a nested owning closure takes is passed to its parent as a path to share.

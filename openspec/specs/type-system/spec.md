@@ -1060,6 +1060,35 @@ A field's default MUST be typechecked against the field's type in a scope holdin
 - **WHEN** `struct A { val n: Int = "s" }`, `struct B { val a: Int = b, val b: Int = 0 }`, `struct C { val s: String, val t: String = s }`, `struct D { val n: Int = remember { 0 } }` and `struct F { val s: String, val f: () -> Int = { s.length } }` are checked, with `/prism/compose/runtime` imported for `D`
 - **THEN** the type checker emits `E4002` for `A`, `E4001` for `B`, `E4017` for `C`, `E4008` for `D`, noting that default values are not composable, and `E4028` for `F`, noting that a default only borrows the earlier fields
 
+### Requirement: Rc Construction
+A call `Rc(value)` MUST construct an `Rc<T>` holding `value`, where `T` is the call's explicit type argument, else the contents' type of the expected `Rc<T>` (or `Rc<T>?`), else the type of `value`. The argument MUST be checked against `T` in a consuming position, and exactly one positional argument MUST be given (`E4004`). The type argument MUST hold no borrow (`E4022`).
+
+#### Scenario: Sharing a value
+- **WHEN** `struct Todo { val id: Int, var done: Bool }` is declared and `fun f(): Rc<Todo> = Rc(Todo(1, false))` and `fun g(): Rc<Int?> = Rc(1)` are checked
+- **THEN** both typecheck, the `1` being converted to `Int?` before it is shared
+
+#### Scenario: Wrong arguments of Rc rejected
+- **WHEN** `fun f(a: Int) { val x = Rc(); val y = Rc(1, 2); val z = Rc<&Int>(&a) }` is checked
+- **THEN** the type checker emits `E4004` for the first two calls and `E4022` for the third
+
+### Requirement: The Name Rc Is Built In
+`Rc` MUST be a built-in type name in scope everywhere, and in call position MUST name the built-in constructor whatever is in scope. A top-level function, struct, enum or `val`, or a type parameter, named `Rc` MUST be rejected with `E4010`, and `Rc` named without a call with `E4001`.
+
+#### Scenario: A declaration named Rc rejected
+- **WHEN** a file declares `struct Rc { val x: Int }`
+- **THEN** the type checker emits `E4010`, saying that the declaration would hide the built-in `Rc`
+
+#### Scenario: Rc named without a call rejected
+- **WHEN** `fun f() { val g = Rc }` is checked
+- **THEN** the type checker emits `E4001` for `Rc`, with help saying that the share constructor can only be called
+
+### Requirement: Rc Types Are Invariant
+`Rc<U>` MUST be assignable to `Rc<T>` only when `U` and `T` are the same type, as for `Heap<T>`. A mismatch MUST be reported like any other, with help saying that the contents can be converted when the share is built.
+
+#### Scenario: Rc types are invariant
+- **WHEN** `fun f(r: Rc<Int>): Rc<Int?> = r` is checked
+- **THEN** the type checker emits `E4005`, with help suggesting that the share be built as an `Rc<Int?>`
+
 ## Design Rationale
 Decisions from `type-checker-core` and `resolve-nominal-type-annotations`:
 
@@ -1209,3 +1238,8 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 - **A field default is a parameter default of the struct's constructor** (D2). It is checked once, in its own file, against the field's type with the struct's type parameters and the earlier fields in scope as shared borrows: never moving them (`E4017`), nor giving them to a closure it returns (`E4028`), never a composable context (`E4008`). Rejected: evaluating defaults inside a constructor function (Prism builds structs in place, and every construction would pay a call), and copying the default's expression into each construction (C++'s default member initializers; importers would check it against imports they may not have). Cost: one check per default, linear.
 - **A hidden field with a default may be left out where it is hidden** (D3). A construction is `E4007` only where a field it gives, or a field without a default it leaves out, is hidden: the hidden field is then made by its own file's generator, so a handle without a default stays unforgeable while a model object with private state is built anywhere. A positional argument landing on a hidden field is `E4007`, whose message suggests naming the fields after it (D8). Rejected: keeping every hidden field out of other files' constructions, which would need a factory function per struct with private state (`library-state`'s `MutableState` among them).
 - **Found in review.** Field defaults run after the written arguments, so a `return`, `break` or `continue` in a written argument runs none; a default's runtime error is located in the default; recursion through generic field defaults is `E4027` in a file and `E6004` across files. The `E4008` and `E4028` notes of a default name constructions and fields as well as calls and parameters.
+
+Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **`Rc<T>` is a built-in type like `Heap<T>`** (D1). Reserved name (`E4010`, `E4001` without a call), constructed by `Rc(value)` with `Heap`'s checking, invariant, borrow-free type argument. Rust-backed because there is no `unsafe` layer to write it in Prism. Rejected: a library struct; the name `Shared<T>`.
+- **`==` compares contents** (D3), as for `Heap<T>` and Kotlin's `==`; identity comparison (`===`) is a follow-up.
