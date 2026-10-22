@@ -16,7 +16,7 @@ A `var` field MUST be a mutable place wherever it is reached: through a shared `
 - **THEN** stdout is `2`
 
 ### Requirement: Borrows of Guarded Fields Hold an Access
-A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to each guarded field its path crosses, exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, from the borrow to the end of its statement, or to the end of the block of the `val` or `var` it initializes when that binding's type can hold a borrow.
+A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes.
 
 #### Scenario: Iterating a field while replacing it through an alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }` and `fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }` run

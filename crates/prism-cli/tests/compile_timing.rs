@@ -1392,6 +1392,29 @@ fn struct_field_defaults(n: usize) -> String {
     source
 }
 
+/// `n` functions borrowing and writing guarded fields through references (D11 of
+/// `mutable-fields-through-references`), each with a borrow bound to a `val` and read, a mutating
+/// call and a write of guarded fields, a loop over one, and a nested block holding a returned
+/// borrow, all taking and ending accesses, every access record tied to its borrow.
+fn guarded_field_accesses(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections\nimport /prism/core\n\
+         struct Bag { var items: List<Int>, var name: String, var count: Int }\n\
+         fun first(b: &Bag): &Int = &b.items[0]\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun f{i}(a: &Bag, b: &Bag) {{\n    val items = &a.items\n    println(items.size)\n    \
+             b.items.add({i})\n    b.name = \"x\"\n    for (x in a.items) {{ b.count += x }}\n    \
+             if (b.count > {i}) {{\n        val s = first(a)\n        println(s)\n    }}\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() { f0(Bag(listOf(1), \"a\", 0), Bag(listOf(1), \"b\", 0)) }\n");
+    source
+}
+
 /// `n` structs with a `private`, a `package` and an unmarked field, each constructed, read,
 /// written and matched by a named pattern in its own file (D10 of `field-visibility`): every
 /// field use pays the visibility lookup.
@@ -1577,6 +1600,12 @@ fn shapes() -> Vec<Shape> {
         shape("extension-properties", true, SIZES, extension_properties),
         shape("field-visibility", true, SIZES, field_visibility),
         shape("struct-field-defaults", true, SIZES, struct_field_defaults),
+        shape(
+            "guarded-field-accesses",
+            true,
+            SIZES,
+            guarded_field_accesses,
+        ),
     ]
 }
 

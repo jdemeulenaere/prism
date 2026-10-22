@@ -1,0 +1,27 @@
+import /prism/collections
+import /prism/core
+
+// The loops of guarded_borrows over a `val` field, which takes no access: their baseline.
+struct Bag { val items: List<Int> }
+
+fun build(): List<Int> {
+    var xs: List<Int> = listOf()
+    for (i in 0..<1000) { xs.add(i) }
+    return xs
+}
+
+fun sum(b: &Bag): Int {
+    var total = 0
+    for (i in 0..<1000) {
+        val items = &b.items
+        total += items[i]
+    }
+    return total
+}
+
+fun main() {
+    val bag = Bag(build())
+    var total = 0
+    for (pass in 0..<10000) { total += sum(bag) }
+    println(total)
+}

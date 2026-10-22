@@ -24,7 +24,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 - [x] 4.1 Add `crates/prism-runtime/src/access.rs`: a thread-local stack of `{ start, size, kind, group }`, `prism_rt_access_begin(address, size, kind, group, location)`, `prism_rt_access_depth()`, `prism_rt_access_end_to(depth)`, the located panic `field accessed while borrowed`; Rust tests for "Accesses in a Rust test".
 - [x] 4.2 Lower `BeginAccess`/`EndAccesses` in `crates/prism-codegen/src/lower.rs` (externals in `externals.rs`), with the field's offset and size from `layout.rs`; restore the depth on every scope exit the MIR marks.
-- [ ] 4.3 Fixtures for every executable references and execution scenario of this change; "A loop over a guarded field" as a MIR-count fixture; a release benchmark of a 1,000-element guarded loop in `crates/prism-cli/tests/` (ignored, like the other benchmarks).
+- [x] 4.3 Fixtures for every executable references and execution scenario of this change; "A loop over a guarded field" as a MIR-count fixture; a release benchmark of a 1,000-element guarded loop in `crates/prism-cli/tests/` (ignored, like the other benchmarks).
 
 ## 5. Compose identities (D10)
 
@@ -33,7 +33,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 6. Records, timing and checks
 
-- [ ] 6.1 Update the `E4003` and `E5006` rows of `openspec/specs/diagnostics/spec.md`, and the run-time errors list of `execution` if it enumerates them.
-- [ ] 6.2 Add the `guarded-field-accesses` shape to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
+- [x] 6.1 Update the `E4003` and `E5006` rows of `openspec/specs/diagnostics/spec.md`, and the run-time errors list of `execution` if it enumerates them.
+- [x] 6.2 Add the `guarded-field-accesses` shape to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
 - [ ] 6.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries; check that the example sessions' frame timings are unchanged (no guarded field in the examples).
 - [ ] 6.4 Keep `docs/decisions-for-review.md` in step with `design.md`.

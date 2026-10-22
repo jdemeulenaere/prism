@@ -1126,7 +1126,10 @@ impl<'a> Graph<'a> {
                 entry
                     .refusal(local.mutable, self.body, types)
                     .map(|reason| Widening {
-                        projections: entry.cut.clone().unwrap_or_else(|| entry.projections.clone()),
+                        projections: entry
+                            .cut
+                            .clone()
+                            .unwrap_or_else(|| entry.projections.clone()),
                         reason,
                     })
             })

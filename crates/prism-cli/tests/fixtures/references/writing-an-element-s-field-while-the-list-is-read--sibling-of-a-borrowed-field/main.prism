@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Inner { var items: List<String>, var name: String }
+struct Outer { var inner: Inner }
+// The borrow holds the access of `items` alone: a write of its sibling `name` meets none, while
+// one of the whole `inner` would.
+fun f(a: &Outer, b: &Outer) { val s = &a.inner.items[0]; b.inner.name = "y"; println(s); println(b.inner.name) }
+fun main() { val o = Outer(Inner(listOf("x"), "n")); f(o, o) }
