@@ -14,14 +14,14 @@ A `var` declaration with a receiver and without `intrinsic` MUST declare a writa
 ## MODIFIED Requirements
 
 ### Requirement: Extension Property Declarations Are Restricted
-An extension property without `intrinsic` MUST have a getter and MUST NOT have an initializer; a `var` one MUST have a setter after its getter, and a `val` one MUST NOT have a setter. A `var` property MUST NOT have a `&mut` type. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
+An extension property without `intrinsic` MUST have a getter and MUST NOT have an initializer; a `var` one MUST have a setter after its getter, and a `val` one MUST NOT have a setter. A `var` property MUST NOT have a `&mut` type. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>`, `Rc<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
 
 #### Scenario: Extension properties without a getter rejected
 - **WHEN** parsing `val String.twice: Int` followed by a newline and `fun f() {}`, `val Int.half: Int = 2`, `var Int.twice: Int get() = 2`, `compose val Int.x: Int get() = 1`, and `val <T, R> List<T>.other: Int get() = 0`
 - **THEN** the parser reports `E2001` for each, the second with help suggesting `get() = 2`, the third saying that a `var` property declares a setter (`set(value) { ... }`), and the last saying that `R` does not occur in the receiver type
 
 #### Scenario: Misplaced setters rejected
-- **WHEN** parsing `val Int.twice: Int get() = 2 set(v) { }`, `var Int.twice: Int set(v) { } get() = 2` and `var Box.r: &mut Int get() = &mut n set(v) { }`
+- **WHEN** parsing `val Int.twice: Int get() = 2 set(v) { }`, `var Int.twice: Int set(v) { } get() = 2`, `var Int.twice: Int get() = 2 set(v) { } set(w) { }` and `var Box.r: &mut Int get() = &mut n set(v) { }`
 - **THEN** the parser reports `E2001` for each
 
 #### Scenario: Property receivers follow extension receivers

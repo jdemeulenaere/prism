@@ -6,6 +6,8 @@ See `proposal.md`. Fourth packet of C9 (`docs/milestone-2-review-notes.md`, agre
 
 **Baseline.** The main specs as of `b2bf7990`, plus `mutable-fields-through-references` (setters write `var` fields through a shared `this`; returned borrows hand their accesses to the caller). Every MODIFIED block was copied from the current main text.
 
+**Reconciliation (apply, 2026-10-22).** Re-based on the main specs after `struct-field-defaults`, `mutable-fields-through-references` and `shared-references` were archived (`7675a3fc`): the syntax block "Extension Property Declarations Are Restricted" now names `Rc<...>` receivers beside `Heap<...>` (`shared-references`), and its misplaced-setter scenario gains two setters; the extension-functions block "An Extension Property Read Calls Its Getter" still matched its main text. The safe-navigation sentence of D4 was dropped: `a?.b = c` is a syntax error for every target (syntax "Pratt Expression Precedence and Associativity"), so `r?.name = v` stays `E2001`, as for a field. Checking the interplay with the run-time field guard of `mutable-fields-through-references` added requirements and fixtures the packet left implicit: a setter's value is evaluated, and its accesses ended when it holds no borrow, before the setter runs, as an assignment's value (its D6), so `b.value += "b"` on a `Box<String>` works while the getter lends the guarded field `stored`; a setter called while a getter's borrow is held fails at run time at the setter's write (`field accessed while borrowed`), the guard doing its job; compound assignments evaluate the receiver once (D7), shown by a receiver that prints; properties on `Rc` receivers are read and written through the share, as fields are; a setter edit reaches the next assignment under `--watch`; and the typed tree shows the setter call (typed-tree "Extension Property Writes Are Setter Calls", D8). A pre-existing consequence of the guard, unchanged here and shared by every extension with a shared receiver: a setter writing a guarded field of a receiver itself reached through a guarded `var` field (`h.box.value = x` with `var box: Box<String>`) holds a shared access to `box` for the call and so fails at the write, as `h.box.put(x)` does today; `library-state` should keep states in `val` fields or behind an indirection. The diagnostics catalog's `E2001` and `E4003` rows are updated with the implementation.
+
 **Dependencies.** Needs `mutable-fields-through-references`. `library-state` uses it for `MutableState<T>.value`.
 
 Current state:
@@ -50,9 +52,9 @@ Rejected: **a `mut` receiver for setters**: a property assigned through a shared
 
 ### D4. Assignments call the setter; compound assignments read then write (autonomous)
 
-`r.name = v`, where `name` resolves to a writable extension property of `r`'s type (fields and members first, as for reads), calls the setter with a shared borrow of `r` and `v` checked against the setter's parameter type in a consuming position. `r.name op= v` evaluates `r` once, reads through the getter (copied out when the property's type is a reference to a `Copy` value), applies the operator, and calls the setter; the getter's accesses end before the setter runs when the value holds no borrow (`mutable-fields-through-references` D6). Safe navigation (`r?.name = v`) calls the setter only when `r` is not null. Assigning a property without a setter stays `E4003` ("has no setter"), with help naming `set(value)`.
+`r.name = v`, where `name` resolves to a writable extension property of `r`'s type (fields and members first, as for reads), calls the setter with a shared borrow of `r` and `v` checked against the setter's parameter type in a consuming position. `r.name op= v` evaluates `r` once (D7), reads through the getter (copied out when the property's type is a reference to a `Copy` value), applies the operator, and calls the setter; the getter's accesses end before the setter runs when the value holds no borrow (`mutable-fields-through-references` D6), because the setter's value is evaluated in a scope of its own, as an assignment's value is. Assigning a property without a setter stays `E4003` ("has no setter"), with help naming `set(value)`. A safe-navigation target stays `E2001` (reconciliation).
 
-**Compile-time cost.** One property lookup per assignment target that is not a field, as reads do.
+**Compile-time cost.** One property lookup per assignment target that is not a field, as reads do, and only when the name has a setter somewhere in the file's tables.
 
 ### D5. ABI and formatting (autonomous)
 
@@ -61,6 +63,22 @@ An exported `var` property records its setter's presence and parameter type in i
 ### D6. Costs (autonomous summary)
 
 Compile time: one clause per declaration, one lookup per assignment target, linear; the `extension-properties` shape gains a write and a compound assignment per function. Run time: an assignment is one call; a compound assignment two.
+
+### D7. A compound assignment binds its receiver once (autonomous, apply)
+
+`r.name op= v` is a block `{ val recv = &r; recv.name = recv.name op v }` in the typed tree, the local a shared borrow of the receiver reached through its references, boxes and shares, so the getter and the setter see one receiver and a computed one (`pick(c).count += 1`) runs once, as in Kotlin. The borrow lasts the statement, as a method call's receiver borrow does.
+
+Rejected: **reading a variable path twice and rejecting other receivers**, as indexed compound assignments do (`a[i] += v` needs a variable or field path): simpler, but `xs[0].count += 1` would need a local, and a path through a getter would run that getter twice.
+
+**Compile-time cost.** One local and one borrow per compound property assignment.
+
+### D8. The setter is an extension function named `name#set` (autonomous, apply)
+
+The setter is checked, lowered and compiled as an extension function whose name is the property's with `#set` after it (`main::Counter.count#set`), kept in the extension table under that name, as a `mut` accessor is under `get#mut` (D9 of `operator-conventions`): no source can name it, so it never clashes with a function, and it gets a symbol, a function-table slot and generic instances like any extension, so hot reload swaps it with no new mechanism. An importer derives the setter's entry from the property's ABI entry (`var`), whose module must be the getter's: a setter of another module never pairs with a getter. The call is marked as an assignment (`SpelledOperator::Assign`, printed `operator =`), which tells MIR lowering to give its value a scope of its own.
+
+Rejected: **a `PropertyWrite` node in the typed tree**: every later stage (captures, borrow checking, the compose transform, MIR) would need a case for what is a call.
+
+**Compile-time cost.** One more extension per writable property; none per use.
 
 ## Risks / Trade-offs
 

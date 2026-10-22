@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `syntax`, `extension-functions`, `compilation-and-abi`, `formatting` and `execution` in `openspec/specs/` and the landed code of `mutable-fields-through-references`, re-base the MODIFIED blocks, and get `openspec validate writable-extension-properties --strict` clean with no INFO lines.
+- [x] 1.1 Re-read `syntax`, `extension-functions`, `compilation-and-abi`, `formatting` and `execution` in `openspec/specs/` and the landed code of `mutable-fields-through-references`, re-base the MODIFIED blocks, and get `openspec validate writable-extension-properties --strict` clean with no INFO lines.
 
 ## 2. Syntax and formatting (D1, D2, D5)
 
@@ -14,17 +14,17 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 ## 3. Checking (D2 to D4)
 
 - [ ] 3.1 In `crates/prism-typechecker/src/checker.rs`, check setter bodies as extension bodies with a shared receiver and one parameter (the property's type, or `T` for `&T`), not composable; register writable properties in the extension table with their setter.
-- [ ] 3.2 Type assignments, compound assignments and safe-navigation assignments whose target is a writable property as setter calls (a `PropertyWrite` node or a normalized call in `crates/prism-typed-tree/src/tree.rs`), keep `E4003` with help for properties without setters.
-- [ ] 3.3 Fixtures: "A property written through its setter", "A reference-typed property replaces its value", "A setter writes var fields through its shared receiver".
+- [ ] 3.2 Type assignments and compound assignments whose target is a writable property as setter calls (a `PropertyWrite` node or a normalized call in `crates/prism-typed-tree/src/tree.rs`), keep `E4003` with help for properties without setters.
+- [ ] 3.3 Fixtures: "A property written through its setter", "A reference-typed property replaces its value", "A property assigned through a share", "A setter called while a getter's borrow is held", "A compound assignment through a getter lending a guarded field", "A compound assignment evaluates its receiver once", "A setter writes var fields through its shared receiver", "A setter parameter of another type rejected", "A property write in the typed tree".
 
 ## 4. ABI, lowering and code (D3, D5)
 
 - [ ] 4.1 Export setters in `crates/prism-abi/src/signature.rs` (presence and parameter type, hashed; `prism abi` prints `var`); ingest them for importers.
 - [ ] 4.2 Lower setter bodies and calls in `crates/prism-mir` and give setters symbols and function-table slots in `crates/prism-codegen`, so a reload swaps them.
-- [ ] 4.3 Fixtures: "A setter body is not part of the ABI", "Adding a setter changes the ABI", "Setters run in order".
+- [ ] 4.3 Fixtures: "A setter body is not part of the ABI", "Adding a setter changes the ABI", "Setters run in order", "A setter edit reaches the next assignment".
 
 ## 5. Timing and checks
 
 - [ ] 5.1 Add a write and a compound assignment of a property per function to the `extension-properties` shape of `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
 - [ ] 5.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries.
-- [ ] 5.3 Add `private set` and member properties to `ROADMAP.md` as follow-ups; keep `docs/decisions-for-review.md` in step with `design.md`.
+- [ ] 5.3 Update the `E2001` and `E4003` rows of `openspec/specs/diagnostics/spec.md`; add `private set` and member properties to `ROADMAP.md` as follow-ups; keep `docs/decisions-for-review.md` in step with `design.md`.
