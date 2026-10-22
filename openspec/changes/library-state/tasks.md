@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `compose`, `type-system`, `standard-library`, `typed-tree`, `mir`, `code-generation`, `references`, `syntax`, `formatting`, `compilation-and-abi`, `execution` and `system-invariants` in `openspec/specs/` and the landed code of every earlier C9 packet; re-base the MODIFIED blocks (compose "The Compose Runtime Module", standard-library "Library Annotations" and execution "Live Runtime Objects Are Reported" were modified by `composable-arguments-outlive`), and get `openspec validate library-state --strict` clean with no INFO lines.
+- [x] 1.1 Re-read `compose`, `type-system`, `standard-library`, `typed-tree`, `mir`, `code-generation`, `references`, `syntax`, `formatting`, `compilation-and-abi`, `execution` and `system-invariants` in `openspec/specs/` and the landed code of every earlier C9 packet; re-base the MODIFIED blocks (compose "The Compose Runtime Module", standard-library "Library Annotations" and execution "Live Runtime Objects Are Reported" were modified by `composable-arguments-outlive`), and get `openspec validate library-state --strict` clean with no INFO lines.
 
 ## 2. Generic compiler pieces (D5 to D7)
 

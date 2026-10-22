@@ -1,9 +1,13 @@
 ## MODIFIED Requirements
 
-### Requirement: State Errors Are Runtime Errors at the Access
+### Requirement: State Errors End the Program Where They Happen
 The runtime errors of state, `state written during composition` and `state created during composition outside remember`, raised by the state library, and `field accessed while borrowed` for its values, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the program's access, write or creation that failed.
 
-#### Scenario: Location of a stale access
+#### Scenario: Location of a write during composition
+- **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` with the write on line 8 at column 5, and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101
+
+#### Scenario: Location of a creation during composition
 - **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 9, `mutableStateOf(0)` starting at column 13
 - **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:9:13`, each followed by a newline, and the exit status is 101
 
@@ -15,14 +19,14 @@ A state object held by a struct, a list element or a local MUST be created, read
 - **THEN** stdout is `true` and `0`, one per line, and the exit status is 0
 
 ### Requirement: Live Runtime Objects Are Reported
-Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, observation records, handlers and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `observation records`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be reported.
+Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, observation records, handlers (registrations) and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `observation records`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be.
 
 #### Scenario: A leaked group, cell and node are reported
 - **WHEN** a Rust test leaks one group, one observation record and one node through the runtime's test hooks, with no composition live, and runs the program's finish report
 - **THEN** the report is exactly the lines `allocation check: groups still live at exit: 1`, `allocation check: observation records still live at exit: 1` and `allocation check: nodes still live at exit: 1`
 
 #### Scenario: A leaked handler is reported
-- **WHEN** a Rust test registers one handler outside a pass through the runtime's test hooks and never releases it, with no composition live, and runs the program's finish report
+- **WHEN** a Rust test keeps one value for a group through the runtime's test hooks and never releases it, with no composition live, and runs the program's finish report
 - **THEN** the report is exactly the line `allocation check: handlers still live at exit: 1`
 
 #### Scenario: An app that ends cleanly reports nothing

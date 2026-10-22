@@ -11,6 +11,18 @@
 - **WHEN** a file that does not import `/prism/compose/runtime` declares `struct MutableState<T> { var v: T }` and `fun main() { val s = MutableState(1); s.v = 2; println(s.v) }`
 - **THEN** it runs and prints `2`: nothing in the compiler names the library's state types
 
+#### Scenario: State declarations are imported
+- **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val count = remember { mutableStateOf(0) }; SideEffect { } }` and `public fun counter(): MutableState<Int> = mutableStateOf(0)`
+- **THEN** it typechecks, and `prism abi` writes the signature of `counter` as `public fun counter(): MutableState<Int>`
+
+#### Scenario: Assigning the value of a read-only handle
+- **WHEN** `fun f(s: &State<Int>) { s.value = 1 }` is checked
+- **THEN** the type checker emits `E4003`, saying that `value` has no setter
+
+#### Scenario: A state of an Int is not Copy
+- **WHEN** `fun g(s: MutableState<Int>): Int { val a = s; val b = s; return 1 }` is checked
+- **THEN** the borrow checker emits `E5001` at the second `s`: `MutableState<Int>` holds a `State<Int>`, which holds an `Rc<Int>` and an observation record, neither of them `Copy`
+
 ### Requirement: Embedded Fields
 A library struct MAY annotate one `val` field `@Embedded`: a borrow of the struct then converts to a borrow of that field where the field's type is expected, and lookups that miss on the struct continue on the field's type (type-system, "Mutable State Handles Convert to Read-Only Ones", "Lookups on a Mutable Handle Fall Back to State"). A workspace file using `@Embedded` MUST be `E3002`; two embedded fields, or one on a `var` field, MUST be `E4029`.
 
@@ -50,11 +62,11 @@ A library getter returning a borrow MAY be annotated `@ObservableRead` (`E3002` 
 ## MODIFIED Requirements
 
 ### Requirement: Library Annotations
-The library MAY use six annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, `@DrivesComposition` on a function that is not composable, `@Embedded` on a struct's `val` field ("Embedded Fields"), `@TrackCaller` on a function or accessor ("Caller Tracking") and `@ObservableRead` on a function or getter returning a borrow ("Observable Reads"). A struct annotated `@Keeper` MUST be a keeper (references, "Weak Captures Keep Their States Borrowed"). Calling a `@DrivesComposition` function in a composable context MUST be `E4030`. The compiler MUST find these properties only through the annotations.
+The library MAY use six annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, `@DrivesComposition` on a plain function, `@Embedded` on a struct's `val` field ("Embedded Fields"), `@TrackCaller` on a function, an external or an extension property ("Caller Tracking") and `@ObservableRead` on an extension property whose type is a reference ("Observable Reads"). A `@Keeper` struct (`Composition`, `Modifier`) MUST hold the borrows of the arguments of the call returning it (references, "Values Built From Callbacks Hold Them"). Calling a `@DrivesComposition` function in composable code MUST be `E4030`. Only the annotations give these properties.
 
 #### Scenario: A keeper declared by its annotation
-- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `public fun hold(content: attached () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`
-- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the weak capture of `s` and the later use of `h`
+- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `@DrivesComposition public fun hold(content: () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`
+- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's borrow of `s` and the later use of `h`
 
 #### Scenario: A function that drives compositions
 - **WHEN** a library test module `/prism/test` declares `@DrivesComposition public fun drive(): Unit {}`, and a workspace file importing it declares `compose fun Screen() { drive() }` and `fun later() { drive() }`
@@ -68,13 +80,17 @@ The library MAY use six annotations: `@ExplicitGroupsComposable` on a `compose f
 
 ### Requirement: The Value of a State Is Typed by Its Own Rule
 **Reason**: `value` is an ordinary property of the library, typed as any property.
-**Migration**: None.
+**Migration**: Assigning `value` on a `&State<T>` stays `E4003`, as an extension property without a setter ("The State Library", scenario "Assigning the value of a read-only handle").
 
 ### Requirement: Intrinsic Structs
 **Reason**: The catalog held only `State` and `MutableState`, now library structs; `intrinsic struct` is removed.
 **Migration**: None.
 
+### Requirement: Writable Intrinsic Properties
+**Reason**: No writable intrinsic property remains once `MutableState<T>.value` is written in Prism; `intrinsic var` is removed (syntax, "Intrinsic Writable Properties").
+**Migration**: None.
+
 ### Requirement: Intrinsic Structs Have No Conditional Markers
 **Reason**: No intrinsic struct remains; `MutableState<Int>` is not `Copy` because it holds a field that is not.
-**Migration**: The scenario "A state of an Int is not Copy" holds through the struct's fields.
+**Migration**: The scenario "A state of an Int is not Copy" moves to "The State Library" and holds through the struct's fields.
 

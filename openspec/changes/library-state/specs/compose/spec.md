@@ -130,6 +130,85 @@ The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composi
 - **WHEN** a file declares `fun mutableStateOf(n: Int): Int = n + 1` and `fun main() { println(mutableStateOf(1)) }`
 - **THEN** it runs and prints `2`: the call resolves to the file's own `mutableStateOf`
 
+### Requirement: Every Restartable Composable Can Skip
+A composable returning `Unit` with only keepable parameters MUST be skippable. It MUST keep its arguments in its group's slots (`Copy` values by copy, references by address) and skip its body when each is the same as the kept one (by `==`, by address, or by its caller's bits) and its scope is valid, cloning and comparing no contents.
+
+#### Scenario: Equal arguments skip the body
+- **WHEN** `compose fun Badge(n: Int) { println("badge") }`, `fun screen(): compose () -> Unit = { Badge(1) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run
+- **THEN** `badge` is printed only on the first composition
+
+#### Scenario: Changed arguments run the body
+- **WHEN** `compose fun Badge(n: Int) { println("badge $n") }`, `fun screen(n: Int): compose () -> Unit = { Badge(n) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(1)); c.setContent(screen(2)) }` run
+- **THEN** stdout is `badge 1` and `badge 2`
+
+#### Scenario: Handler capturing a Copy value is stable
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }`, `fun screen(id: Int): compose () -> Unit = { Plus(onClick = { println(id) }) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(1)); c.setContent(screen(2)) }` run
+- **THEN** `plus` is printed twice: the second pass builds a closure equal to the kept one, which keeps its address, and the third one with another capture
+
+#### Scenario: Handler capturing a state handle is stable
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(count: &MutableState<Int>, tick: &State<Int>) { println("screen ${tick.value}"); Plus(onClick = { count.value += 1 }) }` are declared and `fun main() { val count = mutableStateOf(0); val tick = mutableStateOf(0); val c = composition { Screen(count, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`: the closure rebuilt with a pointer to the same `count` equals the kept one, so `Plus` skips
+
+#### Scenario: A handler owning a String is never kept
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }`, `fun screen(): compose () -> Unit = { val s = "a" + "b"; Plus(onClick = { println(s) }) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run with `--check-allocations`
+- **THEN** `plus` is printed twice, and the exit status is 0
+
+#### Scenario: String parameters are always changed
+- **WHEN** `compose fun Title(s: String) { println("title") }`, `fun screen(): compose () -> Unit = { Title("a") }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run
+- **THEN** `title` is printed twice
+
+#### Scenario: A handler copying a field of a borrowed parameter is stable
+- **WHEN** `struct Item { val id: Int, val title: String }`, `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun ItemRow(item: &Item, tick: &State<Int>) { println("row ${tick.value}"); Plus(onClick = { println(item.id) }) }` are declared and `fun main() { val item = Item(1, "a" + "b"); val tick = mutableStateOf(0); val c = composition { ItemRow(item, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `row 0`, `plus`, `row 1` and `true`, and the exit status is 0: the closure holds only a copy of `item.id`, so the rebuilt closure equals the kept one and `Plus` skips
+
+#### Scenario: A borrowed state is compared by identity
+- **WHEN** `compose fun Label(s: &State<Int>) { println("label ${s.value}") }` and `compose fun Screen(a: &State<Int>, b: &State<Int>, pick: &State<Int>) { println("screen ${pick.value}"); Label(if (pick.value > 1) b else a) }` are declared and `fun main() { val a = mutableStateOf(1); val b = mutableStateOf(2); val pick = mutableStateOf(0); val c = composition { Screen(a, b, pick) }; pick.value = 1; println(c.recompose()); pick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `label 1`, `screen 1`, `true`, `screen 2`, `label 2` and `true`, one per line: `Label` skips while it is given the same state, and runs when it is given another
+
+#### Scenario: A list's rows skip until the list changes
+- **WHEN** `compose fun Row(s: &String) { println("row $s") }` and `compose fun Rows(items: &SnapshotStateList<Rc<String>>, tick: &State<Int>) { println("rows ${tick.value}"); for (s in items) { Row(s) } }` are declared and `fun main() { val items = mutableStateListOf(Rc("a"), Rc("b")); val tick = mutableStateOf(0); val c = composition { Rows(items, tick) }; tick.value = 1; println(c.recompose()); items.add(Rc("c")); println(c.recompose()); tick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `rows 0`, `row a`, `row b`, `rows 1`, `true`, `rows 1`, `row c`, `true`, `rows 2` and `true`, one per line, and the exit status is 0: each row keeps a share of its item and skips while it is given the same one, so the append runs only the new row
+
+### Requirement: A Scope Restarted Alone Finds Its Arguments Alive
+A restart scope recomposed alone MUST be called with the arguments it kept, and each kept reference MUST point at a live value of its type: a change that releases or moves what it points at MUST happen in a pass that runs or removes an enclosing scope first, which passes the composable new arguments or removes it, and releases the old value only at the end of that pass.
+
+#### Scenario: A composable restarts alone from a durable argument
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(n: &MutableState<Int>) { val s = remember { "a" + "b" }; println("screen"); Show(s, n) }` are declared and `fun main() { val n = mutableStateOf(0); val c = composition { Screen(n) }; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `show ab 0`, `show ab 1` and `true`, one per line, and the exit status is 0
+
+#### Scenario: A shared item kept while its list changes
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(items: &SnapshotStateList<Rc<String>>, n: &MutableState<Int>) { println("screen ${items.size}"); if (items.size > 0) { Show(items[0], n) } }` are declared and `fun main() { val items = mutableStateListOf(Rc("a" + "b")); val n = mutableStateOf(0); val c = composition { Screen(items, n) }; items.add(Rc("c" + "d")); n.value = 1; println(c.recompose()); items.removeAt(0); n.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 1`, `show ab 0`, `screen 2`, `show ab 1`, `true`, `screen 1`, `show cd 2` and `true`, one per line, and the exit status is 0: `Show` keeps a share of its item whatever the list becomes, and its parent runs first and passes it another share
+
+#### Scenario: A borrow of a removed remembered value is never restarted
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(on: &MutableState<Bool>, n: &MutableState<Int>) { println("screen"); if (on.value) { val s = remember { "a" + "b" }; Show(s, n) } }` are declared and `fun main() { val on = mutableStateOf(true); val n = mutableStateOf(0); val c = composition { Screen(on, n) }; on.value = false; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `show ab 0`, `screen` and `true`, one per line, and the exit status is 0
+
+### Requirement: Hooks of Values a Composition Releases Run After the Pass
+A remembered or kept value with a drop hook that a pass releases MUST run its hook when the pass releases it, after the pass has ended, in the release order. A state's value with a drop hook MUST run it when the state drops its value: at once when no composition has read it since it was last written, else once every composition that read it has ended its next pass (standard-library, "Observable Reads"). Such hooks run outside composition, as handlers do: a state they write invalidates its readers for the next pass.
+
+#### Scenario: A remembered value's hook runs when its group leaves
+- **WHEN** `struct Noisy { val name: String }`, `operator mut fun Noisy.drop() { println("drop " + name) }`, `val Visible: MutableState<Bool> = mutableStateOf(true)` and `compose fun Kept() { val n = remember { Noisy("kept") }; println("composed " + n.name) }` are declared, and `fun main() { val c = composition { if (Visible.value) { Kept() } }; Visible.value = false; c.recompose(); println("done") }` runs with `--check-allocations`
+- **THEN** it prints `composed kept`, `drop kept` and `done`, and exits with status 0
+
+#### Scenario: A state's value runs its hook when its cell is freed
+- **WHEN** with that `Noisy` and `Visible`, `compose fun Held() { val s = remember { mutableStateOf(Noisy("held")) }; println("composed") }` and `fun dispose(c: Composition) {}` are declared, and `fun main() { val c = composition { if (Visible.value) { Held() } }; Visible.value = false; c.recompose(); println("removed"); dispose(c); println("done") }` runs with `--check-allocations`
+- **THEN** it prints `composed`, `drop held`, `removed` and `done`: no composition read the state, so the pass that removes `Held` drops it with its value while it releases the group
+
+### Requirement: State Whose Type Changed Is Reset
+After a reload, a slot whose type fingerprint differs from the type the new code reads MUST be discarded at the end of the pass, dropping its value and the states it owns, and the new code MUST compute its value again. Every other slot MUST keep its value.
+
+#### Scenario: Changing a remembered type resets that state only
+- **WHEN** `compose fun Screen() { Column { Counter(); Likes() } }` runs headless under `--watch` and `--check-allocations`, `Likes` remembering its own `mutableStateOf(0)` shown as `Likes: <n>` with a `like` button, the script clicks `+` twice and `like` once, edits `Counter`'s state to `remember { mutableStateOf("") }` shown as `Name: ${c.value}`, and dumps
+- **THEN** the dump shows `Name: ` and `Likes: 1`, and the session exits with status 0: the old state was freed
+
+### Requirement: State Whose Type Is Unchanged Survives a Reload
+A group whose key matches after a reload MUST keep its slots. A remembered value, a state included, whose type fingerprint is unchanged MUST keep its value, even when its calculation was edited.
+
+#### Scenario: Editing a remember calculation keeps the value
+- **WHEN** the counter screen, run headless under `--watch`, gets the script `click "+"` twice, then an edit of `remember { mutableStateOf(0) }` to `remember { mutableStateOf(10) }`, then `dump`
+- **THEN** the dump holds the text node reading `Count: 2`
+
 ## REMOVED Requirements
 
 ### Requirement: Writing a Value

@@ -13,8 +13,8 @@ A call of a function annotated `@TrackCaller` MUST pass the location of the call
 **Reason**: States are library structs, laid out as any struct (their value inline, then their observation word).
 **Migration**: None.
 
-### Requirement: Intrinsic State Handles Travel as Words
-**Reason**: There are no intrinsic state handles.
+### Requirement: State Objects Travel as Words
+**Reason**: There are no intrinsic state handles: a state object is a struct, passed as any struct of its layout.
 **Migration**: None.
 
 ### Requirement: State Operations Call the Compose Runtime
