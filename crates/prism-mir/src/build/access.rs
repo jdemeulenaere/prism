@@ -431,7 +431,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Whether the expression `id` borrows a place through a guarded field outside closures,
+    /// Whether the expression `id` borrows a place through a guarded field outside closures, or
+    /// calls a function whose result can hold a borrow and so the accesses it hands over,
     /// memoized so that each node is visited once per body: a call whose operands do ends their
     /// accesses with itself when its result holds no borrow (D6).
     pub(super) fn borrows_guarded_field(&mut self, id: ExpressionId) -> bool {
@@ -448,6 +449,9 @@ impl Builder<'_> {
                 guarded || self.borrows_guarded_field(base)
             }
             ExpressionKind::Closure { .. } => false,
+            // A call whose result can hold a borrow may hand the accesses its callee took over
+            // to this body (D5), as a getter lending a guarded field does.
+            ExpressionKind::Call(_) if holds_reference(&self.expression(id).ty) => true,
             kind => {
                 let mut statements = Vec::new();
                 kind.children(&mut statements)

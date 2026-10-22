@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Cells { var items: List<String> }
+
+fun Cells.first(): &String = &items[0]
+
+fun Cells.replaceFirst(value: String) {
+    items[0] = value
+}
+
+fun main() {
+    val c = Cells(listOf("a"))
+    c.replaceFirst(c.first() + "!")
+    println(c.first())
+}

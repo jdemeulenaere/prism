@@ -243,10 +243,11 @@ impl Builder<'_> {
             // is any argument that holds no borrow and borrows a guarded field to compute its
             // value: `s.rename(s.name + "!")` reads `name` before `rename` writes it.
             let setter_value = call.operator == Some(SpelledOperator::Assign) && index + 1 == count;
-            if setter_value
-                || (holds_no_borrow(&self.expression(value).ty)
-                    && self.borrows_guarded_field(value))
-            {
+            let argument_ty = &self.expression(value).ty;
+            // A keeper (a `Modifier`) holds the borrows of the calls that made it, which the
+            // accesses taken for it may protect.
+            let isolable = holds_no_borrow(argument_ty) && !argument_ty.contains_keeper(self.types);
+            if setter_value || (isolable && self.borrows_guarded_field(value)) {
                 operands[index] = Some(self.isolated_argument(value, borrowed_by_default));
                 continue;
             }

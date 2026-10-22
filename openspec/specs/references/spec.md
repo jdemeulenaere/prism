@@ -982,6 +982,10 @@ A borrow of a guarded field, or a returned borrow holding accesses, that is used
 - **WHEN** `struct Sub { var name: String }`, `struct Model { var sub: Sub }` and `fun Sub.rename(n: String) { name = n }` are declared and `fun main() { val m = Model(Sub("a")); m.sub.rename(m.sub.name + "!"); m.sub.rename("${m.sub.name.length}"); println(m.sub.name) }` runs with `--check-allocations`
 - **THEN** stdout is `2`, and the exit status is 0
 
+#### Scenario: An argument computed from a returned borrow
+- **WHEN** `struct Cells { var items: List<String> }`, `fun Cells.first(): &String = &items[0]` and `fun Cells.replaceFirst(value: String) { items[0] = value }` are declared and `fun main() { val c = Cells(listOf("a")); c.replaceFirst(c.first() + "!"); println(c.first()) }` runs with `--check-allocations`
+- **THEN** stdout is `a!`, and the exit status is 0: the access `first` hands over ends with the argument, before `replaceFirst` writes the element it lent
+
 ### Requirement: A Borrow of a Guarded Field Cannot Outlive Its Access
 A borrow of a guarded field, or a reference derived from one, used after the scope of its access ended MUST be rejected by the borrow checker with `E5006`, saying that the borrow outlives the field's access and labelling the end of the statement or block that ends it. Conflicts between a write or mutable borrow of a `var` field through a shared reference and a live borrow of an overlapping place in the same body MUST be rejected statically (`E5003`, `E5004`).
 
