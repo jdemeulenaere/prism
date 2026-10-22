@@ -69,6 +69,10 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 - **WHEN** a headless app declares `compose fun Label(count: &State<Int>) { Text("count ${count.value}") }` and a screen remembering `val count = remember { mutableStateOf(0) }` that composes `Button(onClick = { count.value += 1 }) { Text("+") }` and `Label(count)`, and its script is `dump recompositions`, `click "+"`, `dump recompositions` and `dump`, under `--check-allocations`
 - **THEN** it checks with no diagnostic and exits with status 0, the second section lists `ran 1 skipped 0` for `Label` alone, and the dump shows the text `count 1`
 
+#### Scenario: A remembered model's methods in callbacks
+- **WHEN** a headless app declares `struct CounterModel { val count: MutableState<Int> = mutableStateOf(0) }` with `fun CounterModel.inc() { count.value += 1 }` and `fun CounterModel.dec() { count.value -= 1 }`, and composes `compose fun Counter() { val counter = remember { CounterModel() }; Row { Button(onClick = { counter.dec() }) { Text("-") }; Text("${counter.count.value}"); Button(onClick = { counter.inc() }) { Text("+") } } }`, and its script is `click "+"`, `click "+"`, `click "-"`, `click "+"` and `dump`, under `--check-allocations`
+- **THEN** it exits with status 0, and the dump shows the text `2` between the buttons `-` and `+`
+
 ### Requirement: Layout Composables
 `/prism/compose/layout` MUST declare `Column(modifier, verticalArrangement, horizontalAlignment, content)`, `Row(modifier, horizontalArrangement, verticalAlignment, content)` and `Box(modifier, contentAlignment, content)`, each with the defaults `Modifier`, `Arrangement.Top` or `Arrangement.Start`, and `Alignment.Start`, `Alignment.Top` or `Alignment.TopStart`, and a composable content lambda with the receiver `ColumnScope`, `RowScope` or `BoxScope` as the last parameter.
 
@@ -80,7 +84,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 `Text(text: &String, modifier = Modifier, color = Color.Unspecified, fontSize = TextUnit.Unspecified, style = MaterialTheme.typography.bodyLarge)` MUST show its text in one text node, through `BasicText`. The text MUST be borrowed, so literals, templates and a state's contents in a composable context pass without a clone. A specified `color` or `fontSize` MUST take precedence over the style's, and an unspecified font size MUST be 16.
 
 #### Scenario: Text of a state's string
-- **WHEN** `compose fun Name(name: &State<String>) { Text(name.value.clone()); Text("Hello ${name.value}") }` is checked (a state's value is replaced by a write, so a composable is given a clone of it or a template, which the composition keeps, `composable-arguments-outlive`)
+- **WHEN** `compose fun Name(name: &State<String>) { Text(name.value); Text("Hello ${name.value}") }` is checked (a state's value is read through its durable getter, and a written value is kept for the compositions that read it, `library-state`)
 - **THEN** the file typechecks, without `E4017`
 
 #### Scenario: An explicit colour wins over the style
@@ -112,7 +116,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 `TextField(value: &String, onValueChange, modifier = Modifier, enabled = true, textStyle = MaterialTheme.typography.bodyLarge)` MUST be a `BasicTextField` whose modifier is the caller's followed by `defaultMinSize(minWidth = 200.dp)`, a frame of `#FF79747E` and `#FF6750A4`, and `padding(8.dp)`. A text field node MUST show one unwrapped line of `value`, and only `value`: an edit calls `onValueChange` with the new text, and the field changes when the program passes a new `value`.
 
 #### Scenario: Typing into a text field
-- **WHEN** a headless app of 400 × 300 composes `compose fun Form() { val name = remember { mutableStateOf("") }; Column { TextField(value = name.value.clone(), onValueChange = { name.value = it }); Text("Hello ${name.value}") } }`, and its script is `click 100 18`, `type "ab"`, `key backspace`, `type "c"` and `dump`
+- **WHEN** a headless app of 400 × 300 composes `compose fun Form() { val name = remember { mutableStateOf("") }; Column { TextField(value = name.value, onValueChange = { name.value = it }); Text("Hello ${name.value}") } }`, and its script is `click 100 18`, `type "ab"`, `key backspace`, `type "c"` and `dump`
 - **THEN** stdout is the lines `window 400x300`, `  column #1 0,0 200x56`, `    textfield #2 0,0 200x36 "ac" focused defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)` and `    text #3 0,36 64x20 "Hello ac"`
 
 #### Scenario: A field the program does not update
@@ -222,7 +226,7 @@ A composable parameter of type `Modifier` MUST be stable, so a skippable composa
 - **THEN** stdout is `hit` once
 
 #### Scenario: A text field is hit where it is drawn
-- **WHEN** a headless app of 400 × 300 composes `TextField(name.value.clone(), { name.value = it }, modifier = Modifier.offset(x = 150.dp))` and its script is `click 50 18`, `dump`, `click 250 18`, `type "a"` and `dump`
+- **WHEN** a headless app of 400 × 300 composes `TextField(name.value, { name.value = it }, modifier = Modifier.offset(x = 150.dp))` and its script is `click 50 18`, `dump`, `click 250 18`, `type "a"` and `dump`
 - **THEN** the first dump holds `textfield #1 0,0 200x36 offset(150,0) defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)`, unfocused, and the second `textfield #1 0,0 200x36 "a" focused offset(150,0) defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)`
 
 ### Requirement: Weights Share the Remaining Space of a Row or Column
@@ -965,3 +969,8 @@ Decisions from `hoisted-state` (review item C8's decisions (a), (b) and (d), agr
 Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **Registrations refer to function references** (D10, D12 Rule C). `clickable`, `toggleable`, `Modifier.layout` and the text field's handler register a function reference with the group open at the call, matched by position and the referent's address; the node names the registration, and `ui misuse: stale modifier handler` stays as a safety net no program code can reach.
+
+Decisions from `examples-with-model-objects` (C9's last packet, decided while applying it and logged in `docs/decisions-for-review.md`):
+
+- **Scenarios read a state's string without a copy** (D5). "Text of a state's string", "Typing into a text field" and "A text field is hit where it is drawn" pass `name.value` itself, as Compose code does: since `library-state` a state's getter is durable and a written value is kept for the compositions that read it, so the `.clone()` those scenarios wrote is no longer needed. Rejected: keeping the copies, which would teach a workaround.
+- **The user's counter sketch is a scenario** (D6). "A remembered model's methods in callbacks" (`CounterModel` with `inc` and `dec`, buttons in a `Row` calling them, the count shown through `counter.count.value`) runs headless under the allocation check, so the shape the user asked for keeps compiling; the counter app keeps `Count: <n>` and `Reset` for its sessions. Rejected: rewriting the counter app as the sketch.

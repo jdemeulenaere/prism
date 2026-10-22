@@ -1071,7 +1071,7 @@ A reference argument of a composable call that is not a place, or that is a whol
 - **THEN** the borrow checker emits `E5001` at the second `label`, with a note that a composable keeps what it is given and help suggesting `remember { ... }`
 
 ### Requirement: Arguments That Do Not Outlive a Composable Are Rejected
-A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply: for a `var` field, first a `val` field holding a `MutableState` (a write of a plain field redraws nothing), and otherwise sharing the value in an `Rc`, passing the containing object, passing a copy or a clone, or remembering the value. When the labelled step starts where the argument does, the error MUST show one labelled snippet.
+A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply (for a `var` field, first a `val` field holding a `MutableState`; then an `Rc`, the containing object, a copy or a clone, or `remember`), in one snippet when that step starts at the argument.
 
 #### Scenario: An element of a state's list rejected
 - **WHEN** `struct Todo { val id: Int, val title: String }` and `compose fun Row(t: &Todo) { }` are declared and `compose fun Rows(items: &SnapshotStateList<Todo>) { for (t in items) { Row(t) } }` is checked

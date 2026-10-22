@@ -38,7 +38,7 @@ Run headless under `--check-allocations`, and under `--watch` when it holds `edi
 - **THEN** every session under `examples/` passes, and the test fails for a session whose name is no scenario of this specification or for a scenario naming a session that does not exist
 
 ### Requirement: The Counter Counts Clicks
-The counter app MUST show a button whose label is `Count: <n>`, starting at 0, and add one to `n` on each click. It MUST show a `Reset` button that sets `n` to 0 and is disabled while `n` is 0.
+The counter app MUST show a button whose label is `Count: <n>`, starting at 0, and add one to `n` on each click, through its remembered `CounterModel`'s `inc`. It MUST show a `Reset` button that sets `n` to 0 through `reset` and is disabled while `n` is 0.
 
 #### Scenario: Counting to three
 - **WHEN** the session `counting-to-three` runs the counter with `click "Count: 0"`, `click "Count: 1"`, `click "Count: 2"` and `dump`
@@ -49,7 +49,7 @@ The counter app MUST show a button whose label is `Count: <n>`, starting at 0, a
 - **THEN** the first click changes nothing, and the dump reads `Count: 0` with the `Reset` button disabled
 
 ### Requirement: The Todo App Adds Items From Its Text Field
-The todo app MUST hold its items in a remembered state holder `TodoList`: a state list of shared items (`SnapshotStateList<Rc<Todo>>`) and the next identifier, changed only by its functions `add`, `toggle` and `remove`, each item's done state a `MutableState<Bool>`. Clicking `Add` MUST append an item, not done, titled with the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
+The todo app MUST keep its items in a remembered `TodoList`: a state list of shared `Todo`s (`SnapshotStateList<Rc<Todo>>`) and the next identifier, a plain `var` field, changed only by `add` and `remove`; each `Todo`'s `toggle` changes its own `MutableState<Bool>`. Clicking `Add` MUST append an item, not done, titled with the text field's value, and clear the field; with an empty field it MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
 
 #### Scenario: Adding, toggling and removing
 - **WHEN** the session `adding-toggling-and-removing` adds `Milk`, `Eggs` and `Bread` by `click textfield`, `type` and `click "Add"`, then runs `click checkbox 2`, `click "Remove" 1` and `dump`
@@ -89,11 +89,18 @@ Each row MUST be composed in `key(todo.id)`, so that removing or filtering out a
 - **THEN** in the second dump, the rows of `Eggs` and `Bread` and their checkbox, text and button nodes have the numbers they had in the first
 
 ### Requirement: The Examples Hoist Their State
-Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered holder, whose items are a state list of shared items (`SnapshotStateList<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
+Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered `TodoList`, whose items are a state list of shared items (`SnapshotStateList<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
 
 #### Scenario: The examples' composables take no state
 - **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/` or in a session's reload copy of one (`<name>.prism.v<n>`), whatever its visibility
 - **THEN** no parameter, receiver or context type of any of them names `State` or `MutableState`
+
+### Requirement: The Examples Keep Their State in Model Objects
+The examples' state MUST live in model objects with methods, as Kotlin code would write them: the counter's `CounterModel` (`count`, `inc`, `reset`), the todo app's `Todo` (`toggle`) and `TodoList` (`add`, `remove`), each remembered by the composable that owns it and constructed with field defaults (`remember { CounterModel() }`, `remember { TodoList() }`). Callbacks MUST call the methods of the objects they were given (`{ counter.inc() }`, `{ todo.toggle() }`).
+
+#### Scenario: The examples' models
+- **WHEN** the tests read `examples/apps/counter/main.prism` and `examples/apps/todo/model.prism`
+- **THEN** they declare `CounterModel` with a `count` field defaulting to `mutableStateOf(0)` and the extensions `inc` and `reset`, `Todo` with a `done` field defaulting to `mutableStateOf(false)` and `toggle`, and `TodoList` with an `items` field defaulting to `mutableStateListOf()` and `add` and `remove`
 
 ### Requirement: The Toolkit Tour
 `examples/demo/ui/ui.prism` MUST be a runnable app that composes every composable of `/prism/compose/foundation`, `/prism/compose/layout` and `/prism/compose/material3`, uses every modifier, shape, arrangement and alignment kind at least once, and declares and composes a layout of its own over `Layout`.
@@ -214,3 +221,10 @@ Decisions from `hoisted-state` (review item C8's decisions (a), (b) and (d), agr
 Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **The todo app shares its items** (D15). `items: MutableState<List<Rc<Todo>>>`, the screen takes the holder since a state's value is not durable, rows toggle their item in place (`{ todo.toggle() }`), and adding an item runs only its row, the others keeping their shares. `TextField(value = draft.value.clone(), ...)` until `library-state`.
+
+Decisions from `examples-with-model-objects` (C9's last packet, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "the counter with a remembered model and methods, the todo list over `List<Rc<Todo>>` with `{ todo.toggle() }` in its rows"; the rest decided while applying and reviewing it, logged in `docs/decisions-for-review.md`). They revise `hoisted-state` D1 and D2 above, whose holder kept its items and its next identifier in states and toggled through the holder:
+
+- **The counter remembers a model object** (D1, user direction). `struct CounterModel { val count: MutableState<Int> = mutableStateOf(0) }` with the extensions `inc` and `reset`, `val counter = remember { CounterModel() }`, and buttons calling `{ counter.inc() }` and `{ counter.reset() }`: the callbacks capture a pointer to the remembered model, which outlives them. The sessions and their output are unchanged.
+- **The todo app's model objects** (D2, user direction for `List<Rc<Todo>>` and `{ todo.toggle() }`). `Todo(id, title)` with `done` defaulting to `mutableStateOf(false)` and `toggle()`; `TodoList()` with `items` defaulting to `mutableStateListOf()`, `add` and `remove`, remembered by `TodoApp`; `nextId` is a plain `var` field, since nothing shows it (rejected: a state, which is for values a composable reads). Rows toggle their shared item in place and `TodoScreen` forwards `onRemove`.
+- **What stays as it was** (D3). The tour keeps its single-value remembered states; the reference program keeps its `Rc`-shared counter, whose handler writes `count.value += 1` through the share, as Kotlin would.
+- **Model objects are Kotlin's, within Prism's syntax** (D6). A field declares its type, methods are extension functions and there is no `++`, so the user's sketch reads `val count: MutableState<Int> = ...`, `fun CounterModel.inc()` and `count.value += 1`; delegated properties (`var count by remember { ... }`) stay a follow-up (C3).
