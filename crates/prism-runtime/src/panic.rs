@@ -236,6 +236,31 @@ pub fn panic_at_location(kind: PanicKind, detail: &str, file: &str, line: u32, c
     panic_at(kind, detail, file, line, column)
 }
 
+/// The location of a call of a function annotated `@TrackCaller` (D6 of `library-state`): a
+/// static record of the calling unit, whose address generated code passes as the call's
+/// hidden last argument.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CallerLocation {
+    /// The file name, UTF-8, and its length in bytes.
+    pub file: *const u8,
+    pub file_length: usize,
+    pub line: u32,
+    pub column: u32,
+}
+
+/// Reports the runtime error `kind` with `detail` at the call `location` and ends the program:
+/// what an external annotated `@TrackCaller` raises (D6 of `library-state`).
+///
+/// # Safety
+///
+/// `location` must point at a caller location record of generated code.
+pub unsafe fn panic_at_caller(kind: PanicKind, detail: &str, location: *const CallerLocation) -> ! {
+    let location = &*location;
+    let file = text(location.file, location.file_length);
+    panic_at(kind, detail, &file, location.line, location.column)
+}
+
 /// Reports the runtime error `kind` with `detail` at `file:line:column` and ends the process:
 /// what runtime functions that receive their caller's location raise.
 pub(crate) fn panic_at(kind: PanicKind, detail: &str, file: &str, line: u32, column: u32) -> ! {

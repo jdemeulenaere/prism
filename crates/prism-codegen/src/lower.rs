@@ -2079,6 +2079,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let equal = self.builder.inst_results(call)[0];
                 self.write_place(destination, Lowered::Scalar(equal), false)?;
             }
+            // The value moves into the compose runtime with its type's record, which drops it
+            // when its readers have recomposed (D13 of `library-state`).
+            Callee::Builtin(BuiltinFunction::KeepForReaders) => {
+                let ty = type_arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("keepForReaders without its type argument"))?;
+                let slot_type = self.context.slot_type(ty)?;
+                let slot_type = self.data(slot_type);
+                let value = self.slot_value(&arguments[0], ty, span)?;
+                let record = self.argument_value(arguments, 1, span)?.scalar()?;
+                self.call_runtime(
+                    "prism_compose_keep_for_readers",
+                    &[record, slot_type, value],
+                )?;
+            }
             Callee::Builtin(builtin) => {
                 self.list_call(*builtin, arguments, type_arguments, destination, span)?
             }

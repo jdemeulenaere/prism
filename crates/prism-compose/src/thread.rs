@@ -188,6 +188,10 @@ pub struct State {
     pub walk: Vec<Handle>,
     /// The state cells of the thread (D8 of `state-handles`).
     pub cells: Arena<crate::state::Cell>,
+    /// The observation records of the thread (D9 of `library-state`).
+    pub observations: Arena<crate::observation::Observation>,
+    /// The values kept for the compositions that read them (D13 of `library-state`).
+    pub kept: Vec<crate::observation::Kept>,
     /// The creation windows open now (D15 of `owned-state`): `remember` calculations and
     /// top-level initializers, which may create cells during a pass.
     pub creation_windows: u32,
@@ -242,6 +246,8 @@ impl State {
             deferred: Vec::new(),
             walk: Vec::new(),
             cells: Arena::new(),
+            observations: Arena::new(),
+            kept: Vec::new(),
             creation_windows: 0,
             retired: VecDeque::new(),
             releasing_pass: 0,
@@ -290,9 +296,9 @@ pub fn live_compositions_report() -> Option<String> {
 /// are their arenas' live entries; slots are those of the live groups and those waiting in the
 /// release queue. It walks the groups once, at exit, so counting costs nothing before.
 pub fn live_objects_report() -> Option<String> {
-    let (groups, slots, cells, handlers) = with_state(|state| {
+    let (groups, slots, cells, records, handlers) = with_state(|state| {
         if state.live_compositions > 0 {
-            return (0, 0, 0, 0);
+            return (0, 0, 0, 0, 0);
         }
         let held: usize = state
             .groups
@@ -308,6 +314,7 @@ pub fn live_objects_report() -> Option<String> {
             state.groups.len(),
             held + pending,
             state.cells.len(),
+            state.observations.len(),
             state.handlers.len(),
         )
     });
@@ -315,6 +322,7 @@ pub fn live_objects_report() -> Option<String> {
         ("groups", groups),
         ("slots", slots),
         ("state cells", cells),
+        ("observation records", records),
         ("handlers", handlers),
     ]
     .into_iter()

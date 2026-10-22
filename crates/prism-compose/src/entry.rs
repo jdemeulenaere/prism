@@ -12,9 +12,12 @@ use crate::composer::{invalidate, ComposeResult, Composer, Misuse};
 use crate::composition::{Composition, RootContent};
 use crate::group::GroupKind;
 use crate::handle::Handle;
+use crate::observation::Observations;
 use crate::slot::SlotType;
 use crate::state::States;
-use prism_runtime::{panic_without_location, FunctionValue, PanicKind, PrismString};
+use prism_runtime::{
+    panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, PrismString,
+};
 
 /// The value of `result`, or the runtime error of its misuse.
 fn or_misuse<T>(result: ComposeResult<T>) -> T {
@@ -474,6 +477,78 @@ pub unsafe extern "C" fn prism_compose_state_error(
         .map(|error| error.kind())
         .unwrap_or(PanicKind::StaleStateHandle);
     prism_runtime::panic_at_location(kind, "", &file, line, column)
+}
+
+// Observation records and kept values (D9 and D13 of `library-state`): what the state library
+// of `/prism/compose/runtime` observes through, and its run-time rules (D6), whose errors are
+// located at the program's call through the caller location the library forwards.
+
+/// Creates an observation record without readers, giving its word.
+#[no_mangle]
+pub extern "C" fn prism_compose_observable_create() -> u64 {
+    Observations::create()
+}
+
+/// Registers the current scope of the running pass as a reader of `record`, once; nothing
+/// outside a pass.
+#[no_mangle]
+pub extern "C" fn prism_compose_observable_read(record: u64) {
+    or_misuse(Observations::read(record))
+}
+
+/// Invalidates the readers of `record` and forgets them: a write of its state.
+#[no_mangle]
+pub extern "C" fn prism_compose_observable_write(record: u64) {
+    or_misuse(Observations::write(record))
+}
+
+/// Releases `record`, its state dropped.
+#[no_mangle]
+pub extern "C" fn prism_compose_observable_release(record: u64) {
+    or_misuse(Observations::release(record))
+}
+
+/// Keeps the value at `value`, of `slot_type`, moved in, until every composition that read
+/// `record` since its last write has ended a later pass, or drops it at once without readers:
+/// what `keepForReaders` lowers to (D13 of `library-state`).
+///
+/// # Safety
+///
+/// `slot_type` must be a valid record and `value` a value of it that the caller gives up.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_keep_for_readers(
+    record: u64,
+    slot_type: *const SlotType,
+    value: *mut u8,
+) {
+    or_misuse(Observations::keep_for_readers(record, slot_type, value))
+}
+
+/// Ends the program with `state written during composition` at the caller's `location` while
+/// a pass runs on the thread (D6 of `library-state`).
+///
+/// # Safety
+///
+/// `location` must point at a caller location record of generated code.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_check_write(location: *const CallerLocation) {
+    if !Observations::check_write() {
+        panic_at_caller(PanicKind::StateWrittenDuringComposition, "", location)
+    }
+}
+
+/// Ends the program with `state created during composition outside remember` at the caller's
+/// `location` while a pass runs on the thread, outside a `remember` calculation and a
+/// top-level initializer (D6 of `library-state`).
+///
+/// # Safety
+///
+/// `location` must point at a caller location record of generated code.
+#[no_mangle]
+pub unsafe extern "C" fn prism_compose_check_create(location: *const CallerLocation) {
+    if !Observations::check_create() {
+        panic_at_caller(PanicKind::StateCreatedDuringComposition, "", location)
+    }
 }
 
 /// Starts program code, a top-level value's initializer, a creation window: it may create

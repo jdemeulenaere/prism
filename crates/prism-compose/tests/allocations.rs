@@ -1,5 +1,5 @@
 //! compose: "A steady-state pass allocates nothing" (D16 of `compose-runtime`), "Steady-state
-//! reads allocate nothing" (D9 of `state-handles`) and "Rebuilding equal closures allocates
+//! reads allocate nothing" (D9 of `library-state`) and "Rebuilding equal closures allocates
 //! nothing" (D4 and D12 of `composable-arguments-outlive`). A counting
 //! global allocator counts the allocations and frees of this thread while a composition of
 //! 1,000 restart groups, each holding a word slot, runs passes that recompose the root, with
@@ -8,9 +8,9 @@
 //! only the runtime's own allocations are counted.
 
 use prism_compose::test_support::{
-    descriptor, framed_pair, inline_function, inline_word, kept, pair_descriptor, slot_type,
+    descriptor, framed_pair, inline_function, inline_word, kept, pair_descriptor,
 };
-use prism_compose::{invalidate, Composer, Composition, GroupKind, Handle, NodeTree, States};
+use prism_compose::{invalidate, Composer, Composition, GroupKind, Handle, NodeTree, Observations};
 use prism_runtime::Descriptor;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -23,7 +23,7 @@ thread_local! {
     static CHILD: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
     static LEAF: Cell<u64> = const { Cell::new(0) };
     static READER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
-    static STATE: Cell<(u64, usize)> = const { Cell::new((0, 0)) };
+    static STATE: Cell<u64> = const { Cell::new(0) };
     static HOLDER: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
     static PAIR: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
 }
@@ -116,13 +116,11 @@ fn a_steady_state_pass_allocates_nothing() {
     Composition::dispose(composition).unwrap();
 }
 
-/// One reader: a restart group that reads the state each time it is composed.
+/// One reader: a restart group that reads the state's observation record each time it is
+/// composed, as the state library's getter does.
 fn reader(k: Composer, index: u64) {
     k.start_group(GroupKind::Restart, 2, 0).unwrap();
-    let (handle, record) = STATE.with(Cell::get);
-    let record = record as *const prism_compose::SlotType;
-    let value = States::read(Handle(handle), record).unwrap();
-    std::hint::black_box(unsafe { *(value as *const i64) });
+    Observations::read(STATE.with(Cell::get)).unwrap();
     let restart = inline_function(READER.with(Cell::get).unwrap(), index);
     k.end_restart_group(restart).unwrap();
 }
@@ -143,10 +141,8 @@ unsafe extern "C" fn readers_code(_: *mut u8, composer: u64) {
 #[test]
 fn steady_state_reads_allocate_nothing() {
     READER.with(|reader| reader.set(Some(descriptor(reader_code))));
-    let record = slot_type::<i64>("Int");
-    let mut value = 7i64;
-    let handle = unsafe { States::create(record, (&mut value as *mut i64).cast()) }.unwrap();
-    STATE.with(|state| state.set((handle.word(), record as *const _ as usize)));
+    let record = Observations::create();
+    STATE.with(|state| state.set(record));
     let root = descriptor(readers_code);
     let composition =
         Composition::start(Box::new(NodeTree::new()), inline_function(root, 0)).unwrap();
@@ -167,7 +163,7 @@ fn steady_state_reads_allocate_nothing() {
         counts
     );
     Composition::dispose(composition).unwrap();
-    States::retire(handle);
+    Observations::release(record).unwrap();
 }
 
 /// One closure holder: a restart group that keeps a closure whose environment, two `Copy` words,

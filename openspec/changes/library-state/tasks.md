@@ -15,9 +15,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 3. The observation runtime (D9, D13)
 
-- [ ] 3.1 Rewrite `crates/prism-compose/src/state.rs` as observation records (generational words, readers registered once per scope, forgotten on write and when scopes leave), with `prism_compose_observable_create`, `_read`, `_write`, `_release`, `prism_compose_in_pass` and `prism_compose_in_remember` (honouring the program-code mark of top-level initializers) in `entry.rs`; keep the old state entry points until group 5.
-- [ ] 3.2 Add `keepForReaders` (D13): an intrinsic of `/prism/compose/runtime` lowered to a compose runtime entry taking the value's address and drop glue, which keeps it, tagged with the compositions of the record's current readers, until each has ended its next pass (after its releases) or is disposed, and drops it at once without readers; Rust test "A kept value outlives the write until its readers recompose".
-- [ ] 3.3 Rust tests: reads registering once, writes invalidating and forgetting, released records; `tests/runtime_timing.rs` and `tests/allocations.rs` on records ("Many readers of one state", "Steady-state reads allocate nothing").
+- [x] 3.1 Rewrite `crates/prism-compose/src/state.rs` as observation records (generational words, readers registered once per scope, forgotten on write and when scopes leave), with `prism_compose_observable_create`, `_read`, `_write`, `_release`, `prism_compose_in_pass` and `prism_compose_in_remember` (honouring the program-code mark of top-level initializers) in `entry.rs`; keep the old state entry points until group 5.
+- [x] 3.2 Add `keepForReaders` (D13): an intrinsic of `/prism/compose/runtime` lowered to a compose runtime entry taking the value's address and drop glue, which keeps it, tagged with the compositions of the record's current readers, until each has ended its next pass (after its releases) or is disposed, and drops it at once without readers; Rust test "A kept value outlives the write until its readers recompose".
+- [x] 3.3 Rust tests: reads registering once, writes invalidating and forgetting, released records; `tests/runtime_timing.rs` and `tests/allocations.rs` on records ("Many readers of one state", "Steady-state reads allocate nothing").
 
 ## 4. The state library (D1 to D4, D6)
 
