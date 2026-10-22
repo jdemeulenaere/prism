@@ -816,7 +816,7 @@ A kept lambda MUST be a slot block holding, in order, the slot type record of th
 - **THEN** stdout is `count 11`, `count 16` and `true`, one per line, and the exit status is 0
 
 ### Requirement: Accesses Live on a Per-Thread Stack
-The runtime MUST keep, per thread, a stack of held field accesses, each with the start and size of its memory, its kind and its holes: a static table of the offsets and sizes of the guarded fields its value holds through fields and nullables, outermost only. Beginning an access MUST end the program with `field accessed while borrowed`, located at the access, when it overlaps a held access and one of them is exclusive, unless the exclusive one lies within a hole of the shared one, and push it otherwise. Ending accesses MUST mark them ended and pop the ended accesses at the top, since a binding's block may hold an access taken after one of its statement's. Struct layouts MUST NOT change.
+The runtime MUST keep, per thread, a stack of held field accesses, each with its memory's start and size, its kind and its holes (a static table of the guarded fields its value holds through fields and nullables). Beginning an access MUST fail with `field accessed while borrowed`, located at it, when it overlaps a held access, one of them exclusive and outside the other's holes, and push it otherwise. Ending accesses MUST mark them ended and pop ended ones at the top; layouts MUST NOT change.
 
 #### Scenario: Accesses in a Rust test
 - **WHEN** a Rust test begins a shared access to 24 bytes at an address, begins a second shared access inside them, then an exclusive access to 8 bytes after them, then restores the depth saved before the first

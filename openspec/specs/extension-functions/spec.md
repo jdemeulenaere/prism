@@ -278,7 +278,7 @@ A read `value.name`, without a call, whose receiver's type after its `&`, `&mut`
 - **THEN** the type checker emits `E4006` for `area`
 
 ### Requirement: An Extension Property Read Calls Its Getter
-A read of an extension property MUST call its getter with a shared borrow of the receiver, as a method call with a shared receiver does, and have the getter's result as its value; `value?.name` MUST have type `R?`. The getter's type parameters MUST be solved from the receiver's type arguments alone. Assigning a property MUST be `E4003` (it has no setter), and calling it with parentheses MUST call the value read, as for a field.
+A read of an extension property MUST call its getter with a shared borrow of the receiver, as a method with a shared receiver, and have its result as its value; `value?.name` MUST have type `R?`. The getter's type parameters MUST be solved from the receiver's type arguments alone. Assigning a property without a setter MUST be `E4003`, with help naming `set(value)`, and calling it with parentheses MUST call the value read, as for a field.
 
 #### Scenario: A generic extension property
 - **WHEN** `struct Pair<T> { val a: T, val b: T }`, `val <T> Pair<T>.first: &T get() = &a` and `fun f(p: &Pair<String>): Int = p.first.length` are checked
@@ -341,6 +341,51 @@ Checking a read of an extension property MUST cost what checking a method call w
 - **WHEN** the `extension-properties` shape of `crates/prism-cli/tests/compile_timing.rs` checks files of 256, 1,024 and 4,096 functions, each reading a generic and a non-generic extension property of user types and a member property of `/prism/core`, with one declaration of each property per file, under `PRISM_ASSERT_TIMING=1`
 - **THEN** each stage grows by at most ×4.6 per ×4 in size
 
+### Requirement: Assigning an Extension Property Calls Its Setter
+An assignment whose target resolves to a writable extension property (after fields and members) MUST call its setter with a shared borrow of the receiver and the value, checked against the setter's parameter type in a consuming position. As for any assignment, the value MUST be evaluated, and its accesses ended when its type holds no borrow, before the setter runs. A safe-navigation target (`r?.name = v`) MUST stay `E2001`, as for a field.
+
+#### Scenario: A property written through its setter
+- **WHEN** `struct Counter { var n: Int }` and `var Counter.count: Int get() = n set(value) { n = value * 10 }` are declared and `fun main() { val c = Counter(0); c.count = 2; println(c.n); c.count += 1; println(c.n) }` runs
+- **THEN** stdout is `20` and `210`, one per line
+
+#### Scenario: A reference-typed property replaces its value
+- **WHEN** `struct Box<T> { var stored: T }` and `var <T> Box<T>.value: &T get() = &stored set(value) { stored = value }` are declared and `fun main() { val b = Box("a"); b.value = "b" + "c"; println(b.value.length); val n = Box(1); n.value += 4; println(n.value) }` runs with `--check-allocations`
+- **THEN** stdout is `2` and `5`, one per line, and the exit status is 0
+
+#### Scenario: A property assigned through a share
+- **WHEN** `struct Counter { var n: Int }` and `var Counter.count: Int get() = n set(value) { n = value }` are declared and `fun main() { val a = Rc(Counter(0)); val b = a.clone(); b.count = 4; a.count += 1; println(b.count) }` runs with `--check-allocations`
+- **THEN** stdout is `5`, and the exit status is 0
+
+#### Scenario: A setter called while a getter's borrow is held
+- **WHEN** the `Box<T>` and `value` above are declared and `fun main() { val b = Box("a"); val held = b.value; b.value = "b"; println(held) }` runs
+- **THEN** stderr is `panic: field accessed while borrowed` and the location of the write in the setter, and the exit status is 101: the setter would free the string `held` borrows
+
+### Requirement: Compound Assignments of Properties Read Then Write
+A compound assignment of a writable extension property MUST evaluate its receiver once, call the getter, copying a `Copy` value out of a reference-typed property, apply the operator, and call the setter with the result. The getter's accesses MUST end before the setter runs when the result holds no borrow.
+
+#### Scenario: A compound assignment through a getter lending a guarded field
+- **WHEN** the `Box<T>` and `value` above are declared and `fun main() { val b = Box("a"); b.value += "b"; b.value += b.value; println(b.value) }` runs with `--check-allocations`
+- **THEN** stdout is `abab`, and the exit status is 0
+
+#### Scenario: A compound assignment evaluates its receiver once
+- **WHEN** `struct Counter { var n: Int }`, `var Counter.count: Int get() = n set(value) { n = value }` and `fun pick(c: &Counter): &Counter { println("pick"); return c }` are declared and `fun main() { val c = Counter(1); pick(c).count += 2; println(c.n) }` runs
+- **THEN** stdout is `pick` and `3`, one per line
+
+### Requirement: Setter Bodies Are Extension Bodies
+A setter's body MUST be checked as the body of an extension function with a shared receiver, the property's type parameters and one parameter of the setter's type, returning `Unit`; a parameter type written in `set(value: T)` other than that type MUST be `E4002`. A setter is not a composable context, and a reload MUST swap an edited setter's body at its next call, as a function's.
+
+#### Scenario: A setter writes var fields through its shared receiver
+- **WHEN** `struct Named { val id: Int, var name: String }`, `var Named.title: String get() = name.clone() set(value) { name = value }` and `var Named.code: Int get() = id set(value) { id = value }` are checked
+- **THEN** the type checker accepts `title` and emits `E4003` in the setter of `code`, because `id` is a `val` field
+
+#### Scenario: A setter parameter of another type rejected
+- **WHEN** `struct Counter { var n: Int }` and `var Counter.count: Int get() = n set(value: String) { }` are checked
+- **THEN** the type checker emits `E4002` for the parameter's type, saying that the setter of `count` takes an `Int`
+
+#### Scenario: A setter edit reaches the next assignment
+- **WHEN** `struct Counter { var n: Int }`, `var Counter.count: Int get() = n set(value) { n = value }` and `fun main() { val c = Counter(0); var i = 0; while (i < 4) { c.count = i; println(c.n); i += 1 } }` run under the script `after line 2: edit main.prism main.prism.v2`, where `main.prism.v2` declares the setter `set(value) { n = value * 10 }` and the same `main`
+- **THEN** stdout holds `0`, `1`, `20` and `30`, and the exit status is 0: a setter is a function with a slot, swapped at its next call
+
 ## Design Rationale
 Decisions from `extension-methods` (the core agreed with the user in the borrow-checker roadmap exploration, 2026-10-17; the rest decided while proposing the change and logged in `docs/decisions-for-review.md`):
 
@@ -375,3 +420,12 @@ Decisions from `core-library-in-prism` (the core half of the review's agreed ite
 Decisions from `field-visibility` (item 10b of the review round, the language prerequisite of the compose half of the review's agreed item A4, user direction 2026-10-20 for library handles written as ordinary Prism structs; planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Only visible fields resolve** (D5). Call precedence, property reads, bare names and the `E4010` rule for an extension or extension property named like a field count only fields visible in the file, so another file can declare `fun Session.id(): Int` for a struct with a `private val id` and call it, while in the struct's own file the field still wins and such an extension is still `E4010`. The field lookup gains one comparison. Rejected: hidden fields shadowing extensions everywhere, which would let a file declare an extension it can never call.
+
+Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Kotlin's `var` property with `get` and `set`** (D1): `var R.name: T get() ... set(value) { ... }`. Rejected: an `operator fun setValue` convention, which is not Kotlin for properties and would make assignments look a function up by name.
+- **A property of type `&T` has a setter taking `T`** (D2): a read lends the current value and an assignment gives a new one, the shape `MutableState<T>.value` needs. Kotlin's rule that the two types match would leave a reference-typed property assignable only a reference, which nothing could store.
+- **Setters have a shared receiver** (D3) and write `var` fields through it, so a property of a value reached through a shared reference can be assigned; a `mut` receiver could not be.
+- **Assignments call the setter; compound assignments read, then write, the receiver bound once** (D4, D7). The value is evaluated in a scope of its own, as an assignment's, so a getter lending the field the setter replaces no longer holds it; `r.name op= v` is `{ val recv = &r; recv.name = recv.name op v }`, so a computed receiver (`pick(c).count += 1`) runs once, as in Kotlin. Rejected: reading a variable path twice and rejecting other receivers, as indexed compound assignments do. `r?.name = v` stays `E2001`, as for fields.
+- **The setter is the extension `name#set`** (D8), checked, lowered and compiled as any extension (a symbol, a slot, instances), so hot reload swaps it with no new mechanism; the write is a call marked `operator =`. Rejected: a `PropertyWrite` node every later stage would handle. Costs: one property lookup per assignment target that is not a field, one call per assignment, two per compound one.
+- **Setters of values reached through guarded `var` fields** (D9, review): a setter or a method with a shared receiver writes the fields of a value lent from a guarded field, since an exclusive access within a hole of a shared one does not conflict with it (references, "Writes Inside a Lent Value Do Not Conflict With Its Loan").

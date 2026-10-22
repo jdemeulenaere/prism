@@ -352,6 +352,13 @@ The formatter MUST print an extension property's header (`val`, type parameters,
 - **WHEN** formatting `struct P { val x: Int=0,val y:Int = x+1 }`
 - **THEN** the result is `struct P { val x: Int = 0, val y: Int = x + 1 }`, and formatting it again changes nothing
 
+### Requirement: Extension Property Setters Are Printed
+The formatter MUST print a writable property as `var` with its header and getter as for a getter-only property, then its setter on the next line, indented one level, as `set(` the parameter `)` followed by ` = ` and an expression or ` ` and a block broken as a function's.
+
+#### Scenario: A setter formatted
+- **WHEN** formatting `var Counter.count:Int get()=n set( value ){n=value}`
+- **THEN** the result is `var Counter.count: Int get() = n`, then `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
+
 ## Design Rationale
 
 Decisions from `prism-fmt` (planned autonomously on 2026-10-17, reviewed on 2026-10-18, and logged in `docs/decisions-for-review.md`):
@@ -414,3 +421,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 Decisions from `struct-field-defaults` (item 16a of the review round, the first packet of the review's agreed item C9, whose parts the user agreed on 2026-10-21 in `docs/milestone-2-review-notes.md`, Kotlin's default values on struct fields among them; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Defaults printed after the field's type** (D5). `val name: Type = expression`, the expression formatted as an initializer on the field's line; a one-line struct body stays on one line when it fits, and comments before a field stay with it. The meaning check compares defaults.
+
+Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **The setter on its own line after the getter** (D5), indented one level, `set(value) = expression` or a block broken as a function's; a written parameter type is kept.

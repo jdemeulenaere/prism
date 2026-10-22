@@ -855,7 +855,7 @@ A top-level function declaration MAY start with one context parameter, `context(
 - **THEN** the parser reports `E2001`
 
 ### Requirement: Intrinsic Writable Properties
-`intrinsic var`, optionally after a visibility modifier, MUST declare an extension property as `intrinsic val` does, with an optional type parameter list, a receiver type, `.`, the name, `:` and its type, and no initializer. A `var` declaration with a receiver and without `intrinsic`, and an `intrinsic var` with an initializer, MUST be rejected with `E2001`.
+`intrinsic var`, optionally after a visibility modifier, MUST declare an extension property as `intrinsic val` does, with an optional type parameter list, a receiver type, `.`, the name, `:` and its type, and no initializer. A `var` declaration with a receiver and without `intrinsic` MUST declare a property with a getter and a setter (syntax, "Extension Property Setters"), and one without them, or an `intrinsic var` with an initializer, MUST be rejected with `E2001`.
 
 #### Scenario: A writable intrinsic property parses
 - **WHEN** parsing `public intrinsic var <T> MutableState<T>.value: T`
@@ -962,11 +962,15 @@ A `val` declaration with a receiver and without `intrinsic` MUST declare an exte
 - **THEN** each `get` parses as a function, parameter, variable, member, field or callee name
 
 ### Requirement: Extension Property Declarations Are Restricted
-An extension property without `intrinsic` MUST have a getter, MUST NOT have an initializer, and MUST NOT be `var`. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>`, `Rc<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`. The message for an initializer suggests `get() =`, and the one for a missing getter says that an extension property has no stored value.
+An extension property without `intrinsic` MUST have a getter and MUST NOT have an initializer; a `var` one MUST have a setter after its getter, and a `val` one MUST NOT have a setter. A `var` property MUST NOT have a `&mut` type. `compose` or a receiver mode before it, a type parameter not occurring in its receiver type, and a `Heap<...>`, `Rc<...>` or type-parameter receiver (as for functions) MUST be rejected. Each violation MUST be `E2001`, an initializer's with help suggesting `get() =`.
 
 #### Scenario: Extension properties without a getter rejected
 - **WHEN** parsing `val String.twice: Int` followed by a newline and `fun f() {}`, `val Int.half: Int = 2`, `var Int.twice: Int get() = 2`, `compose val Int.x: Int get() = 1`, and `val <T, R> List<T>.other: Int get() = 0`
-- **THEN** the parser reports `E2001` for each, the second with help suggesting `get() = 2` and the last saying that `R` does not occur in the receiver type
+- **THEN** the parser reports `E2001` for each, the first saying that an extension property has no stored value, the second with help suggesting `get() = 2`, the third saying that a `var` property declares a setter (`set(value) { ... }`), and the last saying that `R` does not occur in the receiver type
+
+#### Scenario: Misplaced setters rejected
+- **WHEN** parsing `val Int.twice: Int get() = 2 set(v) { }`, `var Int.twice: Int set(v) { } get() = 2`, `var Int.twice: Int get() = 2 set(v) { } set(w) { }` and `var Box.r: &mut Int get() = &mut n set(v) { }`
+- **THEN** the parser reports `E2001` for each
 
 #### Scenario: Property receivers follow extension receivers
 - **WHEN** parsing `val Heap<User>.size: Int get() = 0` and `val <T> T.me: Int get() = 1`
@@ -982,6 +986,17 @@ A struct field declaration MUST accept an optional default value after its type:
 #### Scenario: Defaults on payloads and untyped fields rejected
 - **WHEN** parsing `enum E { A(n: Int = 1) }` and `struct S { val n = 1 }`
 - **THEN** the parser reports `E2001` for each
+
+### Requirement: Extension Property Setters
+A `var` declaration with a receiver and without `intrinsic` MUST declare a writable extension property: the header of an extension property with a getter (syntax, "Extension Property Getters") after `var`, then its getter, then `set`, `(`, a parameter name optionally followed by `:` and its type, `)`, and either `=` with an expression or a block. The setter MAY follow the getter on the same line or after newlines. `set` MUST be a keyword only there, and a name everywhere else.
+
+#### Scenario: Writable properties parse
+- **WHEN** parsing `var Counter.count: Int get() = n set(value) { n = value }` and `public var <T> Box<T>.value: &T` followed by newlines, `get() = &stored` and `set(value: T) { stored = value }`
+- **THEN** each parses as a writable extension property with its getter and a setter whose parameter is `value`, the second with the parameter type `T`
+
+#### Scenario: set as an identifier
+- **WHEN** parsing `fun set(set: Int): Int = set` and `struct S { val set: Int }`
+- **THEN** each `set` parses as a function, parameter or field name
 
 ## Design Rationale
 Prism chooses Kotlin-like ergonomics combined with value ownership semantics to eliminate GC pauses without lifetime annotation complexity. Decisions from `lexer-parser`:
@@ -1108,3 +1123,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **No extensions on `Rc<...>`** (apply): calls look through shares, so extension receivers, extension property receivers, function type receivers and context parameter types of the form `Rc<...>` are `E2001`, as `Heap<...>` ones are. Rejected: extensions on `Rc<T>`, which compete with looking through the share.
+
+Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **`set(value)` after the getter** (D1): on the same line or after newlines, a parameter name with an optional type, then `=` with an expression or a block; `set` is a keyword only there, as `get` is. A `var` property without a setter, a `val` one with one, a setter before the getter, two setters and a `var` property of type `&mut T` (D2: no value of that type could be given meaningfully) are `E2001`. Cost: one optional clause in the property parser.

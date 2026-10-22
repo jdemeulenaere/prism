@@ -536,6 +536,17 @@ A struct's exported definition MUST record, for each field, whether it has a def
 - **WHEN** a private function body of `lib/model.prism` changes and its struct's field defaults do not
 - **THEN** the ABI hash of `lib/model` is unchanged and `app/main` is reused from the cache
 
+### Requirement: Property Setters in the ABI
+An exported writable extension property MUST record its setter's presence and parameter type in its ABI entry, covered by the ABI hash, and `prism abi` MUST print it as `var`. A setter's body MUST NOT be part of the ABI.
+
+#### Scenario: A setter body is not part of the ABI
+- **WHEN** `lib/count.prism` exports `public struct Counter { public var n: Int }` and `public var Counter.count: Int get() = n set(value) { n = value }`, `app/main.prism` assigns `c.count = 2`, and the setter's body becomes `{ n = value + 1 }`
+- **THEN** the ABI hash of `lib/count` is unchanged, `prism abi` prints `public var Counter.count: Int`, and `app/main` is reused from the cache
+
+#### Scenario: Adding a setter changes the ABI
+- **WHEN** the exported `public val Counter.count: Int get() = n` of `lib/count.prism` becomes a `var` with a setter
+- **THEN** the ABI hash of `lib/count` changes, and a file importing it is checked again
+
 ## Design Rationale
 - **The ABI comes from the AST and the direct imports' exported type names, never from bodies.** Explicit types on exported declarations let Phase 1 run before any body is checked (`type-checker-core`). Phase 1a reads each file's exported struct and enum names from its AST alone. Phase 1b then binds each nominal name in an exported signature to the file's own declarations or to the one direct import exporting it, reading only those 1a outputs, so import cycles still work and no body is read (`typechecker-soundness`, D4).
 - **ABI types are structured trees, not strings** (`typechecker-soundness`, D4). Importers once re-parsed `Display` strings, which split higher-order types wrongly and resolved names in the importer's scope. A tree recorded once is exact, hashing it structurally (a tag byte per node) covers structure rather than formatting, and each bound nominal type records whether it is a struct or an enum, so an importer can type a value of a type whose module it does not import. A balanced-parenthesis string parser was rejected: two parsers can drift, and names would still bind in the wrong scope. The module path is part of the hash, because it is part of every exported type's identity.
@@ -636,3 +647,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 
 - **Field defaults are part of a struct's exported definition** (D4). Each field records whether it has a default and the earlier fields it reads, and the ABI hash covers each default's span-free syntax (a struct without defaults keeps its bytes), so editing a default recompiles the struct's importers, as editing a parameter default does, while other body edits of its file recompile nothing. Rejected: hashing only whether a default exists (importers call the generator with the inputs the ABI records; telling the two cases apart is a later optimization shared with parameter defaults). Cost: a few bytes per default, no new pass.
 - **A generic struct's record holds only its defaults' generators** (D7). Keyed by the constructor path `<module>::<Struct>`, with no function body, instantiated with a construction's type arguments as generic parameter defaults are, and requested by file summaries like them; an edit of a generic default changes the record's hash and re-instantiates it, an edit of another struct's default does not.
+
+Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A setter is part of its property's ABI entry, its body is not** (D5): the entry records `var` and the setter's parameter type, covered by the hash, so adding or removing a setter changes the ABI while editing a setter's body recompiles no importer; an importer derives the setter `name#set` from the entry, and a setter of another module never pairs with a getter (D8).
