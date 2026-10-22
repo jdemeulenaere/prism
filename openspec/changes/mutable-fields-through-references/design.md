@@ -132,6 +132,7 @@ Kept identities assume a borrowed part does not change while its source's versio
 
 - **Compile time.** Linear: a marker test per field access, an access decision per borrow or write of a field, a flag per path. New shape `guarded-field-accesses` (bodies borrowing and writing guarded fields through references, in loops and nested blocks, at 256, 1,024 and 4,096) in `crates/prism-cli/tests/compile_timing.rs`.
 - **Run time.** D8. The examples have no guarded `var` field today, so their frame times are unchanged; `library-state` measures the state path again.
+- **Measured (apply, release build, idle machine).** `access_timing.rs`: 10 million borrows of a guarded field, one per iteration of a 1,000-element loop, take 39 ms more than the same loops over a `val` field, 3.9 ns per access begun and ended; 10 million calls returning a borrow take 20 ms more than before this change, 2.0 ns per call for the two depth reads of its bracket (a follow-up could read the depth inline). `app_frame_timing.rs` against the commit before this change: the todo app's toggle frame median 3.49 ms both, typing recomposition 2.87 ms against 2.77 ms (within run-to-run noise), resize layout 0.741 ms against 0.750 ms, first frame 46.3 ms cold and 4.4 ms warm against 45.9 ms and 4.4 ms. `compile_timing.rs`'s `guarded-field-accesses` (`n` functions, each with a `val` borrow, a mutating call, a write, a loop and a returned borrow of guarded fields) grows x4.1 to x4.2 per x4 in the borrow check and passes `PRISM_ASSERT_TIMING=1` with every other shape; one body of `n` such items grows x4.8, as `guarded-state-accesses` does.
 
 ### D12. A replaced value is dropped after the write (autonomous, found while applying)
 
@@ -161,7 +162,8 @@ What the implementation settled where the decisions above left room, each logged
 - **[Precision of the access rules]** → D3's rules (one access per guarded field crossed, exclusive accesses for exclusive borrows through shared layers) are the soundness argument; the reviewer should probe paths through lists of structs, boxes in `var` fields, nested `var` fields, `when` bindings into payloads, closures and returned borrows. Any hole is a use after free.
 - **[Run-time errors Kotlin would not have]** → `for (t in a.items) { a.items = listOf() }` is a run-time error in Prism and fine in Kotlin (which iterates the old list). The user chose the error. Static errors catch the cases visible in one body.
 - **[Accesses scoped to statements, not last uses]** → a borrow bound to a `val` holds its access to the block's end, so a later write in the same block fails at run time even after the borrow's last use. The borrow checker reports the same pattern statically when the write goes through the same root (`E5004`); through an alias it is a run-time error. Narrowing scopes to last uses is a possible later refinement.
-- **[Cost on hot paths]** → a guarded borrow per iteration of a hot loop pays a call; loops over guarded fields pay once.
+- **[Cost on hot paths]** → a guarded borrow per iteration of a hot loop pays two calls (3.9 ns); loops over guarded fields pay once. Every call returning a reference pays its bracket (2.0 ns), guarded fields or not.
+- **[Accesses held by returned borrows]** → a callee hands over every access still held at its return, including those of `val` borrows its returned value does not derive from, so they last as long as the caller's statement or binding.
 
 ## Migration Plan
 

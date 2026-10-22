@@ -35,5 +35,5 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 - [x] 6.1 Update the `E4003` and `E5006` rows of `openspec/specs/diagnostics/spec.md`, and the run-time errors list of `execution` if it enumerates them.
 - [x] 6.2 Add the `guarded-field-accesses` shape to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
-- [ ] 6.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries; check that the example sessions' frame timings are unchanged (no guarded field in the examples).
-- [ ] 6.4 Keep `docs/decisions-for-review.md` in step with `design.md`.
+- [x] 6.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries; check that the example sessions' frame timings are unchanged (no guarded field in the examples).
+- [x] 6.4 Keep `docs/decisions-for-review.md` in step with `design.md`.
