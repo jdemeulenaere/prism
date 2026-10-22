@@ -123,15 +123,52 @@ enum Storage {
     Block(*mut u8),
 }
 
+/// The compositions a kept value waits for, each with the identifier of the last pass started
+/// on the thread when it was kept: the composition's first pass with a greater identifier
+/// releases it. The first is held inline, so a value read by one composition costs no
+/// allocation besides its storage.
+#[derive(Debug, Default)]
+struct Waiting {
+    first: Option<(Handle, u64)>,
+    rest: Vec<(Handle, u64)>,
+}
+
+impl Waiting {
+    fn contains(&self, composition: Handle) -> bool {
+        self.first.is_some_and(|(waited, _)| waited == composition)
+            || self.rest.iter().any(|(waited, _)| *waited == composition)
+    }
+
+    fn push(&mut self, entry: (Handle, u64)) {
+        match self.first {
+            None => self.first = Some(entry),
+            Some(_) => self.rest.push(entry),
+        }
+    }
+
+    /// Forgets `composition` when its pass `identifier` started after the value was kept.
+    fn passed(&mut self, composition: Handle, identifier: u64) {
+        let waits = |(waited, at): &(Handle, u64)| *waited != composition || *at >= identifier;
+        if self.first.is_some_and(|entry| !waits(&entry)) {
+            self.first = None;
+        }
+        self.rest.retain(waits);
+        if self.first.is_none() {
+            self.first = self.rest.pop();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+}
+
 /// A value kept for the compositions that read it (D13).
 #[derive(Debug)]
 pub struct Kept {
     record: *const SlotType,
     storage: Storage,
-    /// Each composition the value waits for, with the identifier of the last pass started on
-    /// the thread when it was kept: the composition's first pass with a greater identifier
-    /// releases it.
-    waiting: Vec<(Handle, u64)>,
+    waiting: Waiting,
 }
 
 impl Kept {
@@ -249,7 +286,7 @@ impl Observations {
     ) -> Result<(), Misuse> {
         let kept = with_state(|state| -> Result<bool, Misuse> {
             let observation = state.observations.get(Handle(record)).ok_or(STALE_RECORD)?;
-            let mut waiting: Vec<(Handle, u64)> = Vec::new();
+            let mut waiting = Waiting::default();
             for reader in observation.readers.scopes() {
                 let Some(group) = state.groups.get(*reader) else {
                     continue;
@@ -259,7 +296,7 @@ impl Observations {
                     .compositions
                     .get(composition)
                     .is_some_and(|record| !record.disposed);
-                if live && !waiting.iter().any(|(waited, _)| *waited == composition) {
+                if live && !waiting.contains(composition) {
                     waiting.push((composition, state.pass_counter));
                 }
             }
@@ -295,15 +332,14 @@ impl Observations {
     /// before the pass started, once no other composition waits for them. Called after the
     /// pass's releases, and with `u64::MAX` when the composition is disposed.
     pub fn composition_passed(composition: Handle, identifier: u64) {
-        let due = with_state(|state| {
+        let mut due = with_state(|state| {
             if state.kept.is_empty() {
                 return Vec::new();
             }
             for kept in &mut state.kept {
-                kept.waiting
-                    .retain(|(waited, at)| *waited != composition || *at >= identifier);
+                kept.waiting.passed(composition, identifier);
             }
-            let mut due = Vec::new();
+            let mut due = std::mem::take(&mut state.kept_due);
             let mut index = 0;
             while index < state.kept.len() {
                 if state.kept[index].waiting.is_empty() {
@@ -314,9 +350,16 @@ impl Observations {
             }
             due
         });
-        for kept in due {
+        for kept in due.drain(..) {
             // SAFETY: a kept value is initialized and dropped only here.
             unsafe { kept.destroy() }
+        }
+        if due.capacity() > 0 {
+            with_state(|state| {
+                if state.kept_due.capacity() == 0 {
+                    state.kept_due = due;
+                }
+            });
         }
     }
 

@@ -581,8 +581,9 @@ Follow-ups of `library-state`:
 - [ ] A `set` operator with a shared receiver, so `list[i] = v` works on a `SnapshotStateList` held by shared reference; `set` is a plain function today (D4).
 - [ ] Count kept readers precisely: a value is kept for every composition whose scope read the state since its last write, even when the scope no longer holds a reference into it (D13, conservative).
 - [ ] A drop hook that reads or writes its own state while a write replaces the value: the probes behave as before the change (a located `field accessed while borrowed` for conflicting writes), but no scenario pins the order of the replacement and the hook (risk of the change).
-- [ ] The compose stage grows ×5.0 to ×5.2 per ×4 in `library-state-uses` of `compile_timing`, inside the policy but the steepest stage of the shape.
-- [ ] A write costs about 105 ns (release, 20 million writes: a new `Rc`, the equality test, `keepForReaders` and the record's invalidation) against about 22 ns for a read; keeping a value inline in the `Rc`'s place when it has no readers would avoid the allocation.
+- [ ] The compose stage grows ×4.8 to ×5.8 per ×4 in `library-state-uses` of `compile_timing` (32 ms at 4,096 uses), inside the policy but the steepest stage of the shape.
+- [ ] A state read costs 15 ns and a write 50 ns with one allocation (release, 20 million each), against 3.5 ns and 14.5 ns with the compiler's cells: the getter's runtime call and location record, a new `Rc` per write, the equality test and `keepForReaders`. Registering readers only during passes (a flag the getter tests before calling the runtime) and reusing the `Rc` when nothing reads it would recover most of it.
+- [ ] The paced 1,000-item typing median (2.1 ms, target 2 ms) and the cold first frame (51 to 53 ms, target 50 ms) of `app_frame_timing` missed on the clocked-down core while measuring the change; back to back, typing recomposes in 0.20 ms against 0.18 ms before.
 
 Follow-ups of `comparable-borrowing-lambdas` (superseded by `composable-arguments-outlive`, which replaced kept lambdas by function references):
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).

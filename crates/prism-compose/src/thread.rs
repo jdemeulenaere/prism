@@ -190,6 +190,8 @@ pub struct State {
     pub observations: Arena<crate::observation::Observation>,
     /// The values kept for the compositions that read them (D13 of `library-state`).
     pub kept: Vec<crate::observation::Kept>,
+    /// The storage of the kept values a pass releases, reused so releasing allocates nothing.
+    pub kept_due: Vec<crate::observation::Kept>,
     /// The creation windows open now (D15 of `owned-state`): `remember` calculations and
     /// top-level initializers, which may create cells during a pass.
     pub creation_windows: u32,
@@ -240,6 +242,7 @@ impl State {
             walk: Vec::new(),
             observations: Arena::new(),
             kept: Vec::new(),
+            kept_due: Vec::new(),
             creation_windows: 0,
             releasing_pass: 0,
             spare_effects: Vec::new(),
