@@ -1,0 +1,17 @@
+import /prism/core
+
+struct Counter { var n: Int }
+
+struct Button { val onClick: () -> Unit }
+
+fun bump(c: &Counter) { c.n += 10; println(c.n) }
+
+fun main() {
+    val c = Rc(Counter(0))
+    val b = Button({ bump(c) })
+    var i = 0
+    while (i < 3) {
+        b.onClick()
+        i += 1
+    }
+}

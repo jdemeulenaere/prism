@@ -1,0 +1,6 @@
+// expect: ok
+fun f(n: Int): Int {
+    val r = Rc(n)
+    val s = r.clone()
+    return s
+}

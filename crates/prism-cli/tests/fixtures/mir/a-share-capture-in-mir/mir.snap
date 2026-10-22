@@ -1,0 +1,23 @@
+module main
+fun main::clicker(_1: &Rc<Counter>): () -> Unit @4:1
+  local _0: () -> Unit (return)
+  local _1 c: &Rc<Counter> (argument)
+  local _2: &Rc<Counter> (temporary)
+  local _3: Rc<Counter> (temporary)
+  bb0:
+    storage_live _2 @4:46
+    _2 = &(*_1) (receiver) @4:46
+    storage_live _3 @4:46
+    _3 = call builtin clone(move _2) -> bb1 @4:46
+  bb1:
+    _0 = closure main::clicker#closure0 [move _3] @4:44
+    storage_dead _3 @4:44
+    storage_dead _2 @4:44
+    return @4:1
+closure main::clicker#closure0(): Unit @4:44
+  local _0: Unit (return)
+  local _1 *c: Rc<Counter> (capture)
+  bb0:
+    (*_1).n = copy (*_1).n + const 1 @4:46
+    _0 = const () @4:46
+    return @4:44

@@ -976,6 +976,7 @@ fn nominal_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
         AbiType::Unbound { args, .. } => args.iter().for_each(|arg| nominal_types_in(arg, out)),
         AbiType::Nullable(inner)
         | AbiType::Heap(inner)
+        | AbiType::Rc(inner)
         | AbiType::List(inner)
         | AbiType::Ref { inner, .. } => nominal_types_in(inner, out),
         AbiType::Fn { params, ret, .. } => {

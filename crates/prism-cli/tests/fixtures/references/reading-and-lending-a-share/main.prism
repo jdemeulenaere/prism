@@ -1,0 +1,12 @@
+// expect: ok
+import /prism/collections
+
+struct Todo { val id: Int, val title: String }
+
+fun show(t: &Todo): Int = t.id
+
+fun f(r: Rc<Todo>, rr: &Rc<Todo>, xs: &List<Rc<Todo>>): Int {
+    var n = show(r) + show(rr) + r.title.length
+    for (t in xs) { n += show(t) }
+    return n
+}

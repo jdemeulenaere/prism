@@ -1,0 +1,8 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(Rc("a" + "b") == Rc("ab"))
+    println(Rc(1) != Rc(1))
+}

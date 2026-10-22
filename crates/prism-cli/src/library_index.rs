@@ -170,7 +170,9 @@ fn receiver_name(ty: &AstType, type_parameters: &[&str]) -> ReceiverName {
 /// type (a file's own `struct Composition`).
 fn type_constructor_name(ty: &Type) -> Option<String> {
     match ty {
-        Type::Reference { inner, .. } | Type::Heap(inner) => type_constructor_name(inner),
+        Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
+            type_constructor_name(inner)
+        }
         Type::Int => Some("Int".to_string()),
         Type::Float => Some("Double".to_string()),
         Type::Bool => Some("Bool".to_string()),
@@ -232,9 +234,10 @@ pub(crate) fn reject_unimported_library_types(
 /// The name of the opaque type `ty` is, after references, boxes and nullables.
 fn opaque_name(ty: &Type) -> Option<&str> {
     match ty {
-        Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) => {
-            opaque_name(inner)
-        }
+        Type::Reference { inner, .. }
+        | Type::Heap(inner)
+        | Type::Rc(inner)
+        | Type::Nullable(inner) => opaque_name(inner),
         Type::Opaque(name) => Some(name.as_str()),
         _ => None,
     }

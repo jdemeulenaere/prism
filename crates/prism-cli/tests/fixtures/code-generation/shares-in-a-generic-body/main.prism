@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Todo { val title: String }
+
+operator mut fun Todo.drop() { println("drop $title") }
+
+struct Holder<T> { val value: T }
+
+fun <T> share(x: T): Rc<T> = Rc(x)
+
+fun main() {
+    val a = share(Todo("a"))
+    val h = Holder(a.clone())
+    println(h.value.title)
+}

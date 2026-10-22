@@ -48,6 +48,10 @@ const HEAP: &str = "Heap";
 /// The name of the built-in list type (D2 of `collections`), reserved like [`HEAP`].
 const LIST: &str = "List";
 
+/// The name of the built-in shared owner and of its constructor (D1 of `shared-references`),
+/// reserved like [`HEAP`].
+const RC: &str = "Rc";
+
 /// The name the receiver of an extension function is bound to in its body. It is a keyword, so no
 /// user declaration can use it.
 const THIS: &str = "this";
@@ -62,7 +66,7 @@ pub fn peel_indirection(mut ty: &Type) -> &Type {
     loop {
         match ty {
             Type::Reference { inner, .. } => ty = inner,
-            Type::Heap(inner) => ty = inner,
+            Type::Heap(inner) | Type::Rc(inner) => ty = inner,
             _ => return ty,
         }
     }
@@ -75,6 +79,7 @@ fn abi_constructor_name(ty: &AbiType) -> String {
         AbiType::Nominal { name, .. } | AbiType::Unbound { name, .. } => name.clone(),
         AbiType::List(_) => LIST.to_string(),
         AbiType::Heap(_) => HEAP.to_string(),
+        AbiType::Rc(_) => RC.to_string(),
         AbiType::Prim(prism_abi::PrimKind::Float) => "Double".to_string(),
         other => other.to_string(),
     }
@@ -211,6 +216,9 @@ enum Coercion {
         ty: Type,
         nullable: bool,
         through_box: bool,
+        /// Whether the value is the contents of a share, which are never moved out (D2 of
+        /// `shared-references`).
+        through_share: bool,
     },
     /// The value does not fit.
     NoFit,
@@ -501,8 +509,13 @@ enum ReceiverPass {
 /// A layer looked through to reach an extension's receiver type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
-    Reference { mutable: bool },
+    Reference {
+        mutable: bool,
+    },
     Heap,
+    /// A share, whose contents read like a shared reference's referent (D2 of
+    /// `shared-references`).
+    Rc,
 }
 
 /// A candidate of a position's context (D7 of `receiver-lambdas`): a binding, its type (a
@@ -1108,7 +1121,9 @@ impl TypeChecker {
     /// The referent of `id`, a `&T`, `&mut T` or `Heap<T>`.
     fn deref(&mut self, id: ExpressionId) -> ExpressionId {
         let referent = match self.builder.type_of(id) {
-            Type::Reference { inner, .. } | Type::Heap(inner) => inner.as_ref().clone(),
+            Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
+                inner.as_ref().clone()
+            }
             other => other.clone(),
         };
         let span = self.builder.span_of(id);
@@ -1127,7 +1142,7 @@ impl TypeChecker {
     fn peel_indirection_nodes(&mut self, mut id: ExpressionId) -> ExpressionId {
         while matches!(
             self.builder.type_of(id),
-            Type::Reference { .. } | Type::Heap(_)
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_)
         ) {
             id = self.deref(id);
         }
@@ -1139,7 +1154,7 @@ impl TypeChecker {
         while self.builder.type_of(id) != target
             && matches!(
                 self.builder.type_of(id),
-                Type::Reference { .. } | Type::Heap(_)
+                Type::Reference { .. } | Type::Heap(_) | Type::Rc(_)
             )
         {
             id = self.deref(id);
@@ -1576,7 +1591,11 @@ impl TypeChecker {
     /// `ty` (through borrows, `Heap<T>` and `?`) that this file cannot see.
     fn hidden_field_named(&self, ty: &Type, name: &str) -> Option<(NominalId, usize, Visibility)> {
         let mut ty = ty;
-        while let Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) = ty {
+        while let Type::Reference { inner, .. }
+        | Type::Heap(inner)
+        | Type::Rc(inner)
+        | Type::Nullable(inner) = ty
+        {
             ty = inner;
         }
         let id = ty.nominal_id()?;
@@ -1669,6 +1688,12 @@ impl TypeChecker {
                             _ => Type::Error,
                         }
                     }
+                    RC => {
+                        return match type_args.as_slice() {
+                            [inner] => Type::Rc(Box::new(self.lower_type(inner))),
+                            _ => Type::Error,
+                        }
+                    }
                     _ => {}
                 }
                 let arguments: Vec<Type> = type_args.iter().map(|a| self.lower_type(a)).collect();
@@ -1754,6 +1779,7 @@ impl TypeChecker {
     fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
             "Int", "Float", "Double", "Bool", "Char", "String", "Unit", "Nothing", "Heap", "List",
+            "Rc",
         ];
         let mut seen = HashSet::new();
         for parameter in parameters {
@@ -1786,7 +1812,9 @@ impl TypeChecker {
                 self.check_visibility(&sym, span);
                 Some(sym)
             }
-            Err(TypeError::UnresolvedSymbol { .. }) if name == HEAP || name == LIST => {
+            Err(TypeError::UnresolvedSymbol { .. })
+                if name == HEAP || name == LIST || name == RC =>
+            {
                 // The box constructor can only be called, and `List` is a type.
                 self.errors.push(TypeError::BuiltinFunctionAsValue {
                     name: name.to_string(),
@@ -1914,6 +1942,7 @@ impl TypeChecker {
             AbiType::Unbound { args, .. } => args.iter().for_each(|a| self.record_nominals(a)),
             AbiType::Nullable(inner)
             | AbiType::Heap(inner)
+            | AbiType::Rc(inner)
             | AbiType::List(inner)
             | AbiType::Ref { inner, .. } => self.record_nominals(inner),
             AbiType::Fn { params, ret, .. } => {
@@ -2013,6 +2042,8 @@ impl TypeChecker {
                     Some((format!("type parameter '{}'", name), 0))
                 } else if name == "Heap" {
                     Some(("'Heap'".to_string(), 1))
+                } else if name == RC {
+                    Some(("'Rc'".to_string(), 1))
                 } else if name == LIST {
                     Some(("'List'".to_string(), 1))
                 } else if is_primitive_name(name) {
@@ -2856,7 +2887,7 @@ impl TypeChecker {
                 Declaration::Var(v) => (&v.name, v.span),
                 Declaration::Function(_) | Declaration::ExtensionProperty(_) => continue,
             };
-            if name == HEAP || name == LIST {
+            if name == HEAP || name == LIST || name == RC {
                 self.errors.push(TypeError::BuiltinNameDeclared {
                     name: name.clone(),
                     span,
@@ -6519,6 +6550,24 @@ impl TypeChecker {
                 let contents = self.deref(node);
                 (contents, *inner, writable, behind_reference)
             }
+            // A share's contents are never replaced (D2 of `shared-references`).
+            Type::Rc(inner) => {
+                if !refused {
+                    self.errors.push(TypeError::ImmutabilityViolation {
+                        message: format!(
+                            "cannot write the contents of the share '{}': an 'Rc' is a shared reference to its value, whose 'var' fields alone can be written",
+                            reference
+                        ),
+                        span,
+                        help: Some(
+                            "write the 'var' fields of the value, or build a new share with 'Rc(...)'"
+                                .to_string(),
+                        ),
+                    });
+                }
+                let contents = self.deref(node);
+                (contents, *inner, false, true)
+            }
             other if refused => (self.wrap_error(node), other, false, behind_reference),
             other => {
                 self.errors.push(TypeError::NotAReference {
@@ -7179,7 +7228,23 @@ impl TypeChecker {
         // `Heap(...)` always constructs a box: the name is built in, like a type name, which
         // no local value hides (D2 of `heap-boxes`).
         if matches!(&callee.kind, ExprKind::Ident(name) if name == HEAP) {
-            return self.infer_heap_construction(type_arguments, args, expected.as_ref(), span);
+            return self.infer_heap_construction(
+                BuiltinFunction::HeapAllocate,
+                type_arguments,
+                args,
+                expected.as_ref(),
+                span,
+            );
+        }
+        // So does `Rc(...)` a share (D1 of `shared-references`).
+        if matches!(&callee.kind, ExprKind::Ident(name) if name == RC) {
+            return self.infer_heap_construction(
+                BuiltinFunction::RcAllocate,
+                type_arguments,
+                args,
+                expected.as_ref(),
+                span,
+            );
         }
         // In an extension body, `name(...)` may call a field or another extension of `this`.
         if let Some(member) = self.implicit_this_callee(callee) {
@@ -7520,16 +7585,20 @@ impl TypeChecker {
     /// written type argument, else from an expected `Heap<T>` (or `Heap<T>?`), else from the
     /// argument, which is checked against it in a consuming position. It takes exactly one
     /// positional argument (`E4004`), and the contents' type may hold no borrow (`E4022`).
+    /// `Rc(value)` is checked the same way, as `fun <T> Rc(value: T): Rc<T>` (D1 of
+    /// `shared-references`), when `builtin` is [`BuiltinFunction::RcAllocate`].
     fn infer_heap_construction(
         &mut self,
+        builtin: BuiltinFunction,
         type_arguments: &[prism_ast::types::Type],
         args: &[CallArg],
         expected: Option<&Type>,
         span: Span,
     ) -> ExpressionId {
+        let name = builtin.name();
         if args.iter().any(|arg| arg.name.is_some()) {
             self.errors.push(TypeError::CallSignatureMismatch {
-                message: format!("'{}' takes no named arguments", HEAP),
+                message: format!("'{}' takes no named arguments", name),
                 span,
             });
             let children = args
@@ -7539,16 +7608,24 @@ impl TypeChecker {
             return self.error_node(children, span);
         }
         let parameter = BuiltinFunction::heap_contents_parameter();
+        let contents = Box::new(parameter.as_type());
+        let ret = match builtin {
+            BuiltinFunction::RcAllocate => Type::Rc(contents),
+            _ => Type::Heap(contents),
+        };
         let signature = GenericSignature {
-            owner: format!("'{}'", HEAP),
+            owner: format!("'{}'", name),
             type_parameters: vec![parameter.clone()],
             params: vec![parameter.as_type()],
-            ret: Type::Heap(Box::new(parameter.as_type())),
+            ret,
             receiver: None,
         };
-        // A box assigned to a nullable box takes its contents' type from it too.
+        // A box assigned to a nullable box takes its contents' type from it too, and a share
+        // from a nullable share.
         let expected = match expected {
-            Some(Type::Nullable(inner)) if matches!(**inner, Type::Heap(_)) => Some(&**inner),
+            Some(Type::Nullable(inner)) if matches!(**inner, Type::Heap(_) | Type::Rc(_)) => {
+                Some(&**inner)
+            }
             other => other,
         };
         let names = vec!["value".to_string()];
@@ -7573,7 +7650,7 @@ impl TypeChecker {
             )) => {
                 let ty = signature.ret.substitute(&solution);
                 let call = Call {
-                    callee: Callee::Builtin(BuiltinFunction::HeapAllocate),
+                    callee: Callee::Builtin(builtin),
                     arguments,
                     parameters: parameter_list(&names, &signature.params),
                     parameter_kinds: vec![ParameterKind::Plain; signature.params.len()],
@@ -7891,7 +7968,7 @@ impl TypeChecker {
             }
             // A function value is called in place, so it is reached through its references and
             // boxes, as a field is.
-            Type::Reference { .. } | Type::Heap(_)
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_)
                 if callee_node.is_some()
                     && matches!(peel_indirection(&callee_ty), Type::Fn { .. }) =>
             {
@@ -9315,6 +9392,10 @@ impl TypeChecker {
                     layers.push(Layer::Heap);
                     reached = *inner;
                 }
+                Type::Rc(inner) => {
+                    layers.push(Layer::Rc);
+                    reached = *inner;
+                }
                 _ => return None,
             }
         }
@@ -9897,6 +9978,10 @@ impl TypeChecker {
                     layers.push(Layer::Heap);
                     reached = *inner;
                 }
+                Type::Rc(inner) => {
+                    layers.push(Layer::Rc);
+                    reached = *inner;
+                }
                 _ => return (ExtensionLookup::None, reached),
             }
         }
@@ -9961,6 +10046,23 @@ impl TypeChecker {
                         self.check_move_source(expr, receiver.ty);
                     }
                     ReceiverPass::Unbox
+                } else if receiver.layers.contains(&Layer::Rc) {
+                    // The contents of a share are never moved out (D2 of `shared-references`).
+                    let clone = self
+                        .is_clone(&reached)
+                        .then(|| format!("val value: &{} = &{}; value.clone()", reached, expr));
+                    self.errors.push(TypeError::CannotMoveOut {
+                        source: format!("the contents of 'Rc' '{}'", expr),
+                        ty: reached,
+                        borrow: None,
+                        clone,
+                        destructure: None,
+                        unbox: None,
+                        remove: None,
+                        captured: false,
+                        span: expr.span,
+                    });
+                    ReceiverPass::CopyOut
                 } else {
                     let clone = self.is_clone(&reached).then(|| {
                         if receiver.through_nullable {
@@ -10000,7 +10102,20 @@ impl TypeChecker {
             .layers
             .iter()
             .any(|layer| layer == &Layer::Reference { mutable: false });
+        let share = receiver.layers.contains(&Layer::Rc);
         let (message, help) = match (&expr.kind, binding_name(expr)) {
+            // A share's contents are reached like a shared reference's referent (D2 of
+            // `shared-references`).
+            _ if share && !shared_borrow => (
+                format!(
+                    "cannot call 'mut fun' '{}' on the contents of the share '{}': an 'Rc' is a shared reference to its value, whose 'var' fields alone can be written",
+                    method, expr
+                ),
+                Some(format!(
+                    "declare '{}' as a 'fun' that writes the value's 'var' fields",
+                    method
+                )),
+            ),
             (ExprKind::This, _) if shared_borrow => (
                 format!(
                     "cannot call 'mut fun' '{}' on 'this': in a 'fun' extension, 'this' is a shared '&' borrow",
@@ -10639,6 +10754,7 @@ impl TypeChecker {
         let mut referent = found;
         let mut layers = 0;
         let mut through_box = true;
+        let mut through_share = false;
         loop {
             referent = match referent {
                 Type::Reference { inner, .. } => {
@@ -10646,6 +10762,13 @@ impl TypeChecker {
                     inner
                 }
                 Type::Heap(inner) if !through_nullable => inner,
+                // A `Copy` value is copied out of a share as out of a reference (D2 of
+                // `shared-references`).
+                Type::Rc(inner) if !through_nullable => {
+                    through_box = false;
+                    through_share = true;
+                    inner
+                }
                 _ => return Coercion::NoFit,
             };
             layers += 1;
@@ -10662,6 +10785,7 @@ impl TypeChecker {
                     ty: referent.clone(),
                     nullable: through_nullable,
                     through_box,
+                    through_share,
                 }
             };
         }
@@ -10757,6 +10881,29 @@ impl TypeChecker {
                     clone: None,
                     destructure: None,
                     unbox: Some(format!("{}.unbox()", expr)),
+                    remove: None,
+                    captured: false,
+                    span: expr.span,
+                });
+                self.wrap_error(found_id)
+            }
+            // The contents of a share are never moved out (D2 of `shared-references`): borrow
+            // them, or clone them through a borrow.
+            Coercion::MovesOutOfBorrow {
+                ty,
+                through_share: true,
+                ..
+            } => {
+                let clone = self
+                    .is_clone(&ty)
+                    .then(|| format!("val value: &{} = &{}; value.clone()", ty, expr));
+                self.errors.push(TypeError::CannotMoveOut {
+                    source: format!("the contents of 'Rc' '{}'", expr),
+                    ty,
+                    borrow: None,
+                    clone,
+                    destructure: None,
+                    unbox: None,
                     remove: None,
                     captured: false,
                     span: expr.span,
@@ -11123,9 +11270,10 @@ impl TypeChecker {
         let mut ty = ty;
         loop {
             match ty {
-                Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) => {
-                    ty = inner
-                }
+                Type::Reference { inner, .. }
+                | Type::Heap(inner)
+                | Type::Rc(inner)
+                | Type::Nullable(inner) => ty = inner,
                 // By the type table's index of member names, so that a lookup does not cost
                 // the struct's fields.
                 // Only a field visible in this file counts (D5 of `field-visibility`).
@@ -11567,7 +11715,11 @@ impl TypeChecker {
             return true;
         }
         let mut ty = ty;
-        while let Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) = ty {
+        while let Type::Reference { inner, .. }
+        | Type::Heap(inner)
+        | Type::Rc(inner)
+        | Type::Nullable(inner) = ty
+        {
             ty = inner;
         }
         match ty {
@@ -11589,9 +11741,10 @@ impl TypeChecker {
                 return true;
             }
             match ty {
-                Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) => {
-                    ty = inner
-                }
+                Type::Reference { inner, .. }
+                | Type::Heap(inner)
+                | Type::Rc(inner)
+                | Type::Nullable(inner) => ty = inner,
                 _ => return false,
             }
         }
@@ -12126,6 +12279,13 @@ fn box_contents(found: &Type, expected: &Type, site: Site) -> Option<Adjustment>
                 saw_box = true;
                 inner
             }
+            // A share lends its contents as a box does, shared only (D2 of
+            // `shared-references`).
+            Type::Rc(inner) => {
+                saw_box = true;
+                writable = false;
+                inner
+            }
             Type::Nullable(inner) if nullable && !entered_nullable => {
                 entered_nullable = true;
                 inner
@@ -12193,6 +12353,10 @@ fn invariant_box_help(found: &Type, expected: &Type) -> Option<String> {
     match (found, expected) {
         (Type::Heap(_), Type::Heap(contents)) => Some(format!(
             "'Heap' is invariant: build the box as a '{}' of the expected contents, as in 'Heap<{}>(...)'",
+            expected, contents
+        )),
+        (Type::Rc(_), Type::Rc(contents)) => Some(format!(
+            "'Rc' is invariant: build the share as a '{}' of the expected contents, as in 'Rc<{}>(...)'",
             expected, contents
         )),
         // D2 of `collections`.
@@ -12478,6 +12642,7 @@ fn type_size(ty: &Type) -> usize {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
+        | Type::Rc(inner)
         | Type::List(inner) => type_size(inner),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             arguments.iter().map(type_size).sum()
@@ -12534,6 +12699,13 @@ fn contents_writable(mut ty: &Type, place_writable: bool) -> bool {
                 ty = inner;
             }
             Type::Heap(inner) => ty = inner,
+            // A share's contents are reached like a shared reference's referent (D2 of
+            // `shared-references`).
+            Type::Rc(inner) => {
+                writable = false;
+                behind_reference = true;
+                ty = inner;
+            }
             Type::Nullable(inner) => ty = inner,
             _ => return writable,
         }

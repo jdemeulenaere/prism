@@ -86,9 +86,14 @@ impl Builder<'_> {
                         accesses.push((prefix(place, length), false));
                         crossed = true;
                     }
+                    // A share's contents are reached like a shared reference's referent (D2 of
+                    // `shared-references`).
                     if matches!(
                         (projection, &ty),
-                        (Projection::Deref, Type::Reference { mutable: false, .. })
+                        (
+                            Projection::Deref,
+                            Type::Reference { mutable: false, .. } | Type::Rc(_)
+                        )
                     ) || *projection == Projection::View
                     {
                         shared_layer = true;
@@ -389,7 +394,7 @@ impl Builder<'_> {
                 ExpressionKind::Deref { pointer } => {
                     if matches!(
                         self.expression(*pointer).ty,
-                        Type::Reference { mutable: false, .. }
+                        Type::Reference { mutable: false, .. } | Type::Rc(_)
                     ) {
                         return true;
                     }
@@ -447,7 +452,7 @@ impl Builder<'_> {
 pub(super) fn holds_reference(ty: &Type) -> bool {
     match ty {
         Type::Reference { .. } => true,
-        Type::Nullable(inner) | Type::Heap(inner) => holds_reference(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => holds_reference(inner),
         _ => false,
     }
 }

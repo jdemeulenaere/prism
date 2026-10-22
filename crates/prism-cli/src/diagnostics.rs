@@ -370,6 +370,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::BuiltinFunctionAsValue { name, .. } if name == "Heap" => {
             out.push_str("   = help: 'Heap' is the built-in box constructor and can only be called, as in 'Heap(x)'\n");
         }
+        TypeError::BuiltinFunctionAsValue { name, .. } if name == "Rc" => {
+            out.push_str("   = help: 'Rc' is the built-in share constructor and can only be called, as in 'Rc(x)'\n");
+        }
         TypeError::BuiltinFunctionAsValue { name, .. } if name == "List" => {
             out.push_str(
                 "   = help: 'List' is the built-in list type; use 'listOf(...)' to build a list\n",
@@ -377,6 +380,11 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         TypeError::BuiltinNameDeclared { name, .. } if name == "List" => {
             out.push_str("   = help: rename the declaration; 'List' is the built-in list type\n");
+        }
+        TypeError::BuiltinNameDeclared { name, .. } if name == "Rc" => {
+            out.push_str(
+                "   = help: rename the declaration; 'Rc(...)' always constructs a share\n",
+            );
         }
         TypeError::BuiltinNameDeclared { name, .. } => {
             out.push_str(&format!(
@@ -683,7 +691,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                     "a list is 'Clone' exactly when its elements are, and '{}' is not 'Clone'",
                     element
                 ),
-                _ => "only 'Copy' and 'Clone' types, 'String', and nullables, 'Heap' and 'List' of them can be cloned".to_string(),
+                _ => "only 'Copy' and 'Clone' types, 'String', 'Rc' shares, and nullables, 'Heap' and 'List' of them can be cloned".to_string(),
             };
             out.push_str(&format!("   = help: {}\n", help));
         }

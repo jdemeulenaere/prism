@@ -1,0 +1,6 @@
+// expect: ok
+struct Todo { val title: String, var done: Bool }
+
+struct Button { val onClick: () -> Unit }
+
+fun f(t: Rc<Todo>, c: &Rc<Todo>): Button = Button({ t.done = c.done })

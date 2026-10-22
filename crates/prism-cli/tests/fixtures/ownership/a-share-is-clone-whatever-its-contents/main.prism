@@ -1,0 +1,4 @@
+// expect: ok
+struct Task : Clone { val run: Rc<() -> Unit> }
+
+fun f(t: &Rc<String>): Rc<String> = t.clone()

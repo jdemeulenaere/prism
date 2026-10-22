@@ -18,6 +18,10 @@ An owning closure MUST take one share for every path it reads through the same `
 - **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }` are declared and `prism dump-typed-tree` runs on `fun watch(b: &Board): () -> String = { b.current.title + b.next.title + b.current.title + b.id.toString() }`
 - **THEN** the closure's captures print as `share b.current`, `share b.next` and `copy b.id`, and a `main` that builds `Board(Rc(Todo("a")), Rc(Todo("b")), 7)`, calls `watch` on it, then sets `next` to `Rc(Todo("c"))` and prints the closure's result prints `aba7` with `--check-allocations`, the share of `b.next` having been taken when the closure was built
 
+#### Scenario: A nested closure's share is shared by its parent
+- **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo> }` and `struct Button { val onClick: () -> Unit }` are declared and `fun outer(b: &Board): Button = Button({ val inner = Button({ println(b.current.title) }); inner.onClick() })` and `fun main() { val o = outer(Board(Rc(Todo("a")))); o.onClick() }` run with `--check-allocations`
+- **THEN** both closures share `b.current`, stdout is `a`, and the exit status is 0
+
 #### Scenario: A var binding is not shared
 - **WHEN** `struct Counter { var n: Int }` and `struct Button { val onClick: () -> Unit }` are declared and `fun f(): Button { var c = Rc(Counter(0)); return Button({ c.n += 1 }) }` is checked
 - **THEN** the type checker emits `E4028` for `c`

@@ -1,0 +1,4 @@
+// expect: E2001
+struct Todo { val n: Int }
+
+fun Rc<Todo>.twice(): Int = n * 2

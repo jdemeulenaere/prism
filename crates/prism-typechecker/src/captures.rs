@@ -156,6 +156,9 @@ struct PathEntry {
     cut: Option<Vec<CaptureProjection>>,
     /// For a whole binding a nested closure owns, the path it was widened from.
     widened: Option<Widening>,
+    /// The path to the first `Rc` the use reads through, of which an owning closure takes a
+    /// share (D4 of `shared-references`), when the use reads through one.
+    share: Option<Vec<CaptureProjection>>,
     /// How the closure takes the path, once decided.
     mode: CaptureMode,
     /// Whether the path is a reference binding's referent, captured weakly, whose copies in the
@@ -297,14 +300,25 @@ impl<'a> Graph<'a> {
             variable_field: false,
             cut: None,
             widened: None,
+            share: None,
             mode: CaptureMode::Borrowed,
             reborrowed: false,
         };
         let mut through_shared_reference = false;
-        for &node in chain.iter().rev() {
+        for (position, &node) in chain.iter().enumerate().rev() {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
+                    // A share's contents are read like a shared reference's referent; an owning
+                    // closure takes a share of the first `Rc` on the path (D4 of
+                    // `shared-references`).
+                    Type::Rc(_) => {
+                        if entry.share.is_none() {
+                            entry.share = Some(entry.projections.clone());
+                        }
+                        through_shared_reference = true;
+                        CaptureProjection::Deref
+                    }
                     // Only the binding's own first dereference, of a `val` reference: any other
                     // reference may be re-pointed while the closure lives (D1).
                     Type::Reference { mutable, .. }
@@ -326,6 +340,11 @@ impl<'a> Graph<'a> {
                     if through_shared_reference && self.types.is_guarded_field(nominal, *index) {
                         let mut cut = entry.projections.clone();
                         cut.push(CaptureProjection::Field(*index));
+                        // An `Rc` reached past the field is shared by an owning closure, which
+                        // reads the field once where it is built (D4 of `shared-references`).
+                        if entry.share.is_none() {
+                            entry.share = self.share_past(&chain[..position], cut.clone());
+                        }
                         entry.cut = Some(cut);
                         break;
                     }
@@ -349,6 +368,27 @@ impl<'a> Graph<'a> {
         self.paths[closure].push(entry);
         self.chain = chain;
         true
+    }
+
+    /// The path to the first `Rc` that the rest of a place chain, `rest` from its innermost node
+    /// outward, reads through after `path`, through fields and boxes.
+    fn share_past(
+        &self,
+        rest: &[ExpressionId],
+        mut path: Vec<CaptureProjection>,
+    ) -> Option<Vec<CaptureProjection>> {
+        for &node in rest.iter().rev() {
+            match &self.body.expressions[node].kind {
+                ExpressionKind::Field { index, .. } => path.push(CaptureProjection::Field(*index)),
+                ExpressionKind::Deref { pointer } => match &self.body.expressions[*pointer].ty {
+                    Type::Heap(_) => path.push(CaptureProjection::Deref),
+                    Type::Rc(_) => return Some(path),
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Records the innermost closure being walked as reading the whole binding `local`.
@@ -672,6 +712,8 @@ impl<'a> Graph<'a> {
                     };
                     let kind = if call.callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
                         Some(OwnershipReasonKind::StoredInBox)
+                    } else if call.callee == Callee::Builtin(BuiltinFunction::RcAllocate) {
+                        Some(OwnershipReasonKind::StoredInShare)
                     } else if let Some(kind) =
                         call.parameter_kinds.get(index).and_then(|kind| match kind {
                             ParameterKind::Escaping => {
@@ -993,6 +1035,31 @@ impl<'a> Graph<'a> {
             entries.clear();
             entries.append(&mut recorded[index]);
             entries.append(&mut pending[index]);
+            // A path an owning closure reads through an `Rc` is the share of the first one
+            // before paths are merged, so that a share covers the paths through it and a path
+            // it does not cover keeps its own decision (D4 of `shared-references`).
+            for (ordinal, capture) in closure.captures.iter().enumerate() {
+                position[capture.local.0 as usize] = ordinal as u32;
+            }
+            for entry in entries.iter_mut() {
+                let ordinal = position[entry.local.0 as usize];
+                if ordinal == NONE || self.body.locals[entry.local].mutable {
+                    continue;
+                }
+                let owned = owns_all || outlived[index][ordinal as usize];
+                if let (true, Some(prefix)) = (owned, entry.share.take()) {
+                    entry.projections = prefix;
+                    entry.mode = CaptureMode::Share;
+                    entry.node = None;
+                    entry.cut = None;
+                    entry.widened = None;
+                    entry.mutable_reference = false;
+                    entry.variable_field = false;
+                }
+            }
+            for capture in closure.captures {
+                position[capture.local.0 as usize] = NONE;
+            }
             merged.clear();
             merge_paths(closure.captures, &mut entries, &mut merged, &mut position);
             let mut captures = Vec::with_capacity(merged.len());
@@ -1020,7 +1087,7 @@ impl<'a> Graph<'a> {
                     self.decide_owned(index, local_id, group, attached, &reason, &mut errors)
                 };
                 let finals: &[PathEntry] = match &decided {
-                    Some(whole) => std::slice::from_ref(whole),
+                    Some(entries) => entries,
                     None => group,
                 };
                 for entry in finals {
@@ -1037,6 +1104,11 @@ impl<'a> Graph<'a> {
                     if let Some(parent) = closure.parent {
                         if self.captures(parent, entry.local) {
                             let mut entry = entry.clone();
+                            // A share the closure takes is one its parent shares too, when it
+                            // owns its captures.
+                            if entry.mode == CaptureMode::Share {
+                                entry.share = Some(entry.projections.clone());
+                            }
                             entry.mode = CaptureMode::Borrowed;
                             pending[parent].push(entry);
                         }
@@ -1058,11 +1130,58 @@ impl<'a> Graph<'a> {
     }
 
     /// Decides how closure `index`, which owns the binding `local_id`, takes the paths `group`
-    /// of it: when the closure is `attached`-owned, each path of a type with a capture function
+    /// of it: first, of each path reaching an `Rc` through `val` bindings, a share of the first
+    /// `Rc` on it, which covers the paths through it (D4 of `shared-references`); the other
+    /// paths by [`Graph::decide_unshared`]. Returns the captures replacing `group`, or `None`
+    /// when `group` holds them.
+    fn decide_owned(
+        &self,
+        index: usize,
+        local_id: LocalId,
+        group: &mut [PathEntry],
+        attached: bool,
+        reason: &Option<OwnershipReason>,
+        errors: &mut Vec<TypeError>,
+    ) -> Option<Vec<PathEntry>> {
+        let local = &self.body.locals[local_id];
+        // A whole `val` binding of an `Rc` is shared too; a `var` binding may be re-pointed
+        // after the closure is built, which a share would not see, so it is taken by the rules
+        // for any `var` (`E4028`).
+        if !local.mutable && matches!(local.ty, Type::Rc(_)) {
+            for entry in group.iter_mut() {
+                if entry.projections.is_empty() {
+                    entry.mode = CaptureMode::Share;
+                    entry.widened = None;
+                }
+            }
+        }
+        if !group.iter().any(|entry| entry.mode == CaptureMode::Share) {
+            return self
+                .decide_unshared(index, local_id, group, attached, reason, errors)
+                .map(|whole| vec![whole]);
+        }
+        let (mut shares, mut others): (Vec<PathEntry>, Vec<PathEntry>) = group
+            .iter()
+            .cloned()
+            .partition(|entry| entry.mode == CaptureMode::Share);
+        if !others.is_empty() {
+            if let Some(whole) =
+                self.decide_unshared(index, local_id, &mut others, attached, reason, errors)
+            {
+                return Some(vec![whole]);
+            }
+        }
+        shares.append(&mut others);
+        shares.sort_by(|a, b| a.projections.cmp(&b.projections));
+        Some(shares)
+    }
+
+    /// Decides how closure `index`, which owns the binding `local_id`, takes the paths `group`
+    /// of it that reach no share: when the closure is `attached`-owned, each path of a type with a capture function
     /// it may take weakly through a weak handle (D10 of `owned-state`); copies each other one,
     /// setting its mode, when it can (D3 of `path-captures`) and returns `None`, or returns the
     /// whole binding, by today's rules, reporting `E4028` into `errors` when it cannot take it.
-    fn decide_owned(
+    fn decide_unshared(
         &self,
         index: usize,
         local_id: LocalId,
@@ -1388,6 +1507,7 @@ impl PathEntry {
             variable_field: false,
             cut: None,
             widened: None,
+            share: None,
             mode: CaptureMode::Borrowed,
             reborrowed: false,
         }

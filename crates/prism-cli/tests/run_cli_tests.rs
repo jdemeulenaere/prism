@@ -887,6 +887,39 @@ fn box_clone_glue_in_the_ir_dump() {
     fs::remove_dir_all(&directory).ok();
 }
 
+/// code-generation: "Share glue in the IR dump" (D5 of `shared-references`).
+#[test]
+fn share_glue_in_the_ir_dump() {
+    let directory = single_file(
+        "share_glue",
+        "struct Todo { val title: String }\n\
+         fun f(t: Rc<Todo>): Rc<Todo> { val u = t.clone(); return u }\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let headers = function_headers(&dump);
+    for glue in ["main#clone(Rc<main::Todo>)", "main#drop(Rc<main::Todo>)"] {
+        assert!(headers.contains(&glue), "no {} in {:?}", glue, headers);
+    }
+    // A clone increments the count, the word before the contents, and allocates nothing.
+    let clone = function_ir(&dump, "main#clone(Rc<main::Todo>)");
+    assert!(clone.contains("iadd") && clone.contains("-8"), "{}", clone);
+    assert!(!clone.contains("prism_rt_allocate"), "{}", clone);
+    // A drop decrements it and, only where it reached zero, drops the contents, then frees.
+    let drop = function_ir(&dump, "main#drop(Rc<main::Todo>)");
+    let contents = calls_of(drop, "main#drop(main::Todo)");
+    let frees = calls_of(drop, "prism_rt_free");
+    assert_eq!((contents.len(), frees.len()), (1, 1), "{}", drop);
+    let test = drop.rfind("brif").expect("a test of the decremented count");
+    assert!(
+        test < drop.find(contents[0]).unwrap() && drop.find(contents[0]) < drop.find(frees[0]),
+        "the contents are dropped and freed after the count's test:\n{}",
+        drop
+    );
+    fs::remove_dir_all(&directory).ok();
+}
+
 /// code-generation: "Equality glue in the IR dump".
 #[test]
 fn equality_glue_in_the_ir_dump() {
@@ -1672,6 +1705,31 @@ fn a_handler_capturing_one_handle_allocates_nothing() {
     );
     assert!(!dump.contains("prism_rt_allocate"), "{}", dump);
     assert!(!dump.contains("drop-environment"), "{}", dump);
+}
+
+/// code-generation: "A handler sharing one value allocates nothing" (D5 of
+/// `shared-references`): the share is the environment word, which the drop entry drops.
+#[test]
+fn a_handler_sharing_one_value_allocates_nothing() {
+    let source = "import /prism/core\nstruct Todo { val n: Int }\n\
+         struct Button { val onClick: () -> Int }\n\
+         fun button(t: &Rc<Todo>): Button = Button({ t.n * 2 })\n\
+         fun main() { val t = Rc(Todo(21)); val b = button(t); println(b.onClick()) }\n";
+    let dump = clif_of("inline_share_environment", &[], source);
+    let button = function_ir(&dump, "main::button");
+    assert!(!button.contains("prism_rt_allocate"), "{}", button);
+    let drop = function_ir(&dump, "main::button#closure0#drop-environment");
+    assert!(
+        calls_directly(drop, "main#drop(Rc<main::Todo>)"),
+        "{}",
+        drop
+    );
+    assert!(!drop.contains("prism_rt_free"), "{}", drop);
+    let directory = single_file("inline_share_environment_run", source);
+    let run = prism(&["run", "--check-allocations", "main.prism"], &directory);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "42\n");
+    fs::remove_dir_all(&directory).ok();
 }
 
 /// code-generation: "A handler copying a field through a borrow allocates nothing"

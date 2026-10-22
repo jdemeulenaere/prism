@@ -79,6 +79,7 @@ impl Unknowns {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
+            | Type::Rc(inner)
             | Type::List(inner) => self.mentions(inner, unsolved),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
                 arguments.iter().any(|ty| self.mentions(ty, unsolved))
@@ -128,6 +129,7 @@ impl Unknowns {
                 Type::Reference { mutable, inner },
             ) if pattern_mutable == mutable => self.match_exact(pattern, inner),
             (Type::Heap(pattern), Type::Heap(actual))
+            | (Type::Rc(pattern), Type::Rc(actual))
             | (Type::List(pattern), Type::List(actual)) => self.match_exact(pattern, actual),
             (
                 Type::Struct {
@@ -205,7 +207,9 @@ impl Unknowns {
             (Type::Reference { inner: pattern, .. }, found) => {
                 self.match_lower_inside(pattern, found, span)
             }
-            (Type::Heap(pattern), Type::Heap(found)) | (Type::List(pattern), Type::List(found)) => {
+            (Type::Heap(pattern), Type::Heap(found))
+            | (Type::Rc(pattern), Type::Rc(found))
+            | (Type::List(pattern), Type::List(found)) => {
                 self.match_lower_inside(pattern, found, span)
             }
             // A `MutableState<X>` passed for a `State<T>` converts, keeping `X` (D3 of

@@ -1,0 +1,29 @@
+module main
+fun main::f(_1: Int): Int @2:1
+  local _0: Int (return)
+  local _1 n: Int (argument)
+  local _2 r: Rc<Int> (user)
+  local _3: Int (temporary)
+  local _4 s: Rc<Int> (user)
+  local _5: &Rc<Int> (temporary)
+  bb0:
+    storage_live _2 @3:5
+    storage_live _3 @3:16
+    _3 = copy _1 @3:16
+    _2 = call builtin Rc<Int>(move _3) -> bb1 @3:13
+  bb1:
+    storage_dead _3 @3:5
+    storage_live _4 @4:5
+    storage_live _5 @4:13
+    _5 = &_2 (receiver) @4:13
+    _4 = call builtin clone(move _5) -> bb2 @4:13
+  bb2:
+    storage_dead _5 @4:5
+    _0 = copy (*_4) @5:12
+    drop _4 -> bb3 @5:5
+  bb3:
+    storage_dead _4 @5:5
+    drop _2 -> bb4 @5:5
+  bb4:
+    storage_dead _2 @5:5
+    return @2:1

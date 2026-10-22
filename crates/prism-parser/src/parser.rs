@@ -679,9 +679,13 @@ impl Parser {
         let mut receiver = None;
         let name = if self.peek_kind() == &TokenKind::Dot {
             let receiver_span = first_span.merge(receiver_end);
-            if first_name == "Heap" && !receiver_arguments.is_empty() {
+            // Calls look through boxes and shares alike (D2 of `shared-references`).
+            if matches!(first_name.as_str(), "Heap" | "Rc") && !receiver_arguments.is_empty() {
                 return Err(ParseError::new(
-                    "An extension receiver cannot be a 'Heap<...>': calls look through 'Heap', so declare the extension on its contents, as in 'fun User.size()'",
+                    format!(
+                        "An extension receiver cannot be a '{0}<...>': calls look through '{0}', so declare the extension on its contents, as in 'fun User.size()'",
+                        first_name
+                    ),
                     receiver_span,
                 ));
             }
@@ -932,6 +936,9 @@ impl Parser {
             TypeKind::Named { name, type_args } if name == "Heap" && !type_args.is_empty() => {
                 Some("A context parameter's type cannot be a 'Heap<...>'; use its contents' type")
             }
+            TypeKind::Named { name, type_args } if name == "Rc" && !type_args.is_empty() => {
+                Some("A context parameter's type cannot be an 'Rc<...>'; use its contents' type")
+            }
             TypeKind::Named { .. } => None,
             TypeKind::Nullable(_) => Some("A context parameter's type cannot be nullable"),
             TypeKind::Reference { .. } => Some(
@@ -1126,9 +1133,12 @@ impl Parser {
         let receiver_span = receiver_span.merge(receiver_end);
         // A property's receiver follows an extension function's rules: reads look through
         // `Heap` layers, and a bare type parameter would make every lookup generic.
-        if receiver_name == "Heap" && !receiver_arguments.is_empty() {
+        if matches!(receiver_name.as_str(), "Heap" | "Rc") && !receiver_arguments.is_empty() {
             return Err(ParseError::new(
-                "An extension property's receiver cannot be a 'Heap<...>': reads look through 'Heap', so declare the property on its contents, as in 'val User.size: Int get() = ...'",
+                format!(
+                    "An extension property's receiver cannot be a '{0}<...>': reads look through '{0}', so declare the property on its contents, as in 'val User.size: Int get() = ...'",
+                    receiver_name
+                ),
                 receiver_span,
             ));
         }
@@ -1928,9 +1938,12 @@ impl Parser {
         // 6. A function type with a receiver: the named type directly followed by `.(`.
         if self.peek_kind() == &TokenKind::Dot && self.peek_ahead(1) == &TokenKind::LParen {
             if let TypeKind::Named { name, type_args } = &base_ty.kind {
-                if name == "Heap" && !type_args.is_empty() {
+                if matches!(name.as_str(), "Heap" | "Rc") && !type_args.is_empty() {
                     return Err(ParseError::new(
-                        "A function type's receiver cannot be a 'Heap<...>': calls look through 'Heap', so use its contents as the receiver, as in 'User.() -> Unit'",
+                        format!(
+                            "A function type's receiver cannot be a '{0}<...>': calls look through '{0}', so use its contents as the receiver, as in 'User.() -> Unit'",
+                            name
+                        ),
                         base_ty.span,
                     ));
                 }

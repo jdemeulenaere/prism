@@ -1,0 +1,6 @@
+// expect: ok
+struct Todo { val id: Int, var done: Bool }
+
+fun f(): Rc<Todo> = Rc(Todo(1, false))
+
+fun g(): Rc<Int?> = Rc(1)

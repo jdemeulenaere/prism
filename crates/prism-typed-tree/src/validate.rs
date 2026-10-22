@@ -587,7 +587,9 @@ impl Validator<'_> {
                 self.expression(*pointer);
                 if let Some(pointer_ty) = self.type_of(*pointer).cloned() {
                     let referent = match pointer_ty {
-                        Type::Reference { inner, .. } | Type::Heap(inner) => Some(*inner),
+                        Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
+                            Some(*inner)
+                        }
                         Type::Error => None,
                         other => {
                             let message =
@@ -1108,8 +1110,18 @@ impl Validator<'_> {
                             self.report(message);
                         }
                     }
+                    // A share is of an `Rc` (D4 of `shared-references`).
+                    if capture.mode == CaptureMode::Share
+                        && !matches!(path_type, Type::Rc(_) | Type::Error)
+                    {
+                        let message = format!(
+                            "closure {} shares '{}', whose type {} is not an Rc",
+                            id.0, path, path_type
+                        );
+                        self.report(message);
+                    }
                     let widens = capture.mode.is_owned()
-                        && capture.mode != CaptureMode::Weak
+                        && !matches!(capture.mode, CaptureMode::Weak | CaptureMode::Share)
                         && capture.projections.is_empty();
                     if capture.widened.is_some() && !widens {
                         let message = format!(
@@ -1312,6 +1324,7 @@ impl Validator<'_> {
             }
             Pattern::Deref(inner) => match part {
                 Type::Heap(contents)
+                | Type::Rc(contents)
                 | Type::Reference {
                     inner: contents, ..
                 } => self.pattern(inner, contents, when),
@@ -1569,17 +1582,25 @@ impl Validator<'_> {
     /// `unbox` takes one box that is moved, not borrowed, and has the type of its contents.
     fn builtin_call(&mut self, id: ExpressionId, builtin: BuiltinFunction, call: &Call) {
         match builtin {
-            BuiltinFunction::HeapAllocate => {
+            BuiltinFunction::HeapAllocate | BuiltinFunction::RcAllocate => {
                 let parameter = BuiltinFunction::heap_contents_parameter().as_type();
                 let shape = call.parameters.len() == 1
                     && call.parameters[0].1 == parameter
                     && call.type_arguments.len() == 1
                     && !call.has_receiver;
                 if !shape {
-                    self.report(format!("call {} of builtin Heap is malformed", id.0));
+                    self.report(format!(
+                        "call {} of builtin {} is malformed",
+                        id.0,
+                        builtin.name()
+                    ));
                     return;
                 }
-                let boxed = Type::Heap(Box::new(call.type_arguments[0].clone()));
+                let contents = Box::new(call.type_arguments[0].clone());
+                let boxed = match builtin {
+                    BuiltinFunction::RcAllocate => Type::Rc(contents),
+                    _ => Type::Heap(contents),
+                };
                 self.expect_type_of_node(id, &boxed, "call");
             }
             BuiltinFunction::Unbox => {
@@ -1660,6 +1681,7 @@ fn collect_foreign_parameters(ty: &Type, declared: &[TypeParameter], out: &mut V
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
+        | Type::Rc(inner)
         | Type::List(inner) => collect_foreign_parameters(inner, declared, out),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             for argument in arguments {
@@ -1721,6 +1743,7 @@ fn has_misshapen_escaping_flags(ty: &Type) -> bool {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
+        | Type::Rc(inner)
         | Type::List(inner) => has_misshapen_escaping_flags(inner),
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             arguments.iter().any(has_misshapen_escaping_flags)
@@ -1742,6 +1765,7 @@ fn contains_error(ty: &Type) -> bool {
         Type::Reference { inner, .. }
         | Type::Nullable(inner)
         | Type::Heap(inner)
+        | Type::Rc(inner)
         | Type::List(inner) => contains_error(inner),
         Type::Fn { params, ret, .. } => params.iter().any(contains_error) || contains_error(ret),
         _ => false,

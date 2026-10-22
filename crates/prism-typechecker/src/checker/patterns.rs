@@ -130,6 +130,16 @@ impl TypeChecker {
                 let inner = self.check_pattern(pattern, contents, mode, bindings);
                 Pattern::Deref(Box::new(inner))
             }
+            // A share's contents are matched as a shared reference's referent (D2 of
+            // `shared-references`).
+            _ if matches!(part, Type::Rc(_)) => {
+                let Type::Rc(contents) = part else {
+                    unreachable!("matched above")
+                };
+                let mode = mode.through_reference(false);
+                let inner = self.check_pattern(pattern, contents, mode, bindings);
+                Pattern::Deref(Box::new(inner))
+            }
             // The borrow a `(&T)?` holds is matched as its referent, borrowed (D5).
             _ if matches!(part, Type::Reference { .. }) => {
                 let Type::Reference { mutable, inner } = part else {
@@ -406,7 +416,7 @@ impl TypeChecker {
             Type::Nullable(inner) => (inner.as_ref().clone(), true),
             other => (other.clone(), false),
         };
-        if nullable && matches!(target, Type::Heap(_) | Type::Reference { .. }) {
+        if nullable && matches!(target, Type::Heap(_) | Type::Rc(_) | Type::Reference { .. }) {
             let inner = self.check_pattern(pattern, &target, mode, bindings);
             return Pattern::NonNull(Box::new(inner));
         }

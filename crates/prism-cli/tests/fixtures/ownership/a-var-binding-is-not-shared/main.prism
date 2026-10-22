@@ -1,0 +1,9 @@
+// expect: E4028
+struct Counter { var n: Int }
+
+struct Button { val onClick: () -> Unit }
+
+fun f(): Button {
+    var c = Rc(Counter(0))
+    return Button({ c.n += 1 })
+}

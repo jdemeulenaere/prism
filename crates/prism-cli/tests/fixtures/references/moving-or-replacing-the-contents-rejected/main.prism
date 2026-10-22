@@ -1,0 +1,12 @@
+// expect: E4017 E4003
+struct Todo { val id: Int, var done: Bool, var title: String }
+
+mut fun Todo.reset() { done = false }
+
+fun a(r: Rc<Todo>): Todo = r
+
+fun b(r: Rc<Todo>, t: Todo) { *r = t }
+
+fun c(r: Rc<Todo>) { r.reset() }
+
+fun d(r: Rc<Todo>) { r.id = 2 }

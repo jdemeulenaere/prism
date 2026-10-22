@@ -55,7 +55,7 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
 /// Whether values of `ty` are a pointer that is never null: a reference or a `Heap<T>`, so a
 /// nullable of `ty` is a pointer whose `null` is 0 (D7 of `codegen-aggregates`).
 pub fn is_pointer(ty: &Type) -> bool {
-    matches!(ty, Type::Reference { .. } | Type::Heap(_))
+    matches!(ty, Type::Reference { .. } | Type::Heap(_) | Type::Rc(_))
 }
 
 /// The machine type of a value of `ty` held in one machine value: a scalar, a reference, a
@@ -66,7 +66,7 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Float => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),
-        Type::Reference { .. } | Type::Heap(_) => Some(pointer),
+        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         Type::Struct { id, .. } if id.intrinsic().is_some() => Some(types::I64),
         Type::Fn { attached: true, .. } => Some(types::I64),

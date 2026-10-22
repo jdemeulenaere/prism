@@ -77,6 +77,8 @@ pub(crate) fn check_escapes(
                 Some(
                     if *callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
                         "stored in a box here"
+                    } else if *callee == Callee::Builtin(BuiltinFunction::RcAllocate) {
+                        "stored in a share here"
                     } else if parameter_kinds
                         .get(index)
                         .is_some_and(|kind| kind.is_escaping())

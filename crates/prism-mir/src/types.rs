@@ -42,9 +42,10 @@ pub fn needs_drop(ty: &Type, types: &TypeTable) -> bool {
 /// The type of `base` after `projection`, or `None` when the projection does not apply to it.
 pub fn projection_type(base: &Type, projection: Projection, types: &TypeTable) -> Option<Type> {
     match (projection, base) {
-        (Projection::Deref, Type::Reference { inner, .. } | Type::Heap(inner)) => {
-            Some(inner.as_ref().clone())
-        }
+        (
+            Projection::Deref,
+            Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner),
+        ) => Some(inner.as_ref().clone()),
         // A field has its declared type with the struct's type arguments substituted.
         (Projection::Field(index), Type::Struct { id, arguments }) => types
             .struct_fields(id)

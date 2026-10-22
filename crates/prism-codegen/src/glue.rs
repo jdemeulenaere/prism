@@ -86,7 +86,8 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
     }
     match ty {
         // A list owns its buffer, or may come to: an empty list grows (D13 of `collections`).
-        Type::String | Type::Heap(_) | Type::List(_) => true,
+        // A share owns one count of its allocation (D5 of `shared-references`).
+        Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) => true,
         // An attached function value is a handle, owning nothing (D12 of `shareable-handlers`).
         Type::Fn { attached, .. } => !attached,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
@@ -247,6 +248,7 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
             qualified_name(inner)
         ),
         Type::Heap(inner) => format!("Heap<{}>", qualified_name(inner)),
+        Type::Rc(inner) => format!("Rc<{}>", qualified_name(inner)),
         Type::List(inner) => format!("List<{}>", qualified_name(inner)),
         // A receiver is written as in source (`main::Scope.() -> Unit`), so the glue of a type
         // with a receiver and of its plain form, distinct types, never share a name.
@@ -624,6 +626,8 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 )))
             }
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
+            (GlueKind::Drop, Type::Rc(contents)) => lowering.drop_share(contents, parameters[0])?,
+            (GlueKind::Clone, Type::Rc(_)) => lowering.clone_share(parameters[0], parameters[1]),
             (
                 GlueKind::Drop,
                 Type::Fn {
@@ -845,7 +849,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .builder
             .append_block_params_for_function_params(entry);
         lowering.builder.switch_to_block(entry);
-        let environment = lowering.builder.block_params(entry)[0];
+        let mut environment = lowering.builder.block_params(entry)[0];
         lowering.check_stack()?;
         let file = lowering.context.file;
         let layout = lowering
@@ -858,6 +862,25 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                     construct.description()
                 ))
             })?;
+        // An inline environment arrives as the word itself, spilled to be dropped in place;
+        // it has no allocation to free (D5 of `shared-references`).
+        let inline = layout.kind == crate::layout::EnvironmentKind::Inline;
+        if inline {
+            let pointer = lowering.context.pointer;
+            let slot = lowering
+                .builder
+                .create_sized_stack_slot(ir::StackSlotData::new(
+                    ir::StackSlotKind::ExplicitSlot,
+                    pointer.bytes(),
+                    pointer.bytes().trailing_zeros() as u8,
+                ));
+            let address = lowering.builder.ins().stack_addr(pointer, slot, 0);
+            lowering
+                .builder
+                .ins()
+                .store(MemFlagsData::trusted(), environment, address, 0);
+            environment = address;
+        }
         for field in layout.captures.iter().filter(|field| field.owned) {
             let address = if field.offset == 0 {
                 environment
@@ -869,12 +892,14 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             };
             lowering.call_glue(GlueKind::Drop, &field.ty, &[address])?;
         }
-        let allocation = Layout {
-            size: layout.size,
-            align: layout.align,
-            shape: Shape::Empty,
-        };
-        lowering.free(environment, &allocation)?;
+        if !inline {
+            let allocation = Layout {
+                size: layout.size,
+                align: layout.align,
+                shape: Shape::Empty,
+            };
+            lowering.free(environment, &allocation)?;
+        }
         lowering.builder.ins().return_(&[]);
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
@@ -1233,6 +1258,44 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         self.call_glue(GlueKind::Drop, contents, &[boxed])?;
         let layout = self.layout(contents)?;
         self.free(boxed, &layout)
+    }
+
+    /// The drop glue of an `Rc<contents>` at `address` (D5 of `shared-references`): the count
+    /// before the contents is decremented, and when it reaches zero the contents are dropped,
+    /// then their allocation is freed.
+    fn drop_share(&mut self, contents: &Type, address: Value) -> Result<(), BackendError> {
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let shared = self.builder.ins().load(pointer, flags, address, 0);
+        let offset = -(pointer.bytes() as i32);
+        let count = self.builder.ins().load(pointer, flags, shared, offset);
+        let count = self.builder.ins().iadd_imm_s(count, -1);
+        self.builder.ins().store(flags, count, shared, offset);
+        let last = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().brif(count, done, &[], last, &[]);
+        self.builder.switch_to_block(last);
+        if needs_glue(GlueKind::Drop, contents, &self.context.file.types) {
+            self.call_glue(GlueKind::Drop, contents, &[shared])?;
+        }
+        let layout = self.layout(contents)?;
+        free_share(self.context, &mut self.builder, shared, &layout)?;
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+        Ok(())
+    }
+
+    /// The clone glue of an `Rc<T>`: one more share of the source's allocation, its count
+    /// incremented (D5 of `shared-references`).
+    fn clone_share(&mut self, destination: Value, source: Value) {
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let shared = self.builder.ins().load(pointer, flags, source, 0);
+        let offset = -(pointer.bytes() as i32);
+        let count = self.builder.ins().load(pointer, flags, shared, offset);
+        let count = self.builder.ins().iadd_imm_s(count, 1);
+        self.builder.ins().store(flags, count, shared, offset);
+        self.builder.ins().store(flags, shared, destination, 0);
     }
 
     /// The drop glue of a function value at `address` (D9 of `closures`): the drop entry of its
@@ -1797,6 +1860,59 @@ pub(crate) fn allocate_box<M: Module>(
     let function = context.module.declare_func_in_func(id, builder.func);
     let call = builder.ins().call(function, &[size, align]);
     Ok(builder.inst_results(call)[0])
+}
+
+/// The layout of the counted allocation of a share whose contents have `layout` (D5 of
+/// `shared-references`): the count word, padded to the contents' alignment, then the contents.
+/// Returns the offset of the contents, the allocation's size and its alignment.
+fn share_allocation(layout: &Layout, pointer: ir::Type) -> (u32, u32, u32) {
+    let word = pointer.bytes();
+    let align = layout.align.max(word);
+    let header = word.div_ceil(align) * align;
+    (header, header + layout.size, align)
+}
+
+/// Allocates the counted allocation of a share whose contents have `layout`, its count 1, and
+/// gives the address of its contents, which is the share's value: a share is read as a box is,
+/// its count the word before its contents (D5 of `shared-references`).
+pub(crate) fn allocate_share<M: Module>(
+    context: &mut UnitContext<'_, M>,
+    builder: &mut FunctionBuilder<'_>,
+    layout: &Layout,
+) -> Result<Value, BackendError> {
+    let pointer = context.pointer;
+    let (header, size, align) = share_allocation(layout, pointer);
+    let size = builder.ins().iconst(pointer, i64::from(size));
+    let align = builder.ins().iconst(pointer, i64::from(align));
+    let id = context.runtime_function("prism_rt_allocate")?;
+    let function = context.module.declare_func_in_func(id, builder.func);
+    let call = builder.ins().call(function, &[size, align]);
+    let base = builder.inst_results(call)[0];
+    let shared = builder.ins().iadd_imm_s(base, i64::from(header));
+    let one = builder.ins().iconst(pointer, 1);
+    let flags = MemFlagsData::trusted();
+    builder
+        .ins()
+        .store(flags, one, shared, -(pointer.bytes() as i32));
+    Ok(shared)
+}
+
+/// Frees the counted allocation of the share whose contents, of `layout`, are at `shared`.
+fn free_share<M: Module>(
+    context: &mut UnitContext<'_, M>,
+    builder: &mut FunctionBuilder<'_>,
+    shared: Value,
+    layout: &Layout,
+) -> Result<(), BackendError> {
+    let pointer = context.pointer;
+    let (header, size, align) = share_allocation(layout, pointer);
+    let base = builder.ins().iadd_imm_s(shared, -i64::from(header));
+    let size = builder.ins().iconst(pointer, i64::from(size));
+    let align = builder.ins().iconst(pointer, i64::from(align));
+    let id = context.runtime_function("prism_rt_free")?;
+    let function = context.module.declare_func_in_func(id, builder.func);
+    builder.ins().call(function, &[base, size, align]);
+    Ok(())
 }
 
 /// Frees the allocation at `address` of the contents of a box, of `layout`, unless the value is

@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum Shape { Circle(Int), Square(Int) }
+
+fun area(s: Rc<Shape>): Int = when (s) {
+    Shape.Circle(val r) -> 3 * r * r
+    Shape.Square(val w) -> w * w
+}
+
+fun main() {
+    val k = Rc(3)
+    val m: Int = k
+    println(area(Rc(Shape.Circle(2))) + m)
+    println("$k")
+}

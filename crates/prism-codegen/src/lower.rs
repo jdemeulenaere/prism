@@ -29,7 +29,7 @@
 
 use crate::equality::{Compared, Comparison};
 use crate::error::BackendError;
-use crate::glue::{allocate_box, drop_list_elements, free_box, Glue, GlueKind};
+use crate::glue::{allocate_box, allocate_share, drop_list_elements, free_box, Glue, GlueKind};
 use crate::layout::{
     EnvironmentKind, EnvironmentLayout, FunctionField, Layout, ListField, Member, Shape,
     StringField,
@@ -676,7 +676,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     let address = self.read_location(location, &ty)?.scalar()?;
                     location = Location::Memory(address);
                     ty = match ty {
-                        Type::Reference { inner, .. } | Type::Heap(inner) => *inner,
+                        Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
+                            *inner
+                        }
                         other => {
                             return Err(BackendError::new(format!("dereference of {}", other)))
                         }
@@ -2137,6 +2139,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.operand(argument, span)?;
                 let layout = self.layout(contents)?;
                 let address = allocate_box(self.context, &mut self.builder, &layout)?;
+                self.write_location(Location::Memory(address), contents, value, false)?;
+                self.write_place(destination, Lowered::Scalar(address), false)?;
+            }
+            // The argument is evaluated, then the share's counted allocation made and the value
+            // moved into it (D5 of `shared-references`).
+            Callee::Builtin(BuiltinFunction::RcAllocate) => {
+                let Type::Rc(contents) = &result_type else {
+                    return Err(BackendError::new(format!(
+                        "Rc(...) of type {}",
+                        result_type
+                    )));
+                };
+                let argument = arguments
+                    .first()
+                    .ok_or_else(|| BackendError::new("Rc(...) without an argument"))?;
+                let value = self.operand(argument, span)?;
+                let layout = self.layout(contents)?;
+                let address = allocate_share(self.context, &mut self.builder, &layout)?;
                 self.write_location(Location::Memory(address), contents, value, false)?;
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }

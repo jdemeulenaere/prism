@@ -72,6 +72,7 @@ pub fn mentioned_parameters(ty: &Type) -> BTreeSet<u32> {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
+            | Type::Rc(inner)
             | Type::List(inner) => walk(inner, out),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
                 arguments.iter().for_each(|argument| walk(argument, out))

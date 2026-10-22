@@ -499,7 +499,11 @@ impl<'m, M: Module> UnitContext<'m, M> {
                     construct.description()
                 ))
             })?;
-        if environment.kind == EnvironmentKind::Allocated {
+        // An inline environment holding a value to drop has one too, which drops the word (D5
+        // of `shared-references`).
+        if environment.kind == EnvironmentKind::Allocated
+            || (environment.kind == EnvironmentKind::Inline && environment.needs_drop)
+        {
             let drop = self.environment_drop(body)?;
             let drop = self.module.declare_func_in_data(drop, &mut description);
             description.write_function_addr(word, drop);

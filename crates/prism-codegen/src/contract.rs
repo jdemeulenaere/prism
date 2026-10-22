@@ -115,6 +115,11 @@ impl<'t> TypeFingerprints<'t> {
                 hasher.write_u8(11);
                 self.hash_type(inner, stack, cycles, hasher)
             }
+            // A share differs from a box in its glue (D5 of `shared-references`).
+            Type::Rc(inner) => {
+                hasher.write_u8(18);
+                self.hash_type(inner, stack, cycles, hasher)
+            }
             // A receiver does not change the representation (D2 of `receiver-lambdas`).
             Type::Fn {
                 is_compose,

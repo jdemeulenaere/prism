@@ -439,6 +439,7 @@ impl Printer<'_> {
                                 CaptureMode::Moved => "move",
                                 CaptureMode::Copied => "copy",
                                 CaptureMode::Weak => "weak",
+                                CaptureMode::Share => "share",
                             };
                             let path = match self.body.locals.get(c.local) {
                                 Some(local) => format!(

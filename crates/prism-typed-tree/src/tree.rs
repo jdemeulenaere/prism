@@ -777,6 +777,10 @@ pub enum BuiltinFunction {
     /// like `fun <T> Heap(value: T): Heap<T>`: its parameter is the type parameter `T` and its
     /// type argument the contents' type.
     HeapAllocate,
+    /// `Rc(value)`: allocates a share's counted allocation, moves the value into it and gives the
+    /// first share (D1 of `shared-references`). Declared like `fun <T> Rc(value: T): Rc<T>`,
+    /// as [`BuiltinFunction::HeapAllocate`] is.
+    RcAllocate,
     /// `h.unbox()` of a `Heap<T>`, called with the box moved as its receiver: moves the contents
     /// out and frees the box (D6 of `heap-boxes`).
     Unbox,
@@ -867,6 +871,7 @@ impl BuiltinFunction {
             // The name Kotlin gives the `[]` operator.
             BuiltinFunction::StringCharacter => "get",
             BuiltinFunction::HeapAllocate => "Heap",
+            BuiltinFunction::RcAllocate => "Rc",
             BuiltinFunction::Unbox => "unbox",
             BuiltinFunction::VarargList => "varargList",
             BuiltinFunction::ListSize => "size",
@@ -1002,6 +1007,7 @@ impl BuiltinFunction {
             BuiltinFunction::Print
                 | BuiltinFunction::PrintLine
                 | BuiltinFunction::HeapAllocate
+                | BuiltinFunction::RcAllocate
                 | BuiltinFunction::VarargList
                 | BuiltinFunction::Remember
                 | BuiltinFunction::Key
@@ -1396,7 +1402,10 @@ pub fn path_type(
             (CaptureProjection::Field(index), Type::Struct { id, arguments }) => {
                 types.instantiated_field(&id, &arguments, *index)?
             }
-            (CaptureProjection::Deref, Type::Reference { inner, .. } | Type::Heap(inner)) => *inner,
+            (
+                CaptureProjection::Deref,
+                Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner),
+            ) => *inner,
             _ => return None,
         };
     }
@@ -1450,6 +1459,11 @@ pub enum CaptureMode {
     /// capture function where the closure is built: one `Copy` word that owns nothing (D10
     /// of `owned-state`). Only a closure given to `attached` parameters takes one.
     Weak,
+    /// The closure owns a share of the `Rc` at the path, taken where the closure is built: a
+    /// clone of the share, one increment of its count (D4 of `shared-references`). Only a
+    /// closure that owns its captures takes one, of the first `Rc` on a path it reads; the
+    /// rest of the path is read through the share when the closure runs.
+    Share,
 }
 
 impl CaptureMode {
@@ -1480,6 +1494,8 @@ pub enum OwnershipReasonKind {
     StoredInPayload,
     /// The argument of `Heap(...)`.
     StoredInBox,
+    /// The argument of `Rc(...)` (D1 of `shared-references`).
+    StoredInShare,
     /// The value written through a reference or a box.
     WrittenThroughReference,
     /// The value assigned to a variable that the enclosing closure captures.
@@ -1516,6 +1532,7 @@ impl OwnershipReason {
             OwnershipReasonKind::StoredInField => "stored in a field here",
             OwnershipReasonKind::StoredInPayload => "stored in an enum payload here",
             OwnershipReasonKind::StoredInBox => "stored in a box here",
+            OwnershipReasonKind::StoredInShare => "stored in a share here",
             OwnershipReasonKind::StoredInState => "stored in a state here",
             OwnershipReasonKind::WrittenThroughReference => "written through a reference here",
             OwnershipReasonKind::AssignedToCapturedVariable => {

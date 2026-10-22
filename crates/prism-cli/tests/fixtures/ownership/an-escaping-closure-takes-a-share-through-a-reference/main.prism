@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Counter { var n: Int }
+
+fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }
+
+fun main() {
+    val c = Rc(Counter(0))
+    val click = clicker(c)
+    click()
+    click()
+    println(c.n)
+}

@@ -640,7 +640,7 @@ impl TypeTable {
         let mut pending = vec![ty.clone()];
         while let Some(ty) = pending.pop() {
             match ty {
-                Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
+                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
                     pending.push(*inner)
                 }
                 Type::Struct {
@@ -728,7 +728,7 @@ impl TypeTable {
             Type::Parameter(parameter) => parameter.bound == Some(TypeMarker::Copy),
             // An attached function value is a handle (D1 of `shareable-handlers`).
             Type::Fn { attached, .. } => *attached,
-            Type::String | Type::Heap(_) | Type::List(_) | Type::Opaque(_) => false,
+            Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Opaque(_) => false,
         }
     }
 
@@ -736,7 +736,9 @@ impl TypeTable {
     /// "Built-In Clone Types"). Every `Copy` type is `Clone`.
     pub fn is_clone(&self, ty: &Type) -> bool {
         match ty {
-            Type::String => true,
+            // A share is cloned by taking another share, whatever its contents (D1 of
+            // `shared-references`).
+            Type::String | Type::Rc(_) => true,
             Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 self.marker(id).is_some()
@@ -772,6 +774,9 @@ pub enum Type {
     Nullable(Box<Type>),
     /// Single-owner heap boxed indirection `Heap<T>` for recursive types.
     Heap(Box<Type>),
+    /// The built-in shared owner `Rc<T>` (D1 of `shared-references`): one of the counted shares
+    /// of a value, whose contents read like a shared reference's referent.
+    Rc(Box<Type>),
     /// The built-in growable list `List<T>` (D2 of `collections`): a single owner of a buffer of
     /// elements, and an indirection, like `Heap<T>`.
     List(Box<Type>),
@@ -942,6 +947,7 @@ impl Type {
             },
             Type::Nullable(inner) => inner.substitute(arguments).nullable(),
             Type::Heap(inner) => Type::Heap(Box::new(inner.substitute(arguments))),
+            Type::Rc(inner) => Type::Rc(Box::new(inner.substitute(arguments))),
             Type::List(inner) => Type::List(Box::new(inner.substitute(arguments))),
             Type::Struct { id, arguments: own } => Type::Struct {
                 id: id.clone(),
@@ -982,6 +988,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
+            | Type::Rc(inner)
             | Type::List(inner) => inner.collect_nominal_ids(out),
             Type::Fn { params, ret, .. } => {
                 for param in params {
@@ -1000,6 +1007,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
+            | Type::Rc(inner)
             | Type::List(inner) => inner.mentions_parameter(),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
                 arguments.iter().any(Type::mentions_parameter)
@@ -1019,6 +1027,7 @@ impl Type {
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
+            | Type::Rc(inner)
             | Type::List(inner) => inner.mentions_parameter_outside_functions(),
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
                 .iter()
@@ -1032,7 +1041,7 @@ impl Type {
     pub fn reference_outside_functions(&self) -> Option<&Type> {
         match self {
             Type::Reference { .. } => Some(self),
-            Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
+            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
                 inner.reference_outside_functions()
             }
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
@@ -1087,7 +1096,9 @@ impl Type {
                 },
             ) => inner.converts_in_place(target) && target.converts_in_place(inner),
             (Type::Nullable(inner), Type::Nullable(target)) => inner.converts_in_place(target),
-            (Type::Heap(inner), Type::Heap(target)) | (Type::List(inner), Type::List(target)) => {
+            (Type::Heap(inner), Type::Heap(target))
+            | (Type::Rc(inner), Type::Rc(target))
+            | (Type::List(inner), Type::List(target)) => {
                 inner.converts_in_place(target) && target.converts_in_place(inner)
             }
             (
@@ -1157,7 +1168,9 @@ impl Type {
     pub fn contains_keeper(&self, types: &TypeTable) -> bool {
         match self {
             Type::Struct { id, .. } => types.is_keeper(id),
-            Type::Nullable(inner) | Type::Heap(inner) => inner.contains_keeper(types),
+            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+                inner.contains_keeper(types)
+            }
             _ => false,
         }
     }
@@ -1224,6 +1237,7 @@ impl Type {
             }
             Type::Nullable(inner) => format!("{}?", inner.qualified()),
             Type::Heap(inner) => format!("Heap<{}>", inner.qualified()),
+            Type::Rc(inner) => format!("Rc<{}>", inner.qualified()),
             Type::List(inner) => format!("List<{}>", inner.qualified()),
             Type::Fn {
                 is_compose,
@@ -1266,6 +1280,7 @@ impl fmt::Display for Type {
             Type::Nullable(inner) if needs_parentheses(inner) => write!(f, "({})?", inner),
             Type::Nullable(inner) => write!(f, "{}?", inner),
             Type::Heap(inner) => write!(f, "Heap<{}>", inner),
+            Type::Rc(inner) => write!(f, "Rc<{}>", inner),
             Type::List(inner) => write!(f, "List<{}>", inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => write!(
                 f,

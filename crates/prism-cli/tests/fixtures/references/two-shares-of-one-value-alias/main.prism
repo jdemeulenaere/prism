@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections
+
+struct Bag { var items: List<String> }
+
+fun main() {
+    val a = Rc(Bag(listOf("x")))
+    val b = a.clone()
+    for (s in a.items) { b.items.add("z") }
+}

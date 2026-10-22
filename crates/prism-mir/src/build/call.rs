@@ -32,7 +32,9 @@ struct PendingReceiver {
 pub(super) fn may_hold_borrow(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference { .. } | Type::Fn { .. } => true,
-        Type::Nullable(inner) | Type::Heap(inner) => may_hold_borrow(inner, types),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+            may_hold_borrow(inner, types)
+        }
         other => other.contains_keeper(types),
     }
 }
@@ -69,7 +71,9 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         | Type::Unit
         | Type::Nothing
         | Type::Opaque(_) => true,
-        Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => holds_no_borrow(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
+            holds_no_borrow(inner)
+        }
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
             arguments.iter().all(holds_no_borrow)
         }

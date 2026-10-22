@@ -1793,6 +1793,7 @@ mod tests {
                 "fun h(a: Heap<User>.() -> Unit) { }",
                 "cannot be a 'Heap<...>'",
             ),
+            ("fun h(a: Rc<User>.() -> Unit) { }", "cannot be a 'Rc<...>'"),
             (
                 "fun k(a: consuming User.() -> Unit) { }",
                 "shared ('T.() -> R') or 'mut'",

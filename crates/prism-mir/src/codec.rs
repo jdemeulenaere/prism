@@ -472,6 +472,10 @@ impl Codec for Type {
                 encoder.u8(10);
                 inner.encode(encoder);
             }
+            Type::Rc(inner) => {
+                encoder.u8(20);
+                inner.encode(encoder);
+            }
             Type::Struct { id, arguments } => {
                 encoder.u8(11);
                 id.encode(encoder);
@@ -530,6 +534,7 @@ impl Codec for Type {
             8 => Type::Nullable(decoder.decode()?),
             9 => Type::Heap(decoder.decode()?),
             10 => Type::List(decoder.decode()?),
+            20 => Type::Rc(decoder.decode()?),
             11 => Type::Struct {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
@@ -827,6 +832,7 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::IntToDouble => 42,
             BuiltinFunction::DoubleToInt => 43,
             BuiltinFunction::ReleaseHandler => 44,
+            BuiltinFunction::RcAllocate => 45,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -860,6 +866,7 @@ impl Codec for BuiltinFunction {
             44 => BuiltinFunction::ReleaseHandler,
             42 => BuiltinFunction::IntToDouble,
             43 => BuiltinFunction::DoubleToInt,
+            45 => BuiltinFunction::RcAllocate,
             _ => return None,
         })
     }
@@ -935,6 +942,7 @@ impl Codec for OwnershipReason {
             }
             OwnershipReasonKind::StoredInState => encoder.u8(11),
             OwnershipReasonKind::PassedToAttachedParameter => encoder.u8(12),
+            OwnershipReasonKind::StoredInShare => encoder.u8(13),
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -955,6 +963,7 @@ impl Codec for OwnershipReason {
             },
             11 => OwnershipReasonKind::StoredInState,
             12 => OwnershipReasonKind::PassedToAttachedParameter,
+            13 => OwnershipReasonKind::StoredInShare,
             _ => return None,
         };
         Some(OwnershipReason { span, kind })

@@ -1,0 +1,6 @@
+// expect: E4004 E4022
+fun f(a: Int) {
+    val x = Rc()
+    val y = Rc(1, 2)
+    val z = Rc<&Int>(&a)
+}

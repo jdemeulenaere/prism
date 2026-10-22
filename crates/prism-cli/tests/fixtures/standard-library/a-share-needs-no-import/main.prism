@@ -1,0 +1,4 @@
+// expect: ok
+fun f(r: &Rc<String>): Rc<String> = r.clone()
+
+fun g(): Int = Rc(1)

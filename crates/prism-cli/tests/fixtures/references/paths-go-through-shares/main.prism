@@ -1,0 +1,6 @@
+// expect: ok
+struct P { var x: Int, var y: Int }
+
+fun run(f: () -> Int): Int = f()
+
+fun f(r: Rc<P>): Int = run { r.x + r.y }

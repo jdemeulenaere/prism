@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Counter { var n: Int }
+
+val GLOBAL = Rc(Counter(5))
+
+fun main() {
+    GLOBAL.n += 1
+    val g: Rc<Counter>? = GLOBAL.clone()
+    val none: Rc<Counter>? = null
+    println(GLOBAL.n + (g?.n ?: 0) + (none?.n ?: 100))
+}

@@ -177,7 +177,7 @@ fn classify_at(
         }
         // A box is named by its contents (D3 of `heap-boxes`), and a list by its elements (D13
         // of `collections`), each looked into once.
-        Type::Heap(inner) | Type::List(inner) => {
+        Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
             // Only a struct or an enum can reach itself again; remembering any other contents
             // would copy a nested type at each of its levels.
             if !holds_nominal(inner) || boxed.insert(inner.as_ref().clone()) {

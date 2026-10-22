@@ -1,0 +1,8 @@
+// expect: ok
+// run: 102
+struct Node { var next: Rc<Node>? }
+
+fun main() {
+    val a = Rc(Node(null))
+    a.next = a.clone()
+}

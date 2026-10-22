@@ -1,0 +1,17 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Todo { var title: String }
+
+struct Holder { var current: Rc<Todo> }
+
+fun show(t: &Todo, h: &Holder) {
+    h.current = Rc(Todo("other"))
+    println(t.title)
+}
+
+fun main() {
+    val h = Holder(Rc(Todo("first")))
+    show(h.current, h)
+}

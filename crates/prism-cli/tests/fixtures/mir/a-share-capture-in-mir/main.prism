@@ -1,0 +1,4 @@
+// expect: ok
+struct Counter { var n: Int }
+
+fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }

@@ -1,0 +1,8 @@
+// expect: ok
+import /prism/collections
+
+struct Bag { var items: List<Int>, var count: Int }
+
+fun run(f: () -> Int): Int = f()
+
+fun f(b: Rc<Bag>): Int = run { b.items.size + b.count }

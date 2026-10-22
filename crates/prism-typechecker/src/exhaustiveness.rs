@@ -201,7 +201,7 @@ fn merged(a: &[usize], b: &[usize]) -> Vec<usize> {
 /// `ty` without its `Heap<T>` and reference layers: a box is matched, and printed, as its
 /// contents, and a borrow as its referent.
 fn peel_indirections(mut ty: &Type) -> &Type {
-    while let Type::Heap(inner) | Type::Reference { inner, .. } = ty {
+    while let Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } = ty {
         ty = inner;
     }
     ty

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Todo { val title: String }
+
+struct Board { val current: Rc<Todo> }
+
+struct Button { val onClick: () -> Unit }
+
+fun outer(b: &Board): Button = Button({
+    val inner = Button({ println(b.current.title) })
+    inner.onClick()
+})
+
+fun main() {
+    val o = outer(Board(Rc(Todo("a"))))
+    o.onClick()
+}

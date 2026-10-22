@@ -16,7 +16,7 @@ pub fn carries_loans(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference { .. } | Type::Fn { .. } => true,
         Type::Struct { .. } => ty.contains_keeper(types),
-        Type::Nullable(inner) | Type::Heap(inner) => carries_loans(inner, types),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => carries_loans(inner, types),
         _ => false,
     }
 }
@@ -32,7 +32,7 @@ pub fn contains_keeper(ty: &Type, types: &TypeTable) -> bool {
 pub fn contains_function(ty: &Type) -> bool {
     match ty {
         Type::Fn { .. } => true,
-        Type::Nullable(inner) | Type::Heap(inner) => contains_function(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => contains_function(inner),
         _ => false,
     }
 }
@@ -59,7 +59,7 @@ pub fn writes_loans_through(ty: &Type, types: &TypeTable) -> bool {
 pub fn is_input_borrow(parameter: &Type) -> bool {
     match parameter {
         Type::Reference { .. } => true,
-        Type::Nullable(inner) | Type::Heap(inner) => is_input_borrow(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => is_input_borrow(inner),
         _ => false,
     }
 }
@@ -69,7 +69,9 @@ pub fn is_input_borrow(parameter: &Type) -> bool {
 pub fn is_shared_input_borrow(ty: &Type) -> bool {
     match ty {
         Type::Reference { mutable, .. } => !mutable,
-        Type::Nullable(inner) | Type::Heap(inner) => is_shared_input_borrow(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+            is_shared_input_borrow(inner)
+        }
         _ => false,
     }
 }
@@ -83,7 +85,7 @@ pub fn can_borrow_reference(ty: &Type) -> bool {
     match ty {
         Type::Fn { .. } => true,
         Type::Reference { inner, .. } => is_input_borrow(inner) || can_borrow_reference(inner),
-        Type::Nullable(inner) | Type::Heap(inner) => can_borrow_reference(inner),
+        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => can_borrow_reference(inner),
         _ => false,
     }
 }

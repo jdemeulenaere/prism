@@ -1,0 +1,9 @@
+// expect: ok
+struct Todo { val id: Int, var done: Bool, var title: String }
+
+fun Todo.toggle() { done = !done }
+
+fun f(r: Rc<Todo>) {
+    r.toggle()
+    r.title = "x"
+}

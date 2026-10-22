@@ -120,6 +120,11 @@ impl TypeRelations for Type {
             return same_modulo_errors(self_inner, exp_inner);
         }
 
+        // Shares are invariant (D1 of `shared-references`), as boxes are.
+        if let (Type::Rc(self_inner), Type::Rc(exp_inner)) = (self, expected) {
+            return same_modulo_errors(self_inner, exp_inner);
+        }
+
         // Lists are invariant (D2 of `collections`): their elements are stored in place, so a
         // `List<Int>` cannot be read as a `List<Int?>`.
         if let (Type::List(self_inner), Type::List(exp_inner)) = (self, expected) {
@@ -287,6 +292,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             inner: Box::new(convert(inner)),
         },
         AbiType::Heap(inner) => Type::Heap(Box::new(convert(inner))),
+        AbiType::Rc(inner) => Type::Rc(Box::new(convert(inner))),
         AbiType::List(inner) => Type::List(Box::new(convert(inner))),
         AbiType::Fn {
             compose,
@@ -337,6 +343,7 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
     match (a, b) {
         (Type::Nullable(a), Type::Nullable(b))
         | (Type::Heap(a), Type::Heap(b))
+        | (Type::Rc(a), Type::Rc(b))
         | (Type::List(a), Type::List(b)) => same_modulo_errors(a, b),
         (
             Type::Reference {

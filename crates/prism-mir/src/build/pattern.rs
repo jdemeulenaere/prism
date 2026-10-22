@@ -30,6 +30,7 @@ use prism_typed_tree::{
 fn box_contents(ty: &Type) -> Type {
     match ty {
         Type::Heap(contents)
+        | Type::Rc(contents)
         | Type::Reference {
             inner: contents, ..
         } => contents.as_ref().clone(),

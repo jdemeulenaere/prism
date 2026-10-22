@@ -224,10 +224,11 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             // An attached value is a handle word, compared inline.
             Type::Fn { attached: true, .. } => Ok(false),
             Type::String | Type::List(_) | Type::Fn { .. } => Ok(true),
-            Type::Heap(inner) if needs_equality_glue(inner) => Ok(true),
-            Type::Reference { inner, .. } | Type::Heap(inner) | Type::Nullable(inner) => {
-                self.calls(inner)
-            }
+            Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => Ok(true),
+            Type::Reference { inner, .. }
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::Nullable(inner) => self.calls(inner),
             Type::Struct { id, .. } if id.intrinsic().is_some() => Ok(false),
             _ if self.has_equality_operator(ty) => Ok(true),
             Type::Struct { .. } | Type::Enum { .. } => {
@@ -410,10 +411,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         };
         match ty {
             Type::Unit | Type::Nothing => Ok(true),
-            Type::Heap(inner) if needs_equality_glue(inner) => Ok(count(weight, 1)),
+            Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => {
+                Ok(count(weight, 1))
+            }
             // A list compares in its equality glue: one call.
             Type::List(_) => Ok(count(weight, 1)),
-            Type::Reference { inner, .. } | Type::Heap(inner) => {
+            Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
                 self.add_weight(inner, limit, weight)
             }
             Type::Nullable(inner) => Ok(count(weight, 1) && self.add_weight(inner, limit, weight)?),
@@ -626,12 +629,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             }
             // The contents of boxes that may reach themselves compare in equality glue, which
             // ends the expansion (D13 of `heap-boxes`).
-            Type::Heap(inner) if needs_equality_glue(inner) => {
+            Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => {
                 let id = self.context.equality_glue(inner)?;
                 self.call(id, &[left.scalar()?, right.scalar()?])?;
             }
             // References and other boxes compare what they point at, never their addresses.
-            Type::Reference { inner, .. } | Type::Heap(inner) => {
+            Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
                 let left = self.read(left.scalar()?, 0, inner);
                 let right = self.read(right.scalar()?, 0, inner);
                 self.part(inner, left, right)?;

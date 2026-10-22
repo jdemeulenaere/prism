@@ -219,7 +219,7 @@ impl<'t> LayoutTable<'t> {
             Type::Float => Layout::scalar(types::F64),
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),
-            Type::Reference { .. } | Type::Heap(_) => Layout::scalar(pointer),
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Layout::scalar(pointer),
             Type::Unit => Layout {
                 size: 0,
                 align: 1,
@@ -231,7 +231,7 @@ impl<'t> LayoutTable<'t> {
                 shape: Shape::Uninhabited,
             },
             Type::Nullable(inner) => match inner.as_ref() {
-                Type::Reference { .. } | Type::Heap(_) => Layout {
+                Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
                     shape: Shape::NullPointer,
@@ -344,7 +344,9 @@ impl<'t> LayoutTable<'t> {
             EnvironmentKind::None
         } else if !owned.contains(&true) {
             EnvironmentKind::Frame
-        } else if size <= word && align <= word && !needs_drop {
+        } else if size <= word && align <= word {
+            // A one-word value that needs a drop, a share most often, is inline too: its drop
+            // entry drops the word (D5 of `shared-references`).
             EnvironmentKind::Inline
         } else {
             EnvironmentKind::Allocated
@@ -363,6 +365,7 @@ impl<'t> LayoutTable<'t> {
             size,
             align,
             captures,
+            needs_drop,
         })
     }
 
@@ -493,8 +496,9 @@ pub enum EnvironmentKind {
     /// Only borrowed captures: pointers in a stack slot of the building function (D5 of
     /// `closures`).
     Frame,
-    /// Owned captures fitting in one word, none needing a drop: the environment word holds
-    /// the environment's bytes.
+    /// Owned captures fitting in one word: the environment word holds the environment's
+    /// bytes, which the drop entry drops when a capture needs it (a share, D5 of
+    /// `shared-references`).
     Inline,
     /// One heap allocation of the environment's size, freed by its drop function.
     Allocated,
@@ -519,6 +523,8 @@ pub struct EnvironmentLayout {
     pub align: u32,
     /// One field per capture, in capture order.
     pub captures: Vec<EnvironmentField>,
+    /// Whether an owned capture needs drop glue, so that the environment has a drop entry.
+    pub needs_drop: bool,
 }
 
 /// The kept form of a comparable closure (D4 of `comparable-borrowing-lambdas`).

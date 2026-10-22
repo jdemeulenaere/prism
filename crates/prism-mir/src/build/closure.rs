@@ -112,14 +112,10 @@ impl Builder<'_> {
             });
             closure.capture_count += 1;
             closure.capture_widenings.push(capture.widened.clone());
-            // A path through a shared reference reaches memory others may reach too: a write
-            // through it is a write through a shared layer (D4 of
-            // `mutable-fields-through-references`).
-            if matches!(
-                capture.projections.first(),
-                Some(prism_typed_tree::CaptureProjection::Deref)
-            ) && matches!(binding.ty, Type::Reference { mutable: false, .. })
-            {
+            // A path through a shared reference or a share reaches memory others may reach too:
+            // a write through it is a write through a shared layer (D4 of
+            // `mutable-fields-through-references`, D2 of `shared-references`).
+            if crosses_shared_layer(&binding.ty, &capture.projections, self.types) {
                 closure.shared_captures.insert(local);
             }
             if weak {
@@ -157,6 +153,13 @@ impl Builder<'_> {
                 let place = self.captured_place(capture.local, &projections);
                 match capture.mode {
                     TreeCaptureMode::Borrowed => MirCapture::Borrowed(place),
+                    // A share of the `Rc` at the path, taken here (D4 of `shared-references`).
+                    TreeCaptureMode::Share => {
+                        let share = self.take_share(place, capture.span);
+                        let operand = Operand::Move(Place::local(share), capture.span);
+                        self.record_operand_moved(&operand);
+                        MirCapture::Owned(operand)
+                    }
                     TreeCaptureMode::Weak => MirCapture::Weak(place),
                     TreeCaptureMode::Copied => {
                         MirCapture::Owned(Operand::Copy(place, capture.span))
@@ -178,7 +181,60 @@ impl Builder<'_> {
     }
 }
 
+/// Whether the captured path `projections` of a binding of type `binding` dereferences a shared
+/// reference or a share.
+fn crosses_shared_layer(
+    binding: &Type,
+    projections: &[CaptureProjection],
+    types: &prism_typed_tree::TypeTable,
+) -> bool {
+    let mut ty = binding.clone();
+    for step in projections {
+        if *step == CaptureProjection::Deref
+            && matches!(ty, Type::Reference { mutable: false, .. } | Type::Rc(_))
+        {
+            return true;
+        }
+        match prism_typed_tree::path_type(&ty, std::slice::from_ref(step), types) {
+            Some(next) => ty = next,
+            None => return false,
+        }
+    }
+    false
+}
+
 impl Builder<'_> {
+    /// A new share of the `Rc` at `place`, in a temporary of the innermost scope: a call of the
+    /// built-in `clone` on a shared borrow of it, whose accesses, when the place crosses a
+    /// guarded field, last as long as the statement (D4 of `shared-references`).
+    fn take_share(&mut self, place: Place, span: Span) -> LocalId {
+        let ty = self.place_type(&place);
+        let reference = Type::Reference {
+            mutable: false,
+            inner: Box::new(ty.clone()),
+        };
+        let borrow = self.new_temporary(reference.clone(), span);
+        let rvalue = Rvalue::Borrow {
+            mutable: false,
+            place,
+            origin: crate::mir::BorrowOrigin::Receiver,
+        };
+        self.assign(Place::local(borrow), rvalue, span);
+        let share = self.new_temporary(ty, span);
+        self.emit_call(
+            Callee::Builtin(prism_typed_tree::BuiltinFunction::Clone),
+            vec![Operand::Move(Place::local(borrow), span)],
+            vec![reference],
+            vec![ParameterKind::Plain],
+            Vec::new(),
+            Place::local(share),
+            false,
+            true,
+            span,
+        );
+        share
+    }
+
     /// The place of the path `projections` of the typed-tree binding `binding` in this body:
     /// the binding's place projected, or, in a closure capturing paths of it, the capture
     /// local of the captured prefix projected by the rest (D7 of `path-captures`).

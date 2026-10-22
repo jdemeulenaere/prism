@@ -126,6 +126,8 @@ pub enum AbiType {
     Ref { mutable: bool, inner: Box<AbiType> },
     /// An owned heap indirection `Heap<T>`.
     Heap(Box<AbiType>),
+    /// A share `Rc<T>` (D1 of `shared-references`).
+    Rc(Box<AbiType>),
     /// The built-in growable list `List<T>` (D2 of `collections`).
     List(Box<AbiType>),
     /// A function type, possibly composable, with each parameter's kind (plain, `escaping` or
@@ -174,6 +176,10 @@ impl AbiType {
                 }
                 if name == "Heap" && type_args.len() == 1 {
                     return AbiType::Heap(Box::new(lower(&type_args[0])));
+                }
+                // `Rc` is a reserved built-in name (D1 of `shared-references`), never bound.
+                if name == "Rc" && type_args.len() == 1 {
+                    return AbiType::Rc(Box::new(lower(&type_args[0])));
                 }
                 // `List` is a reserved built-in name (D2 of `collections`), never bound.
                 if name == "List" && type_args.len() == 1 {
@@ -306,6 +312,10 @@ impl AbiType {
                 hasher.write_u8(11);
                 inner.hash_into(hasher);
             }
+            AbiType::Rc(inner) => {
+                hasher.write_u8(13);
+                inner.hash_into(hasher);
+            }
             // By position only: renaming a type parameter changes nothing an importer can do.
             AbiType::Parameter { index, .. } => {
                 hasher.write_u8(10);
@@ -363,6 +373,7 @@ impl fmt::Display for AbiType {
             }
             AbiType::Heap(inner) => write!(f, "Heap<{}>", inner),
             AbiType::List(inner) => write!(f, "List<{}>", inner),
+            AbiType::Rc(inner) => write!(f, "Rc<{}>", inner),
             AbiType::Fn {
                 compose,
                 receiver,
