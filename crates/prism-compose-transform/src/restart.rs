@@ -174,6 +174,7 @@ pub(crate) fn restart_body(
         origin: None,
         body_key: None,
         requests_instances: false,
+        caller_location: false,
         span,
     };
     // The call of a generic composable names its type parameters.

@@ -939,6 +939,7 @@ pub(crate) mod tests {
             bodies,
             types: crate::types::TypeTable::with_builtins(),
             externals: Vec::new(),
+            tracked: Default::default(),
         }
     }
 

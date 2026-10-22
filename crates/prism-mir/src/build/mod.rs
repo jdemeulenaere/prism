@@ -35,6 +35,10 @@ use prism_typed_tree::{
 use scope::Scope;
 use std::collections::{HashMap, HashSet};
 
+/// The name of the hidden last argument of a function annotated `@TrackCaller`, its call's
+/// location (D6 of `library-state`).
+pub const CALLER_LOCATION: &str = "#location";
+
 /// Lowers the typed tree of a file without type errors to MIR: one body per function with a
 /// body, top-level `val`, parameter default and closure, in item order, each function followed
 /// by its default generators in parameter order and each body by the closures lowered inside it
@@ -75,6 +79,7 @@ pub fn lower_file(file: &TypedFile) -> MirFile {
                         .map(|(_, ty)| ty.clone())
                         .collect(),
                     result: function.return_type.clone(),
+                    tracks_caller: file.tracked.contains(&function.path),
                     span: function.span,
                 })
             }
@@ -134,6 +139,17 @@ fn lower_function(
         builder.set_return_type(function.return_type.clone(), function.span);
         for &parameter in &tree.parameters {
             builder.bind_argument(parameter);
+        }
+        // A function annotated `@TrackCaller` receives its call's location last (D6 of
+        // `library-state`).
+        if file.tracked.contains(&function.path) {
+            builder.add_argument(
+                Type::Int,
+                Some(CALLER_LOCATION.to_string()),
+                None,
+                function.span,
+            );
+            builder.caller_location = true;
         }
         builder.lower_value(value);
         let body = builder.finish();
@@ -301,6 +317,8 @@ pub(crate) struct Builder<'a> {
     is_compose: bool,
     /// Whether the body is a composable with explicit groups (D5 of `compose-library-in-prism`).
     explicit_groups: bool,
+    /// Whether the body's last argument is its call's location (D6 of `library-state`).
+    caller_location: bool,
     span: Span,
     locals: Arena<LocalId, LocalDeclaration>,
     argument_count: usize,
@@ -395,6 +413,7 @@ impl<'a> Builder<'a> {
             owner,
             is_compose: false,
             explicit_groups: false,
+            caller_location: false,
             span,
             locals: Arena::new(),
             argument_count: 0,
@@ -580,6 +599,7 @@ impl<'a> Builder<'a> {
             origin: self.origin,
             body_key: None,
             requests_instances: false,
+            caller_location: self.caller_location,
             span: self.span,
         };
         // Read while the blocks are at hand, so a file's summary need not visit them again.

@@ -60,6 +60,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         origin: None,
         body_key: None,
         requests_instances: false,
+        caller_location: false,
         span: Span::dummy(),
     }
 }

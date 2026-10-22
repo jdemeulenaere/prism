@@ -8,10 +8,10 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 2. Generic compiler pieces (D5 to D7)
 
-- [ ] 2.1 Add `structurallyEqual` to the intrinsic catalog (`crates/prism-typechecker/src/intrinsics.rs`) and `library/prism/core.prism`, lowered to the type's equality glue per instance (`crates/prism-codegen/src/equality.rs`), `false` for types without equality, closure code and captures for function values; fixture "Equality through a type parameter".
-- [ ] 2.2 Add the library annotations `@Embedded` (borrow conversion and lookup fallback in `checker.rs`, generalizing `read_only_handle` of `checker/state.rs`; `E4029` and `E3002` rules) and `@TrackCaller` (hidden location argument decided from the callee's ABI entry, `crates/prism-abi`; located errors and calls inside annotated bodies use it, `crates/prism-mir`, `crates/prism-codegen/src/lower.rs`); fixtures "Misused embedded fields in the library", "Adding caller tracking changes the ABI".
+- [x] 2.1 Add `structurallyEqual` to the intrinsic catalog (`crates/prism-typechecker/src/intrinsics.rs`) and `library/prism/core.prism`, lowered to the type's equality glue per instance (`crates/prism-codegen/src/equality.rs`), `false` for types without equality, closure code and captures for function values; fixture "Equality through a type parameter".
+- [x] 2.2 Add the library annotations `@Embedded` (borrow conversion and lookup fallback in `checker.rs`, generalizing `read_only_handle` of `checker/state.rs`; `E4029` and `E3002` rules) and `@TrackCaller` (hidden location argument decided from the callee's ABI entry, `crates/prism-abi`; located errors and calls inside annotated bodies use it, `crates/prism-mir`, `crates/prism-codegen/src/lower.rs`); fixtures "Misused embedded fields in the library", "Adding caller tracking changes the ABI".
 
-- [ ] 2.3 Add the library annotation `@ObservableRead` (D13): recorded in ABI entries (`crates/prism-abi`), `E3002` in workspace files, and in `crates/prism-typechecker/src/durability.rs` the result of a call of an annotated function or getter is a durable root; fixture "A getter without the annotation rejected".
+- [x] 2.3 Add the library annotation `@ObservableRead` (D13): recorded in ABI entries (`crates/prism-abi`), `E3002` in workspace files, and in `crates/prism-typechecker/src/durability.rs` the result of a call of an annotated function or getter is a durable root; fixture "A getter without the annotation rejected" (with the library, task 4.3).
 
 ## 3. The observation runtime (D9, D13)
 

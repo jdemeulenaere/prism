@@ -108,8 +108,10 @@ fn the_member_modules_declare_members_of_built_in_types() {
                     prism_abi::receiver_constructor(receiver)
                 }
                 prism_abi::ExportedSymbol::Function { name, .. } => {
+                    // `structurallyEqual` compares values of a type parameter (D5 of
+                    // `library-state`).
                     assert!(
-                        name == "print" || name == "println",
+                        name == "print" || name == "println" || name == "structurallyEqual",
                         "{} exports the function '{}', which is not a member",
                         module,
                         name
@@ -377,6 +379,7 @@ fn signatures_of_the_compose_module() {
         "public intrinsic var <T> MutableState<T>.value: T",
         "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
         "public compose fun SideEffect(effect: &() -> Unit): Unit",
+        "public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit",
     ] {
         assert!(
             texts.contains(expected),
@@ -418,7 +421,33 @@ fn signatures_of_the_compose_module() {
             "RecomposeScope [\"word: Int\"] [Private]",
         ]
     );
-    assert_eq!(texts.len(), 16, "{:?}", texts);
+    assert_eq!(texts.len(), 17, "{:?}", texts);
+}
+
+/// compilation-and-abi: "Adding caller tracking changes the ABI" (`library-state`).
+#[test]
+fn adding_caller_tracking_changes_the_abi() {
+    let abi_of = |source: &str| {
+        let file = prism_parser::parse_source(source).expect("the module parses");
+        let no_definition = |_: &str, _: &str| None;
+        prism_abi::FileAbi::extract_with_origin(
+            &file,
+            "prism/test",
+            &prism_abi::no_imports,
+            &no_definition,
+            true,
+        )
+        .expect("the module's ABI")
+    };
+    let plain = abi_of("package prism\n\npublic fun f(): Int = 1\n");
+    let tracked = abi_of("package prism\n\n@TrackCaller\npublic fun f(): Int = 1\n");
+    assert_ne!(plain.abi_hash, tracked.abi_hash);
+    let texts: Vec<String> = tracked
+        .symbols
+        .iter()
+        .filter_map(prism_abi::ExportedSymbol::declaration_text)
+        .collect();
+    assert_eq!(texts, ["@TrackCaller public fun f(): Int"]);
 }
 
 /// `ui-toolkit` task 11.1: `prism-ui`'s mirrors of `Modifier`, `ModifierElements` and

@@ -289,7 +289,8 @@ impl BodyChecker<'_> {
                 | Constant::Char(_)
                 | Constant::String(_)
                 | Constant::Unit
-                | Constant::TopLevelValue(_) => None,
+                | Constant::TopLevelValue(_)
+                | Constant::CallerLocation => None,
                 Constant::Null(ty) => self.classify(ty),
             },
         }

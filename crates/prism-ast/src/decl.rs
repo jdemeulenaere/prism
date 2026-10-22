@@ -193,6 +193,20 @@ pub const KEEPER_ANNOTATION: &str = "Keeper";
 /// composable context may call (D6 of `compose-library-in-prism`).
 pub const DRIVES_COMPOSITION_ANNOTATION: &str = "DrivesComposition";
 
+/// `@Embedded`: a struct field of the library whose type a borrow of the struct converts to,
+/// and whose type's members a lookup on the struct falls back to (D7 of `library-state`).
+pub const EMBEDDED_ANNOTATION: &str = "Embedded";
+
+/// `@TrackCaller`: a function, external or property of the library that receives its call's
+/// location and reports its run-time errors there, Rust's `#[track_caller]` (D6 of
+/// `library-state`).
+pub const TRACK_CALLER_ANNOTATION: &str = "TrackCaller";
+
+/// `@ObservableRead`: a property of the library whose getter lends a value that stays valid
+/// until the compositions that read it have recomposed, so its result is durable for
+/// composables (D13 of `library-state`).
+pub const OBSERVABLE_READ_ANNOTATION: &str = "ObservableRead";
+
 /// Whether `annotations` hold one named `name`.
 pub fn has_annotation(annotations: &[Annotation], name: &str) -> bool {
     annotations.iter().any(|annotation| annotation.name == name)
@@ -227,6 +241,11 @@ pub struct FunctionDecl {
 }
 
 impl FunctionDecl {
+    /// Whether it is annotated `@TrackCaller`.
+    pub fn tracks_caller(&self) -> bool {
+        has_annotation(&self.annotations, TRACK_CALLER_ANNOTATION)
+    }
+
     /// Whether it is annotated `@DrivesComposition`.
     pub fn drives_composition(&self) -> bool {
         has_annotation(&self.annotations, DRIVES_COMPOSITION_ANNOTATION)
@@ -263,6 +282,9 @@ impl FunctionDecl {
 /// Struct field declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StructField {
+    /// The annotations written before the field (`@Embedded`), in order: only the bundled
+    /// library may write them.
+    pub annotations: Vec<Annotation>,
     /// The field's visibility modifier as written (`private val id: Int`), `None` when it has
     /// none: an unmarked field is visible wherever its struct is (D1 of `field-visibility`).
     pub visibility: Option<Visibility>,
@@ -274,6 +296,13 @@ pub struct StructField {
     pub default: Option<Expr>,
     /// The field from its modifiers to its type, or to its default when it has one.
     pub span: Span,
+}
+
+impl StructField {
+    /// Whether it is annotated `@Embedded`.
+    pub fn is_embedded(&self) -> bool {
+        has_annotation(&self.annotations, EMBEDDED_ANNOTATION)
+    }
 }
 
 /// The marker written after a struct or enum's name (`struct Point : Copy`): how its values may
@@ -416,6 +445,29 @@ pub struct Getter {
 }
 
 impl ExtensionPropertyDecl {
+    /// Whether it is annotated `@TrackCaller`.
+    pub fn tracks_caller(&self) -> bool {
+        has_annotation(&self.annotations, TRACK_CALLER_ANNOTATION)
+    }
+
+    /// The annotations of the property its getter (`getter`) or setter carries: `@TrackCaller`
+    /// for both, `@ObservableRead` for the getter (D6 and D13 of `library-state`).
+    fn accessor_annotations(&self, getter: bool) -> Vec<Annotation> {
+        self.annotations
+            .iter()
+            .filter(|annotation| {
+                annotation.name == TRACK_CALLER_ANNOTATION
+                    || (getter && annotation.name == OBSERVABLE_READ_ANNOTATION)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether it is annotated `@ObservableRead`.
+    pub fn is_observable_read(&self) -> bool {
+        has_annotation(&self.annotations, OBSERVABLE_READ_ANNOTATION)
+    }
+
     /// `var` for a writable property, `val` otherwise.
     pub fn keyword(&self) -> &'static str {
         if self.writable {
@@ -437,7 +489,7 @@ impl ExtensionPropertyDecl {
     pub fn getter_function(&self) -> Option<FunctionDecl> {
         let getter = self.getter.as_ref()?;
         Some(FunctionDecl {
-            annotations: Vec::new(),
+            annotations: self.accessor_annotations(true),
             context: None,
             visibility: self.visibility,
             is_compose: false,
@@ -479,7 +531,7 @@ impl ExtensionPropertyDecl {
         let mut parameter_type = self.setter_parameter_type();
         parameter_type.span = setter.parameter_span;
         Some(FunctionDecl {
-            annotations: Vec::new(),
+            annotations: self.accessor_annotations(false),
             context: None,
             visibility: self.visibility,
             is_compose: false,

@@ -347,6 +347,17 @@ impl Builder<'_> {
         if self.current.is_none() {
             return;
         }
+        // A call of a function annotated `@TrackCaller` passes its location last (D6 of
+        // `library-state`).
+        let (mut arguments, mut parameters, mut parameter_kinds) =
+            (arguments, parameters, parameter_kinds);
+        if let Callee::Function(path) | Callee::External(path) = &callee {
+            if self.file.tracked.contains(path) {
+                arguments.push(Operand::Constant(Constant::CallerLocation));
+                parameters.push(Type::Int);
+                parameter_kinds.push(ParameterKind::Plain);
+            }
+        }
         for argument in &arguments {
             self.record_operand_moved(argument);
         }

@@ -205,6 +205,9 @@ struct Walk<'a> {
     body: &'a Body,
     types: &'a TypeTable,
     drives: &'a HashSet<DeclarationPath>,
+    /// The getters annotated `@ObservableRead`, whose results are durable roots (D13 of
+    /// `library-state`).
+    observable: &'a HashSet<DeclarationPath>,
     origins: Vec<Origin>,
     /// The context each local is declared in.
     declared_in: Vec<u32>,
@@ -227,18 +230,21 @@ struct Walk<'a> {
 /// keep kinds on the calls and moving whole owned locals into temporaries, and gives the
 /// durability of its locals and the `E4037` errors. `composable` says whether the body is a
 /// composable function's; `drives` names the functions annotated `@DrivesComposition`, whose
-/// content closures capture durable roots.
+/// content closures capture durable roots, and `observable` the getters annotated
+/// `@ObservableRead`, whose results are durable roots.
 pub(crate) fn decide_durability(
     body: &mut Body,
     types: &TypeTable,
     composable: bool,
     drives: &HashSet<DeclarationPath>,
+    observable: &HashSet<DeclarationPath>,
 ) -> (Durability, Vec<TypeError>) {
     let (origins, content, keeps, moved, errors) = {
         let mut walk = Walk {
             body,
             types,
             drives,
+            observable,
             origins: body
                 .locals
                 .iter()
@@ -510,6 +516,10 @@ impl Walk<'_> {
             },
             ExpressionKind::Call(call) => match &call.callee {
                 Callee::Builtin(BuiltinFunction::Remember) => Ok(()),
+                // A getter annotated `@ObservableRead` lends a value that stays valid until the
+                // compositions that read it have recomposed, whatever its receiver (D13 of
+                // `library-state`).
+                Callee::Function(path) if self.observable.contains(path) => Ok(()),
                 callee => Err(Step::new(
                     self.span(id),
                     StepKind::CallResult(callee_name(callee)),

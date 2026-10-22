@@ -1,0 +1,10 @@
+package prism
+
+public struct A {
+    @Embedded val x: Int
+    @Embedded val y: Int
+}
+
+public struct B {
+    @Embedded var x: Int
+}

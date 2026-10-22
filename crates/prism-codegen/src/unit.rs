@@ -202,6 +202,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The file's path relative to the workspace root, which runtime errors report.
     file_name: (DataId, usize),
     texts: HashMap<String, DataId>,
+    /// The caller location record of each line and column the unit's calls of functions
+    /// annotated `@TrackCaller` pass (D6 of `library-state`).
+    caller_locations: HashMap<(u32, u32), DataId>,
     runtime: HashMap<&'static str, FuncId>,
     slots: HashMap<String, DataId>,
     /// The descriptor of each closure body the unit builds a value of.
@@ -236,6 +239,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             glue: GlueTable::default(),
             file_name: (DataId::from_u32(0), 0),
             texts: HashMap::new(),
+            caller_locations: HashMap::new(),
             runtime: HashMap::new(),
             slots: HashMap::new(),
             descriptors: HashMap::new(),
@@ -290,6 +294,33 @@ impl<'m, M: Module> UnitContext<'m, M> {
     /// The file name's data object and length.
     pub fn file_name(&self) -> (DataId, usize) {
         self.file_name
+    }
+
+    /// The caller location record of `line` and `column` in the unit's file, defined on first
+    /// use (D6 of `library-state`): the file name's address and length, then the line and the
+    /// column as 32-bit words, the layout of `prism_runtime::CallerLocation`.
+    pub fn caller_location(&mut self, line: u32, column: u32) -> Result<DataId, BackendError> {
+        if let Some(id) = self.caller_locations.get(&(line, column)) {
+            return Ok(*id);
+        }
+        let name = format!("{}#location{}", self.name, self.caller_locations.len());
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, false, false)?;
+        let word = self.pointer.bytes() as usize;
+        let (file, file_length) = self.file_name;
+        let mut bytes = vec![0u8; 2 * word + 8];
+        bytes[word..2 * word].copy_from_slice(&(file_length as u64).to_le_bytes()[..word]);
+        bytes[2 * word..2 * word + 4].copy_from_slice(&line.to_le_bytes());
+        bytes[2 * word + 4..2 * word + 8].copy_from_slice(&column.to_le_bytes());
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(u64::from(self.pointer.bytes()));
+        let file = self.module.declare_data_in_data(file, &mut description);
+        description.write_data_addr(0, file, 0);
+        self.module.define_data(id, &description)?;
+        self.caller_locations.insert((line, column), id);
+        Ok(id)
     }
 
     /// The read-only data object holding `text`, defined on first use.

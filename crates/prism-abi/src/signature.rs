@@ -105,6 +105,9 @@ pub enum ExportedSymbol {
         /// Whether it is annotated `@DrivesComposition`, so no composable context may call it
         /// (D12 of `compose-library-in-prism`).
         drives_composition: bool,
+        /// Whether it is annotated `@TrackCaller`, so its calls pass their location (D6 of
+        /// `library-state`).
+        track_caller: bool,
         /// The receiver of an extension function (`fun User.greet()`), `None` for a plain one.
         receiver: Option<AbiReceiver>,
         /// The type of the context parameter (`context(scope: RowScope)`), bound like any
@@ -146,6 +149,9 @@ pub enum ExportedSymbol {
         /// Whether it is annotated `@Keeper`: its values returned by a call hold the borrows of
         /// the call's arguments (D12 of `composable-arguments-outlive`).
         keeper: bool,
+        /// The index of its field annotated `@Embedded`, to whose type a borrow of it converts
+        /// (D7 of `library-state`).
+        embedded: Option<usize>,
     },
     Enum {
         visibility: Visibility,
@@ -182,6 +188,12 @@ pub enum ExportedSymbol {
         name: String,
         ty: AbiType,
         writable: bool,
+        /// Whether it is annotated `@TrackCaller`: its accessors' calls pass their location
+        /// (D6 of `library-state`).
+        track_caller: bool,
+        /// Whether it is annotated `@ObservableRead`: its getter's result is durable for
+        /// composables (D13 of `library-state`).
+        observable_read: bool,
     },
 }
 
@@ -196,6 +208,7 @@ impl ExportedSymbol {
                 is_compose,
                 is_operator,
                 drives_composition,
+                track_caller,
                 receiver,
                 context,
                 name,
@@ -219,6 +232,10 @@ impl ExportedSymbol {
                 // So does a function without `@DrivesComposition`.
                 if *drives_composition {
                     hasher.write_str("drives composition");
+                }
+                // And one without `@TrackCaller` (D6 of `library-state`).
+                if *track_caller {
+                    hasher.write_str("track caller");
                 }
                 match receiver {
                     Some(receiver) => {
@@ -274,6 +291,7 @@ impl ExportedSymbol {
                 drop_hook,
                 clone_hook,
                 keeper,
+                embedded,
             } => {
                 // An ordinary struct keeps the tag it always had.
                 hasher.write_str(if *intrinsic {
@@ -321,6 +339,11 @@ impl ExportedSymbol {
                 // A struct without `@Keeper` keeps the bytes it always had.
                 if *keeper {
                     hasher.write_str("keeper");
+                }
+                // So does one without an embedded field (D7 of `library-state`).
+                if let Some(index) = embedded {
+                    hasher.write_str("embedded");
+                    hasher.write_u64(*index as u64);
                 }
             }
             ExportedSymbol::Enum {
@@ -373,6 +396,8 @@ impl ExportedSymbol {
                 name,
                 ty,
                 writable,
+                track_caller,
+                observable_read,
             } => {
                 hasher.write_str("property");
                 hasher.write_str(kind.as_str());
@@ -382,6 +407,14 @@ impl ExportedSymbol {
                 receiver.hash_into(hasher);
                 hasher.write_str(name);
                 ty.hash_into(hasher);
+                // A property without annotations keeps the bytes it always had (D6 and D13 of
+                // `library-state`).
+                if *track_caller {
+                    hasher.write_str("track caller");
+                }
+                if *observable_read {
+                    hasher.write_str("observable read");
+                }
             }
         }
     }
@@ -400,6 +433,7 @@ impl ExportedSymbol {
                 is_compose,
                 is_operator,
                 drives_composition,
+                track_caller,
                 receiver,
                 context,
                 name,
@@ -410,6 +444,9 @@ impl ExportedSymbol {
                 let mut text = String::new();
                 if *drives_composition {
                     text.push_str("@DrivesComposition ");
+                }
+                if *track_caller {
+                    text.push_str("@TrackCaller ");
                 }
                 if let Some(context) = context {
                     text.push_str(&format!("context({}) ", context));
@@ -448,8 +485,16 @@ impl ExportedSymbol {
                 name,
                 ty,
                 writable,
+                track_caller,
+                observable_read,
             } => Some(format!(
-                "{} {}{} {}{}.{}: {}",
+                "{}{}{} {}{} {}{}.{}: {}",
+                if *observable_read {
+                    "@ObservableRead "
+                } else {
+                    ""
+                },
+                if *track_caller { "@TrackCaller " } else { "" },
                 visibility,
                 match kind {
                     FunctionKind::Prism => "",
@@ -710,6 +755,8 @@ pub struct AbiTypeDefinition {
     /// Whether the type is a struct annotated `@Keeper` (D12 of `compose-library-in-prism`),
     /// which a file holding its values must know without importing its module.
     pub keeper: bool,
+    /// The index of the struct's field annotated `@Embedded` (D7 of `library-state`).
+    pub embedded: Option<usize>,
 }
 
 impl AbiTypeDefinition {
@@ -785,6 +832,10 @@ impl AbiTypeDefinition {
         if self.keeper {
             hasher.write_str("keeper");
         }
+        if let Some(index) = self.embedded {
+            hasher.write_str("embedded");
+            hasher.write_u64(index as u64);
+        }
     }
 }
 
@@ -839,6 +890,7 @@ pub fn type_definitions(
                 drop_hook: hooks.drop.contains(s.name.as_str()),
                 clone_hook: hooks.clone.contains(s.name.as_str()),
                 keeper: s.is_keeper(),
+                embedded: s.fields.iter().position(|field| field.is_embedded()),
             }),
             Declaration::Enum(e) => Some(AbiTypeDefinition {
                 module: module.to_string(),
@@ -851,6 +903,7 @@ pub fn type_definitions(
                 drop_hook: hooks.drop.contains(e.name.as_str()),
                 clone_hook: hooks.clone.contains(e.name.as_str()),
                 keeper: false,
+                embedded: None,
             }),
             _ => None,
         })
@@ -1128,9 +1181,18 @@ impl FileAbi {
             // The first `external` or `intrinsic` modifier, or annotation (D2 of
             // `compose-library-in-prism`), in source order.
             let first = file.declarations.iter().find_map(|declaration| {
+                // A struct field's annotations count too (D7 of `library-state`).
+                let field_annotation = match declaration {
+                    Declaration::Struct(structure) => structure
+                        .fields
+                        .iter()
+                        .find_map(|field| field.annotations.first()),
+                    _ => None,
+                };
                 let annotation = declaration
                     .annotations()
                     .first()
+                    .or(field_annotation)
                     .map(|annotation| (format!("@{}", annotation.name), annotation.span));
                 annotation.or_else(|| {
                     declaration
@@ -1246,6 +1308,7 @@ impl FileAbi {
                         is_compose: f.is_compose,
                         is_operator: f.is_operator,
                         drives_composition: f.drives_composition(),
+                        track_caller: f.tracks_caller(),
                         receiver,
                         context: f.context.as_ref().map(|c| lower(&c.ty)),
                         name: f.name.clone(),
@@ -1291,6 +1354,7 @@ impl FileAbi {
                         drop_hook: hooks.drop.contains(s.name.as_str()),
                         clone_hook: hooks.clone.contains(s.name.as_str()),
                         keeper: s.is_keeper(),
+                        embedded: s.fields.iter().position(|field| field.is_embedded()),
                     });
                 }
 
@@ -1342,6 +1406,8 @@ impl FileAbi {
                         name: p.name.clone(),
                         ty: lower(&p.ty),
                         writable: p.writable,
+                        track_caller: p.tracks_caller(),
+                        observable_read: p.is_observable_read(),
                     });
                 }
             }

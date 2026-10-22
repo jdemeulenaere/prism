@@ -39,6 +39,10 @@ pub struct TypedFile {
     /// The `external` functions the file declares or imports (D5 of `standard-library`): a
     /// function reference to one of them is lowered to an adapter calling it by symbol.
     pub externals: Vec<DeclarationPath>,
+    /// The functions, externals and property accessors annotated `@TrackCaller` the file
+    /// declares or imports (D6 of `library-state`): a call of one passes its location, and the
+    /// body of one receives it.
+    pub tracked: std::collections::HashSet<DeclarationPath>,
 }
 
 /// A declaration of the file.
@@ -870,6 +874,16 @@ pub enum BuiltinFunction {
     /// `s.update(transform)`: moves the value out of the state, calls `transform` with it and
     /// moves the result back in. Its receiver is a shared borrow of the state object.
     StateUpdate,
+    /// `structurallyEqual(a, b)` of `/prism/core`: whether the two values its borrows reach are
+    /// equal by their type's equality, through shares' contents, function values by closure code
+    /// and captures (D5 of `library-state`). Its type argument is the values' type, so each
+    /// instance compares with the equality glue of its own type.
+    StructurallyEqual,
+    /// `keepForReaders(value, record)` of `/prism/compose/runtime`: hands `value` to the compose
+    /// runtime, which keeps it until every composition that read the observation record
+    /// `record` has ended its next pass, or drops it at once without readers (D13 of
+    /// `library-state`). Its type argument is the value's type.
+    KeepForReaders,
     /// `currentComposer()` of `/prism/compose/runtime`, a composable: the composer word of the body
     /// running it, which the compose transform reads from the body's `$composer` argument (D3
     /// of `compose-library-in-prism`). It adds no group.
@@ -917,6 +931,8 @@ impl BuiltinFunction {
             BuiltinFunction::MutableStateOf => "mutableStateOf",
             BuiltinFunction::StateValue => "value",
             BuiltinFunction::StateUpdate => "update",
+            BuiltinFunction::StructurallyEqual => "structurallyEqual",
+            BuiltinFunction::KeepForReaders => "keepForReaders",
             BuiltinFunction::CurrentComposer => "currentComposer",
         }
     }

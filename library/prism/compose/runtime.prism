@@ -52,6 +52,12 @@ public intrinsic compose fun <T> remember(calculation: () -> T): T
 // are reordered among their siblings.
 public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit
 
+// Hands `value` to the compose runtime, which keeps it until every composition whose scopes
+// read the observation record `record` since its last write has ended its next pass, or is
+// disposed, and then drops it; with no such reader it drops it at once. The state library calls
+// it before replacing a value that composables may still point at.
+public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit
+
 // A handle of a restart scope of a composition, which `invalidate` marks for recomposition.
 public struct RecomposeScope : Copy { private val word: Int }
 

@@ -85,6 +85,8 @@ Rejected: **`==` on type parameters**: a generic body would compile against type
 
 **Compile-time cost.** One hidden argument per call of an annotated function, decided from the callee's ABI entry (the annotation is in the ABI). **Run-time cost.** One word per such call.
 
+*As implemented (apply).* The hidden argument is the address of a static caller location record of the calling unit (the file name's address and length, the line and the column, `prism_runtime::CallerLocation`), defined once per line and column; the MIR builder appends it to every call of an annotated callee as the constant `caller_location` (an `Int` word), and an annotated body's last argument receives it (`Body::caller_location`), so a body forwards its own record to the annotated functions it calls and its located errors (`prism_rt_panic`, the located list operations, field access conflicts) read the record instead of their own span. An annotated *external* takes the record as a last pointer argument, so the library raises its errors through two located entries, `prism_compose_check_write` and `prism_compose_check_create`, rather than through `prism_compose_in_pass`/`_in_remember` and a separate error entry: one runtime call per write or creation either way. A property's annotation applies to its getter and setter. A composable cannot be annotated (`E4029`): the compose transform rewrites its calls.
+
 Rejected: **errors at the library's line**: every state error would point into `library/prism/compose/runtime.prism`.
 
 ### D7. `&MutableState<T>` converts to `&State<T>` through `@Embedded` (autonomous)
@@ -96,6 +98,8 @@ Rejected:
 - **Keeping the state-specific conversion**: against the user's direction.
 
 **Compile-time cost.** One more conversion test where a borrow's referent type differs; one more lookup step after a miss.
+
+*As implemented (apply).* The conversion is an adjustment of the type checker's argument and reference coercions that builds a borrow of the field (`&(*r).state`, or `&m.state` for an argument borrowed implicitly), so later stages see an ordinary field borrow and no layout assumption is made; inference matches an argument against its parameter through the embedded field's type; a method, extension or property lookup that misses on the struct continues on the field's type, the receiver projected to the field. One level is followed. The embedded field's index is recorded in the struct's ABI entry and definition (covered by the hash, printed `@Embedded` by `prism abi`) and in the type table, where only the type checker reads it.
 
 ### D8. The compiler forgets state (user direction 2026-10-21)
 

@@ -237,6 +237,11 @@ pub struct TypeTable {
     /// declarations and ABI records: their values returned by a call hold the borrows of the
     /// call's arguments (D12 of `composable-arguments-outlive`).
     keepers: std::collections::BTreeSet<NominalId>,
+    /// The index of each struct's field annotated `@Embedded` (D7 of `library-state`), from its
+    /// declaration and ABI records: a borrow of the struct converts to a borrow of that field,
+    /// and lookups that miss on the struct continue on the field's type. Only the type checker
+    /// reads it.
+    embedded: BTreeMap<NominalId, usize>,
 }
 
 /// The position of each member of `definition` by name, the first of a repeated name.
@@ -557,6 +562,17 @@ impl TypeTable {
         self.keepers.contains(id)
     }
 
+    /// Records that field `index` of the struct `id` is annotated `@Embedded` (D7 of
+    /// `library-state`).
+    pub fn insert_embedded(&mut self, id: NominalId, index: usize) {
+        self.embedded.insert(id, index);
+    }
+
+    /// The index of the embedded field of struct `id`, if it has one. A map lookup.
+    pub fn embedded_field(&self, id: &NominalId) -> Option<usize> {
+        self.embedded.get(id).copied()
+    }
+
     /// The keepers, in order.
     pub fn keeper_types(&self) -> impl Iterator<Item = &NominalId> {
         self.keepers.iter()
@@ -672,6 +688,12 @@ impl TypeTable {
         self.drop_hooks.extend(other.drop_hooks.iter().cloned());
         self.clone_hooks.extend(other.clone_hooks.iter().cloned());
         self.keepers.extend(other.keepers.iter().cloned());
+        self.embedded.extend(
+            other
+                .embedded
+                .iter()
+                .map(|(id, index)| (id.clone(), *index)),
+        );
         for (id, definition) in &other.definitions {
             debug_assert!(
                 self.definitions

@@ -115,6 +115,9 @@ fn erase_declaration(declaration: &mut Declaration) {
             erase_type_parameters(&mut structure.type_parameters);
             for field in &mut structure.fields {
                 erase(&mut field.span);
+                for annotation in &mut field.annotations {
+                    erase(&mut annotation.span);
+                }
                 erase_type(&mut field.ty);
                 if let Some(default) = &mut field.default {
                     erase_expression(default);

@@ -546,6 +546,7 @@ fn run_abi(path: &str) {
                 is_compose,
                 is_operator,
                 drives_composition,
+                track_caller,
                 receiver,
                 context,
                 name,
@@ -553,11 +554,15 @@ fn run_abi(path: &str) {
                 params,
                 return_type,
             } => {
-                let annotation = if *drives_composition {
-                    "@DrivesComposition "
-                } else {
-                    ""
-                };
+                let annotation = format!(
+                    "{}{}",
+                    if *drives_composition {
+                        "@DrivesComposition "
+                    } else {
+                        ""
+                    },
+                    if *track_caller { "@TrackCaller " } else { "" }
+                );
                 let context = context
                     .as_ref()
                     .map_or_else(String::new, |c| format!("context({}) ", c));
@@ -635,6 +640,7 @@ fn run_abi(path: &str) {
                 drop_hook,
                 clone_hook,
                 keeper,
+                embedded,
                 ..
             } => {
                 let annotation = if *keeper { "@Keeper " } else { "" };
@@ -642,7 +648,8 @@ fn run_abi(path: &str) {
                     .iter()
                     .zip(field_visibilities)
                     .zip(field_defaults)
-                    .map(|(((f, is_var, t), visibility), default)| {
+                    .enumerate()
+                    .map(|(index, (((f, is_var, t), visibility), default))| {
                         // An unmarked field and an explicit `public` print alike (D6 of
                         // `field-visibility`).
                         let modifier = match visibility {
@@ -654,7 +661,16 @@ fn run_abi(path: &str) {
                         let default = default
                             .as_ref()
                             .map_or(String::new(), |default| format!(" = {}", default.syntax));
-                        format!("{}{} {}: {}{}", modifier, keyword, f, t, default)
+                        // An embedded field prints its annotation (D7 of `library-state`).
+                        let embedded = if *embedded == Some(index) {
+                            "@Embedded "
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "{}{}{} {}: {}{}",
+                            embedded, modifier, keyword, f, t, default
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join(", ");

@@ -119,7 +119,16 @@ fn check_external(external: &ExternalDeclaration) -> Option<CodegenError> {
             )],
         ));
     };
-    let declared = machine_signature(&external.parameters, &external.result);
+    // An external annotated `@TrackCaller` takes its call's location last (D6 of
+    // `library-state`).
+    let declared = machine_signature(&external.parameters, &external.result).map(
+        |(mut parameters, result, never)| {
+            if external.tracks_caller {
+                parameters.push(RuntimeType::Pointer);
+            }
+            (parameters, result, never)
+        },
+    );
     let runtime = (entry.parameters.to_vec(), entry.result, entry.never_returns);
     if declared.as_ref() == Some(&runtime) {
         return None;

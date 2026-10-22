@@ -123,6 +123,7 @@ impl Constant {
             Constant::Unit => Some(Type::Unit),
             Constant::Null(ty) => Some(ty.clone()),
             Constant::TopLevelValue(_) => None,
+            Constant::CallerLocation => Some(Type::Int),
         }
     }
 }
@@ -197,6 +198,7 @@ mod tests {
             origin: None,
             body_key: None,
             requests_instances: false,
+            caller_location: false,
             span: Span::dummy(),
         }
     }

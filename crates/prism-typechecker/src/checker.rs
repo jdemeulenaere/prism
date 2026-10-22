@@ -34,6 +34,7 @@ use prism_typed_tree::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod embedded;
 mod operators;
 mod patterns;
 mod properties;
@@ -172,6 +173,9 @@ enum Adjustment {
         mutable: bool,
         origin: BorrowOrigin,
     },
+    /// The embedded field of a struct borrowed shared (D7 of `library-state`): through a
+    /// reference to the struct when `borrowed`, else the struct itself, an argument.
+    Embedded { borrowed: bool },
 }
 
 /// Where a value is checked against an expected type, which decides the implicit borrows
@@ -725,6 +729,12 @@ pub struct TypeChecker {
     /// The functions annotated `@DrivesComposition` the file declares or imports, whose direct
     /// calls in a composable context are `E4030` (D6 of `compose-library-in-prism`).
     drives_composition: HashSet<DeclarationPath>,
+    /// The functions, externals and property accessors annotated `@TrackCaller` the file
+    /// declares or imports, whose calls pass their location (D6 of `library-state`).
+    track_caller: HashSet<DeclarationPath>,
+    /// The property getters annotated `@ObservableRead` the file declares or imports, whose
+    /// results are durable for composables (D13 of `library-state`).
+    observable_read: HashSet<DeclarationPath>,
     /// The members of the built-in types the member modules declare, which every workspace
     /// file sees without an import, consulted after the file's own and imported members (D2 of
     /// `explicit-library`); `None` for a library file.
@@ -841,6 +851,8 @@ impl TypeChecker {
             intrinsic_functions: HashMap::new(),
             externals: Vec::new(),
             drives_composition: HashSet::new(),
+            track_caller: HashSet::new(),
+            observable_read: HashSet::new(),
             member_scope: None,
             direct_imports: HashSet::new(),
             seen_nominals: HashMap::new(),
@@ -978,6 +990,8 @@ impl TypeChecker {
     /// files reach the checker with annotations (a workspace file's are `E3002`), so this is
     /// one name match per annotation.
     fn check_annotations(&mut self, source_file: &SourceFile) {
+        const HELP: &str = "the library's annotations are '@ExplicitGroupsComposable' on a composable function, '@Keeper' on a struct, '@DrivesComposition' and '@TrackCaller' on a function that is not composable, '@TrackCaller' and '@ObservableRead' on an extension property, and '@Embedded' on a struct's 'val' field";
+        let mut problems: Vec<(String, Span)> = Vec::new();
         for declaration in &source_file.declarations {
             let annotations = declaration.annotations();
             for (index, annotation) in annotations.iter().enumerate() {
@@ -988,6 +1002,12 @@ impl TypeChecker {
                 let compose_function =
                     matches!(declaration, Declaration::Function(f) if f.is_compose);
                 let function = matches!(declaration, Declaration::Function(_));
+                let property = matches!(declaration, Declaration::ExtensionProperty(_));
+                let reference_property = matches!(
+                    declaration,
+                    Declaration::ExtensionProperty(p)
+                        if matches!(p.ty.kind, prism_ast::types::TypeKind::Reference { .. })
+                );
                 let problem = match name {
                     _ if repeated => Some(format!("'@{}' is written twice", name)),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION if !compose_function => Some(format!(
@@ -1005,22 +1025,85 @@ impl TypeChecker {
                             name
                         ))
                     }
+                    // A composable's calls are rewritten by the compose transform, which passes no
+                    // location (D6 of `library-state`).
+                    prism_ast::TRACK_CALLER_ANNOTATION
+                        if !(function || property) || compose_function =>
+                    {
+                        Some(format!(
+                            "'@{}' applies only to a function that is not composable, an external or an extension property",
+                            name
+                        ))
+                    }
+                    prism_ast::OBSERVABLE_READ_ANNOTATION if !reference_property => {
+                        Some(format!(
+                            "'@{}' applies only to an extension property whose type is a reference ('&T'): its getter lends what it reads",
+                            name
+                        ))
+                    }
+                    prism_ast::EMBEDDED_ANNOTATION => Some(format!(
+                        "'@{}' applies only to a struct's 'val' field",
+                        name
+                    )),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION
                     | prism_ast::KEEPER_ANNOTATION
-                    | prism_ast::DRIVES_COMPOSITION_ANNOTATION => None,
+                    | prism_ast::DRIVES_COMPOSITION_ANNOTATION
+                    | prism_ast::TRACK_CALLER_ANNOTATION
+                    | prism_ast::OBSERVABLE_READ_ANNOTATION => None,
                     _ => Some(format!("there is no annotation '@{}'", name)),
                 };
                 if let Some(message) = problem {
-                    self.errors.push(TypeError::InvalidLibraryDeclaration {
-                        message,
-                        help: Some(
-                            "the library's annotations are '@ExplicitGroupsComposable' on a composable function, '@Keeper' on a struct and '@DrivesComposition' on a function that is not composable"
-                                .to_string(),
-                        ),
-                        span: annotation.span,
-                    });
+                    problems.push((message, annotation.span));
                 }
             }
+            // A field takes `@Embedded` alone, on a `val` field, once per struct (D7 of
+            // `library-state`).
+            if let Declaration::Struct(structure) = declaration {
+                let mut embedded = 0;
+                for field in &structure.fields {
+                    for (index, annotation) in field.annotations.iter().enumerate() {
+                        let name = annotation.name.as_str();
+                        let repeated = field.annotations[..index]
+                            .iter()
+                            .any(|earlier| earlier.name == name);
+                        let problem = match name {
+                            _ if repeated => Some(format!("'@{}' is written twice", name)),
+                            prism_ast::EMBEDDED_ANNOTATION if field.is_var => Some(format!(
+                                "'@{}' applies only to a 'val' field: the borrows it converts to point at the field",
+                                name
+                            )),
+                            prism_ast::EMBEDDED_ANNOTATION => {
+                                embedded += 1;
+                                (embedded > 1).then(|| {
+                                    format!(
+                                        "'{}' embeds another field already: a struct embeds at most one",
+                                        structure.name
+                                    )
+                                })
+                            }
+                            prism_ast::EXPLICIT_GROUPS_ANNOTATION
+                            | prism_ast::KEEPER_ANNOTATION
+                            | prism_ast::DRIVES_COMPOSITION_ANNOTATION
+                            | prism_ast::TRACK_CALLER_ANNOTATION
+                            | prism_ast::OBSERVABLE_READ_ANNOTATION => Some(format!(
+                                "'@{}' does not apply to a struct field; a field takes '@Embedded' only",
+                                name
+                            )),
+                            _ => Some(format!("there is no annotation '@{}'", name)),
+                        };
+                        if let Some(message) = problem {
+                            problems.push((message, annotation.span));
+                        }
+                    }
+                }
+            }
+        }
+        for (message, span) in problems {
+            self.errors.push(TypeError::InvalidLibraryDeclaration {
+                message,
+                help: Some(HELP.to_string()),
+                span,
+            });
         }
     }
 
@@ -1145,6 +1228,14 @@ impl TypeChecker {
             )
         {
             id = self.deref(id);
+        }
+        // A receiver found on the embedded field's type is that field (D7 of `library-state`).
+        if self.builder.type_of(id) != target
+            && self
+                .embedded_field(self.builder.type_of(id))
+                .is_some_and(|(_, _, field_ty)| &field_ty == target)
+        {
+            id = self.embedded_place(id);
         }
         id
     }
@@ -2303,6 +2394,10 @@ impl TypeChecker {
             if definition.keeper {
                 self.types.insert_keeper(id.clone());
             }
+            // And which field is embedded (D7 of `library-state`).
+            if let Some(index) = definition.embedded {
+                self.types.insert_embedded(id.clone(), index);
+            }
             self.types
                 .insert_marker(id.clone(), marker.marker, marker.parameters);
             self.types.insert_definition(id, type_definition);
@@ -2317,6 +2412,15 @@ impl TypeChecker {
             {
                 self.types
                     .insert_keeper(NominalId::new(abi.module.clone(), name.clone()));
+            }
+            if let ExportedSymbol::Struct {
+                embedded: Some(index),
+                name,
+                ..
+            } = sym
+            {
+                self.types
+                    .insert_embedded(NominalId::new(abi.module.clone(), name.clone()), *index);
             }
             if let ExportedSymbol::Struct {
                 name,
@@ -2383,6 +2487,7 @@ impl TypeChecker {
                     is_compose,
                     is_operator,
                     drives_composition,
+                    track_caller,
                     receiver,
                     context,
                     name,
@@ -2469,6 +2574,9 @@ impl TypeChecker {
                             if *drives_composition {
                                 self.drives_composition.insert(extension.path(name));
                             }
+                            if *track_caller {
+                                self.track_caller.insert(extension.path(name));
+                            }
                             self.ingest_extension(&abi.module, key, extension);
                         }
                         None => {
@@ -2490,6 +2598,10 @@ impl TypeChecker {
                                 self.drives_composition
                                     .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
                             }
+                            if *track_caller {
+                                self.track_caller
+                                    .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
+                            }
                             let context_ty = context
                                 .as_ref()
                                 .map(|context| type_from_abi(context, &type_parameters));
@@ -2506,6 +2618,8 @@ impl TypeChecker {
                     ty,
                     visibility,
                     writable,
+                    track_caller,
+                    observable_read,
                 } => {
                     // An intrinsic property is a member of its receiver type (D7 of
                     // `standard-library`) when the catalog knows it, and left out otherwise.
@@ -2567,6 +2681,9 @@ impl TypeChecker {
                             context: None,
                             is_operator: false,
                         };
+                        if *track_caller {
+                            self.track_caller.insert(setter.path(&setter_name));
+                        }
                         let setter_key = (ReceiverKey::of(&receiver_ty), setter_name);
                         self.ingest_extension(&abi.module, setter_key, setter);
                         self.setter_names.insert(name.clone());
@@ -2582,6 +2699,12 @@ impl TypeChecker {
                         context: None,
                         is_operator: false,
                     };
+                    if *track_caller {
+                        self.track_caller.insert(extension.path(name));
+                    }
+                    if *observable_read {
+                        self.observable_read.insert(extension.path(name));
+                    }
                     if builtin.is_some() {
                         self.members.entry(key).or_insert(extension);
                     } else {
@@ -2927,6 +3050,10 @@ impl TypeChecker {
                 if s.is_keeper() {
                     let id = NominalId::new(self.module_path.clone(), s.name.clone());
                     self.types.insert_keeper(id);
+                }
+                if let Some(index) = s.fields.iter().position(|field| field.is_embedded()) {
+                    let id = NominalId::new(self.module_path.clone(), s.name.clone());
+                    self.types.insert_embedded(id, index);
                 }
             }
         }
@@ -3379,6 +3506,10 @@ impl TypeChecker {
             let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
             self.drives_composition.insert(path);
         }
+        if f.tracks_caller() {
+            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
+            self.track_caller.insert(path);
+        }
         let sym = self.function_symbol(f);
         self.define_top_level(sym);
     }
@@ -3622,6 +3753,13 @@ impl TypeChecker {
         if f.drives_composition() {
             self.drives_composition.insert(extension.path(&f.name));
         }
+        if f.tracks_caller() {
+            self.track_caller.insert(extension.path(&f.name));
+        }
+        // A getter of a property annotated `@ObservableRead` (D13 of `library-state`).
+        if prism_ast::has_annotation(&f.annotations, prism_ast::OBSERVABLE_READ_ANNOTATION) {
+            self.observable_read.insert(extension.path(&f.name));
+        }
         let module = self.module_path.clone();
         self.own_extensions
             .entry(key)
@@ -3764,6 +3902,7 @@ impl TypeChecker {
             }
         }
         let externals = self.externals.clone();
+        let tracked = self.track_caller.clone();
         TypedFile {
             module: self.module_path.clone(),
             package: self.current_package.clone(),
@@ -3771,6 +3910,7 @@ impl TypeChecker {
             bodies: file.bodies,
             types: self.types.clone(),
             externals,
+            tracked,
         }
     }
 
@@ -3803,6 +3943,7 @@ impl TypeChecker {
                 &self.types,
                 composable,
                 &self.drives_composition,
+                &self.observable_read,
             );
             self.errors.extend(errors);
             durability
@@ -8118,7 +8259,12 @@ impl TypeChecker {
             (found, Site::Value, deferred_move)
         };
         let found_ty = self.ty(found);
-        state.unknowns.match_lower(&declared, &found_ty, expr.span);
+        // An argument converting to its embedded field solves through the field's type (D7 of
+        // `library-state`).
+        let matched_ty = self.embedded_found_for_pattern(&declared, &found_ty);
+        state
+            .unknowns
+            .match_lower(&declared, &matched_ty, expr.span);
         state.synthesized.push(SynthesizedArgument {
             index,
             expr,
@@ -9916,6 +10062,21 @@ impl TypeChecker {
                     found => return (found, read_only),
                 }
             }
+            // The members and extensions of an embedded field's type apply to its struct, whose
+            // receiver converts to the field (D7 of `library-state`).
+            if let Some((_, _, field_ty)) = self.embedded_field(&reached) {
+                if let Some(extension) = self.member(&field_ty, member).filter(|m| !m.property) {
+                    let found = ExtensionLookup::Found {
+                        extension: Box::new(extension.clone()),
+                        own: false,
+                    };
+                    return (found, field_ty);
+                }
+                match self.find_extension(&field_ty, member) {
+                    ExtensionLookup::None => {}
+                    found => return (found, field_ty),
+                }
+            }
             match reached {
                 Type::Reference { mutable, inner } => {
                     layers.push(Layer::Reference { mutable });
@@ -10651,6 +10812,9 @@ impl TypeChecker {
         if let Some(adjustment) = box_contents(found, expected, site) {
             return Coercion::Fits(adjustment);
         }
+        if let Some(adjustment) = self.embedded_coercion(found, expected, site) {
+            return Coercion::Fits(adjustment);
+        }
         if nullable_view(found).is_some_and(|view| view.is_assignable_to(expected)) {
             return Coercion::Fits(Adjustment::NullableView);
         }
@@ -10957,6 +11121,7 @@ impl TypeChecker {
                     borrow
                 }
             }
+            Adjustment::Embedded { borrowed } => self.borrow_embedded(found_id, borrowed),
         };
         self.coerce_to(adjusted, expected)
     }
@@ -11360,7 +11525,7 @@ impl TypeChecker {
             other => (other, false),
         };
         // Borrowed until a property is found, so a field read pays no clone.
-        let reached = peel_indirection(base_ty);
+        let mut reached = peel_indirection(base_ty);
         let field_or_variant = match reached {
             // A hidden field leaves the name to properties (D5 of `field-visibility`).
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
@@ -11370,6 +11535,20 @@ impl TypeChecker {
         };
         if field_or_variant || self.state_value_member(reached, member).is_some() {
             return None;
+        }
+        // A property the struct lacks is read on its embedded field (D7 of `library-state`).
+        let embedded_ty;
+        let mut through_embedded = false;
+        if self.member(reached, member).is_none() && !self.names_extension_property(reached, member)
+        {
+            match self.embedded_field(reached) {
+                Some((_, _, field_ty)) if self.names_extension_property(&field_ty, member) => {
+                    embedded_ty = field_ty;
+                    reached = &embedded_ty;
+                    through_embedded = true;
+                }
+                _ => return None,
+            }
         }
         let extension = match self.member(reached, member) {
             Some(found) if found.property && found.builtin.is_none() => found.clone(),
@@ -11417,6 +11596,11 @@ impl TypeChecker {
             (None, target)
         };
         let base = self.peel_indirection_nodes(base);
+        let base = if through_embedded {
+            self.embedded_place(base)
+        } else {
+            base
+        };
         let receiver = self.borrow(false, BorrowOrigin::Receiver, base);
         // The getter takes no argument, no type argument and no context, so the call's
         // written parts are empty.
@@ -13466,6 +13650,7 @@ mod tests {
                     is_compose: false,
                     is_operator: false,
                     drives_composition: false,
+                    track_caller: false,
                     receiver: None,
                     context: None,
                     name: "add".to_string(),
@@ -13496,6 +13681,7 @@ mod tests {
                     is_compose: false,
                     is_operator: false,
                     drives_composition: false,
+                    track_caller: false,
                     receiver: None,
                     context: None,
                     name: "internal_calc".to_string(),
@@ -13899,6 +14085,7 @@ mod tests {
                     intrinsic: None,
                     fields: vec![
                         prism_ast::StructField {
+                            annotations: Vec::new(),
                             visibility: None,
                             name: "x".to_string(),
                             is_var: false,
@@ -13907,6 +14094,7 @@ mod tests {
                             span: Span::dummy(),
                         },
                         prism_ast::StructField {
+                            annotations: Vec::new(),
                             visibility: None,
                             name: "x".to_string(),
                             is_var: false,

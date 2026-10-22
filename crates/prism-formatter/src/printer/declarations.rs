@@ -432,8 +432,17 @@ impl<'a> Printer<'a> {
         } else {
             ""
         };
+        // Annotations come first, on the field's line (D7 of `library-state`).
+        let annotations: String = field
+            .annotations
+            .iter()
+            .map(|annotation| format!("@{} ", annotation.name))
+            .collect();
         let mut parts = vec![
-            text(format!("{}{}{}: ", modifier, keyword, field.name)),
+            text(format!(
+                "{}{}{}{}: ",
+                annotations, modifier, keyword, field.name
+            )),
             self.ty(&field.ty),
         ];
         // A default is printed after the type, as a parameter's is (D5 of

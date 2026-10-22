@@ -1444,6 +1444,7 @@ impl Parser {
             // Shorthand struct constructor: struct EmployeeId(val id: UInt32)
             self.bump();
             while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
+                let field_annotations = self.parse_annotations()?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
                 let is_var = match self.peek_kind() {
@@ -1464,6 +1465,7 @@ impl Parser {
                 let (fty, default) = self.parse_field_type_and_default(&fname)?;
                 let f_end = default.as_ref().map_or(fty.span, |default| default.span);
                 fields.push(StructField {
+                    annotations: field_annotations,
                     visibility: field_visibility,
                     is_var,
                     name: fname,
@@ -1486,6 +1488,7 @@ impl Parser {
             marker = self.parse_optional_marker()?.map(|(parsed, _)| parsed);
             self.expect(TokenKind::LBrace)?;
             while self.peek_kind() != &TokenKind::RBrace && !self.is_eof() {
+                let field_annotations = self.parse_annotations()?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
                 let is_var = match self.peek_kind() {
@@ -1511,6 +1514,7 @@ impl Parser {
                 let (fty, default) = self.parse_field_type_and_default(&fname)?;
                 let f_end = default.as_ref().map_or(fty.span, |default| default.span);
                 fields.push(StructField {
+                    annotations: field_annotations,
                     visibility: field_visibility,
                     is_var,
                     name: fname,

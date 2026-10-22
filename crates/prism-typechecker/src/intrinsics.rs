@@ -92,6 +92,15 @@ pub const CATALOG: &[Intrinsic] = &[
         "public intrinsic fun Double.toInt(): Int",
         false,
     ),
+    // Equality through a type parameter, until traits exist (D5 of `library-state`).
+    entry(
+        CORE,
+        None,
+        "structurallyEqual",
+        BuiltinFunction::StructurallyEqual,
+        "public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Bool",
+        false,
+    ),
     entry(
         CORE,
         Some("String"),
@@ -225,6 +234,16 @@ pub const CATALOG: &[Intrinsic] = &[
         "update",
         BuiltinFunction::StateUpdate,
         "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
+        false,
+    ),
+    // A replaced value kept for the compositions that read it (D13 of `library-state`): the
+    // composition protocol, as `remember` is.
+    entry(
+        COMPOSE_RUNTIME,
+        None,
+        "keepForReaders",
+        BuiltinFunction::KeepForReaders,
+        "public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit",
         false,
     ),
     // The composer of the running body, Compose's `currentComposer`: the one composer-access

@@ -925,6 +925,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     Lowered::Memory(address)
                 }
                 Constant::TopLevelValue(path) => Lowered::Scalar(self.top_level_value(path, span)?),
+                // A body with a caller location forwards its own; any other passes the record
+                // of the call's span (D6 of `library-state`).
+                Constant::CallerLocation => match self.caller_location()? {
+                    Some(location) => Lowered::Scalar(location),
+                    None => {
+                        let record = self.context.caller_location(span.line, span.column)?;
+                        Lowered::Scalar(self.data(record))
+                    }
+                },
                 // A `null` in memory is built in a temporary.
                 Constant::Null(ty) if self.is_memory(ty) => {
                     let address = self.temporary(ty)?;
@@ -1674,20 +1683,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let pointer = self.pointer();
         let function = self.runtime_function("prism_rt_panic")?;
         let detail_data = self.context.text(detail)?;
-        let (file_data, file_length) = self.context.file_name();
         let kind = self
             .builder
             .ins()
             .iconst(types::I32, i64::from(kind as u32));
         let detail_address = self.data(detail_data);
         let detail_length = self.builder.ins().iconst(pointer, detail.len() as i64);
-        let file_address = self.data(file_data);
-        let file_length = self.builder.ins().iconst(pointer, file_length as i64);
-        let line = self.builder.ins().iconst(types::I32, i64::from(span.line));
-        let column = self
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(span.column));
+        let [file_address, file_length, line, column] = self.location_values(span)?;
         self.builder.ins().call(
             function,
             &[
@@ -1978,15 +1980,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .get(1)
                     .ok_or_else(|| BackendError::new("a string index without an index"))?;
                 let index = self.operand(index, span)?.scalar()?;
-                let pointer = self.pointer();
-                let (file_data, file_length) = self.context.file_name();
-                let file = self.data(file_data);
-                let file_length = self.builder.ins().iconst(pointer, file_length as i64);
-                let line = self.builder.ins().iconst(types::I32, i64::from(span.line));
-                let column = self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, i64::from(span.column));
+                let [file, file_length, line, column] = self.location_values(span)?;
                 let function = self.runtime_function("prism_rt_string_character")?;
                 let call = self
                     .builder
@@ -2068,6 +2062,22 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_place(destination, contents, false)?;
                 let layout = self.layout(&result_type)?;
                 free_box(self.context, &mut self.builder, address, &layout)?;
+            }
+            // The equality glue of the instance's type, which every type has (D5 of
+            // `library-state`): it compares the two values the borrows reach.
+            Callee::Builtin(BuiltinFunction::StructurallyEqual) => {
+                let ty = type_arguments.first().ok_or_else(|| {
+                    BackendError::new("structurallyEqual without its type argument")
+                })?;
+                let a = self.argument_value(arguments, 0, span)?.scalar()?;
+                let b = self.argument_value(arguments, 1, span)?.scalar()?;
+                let id = self.context.equality_glue(ty)?;
+                let reference = self
+                    .context
+                    .glue_reference(Glue::Generated(id), self.builder.func)?;
+                let call = self.builder.ins().call(reference, &[a, b]);
+                let equal = self.builder.inst_results(call)[0];
+                self.write_place(destination, Lowered::Scalar(equal), false)?;
             }
             Callee::Builtin(builtin) => {
                 self.list_call(*builtin, arguments, type_arguments, destination, span)?
@@ -2504,7 +2514,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.builder.ins().stack_load(pointer, ty, slot, offset)
             })
             .collect();
-        let location = self.location_values(span);
+        let location = self.location_values(span)?;
         failure(self, &received, location)?;
         self.builder.ins().trap(UNREACHABLE);
         self.builder.switch_to_block(success);
@@ -2512,8 +2522,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// The file, its length, the line and the column of `span`, as a runtime error takes them.
-    fn location_values(&mut self, span: Span) -> [Value; 4] {
+    /// In a body with a caller location, the caller's instead (D6 of `library-state`).
+    fn location_values(&mut self, span: Span) -> Result<[Value; 4], BackendError> {
         let pointer = self.pointer();
+        if let Some(record) = self.caller_location()? {
+            let word = pointer.bytes() as i32;
+            let file = self.builder.ins().load(pointer, aligned(), record, 0);
+            let file_length = self.builder.ins().load(pointer, aligned(), record, word);
+            let line = self
+                .builder
+                .ins()
+                .load(types::I32, aligned(), record, 2 * word);
+            let column = self
+                .builder
+                .ins()
+                .load(types::I32, aligned(), record, 2 * word + 4);
+            return Ok([file, file_length, line, column]);
+        }
         let (file_data, file_length) = self.context.file_name();
         let file = self.data(file_data);
         let file_length = self.builder.ins().iconst(pointer, file_length as i64);
@@ -2522,7 +2547,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .builder
             .ins()
             .iconst(types::I32, i64::from(span.column));
-        [file, file_length, line, column]
+        Ok([file, file_length, line, column])
+    }
+
+    /// The address of the caller location record a body annotated `@TrackCaller` receives as
+    /// its last argument, or `None` for any other body (D6 of `library-state`).
+    fn caller_location(&mut self) -> Result<Option<Value>, BackendError> {
+        if !self.body.caller_location {
+            return Ok(None);
+        }
+        let local = prism_mir::LocalId(self.body.argument_count as u32);
+        Ok(Some(self.read_place(&Place::local(local))?.scalar()?))
     }
 
     /// Calls the runtime function `name` on `arguments`, giving its results.
@@ -2631,7 +2666,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let index = self.argument_value(arguments, 1, span)?.scalar()?;
                 let value = self.argument_value(arguments, 2, span)?;
                 let (stride, align) = self.element_words(&layout);
-                let location = self.location_values(span);
+                let location = self.location_values(span)?;
                 let mut call = vec![list, index, stride, align];
                 call.extend(location);
                 let gap = self.call_runtime("prism_rt_list_open_gap", &call)?[0];

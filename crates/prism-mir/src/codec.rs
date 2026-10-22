@@ -811,6 +811,8 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::IntToDouble => 42,
             BuiltinFunction::DoubleToInt => 43,
             BuiltinFunction::RcAllocate => 45,
+            BuiltinFunction::StructurallyEqual => 46,
+            BuiltinFunction::KeepForReaders => 47,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -842,6 +844,8 @@ impl Codec for BuiltinFunction {
             42 => BuiltinFunction::IntToDouble,
             43 => BuiltinFunction::DoubleToInt,
             45 => BuiltinFunction::RcAllocate,
+            46 => BuiltinFunction::StructurallyEqual,
+            47 => BuiltinFunction::KeepForReaders,
             _ => return None,
         })
     }
@@ -1163,6 +1167,7 @@ impl Codec for Constant {
                 encoder.u8(7);
                 path.encode(encoder);
             }
+            Constant::CallerLocation => encoder.u8(8),
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1175,6 +1180,7 @@ impl Codec for Constant {
             5 => Constant::Unit,
             6 => Constant::Null(decoder.decode()?),
             7 => Constant::TopLevelValue(decoder.decode()?),
+            8 => Constant::CallerLocation,
             _ => return None,
         })
     }
@@ -1970,6 +1976,7 @@ impl Codec for Body {
             // Recomputed from the blocks when decoding, so the encoding (and every hash of it)
             // is that of the blocks alone.
             requests_instances: _,
+            caller_location,
             span,
         } = self;
         owner.encode(encoder);
@@ -1987,6 +1994,7 @@ impl Codec for Body {
         origin.encode(encoder);
         body_key.encode(encoder);
         explicit_groups.encode(encoder);
+        caller_location.encode(encoder);
         span.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -2007,6 +2015,7 @@ impl Codec for Body {
             body_key: decoder.decode()?,
             explicit_groups: decoder.decode()?,
             requests_instances: false,
+            caller_location: decoder.decode()?,
             span: decoder.decode()?,
         };
         body.requests_instances = body.scan_requests_instances();

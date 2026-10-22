@@ -75,6 +75,9 @@ pub struct ExternalDeclaration {
     pub path: DeclarationPath,
     pub parameters: Vec<Type>,
     pub result: Type,
+    /// Whether it is annotated `@TrackCaller`: its runtime entry takes the call's location as
+    /// a last, pointer-sized argument (D6 of `library-state`).
+    pub tracks_caller: bool,
     /// The declaration, where `E6005` points.
     pub span: Span,
 }
@@ -194,6 +197,10 @@ pub struct Body {
     /// bodies that request instances instead of every block of the file
     /// ([`Body::scan_requests_instances`]; the validator checks that they agree).
     pub requests_instances: bool,
+    /// Whether the body is a function annotated `@TrackCaller` (D6 of `library-state`): its
+    /// last argument is the location of the call running it, a word, which its located
+    /// run-time errors and its calls of other such functions use instead of their own.
+    pub caller_location: bool,
     pub span: Span,
 }
 
@@ -666,6 +673,11 @@ pub enum Constant {
     Null(Type),
     /// A shared borrow `&T` of a top-level `val` (D5).
     TopLevelValue(DeclarationPath),
+    /// The location of the call it is passed to, an `Int` word: in a body with a caller
+    /// location, that body's own (forwarded), else the address of a static record of the
+    /// call's file, line and column (D6 of `library-state`). Only the hidden last argument of
+    /// a call of a function annotated `@TrackCaller` is one.
+    CallerLocation,
 }
 
 /// A value computed by an assignment.

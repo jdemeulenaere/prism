@@ -337,6 +337,7 @@ impl Printer<'_> {
             Constant::Unit => "()".to_string(),
             Constant::Null(_) => "null".to_string(),
             Constant::TopLevelValue(path) => format!("&{}", path),
+            Constant::CallerLocation => "caller_location".to_string(),
         }
     }
 
@@ -690,6 +691,7 @@ pub(crate) mod tests {
             origin: None,
             body_key: None,
             requests_instances: false,
+            caller_location: false,
             span: span(1, 1),
         };
         let mut bodies = Arena::new();
