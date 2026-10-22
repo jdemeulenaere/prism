@@ -811,6 +811,20 @@ A kept lambda MUST be a slot block holding, in order, the slot type record of th
 - **WHEN** `compose fun Count(n: () -> Int) { println("count ${n()}") }` and `compose fun Screen(items: &State<List<String>>, k: &State<Int>) { val list = &items.value; val base = 10; Count(n = { list.size + base + k.value }) }` are declared and `fun main() { val items = mutableStateOf(listOf("a")); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; k.value = 5; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `count 11`, `count 16` and `true`, one per line, and the exit status is 0
 
+### Requirement: Accesses Live on a Per-Thread Stack
+The runtime MUST keep, per thread, a stack of held field accesses, each with the start and size of its memory and its kind. Beginning an access MUST end the program with `field accessed while borrowed`, located at the access, when it overlaps a held access and one of them is exclusive, and push it otherwise. Ending accesses MUST mark them ended and pop the ended accesses at the top, since a binding's block may hold an access taken after one of its statement's. Struct layouts MUST NOT change.
+
+#### Scenario: Accesses in a Rust test
+- **WHEN** a Rust test begins a shared access to 24 bytes at an address, begins a second shared access inside them, then an exclusive access to 8 bytes after them, then restores the depth saved before the first
+- **THEN** every begin succeeds, the depth goes from 0 to 3 and back to 0, and an exclusive access inside the first range begun before the restore is refused, which generated code reports as `field accessed while borrowed`
+
+### Requirement: Accesses Cost Constant Work Per Borrow
+Beginning an access MUST cost one call, a scan of the held accesses and one push, and ending an access one call. Reads, writes and borrows of `var` fields of `Copy` types MUST make no access call, and code that borrows no guarded field MUST make none but the depth reads around calls whose result holds a reference.
+
+#### Scenario: A loop over a guarded field
+- **WHEN** a program declares `struct Bag { var items: List<Int> }` and sums a 1,000-element `bag.items` through a `&Bag` with one `for` loop
+- **THEN** the loop begins one access, before its first iteration, and ends it once
+
 ## Design Rationale
 
 Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
@@ -984,3 +998,8 @@ Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with t
 
 - **Descriptors have a fifth word: the kept-lambda record** (D7). The address of `<closure symbol>#kept-lambda` for a closure composed MIR marks comparable, of `<unit>#kept-lambda` (no entries) for every closure capturing nothing, and null otherwise, the descriptors the runtime defines in Rust and plain views of attached values included. A record is static data: a slot type (one fingerprint shared by every kept-lambda record, the block's size and alignment, no drop and no equality entry, the name `kept <closure symbol>`) and three entries generated per closure, linear in its captures: `#identified-environment` (no version capture is `0`), `#equals-kept-environment` (addresses and references by word, values with `==` of their type) and `#keep-environment` (copies values and versions into the block and points their words at the copies). The entries are code addresses of the closure's own unit, so a kept block written by an old unit keeps using that unit's entries after a reload. Rejected: reusing the equality and duplicate words (they belong to owning closures), a per-closure fingerprint (a restart cannot name its closure), the parameter's fingerprint in the record (a closure converted in place to the parameter's type would mismatch). Cost: one word per descriptor, one record of 13 words and three functions per comparable closure.
 - **A kept lambda is a block holding an environment** (D4). `[function type record][descriptor][environment][copies]`: the environment has the closure's own frame layout, so the descriptor and `block + 16` call the closure; the function type record is checked, with the shared fingerprint, by every restart read (`no slot to read` otherwise), and the descriptor fixes the environment's layout, since a slot is repointed only to code of the same contract. Blocks of two closures with the same size may overwrite each other in place, which is safe because they hold plain bytes that every keep writes whole. Rejected: duplicating into an owning closure, rebuilding the environment in the restart frame.
+
+Decisions from `mutable-fields-through-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `var` fields writable through any reference, "just like Kotlin", simple fields freely and memory-owning fields under a run-time exclusivity guard, Swift's precedent; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **A per-thread access stack** (D8, Swift's precedent for the guard; the layout autonomous). Each held access is its memory range and kind; beginning one scans the held ones, rarely more than a few, and ending marks and pops. Records, not saved depths, end a scope's accesses, since a binding's block may hold an access taken after one of its statement's. Struct layouts and hot-reload fingerprints do not change. Rejected: a flag word per guarded field (`RefCell`'s; it grows every struct with a non-`Copy` `var` field), deferring the drop of replaced values to a safe point (unbounded memory, a hidden collector).
+- **Measured** (release, idle machine): one guarded access begun and ended 3.9 ns, one call returning a reference 2.0 ns more than before for its depth bracket, whether or not guarded fields are involved; the examples' frame times unchanged.

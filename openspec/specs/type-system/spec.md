@@ -52,12 +52,12 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 - **THEN** the type checker emits an immutability violation error (`E4003`)
 
 #### Scenario: Struct field mutability validation
-- **WHEN** code attempts to assign to a struct field declared with `val`, or mutates a field on an immutable `val` struct instance
-- **THEN** the type checker emits an immutability violation error (`E4003`)
+- **WHEN** code attempts to assign to a struct field declared with `val`, through any path, or assigns a `var` field of a value held by a `val` binding or reached through a shared `&` borrow
+- **THEN** the type checker emits an immutability violation error (`E4003`) for the `val` field, and accepts the `var` field (references, "Var Fields Are Writable Through Any Path")
 
 #### Scenario: Mutability of nested field places
 - **WHEN** code assigns to a field path such as `o.user.name = "x"` or takes `&mut o.user.name`
-- **THEN** every hop must be mutable: the root is a `var` binding or is reached through `&mut`, every field on the path is `var`, and no hop goes through a shared `&` borrow; otherwise the type checker emits `E4003`
+- **THEN** the last field must be `var`, whatever the root and the hops before it (a `val` field, a shared `&` borrow, a list element or a box), and the type checker emits `E4003` when it is a `val` field; replacing the root itself (`*r = v`) still needs every reference layer to be `&mut`
 
 #### Scenario: Reference and borrow compatibility
 - **WHEN** passing an argument to a parameter expecting `&T` or `&mut T`
@@ -578,7 +578,7 @@ A half-open range `a..<b` MUST be typed exactly like a closed range `a..b`: both
 
 #### Scenario: Compound assignment to an immutable target rejected
 - **WHEN** `struct P { val x: Int; var y: Int }` is declared and a body of `fun f(r: &Int, q: P)` runs `val n = 1; n += 1`, `var p = P(1, 2); p.x += 1`, `q.y += 1` or `*r += 1`
-- **THEN** the type checker emits `E4003` for each, as it does for `=`
+- **THEN** the type checker emits `E4003` for each but `q.y += 1`, as it does for `=`: `y` is a `var` field, writable through any path, the `val` parameter `q` included (references, "Var Fields Are Writable Through Any Path")
 
 #### Scenario: Compound operator not applicable rejected
 - **WHEN** a body runs `var n = 1; n += "a"`, `var s = "a"; s -= "b"`, `var m: Int? = 1; m += 1`, `var x = 1; x += 1.0` or `var b = true; b += true`
@@ -911,7 +911,7 @@ A closure checked against a function type with a receiver MUST bind `this`, as a
 
 #### Scenario: A mutable receiver may be written through
 - **WHEN** `struct Builder { var size: Int }` is declared and a body runs `val f: mut Builder.() -> Unit = { size += 1 }` and `val g: Builder.() -> Unit = { size += 1 }`
-- **THEN** the type checker accepts `f` and emits `E4003` in `g`, because its `this` is a shared borrow
+- **THEN** the type checker accepts both: `size` is a `var` field, writable through `g`'s shared `this` as through `f`'s mutable one; a `mut fun Builder.grow()` call in `g` would be `E4003`, because its `this` is a shared borrow
 
 #### Scenario: A closure against a plain function type has no receiver
 - **WHEN** `struct Scope : Copy { val depth: Int }` and `fun plain(f: (&Scope) -> Int): Int = f(Scope(1))` are declared and `fun f(): Int = plain { depth }` and `fun g(): Int = plain { this.depth }` are checked

@@ -348,6 +348,13 @@ Top-level declarations MUST be immutable: a top-level `var` MUST be rejected by 
 - **WHEN** a file declares `val LIMIT = 10` at top level and `fun f(): Int { var x = LIMIT; x = x + 1; return x }`
 - **THEN** the file typechecks successfully
 
+### Requirement: A Top-Level Value's Var Fields Are Writable
+The `var` fields of a top-level value MUST be writable through any path, as any value's are (references, "Var Fields Are Writable Through Any Path"): the binding is immutable, not the fields its type declares `var`.
+
+#### Scenario: A var field of a top-level value
+- **WHEN** `struct Settings { var volume: Int }`, `val Global: Settings = Settings(1)` and `fun main() { Global.volume = 7; println(Global.volume) }` run with `--check-allocations`
+- **THEN** stdout is `7`, and the exit status is 0
+
 ### Requirement: Moving Out of a Borrow Is Rejected
 Where a value of type `T` is expected and an expression of type `&T` or `&mut T` is given for a non-`Copy` `T`, the type checker MUST reject it with `CannotMoveOut` (`E4017`), naming the source "borrow `u`", where `u` is the expression. Its help MUST suggest `u.clone()` when `T` is `Clone`, and otherwise suggest taking a `&T`. A `Copy` value is copied out instead (see the `references` spec).
 
@@ -607,8 +614,8 @@ A closure that owns a capture MUST capture only a `val`, and, for a non-`Copy` b
 - **WHEN** `struct User { val id: Int, val name: String }`, `fun store(f: escaping () -> Int): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(u: User): Int = run { store { u.id } }` is checked
 - **THEN** the file passes `prism check`: the inner closure copies `u.id` from the outer closure's borrow of it, and gives nothing of `u` away
 
-### Requirement: Owning Closures Copy the Paths They Can
-A closure that owns its captures MUST copy each captured path that has projections, where the closure is built, when the path's type is `Copy`, its binding is a `val`, it dereferences no `&mut` reference, and every field it reads after dereferencing a reference is a `val` field. Otherwise the closure MUST own the path's whole binding, merged with the binding's other paths, by the rules for capturing a binding by value.
+### Requirement: Owning Closures Copy the Val Paths They Can
+A closure that owns its captures MUST copy each captured path that has projections, where the closure is built, when the path's type is `Copy`, its binding is a `val`, it dereferences no `&mut` reference, and every field it reads is a `val` field, since a `var` field may be written through any path (references, "Var Fields Are Writable Through Any Path"). Otherwise the closure MUST own the path's whole binding, merged with the binding's other paths, by the rules for capturing a binding by value.
 
 #### Scenario: Copying a field leaves its binding usable
 - **WHEN** `struct User { val id: Int, val name: String }`, `struct Button { val onClick: () -> Int }` and `fun take(u: User) {}` are declared and `fun f(u: User): Button { val b = Button({ u.id + 1 }); take(u); return b }` is checked
@@ -618,9 +625,9 @@ A closure that owns its captures MUST copy each captured path that has projectio
 - **WHEN** `struct User { val id: Int, val name: String }`, `struct Button { val onClick: () -> Int }` and `fun take(u: User) {}` are declared and `fun f(u: User): Button { val b = Button({ u.name.length + u.id }); take(u); return b }` is checked
 - **THEN** the borrow checker emits `E5001` at `u` in `take(u)`, with a related location at the closure labelled "value moved into closure here", because the closure owns the whole binding `u` for its path `u.name`, and `u.id` with it
 
-#### Scenario: A var field of a val binding is copied
+#### Scenario: A var field of a val binding is not copied
 - **WHEN** `struct Counter { var n: Int, val label: String }` and `struct Button { val onClick: () -> Int }` are declared and `fun f(c: Counter): Button { val b = Button({ c.n }); println(c.label); return b }` is checked
-- **THEN** the file passes `prism check`: no write can reach a field of the `val` binding `c`, so the closure copies `c.n` and `c` stays usable
+- **THEN** the borrow checker emits `E5001` at `c` in `c.label`: `c.n` is a `var` field, which a later write through `c` could change, so the closure owns the whole binding `c` rather than a copy that would not see the write
 
 ## Design Rationale
 Decisions from `value-semantics` (agreed with the user in the borrow-checker roadmap exploration and while proposing the change):
@@ -701,3 +708,8 @@ Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, p
 - **The clone hook replaces field-wise cloning everywhere; `: Clone` stays required and its field check is waived** (D6): the marker is what signatures, bounds and the ABI read, and the hook builds the copy, so a type holding a function value can be `Clone`. A clone need not be `==` to its source: nothing in the compiler or the compose runtime clones implicitly and compares. Rejected: a clone hook making a type `Clone` without the marker, keeping the field check.
 - **Moves, drop flags and borrows need nothing new** (D7): whether a hook runs is whether a drop runs, which drop elaboration already decides; no value a hook reaches holds a borrow, so Rust's drop check has nothing to check.
 - **Diagnostics** (D16): `E4035` widened to hook shapes and markers, one new code `E4036` for a new kind of mistake with its own fix, and the `E4017`, `E4010`, `E4016` and `E6004` rows extended. Compile-time cost: a name match per `operator` declaration, a fixed shape check per hook, one flag test per marker declaration, per method call resolving to `drop` and per pattern that moves a part.
+
+Decisions from `mutable-fields-through-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `var` fields writable through any reference, "just like Kotlin", simple fields freely and memory-owning fields under a run-time exclusivity guard, Swift's precedent; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+
+- **Owning closures copy only `val` paths** (D7). A `var` field of a `val` binding can now be written, so a copy made where the closure is built would show a stale value after the write; such a path makes the closure own the whole binding. Rejected: keeping the copy as a snapshot, silently stale where Kotlin shows the write.
+- **Top-level values keep their immutable binding; their `var` fields are writable** (D9), as top-level states' values already were. Rejected: rejecting top-level values whose types reach a `var` field (it would reject today's top-level states).

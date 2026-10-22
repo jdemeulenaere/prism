@@ -16,7 +16,7 @@ A `var` field MUST be a mutable place wherever it is reached: through a shared `
 - **THEN** stdout is `2`
 
 ### Requirement: Borrows of Guarded Fields Hold an Access
-A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes. A call of a function value held in such a place MUST hold the same shared accesses while it runs, as a borrow of the value would.
+A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes.
 
 #### Scenario: Iterating a field while replacing it through an alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }` and `fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }` run
@@ -26,28 +26,34 @@ A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { val first = &a.items[0]; b.items.add("y"); println(first) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of the call of `add`, and the exit status is 101
 
-#### Scenario: Replacing a closure while it runs
-- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs
-- **THEN** stderr is `panic: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
-
 #### Scenario: Accesses end with their statement
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { println(a.items.size); b.items = listOf("y", "z"); println(a.items.size) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run with `--check-allocations`
 - **THEN** stdout is `1` and `2`, one per line, and the exit status is 0
 
 ### Requirement: Writes of Guarded Fields Are Exclusive Accesses
-A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST hold its access to the last guarded field it crosses exclusive, except that a `Copy` element or box contents past that field, which owns nothing, MUST hold an exclusive access to its own memory instead. A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, MUST be an exclusive access to the last guarded field before it, as a mutable borrow of it is: a borrow reaching into that element through the field's value in another body holds an access to the field only. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST end the program with the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
+A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST hold its access to the last guarded field it crosses exclusive. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST end the program with the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
 
 #### Scenario: Writing an element's field while the list is read
 - **WHEN** `struct Todo { var title: String }` and `struct Bag { var items: List<Todo> }` are declared and `fun f(a: &Bag, b: &Bag) { for (t in a.items) { b.items[0].title = "y" } }` and `fun main() { val bag = Bag(listOf(Todo("x"))); f(bag, bag); println(bag.items[0].title) }` run with `--check-allocations`
 - **THEN** stdout is `y`, and the exit status is 0: the loop only reads the list, and the write replaces a field of an element
 
+#### Scenario: Copy fields take no access
+- **WHEN** `struct Counter { var n: Int }` is declared and `fun f(a: &Counter, b: &Counter) { val r = &a.n; b.n = 5; println(r) }` and `fun main() { val c = Counter(1); f(c, c) }` run
+- **THEN** stdout is `5`, and the exit status is 0
+
+### Requirement: Replacing an Element Takes Its Guarded Field
+A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, and a mutable borrow of such a place that is not `Copy`, MUST take an exclusive access to the last guarded field before it: a borrow reaching into that element through the field's value in another body holds an access to the field only. A `Copy` place past the field owns nothing and MUST take an exclusive access to its own memory only.
+
 #### Scenario: Replacing an element while a callee iterates into it
 - **WHEN** `struct Bag { var items: List<List<String>> }` is declared and `fun h(xs: &List<List<String>>, b: &Bag) { for (x in xs[0]) { b.items[0] = listOf(); println(x) } }` and `fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }` run
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items[0]` in the assignment, and the exit status is 101: the write would free the list the loop walks
 
-#### Scenario: Copy fields take no access
-- **WHEN** `struct Counter { var n: Int }` is declared and `fun f(a: &Counter, b: &Counter) { val r = &a.n; b.n = 5; println(r) }` and `fun main() { val c = Counter(1); f(c, c) }` run
-- **THEN** stdout is `5`, and the exit status is 0
+### Requirement: A Function Value Called in a Guarded Field Holds an Access
+A call of a function value held in a guarded field, or in a place reached through one, MUST hold the shared accesses a borrow of the value would take, from after its arguments are evaluated to the end of the call when its result holds no borrow.
+
+#### Scenario: Replacing a closure while it runs
+- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs
+- **THEN** stderr is `panic: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
 
 ### Requirement: A Replaced Value Is Dropped After the Write
 A write of a value reached through a reference MUST store the new value before the old one is dropped, so that a drop hook reaching the place through another reference sees the new value, and clearing a list MUST empty it before its elements are dropped. An access the write holds lasts through the drop, so a hook borrowing the field being written ends the program with `field accessed while borrowed`.
@@ -97,6 +103,13 @@ A borrow of a guarded field, or a reference derived from one, used after the sco
 - **WHEN** `struct Bag { var items: List<String> }` and `fun greet(s: &String) {}` are declared and `fun f(r: &Bag) { val s = &r.items[0]; r.items = listOf(); greet(s) }` is checked
 - **THEN** the borrow checker emits `E5004` at `r.items` in the assignment
 
+### Requirement: A Captured Path Stops Before a Guarded Field Reached Through a Reference
+A captured path MUST also stop before a guarded `var` field reached through a shared reference (references, "Borrows of Guarded Fields Hold an Access"), so that the closure takes that field's access each time its body uses it rather than for as long as the closure value lives.
+
+#### Scenario: A path stops before a guarded field reached through a reference
+- **WHEN** `struct Bag { var items: List<Int>, var count: Int }` and `fun run(f: () -> Int): Int = f()` are declared and `prism dump-typed-tree` runs on `fun f(b: &Bag): Int = run { b.items.size + b.count }`
+- **THEN** the closure captures the one path `*b`, borrowed, and not `b.items`: `items` is a guarded field reached through the reference `b`, and the path `b.count` is subsumed by its prefix `*b`
+
 ## MODIFIED Requirements
 
 ### Requirement: Mutable Receivers Must Be Mutable Places
@@ -131,7 +144,7 @@ The receiver of a `mut fun` call MUST be borrowed mutably without `&mut`. It MUS
 - **THEN** the type checker accepts `u?.rename("x")` and emits `E4003` for `v?.rename("y")`
 
 ### Requirement: Closures Capture Paths
-A closure MUST capture, for each use of a binding of an enclosing scope, the path that use reads: the binding, then each field access and `Heap<T>` dereference the use goes through, and a first dereference of the binding itself when it is a `val` reference. A path MUST stop at an index, a safe navigation, a state's `value`, a call, any other dereference of a reference, and before a guarded `var` field reached through a shared reference (references, "Borrows of Guarded Fields Hold an Access"), whose access the closure takes each time its body uses it. When one captured path is a prefix of another, the closure MUST capture the prefix only.
+A closure MUST capture, for each use of a binding of an enclosing scope, the path that use reads: the binding, then each field access and `Heap<T>` dereference the use goes through, and a first dereference of the binding itself when it is a `val` reference. A path MUST stop at an index, a safe navigation, a state's `value`, a call, and any other dereference of a reference. When one captured path is a prefix of another, the closure MUST capture the prefix only.
 
 #### Scenario: A closure captures the fields it uses
 - **WHEN** `struct P { var x: Int, var y: Int }` and `fun run(f: () -> Int): Int = f()` are declared and `prism dump-typed-tree` runs on `fun f(): Int { var p = P(1, 2); return run { p.x + p.y + p.x } }`
@@ -153,6 +166,3 @@ A closure MUST capture, for each use of a binding of an enclosing scope, the pat
 - **WHEN** `struct Todo { val id: Int, val title: String }` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(a: &Todo, b: &Todo): Int { var r = a; val g = { r.id }; r = b; return run(g) }` is checked
 - **THEN** the borrow checker emits `E5004` at the assignment `r = b`, because the closure captures the binding `r`, whose later re-pointing it would see
 
-#### Scenario: A path stops before a guarded field reached through a reference
-- **WHEN** `struct Bag { var items: List<Int>, var count: Int }` and `fun run(f: () -> Int): Int = f()` are declared and `prism dump-typed-tree` runs on `fun f(b: &Bag): Int = run { b.items.size + b.count }`
-- **THEN** the closure captures the one path `*b`, borrowed, and not `b.items`: `items` is a guarded field reached through the reference `b`, and the path `b.count` is subsumed by its prefix `*b`

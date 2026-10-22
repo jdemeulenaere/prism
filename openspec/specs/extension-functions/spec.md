@@ -78,11 +78,11 @@ Inside an extension body, `this` MUST be the receiver, a `val` binding of type `
 
 #### Scenario: The type of this in each mode
 - **WHEN** `struct User { var name: String }` is declared, and `fun User.me(): &User = this`, `mut fun User.reset() { this.name = "" }`, `fun User.bad() { this.name = "" }` and `consuming fun User.take(): User = this` are checked
-- **THEN** the type checker accepts `me`, `reset` and `take`, and emits `E4003` for `bad`, because `this` is a shared borrow there
+- **THEN** the type checker accepts `me`, `reset`, `bad` and `take`: `name` is a `var` field, writable through the shared `this` of `bad` (references, "Var Fields Are Writable Through Any Path"); a `mut fun` call on `this` in `bad` would still be `E4003`, because `this` is a shared borrow there
 
 #### Scenario: Fields through implicit this
 - **WHEN** `struct User { var name: String }` is declared, and `mut fun User.rename(n: String) { name = n }`, `fun User.label(name: String): String = name + this.name` and `fun User.clear() { name = "" }` are checked
-- **THEN** the type checker accepts `rename` (assigning `this.name`) and `label` (where the parameter `name` shadows the field), and emits `E4003` for `clear`
+- **THEN** the type checker accepts `rename` (assigning `this.name`), `label` (where the parameter `name` shadows the field) and `clear`, which assigns the `var` field through its shared `this`
 
 #### Scenario: A receiver field shadows a top-level declaration
 - **WHEN** a file declares `val id = "global"`, `struct User { val id: Int }` and `fun User.key(): Int = id`

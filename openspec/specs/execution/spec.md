@@ -1228,6 +1228,17 @@ A construction omitting fields with defaults MUST run each omitted field's defau
 - **WHEN** a struct's fields `a` and `c` default to values whose type has a drop hook, after a field `b` without one, and a program run with `--check-allocations` builds it with `a` given and `b` holding a `return`, a `continue` or a `break`, then in a loop, then as a temporary read for one field
 - **THEN** no default runs for a construction whose written argument left it, every hook runs exactly once, after the program's last use of its value, and the exit status is 0
 
+### Requirement: Conflicting Field Accesses End the Program
+A conflicting access to a guarded field (references, "Writes of Guarded Fields Are Exclusive Accesses") MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"): stderr is `panic: field accessed while borrowed` and the location of the access that failed, and the exit status is 101. A program whose accesses never conflict MUST run as it would without them and free every value once.
+
+#### Scenario: Location of a conflicting write
+- **WHEN** `app/main.prism` declares `struct Bag { var items: List<String> }` and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }`, with `b.items` starting at line 9, column 52, and `main` calls `clear(bag, bag)`
+- **THEN** stderr is exactly `panic: field accessed while borrowed` and `  at app/main.prism:9:52`, each followed by a newline, and the exit status is 101
+
+#### Scenario: Model objects changed through references
+- **WHEN** a program declares `struct Todo { val id: Int, var title: String, var done: Bool }` and `fun Todo.toggle() { done = !done }`, `fun Todo.rename(t: String) { title = t }`, builds `val todos = listOf(Todo(1, "a", false), Todo(2, "b", false))`, runs `for (t in todos) { t.toggle() }`, `todos[1].rename("c")` and prints each item's title and `done` with `--check-allocations`
+- **THEN** stdout is `a true` and `c true`, one per line, and the exit status is 0
+
 ## Design Rationale
 
 Decisions from `codegen-core` (planned autonomously on 2026-10-17, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):

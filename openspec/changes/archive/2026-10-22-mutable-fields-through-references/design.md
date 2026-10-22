@@ -157,6 +157,16 @@ What the implementation settled where the decisions above left room, each logged
 - **Indexed elements.** A write of a `var` field of `a[...]` calls the `mut` `get` when the indexed value is a mutable place, keeping writes through a `&mut` exclusive, and the shared one otherwise.
 - **An internal check.** The allocation check reports field accesses still held when `main` returns, an internal error no fixture shows.
 
+## Review (2026-10-22)
+
+Adversarial probes under `--check-allocations` found three defects, each fixed with fixtures and logged in `docs/decisions-for-review.md`:
+
+- **Element writes freed lists other bodies walked.** `b.items[0] = listOf()` and `b.items[0].clear()` took an exclusive access to the element only, which a callee walking `xs[0]` of a `&bag.items` argument never held: a segmentation fault. Element and box-content writes and non-`Copy` mutable borrows past a guarded field now take that field exclusively (references, "Replacing an Element Takes Its Guarded Field"); a `Copy` element keeps an access to itself, so mutating one while the list is read still works.
+- **A closure replacing its own field freed itself while running.** A call of a function value in a guarded field took no access; it now takes a borrow's (references, "A Function Value Called in a Guarded Field Holds an Access").
+- **Reads of a state held in a `var` field were `E5006`.** The access ended before the state guard that reads the same borrow; a scope now ends a guard's accesses right after the guard.
+
+The bracket of calls returning a reference (2.0 ns per call, confirmed) cannot be elided by signature, since a body may hand over accesses of top-level values or of borrows its result does not derive from; a thread-local depth read without the `RefCell` saved only 0.24 ns. It is a `ROADMAP.md` follow-up (a calling convention returning the handed-over range, or inline thread-local reads). `compile_timing` passed `PRISM_ASSERT_TIMING=1` and `app_frame_timing` matched the apply-time numbers (typing recomposition median 1.3 ms, resize layout 0.741 ms, first frame 47.1 ms cold and 4.5 ms warm; the paced p99 targets missed before this change too).
+
 ## Risks / Trade-offs
 
 - **[Precision of the access rules]** → D3's rules (one access per guarded field crossed, exclusive accesses for exclusive borrows through shared layers) are the soundness argument; the reviewer should probe paths through lists of structs, boxes in `var` fields, nested `var` fields, `when` bindings into payloads, closures and returned borrows. Any hole is a use after free.

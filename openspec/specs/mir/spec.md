@@ -773,6 +773,21 @@ Each field's default value MUST be lowered to its own body in the struct's file,
 - **WHEN** `prism dump-mir` runs on a file declaring `struct Range2 { val start: Int, val end: Int = start + 10 }` and `fun f(): Range2 = Range2(1)`
 - **THEN** the generator of `end` takes a `&Int` and returns its dereference plus `10`, and `f` holds `1` in a temporary, calls the generator with a shared borrow of it, and builds `Range2` from both values
 
+### Requirement: Field Accesses Are Calls Around Their Scope
+A borrow or write of a guarded field MUST lower to a located call beginning its access, shared or exclusive, with the field's address and size, before the borrow or write. On every path out of the access's scope, the body MUST end the accesses the scope began by restoring the depth it saved where the scope started. The accesses a call whose result can hold a borrow leaves held MUST end with the caller's scope.
+
+#### Scenario: An access around a call that changes a field
+- **WHEN** `prism dump-mir` runs on a file declaring `struct Bag { var items: List<Int> }` and `fun f(b: &Bag) { b.items.add(1); println(1) }`
+- **THEN** the body calls `access begin exclusive` with the address of `(*b).items` before the call of `add`, and ends the accesses of that statement after it, before the call of `println`
+
+#### Scenario: A borrow bound to a val ends its access with its block
+- **WHEN** `prism dump-mir` runs on a file declaring `struct Bag { var items: List<Int> }` and `fun g(b: &Bag): Int { val items = &b.items; println(items.size); return 1 }`
+- **THEN** the body calls `access begin shared` before `items` is initialized and ends the block's accesses once, when the block's locals end, on the path that returns
+
+#### Scenario: A copied simple field has no access
+- **WHEN** `prism dump-mir` runs on a file declaring `struct Counter { var n: Int }` and `fun h(c: &Counter): Int { c.n += 1; return c.n }`
+- **THEN** the body has no access call
+
 ## Design Rationale
 Decisions from `mir-lowering` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-mir` crate lowering the typed tree to a place-based control-flow graph, with `prism dump-mir` for snapshot tests; the rest decided while proposing, implementing and reviewing the change and logged in `docs/decisions-for-review.md`). The consumers are the borrow checker (`borrowck-moves`, `borrowck-exclusivity`, `borrowck-elision`), drop elaboration, closure conversion, the Cranelift backend, `hot-reload` and `compose-transform`.
 

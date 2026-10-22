@@ -1,7 +1,16 @@
+## ADDED Requirements
+
+### Requirement: A Var Field of an Indexed Element Is Written Through the get Its Place Allows
+A write or mutable borrow of a `var` field of `a[...]` MUST call the `mut` `get` when the indexed value is a mutable place, so that a write through `&mut` stays exclusive, and the shared one otherwise, since a `var` field is writable through any path (references, "Var Fields Are Writable Through Any Path").
+
+#### Scenario: A var field of an element written through a shared get
+- **WHEN** `struct Item { val name: String, var count: Int }`, `struct Bag { var items: List<Item> }` and `operator fun Bag.get(index: Int): &Item = &items[index]` are declared and `fun f(b: &Bag) { b[0].count = 1; b[0].count += 1 }` and `fun main() { val bag = Bag(listOf(Item("a", 0))); f(bag); println(bag.items[0].count) }` run with `--check-allocations`
+- **THEN** stdout is `2`, and the exit status is 0: each write calls the shared `get`
+
 ## MODIFIED Requirements
 
 ### Requirement: Mutable Index Positions Call the Mutable get
-A type MAY declare two `get` functions of one receiver type constructor and context, a shared one and a `mut` one returning `&mut E`, the only extensions besides `next` that may differ by receiver mode alone. Where a `List` element would need a mutable list (`&mut a[i]`, a `mut fun` receiver, an assignment without `set`), `a[...]` MUST call the `mut` one; with none, it MUST be `E4003`, naming it. A write or mutable borrow of a `var` field of `a[...]` MUST call the `mut` one when the indexed value is a mutable place and the shared one otherwise, since a `var` field is writable through any path (references, "Var Fields Are Writable Through Any Path").
+A type MAY declare two `get` functions of one receiver type constructor and context, a shared one and a `mut` one returning `&mut E`, the only extensions besides `next` that may differ by receiver mode alone. Where a `List` element would need a mutable list (`&mut a[i]`, a `mut fun` receiver, an assignment without `set`), `a[...]` MUST call the `mut` one; with none, it MUST be `E4003`, naming it.
 
 #### Scenario: Writing through the mutable get
 - **WHEN** `struct Item { val name: String, var count: Int }`, `struct Bag { var items: List<Item> }`, `operator fun Bag.get(index: Int): &Item = &items[index]`, `operator mut fun Bag.get(index: Int): &mut Item = &mut items[index]` and `mut fun Item.reset() { count = 0 }` are declared and `fun f(b: &mut Bag) { b[0].count += 1; b[1].reset(); val m: &mut Item = &mut b[0]; m.count = 2; b[0] = Item("z", 0) }` is checked
