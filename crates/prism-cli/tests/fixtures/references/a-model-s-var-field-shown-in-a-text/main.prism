@@ -1,0 +1,13 @@
+// expect: E4037
+// run: 1
+import /prism/compose/material3
+import /prism/compose/runtime
+
+struct Profile {
+    var name: String = "Ada"
+}
+
+compose fun Screen() {
+    val profile = remember { Profile() }
+    Text(profile.name)
+}

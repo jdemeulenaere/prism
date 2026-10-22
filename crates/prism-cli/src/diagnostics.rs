@@ -272,6 +272,31 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
     let mut out = String::new();
     let span = err.span();
     out.push_str(&format!("error[{}]: {}\n", err.code(), err.message()));
+    // A label starting where the error does is shown once, labelled, under the error's
+    // location, rather than after a bare caret at the same place.
+    if let TypeError::ArgumentDoesNotOutliveComposable {
+        label,
+        label_span,
+        help,
+        ..
+    } = err
+    {
+        if (label_span.line, label_span.column) == (span.line, span.column) {
+            out.push_str(&format!(
+                "  --> {}:{}:{}\n",
+                display_path(path),
+                span.line,
+                span.column
+            ));
+            if let Some(snippet) =
+                source.and_then(|src| render_labelled_snippet(src, *label_span, label))
+            {
+                out.push_str(&format!("{}\n", snippet));
+            }
+            out.push_str(&format!("   = help: {}\n", help));
+            return out;
+        }
+    }
     out.push_str(&format!(
         "  --> {}:{}:{}\n",
         display_path(path),

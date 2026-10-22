@@ -1071,7 +1071,7 @@ A reference argument of a composable call that is not a place, or that is a whol
 - **THEN** the borrow checker emits `E5001` at the second `label`, with a note that a composable keeps what it is given and help suggesting `remember { ... }`
 
 ### Requirement: Arguments That Do Not Outlive a Composable Are Rejected
-A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply: sharing the value in an `Rc`, passing the containing object, passing a copy or a clone, or remembering the value.
+A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply: for a `var` field, first a `val` field holding a `MutableState` (a write of a plain field redraws nothing), and otherwise sharing the value in an `Rc`, passing the containing object, passing a copy or a clone, or remembering the value. When the labelled step starts where the argument does, the error MUST show one labelled snippet.
 
 #### Scenario: An element of a state's list rejected
 - **WHEN** `struct Todo { val id: Int, val title: String }` and `compose fun Row(t: &Todo) { }` are declared and `compose fun Rows(items: &SnapshotStateList<Todo>) { for (t in items) { Row(t) } }` is checked
@@ -1080,6 +1080,10 @@ A reference argument of a composable call that is not durable, not reached throu
 #### Scenario: A var field and a field of a local rejected
 - **WHEN** `struct Box { var title: String, val name: String }` and `compose fun Label(s: &String) { }` are declared and `compose fun A(b: &Box) { Label(b.title) }` and `compose fun B() { val b = Box("a", "b"); Label(b.name) }` are checked
 - **THEN** the type checker emits `E4037` in `A`, labelling the `var` field `title`, and in `B`, labelling the owned local `b`, each with help suggesting a clone (`b.title.clone()`) or remembering the value
+
+#### Scenario: A model's var field shown in a Text
+- **WHEN** `struct Profile { var name: String = "Ada" }` is declared and `compose fun Screen() { val profile = remember { Profile() }; Text(profile.name) }` is checked
+- **THEN** the type checker emits `E4037` with one snippet, labelling `profile.name` as a `var` field, and help naming first a `val` field holding a `MutableState`, then a clone (`profile.name.clone()`) and remembering the value
 
 ### Requirement: Closures Kept by the Composition Capture What Outlives Them
 A function value given to a function-reference parameter of a composable, and a closure literal in a composable body given to one of any callee, MUST be kept by the composition, capturing each path by the first rule that applies: a `Copy` path of `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last non-durable step by share, an owned local by move; a `var` local MUST be `E4028`, anything else `E4037`.

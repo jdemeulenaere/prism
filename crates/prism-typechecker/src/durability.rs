@@ -129,6 +129,16 @@ impl Step {
             (StepKind::Other, None) => {
                 "pass the object that holds it and read the part in the composable".to_string()
             }
+            // A model's `var` field shown by a composable: writing it would not redraw, so the
+            // field Compose code would write is a state, named first.
+            (StepKind::VariableField(name), Some(clone)) => format!(
+                "make '{}' a 'val' field holding a 'MutableState', whose writes redraw what reads it, or pass {}, which the composition keeps, or 'remember' the value",
+                name, clone
+            ),
+            (StepKind::VariableField(name), None) => format!(
+                "make '{}' a 'val' field holding a 'MutableState', whose writes redraw what reads it, or 'remember' the value, or share it in an 'Rc'",
+                name
+            ),
             (_, Some(clone)) => format!(
                 "pass {}, which the composition keeps, or 'remember' the value, or share it in an 'Rc'",
                 clone
