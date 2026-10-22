@@ -130,6 +130,11 @@ impl Builder<'_> {
         if may_hold_borrow(ty, self.types) {
             return false;
         }
+        if let TreeCallee::Value(value) = &call.callee {
+            if self.borrows_guarded_field(*value) {
+                return true;
+            }
+        }
         call.arguments.iter().any(|argument| match argument {
             Argument::Written(value) => {
                 (!self.is_compose && self.reads_state_place(*value))
@@ -265,6 +270,12 @@ impl Builder<'_> {
             let range_ty = call.parameters[0].1.clone();
             self.range_contains(destination, range.clone(), range_ty, element.clone(), span);
             return;
+        }
+        // A function value called in place through a guarded field is borrowed for the call:
+        // a write of the field while it runs would free the closure running (D3 of
+        // `mutable-fields-through-references`).
+        if let Callee::Value(place, value_span) = &callee {
+            self.begin_call_value_accesses(place, *value_span);
         }
         let parameters = call.parameters.iter().map(|(_, ty)| ty.clone()).collect();
         let destination = self.destination_or_temporary(destination, ty, span);

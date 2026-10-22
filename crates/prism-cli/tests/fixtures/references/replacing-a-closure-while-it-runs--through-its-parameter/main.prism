@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct H { var f: (&H) -> Unit }
+fun main() {
+    val s = "x" + "y"
+    val h = H({ x -> x.f = { _ -> }; println(s) })
+    h.f(h)
+}

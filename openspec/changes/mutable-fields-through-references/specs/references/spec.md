@@ -16,7 +16,7 @@ A `var` field MUST be a mutable place wherever it is reached: through a shared `
 - **THEN** stdout is `2`
 
 ### Requirement: Borrows of Guarded Fields Hold an Access
-A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes.
+A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy`) MUST be guarded. A borrow of a guarded field, or of a place reached through one, MUST hold an access to the guarded fields its path crosses (the innermost of each run with no dereference or element between), exclusive for a mutable borrow or `mut fun` receiver ending at that field and shared otherwise, until its statement ends, or the block of the `val` or `var` it initializes. A call of a function value held in such a place MUST hold the same shared accesses while it runs, as a borrow of the value would.
 
 #### Scenario: Iterating a field while replacing it through an alias
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }` and `fun main() { val bag = Bag(listOf("x")); clear(bag, bag) }` run
@@ -25,6 +25,10 @@ A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy
 #### Scenario: A borrow bound to a val holds its access to the block's end
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { val first = &a.items[0]; b.items.add("y"); println(first) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of the call of `add`, and the exit status is 101
+
+#### Scenario: Replacing a closure while it runs
+- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs
+- **THEN** stderr is `panic: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
 
 #### Scenario: Accesses end with their statement
 - **WHEN** the `Bag` above is declared and `fun f(a: &Bag, b: &Bag) { println(a.items.size); b.items = listOf("y", "z"); println(a.items.size) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run with `--check-allocations`

@@ -222,6 +222,17 @@ impl Builder<'_> {
         self.begin_accesses(accesses, scope, Some(destination.local), span);
     }
 
+    /// Takes the shared accesses of the function value at `place` that a call runs in place,
+    /// in the innermost scope: the call's own when its result holds no borrow.
+    pub(super) fn begin_call_value_accesses(&mut self, place: &Place, span: Span) {
+        let accesses = self.place_accesses(place, Use::Borrow { mutable: false });
+        if accesses.is_empty() {
+            return;
+        }
+        let scope = self.scope_depth() - 1;
+        self.begin_accesses(accesses, scope, None, span);
+    }
+
     /// Begins the exclusive access a write of the place `place` takes, if any, returning its
     /// record: ended right after the write by [`Self::end_write_access`].
     pub(super) fn begin_write_access(&mut self, place: &Place, span: Span) -> Option<LocalId> {

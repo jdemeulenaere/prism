@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct H { var f: () -> Unit }
+val G: H = H({ println("a") })
+fun main() {
+    val s = "x" + "y"
+    // The closure replaces itself: the call holds `G.f`, so the write fails before it frees
+    // the closure's environment, which owns `s`.
+    G.f = { G.f = { println("b") }; println(s) }
+    G.f()
+}

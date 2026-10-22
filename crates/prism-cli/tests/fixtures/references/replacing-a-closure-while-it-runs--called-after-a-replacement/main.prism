@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct H { var f: () -> Unit }
+val G: H = H({ println("a") })
+fun set(s: String) { G.f = { println(s) } }
+// The arguments are evaluated before the call takes its access, so the call runs the new
+// value, and each access ends with its call.
+fun call(unused: Int) { G.f() }
+fun main() {
+    G.f()
+    set("x" + "y")
+    G.f()
+    call({ set("z"); 1 }())
+    G.f()
+}
