@@ -414,13 +414,6 @@ Phase 1 MUST record whether a function type in an exported signature has a recei
 - **WHEN** a file exports `context(scope: RowScope) public fun Modifier.weight(w: Double): Modifier` and `context(scope: ColumnScope) public fun Modifier.weight(w: Double): Modifier`, and the two declarations are reordered
 - **THEN** the ABI records two distinct functions, and the exported ABI hash is the same in both orders
 
-### Requirement: Intrinsic Structs in the ABI
-An exported intrinsic struct MUST be an ABI entry with its name, type parameters and markers, marked intrinsic, covered by the ABI hash and shown by `prism abi` with its modifier (`public intrinsic struct MutableState<T>`). Its layout MUST NOT be part of the ABI: it comes from the compiler, whose version every artifact key holds.
-
-#### Scenario: The ABI of the compose module
-- **WHEN** the ABI of `/prism/compose/runtime` is extracted
-- **THEN** it holds `public intrinsic struct State<T>`, `public intrinsic struct MutableState<T>` and `public intrinsic compose fun <T> remember(calculation: () -> T): T`, and removing the struct `State` changes the module's ABI hash
-
 ### Requirement: Companion Values in the ABI
 A public struct and its public companion value MUST both be exported, as two symbols with one name: the struct with its definition and the value with its declared type. Adding, removing or retyping the companion value MUST change the file's ABI hash.
 
@@ -536,6 +529,13 @@ An exported writable extension property MUST record its setter's presence and pa
 - **WHEN** the exported `public val Counter.count: Int get() = n` of `lib/count.prism` becomes a `var` with a setter
 - **THEN** the ABI hash of `lib/count` changes, and a file importing it is checked again
 
+### Requirement: Caller Tracking in the ABI
+An exported function or property accessor annotated `@TrackCaller` MUST record it in its ABI entry, covered by the ABI hash, so that callers in other files pass the hidden location argument.
+
+#### Scenario: Adding caller tracking changes the ABI
+- **WHEN** a library test module's exported `public fun f(): Int` gains `@TrackCaller`
+- **THEN** the module's ABI hash changes, and `prism abi` prints `@TrackCaller` before the declaration
+
 ## Design Rationale
 - **The ABI comes from the AST and the direct imports' exported type names, never from bodies.** Explicit types on exported declarations let Phase 1 run before any body is checked (`type-checker-core`). Phase 1a reads each file's exported struct and enum names from its AST alone. Phase 1b then binds each nominal name in an exported signature to the file's own declarations or to the one direct import exporting it, reading only those 1a outputs, so import cycles still work and no body is read (`typechecker-soundness`, D4).
 - **ABI types are structured trees, not strings** (`typechecker-soundness`, D4). Importers once re-parsed `Display` strings, which split higher-order types wrongly and resolved names in the importer's scope. A tree recorded once is exact, hashing it structurally (a tag byte per node) covers structure rather than formatting, and each bound nominal type records whether it is a struct or an enum, so an importer can type a value of a type whose module it does not import. A balanced-parenthesis string parser was rejected: two parsers can drift, and names would still bind in the wrong scope. The module path is part of the hash, because it is part of every exported type's identity.
@@ -640,3 +640,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **A setter is part of its property's ABI entry, its body is not** (D5): the entry records `var` and the setter's parameter type, covered by the hash, so adding or removing a setter changes the ABI while editing a setter's body recompiles no importer; an importer derives the setter `name#set` from the entry, and a setter of another module never pairs with a getter (D8).
+
+Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Annotations in the ABI** (D6, D7, D13). `@TrackCaller` and `@ObservableRead` are flags of a function's or property's ABI entry and `@Embedded` the embedded field's index in a struct's entry, all covered by the hash, so callers decide hidden arguments and durability from the ABI alone. Compile-time cost: one flag per call.

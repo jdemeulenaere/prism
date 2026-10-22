@@ -408,11 +408,11 @@ Under `--check-allocations`, when `main` returns, compositions of the program th
 - **THEN** stdout is `hello ab`, stderr is the line `allocation check: compositions still live at exit: 1` followed by the line of live allocations, which counts the restart function's environment and its string, and the exit status is 102
 
 ### Requirement: Live Runtime Objects Are Reported
-Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, state cells, handlers (registrations) and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `state cells`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be.
+Under `--check-allocations`, when `main` returns with no live composition, the live groups, slots, observation records, handlers (registrations) and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `observation records`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none is.
 
 #### Scenario: A leaked group, cell and node are reported
-- **WHEN** a Rust test leaks one group, one state cell and one node through the runtime's test hooks, with no composition live, and runs the program's finish report
-- **THEN** the report is exactly the lines `allocation check: groups still live at exit: 1`, `allocation check: state cells still live at exit: 1` and `allocation check: nodes still live at exit: 1`
+- **WHEN** a Rust test leaks one group, one observation record and one node through the runtime's test hooks, with no composition live, and runs the program's finish report
+- **THEN** the report is exactly the lines `allocation check: groups still live at exit: 1`, `allocation check: observation records still live at exit: 1` and `allocation check: nodes still live at exit: 1`
 
 #### Scenario: A leaked handler is reported
 - **WHEN** a Rust test keeps one value for a group through the runtime's test hooks and never releases it, with no composition live, and runs the program's finish report
@@ -1100,18 +1100,15 @@ A call of an extension with a context parameter MUST run the extension its conte
 - **THEN** stderr ends with `panic: display error: cannot write the screenshot missing/shot.png (` followed by the platform's reason, `)` and a newline, and the exit status is 101
 
 ### Requirement: States Owned by Data Run
-A state object held by a struct, a list element or a local MUST be created, read, written and borrowed in place like any value, and its state MUST be retired exactly once, when its owner drops it, and freed exactly once.
+A state object held by a struct, a list element or a local MUST be created, read, written and borrowed in place like any value, and when its owner drops it, its value MUST be dropped and its observation record released exactly once.
 
 #### Scenario: Items holding their own states
-- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }` is declared and `main` builds `val todos = mutableStateOf(listOf(Todo(1, mutableStateOf(false)), Todo(2, mutableStateOf(true))))`, runs `todos.value[0].done.value = true`, `val removed = todos.value.removeAt(1)`, `println(removed.done.value)`, `var left = 0`, `for (t in todos.value) { if (!t.done.value) { left += 1 } }` and `println(left)`, with `--check-allocations`
+- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }` is declared and `main` builds `val todos = mutableStateListOf(Todo(1, mutableStateOf(false)), Todo(2, mutableStateOf(true)))`, runs `todos[0].done.value = true`, `val removed = todos.removeAt(1)`, `println(removed.done.value)`, `var left = 0`, `for (t in todos) { if (!t.done.value) { left += 1 } }` and `println(left)`, with `--check-allocations`
 - **THEN** stdout is `true` and `0`, one per line, and the exit status is 0
-
-### Requirement: Retired Cells Are Freed Before the Allocation Check
-Under `--check-allocations`, when `main` returns, every retired cell MUST be freed, its value dropped, after the top-level values are released and before compositions still live are reported and the allocation check reports. Without the check, cells still retired at exit MUST NOT be freed.
 
 #### Scenario: A state holding a composition
 - **WHEN** `compose fun Empty() { }` and `fun main() { val s = mutableStateOf(composition { Empty() }) }` run with `--check-allocations`
-- **THEN** the program exits with status 0: freeing the retired cell disposes the composition before live compositions are counted
+- **THEN** the program exits with status 0: dropping the state disposes the composition before live compositions are counted
 
 #### Scenario: A top-level state
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(1)` and `fun main() { Count.value += 1; println(Count.value) }` run with `--check-allocations`
@@ -1244,11 +1241,15 @@ A program assigning writable extension properties MUST run each assignment as on
 - **THEN** stdout is `get`, `set 3` and `set 7`, one per line, and the exit status is 0
 
 ### Requirement: State Errors End the Program Where They Happen
-The runtime errors of state, `state accessed while borrowed`, `state written during composition` and `state created during composition outside remember`, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the access, write or creation that failed.
+The runtime errors of state, `state written during composition` and `state created during composition outside remember`, raised by the state library, and `field accessed while borrowed` for its values, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the program's access, write or creation that failed.
 
 #### Scenario: Location of a write during composition
 - **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` with the write on line 8 at column 5, and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
 - **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101
+
+#### Scenario: Location of a creation during composition
+- **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 10, `mutableStateOf(0)` starting at column 13
+- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:10:13`, each followed by a newline, and the exit status is 101
 
 ## Design Rationale
 
@@ -1366,3 +1367,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **A share's contents are dropped, hooks included, exactly once, after the last share** (D5); cycles are reported by `--check-allocations` as leaks (D6). The review probed early returns, `break`, `when` arms, moves under drop flags, generic instances, unrun closures, lists of shares removed, cleared and cloned, hooks taking new shares through other shared values and cycles broken by a write: every count balanced.
+
+Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Observation records in the allocation check** (D9): the runtime's live observation records are reported where state cells were, and a value kept for readers is dropped by its compositions' next pass or their disposal, so a program that disposes its compositions leaves none.

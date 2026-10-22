@@ -843,28 +843,6 @@ A top-level function declaration MAY start with one context parameter, `context(
 - **WHEN** parsing `context(a: RowScope, b: ColumnScope) fun f() { }`, `context() fun g() { }`, `context(RowScope) fun h() { }`, `context(s: RowScope) struct S { }`, `context(s: RowScope) val v = 1`, `context(s: RowScope) private external fun e(): Int`, `public context(s: RowScope) fun m() { }` or `context(s: Box<T>) fun <T> k() { }`
 - **THEN** the parser reports `E2001` for each
 
-### Requirement: Intrinsic Struct Declarations
-`intrinsic struct`, optionally after a visibility modifier, MUST declare a struct without fields or constructor: its name, an optional type parameter list and optional markers (`public intrinsic struct RecomposeScope : Copy`), and no parenthesized fields and no block. An intrinsic struct with fields or a block, and a struct with both `intrinsic` and `external`, MUST be rejected with `E2001`. Which files may use it is the rule of `standard-library`.
-
-#### Scenario: Intrinsic structs parse
-- **WHEN** parsing `public intrinsic struct Composition` and `public intrinsic struct RecomposeScope : Copy`
-- **THEN** each parses as an intrinsic struct declaration with its visibility, name and markers
-
-#### Scenario: An intrinsic struct with fields rejected
-- **WHEN** parsing `intrinsic struct A(val n: Int)`, `intrinsic struct B { val n: Int }` or `external struct C`
-- **THEN** the parser reports `E2001`
-
-### Requirement: Intrinsic Writable Properties
-`intrinsic var`, optionally after a visibility modifier, MUST declare an extension property as `intrinsic val` does, with an optional type parameter list, a receiver type, `.`, the name, `:` and its type, and no initializer. A `var` declaration with a receiver and without `intrinsic` MUST declare a property with a getter and a setter (syntax, "Extension Property Setters"), and one without them, or an `intrinsic var` with an initializer, MUST be rejected with `E2001`.
-
-#### Scenario: A writable intrinsic property parses
-- **WHEN** parsing `public intrinsic var <T> MutableState<T>.value: T`
-- **THEN** it is an intrinsic extension property marked writable, with type parameter `T`, receiver `MutableState<T>`, name `value` and type `T`
-
-#### Scenario: Writable extension properties need intrinsic
-- **WHEN** parsing `var Int.twice: Int` or `intrinsic var Int.twice: Int = 2`
-- **THEN** the parser reports `E2001`
-
 ### Requirement: The operator Modifier
 A function declaration MAY carry `operator` after its visibility and any `external` or `intrinsic` modifier, and before `compose` and the receiver mode (`public operator mut fun Bag.get(...)`). `operator` twice or in another position MUST be rejected with `E2001`. `operator` MUST be a contextual modifier only there, directly before `compose`, `mut`, `consuming` or `fun`, and a name elsewhere.
 

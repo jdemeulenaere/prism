@@ -49,7 +49,7 @@ The counter app MUST show a button whose label is `Count: <n>`, starting at 0, a
 - **THEN** the first click changes nothing, and the dump reads `Count: 0` with the `Reset` button disabled
 
 ### Requirement: The Todo App Adds Items From Its Text Field
-The todo app MUST hold its items in a remembered state holder `TodoList`: a `MutableState<List<Todo>>` and the next identifier, changed only by its functions `add`, `toggle` and `remove`, each item holding its done state in a `MutableState<Bool>`. Clicking `Add` MUST append an item, not done, whose title is the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
+The todo app MUST hold its items in a remembered state holder `TodoList`: a state list of shared items (`SnapshotStateList<Rc<Todo>>`) and the next identifier, changed only by its functions `add`, `toggle` and `remove`, each item's done state a `MutableState<Bool>`. Clicking `Add` MUST append an item, not done, titled with the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
 
 #### Scenario: Adding, toggling and removing
 - **WHEN** the session `adding-toggling-and-removing` adds `Milk`, `Eggs` and `Bread` by `click textfield`, `type` and `click "Add"`, then runs `click checkbox 2`, `click "Remove" 1` and `dump`
@@ -89,7 +89,7 @@ Each row MUST be composed in `key(todo.id)`, so that removing or filtering out a
 - **THEN** in the second dump, the rows of `Eggs` and `Bread` and their checkbox, text and button nodes have the numbers they had in the first
 
 ### Requirement: The Examples Hoist Their State
-Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered holder, whose items are shared (`List<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
+Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered holder, whose items are a state list of shared items (`SnapshotStateList<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
 
 #### Scenario: The examples' composables take no state
 - **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/` or in a session's reload copy of one (`<name>.prism.v<n>`), whatever its visibility
@@ -110,7 +110,7 @@ Every composable under `examples/` MUST take values (`T`, `&T`, or model objects
 - **THEN** stdout and stderr are empty, and the exit status is 0 under the allocation check
 
 ### Requirement: Hot Reload Keeps the Apps' State
-Under `prism run --watch`, an edit of an app's composable that keeps the types of its remembered values MUST keep every remembered value, state cell, item, checked state, text field value and focus, and the next frame MUST show the new code.
+Under `prism run --watch`, an edit of an app's composable that keeps the types of its remembered values MUST keep every remembered value, state, item, checked state, text field value and focus, and the next frame MUST show the new code.
 
 #### Scenario: Relabelling keeps the count
 - **WHEN** the session `relabelling-keeps-the-count` clicks the counter three times, edits `main.prism` so that the label reads `Clicks: ${count.value}`, then runs `dump`, `click "Clicks: 3"` and `dump`

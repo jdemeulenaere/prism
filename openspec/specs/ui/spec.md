@@ -558,7 +558,7 @@ Handlers MUST run as handlers of the app's composition, outside any pass, so the
 
 #### Scenario: A handler creates and writes a state
 - **WHEN** a headless app composes `Button(onClick = { val s = mutableStateOf(41); s.value += 1; println(s.value) }) { Text("go") }` under `--check-allocations`, and its script is `click "go"`
-- **THEN** stdout is `42` and a newline, and the exit status is 0: the state, retired when the handler's local is dropped, is freed after the next pass or with the composition
+- **THEN** stdout is `42` and a newline, and the exit status is 0: the state, dropped with the handler's local, drops its value and releases its observation record at once
 
 ### Requirement: Idle Apps Do No Work
 When no scope is invalid, no layout is dirty and no event arrives, the frame loop MUST run no pass, no layout and no display list build.
@@ -805,10 +805,10 @@ Without frame statistics, the frame loop MUST do no timing and the `prism` binar
 - **THEN** no allocation happens after the first frame, as with frame statistics off
 
 ### Requirement: A Removed Item's Handlers Never Reach Its Freed State
-When a pass removes the groups of an item whose handlers captured the item's states, their nodes and the handlers those groups own MUST be released before the item's states are freed, so no event reaches a handler of a freed state and no stale state is reported.
+When a pass removes the groups of an item whose handlers captured the item's states, their nodes and the handlers those groups own MUST be released before the item's states are freed, so no event reaches a handler of a freed state.
 
 #### Scenario: Removing an item with its own state
-- **WHEN** the app of "A row's checkbox writes its item's own state" also composes `Button(onClick = { items.value.removeAt(0) }) { Text("remove first") }` below its rows, runs under `--check-allocations`, and its script is `click checkbox 1`, `click "remove first"`, `click checkbox 1` and `dump`
+- **WHEN** the app of "A row's checkbox writes its item's own state" with its items in `remember { mutableStateListOf(...) }` iterated by `for (item in items)`, also composes `Button(onClick = { items.removeAt(0) }) { Text("remove first") }` below its rows, runs under `--check-allocations`, and its script is `click checkbox 1`, `click "remove first"`, `click checkbox 1` and `dump`
 - **THEN** stderr is empty, the exit status is 0, and the dump shows one row, `b`, with its checkbox checked
 
 ### Requirement: Dumping Recompositions

@@ -292,20 +292,6 @@ The formatter MUST print a function type's receiver as written, with no space ar
 - **WHEN** formatting `fun g(p: & ( MeasureScope.(Int)->Int ), q: &mut(Builder.()->Unit)) {}`
 - **THEN** the result is `fun g(p: &(MeasureScope.(Int) -> Int), q: &mut (Builder.() -> Unit)) {}`, which parses to the same types: without its parentheses, the reference would read as the function type's receiver
 
-### Requirement: Intrinsic Structs Are Printed
-`prism fmt` MUST print an intrinsic struct declaration on one line, as its visibility, `intrinsic struct`, its name, its type parameters and its markers, with the spacing of other struct declarations.
-
-#### Scenario: Intrinsic structs formatted
-- **WHEN** `prism fmt -` reads `public  intrinsic struct RecomposeScope:Copy`
-- **THEN** it writes `public intrinsic struct RecomposeScope : Copy` and a newline
-
-### Requirement: Writable Intrinsic Properties Are Printed
-`prism fmt` MUST print an `intrinsic var` declaration on one line, as it prints an `intrinsic val` declaration, with `var` in place of `val`.
-
-#### Scenario: Writable intrinsic properties formatted
-- **WHEN** `prism fmt -` reads `public  intrinsic var<T>MutableState<T>.value:T`
-- **THEN** it prints `public intrinsic var <T> MutableState<T>.value: T` and a newline
-
 ### Requirement: Imports Are Sorted
 The formatter MUST print a file's imports sorted by path, a root-anchored path (`/a/b`) comparing as its text with the leading `/`, so root-anchored imports come before sibling ones, and imports of the same path keeping their order. When a comment lies between the first and the last import, the formatter MUST keep the imports in their written order.
 
@@ -350,11 +336,15 @@ The formatter MUST print an extension property's header (`val`, type parameters,
 - **THEN** the result is `struct P { val x: Int = 0, val y: Int = x + 1 }`, and formatting it again changes nothing
 
 ### Requirement: Extension Property Setters Are Printed
-The formatter MUST print a writable property as `var` with its header and getter as for a getter-only property, then its setter on the next line, indented one level, as `set(` the parameter `)` followed by ` = ` and an expression or ` ` and a block broken as a function's.
+The formatter MUST print a writable property as `var` with its header and getter as for a getter-only property, then its setter on the next line, indented one level, as `set(` the parameter `)` followed by ` = ` and an expression or ` ` and a block broken as a function's. A block getter beside a setter MUST be printed on the line after the header, indented one level as the setter is, as Kotlin writes both accessors.
 
 #### Scenario: A setter formatted
 - **WHEN** formatting `var Counter.count:Int get()=n set( value ){n=value}`
 - **THEN** the result is `var Counter.count: Int get() = n`, then `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
+
+#### Scenario: A block getter beside a setter
+- **WHEN** formatting `var Counter.count:Int get(){ return n } set( value ){n=value}`
+- **THEN** the result is `var Counter.count: Int`, then `    get() {`, `        return n`, `    }`, `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
 
 ## Design Rationale
 
@@ -422,3 +412,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **The setter on its own line after the getter** (D5), indented one level, `set(value) = expression` or a block broken as a function's; a written parameter type is kept.
+
+Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **A block getter beside a setter goes on its own line** (review, D5 of `writable-extension-properties` extended): `get() {` on the header's line left the getter's closing brace above the indented setter, so beside a setter both accessors are indented under the header, as Kotlin writes them.

@@ -948,7 +948,7 @@ A parameter's default value MUST be checked outside any composable context, also
 - **THEN** the file typechecks
 
 ### Requirement: Mutable State Handles Convert to Read-Only Ones
-A `MutableState<T>` MUST be assignable where a `State<T>` of the same `T` is expected, by value and behind a shared reference (`&MutableState<T>` as `&State<T>`), as a subtype step that keeps the state object, and an argument of type `MutableState<T>` MUST be borrowed implicitly for a `&State<T>` parameter. A `State<T>` MUST NOT convert to `MutableState<T>`, and `MutableState<A>` MUST NOT convert to `State<B>` for another `B`.
+A borrow of a struct whose field is annotated `@Embedded` (standard-library, "Embedded Fields") MUST convert to a borrow of that field where the field's type is expected, and an argument of the struct's type MUST be borrowed implicitly for such a parameter: so `&MutableState<T>` converts to `&State<T>`, its embedded field, by no rule naming either. It MUST NOT apply by value, nor from the field's type back to the struct, nor from `MutableState<A>` to `State<B>` for another `B`.
 
 #### Scenario: Passing a mutable handle as a read-only one
 - **WHEN** `fun show(s: &State<Int>): Int = s.value` and `fun main() { val m = mutableStateOf(7); println(show(m)) }` run
@@ -963,7 +963,7 @@ A `MutableState<T>` MUST be assignable where a `State<T>` of the same `T` is exp
 - **THEN** the type checker emits `E4005`
 
 ### Requirement: Lookups on a Mutable Handle Fall Back to State
-A member or extension looked up on a `MutableState<T>` receiver and not found for `MutableState` MUST be looked up for `State<T>`, with the receiver converted, so the members and extensions of `State<T>` apply to both handles.
+A member or extension looked up on a receiver whose struct has an `@Embedded` field, and not found for that struct, MUST be looked up for the field's type, with the receiver converted to a borrow of the field, so the members and extensions of `State<T>` apply to `MutableState<T>`.
 
 #### Scenario: Reading through a mutable handle
 - **WHEN** `fun <T> State<T>.describe(): String = "state"` and `fun main() { val m = mutableStateOf(2); println(m.value + 1); println(m.describe()) }` run
@@ -1214,3 +1214,8 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **Function references replace `attached` function types** (D7, D14, user direction). A callback parameter is `&F` for a function type `F`, `Copy` as every shared reference; `attached`, its conversions and plain views are gone, and weak captures with them.
+
+Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **`@Embedded` generalizes the state handle conversion** (D7). A borrow of a struct converts to a borrow of its embedded `val` field, built as an ordinary field borrow, one level only, and lookups that miss on the struct continue on the field's type. Rejected: removing `State<T>` until traits; a conversion naming the state types.
+- **A `Copy` property read into a binding is a copy** (D14). `val id = nextId.value` binds an `Int`, as Kotlin's property reads give values, rather than a borrow holding the getter's access for the block. Rejected: binding the borrow; copying every `&T` call result.

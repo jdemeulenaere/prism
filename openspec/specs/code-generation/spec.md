@@ -688,27 +688,6 @@ A closure that captures nothing or owns only `Copy` captures MUST have an enviro
 - **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1; val b = 2; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
 - **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and neither for `main::main#closure1`
 
-### Requirement: State Handles Are One Word
-`State<T>` and `MutableState<T>` MUST be laid out as one 8-byte, 8-aligned word for every `T`. A state object MUST have drop glue that retires its state, no clone glue, and equality glue that compares the words. `prism dump-layout` MUST name them `prism/compose/runtime::State<...>` and `prism/compose/runtime::MutableState<...>`.
-
-#### Scenario: Layout of a state handle
-- **WHEN** `prism dump-layout` runs on a file declaring `struct Todo { val title: String }` and `fun f(s: MutableState<List<Todo>>, r: State<Int>) { }`
-- **THEN** it prints the layouts of `prism/compose/runtime::MutableState<List<Todo>>` and `prism/compose/runtime::State<Int>` as size 8 and alignment 8, each holding only the hidden `handle: Int` word that every intrinsic struct has
-
-### Requirement: State Operations Call the Compose Runtime
-Each state operation MUST be a direct call of a compose runtime entry point with the state's word, loaded through the borrow of the state object, the slot type record of the value type, and the value passed by address where it moves. When the entry reports a failure, the generated code MUST raise the error the runtime recorded at the operation's location.
-
-#### Scenario: A read in the IR dump
-- **WHEN** `prism dump-clif` runs on `fun f(s: &State<Int>): Int = s.value`
-- **THEN** the function loads the state's word through `s`, calls `prism_compose_state_read` with it and the record of `Int`, tests the result for null, and on null calls `prism_compose_state_error` with the location of `s.value`
-
-### Requirement: Cell Records Compare by Equality Glue
-The slot type record of a value type held in a cell MUST hold its drop glue, or null, and an equality entry exactly when `==` applies to the type, strings and lists included, or when it is a function type, compared by closure and captures. The equality entry MUST be the type's equality glue.
-
-#### Scenario: Records of a unit's cells
-- **WHEN** `prism dump-clif` runs on `fun main() { val s = mutableStateOf("a"); val l = mutableStateOf(listOf(1)); s.value = "b"; l.value = listOf(2) }`
-- **THEN** `main` refers to one slot type record each for `String` and `List<Int>`, and the unit defines `#equals(String)`, `#equals(List<Int>)` and `#drop(List<Int>)`, the glue those records name as their equality and drop entries
-
 ### Requirement: Top-Level Initializers Run as Program Code
 The initializer of a top-level value MUST run between a call that marks program code and a call that ends it, so it may create states even when it first runs during a pass.
 
@@ -722,13 +701,6 @@ The JIT MUST resolve `prism-ui`'s entry points by symbol, as it resolves the run
 #### Scenario: A UI entry point declared with the wrong signature
 - **WHEN** a library test module declares `private external fun prism_ui_set_enabled(node: Int, enabled: Double)` and a program calls it
 - **THEN** compiling the program reports `E6005`, saying that the entry point `prism_ui_set_enabled` takes `i8` where the declaration passes `f64`
-
-### Requirement: Dropping a State Object Retires Its State
-The drop glue of `State<T>` and `MutableState<T>` MUST call the compose runtime's retire entry with the state's word, so every drop of a state object, of a local, a field, a list element or a slot, retires its state exactly once.
-
-#### Scenario: Retiring the states of a list of items
-- **WHEN** `prism dump-clif` runs on `struct Todo { val title: String, val done: MutableState<Bool> }` and `fun f(todos: List<Todo>) { }`
-- **THEN** the drop glue of `Todo` calls that of `MutableState<Bool>` for `done`, which calls `prism_compose_state_retire` with the word it loads from the state, and `f` drops `todos` through the list's drop glue, which calls `Todo`'s for each element
 
 ### Requirement: Equality Calls a Type's Equality Operator
 Where the equality expansion or an equality glue function compares two values of a struct or enum with an `equals` operator, it MUST call that function, through the function table, with the addresses of the two values, instead of expanding its fields or payloads, counting one comparison toward the inline budget. Glue of nullables, boxes, lists, kept values and state records MUST reach it the same way.
@@ -805,12 +777,12 @@ Every type with a slot type record MUST have equality glue taking the two values
 - **WHEN** `compose fun Plus(onClick: &() -> Unit) {}` is declared and `prism dump-clif main.prism` runs
 - **THEN** the unit defines `main#slot-type(&() -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
 
-### Requirement: State Objects Travel as Words
-A value of `State<T>` or `MutableState<T>`, the intrinsic structs the catalog lays out as one word, MUST be passed to and returned from functions and externals as a 64-bit word, not by address. Its representation is fixed by the catalog, so no signature depends on a declared type's layout.
+### Requirement: Caller-Tracking Functions Take Their Call's Location
+A call of a function annotated `@TrackCaller` MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another `@TrackCaller` function MUST use that location instead of its own.
 
-#### Scenario: A state handle passed as a word
-- **WHEN** `prism dump-clif` runs on `fun f(s: MutableState<Int>): MutableState<Int> = s`
-- **THEN** `main::f` takes one 64-bit word and returns one, with no address parameter
+#### Scenario: A state written during composition is located at the program's write
+- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: &MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 6, column 36, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:6:36`, each followed by a newline, and the exit status is 101
 
 ## Design Rationale
 
@@ -1000,3 +972,8 @@ Decisions from `composable-arguments-outlive` (C9's core, agreed with the user o
 
 - **No version words; kept values in slot blocks** (D8, D17). Composable signatures end with the composer and the change words; a function reference is one pointer, called through its descriptor's slot; kept closures with framed environments are duplicated only when stored.
 - **Locals a closure copies or points at live in memory** (D17 (k)). Pointer captures need an address, and reading many SSA locals defined along a chain of blocks made Cranelift's SSA construction quadratic (`lambda-captures` grew x8.8 per x4, x4.1 after).
+
+Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Caller locations are static records** (D6). A call of a `@TrackCaller` callee passes the address of a static record (file, line, column) of the calling unit as a hidden last argument; tracked bodies forward theirs and read it for their located errors. Rejected: a location packed into a word; thread-local tracking.
+- **Kept values carry only drop glue; shares are cloned in place** (review). A `keepForReaders` record has no equality entry, and a share's clone is four instructions at the clone site, so no `Rc` type has clone glue; this removed 18 of the todo app's 62 instance functions. Rejected: per-type glue functions for both.
