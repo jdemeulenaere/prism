@@ -1,0 +1,7 @@
+var Counter.count: Int
+    get() {
+        return n
+    }
+    set(value) {
+        n = value
+    }

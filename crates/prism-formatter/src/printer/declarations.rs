@@ -178,6 +178,17 @@ impl<'a> Printer<'a> {
                                 body,
                             ]))));
                         }
+                        // Beside a setter, a block getter goes on the next line, indented as the
+                        // setter is, as Kotlin writes both accessors.
+                        FunctionBody::Block(block) if property.setter.is_some() => {
+                            let block = self.block(block);
+                            parts.push(indent(concat(vec![
+                                hard_line(),
+                                comments,
+                                text("get() "),
+                                block,
+                            ])));
+                        }
                         FunctionBody::Block(block) => {
                             parts.push(text(" "));
                             parts.push(comments);
