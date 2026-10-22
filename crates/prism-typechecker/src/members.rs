@@ -56,15 +56,17 @@ fn bundled_abis(modules: &[&str]) -> Vec<FileAbi> {
         .map(|module| {
             let source = &library.module(module).expect("a bundled module").source;
             let file = prism_parser::parse_source(source).expect("the module parses");
-            let no_definition = |_: &str, _: &str| None;
-            FileAbi::extract_with_origin(
-                &file,
-                module,
-                &prism_abi::no_imports,
-                &no_definition,
-                true,
-            )
-            .expect("the module's ABI")
+            // The module's own definitions, which its exports reach (a state's private
+            // observer), as a build records them; other modules' are not needed here.
+            let definitions = prism_abi::type_definitions(&file, module, &prism_abi::no_imports);
+            let definition = |defining: &str, name: &str| {
+                definitions
+                    .iter()
+                    .find(|definition| definition.module == defining && definition.name == name)
+                    .cloned()
+            };
+            FileAbi::extract_with_origin(&file, module, &prism_abi::no_imports, &definition, true)
+                .expect("the module's ABI")
         })
         .collect()
 }

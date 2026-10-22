@@ -79,24 +79,23 @@ const LINEAR_BORROW: [&str; 9] = [
     "closures-kept-past-blocks",
     "live-borrows",
     "template-computed-parts",
-    "state-accesses",
+    "library-state-uses",
     "durable-arguments",
     "kept-callbacks",
 ];
 const BORROW_GROWTH: f64 = 4.6;
-/// The shapes whose borrow check is held to near-linear growth with heavier items: each item
-/// keeps a borrow and several locals live to the end of one body (`guarded-state-accesses`:
-/// a state's guard, the borrow it gives and three more accesses per item), so the largest size
-/// works far beyond the caches. A shape of plain borrows of the same weight (a list borrowed
-/// and kept, a size printed, a list changed and a string written per item) grows about x4.8 per
-/// x4, the bound here, while a quadratic step still grows x16. `when-patterns` is one body of
+/// The shapes whose borrow check is held to near-linear growth with heavier items, so that the
+/// largest size works far beyond the caches. A shape of plain borrows of that weight (a list
+/// borrowed and kept, a size printed, a list changed and a string written per item) grows about
+/// x4.8 per x4, the bound here, while a quadratic step still grows x16. `when-patterns` is one
+/// body of
 /// `10n` blocks and `6n` locals for `n` variants, whose initialization states have a bit per
 /// payload path: profiled in fresh processes at 16,384 and 65,536 variants, every function of
 /// its borrow check keeps its share (x3.8 to x4.6 per x4, the stage x3.9), with allocation a
 /// quarter of the time, so its growth of x4.6 to x4.8 per x4 from 256 to 4,096 variants is the
 /// working set leaving the caches, as for the shape of plain borrows above; the chunk copies
 /// at its merges (`n^2 / 1024`, a `ROADMAP.md` follow-up) are under 1% of it at 4,096.
-const LINEAR_BORROW_HEAVY: [&str; 2] = ["guarded-state-accesses", "when-patterns"];
+const LINEAR_BORROW_HEAVY: [&str; 1] = ["when-patterns"];
 const HEAVY_BORROW_GROWTH: f64 = 4.8;
 /// The shapes nesting calls through their trailing lambdas, every stage of which is held to
 /// near-linear growth in the depth: each stage taking at least 5 ms at the deepest nest may
@@ -488,42 +487,28 @@ fn composable_lambdas(n: usize) -> String {
     )
 }
 
-/// `n` state accesses of each kind (D21 of `state-handles`, D23 of `owned-state`): one handler
-/// of `n` compound assignments of a counter, one composable reading `n` borrowed states, and `n`
-/// in-place changes of a list state.
-fn state_accesses(n: usize) -> String {
-    let parameters = join(n, ", ", |i| format!("s{i}: &State<Int>"));
-    let reads = join(n, "\n", |i| format!("println(s{i}.value)"));
-    let arguments = join(n, ", ", |_| "count".to_string());
+/// `n` uses of the state library (D12 of `library-state`), which the compiler checks and
+/// lowers as calls of library functions and properties: one composable reading `n` times a
+/// state of `Int`, a state of `String` it gives a composable without a copy, and a state list,
+/// and one handler of `n` compound assignments, writes and state list changes.
+fn library_state_uses(n: usize) -> String {
+    let reads = join(n, "\n", |_| {
+        "println(count.value)\nLabel(name.value)\nprintln(items.size)".to_string()
+    });
+    let writes = join(n, "\n", |i| {
+        format!("count.value += 1\nname.value = \"x\"\nitems.add({i})")
+    });
     format!(
-        "compose fun Reads({parameters}) {{\n{reads}\n}}\n\
+        "compose fun Label(s: &String) {{ }}\n\
+         compose fun Reads(count: &State<Int>, name: &State<String>, items: &SnapshotStateList<Int>) {{\n{reads}\n}}\n\
          fun main() {{\n\
          val count = mutableStateOf(0)\n\
-         val todos = mutableStateOf(listOf(0))\n\
-         val onClick = {{\n{}\n}}\n\
+         val name = mutableStateOf(\"a\")\n\
+         val items = mutableStateListOf(0)\n\
+         val onClick = {{\n{writes}\n}}\n\
          onClick()\n\
-         {}\n\
-         val c = composition {{ Reads({arguments}) }}\n\
-         }}\n",
-        join(n, "\n", |_| "count.value += 1".to_string()),
-        join(n, "\n", |i| format!("todos.value.add({i})")),
-    )
-}
-
-/// `n` guarded accesses of state values outside composable contexts (D3 and D23 of
-/// `owned-state`): borrows bound to a `val`, in-place changes and writes, each taking and ending
-/// a flag.
-fn guarded_state_accesses(n: usize) -> String {
-    format!(
-        "fun f(s: &MutableState<List<Int>>, t: &MutableState<String>) {{\n{}\n}}\n\
-         fun main() {{\n\
-         val s = mutableStateOf(listOf(0))\n\
-         val t = mutableStateOf(\"a\")\n\
-         f(s, t)\n\
-         }}\n",
-        join(n, "\n", |i| format!(
-            "val items{i} = &s.value\nprintln(items{i}.size)\ns.value.add({i})\nt.value = \"x\""
-        )),
+         val c = composition {{ Reads(count, name, items) }}\n\
+         }}\n"
     )
 }
 
@@ -1498,13 +1483,7 @@ fn shapes() -> Vec<Shape> {
         ),
         shape("many-composables", true, SIZES, many_composables),
         shape("composable-lambdas", true, SIZES, composable_lambdas),
-        shape("state-accesses", true, SIZES, state_accesses),
-        shape(
-            "guarded-state-accesses",
-            true,
-            SIZES,
-            guarded_state_accesses,
-        ),
+        shape("library-state-uses", true, SIZES, library_state_uses),
         shape("durable-arguments", true, SIZES, durable_arguments),
         shape("kept-callbacks", true, SIZES, kept_callbacks),
         shape("lambda-captures", true, SIZES, lambda_captures),
