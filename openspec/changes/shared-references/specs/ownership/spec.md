@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Owning Closures Take Shares of the Paths They Capture
-A closure that owns its captures and captures a path reaching an `Rc` MUST take, where it is built, a share of the first `Rc` on the path, instead of owning the path's binding or holding a borrow, and MUST read the rest of the path through that share when it runs. The binding MUST stay usable, and the closure MUST hold no borrow for that capture.
+A closure that owns its captures and reads a path of a `val` binding through an `Rc` MUST take, where it is built, a share of the first `Rc` on the path (the binding, a field holding one, or a reference's referent), instead of owning the binding or holding a borrow, and MUST read the rest of the path through it when it runs. The binding MUST stay usable, and the closure MUST hold no borrow for that path.
 
 #### Scenario: An escaping closure takes a share through a reference
 - **WHEN** `struct Counter { var n: Int }` and `fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }` are declared and `fun main() { val c = Rc(Counter(0)); val click = clicker(c); click(); click(); println(c.n) }` runs with `--check-allocations`
@@ -11,7 +11,33 @@ A closure that owns its captures and captures a path reaching an `Rc` MUST take,
 - **WHEN** `struct Todo { val title: String, var done: Bool }`, `fun Todo.toggle() { done = !done }` and `struct Button { val onClick: () -> Unit }` are declared and `fun main() { val t = Rc(Todo("a", false)); val b = Button({ t.toggle() }); b.onClick(); println(t.done) }` runs with `--check-allocations`
 - **THEN** stdout is `true`, and the exit status is 0
 
+### Requirement: A Share Is Taken Once per Rc and Past Guarded Fields
+An owning closure MUST take one share for every path it reads through the same `Rc`, and a share of an `Rc` reached past a guarded field (through a shared reference or a share) MUST read that field once, under a shared access held while the share is taken. A `var` binding MUST NOT be shared but taken by the rules for any `var` (`E4028`).
+
+#### Scenario: One share per Rc, past a guarded field too
+- **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }` are declared and `prism dump-typed-tree` runs on `fun watch(b: &Board): () -> String = { b.current.title + b.next.title + b.current.title + b.id.toString() }`
+- **THEN** the closure's captures print as `share b.current`, `share b.next` and `copy b.id`, and a `main` that builds `Board(Rc(Todo("a")), Rc(Todo("b")), 7)`, calls `watch` on it, then sets `next` to `Rc(Todo("c"))` and prints the closure's result prints `aba7` with `--check-allocations`, the share of `b.next` having been taken when the closure was built
+
+#### Scenario: A var binding is not shared
+- **WHEN** `struct Counter { var n: Int }` and `struct Button { val onClick: () -> Unit }` are declared and `fun f(): Button { var c = Rc(Counter(0)); return Button({ c.n += 1 }) }` is checked
+- **THEN** the type checker emits `E4028` for `c`
+
 ## MODIFIED Requirements
+
+### Requirement: Owning Closures Copy the Val Paths They Can
+A closure that owns its captures MUST copy each captured path that has projections, where the closure is built, when the path's type is `Copy`, its binding is a `val`, it dereferences no `&mut` reference, and every field it reads is a `val` field, since a `var` field may be written through any path (references, "Var Fields Are Writable Through Any Path"). A path it reads through an `Rc` MUST be shared ("Owning Closures Take Shares of the Paths They Capture"). Otherwise the closure MUST own the path's whole binding, merged with the binding's other paths, by the rules for capturing a binding by value.
+
+#### Scenario: Copying a field leaves its binding usable
+- **WHEN** `struct User { val id: Int, val name: String }`, `struct Button { val onClick: () -> Int }` and `fun take(u: User) {}` are declared and `fun f(u: User): Button { val b = Button({ u.id + 1 }); take(u); return b }` is checked
+- **THEN** the file passes `prism check`: the closure copies `u.id`, and `u` is moved only by `take(u)`
+
+#### Scenario: A non-Copy field takes the whole binding
+- **WHEN** `struct User { val id: Int, val name: String }`, `struct Button { val onClick: () -> Int }` and `fun take(u: User) {}` are declared and `fun f(u: User): Button { val b = Button({ u.name.length + u.id }); take(u); return b }` is checked
+- **THEN** the borrow checker emits `E5001` at `u` in `take(u)`, with a related location at the closure labelled "value moved into closure here", because the closure owns the whole binding `u` for its path `u.name`, and `u.id` with it
+
+#### Scenario: A var field of a val binding is not copied
+- **WHEN** `struct Counter { var n: Int, val label: String }` and `struct Button { val onClick: () -> Int }` are declared and `fun f(c: Counter): Button { val b = Button({ c.n }); println(c.label); return b }` is checked
+- **THEN** the borrow checker emits `E5001` at `c` in `c.label`: `c.n` is a `var` field, which a later write through `c` could change, so the closure owns the whole binding `c` rather than a copy that would not see the write
 
 ### Requirement: Built-In Copy Types
 `Int`, `Double`, `Bool`, `Char`, `Unit`, `Nothing`, the built-in `Range`, shared borrows `&T` and `attached` function types MUST be `Copy`, and `T?` MUST be `Copy` exactly when `T` is. A type parameter MUST be `Copy` exactly when it is bounded by `Copy`. `&mut T`, `String`, `Heap<T>`, `Rc<T>`, function types that are not `attached` (composable or not), unbounded or `Clone`-bounded type parameters and type names with no declaration in scope MUST NOT be `Copy`.
