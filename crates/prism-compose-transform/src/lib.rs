@@ -43,36 +43,41 @@ pub mod stability;
 use prism_mir::{Body, BodyId, BodyOwner, MirFile, MirPhase};
 use prism_typed_tree::ArenaId;
 
-/// The composed MIR of `file`, elaborated MIR without errors.
-pub fn compose_file(file: &MirFile) -> MirFile {
-    let keys = BodyKeys::of(file);
+/// The composed MIR of `file`, elaborated MIR without errors, rewritten in place: only
+/// composable bodies and comparable lambdas change, so the rest of the file is moved through
+/// rather than copied (D24).
+pub fn compose_file(mut file: MirFile) -> MirFile {
+    let keys = BodyKeys::of(&file);
     // Each composable closure's hidden version captures, which its author's composition and
     // its own both need (D6 of `strong-skipping`).
-    let hidden = identity::HiddenCaptures::of(file);
-    let mut composed = file.clone();
-    composed.phase = MirPhase::Composed;
+    let hidden = identity::HiddenCaptures::of(&file);
     let mut appended = Appended {
         next: file.bodies.len(),
         bodies: Vec::new(),
     };
+    // Every rewrite reads the elaborated bodies, so they are built before any is replaced.
+    let mut rewritten = Vec::new();
     for (id, body) in file.bodies.iter() {
         if body.is_compose {
-            composed.bodies[id] = rewrite::compose_body(file, id, &keys, &mut appended, &hidden);
-        }
-        // The body key a reload names the body by (D5 of `compose-hot-reload`).
-        if body.is_compose
-            && matches!(
+            let mut composed = rewrite::compose_body(&file, id, &keys, &mut appended, &hidden);
+            // The body key a reload names the body by (D5 of `compose-hot-reload`).
+            if matches!(
                 body.owner,
                 BodyOwner::Function(_) | BodyOwner::Closure { .. }
-            )
-        {
-            composed.bodies[id].body_key = Some(keys.body(id).0);
+            ) {
+                composed.body_key = Some(keys.body(id).0);
+            }
+            rewritten.push((id, composed));
         }
+    }
+    file.phase = MirPhase::Composed;
+    for (id, body) in rewritten {
+        file.bodies[id] = body;
     }
     // A comparable lambda gets its hidden version captures and its capture identities, and no
     // other rewrite: it is not composable (D3 of `comparable-borrowing-lambdas`).
     for id in hidden.lambdas() {
-        let body = &mut composed.bodies[id];
+        let body = &mut file.bodies[id];
         if body.is_compose {
             continue;
         }
@@ -81,10 +86,10 @@ pub fn compose_file(file: &MirFile) -> MirFile {
     }
     appended.bodies.sort_by_key(|(id, _)| id.index());
     for (id, body) in appended.bodies {
-        let allocated = composed.bodies.alloc(body);
+        let allocated = file.bodies.alloc(body);
         debug_assert_eq!(allocated, id, "appended bodies keep their reserved ids");
     }
-    composed
+    file
 }
 
 /// The bodies the transform adds after the file's: restart functions, each reserved before it

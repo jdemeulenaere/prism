@@ -616,7 +616,7 @@ pub(crate) fn elaborate_file(
     })?;
     // Records, instances and the backend read composed MIR, so `prism check` composes too (D2
     // of `compose-transform`).
-    Ok(prism_compose_transform::compose_file(&elaborated))
+    Ok(prism_compose_transform::compose_file(elaborated))
 }
 
 /// The errors of a program's instances, each in the file of its generic's module, grouped by
@@ -1080,7 +1080,7 @@ pub fn dump_composed_mir(entry: &Path) -> Result<MirDump, WorkspaceError> {
 /// The typed tree of the entry file `entry` and its composed MIR, or its errors of any stage.
 pub(crate) fn compose_entry(entry: &Path) -> Result<(TypedFile, MirFile), WorkspaceError> {
     let (tree, elaborated) = elaborate_entry(entry)?;
-    let composed = prism_compose_transform::compose_file(&elaborated);
+    let composed = prism_compose_transform::compose_file(elaborated);
     Ok((tree, composed))
 }
 

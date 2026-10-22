@@ -84,7 +84,7 @@ pub fn lower_files(files: &[(&str, &str)]) -> Vec<MirFile> {
             let elaborated = prism_borrowck::check_file(&mir)
                 .unwrap_or_else(|errors| panic!("{} has borrow errors: {:?}", module, errors));
             // The backend compiles composed MIR (D2 of `compose-transform`).
-            prism_compose_transform::compose_file(&elaborated)
+            prism_compose_transform::compose_file(elaborated)
         })
         .collect()
 }

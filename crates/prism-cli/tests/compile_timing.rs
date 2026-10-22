@@ -1721,7 +1721,7 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
     let (elaborated, time) = timed(|| prism_borrowck::check_file(&mir));
     times[5] = Some(time);
     let elaborated = elaborated.unwrap_or_else(|errors| panic!("borrow errors: {:?}", errors));
-    let (composed, time) = timed(|| prism_cli::compose_file(&elaborated));
+    let (composed, time) = timed(|| prism_cli::compose_file(elaborated));
     times[6] = Some(time);
     if !compiled {
         return times;
@@ -2133,7 +2133,7 @@ fn composed_file(source: &str) -> prism_mir::MirFile {
     );
     let elaborated = prism_borrowck::check_file(&prism_mir::lower_file(&tree))
         .unwrap_or_else(|errors| panic!("borrow errors: {:?}", errors));
-    prism_cli::compose_file(&elaborated)
+    prism_cli::compose_file(elaborated)
 }
 
 /// The shapes whose instance collection is held to near-linear growth while its data is in the

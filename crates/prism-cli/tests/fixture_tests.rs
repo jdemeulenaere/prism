@@ -1126,7 +1126,7 @@ fn fixture_elaborated_mir_is_well_formed() {
                     violations.push(format!("{}: {}", case.name, violation));
                 }
                 // Its composed MIR is well formed too (D19 of `compose-transform`).
-                let composed = std::panic::catch_unwind(|| prism_cli::compose_file(&mir));
+                let composed = std::panic::catch_unwind(|| prism_cli::compose_file(mir.clone()));
                 match composed {
                     Ok(composed) => {
                         for violation in composed.validate() {

@@ -78,10 +78,14 @@ impl HiddenCaptures {
     /// The hidden captures of every composable closure of `file` whose author is composable:
     /// one per capture that holds a reference, read-only, and one per borrowed capture that
     /// stands for a place reached through a reference, or for a part of such a capture of the
-    /// author. One scan of the file's closure values, and constant work per capture.
+    /// author. One scan of the closure values of the composable bodies, and constant work per
+    /// capture: a closure an ordinary body makes has none, nor does one it encloses.
     pub(crate) fn of(file: &MirFile) -> Self {
         let mut constructions: HashMap<BodyId, (BodyId, Vec<Capture>)> = HashMap::new();
         for (parent, body) in file.bodies.iter() {
+            if !body.is_compose {
+                continue;
+            }
             for (_, block) in body.blocks.iter() {
                 for statement in &block.statements {
                     if let StatementKind::Assign(_, rvalue) = &statement.kind {

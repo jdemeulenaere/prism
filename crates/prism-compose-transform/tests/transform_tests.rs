@@ -16,7 +16,7 @@ fn compose(source: &str) -> MirFile {
     );
     let elaborated = prism_borrowck::check_file(&prism_mir::lower_file(&tree))
         .unwrap_or_else(|errors| panic!("borrow errors: {:?}", errors));
-    let composed = prism_compose_transform::compose_file(&elaborated);
+    let composed = prism_compose_transform::compose_file(elaborated);
     let violations = composed.validate();
     assert!(
         violations.is_empty(),
