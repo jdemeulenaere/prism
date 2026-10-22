@@ -899,8 +899,15 @@ impl Validator<'_> {
                 self.expression(*then_branch);
                 if let Some(else_branch) = else_branch {
                     self.expression(*else_branch);
-                    self.expect_type(*then_branch, &ty, "then branch");
-                    self.expect_type(*else_branch, &ty, "else branch");
+                    if ty != Type::Unit {
+                        self.expect_type(*then_branch, &ty, "then branch");
+                        self.expect_type(*else_branch, &ty, "else branch");
+                    } else {
+                        // A `Unit` `if`/`else` is a statement, or checked against `Unit`:
+                        // either way its branches' values are discarded, as a `when`'s are.
+                        self.expect_discarded(*then_branch, "then branch");
+                        self.expect_discarded(*else_branch, "else branch");
+                    }
                 } else {
                     // Without `else`, the branch's value is discarded.
                     self.expect_discarded(*then_branch, "then branch");

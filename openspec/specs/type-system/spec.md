@@ -185,6 +185,10 @@ Control flow expressions (`if`/`else`, `when`), blocks, and function return stat
 - **WHEN** a `when` is used as a statement, either before the last statement of a block or as the last statement of a block whose expected type is `Unit`
 - **THEN** it needs no `else` branch, its branches need no common type, and it has type `Unit`
 
+#### Scenario: If statement needs no common type
+- **WHEN** an `if`/`else` is used as a statement, as a `when` statement is (`if (items[i].done) items.removeAt(i) else i += 1`, an `else if` chain, or branches whose blocks end in a nested `if` or `when`)
+- **THEN** its branches need no common type, each branch's value is dropped where it is discarded, and it has type `Unit`, as in Kotlin
+
 #### Scenario: When over a borrowed enum
 - **WHEN** the subject of a `when` has type `&E` or `&mut E` for an enum `E`
 - **THEN** its patterns are checked against `E` and its variants count toward exhaustiveness

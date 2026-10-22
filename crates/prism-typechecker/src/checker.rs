@@ -6859,14 +6859,41 @@ impl TypeChecker {
         body
     }
 
-    /// Typechecks an expression whose value is discarded. Only `when` differs from value
-    /// position: it needs neither an `else` nor a common branch type.
+    /// Typechecks an expression whose value is discarded. Only `when` and `if`/`else` differ
+    /// from value position: a `when` needs no `else`, and neither needs a common branch type,
+    /// as in Kotlin, where `if (c) xs.removeAt(i) else i += 1` is a statement.
     fn infer_discarded_expr(&mut self, expr: &Expr) -> ExpressionId {
         match &expr.kind {
             ExprKind::When { target, branches } => {
                 self.infer_when_expr(target.as_deref(), branches, WhenUse::Statement, expr.span)
             }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch: Some(else_branch),
+            } => {
+                let condition = self.check_operand(cond, &Type::Bool);
+                let then_id = self.with_consuming(false, |c| c.infer_discarded_branch(then_branch));
+                let else_id = self.with_consuming(false, |c| c.infer_discarded_branch(else_branch));
+                let kind = ExpressionKind::If {
+                    condition,
+                    then_branch: then_id,
+                    else_branch: Some(else_id),
+                };
+                self.add(kind, Type::Unit, expr.span)
+            }
             _ => self.infer_expr(expr),
+        }
+    }
+
+    /// Typechecks a branch of an `if`/`else` statement, whose value is discarded: a block as
+    /// one expected to produce `Unit` (its last expression a statement, so a nested `if` or
+    /// `when` there is a statement too), and anything else, an `else if` included, as a
+    /// discarded expression.
+    fn infer_discarded_branch(&mut self, branch: &Expr) -> ExpressionId {
+        match &branch.kind {
+            ExprKind::Block(block) => self.check_block(block, Some(&Type::Unit)),
+            _ => self.infer_discarded_expr(branch),
         }
     }
 
