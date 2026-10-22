@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+struct Bag { var items: List<String> }
+
+fun build(b: &Bag): Composition {
+    val first = &b.items[0]
+    return composition { println(first) }
+}
+
+fun reset(b: &Bag) { b.items = listOf("y") }
+
+fun main() {
+    val bag = Bag(listOf("x"))
+    val c = build(bag)
+    reset(bag)
+}

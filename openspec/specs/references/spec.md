@@ -949,7 +949,7 @@ A write of a value reached through a reference MUST store the new value before t
 - **THEN** stderr is `panic: list index 0 out of range for size 0` and the location of the hook's read, and the exit status is 101: the hook finds no element, never a dropped one
 
 ### Requirement: Returned Borrows Hand Their Accesses to the Caller
-A function, extension, closure or composable whose result type can hold a borrow MUST return with the accesses it still holds at its return left held, and its caller MUST end them where the call's temporary scope ends: the end of the statement holding the call, or the block of the binding the call initializes when that binding can hold a borrow. A function whose result holds no borrow MUST end its accesses before it returns.
+A function, extension, closure or composable whose result type can hold a borrow (a reference, or a keeper such as a composition whose content captured one) MUST return with the accesses it still holds at its return left held, and its caller MUST end them where the call's temporary scope ends: the end of the statement holding the call, or the block of the binding the call initializes when that binding can hold a borrow. A function whose result holds no borrow MUST end its accesses before it returns.
 
 #### Scenario: A getter lends a guarded field
 - **WHEN** `struct Bag { var items: List<String> }`, `fun Bag.first(): &String = &items[0]` and `fun main() { val bag = Bag(listOf("x")); println(bag.first()); bag.items = listOf("y"); println(bag.first()) }` run with `--check-allocations`
@@ -962,6 +962,10 @@ A function, extension, closure or composable whose result type can hold a borrow
 #### Scenario: A receiver reached through a guarded field holds its access with the result
 - **WHEN** `struct Box { var items: List<String> }`, `val Box.first: &List<String> get() = &items` and `struct M { var b: Box }` are declared and `fun g(a: &M) { val v = &a.b.first; println(v.size) }`, `fun h(a: &M) { val v = a.b.first; println(v.size) }` and `fun main() { val m = M(Box(listOf("a"))); g(m); h(m) }` run with `--check-allocations`
 - **THEN** stdout is `1` and `1`, one per line, and the exit status is 0: the access to `b` the receiver's borrow takes lasts as long as `v`, which may borrow it
+
+#### Scenario: A returned composition keeps its content's accesses in the caller
+- **WHEN** `struct Bag { var items: List<String> }`, `fun build(b: &Bag): Composition { val first = &b.items[0]; return composition { println(first) } }` and `fun reset(b: &Bag) { b.items = listOf("y") }` are declared and `fun main() { val bag = Bag(listOf("x")); val c = build(bag); reset(bag) }` runs with `--check-allocations`
+- **THEN** stdout is `x`, stderr is `panic: field accessed while borrowed` and the location of `b.items` in `reset`, and the exit status is 101: the composition holds a borrow through `items`, so `build` leaves its access held for the block of `c`, rather than freeing the element the composition shows
 
 ### Requirement: Copy Reads and Assigned Values End Their Accesses Early
 A borrow of a guarded field, or a returned borrow holding accesses, that is used only to copy a `Copy` value out MUST hold its accesses only until the copy is made. An assignment MUST evaluate its value, then, when the value's type holds no borrow, end the accesses taken while evaluating it, and then write its target. Likewise, a call argument whose type holds no borrow MUST end the accesses taken while evaluating it before the call.

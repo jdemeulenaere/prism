@@ -454,7 +454,9 @@ impl<'a> Builder<'a> {
             self.locals.is_empty(),
             "the return place is the first local"
         );
-        self.returns_borrow = access::holds_reference(&ty);
+        // A keeper (a composition whose content captured a borrow) holds borrows as a
+        // reference does, and its caller ends what it leaves held with it.
+        self.returns_borrow = access::holds_reference(&ty) || ty.contains_keeper(self.types);
         self.locals.alloc(LocalDeclaration {
             ty,
             kind: LocalKind::Return,
