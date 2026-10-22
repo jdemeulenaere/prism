@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+struct M { var s: MutableState<List<String>>, var n: MutableState<Int> }
+fun f(a: &M) { for (x in a.s.value) { println(x) } }
+fun g(a: &M) { val v = &a.s.value; println(v.size) }
+fun h(a: &M) { println(a.s.value.size + a.n.value) }
+fun main() {
+    val m = M(mutableStateOf(listOf("a")), mutableStateOf(1))
+    f(m)
+    g(m)
+    h(m)
+    val r = &m
+    r.s.value.add("b")
+    r.n.value += 1
+    h(r)
+}

@@ -23,7 +23,7 @@ use crate::mir::{
 use prism_ast::Span;
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::Type;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A local owned by a scope.
 #[derive(Debug, Clone)]
@@ -49,6 +49,9 @@ struct ScopedLocal {
 struct AccessEnd {
     start: LocalId,
     end: Option<LocalId>,
+    /// The local holding the borrow that took the accesses, when known: a guard local of the
+    /// same scope ends its guard, which reads it, before the accesses end.
+    holder: Option<LocalId>,
 }
 
 /// A scope: the locals it owns, in creation order, and the span its exit statements carry when
@@ -151,12 +154,33 @@ impl Builder<'_> {
     pub(super) fn exit_scope(&mut self, index: usize, jump: Option<Span>) {
         let span = jump.unwrap_or(self.scopes[index].exit);
         let locals = self.scopes[index].locals.clone();
+        // A guard local holding a borrow of a guarded field (a state object in a `var` field)
+        // is created before the borrow's access record, but its end reads it: the record's
+        // accesses end right after the guard.
+        let guards: HashSet<LocalId> = locals
+            .iter()
+            .filter(|scoped| scoped.guard.is_some())
+            .map(|scoped| scoped.local)
+            .collect();
+        let mut after_guards: Vec<AccessEnd> = Vec::new();
         for scoped in locals.iter().rev() {
             if let Some((end, value)) = &scoped.guard {
                 self.end_guard(scoped.local, *end, value, span);
+                let held = std::mem::take(&mut after_guards);
+                for access in held {
+                    if access.holder == Some(scoped.local) {
+                        self.end_access_record(access, span);
+                    } else {
+                        after_guards.push(access);
+                    }
+                }
             }
             if let Some(access) = scoped.access {
-                self.end_access_record(access, span);
+                if access.holder.is_some_and(|holder| guards.contains(&holder)) {
+                    after_guards.push(access);
+                } else {
+                    self.end_access_record(access, span);
+                }
             }
             if scoped.registration {
                 self.end_registration(scoped.local, span);
@@ -334,6 +358,7 @@ impl Builder<'_> {
         &mut self,
         scope_index: usize,
         range_start: Option<LocalId>,
+        holder: Option<LocalId>,
         span: Span,
     ) -> LocalId {
         let local = self.new_record_local(span);
@@ -341,10 +366,12 @@ impl Builder<'_> {
             Some(start) => AccessEnd {
                 start,
                 end: Some(local),
+                holder,
             },
             None => AccessEnd {
                 start: local,
                 end: None,
+                holder,
             },
         };
         self.scopes[scope_index].push(ScopedLocal {

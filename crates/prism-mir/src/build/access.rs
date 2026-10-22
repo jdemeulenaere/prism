@@ -176,7 +176,7 @@ impl Builder<'_> {
         span: Span,
     ) {
         for (place, exclusive) in accesses {
-            let record = self.new_access_record(scope, None, span);
+            let record = self.new_access_record(scope, None, holder, span);
             self.push_statement(
                 StatementKind::BeginAccess {
                     place,
@@ -300,7 +300,7 @@ impl Builder<'_> {
         if self.current.is_none() {
             return;
         }
-        let end = self.new_access_record(scope, Some(start), span);
+        let end = self.new_access_record(scope, Some(start), Some(destination.local), span);
         self.push_statement(
             StatementKind::AccessDepth {
                 record: end,

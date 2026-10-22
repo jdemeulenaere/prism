@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+struct M { var s: MutableState<List<String>> }
+// Replacing the state object retires the state the loop reads.
+fun f(a: &M, b: &M) { for (x in a.s.value) { b.s = mutableStateOf(listOf()); println(x) } }
+fun main() { val m = M(mutableStateOf(listOf("a"))); f(m, m) }

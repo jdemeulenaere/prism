@@ -85,6 +85,10 @@ A borrow of a guarded field, or a reference derived from one, used after the sco
 - **WHEN** `struct Bag { var items: List<String> }` is declared and `fun f(a: &Bag): Int { var first: &String = &"z"; if (a.items.size > 0) { first = &a.items[0] }; return first.length }` is checked
 - **THEN** the borrow checker emits `E5006`, saying that a borrow of the field `items` outlives its access, labelling the end of the statement `first = &a.items[0]` and the later use `first.length`
 
+#### Scenario: Reading a state held in a var field
+- **WHEN** `struct M { var s: MutableState<List<String>> }` is declared and `fun f(a: &M) { for (x in a.s.value) { println(x) } }`, `fun g(a: &M) { val v = &a.s.value; println(v.size) }` and `fun main() { val m = M(mutableStateOf(listOf("a"))); f(m); g(m) }` run with `--check-allocations`, with `/prism/compose/runtime` imported
+- **THEN** stdout is `a` and `1`, one per line, and the exit status is 0: the state's guard, which reads the borrow of `s`, ends before the access to `s` does
+
 #### Scenario: A conflict in one body is a compile error
 - **WHEN** `struct Bag { var items: List<String> }` and `fun greet(s: &String) {}` are declared and `fun f(r: &Bag) { val s = &r.items[0]; r.items = listOf(); greet(s) }` is checked
 - **THEN** the borrow checker emits `E5004` at `r.items` in the assignment
