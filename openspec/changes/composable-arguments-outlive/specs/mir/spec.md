@@ -46,3 +46,27 @@ A skippable body MUST keep each argument in a slot of its restart group (a refer
 **Reason**: `comparable-borrowing-lambdas` is replaced by closures kept by the caller's group (compose, "The Group of a Call Keeps What the Call Is Given").
 **Migration**: None.
 
+
+## MODIFIED Requirements
+
+### Requirement: Composed MIR
+After borrow checking, the MIR of every file MUST be composed. A composable body MUST take the composer and its change words as `Int` arguments after its declared ones, start its body group first and end it before every return, and every composable call MUST pass the caller's composer and change words for the callee. Composed MIR MUST hold no region marker and MUST be well formed.
+
+#### Scenario: Composer passed to composable calls
+- **WHEN** `compose fun Label(n: Int) {}` and `compose fun Screen() { Label(1) }` are compiled
+- **THEN** `prism dump-mir --composed` shows the call of `Label` passing `Screen`'s composer and a change word marking its argument static
+
+#### Scenario: A composable lambda takes the composer
+- **WHEN** `compose fun Column(content: compose () -> Unit) { content() }` and `compose fun Screen() { Column { } }` are composed
+- **THEN** the body `main::Screen#closure0` takes a composer and a change word, and `Column`'s call of `content` passes them
+
+### Requirement: State Operations Are Calls
+Every state operation MUST lower to `Call` terminators of state operations, each with the value type as its type argument and the state object passed by shared borrow: creating a state; reading it, which gives a shared reference to its value tied to that borrow; writing it; taking a shared or exclusive flag and ending it; moving its value out and putting one back. A state place MUST be the dereference of the reference a read gives.
+
+#### Scenario: A compound assignment through a handle
+- **WHEN** `prism dump-mir` runs on `fun f(s: &MutableState<Int>) { s.value += 1 }`
+- **THEN** the body borrows `*s` into a temporary once, calls `state read<Int>` with it, adds 1 to a copy of the referent with an overflow check, and calls `state write<Int>` with the temporary and the sum
+
+#### Scenario: An update call
+- **WHEN** `prism dump-mir` runs on `fun f(s: &MutableState<Int>) { s.update { n -> n * 2 } }`
+- **THEN** the body calls `state take<Int>`, calls the closure value with the taken value moved, and calls `state put<Int>` with the result moved

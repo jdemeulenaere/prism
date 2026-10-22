@@ -16,3 +16,16 @@ The typed tree MUST record, for each reference argument of a composable call, wh
 ### Requirement: Attaching and Lending Handlers Are Coercions
 **Reason**: `attached` is removed; a function reference needs no coercion, and a closure given to a composable is recorded as moved.
 **Migration**: See "Kept Arguments and Captures Are Recorded".
+
+## MODIFIED Requirements
+
+### Requirement: State Built-Ins Are Identified
+Calls of `mutableStateOf` and `update` MUST be calls of their built-ins, with their declared type arguments, the value type first. A call of `SideEffect` MUST be a call of its declaration.
+
+#### Scenario: An update call
+- **WHEN** `fun f(s: &MutableState<List<Int>>) { s.update { v -> v } }` is checked and its typed tree dumped
+- **THEN** the call is a call of the built-in `update` with type argument `List<Int>`, a shared receiver borrow of `*s` as its receiver and the closure as its argument
+
+#### Scenario: A side effect in the tree
+- **WHEN** `compose fun C() { SideEffect { } }` is checked and its typed tree dumped
+- **THEN** the call is a call of the declaration `prism/compose/runtime::SideEffect` with the closure, kept by the composition, as its argument

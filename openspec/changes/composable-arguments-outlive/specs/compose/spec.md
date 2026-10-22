@@ -181,7 +181,7 @@ The kept arguments of a skippable composable, the values its group keeps for its
 - **THEN** the dump shows the content lambda's group with no group below it, and the program exits with status 0
 
 ### Requirement: Callers Say What They Know of Each Argument
-A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a value read from a top-level `val`, or a borrow of one or of its fields reached without crossing a `var` field), that it forwards a parameter of the caller with what the caller knows of it (static, the same or different, as the caller was told or found by comparing), a borrow of a borrowed parameter's whole referent included, that it is different (a temporary or owned local moved into the composition and not kept), or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
+A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a value read from a top-level `val`, or a borrow of one or of its `val` fields), that it forwards a parameter of the caller with what the caller knows of it (static, the same or different, as the caller was told or found by comparing), a borrow of a borrowed parameter's whole referent included, that it is different (a temporary or owned local moved into the composition and not kept), or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
 
 #### Scenario: A forwarded unchanged parameter is not compared again
 - **WHEN** `compose fun Inner(n: Int) { println("inner") }`, `compose fun Outer(n: Int, s: String) { Inner(n) }`, `fun screen(s: String): compose () -> Unit = { Outer(5, s.clone()) }` and `fun main() { val c = composition(screen("a")); c.setContent(screen("b")) }` run
@@ -264,3 +264,39 @@ A call of a composable MUST tell the callee, for each argument, that it is stati
 ### Requirement: A Reload Gives Kept Lambdas Again
 **Reason**: A kept closure keeps its descriptor across a reload, and its code slot is repointed, so a restart after a reload runs the new code with no rule of its own.
 **Migration**: None.
+
+## MODIFIED Requirements
+
+### Requirement: The Runtime Runs Program Code Only Through Function Values
+The runtime MUST run program code only by calling function values through their descriptors' slots, and by calling the drop and equality entries that slot types and descriptors name. It MUST NOT keep a code address of its own, so a function value it holds always runs the code its slot holds when it is called.
+
+#### Scenario: A restart function reaches its closure's current code
+- **WHEN** a Rust test keeps a restart function whose descriptor names a slot, points that slot at other code between two passes, and invalidates the scope
+- **THEN** the second pass runs the other code
+
+### Requirement: A Cell Released While Borrowed Is Freed When the Borrow Ends
+A retired state whose cell a flag or `update` holds when its free is due MUST be freed, its value dropped, when the last of them ends; for `update`, the result of `transform` MUST then be dropped instead of stored.
+
+#### Scenario: Releasing a cell during an edit
+- **WHEN** a Rust test retires a cell while a shared flag holds it, runs the pass at whose end the cell is due, and then ends the flag
+- **THEN** the cell's value is dropped once, when the flag ends, and a later use of its handle is the error `stale state handle`
+
+### Requirement: State Rules Cost Linear Compile Time
+Checking and lowering state accesses MUST cost constant work per access: a member lookup, a marker lookup and a test of the composable context in the type checker, and a constant number of calls in MIR, with no analysis across bodies or files.
+
+#### Scenario: State accesses scale linearly
+- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` runs the `state-accesses` and `guarded-state-accesses` shapes at their three sizes
+- **THEN** the time of each grows roughly linearly with its size
+
+### Requirement: Owned State Operations Take Constant Time
+Retiring a state and taking and ending a flag MUST take amortized constant time in the number of cells and the size of the composition, and a pass MUST free the retired cells due at its end in time proportional to their number.
+
+#### Scenario: Retiring many states
+- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-compose --test runtime_timing -- --ignored --nocapture` retires 1,000, 10,000 and 100,000 cells between two passes of a composition
+- **THEN** the time to retire them and to free them at the end of the next pass grows roughly linearly with their number
+
+## REMOVED Requirements
+
+### Requirement: A Part Reached Through a Var Field Has No Identity
+**Reason**: Identities and replaceable groups are removed; a part reached through a `var` field is not durable, so passing it to a composable by reference is `E4037` (references, "Arguments That Do Not Outlive a Composable Are Rejected").
+**Migration**: Pass a copy or a clone (`Show(h.title.clone())`), a temporary moved into the composition, which always reruns its callee; the scenario becomes "A var field and a field of a local rejected".

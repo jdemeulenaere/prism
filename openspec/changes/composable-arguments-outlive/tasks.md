@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `references`, `compose`, `type-system`, `ownership`, `syntax`, `typed-tree`, `mir`, `code-generation`, `standard-library`, `ui`, `compilation-and-abi`, `formatting`, `execution` and `example-apps` in `openspec/specs/` and the landed code of `mutable-fields-through-references`, `shared-references` and `writable-extension-properties`; re-base every MODIFIED block (compose "Callers Say What They Know of Each Argument" and ownership "Built-In Copy Types" were modified by earlier packets), turn REMOVED blocks for requirements an earlier packet already changed into the right form, and get `openspec validate composable-arguments-outlive --strict` clean with no INFO lines.
+- [x] 1.1 Re-read `references`, `compose`, `type-system`, `ownership`, `syntax`, `typed-tree`, `mir`, `code-generation`, `standard-library`, `ui`, `compilation-and-abi`, `formatting`, `execution` and `example-apps` in `openspec/specs/` and the landed code of `mutable-fields-through-references`, `shared-references` and `writable-extension-properties`; re-base every MODIFIED block (compose "Callers Say What They Know of Each Argument" and ownership "Built-In Copy Types" were modified by earlier packets), turn REMOVED blocks for requirements an earlier packet already changed into the right form, and get `openspec validate composable-arguments-outlive --strict` clean with no INFO lines.
 - [ ] 1.2 Probe on the release binary which fixtures and example sessions pass a state's value, an element of a state's list or a field of a local to a composable, and list them in `design.md` (they change in groups 4 and 5).
 
 ## 2. Durability and keep kinds (D1 to D7)

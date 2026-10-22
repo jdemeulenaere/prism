@@ -80,3 +80,49 @@ A value of a function type, composable or not, MUST be 16 bytes with the alignme
 **Reason**: Kept lambdas of `comparable-borrowing-lambdas` are removed; a kept closure is a function value in its group's storage.
 **Migration**: See "Kept Values Live in Stable Storage of Their Group".
 
+
+## MODIFIED Requirements
+
+### Requirement: Each Closure Has a Descriptor
+Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`, of four words: the address of the slot of the closure's code; the environment's drop entry, `#drop-environment` or null (null for a borrowing closure); and the equality and duplicate entries of keepable closures, or null. Every value the closure builds MUST point at that descriptor.
+
+#### Scenario: Building a closure names its descriptor
+- **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { val a = 1; println(run { a + 1 }) }`
+- **THEN** the body of `main` writes the address of the data symbol `main::main#closure0#descriptor` into the closure value it passes to `run`
+
+### Requirement: State Handles Are One Word
+`State<T>` and `MutableState<T>` MUST be laid out as one 8-byte, 8-aligned word for every `T`. A state object MUST have drop glue that retires its state, no clone glue, and equality glue that compares the words. `prism dump-layout` MUST name them `prism/compose/runtime::State<...>` and `prism/compose/runtime::MutableState<...>`.
+
+#### Scenario: Layout of a state handle
+- **WHEN** `prism dump-layout` runs on a file declaring `struct Todo { val title: String }` and `fun f(s: MutableState<List<Todo>>, r: State<Int>) { }`
+- **THEN** it prints the layouts of `prism/compose/runtime::MutableState<List<Todo>>` and `prism/compose/runtime::State<Int>` as size 8 and alignment 8, each holding only the hidden `handle: Int` word that every intrinsic struct has
+
+## ADDED Requirements
+
+### Requirement: Kept Values and References Are Compared by Equality Glue
+Every type with a slot type record MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included): the type's `==`, except that a reference or a nullable of one compares its address, calling no glue of its referent type. Two function values MUST be equal exactly when they share a descriptor whose environment equality entry finds their environments equal, pointer captures compared by address and shares by allocation.
+
+#### Scenario: A kept value that is never equal to itself
+- **WHEN** `struct D : Copy { val v: Double }`, `compose fun Show(d: D) { println("show") }`, `fun screen(v: Double): compose () -> Unit = { Show(D(v)) }` and `fun main() { val nan = 0.0 / 0.0; val c = composition(screen(nan)); c.setContent(screen(nan)); c.setContent(screen(1.0)); c.setContent(screen(1.0)) }` run
+- **THEN** `show` is printed three times: on both passes with `NaN`, and on the first pass with `1.0`
+
+#### Scenario: A kept callback is compared by its address
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) {}` is declared and `prism dump-clif main.prism` runs
+- **THEN** the unit defines `main#slot-type(&() -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
+
+### Requirement: State Objects Travel as Words
+A value of `State<T>` or `MutableState<T>`, the intrinsic structs the catalog lays out as one word, MUST be passed to and returned from functions and externals as a 64-bit word, not by address. Its representation is fixed by the catalog, so no signature depends on a declared type's layout.
+
+#### Scenario: A state handle passed as a word
+- **WHEN** `prism dump-clif` runs on `fun f(s: MutableState<Int>): MutableState<Int> = s`
+- **THEN** `main::f` takes one 64-bit word and returns one, with no address parameter
+
+## REMOVED Requirements
+
+### Requirement: Kept Values Are Compared by Equality Glue
+**Reason**: Attached handles and kept borrows' versions are removed; replaced by "Kept Values and References Are Compared by Equality Glue", whose scenario "A kept callback is compared by its address" replaces "A kept attached argument is compared by its handle" and which keeps "A kept value that is never equal to itself".
+**Migration**: None.
+
+### Requirement: Intrinsic State Handles Travel as Words
+**Reason**: `WeakReference` is removed; replaced by "State Objects Travel as Words", whose scenario "A state handle passed as a word" replaces "A weak reference passed as a word".
+**Migration**: None.

@@ -120,3 +120,16 @@ A closure given to a by-value function parameter of a `@DrivesComposition` funct
 ### Requirement: Handlers Made Outside Composable Code Last Until the End of Their Statement
 **Reason**: Outside composable code nothing registers callbacks: function references given to plain functions are statement temporaries the callee cannot keep, and compositions own the content they are given by value.
 **Migration**: A function that kept an attached callback past its call (`fun start(onDone: attached () -> Unit): Composition = composition { onDone() }`) takes it by value as an owned function value moved into the content, or takes the content itself.
+
+## MODIFIED Requirements
+
+### Requirement: Values Written Into a State Escape
+A value written into a state, by `mutableStateOf`, `value =`, the result of `update`'s transform or a compound assignment, MUST be at an owning position: a closure written there owns its captures, and a function value or keeper that may hold a borrow is `E5007`, as for a generic parameter.
+
+#### Scenario: A borrowing closure stored in a state rejected
+- **WHEN** `fun f(s: &MutableState<() -> Int>, r: &String) { s.value = { r.length + 1 } }` is checked
+- **THEN** the borrow checker emits `E5007`, labelling the capture of `r`
+
+#### Scenario: A handler stored in a state owns its captures
+- **WHEN** `fun main() { val n = 2; val s = mutableStateOf({ 0 }); s.value = { n * 3 }; val f = &s.value; println(f()) }` runs with `--check-allocations`
+- **THEN** stdout is `6`, and the exit status is 0

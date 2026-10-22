@@ -70,3 +70,31 @@ An `intrinsic struct` MUST declare a type whose representation, glue and operati
 **Reason**: Its example, `WeakReference<T> : Copy`, is removed with weak references; the rule stays as "Intrinsic Structs Have No Conditional Markers", which keeps the scenario "A state of an Int is not Copy".
 **Migration**: None.
 
+
+## MODIFIED Requirements
+
+### Requirement: The Compose Module
+`/prism/compose/runtime` MUST declare the composables `remember`, `key` and `currentComposer` as intrinsics, and in Prism: `Composition`, a `@Keeper` struct with a private handle and a drop hook disposing it; `composition`, `setContent` and `recompose`, annotated `@DrivesComposition`, the first two taking their content by value; `dump`; `RecomposeScope : Copy` over a private word, with `invalidate`; and `currentRecomposeScope`, annotated `@ExplicitGroupsComposable`.
+
+#### Scenario: Signatures of the compose module
+- **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
+- **THEN** it holds `@Keeper public struct Composition` with the private field `handle: Int`, `@DrivesComposition public fun composition(content: compose () -> Unit): Composition`, `@DrivesComposition public fun Composition.setContent(content: compose () -> Unit): Unit`, `@DrivesComposition public fun Composition.recompose(): Bool`, `public fun Composition.dump(): String`, `public intrinsic compose fun <T> remember(calculation: () -> T): T`, `public intrinsic compose fun key(value: Int, content: compose () -> Unit)`, `public intrinsic compose fun currentComposer(): Int`, `public struct RecomposeScope : Copy` with the private field `word: Int`, `public compose fun currentRecomposeScope(): RecomposeScope` and `public fun RecomposeScope.invalidate(): Unit`
+
+#### Scenario: Members of a composition
+- **WHEN** a file declares `import /prism/compose/runtime`, `import /prism/core`, `fun Composition.recompose(): Bool = false` and `fun main() { val c = composition { }; println(c.recompose()) }`, and runs with `--check-allocations`
+- **THEN** stdout is `false`: the file's own extension shadows the imported one, as for any imported extension
+
+### Requirement: The UI Handles and Node Functions Are Written in Prism
+`/prism/compose/ui` MUST declare, in Prism and with no intrinsic: `NodeId : Copy`, with `package` visibility, and `HandlerId : Copy`, public, each over a `package` word, a `HandlerId` being the word of a callback's registration and compared by it; the `package` composables `Node` and `LeafNode`, annotated `@ExplicitGroupsComposable`, which start node groups through the protocol; and `runApp`, annotated `@DrivesComposition`.
+
+#### Scenario: The public UI declarations
+- **WHEN** `prism abi` prints the ABI of `/prism/compose/ui`
+- **THEN** it holds `@DrivesComposition public fun runApp` with the parameters `title: &String`, `width: Int` and `height: Int`, each with a default, and `content: compose () -> Unit`, and the public struct `HandlerId : Copy` with its `package` field `word`, and no `equals` operator of `HandlerId` and none of `NodeId`, `Node` and `LeafNode`, which are not public
+
+#### Scenario: Calling runApp with its defaults
+- **WHEN** `fun main() { runApp { } }` runs with `import /prism/compose/ui` under `prism run --headless` with the script `dump`
+- **THEN** stdout is `window 800x600`: `width` and `height` took their defaults
+
+#### Scenario: A handler id cannot be made by a program
+- **WHEN** a file importing `/prism/compose/ui` declares `fun forge(): HandlerId = HandlerId(1)` and `fun word(h: HandlerId): Int = h.word`
+- **THEN** the type checker emits `E4007` for the construction and for `word`, each naming the `package` field `word` of `prism/compose/ui`
