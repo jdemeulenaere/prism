@@ -59,6 +59,10 @@ A library getter returning a borrow MAY be annotated `@ObservableRead` (`E3002` 
 - **WHEN** `fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)` is declared and `fun main() { println(same(1, 1)); println(same("a" + "b", "ab")); println(same(listOf(1), listOf(2))) }` runs with `--check-allocations`
 - **THEN** stdout is `true`, `true` and `false`, one per line, and the exit status is 0
 
+#### Scenario: An equality operator through a type parameter
+- **WHEN** `struct P : Copy { val x: Int }`, `operator fun P.equals(other: &P): Bool = x / 10 == other.x / 10` and `fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)` are declared and `fun main() { println(same(P(1), P(5))); println(same(P(1), P(15))) }` runs with `--check-allocations`
+- **THEN** stdout is `true` and `false`, one per line, and the exit status is 0: the instance compares with `P`'s `equals`
+
 ## MODIFIED Requirements
 
 ### Requirement: Library Annotations

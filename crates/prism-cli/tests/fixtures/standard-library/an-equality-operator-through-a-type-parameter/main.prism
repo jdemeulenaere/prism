@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct P : Copy { val x: Int }
+
+operator fun P.equals(other: &P): Bool = x / 10 == other.x / 10
+
+fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)
+
+fun main() {
+    println(same(P(1), P(5)))
+    println(same(P(1), P(15)))
+}

@@ -105,13 +105,19 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
     let mut sorted: Vec<&AbiTypeDefinition> = definitions.values().collect();
     sorted.sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
     for definition in sorted {
-        let (drop_hook, clone_hook, keeper) = (
+        let (equality, drop_hook, clone_hook, keeper) = (
+            definition.equality,
             definition.drop_hook,
             definition.clone_hook,
             definition.keeper,
         );
         let (id, definition, marker) =
             prism_typechecker::types::type_definition_from_abi(definition);
+        // A type's `equals` operator is part of its definition, which the equality glue of an
+        // instance whose type argument is the type calls (D6 of `operator-conventions`).
+        if equality {
+            types.insert_equality_operator(id.clone());
+        }
         // A type's hooks are part of its definition (D10 of `drop-and-clone-hooks`).
         if drop_hook {
             types.insert_drop_hook(id.clone());
