@@ -19,7 +19,6 @@ mod groups;
 mod pattern;
 mod place;
 mod scope;
-mod state;
 
 use crate::mir::{
     BasicBlock, BlockId, Body, BodyId, BodyOwner, ClosureOrigin, ExternalDeclaration, GroupId,
@@ -335,18 +334,6 @@ pub(crate) struct Builder<'a> {
     path_bindings: HashMap<(prism_typed_tree::LocalId, Vec<Projection>), LocalId>,
     /// The bindings with an entry in `path_bindings`.
     path_captured: HashSet<prism_typed_tree::LocalId>,
-    /// How the place being lowered is used, for the state place at its root (D3 of
-    /// `owned-state`).
-    state_access: state::StateAccess,
-    /// The state places a binding's initializer borrows, with the index of the scope of that
-    /// binding's block, which owns their guards.
-    extended_guards: HashMap<ExpressionId, usize>,
-    /// Whether the guard of the state place being lowered is taken later, by the borrow of a
-    /// receiver after the arguments, and that guard.
-    defer_guard: bool,
-    deferred_guard: Option<state::DeferredGuard>,
-    /// Whether each expression asked reads a state place, for the scope of a call's guards.
-    reads_state: HashMap<ExpressionId, bool>,
     /// Whether each expression asked borrows a guarded field, for the scope of a call's
     /// accesses (D6 of `mutable-fields-through-references`).
     borrows_guarded: HashMap<ExpressionId, bool>,
@@ -424,11 +411,6 @@ impl<'a> Builder<'a> {
             bindings: HashMap::new(),
             path_bindings: HashMap::new(),
             path_captured: HashSet::new(),
-            state_access: state::StateAccess::Read,
-            extended_guards: HashMap::new(),
-            defer_guard: false,
-            deferred_guard: None,
-            reads_state: HashMap::new(),
             borrows_guarded: HashMap::new(),
             extended_accesses: HashMap::new(),
             pending_access_scope: None,

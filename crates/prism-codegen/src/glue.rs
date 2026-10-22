@@ -64,7 +64,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_module::{FuncId, Linkage, Module};
 use prism_mir::BodyId;
 use prism_runtime::PanicKind;
-use prism_typed_tree::{IntrinsicStruct, Type, TypeTable};
+use prism_typed_tree::{Type, TypeTable};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
@@ -90,10 +90,6 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) => true,
         Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
-        // A state object retires its state (D1 of `owned-state`).
-        Type::Struct { id, .. } if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) => {
-            true
-        }
         Type::Struct { id, arguments } => types
             .instantiated_fields(id, arguments)
             .unwrap_or_default()
@@ -547,18 +543,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             // equality entry finds their environments equal (D9 of `compose-transform`).
             (GlueKind::Equals, Type::Fn { .. }) => {
                 lowering.function_equality(parameters[0], parameters[1])?
-            }
-            // A state object's drop retires its state (D7 of `owned-state`).
-            (GlueKind::Drop, Type::Struct { id, .. })
-                if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) =>
-            {
-                let handle = lowering.builder.ins().load(
-                    types::I64,
-                    MemFlagsData::trusted(),
-                    parameters[0],
-                    0,
-                );
-                lowering.call_runtime("prism_compose_state_retire", &[handle])?;
             }
             // A scalar's equality glue, which slot type records name, loads both values.
             (GlueKind::Equals, _)

@@ -26,6 +26,27 @@ use crate::handle::Handle;
 use crate::slot::{allocate_block, free_block, SlotType};
 use crate::thread::{with_state, State};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether a composition was started, on any thread of the process. Until then no thread runs
+/// a pass, so a top-level initializer may create states without opening a creation window: a
+/// program that does not use compose pays one load per top-level value initialized (D11 of
+/// `state-handles`). The thread that sets it reads it back in program order, which is all a
+/// thread's own windows need.
+static IN_USE: AtomicBool = AtomicBool::new(false);
+
+/// Records that compose is in use: called when a composition starts.
+pub(crate) fn mark_in_use() {
+    if !IN_USE.load(Ordering::Relaxed) {
+        IN_USE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The report of compositions still live when `main` returns, which the allocation check
+/// writes first: the finish report `prism-codegen` installs.
+pub fn finish_report() -> Option<String> {
+    crate::thread::live_compositions_report()
+}
 
 /// The misuse of a word that names no live observation record.
 pub const STALE_RECORD: Misuse = Misuse("stale observation record");
@@ -309,6 +330,24 @@ impl Observations {
     /// `remember` calculation or a top-level initializer).
     pub fn check_create() -> bool {
         with_state(|state| state.active.is_none() || state.creation_windows > 0)
+    }
+
+    /// Opens the program scope of a top-level initializer (D11 of `state-handles`), a creation
+    /// window, giving whether it opened one: it does not while compose is unused, since no pass
+    /// runs.
+    pub fn begin_program() -> bool {
+        if !IN_USE.load(Ordering::Relaxed) {
+            return false;
+        }
+        with_state(|state| state.creation_windows += 1);
+        true
+    }
+
+    /// Closes the program scope [`Observations::begin_program`] opened, when it opened one.
+    pub fn end_program(opened: bool) {
+        if opened {
+            with_state(|state| state.creation_windows -= 1);
+        }
     }
 
     /// The live records of this thread.

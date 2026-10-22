@@ -247,29 +247,6 @@ fn a_wrong_external_fails_the_library_check() {
     assert!(rendered.contains("prism/test.prism"), "{}", rendered);
 }
 
-/// standard-library: "A writable property the catalog lists as read-only": the message says
-/// that the compiler provides `length` as a read-only property (D4 of `state-handles`).
-#[test]
-fn a_writable_property_the_catalog_lists_as_read_only() {
-    let core = Library::bundled()
-        .module("prism/core")
-        .expect("the core module")
-        .source
-        .replace(
-            "public intrinsic val String.length: Int",
-            "public intrinsic var String.length: Int",
-        );
-    let library = Library::with_modules(vec![("prism/core".to_string(), core)]);
-    let error = prism_cli::check_library(&library).expect_err("the property is not writable");
-    let rendered = error.render();
-    assert!(rendered.contains("error[E4029]"), "{}", rendered);
-    assert!(
-        rendered.contains("the compiler provides 'length' as a read-only property"),
-        "{}",
-        rendered
-    );
-}
-
 /// package-resolution: "A diagnostic in a library file".
 #[test]
 fn a_diagnostic_in_a_library_file_names_its_module_path() {
@@ -407,7 +384,6 @@ fn signatures_of_the_compose_module() {
                 field_visibilities,
                 keeper,
                 embedded,
-                intrinsic: false,
                 ..
             } => Some(format!(
                 "{}{}{} {:?} {:?}",
@@ -748,14 +724,12 @@ fn the_public_ui_declarations() {
                 marker,
                 fields,
                 field_visibilities,
-                intrinsic,
                 ..
             } if name == "HandlerId" => Some((
                 *visibility,
                 *marker,
                 fields.clone(),
                 field_visibilities.clone(),
-                *intrinsic,
             )),
             _ => None,
         })
@@ -765,7 +739,6 @@ fn the_public_ui_declarations() {
     assert_eq!(handler.2.len(), 1);
     assert_eq!(handler.2[0].0, "word");
     assert_eq!(handler.3, [Visibility::Package]);
-    assert!(!handler.4, "HandlerId is no intrinsic struct");
     for hidden in ["NodeId", "Node", "LeafNode"] {
         let named = |symbol: &&ExportedSymbol| match symbol {
             ExportedSymbol::Struct { name, .. } | ExportedSymbol::Function { name, .. } => {

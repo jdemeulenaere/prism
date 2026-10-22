@@ -66,11 +66,8 @@ impl Signature {
             },
             Callee::Value(..) => Signature::FunctionValue,
             Callee::Default { .. } => Signature::Default,
-            // Composed MIR is never borrow-checked; a composer operation is a plain function. A
-            // state operation takes the state object by shared borrow, so the reference it gives
-            // is tied to it, and a guard's also to the borrow of the guard's local (D3 of
-            // `owned-state`).
-            Callee::Composer(_) | Callee::State(_) => Signature::Function {
+            // Composed MIR is never borrow-checked; a composer operation is a plain function.
+            Callee::Composer(_) => Signature::Function {
                 has_receiver: false,
                 has_context: false,
             },

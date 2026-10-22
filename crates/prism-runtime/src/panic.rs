@@ -89,16 +89,14 @@ pub enum PanicKind {
     /// unbalanced group, or a composition operation during a pass; the detail says which (D12
     /// of `compose-runtime`). Reported without a location, since an entry point has none.
     CompositionMisuse = 10,
-    /// A use of a state handle whose cell was freed, or that names no cell of its type (D15
-    /// of `state-handles`). Reported at the access.
-    StaleStateHandle = 11,
-    /// An access to a state cell that a `read`, `update` or `edit` closure holds in a way the
-    /// access conflicts with (D6 of `state-handles`).
-    StateBorrowed = 12,
-    /// A write of a state, `update` or `edit` while a pass runs (D11 of `state-handles`).
+    // 11 was `StaleStateHandle` and 12 `StateBorrowed`, errors of the state cells removed by
+    // `library-state`, whose states are library values: a conflicting access to a state's value
+    // is `FieldAccessedWhileBorrowed`.
+    /// A write of a state, `update` or a change of a state list while a pass runs (D11 of
+    /// `state-handles`), raised by the state library at its caller (D6 of `library-state`).
     StateWrittenDuringComposition = 13,
-    /// `mutableStateOf` while a pass runs, outside `remember` and top-level initializers (D11
-    /// of `state-handles`).
+    /// `mutableStateOf` or `mutableStateListOf` while a pass runs, outside `remember` and
+    /// top-level initializers (D11 of `state-handles`, D6 of `library-state`).
     StateCreatedDuringComposition = 14,
     /// A misuse of the UI toolkit; the detail says which (D17 of `ui-toolkit`). Reported
     /// without a location, since an entry point has none.
@@ -124,7 +122,7 @@ pub enum PanicKind {
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 20] = [
+    pub const ALL: [PanicKind; 18] = [
         PanicKind::IntegerOverflow,
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
@@ -136,8 +134,6 @@ impl PanicKind {
         PanicKind::ListIndexOutOfRange,
         PanicKind::EmptyList,
         PanicKind::CompositionMisuse,
-        PanicKind::StaleStateHandle,
-        PanicKind::StateBorrowed,
         PanicKind::StateWrittenDuringComposition,
         PanicKind::StateCreatedDuringComposition,
         PanicKind::UiMisuse,
@@ -174,8 +170,6 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::ListIndexOutOfRange => format!("list index {}", detail),
         PanicKind::EmptyList => "removeLast() on an empty list".to_string(),
         PanicKind::CompositionMisuse => format!("composition misuse: {}", detail),
-        PanicKind::StaleStateHandle => "stale state handle".to_string(),
-        PanicKind::StateBorrowed => "state accessed while borrowed".to_string(),
         PanicKind::StateWrittenDuringComposition => "state written during composition".to_string(),
         PanicKind::StateCreatedDuringComposition => {
             "state created during composition outside remember".to_string()
@@ -230,8 +224,7 @@ pub unsafe extern "C" fn prism_rt_panic(
 }
 
 /// Reports the runtime error `kind` with `detail` at `file:line:column` and ends the process,
-/// for runtime crates that receive their caller's location: the state errors of
-/// `prism-compose` (D14 of `state-handles`).
+/// for runtime crates that receive their caller's location.
 pub fn panic_at_location(kind: PanicKind, detail: &str, file: &str, line: u32, column: u32) -> ! {
     panic_at(kind, detail, file, line, column)
 }
@@ -368,12 +361,6 @@ mod tests {
                 PanicKind::CompositionMisuse,
                 "group left open",
                 "composition misuse: group left open",
-            ),
-            (PanicKind::StaleStateHandle, "", "stale state handle"),
-            (
-                PanicKind::StateBorrowed,
-                "",
-                "state accessed while borrowed",
             ),
             (
                 PanicKind::StateWrittenDuringComposition,

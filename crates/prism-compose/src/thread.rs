@@ -186,8 +186,6 @@ pub struct State {
     pub deferred: Vec<Handle>,
     /// The walk of a subtree whose nodes are placed again.
     pub walk: Vec<Handle>,
-    /// The state cells of the thread (D8 of `state-handles`).
-    pub cells: Arena<crate::state::Cell>,
     /// The observation records of the thread (D9 of `library-state`).
     pub observations: Arena<crate::observation::Observation>,
     /// The values kept for the compositions that read them (D13 of `library-state`).
@@ -195,13 +193,8 @@ pub struct State {
     /// The creation windows open now (D15 of `owned-state`): `remember` calculations and
     /// top-level initializers, which may create cells during a pass.
     pub creation_windows: u32,
-    /// The retired cells not freed yet, with the pass counter when each was retired, in order
-    /// (D7 of `owned-state`).
-    pub retired: VecDeque<(Handle, u64)>,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
-    /// The error the last failed state operation recorded, for its location (D14).
-    pub state_error: Option<crate::state::StateError>,
     /// A spare effect queue, swapped with a composition's while its effects run.
     pub spare_effects: Vec<*const prism_runtime::FunctionValue>,
     /// The registrations of the thread (D12 of `composable-arguments-outlive`).
@@ -245,13 +238,10 @@ impl State {
             spare_queue: Vec::new(),
             deferred: Vec::new(),
             walk: Vec::new(),
-            cells: Arena::new(),
             observations: Arena::new(),
             kept: Vec::new(),
             creation_windows: 0,
-            retired: VecDeque::new(),
             releasing_pass: 0,
-            state_error: None,
             spare_effects: Vec::new(),
             handlers: Arena::new(),
             remember_windows: Vec::new(),
@@ -287,18 +277,19 @@ pub fn live_compositions_report() -> Option<String> {
     })
 }
 
-/// The lines the allocation check writes for this thread's groups, slots, state cells and
-/// handlers still live when `main` returns, after the composition report (D6 of
-/// `reactive-app-verification`, D11 of `shareable-handlers`): `allocation check: groups still
-/// live at exit: <n>`, then `slots`, `state cells` and `handlers` in the same form, one line
+/// The lines the allocation check writes for this thread's groups, slots, observation records
+/// and handlers still live when `main` returns, after the composition report (D6 of
+/// `reactive-app-verification`, D11 of `shareable-handlers`, D9 of `library-state`):
+/// `allocation check: groups still live at exit: <n>`, then `slots`, `observation records` and
+/// `handlers` in the same form, one line
 /// per non-zero count, in this order. `None` when a composition is still
-/// live, since what it holds is expected to be live then, or when nothing is. Groups and cells
+/// live, since what it holds is expected to be live then, or when nothing is. Groups and records
 /// are their arenas' live entries; slots are those of the live groups and those waiting in the
 /// release queue. It walks the groups once, at exit, so counting costs nothing before.
 pub fn live_objects_report() -> Option<String> {
-    let (groups, slots, cells, records, handlers) = with_state(|state| {
+    let (groups, slots, records, handlers) = with_state(|state| {
         if state.live_compositions > 0 {
-            return (0, 0, 0, 0, 0);
+            return (0, 0, 0, 0);
         }
         let held: usize = state
             .groups
@@ -313,7 +304,6 @@ pub fn live_objects_report() -> Option<String> {
         (
             state.groups.len(),
             held + pending,
-            state.cells.len(),
             state.observations.len(),
             state.handlers.len(),
         )
@@ -321,7 +311,6 @@ pub fn live_objects_report() -> Option<String> {
     let lines: Vec<String> = [
         ("groups", groups),
         ("slots", slots),
-        ("state cells", cells),
         ("observation records", records),
         ("handlers", handlers),
     ]
@@ -410,7 +399,7 @@ mod tests {
 
     /// execution: "A leaked handler is reported" (D11 of `shareable-handlers`): a registration
     /// Rust code holds and never releases, as a runtime bug would leave, is reported between
-    /// the state cells and the nodes.
+    /// the observation records and the nodes.
     #[test]
     fn a_leaked_handler_is_reported() {
         std::thread::spawn(|| {

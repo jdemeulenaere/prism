@@ -157,12 +157,12 @@ impl TypedFile {
 
 impl TypedFile {
     /// Prints every struct and enum of the type table that the file neither declares nor gets
-    /// from the compiler (the built-in `Range` and the intrinsic structs), in [`NominalId`]
+    /// from the compiler (the built-in `Range`), in [`NominalId`]
     /// order: those its direct imports export (with their fields or variants) and those only an
     /// imported signature mentions (with their marker).
     fn dump_imported_types(&self, out: &mut String) {
         for id in self.types.ids() {
-            if id.module == self.module || id.module == BUILTIN_MODULE || id.intrinsic().is_some() {
+            if id.module == self.module || id.module == BUILTIN_MODULE {
                 continue;
             }
             let marker = marker_suffix(self.types.marker(id));
@@ -284,7 +284,6 @@ impl Printer<'_> {
             ExpressionKind::Index { .. } => "index".to_string(),
             ExpressionKind::NonNullPayload { .. } => "payload".to_string(),
             ExpressionKind::Temporary { .. } => "temporary".to_string(),
-            ExpressionKind::StatePlace { .. } => "state place".to_string(),
             ExpressionKind::Move { .. } => "move".to_string(),
             ExpressionKind::Copy { .. } => "copy".to_string(),
             ExpressionKind::Borrow {
@@ -482,7 +481,6 @@ impl Printer<'_> {
             }
             ExpressionKind::NonNullPayload { nullable } => self.expression(*nullable, depth, ""),
             ExpressionKind::Temporary { value } => self.expression(*value, depth, ""),
-            ExpressionKind::StatePlace { handle } => self.expression(*handle, depth, "handle"),
             ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
                 self.expression(*place, depth, "")
             }

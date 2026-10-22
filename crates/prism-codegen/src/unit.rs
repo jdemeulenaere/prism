@@ -667,9 +667,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
             builder.switch_to_block(initialize);
             let marker = builder.ins().iconst(types::I8, state::INITIALIZING);
             builder.ins().store(flags, marker, state_address, 0);
-            // The initializer is program code: the state cells it creates belong to the
-            // program, even when it first runs during a pass (D11 of `state-handles`). The
-            // runtime opens that scope only once compose is in use, and says whether it did.
+            // The initializer is program code: the states it creates belong to the program,
+            // even when it first runs during a pass (D11 of `state-handles`, D6 of
+            // `library-state`). The runtime opens that scope only once compose is in use, and
+            // says whether it did.
             let begin_program = self
                 .module
                 .declare_func_in_func(begin_program, builder.func);

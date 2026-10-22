@@ -474,20 +474,6 @@ impl TypeChecker {
             self.sub_patterns_of_error(arguments, mode, bindings);
             return Pattern::Wildcard;
         }
-        if let Constructor::Struct(id) = &resolved {
-            if id.intrinsic().is_some() {
-                self.errors.push(TypeError::InvalidPattern {
-                    message: format!(
-                        "'{}' is an intrinsic struct: it has no constructor and no fields, so no pattern takes it apart",
-                        id.name
-                    ),
-                    span: pattern.span,
-                    help: None,
-                });
-                self.sub_patterns_of_error(arguments, mode, bindings);
-                return Pattern::Wildcard;
-            }
-        }
         let inner = match (resolved, &target) {
             (
                 Constructor::Variant { id, index },
@@ -822,17 +808,6 @@ impl TypeChecker {
         let ty = self.ty(value);
         let mut bindings = PatternBindings::default();
         let fields = match &ty {
-            Type::Struct { id, .. } if id.intrinsic().is_some() => {
-                self.errors.push(TypeError::InvalidPattern {
-                    message: format!(
-                        "'{}' is an intrinsic struct: it has no constructor and no fields, so it cannot be destructured",
-                        id.name
-                    ),
-                    span: initializer.span,
-                    help: None,
-                });
-                None
-            }
             Type::Struct { id, arguments }
                 if !self.reject_unimported_members(&ty, initializer.span) =>
             {
@@ -1093,18 +1068,6 @@ impl TypeChecker {
         }
         if let Some(field) = self.implicit_this_field(expr) {
             return self.check_take_apart_source(&field, what);
-        }
-        // The value of a state is a place of its state object, never moved out (D5 of
-        // `state-handles`).
-        if let ExprKind::MemberAccess { target, .. } = &expr.kind {
-            if self.builder.state_value_spans.contains(&expr.span) {
-                self.errors.push(TypeError::CannotTakeApart {
-                    source: format!("the value of the state '{}'", target),
-                    help: format!("{} its borrow instead: '&{}'", what, expr),
-                    span: expr.span,
-                });
-                return;
-            }
         }
         if let Some((source, borrowed)) = self.move_source(expr) {
             let help = if let Some(root) = Self::safe_navigation_root(expr) {

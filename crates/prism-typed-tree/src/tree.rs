@@ -374,11 +374,6 @@ pub enum ExpressionKind {
     NonNullPayload { nullable: ExpressionId },
     /// `value` evaluated into storage that lives until the end of the enclosing statement.
     Temporary { value: ExpressionId },
-    /// The value of the state cell `handle` names, a `State<T>` or `MutableState<T>` read
-    /// out of its place (D17 of `state-handles`): the target of an assignment of `s.value`,
-    /// or, in a composable context, a place read in place, borrowed or projected. The node's
-    /// type is the value's.
-    StatePlace { handle: ExpressionId },
 
     // Uses of places.
     /// The value of the place, moved out of it.
@@ -514,7 +509,6 @@ impl ExpressionKind {
                 | ExpressionKind::Index { .. }
                 | ExpressionKind::NonNullPayload { .. }
                 | ExpressionKind::Temporary { .. }
-                | ExpressionKind::StatePlace { .. }
                 | ExpressionKind::Error { .. }
         )
     }
@@ -535,7 +529,6 @@ impl ExpressionKind {
             ExpressionKind::Index { base, index } => vec![*base, *index],
             ExpressionKind::NonNullPayload { nullable } => vec![*nullable],
             ExpressionKind::Temporary { value }
-            | ExpressionKind::StatePlace { handle: value }
             | ExpressionKind::Coerce { value, .. }
             | ExpressionKind::Move { place: value }
             | ExpressionKind::Copy { place: value }
@@ -862,18 +855,6 @@ pub enum BuiltinFunction {
     /// `key(value) { content }`, a composable: composes `content` in a movable group whose
     /// data key is `value` (D13).
     Key,
-    /// `mutableStateOf(value)`: creates a state holding `value`, moved in, and gives the
-    /// `MutableState<T>` that owns it (D2 of `state-handles`, D1 of `owned-state`). Its type
-    /// argument is the value type.
-    MutableStateOf,
-    /// `s.value` of a `State<T>` or `MutableState<T>` whose `T` is `Copy`: a copy of the
-    /// state's value, called with a shared borrow of the state object as its receiver (D5 of
-    /// `state-handles`, D3 of `owned-state`). Any other `s.value` is an
-    /// [`ExpressionKind::StatePlace`].
-    StateValue,
-    /// `s.update(transform)`: moves the value out of the state, calls `transform` with it and
-    /// moves the result back in. Its receiver is a shared borrow of the state object.
-    StateUpdate,
     /// `structurallyEqual(a, b)` of `/prism/core`: whether the two values its borrows reach are
     /// equal by their type's equality, through shares' contents, function values by closure code
     /// and captures (D5 of `library-state`). Its type argument is the values' type, so each
@@ -928,24 +909,10 @@ impl BuiltinFunction {
             BuiltinFunction::ListClear => "clear",
             BuiltinFunction::Remember => "remember",
             BuiltinFunction::Key => "key",
-            BuiltinFunction::MutableStateOf => "mutableStateOf",
-            BuiltinFunction::StateValue => "value",
-            BuiltinFunction::StateUpdate => "update",
             BuiltinFunction::StructurallyEqual => "structurallyEqual",
             BuiltinFunction::KeepForReaders => "keepForReaders",
             BuiltinFunction::CurrentComposer => "currentComposer",
         }
-    }
-
-    /// Whether the built-in is a state operation of `/prism/compose/runtime`, which MIR
-    /// lowering turns into state operations (D17 of `state-handles`).
-    pub fn is_state_operation(self) -> bool {
-        matches!(
-            self,
-            BuiltinFunction::MutableStateOf
-                | BuiltinFunction::StateValue
-                | BuiltinFunction::StateUpdate
-        )
     }
 
     /// The built-in list members, in the order of D5 of `collections`; `indices`, `isEmpty` and
@@ -1038,9 +1005,9 @@ impl BuiltinFunction {
     }
 
     /// Whether the built-in's first argument is a receiver: that of every built-in member
-    /// (`clone`, `length`, `get`, `toString`, `unbox`, the list members and the members of the
-    /// state handles), not the arguments of `print`, `println`, `Heap`, `varargList`,
-    /// `remember`, `key`, `mutableStateOf` and `currentComposer`.
+    /// (`clone`, `length`, `get`, `toString`, `unbox` and the list members), not the arguments
+    /// of `print`, `println`, `Heap`, `Rc`, `varargList`, `remember`, `key`, `structurallyEqual`,
+    /// `keepForReaders` and `currentComposer`.
     pub fn has_receiver(self) -> bool {
         !matches!(
             self,
@@ -1051,7 +1018,8 @@ impl BuiltinFunction {
                 | BuiltinFunction::VarargList
                 | BuiltinFunction::Remember
                 | BuiltinFunction::Key
-                | BuiltinFunction::MutableStateOf
+                | BuiltinFunction::StructurallyEqual
+                | BuiltinFunction::KeepForReaders
                 | BuiltinFunction::CurrentComposer
         )
     }

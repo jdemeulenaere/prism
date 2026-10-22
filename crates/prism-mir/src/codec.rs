@@ -13,8 +13,8 @@
 
 use crate::mir::{
     AggregateKind, BasicBlock, Body, BodyId, BodyOwner, BorrowOrigin, Callee, Capture, CaptureMode,
-    Constant, LocalDeclaration, LocalId, LocalKind, Operand, Place, Projection, Rvalue,
-    StateOperation, Statement, StatementKind, TemplatePart, Terminator, TerminatorKind,
+    Constant, LocalDeclaration, LocalId, LocalKind, Operand, Place, Projection, Rvalue, Statement,
+    StatementKind, TemplatePart, Terminator, TerminatorKind,
 };
 use crate::record::GenericRecord;
 use prism_ast::{Span, TypeMarker};
@@ -762,25 +762,14 @@ impl Codec for UnaryOperator {
     }
 }
 
-impl Codec for StateOperation {
-    fn encode(&self, encoder: &mut Encoder) {
-        let code = StateOperation::ALL
-            .iter()
-            .position(|operation| operation == self)
-            .expect("every operation is listed");
-        encoder.u8(code as u8);
-    }
-    fn decode(decoder: &mut Decoder) -> Option<Self> {
-        StateOperation::ALL.get(decoder.u8()? as usize).copied()
-    }
-}
-
 /// The tags of the built-ins. A retired built-in's tag is never reused: 5 (`toString` of a
 /// scalar), 10 (`indices`), 11 (`isEmpty`) and 12 (`isNotEmpty`), now members written in Prism,
 /// 38 (`dp`) and 39 (`sp`), now extension properties written in Prism (D11 of
 /// `core-library-in-prism`), and 21 to 24 (`composition`, `setContent`, `recompose`, `dump`),
 /// 27 (`currentRecomposeScope`), 28 (`invalidate`), 34 (`SideEffect`), 35 (`Node`), 36
-/// (`LeafNode`) and 37 (`runApp`), now written in Prism (D13 of `compose-library-in-prism`).
+/// (`LeafNode`) and 37 (`runApp`), now written in Prism (D13 of `compose-library-in-prism`),
+/// and 29 (`mutableStateOf`), 30 (`value`) and 32 (`update`), now written in Prism (D8 of
+/// `library-state`).
 impl Codec for BuiltinFunction {
     fn encode(&self, encoder: &mut Encoder) {
         encoder.u8(match self {
@@ -803,9 +792,6 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::ListClear => 20,
             BuiltinFunction::Remember => 25,
             BuiltinFunction::Key => 26,
-            BuiltinFunction::MutableStateOf => 29,
-            BuiltinFunction::StateValue => 30,
-            BuiltinFunction::StateUpdate => 32,
             BuiltinFunction::RangeContains => 40,
             BuiltinFunction::CurrentComposer => 41,
             BuiltinFunction::IntToDouble => 42,
@@ -836,9 +822,6 @@ impl Codec for BuiltinFunction {
             20 => BuiltinFunction::ListClear,
             25 => BuiltinFunction::Remember,
             26 => BuiltinFunction::Key,
-            29 => BuiltinFunction::MutableStateOf,
-            30 => BuiltinFunction::StateValue,
-            32 => BuiltinFunction::StateUpdate,
             40 => BuiltinFunction::RangeContains,
             41 => BuiltinFunction::CurrentComposer,
             42 => BuiltinFunction::IntToDouble,
@@ -1227,7 +1210,6 @@ impl Codec for BorrowOrigin {
             BorrowOrigin::Pattern => 6,
             BorrowOrigin::Guard => 7,
             BorrowOrigin::Iteration => 8,
-            BorrowOrigin::StateGuard => 9,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1241,7 +1223,6 @@ impl Codec for BorrowOrigin {
             6 => BorrowOrigin::Pattern,
             7 => BorrowOrigin::Guard,
             8 => BorrowOrigin::Iteration,
-            9 => BorrowOrigin::StateGuard,
             _ => return None,
         })
     }
@@ -1804,10 +1785,6 @@ impl Codec for Callee {
                 encoder.u8(5);
                 operation.encode(encoder);
             }
-            Callee::State(operation) => {
-                encoder.u8(6);
-                operation.encode(encoder);
-            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1822,7 +1799,6 @@ impl Codec for Callee {
             },
             4 => Callee::External(decoder.decode()?),
             5 => Callee::Composer(decoder.decode()?),
-            6 => Callee::State(decoder.decode()?),
             _ => return None,
         })
     }

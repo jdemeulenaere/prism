@@ -316,19 +316,3 @@ pub fn leak_slot() {
 pub fn leak_record() {
     crate::observation::Observations::create();
 }
-
-/// Leaves a state cell in this thread's cell arena that nothing owns. Its value is never read
-/// or dropped.
-pub fn leak_cell() {
-    let record = slot_type::<i64>("Int");
-    crate::thread::with_state(|state| {
-        state.cells.insert(crate::state::Cell {
-            record,
-            value: std::ptr::null_mut(),
-            flag: crate::state::Flag::Free,
-            readers: Default::default(),
-            retired: false,
-            released: false,
-        });
-    });
-}

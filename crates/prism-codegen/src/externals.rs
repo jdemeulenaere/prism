@@ -63,7 +63,6 @@ pub fn machine_signature(
 fn runtime_type(ty: &Type) -> Option<RuntimeType> {
     Some(match ty {
         Type::Int => RuntimeType::I64,
-        Type::Struct { id, .. } if id.intrinsic().is_some() => RuntimeType::I64,
         Type::Float => RuntimeType::F64,
         Type::Bool => RuntimeType::I8,
         Type::Char => RuntimeType::I32,

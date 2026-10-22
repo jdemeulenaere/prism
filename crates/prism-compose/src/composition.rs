@@ -14,7 +14,6 @@ use crate::composer::{
 use crate::group::{Group, GroupKind};
 use crate::handle::Handle;
 use crate::slot::Slot;
-use crate::state::States;
 use crate::thread::{
     with_state, ActivePass, CompositionRecord, Frame, FrameKind, OrderEntry, Release, ReleaseWork,
     State,
@@ -65,7 +64,7 @@ impl Composition {
     ) -> ComposeResult<Handle> {
         let content = content.into();
         let composable_root = content.is_composable();
-        crate::state::mark_in_use();
+        crate::observation::mark_in_use();
         let handle = with_state(|state| {
             if state.active.is_some() {
                 return Err(DURING_PASS);
@@ -158,11 +157,6 @@ impl Composition {
         drop(record);
         // No scope of it reads any value kept for it any more (D13 of `library-state`).
         crate::observation::Observations::composition_passed(composition, u64::MAX);
-        // With no composition left on the thread, no node or handler can name a retired cell
-        // any more, so the retired cells are freed (D7 of `owned-state`).
-        if with_state(|state| state.live_compositions) == 0 {
-            States::free_all_retired();
-        }
         Ok(())
     }
 
@@ -264,9 +258,6 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
     with_state(|state| state.releasing_pass = identifier);
     process_releases();
     with_state(|state| state.releasing_pass = 0);
-    // The cells retired before the pass started, whose readers and holders it recomposed or
-    // removed, are freed after its releases and before its side effects (D7 of `owned-state`).
-    States::free_retired_before(identifier);
     // The values kept for its readers before the pass started were passed again or removed
     // by it (D13 of `library-state`).
     crate::observation::Observations::composition_passed(composition, identifier);

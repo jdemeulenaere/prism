@@ -14,7 +14,6 @@ use crate::group::GroupKind;
 use crate::handle::Handle;
 use crate::observation::Observations;
 use crate::slot::SlotType;
-use crate::state::States;
 use prism_runtime::{
     panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, PrismString,
 };
@@ -319,166 +318,6 @@ pub unsafe extern "C" fn prism_compose_keep_share(
     or_misuse(Composer(composer).keep_share(slot_type, share))
 }
 
-// State cells (D14 of `state-handles`). Each operation that can fail records its error and
-// returns a failure result: a null address, the word 0 or the status 0, after which generated
-// code calls `prism_compose_state_error` with the access's location.
-
-/// The success value of `result`, or `failure` after recording its error.
-fn or_record<T>(result: crate::state::StateResult<T>, failure: T) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => {
-            States::record_error(error);
-            failure
-        }
-    }
-}
-
-/// Creates a cell of `record` holding the value at `value`, moved in; its handle, or 0.
-///
-/// # Safety
-///
-/// `record` must be a valid record and `value` a value of it that the caller gives up.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_create(
-    record: *const SlotType,
-    value: *mut u8,
-) -> u64 {
-    or_record(States::create(record, value).map(Handle::word), 0)
-}
-
-/// The address of the value of the cell `handle`, or null.
-///
-/// # Safety
-///
-/// `record` must be a valid record.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_read(
-    handle: u64,
-    record: *const SlotType,
-) -> *const u8 {
-    or_record(States::read(Handle(handle), record), std::ptr::null())
-}
-
-/// Replaces the value of the cell `handle` with the value at `value`, moved in; 1, or 0.
-///
-/// # Safety
-///
-/// `record` must be a valid record and `value` a value of it that the caller gives up.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_write(
-    handle: u64,
-    record: *const SlotType,
-    value: *mut u8,
-) -> u8 {
-    or_record(States::write(Handle(handle), record, value).map(|_| 1), 0)
-}
-
-/// Borrows the cell `handle` shared, giving its value's address, or null.
-///
-/// # Safety
-///
-/// `record` must be a valid record.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_begin_read(
-    handle: u64,
-    record: *const SlotType,
-) -> *const u8 {
-    or_record(States::begin_read(Handle(handle), record), std::ptr::null())
-}
-
-/// Ends a shared borrow of the cell `handle`.
-#[no_mangle]
-pub extern "C" fn prism_compose_state_end_read(handle: u64, record: *const SlotType) {
-    let _ = record;
-    States::end_read(Handle(handle))
-}
-
-/// Moves the value of the cell `handle` to `destination`; 1, or 0.
-///
-/// # Safety
-///
-/// `record` must be a valid record and `destination` writable memory for a value of it.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_take(
-    handle: u64,
-    record: *const SlotType,
-    destination: *mut u8,
-) -> u8 {
-    or_record(
-        States::take(Handle(handle), record, destination).map(|_| 1),
-        0,
-    )
-}
-
-/// Moves the value at `value` into the cell `handle` that `take` emptied; 1, or 0.
-///
-/// # Safety
-///
-/// `record` must be a valid record and `value` a value of it that the caller gives up.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_put(
-    handle: u64,
-    record: *const SlotType,
-    value: *mut u8,
-) -> u8 {
-    or_record(States::put(Handle(handle), record, value).map(|_| 1), 0)
-}
-
-/// Borrows the cell `handle` mutably, giving its value's address, or null.
-///
-/// # Safety
-///
-/// `record` must be a valid record.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_begin_edit(
-    handle: u64,
-    record: *const SlotType,
-) -> *mut u8 {
-    or_record(
-        States::begin_edit(Handle(handle), record),
-        std::ptr::null_mut(),
-    )
-}
-
-/// Ends the mutable borrow of the cell `handle`, invalidating its readers.
-#[no_mangle]
-pub extern "C" fn prism_compose_state_end_edit(handle: u64, record: *const SlotType) {
-    let _ = record;
-    States::end_edit(Handle(handle))
-}
-
-/// Retires the cell `handle` of a dropped state object (D7 of `owned-state`): what the drop
-/// glue of `State<T>` and `MutableState<T>` calls.
-#[no_mangle]
-pub extern "C" fn prism_compose_state_retire(handle: u64) {
-    States::retire(Handle(handle))
-}
-
-/// Ends the program with the error the last failed state operation recorded, at
-/// `file:line:column`.
-///
-/// # Safety
-///
-/// `file` must point at `file_length` bytes of UTF-8 text.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_error(
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
-) -> ! {
-    let file = if file.is_null() || file_length == 0 {
-        String::new()
-    } else {
-        String::from_utf8_lossy(std::slice::from_raw_parts(file, file_length)).into_owned()
-    };
-    let kind = States::recorded_error()
-        .map(|error| error.kind())
-        .unwrap_or(PanicKind::StaleStateHandle);
-    prism_runtime::panic_at_location(kind, "", &file, line, column)
-}
-
 // Observation records and kept values (D9 and D13 of `library-state`): what the state library
 // of `/prism/compose/runtime` observes through, and its run-time rules (D6), whose errors are
 // located at the program's call through the caller location the library forwards.
@@ -552,17 +391,17 @@ pub unsafe extern "C" fn prism_compose_check_create(location: *const CallerLocat
 }
 
 /// Starts program code, a top-level value's initializer, a creation window: it may create
-/// state cells even during a pass (D11 of `state-handles`). Gives 1 when it opened the window
-/// and 0 when compose is unused, for `prism_compose_end_program`.
+/// states even during a pass (D11 of `state-handles`, D6 of `library-state`). Gives 1 when it
+/// opened the window and 0 when compose is unused, for `prism_compose_end_program`.
 #[no_mangle]
 pub extern "C" fn prism_compose_begin_program() -> u8 {
-    u8::from(States::begin_program())
+    u8::from(Observations::begin_program())
 }
 
 /// Ends the program code of `prism_compose_begin_program`, given what it returned.
 #[no_mangle]
 pub extern "C" fn prism_compose_end_program(pushed: u8) {
-    States::end_program(pushed != 0)
+    Observations::end_program(pushed != 0)
 }
 
 /// Opens the window of a `remember` calculation that runs.

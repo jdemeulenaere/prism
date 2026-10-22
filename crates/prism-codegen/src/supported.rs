@@ -229,13 +229,6 @@ pub fn is_lowered_subtype(from: &Type, to: &Type) -> bool {
     match (from, to) {
         (Type::Nothing, _) => true,
         (Type::Nullable(inner), Type::Nullable(_)) if **inner == Type::Nothing => true,
-        // A `MutableState<T>` read as a `State<T>` keeps its one word (D3 of `state-handles`).
-        (Type::Struct { id: from_id, .. }, Type::Struct { id, .. })
-            if from_id.intrinsic().is_some_and(|i| i.is_state_handle())
-                && id.intrinsic().is_some_and(|i| i.is_state_handle()) =>
-        {
-            true
-        }
         _ if from.is_function_value() => to.is_function_value() && from.converts_in_place(to),
         _ => matches!(
             (representation(from, pointer), representation(to, pointer)),
@@ -376,8 +369,7 @@ impl BodyChecker<'_> {
                     | Callee::Function(_)
                     | Callee::External(_)
                     | Callee::Default { .. }
-                    | Callee::Composer(_)
-                    | Callee::State(_) => None,
+                    | Callee::Composer(_) => None,
                 };
                 callee_place
                     .or_else(|| arguments.iter().find_map(|argument| self.operand(argument)))

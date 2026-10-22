@@ -290,12 +290,9 @@ impl<'a> LoanFlow<'a> {
         })
     }
 
-    /// Whether only a value that can borrow a reference holds `loan`: a loan of a reference,
-    /// other than the borrow of a state guard's local, which every reference its begin call
-    /// gives keeps (D3 of `owned-state`).
+    /// Whether only a value that can borrow a reference holds `loan`: a loan of a reference.
     fn fits_only_references(&self, loan: LoanId) -> bool {
-        let loan = &self.borrows.loans[loan];
-        loan.of_reference && loan.kind != LoanKind::Borrow(BorrowOrigin::StateGuard)
+        self.borrows.loans[loan].of_reference
     }
 
     /// `items` without the loans of references that a value of type `ty` cannot hold: a value

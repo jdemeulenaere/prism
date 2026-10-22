@@ -861,163 +861,6 @@ pub enum Callee {
     /// An operation of the composition protocol, a call of a compose runtime entry point (D19
     /// of `compose-transform`). Only in composed MIR.
     Composer(ComposerOperation),
-    /// An operation of a state, a call of a compose runtime entry point (D17 of
-    /// `state-handles`), with the value type as its one type argument (the state object's type
-    /// for [`StateOperation::Get`]). The state object is passed by shared borrow (D3 of
-    /// `owned-state`).
-    State(StateOperation),
-}
-
-/// An operation of a state (D6 and D17 of `state-handles`, D3, D7 and D11 of `owned-state`).
-/// Each is called with the value type `T` as its type argument (the state object's type for
-/// [`StateOperation::Get`]); its declared parameters and result mention it as the type
-/// parameter of index 0 ([`StateOperation::value_parameter`]). `S` below is the state object,
-/// `State<T>` or `MutableState<T>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StateOperation {
-    /// `(value: T moved) -> MutableState<T>`: creates a state.
-    Create,
-    /// `(&S) -> &T`: a shared reference to the state's value, which a read copies out of or a
-    /// composable context borrows, checking that no exclusive guard holds it.
-    Read,
-    /// `(&MutableState<T>, value: T moved)`: replaces the value.
-    Write,
-    /// `(&S, &&S) -> &T`: takes the state's flag shared, a guard ended by
-    /// [`StateOperation::EndShared`]; the result is tied to both borrows, the second of the
-    /// guard's local.
-    BeginShared,
-    /// `(&S)`: ends a shared guard.
-    EndShared,
-    /// `(&MutableState<T>, &&MutableState<T>) -> &mut T`: takes the state's flag exclusively, a
-    /// guard ended by [`StateOperation::EndExclusive`].
-    BeginExclusive,
-    /// `(&MutableState<T>)`: ends an exclusive guard, invalidating the readers.
-    EndExclusive,
-    /// `(&MutableState<T>) -> T`: moves the value out for `update`'s transform.
-    Take,
-    /// `(&MutableState<T>, value: T moved)`: moves the result of `update` back in.
-    Put,
-}
-
-impl StateOperation {
-    /// Every operation, in code order.
-    pub const ALL: [StateOperation; 9] = [
-        StateOperation::Create,
-        StateOperation::Read,
-        StateOperation::Write,
-        StateOperation::BeginShared,
-        StateOperation::EndShared,
-        StateOperation::BeginExclusive,
-        StateOperation::EndExclusive,
-        StateOperation::Take,
-        StateOperation::Put,
-    ];
-
-    /// The operation's name in dumps: `state read<Int>`.
-    pub fn name(self) -> &'static str {
-        match self {
-            StateOperation::Create => "create",
-            StateOperation::Read => "read",
-            StateOperation::Write => "write",
-            StateOperation::BeginShared => "begin shared",
-            StateOperation::EndShared => "end shared",
-            StateOperation::BeginExclusive => "begin exclusive",
-            StateOperation::EndExclusive => "end exclusive",
-            StateOperation::Take => "take",
-            StateOperation::Put => "put",
-        }
-    }
-
-    /// The value type parameter `T` its declared types mention.
-    pub fn value_parameter() -> Type {
-        Type::Parameter(prism_typed_tree::TypeParameter {
-            index: 0,
-            name: "T".to_string(),
-            bound: None,
-        })
-    }
-
-    /// Whether the operation needs a `MutableState<T>`; the reads take either kind.
-    pub fn writes(self) -> bool {
-        matches!(
-            self,
-            StateOperation::Write
-                | StateOperation::BeginExclusive
-                | StateOperation::EndExclusive
-                | StateOperation::Take
-                | StateOperation::Put
-        )
-    }
-
-    /// The kind of state object the declared `parameters` of a call take, `MutableState` when
-    /// they name none.
-    pub fn kind_of(parameters: &[Type]) -> prism_typed_tree::IntrinsicStruct {
-        match parameters.first() {
-            Some(Type::Reference { inner, .. }) => match inner.as_ref() {
-                Type::Struct { id, .. } => id
-                    .intrinsic()
-                    .filter(|kind| kind.is_state_handle())
-                    .unwrap_or(prism_typed_tree::IntrinsicStruct::MutableState),
-                _ => prism_typed_tree::IntrinsicStruct::MutableState,
-            },
-            _ => prism_typed_tree::IntrinsicStruct::MutableState,
-        }
-    }
-
-    /// The end of the guard a begin operation takes.
-    pub fn guard_end(self) -> Option<StateOperation> {
-        match self {
-            StateOperation::BeginShared => Some(StateOperation::EndShared),
-            StateOperation::BeginExclusive => Some(StateOperation::EndExclusive),
-            _ => None,
-        }
-    }
-
-    /// The declared parameter types, with a state object of kind `handle` (`State` or
-    /// `MutableState`).
-    pub fn parameters(self, handle: prism_typed_tree::IntrinsicStruct) -> Vec<Type> {
-        let value = Self::value_parameter();
-        let shared = |ty: Type| Type::Reference {
-            mutable: false,
-            inner: Box::new(ty),
-        };
-        let object = shared(Type::Struct {
-            id: handle.id(),
-            arguments: vec![value.clone()],
-        });
-        match self {
-            StateOperation::Create => vec![value],
-            StateOperation::Write | StateOperation::Put => vec![object, value],
-            StateOperation::BeginShared | StateOperation::BeginExclusive => {
-                vec![object.clone(), shared(object)]
-            }
-            _ => vec![object],
-        }
-    }
-
-    /// The declared result type, with a state object of kind `handle`.
-    pub fn result(self, _handle: prism_typed_tree::IntrinsicStruct) -> Type {
-        let value = Self::value_parameter();
-        match self {
-            StateOperation::Create => Type::Struct {
-                id: prism_typed_tree::IntrinsicStruct::MutableState.id(),
-                arguments: vec![value],
-            },
-            StateOperation::Read | StateOperation::BeginShared => Type::Reference {
-                mutable: false,
-                inner: Box::new(value),
-            },
-            StateOperation::BeginExclusive => Type::Reference {
-                mutable: true,
-                inner: Box::new(value),
-            },
-            StateOperation::Take => value,
-            StateOperation::Write
-            | StateOperation::EndShared
-            | StateOperation::Put
-            | StateOperation::EndExclusive => Type::Unit,
-        }
-    }
 }
 
 /// A group key: its 64-bit hash, and what it is the key of, for dumps (D5 of
@@ -1134,8 +977,7 @@ impl Callee {
             Callee::External(_)
             | Callee::Value(..)
             | Callee::Default { .. }
-            | Callee::Composer(_)
-            | Callee::State(_) => false,
+            | Callee::Composer(_) => false,
         }
     }
 
@@ -1174,10 +1016,6 @@ pub enum BorrowOrigin {
     /// The borrow of the list a `for` loop iterates, and the borrows of its elements the loop
     /// variable takes (D16 of `collections`).
     Iteration,
-    /// The borrow of a state guard's local that the guard's begin call takes, which every
-    /// reference the call gives keeps, whatever its type, so that no reference to the state's
-    /// value outlives the guard that holds its flag (D3 of `owned-state`).
-    StateGuard,
 }
 
 impl From<prism_typed_tree::BorrowOrigin> for BorrowOrigin {
@@ -1204,7 +1042,6 @@ impl BorrowOrigin {
             BorrowOrigin::Default => "default",
             BorrowOrigin::Pattern => "pattern",
             BorrowOrigin::Guard => "guard",
-            BorrowOrigin::StateGuard => "state guard",
         }
     }
 }

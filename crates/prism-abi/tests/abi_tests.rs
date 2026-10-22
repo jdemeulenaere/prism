@@ -575,25 +575,6 @@ fn the_abi_of_a_library_module() {
     assert_ne!(abi.abi_hash, retyped.abi_hash);
 }
 
-/// standard-library: "Writable Intrinsic Properties": `intrinsic var` is recorded, shown as
-/// `var` and part of the hash (D4 of `state-handles`).
-#[test]
-fn a_writable_property_in_the_abi() {
-    let abi = library_abi(LIBRARY);
-    let writable = library_abi(&LIBRARY.replace("intrinsic val", "intrinsic var"));
-    assert_ne!(abi.abi_hash, writable.abi_hash);
-    let texts: Vec<String> = writable
-        .symbols
-        .iter()
-        .filter_map(prism_abi::ExportedSymbol::declaration_text)
-        .collect();
-    assert!(
-        texts.contains(&"public intrinsic var <T> List<T>.size: Int".to_string()),
-        "{:?}",
-        texts
-    );
-}
-
 /// standard-library: "External declarations outside the bundled library rejected".
 #[test]
 fn a_workspace_file_may_not_declare_library_forms() {
@@ -614,69 +595,6 @@ fn a_workspace_file_may_not_declare_library_forms() {
             error
         );
     }
-}
-
-/// compilation-and-abi: "The ABI of the compose module", for the intrinsic structs: each is an
-/// entry with its modifier and marker, and its marker is part of the hash.
-#[test]
-fn intrinsic_structs_in_the_abi() {
-    let source = "package prism.compose\n\
-        public intrinsic struct State<T>\n\
-        public intrinsic struct Ticket<T> : Copy\n";
-    let abi = {
-        let file = prism_parser::parse_source(source).expect("the source parses");
-        let no_definition = |_: &str, _: &str| None;
-        prism_abi::FileAbi::extract_with_origin(
-            &file,
-            "prism/compose/runtime",
-            &prism_abi::no_imports,
-            &no_definition,
-            true,
-        )
-        .expect("the ABI extracts")
-    };
-    let texts: Vec<String> = abi
-        .symbols
-        .iter()
-        .filter_map(prism_abi::ExportedSymbol::declaration_text)
-        .collect();
-    assert_eq!(
-        texts,
-        [
-            "public intrinsic struct State<T>",
-            "public intrinsic struct Ticket<T> : Copy",
-        ]
-    );
-    let without_marker = {
-        let file = prism_parser::parse_source(&source.replace(" : Copy", "")).unwrap();
-        let no_definition = |_: &str, _: &str| None;
-        prism_abi::FileAbi::extract_with_origin(
-            &file,
-            "prism/compose/runtime",
-            &prism_abi::no_imports,
-            &no_definition,
-            true,
-        )
-        .unwrap()
-    };
-    assert_ne!(abi.abi_hash, without_marker.abi_hash);
-    // An ordinary struct of the same name and marker hashes differently.
-    let ordinary = {
-        let file = prism_parser::parse_source(
-            "package prism.compose\npublic struct State<T> {}\npublic struct Ticket<T> : Copy {}\n",
-        )
-        .unwrap();
-        let no_definition = |_: &str, _: &str| None;
-        prism_abi::FileAbi::extract_with_origin(
-            &file,
-            "prism/compose/runtime",
-            &prism_abi::no_imports,
-            &no_definition,
-            true,
-        )
-        .unwrap()
-    };
-    assert_ne!(abi.abi_hash, ordinary.abi_hash);
 }
 
 /// compilation-and-abi: "Library Declarations in the ABI": an extension property with a getter

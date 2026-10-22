@@ -112,7 +112,6 @@ impl TypedFile {
                 types: &self.types,
                 violations: Vec::new(),
                 composable: Vec::new(),
-                state_targets: std::collections::HashSet::new(),
             };
             validator.body_roots(item);
             violations.extend(validator.violations);
@@ -144,9 +143,6 @@ struct Validator<'a> {
     violations: Vec<String>,
     /// Whether each enclosing body or closure is a composable context, innermost last.
     composable: Vec<bool>,
-    /// The state places that are assignment targets, which any context may write (D17 of
-    /// `state-handles`).
-    state_targets: std::collections::HashSet<ExpressionId>,
 }
 
 impl Validator<'_> {
@@ -254,15 +250,6 @@ impl Validator<'_> {
         }
     }
 
-    /// Records `target` when it is a state place: the target of an assignment.
-    fn note_state_target(&mut self, target: ExpressionId) {
-        if let Some(ExpressionKind::StatePlace { .. }) =
-            self.body.expressions.get(target).map(|e| &e.kind)
-        {
-            self.state_targets.insert(target);
-        }
-    }
-
     fn check_local(&mut self, local: LocalId) {
         if !self.body.locals.contains(local) {
             self.report(format!("binding {} does not belong to the body", local));
@@ -346,7 +333,6 @@ impl Validator<'_> {
                 }
             }
             StatementKind::Assign { target, value } => {
-                self.note_state_target(*target);
                 self.expression(*target);
                 self.expression(*value);
                 self.expect_place(*target, "assignment target");
@@ -360,7 +346,6 @@ impl Validator<'_> {
                 value,
                 function,
             } => {
-                self.note_state_target(*target);
                 self.expression(*target);
                 self.expression(*value);
                 self.expect_place(*target, "compound assignment target");
@@ -627,45 +612,7 @@ impl Validator<'_> {
                 self.expression(*value);
                 self.expect_type(*value, &ty, "temporary value");
             }
-            ExpressionKind::StatePlace { handle } => {
-                self.expression(*handle);
-                // The state object is passed by shared borrow (D3 of `owned-state`).
-                match self.type_of(*handle).cloned() {
-                    Some(Type::Reference {
-                        mutable: false,
-                        inner,
-                    }) => match *inner {
-                        Type::Struct {
-                            id: handle_id,
-                            arguments,
-                        } if handle_id.intrinsic().is_some_and(|i| i.is_state_handle()) => {
-                            if let [value] = &arguments[..] {
-                                self.expect_type_of_node(id, value, "state place");
-                            }
-                        }
-                        Type::Error => {}
-                        other => self.report(format!(
-                            "state place {} over a &{}, which is not a state object",
-                            id.0, other
-                        )),
-                    },
-                    Some(Type::Error) | None => {}
-                    Some(other) => self.report(format!(
-                        "state place {} over a {}, which is not a shared borrow of a state object",
-                        id.0, other
-                    )),
-                }
-            }
             ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
-                if matches!(&expression.kind, ExpressionKind::Move { .. })
-                    && self.error_free
-                    && matches!(
-                        self.body.expressions.get(*place).map(|e| &e.kind),
-                        Some(ExpressionKind::StatePlace { .. })
-                    )
-                {
-                    self.report(format!("move {} out of a state place", id.0));
-                }
                 self.expression(*place);
                 self.expect_place(*place, "moved or copied operand");
                 self.expect_type(*place, &ty, "moved or copied place");

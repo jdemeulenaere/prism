@@ -539,8 +539,7 @@ impl TypeChecker {
         };
         let (id, arguments) = match receiver_ty {
             Type::Struct { id, arguments } | Type::Enum { id, arguments }
-                if id.intrinsic().is_none()
-                    && *id != prism_typed_tree::NominalId::builtin_range() =>
+                if *id != prism_typed_tree::NominalId::builtin_range() =>
             {
                 (id.clone(), arguments.clone())
             }
@@ -1991,8 +1990,6 @@ impl TypeChecker {
                     else {
                         return;
                     };
-                    let span = self.builder.span_of(receiver);
-                    self.reject_state_mutation(borrowed, "a 'mut fun' call", span);
                     let referent = self.ty(borrowed);
                     let expression = self.builder.expression_mut(receiver);
                     expression.kind = ExpressionKind::Borrow {

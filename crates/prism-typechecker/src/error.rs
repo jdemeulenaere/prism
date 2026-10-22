@@ -282,18 +282,6 @@ pub enum TypeError {
         span: Span,
     },
 
-    /// E4017: A compound assignment of a state's value whose type is not `Copy`
-    /// (`s.value += "x"` for a `MutableState<String>`), which would read the value out by copy
-    /// (`owned-state`). `handle` describes the state, `operator` is the compound operator
-    /// (`+=`) and `value` the right-hand side, for the help.
-    CompoundAssignmentOfStateValue {
-        handle: String,
-        ty: Type,
-        operator: String,
-        value: String,
-        span: Span,
-    },
-
     /// E4017: A compound assignment through a `consuming` operator function whose target is not
     /// a whole variable (`xs[i] += t`, `h.t += t`), which the function would move out (D13 of
     /// `operator-conventions`). `source` describes the target ("an element of 'xs'"),
@@ -477,16 +465,6 @@ pub enum TypeError {
         found: String,
         span: Span,
     },
-
-    /// E4031: A write of a state in a composable context, which runs during a pass, when
-    /// state is read-only (D7 of `state-handles`): an assignment or compound assignment of
-    /// `s.value`, a call of `update` or `edit`, or a mutable use of `s.value`. `what`
-    /// describes the write.
-    StateWriteInComposable { what: String, span: Span },
-
-    /// E4032: A call of `mutableStateOf` in a composable context, which would create a new cell
-    /// on every pass (D7 of `state-handles`). `remembered` is the call wrapped in `remember`.
-    UnrememberedState { remembered: String, span: Span },
 }
 
 /// The types `types`, quoted and joined: `'A'`, `'A' and 'B'`, `'A', 'B' and 'C'`.
@@ -721,7 +699,6 @@ impl TypeError {
             TypeError::BreakOutsideLoop { .. } => "E4015",
             TypeError::InvalidMarkerDeclaration { .. } => "E4016",
             TypeError::CannotMoveOut { .. } => "E4017",
-            TypeError::CompoundAssignmentOfStateValue { .. } => "E4017",
             TypeError::ConsumingCompoundTarget { .. } => "E4017",
             TypeError::CannotTakeApart { .. } => "E4017",
             TypeError::MoveInGuard { .. } => "E4017",
@@ -743,8 +720,6 @@ impl TypeError {
             TypeError::CannotCaptureByValue { .. } => "E4028",
             TypeError::ArgumentDoesNotOutliveComposable { .. } => "E4037",
             TypeError::MissingContext { .. } => "E4034",
-            TypeError::StateWriteInComposable { .. } => "E4031",
-            TypeError::UnrememberedState { .. } => "E4032",
         }
     }
 
@@ -788,7 +763,6 @@ impl TypeError {
             TypeError::InvalidMarkerDeclaration { span, .. } => *span,
             TypeError::NotCloneable { span, .. } => *span,
             TypeError::CannotMoveOut { span, .. } => *span,
-            TypeError::CompoundAssignmentOfStateValue { span, .. } => *span,
             TypeError::ConsumingCompoundTarget { span, .. } => *span,
             TypeError::NotAReference { span, .. } => *span,
             TypeError::WrongTypeArgumentCount { span, .. } => *span,
@@ -807,8 +781,6 @@ impl TypeError {
             TypeError::CannotCaptureByValue { span, .. } => *span,
             TypeError::ArgumentDoesNotOutliveComposable { span, .. } => *span,
             TypeError::MissingContext { span, .. } => *span,
-            TypeError::StateWriteInComposable { span, .. } => *span,
-            TypeError::UnrememberedState { span, .. } => *span,
         }
     }
 
@@ -842,13 +814,6 @@ impl TypeError {
                         found
                     )
                 }
-            }
-            TypeError::StateWriteInComposable { what, .. } => {
-                format!("{} in a composable context", what)
-            }
-            TypeError::UnrememberedState { .. } => {
-                "'mutableStateOf' in a composable context creates a new state on every pass"
-                    .to_string()
             }
             TypeError::OuterReceiverName { name, .. } => format!(
                 "unresolved symbol '{}': only the innermost receiver is implicit",
@@ -1173,15 +1138,6 @@ impl TypeError {
             } => format!(
                 "cannot use '{}=' on {}: the consuming '{}' would move it out, and only a whole variable can be moved and assigned back",
                 operator, source, function
-            ),
-            TypeError::CompoundAssignmentOfStateValue {
-                handle,
-                ty,
-                operator,
-                ..
-            } => format!(
-                "cannot use '{}=' on the value of the state '{}': its type '{}' is not 'Copy', so it cannot be read out of the state",
-                operator, handle, ty
             ),
             TypeError::NotAReference { ty, .. } => format!(
                 "cannot write through a value of type '{}': '*' needs a reference or a 'Heap'",

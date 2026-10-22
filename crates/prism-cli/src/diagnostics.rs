@@ -488,16 +488,6 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 ));
             }
         }
-        TypeError::StateWriteInComposable { .. } => {
-            out.push_str("   = note: state is read-only during composition\n");
-            out.push_str("   = help: write it in an event handler or a 'SideEffect'\n");
-        }
-        TypeError::UnrememberedState { remembered, .. } => {
-            out.push_str(&format!(
-                "   = help: keep the state across passes with '{}'\n",
-                remembered
-            ));
-        }
         TypeError::MissingContext { .. } => {
             if let Some(help) = err.missing_context_help() {
                 out.push_str(&format!("   = help: {}\n", help));
@@ -521,23 +511,6 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         TypeError::DropHookCalled { .. } => {
             out.push_str("   = help: a value is dropped where its owner's scope ends; to drop it earlier, move it into a function or a block that ends\n");
-        }
-        TypeError::CompoundAssignmentOfStateValue {
-            handle,
-            operator,
-            value,
-            ..
-        } => {
-            out.push_str(&format!(
-                "   = help: assign the result, which reads the value in place: '{h}.value = {h}.value {o} {v}'\n",
-                h = handle,
-                o = operator,
-                v = value
-            ));
-            out.push_str(&format!(
-                "   = help: or transform the value: '{}.update {{ it {} {} }}'\n",
-                handle, operator, value
-            ));
         }
         TypeError::ConsumingCompoundTarget {
             function, operator, ..

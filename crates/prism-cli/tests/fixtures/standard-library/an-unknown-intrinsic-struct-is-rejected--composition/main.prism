@@ -1,5 +1,0 @@
-// expect: E4029
-// library: lib
-import /prism/compose/test
-
-fun main() {}

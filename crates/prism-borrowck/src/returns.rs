@@ -30,8 +30,8 @@ use crate::location::locations;
 use crate::places;
 use prism_ast::Span;
 use prism_mir::{
-    Body, BodyId, BodyOwner, BorrowOrigin, Callee, LocalId, LocalKind, MirFile, Operand, Place,
-    Projection, Rvalue, StatementKind, TerminatorKind,
+    Body, BodyId, BodyOwner, Callee, LocalId, LocalKind, MirFile, Operand, Place, Projection,
+    Rvalue, StatementKind, TerminatorKind,
 };
 use prism_typed_tree::{ArenaId, BuiltinFunction, Type};
 use std::collections::{HashMap, HashSet};
@@ -412,7 +412,6 @@ impl Returns<'_> {
         let declaration = &self.body.locals[loan.place.local];
         let name = places::place_name(self.body, &self.file.types, &loan.place);
         let borrowed = match (&declaration.kind, &declaration.name) {
-            _ if loan.kind == LoanKind::Borrow(BorrowOrigin::StateGuard) => Borrowed::StateValue,
             (LocalKind::Argument, Some(_)) => Borrowed::Parameter(name.clone().unwrap_or_default()),
             (LocalKind::User, Some(_)) => Borrowed::Local(name.clone().unwrap_or_default()),
             (LocalKind::Capture, Some(capture)) => Borrowed::OwnedCapture(capture.clone()),
@@ -430,10 +429,6 @@ impl Returns<'_> {
                             .to_string()
                     }
                     Borrowed::Temporary => "a temporary value is borrowed here".to_string(),
-                    Borrowed::StateValue => {
-                        "the value of a state is borrowed here, holding the state's flag"
-                            .to_string()
-                    }
                     Borrowed::Local(name)
                     | Borrowed::Parameter(name)
                     | Borrowed::OwnedCapture(name) => {
@@ -450,12 +445,6 @@ impl Returns<'_> {
                 path.name
             ));
         }
-        if borrowed == Borrowed::StateValue {
-            notes.push(
-                "outside composable contexts, a borrow of a state's value holds the state's flag until its statement or the block of its 'val' ends, and the flag ends when the body returns"
-                    .to_string(),
-            );
-        }
         if kept {
             notes.push(
                 "a closure written in a composable body for a callback, or a value given to a composable, is kept by the composition for that call only"
@@ -465,10 +454,6 @@ impl Returns<'_> {
         let help = match (&borrowed, &self.body.owner) {
             _ if kept => {
                 "take the callback as a parameter ('onClick: &() -> Unit') and pass it on, so that the caller makes it"
-                    .to_string()
-            }
-            (Borrowed::StateValue, _) => {
-                "return a copy or a clone of what the caller needs, or borrow the value where it is used"
                     .to_string()
             }
             // A `consuming fun` receiver: a `fun` one is a shared reference, tied by rule 2.

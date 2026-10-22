@@ -134,7 +134,7 @@ impl TypeChecker {
             Type::Error | Type::Nullable(_) => true,
             _ => false,
         };
-        if field_or_variant || self.state_value_member(reached, member).is_some() {
+        if field_or_variant {
             return None;
         }
         let setter = setter_name(member);

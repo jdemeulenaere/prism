@@ -57,8 +57,6 @@ pub(crate) struct Step {
 pub(crate) enum StepKind {
     /// A `var` field, which any reference may replace.
     VariableField(String),
-    /// The value of a state, which a write replaces.
-    StateValue,
     /// A borrow a call returns.
     CallResult(String),
     /// A local of the composable, whose frame ends with its call.
@@ -88,9 +86,6 @@ impl Step {
                     "'{}' is a 'var' field, which any reference may replace",
                     name
                 )
-            }
-            StepKind::StateValue => {
-                "this is the value of a state, which a write replaces".to_string()
             }
             StepKind::CallResult(name) => format!("this is a borrow returned by '{}'", name),
             StepKind::OwnedLocal(name) => format!(
@@ -122,11 +117,6 @@ impl Step {
             text => format!("a clone ('{}.clone()')", text.trim_start_matches('*')),
         });
         match (&self.kind, clone) {
-            (StepKind::StateValue, Some(clone)) => format!(
-                "share the items in an 'Rc' (as in 'List<Rc<T>>'), pass the state's holder and read its value in the composable, or pass {}",
-                clone
-            ),
-            (StepKind::StateValue, None) => "share the items in an 'Rc' (as in 'List<Rc<T>>'), or pass the state's holder and read its value in the composable".to_string(),
             (StepKind::CallResult(_), Some(clone)) => format!(
                 "share the items in an 'Rc' (as in 'List<Rc<T>>'), pass the object that holds it and read the part in the composable, or pass {}, which the composition keeps",
                 clone
@@ -639,9 +629,6 @@ impl Walk<'_> {
                     }
                     _ => break self.value_origin(*pointer).err(),
                 },
-                ExpressionKind::StatePlace { .. } => {
-                    break Some(Step::new(self.span(current), StepKind::StateValue))
-                }
                 ExpressionKind::Local(local) => {
                     break match &self.origins[local.0 as usize] {
                         Origin::Durable => None,
@@ -885,7 +872,6 @@ impl Walk<'_> {
             ExpressionKind::Field { base, name, .. } => {
                 Some(format!("{}.{}", self.text(*base)?, name))
             }
-            ExpressionKind::StatePlace { handle } => Some(format!("{}.value", self.text(*handle)?)),
             _ => None,
         }
     }

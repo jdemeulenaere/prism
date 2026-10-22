@@ -133,10 +133,6 @@ pub enum ExportedSymbol {
         /// The default value of each field, in the order of `fields`, `None` for a field
         /// without one (D4 of `struct-field-defaults`).
         field_defaults: Vec<Option<AbiFieldDefault>>,
-        /// Whether it is an `intrinsic struct` of the bundled library, without fields, whose
-        /// layout the compiler provides and is no part of the ABI (D16 of
-        /// `compose-transform`).
-        intrinsic: bool,
         /// Whether its file declares an `equals` operator for it, which `==` calls everywhere
         /// (D6 and D15 of `operator-conventions`).
         equality: bool,
@@ -286,19 +282,13 @@ impl ExportedSymbol {
                 fields,
                 field_visibilities,
                 field_defaults,
-                intrinsic,
                 equality,
                 drop_hook,
                 clone_hook,
                 keeper,
                 embedded,
             } => {
-                // An ordinary struct keeps the tag it always had.
-                hasher.write_str(if *intrinsic {
-                    "intrinsic struct"
-                } else {
-                    "struct"
-                });
+                hasher.write_str("struct");
                 hasher.write_str(visibility.as_str());
                 hasher.write_str(name);
                 hash_marker(*marker, hasher);
@@ -511,26 +501,6 @@ impl ExportedSymbol {
                 name,
                 ty,
             } => Some(format!("{} val {}: {}", visibility, name, ty)),
-            // An intrinsic struct is all header (D16 of `compose-transform`).
-            ExportedSymbol::Struct {
-                visibility,
-                name,
-                type_parameters,
-                marker,
-                intrinsic: true,
-                ..
-            } => {
-                let mut text = format!("{} intrinsic struct {}", visibility, name);
-                if !type_parameters.is_empty() {
-                    let names: Vec<&str> =
-                        type_parameters.iter().map(|p| p.name.as_str()).collect();
-                    text.push_str(&format!("<{}>", names.join(", ")));
-                }
-                if let Some(marker) = marker {
-                    text.push_str(&format!(" : {}", marker.as_str()));
-                }
-                Some(text)
-            }
             ExportedSymbol::Struct { .. } | ExportedSymbol::Enum { .. } => None,
         }
     }
@@ -919,9 +889,7 @@ pub fn equality_types(file: &SourceFile) -> std::collections::HashSet<&str> {
         .declarations
         .iter()
         .filter_map(|decl| match decl {
-            Declaration::Struct(s) if s.type_parameters.is_empty() && !s.is_intrinsic() => {
-                Some(s.name.as_str())
-            }
+            Declaration::Struct(s) if s.type_parameters.is_empty() => Some(s.name.as_str()),
             Declaration::Enum(e) if e.type_parameters.is_empty() => Some(e.name.as_str()),
             _ => None,
         })
@@ -969,7 +937,7 @@ pub fn hook_types(file: &SourceFile) -> HookTypes<'_> {
         .declarations
         .iter()
         .filter_map(|decl| match decl {
-            Declaration::Struct(s) if !s.is_intrinsic() => Some(s.name.as_str()),
+            Declaration::Struct(s) => Some(s.name.as_str()),
             Declaration::Enum(e) => Some(e.name.as_str()),
             _ => None,
         })
@@ -1349,7 +1317,6 @@ impl FileAbi {
                         fields,
                         field_visibilities,
                         field_defaults,
-                        intrinsic: s.is_intrinsic(),
                         equality: equality.contains(s.name.as_str()),
                         drop_hook: hooks.drop.contains(s.name.as_str()),
                         clone_hook: hooks.clone.contains(s.name.as_str()),

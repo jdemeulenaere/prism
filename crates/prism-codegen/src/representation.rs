@@ -35,11 +35,6 @@ pub enum Representation {
 pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation> {
     match ty {
         Type::Unit | Type::Nothing => Some(Representation::Empty),
-        // A one-word intrinsic struct is its handle word (D16 of `compose-transform`, the
-        // `code-generation` delta of `ui-toolkit`).
-        Type::Struct { id, .. } if id.intrinsic().is_some() => {
-            Some(Representation::Scalar(types::I64))
-        }
         Type::String
         | Type::List(_)
         | Type::Struct { .. }
@@ -66,7 +61,6 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Char => Some(types::I32),
         Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
-        Type::Struct { id, .. } if id.intrinsic().is_some() => Some(types::I64),
         _ => None,
     }
 }

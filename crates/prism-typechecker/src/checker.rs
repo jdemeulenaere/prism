@@ -38,7 +38,6 @@ mod embedded;
 mod operators;
 mod patterns;
 mod properties;
-mod state;
 
 /// The help of a type argument that cannot be inferred (`E4013`, D8 of `generics`).
 const TYPE_ARGUMENTS_HELP: &str =
@@ -344,9 +343,6 @@ pub(crate) struct Extension {
     pub(crate) builtin: Option<BuiltinFunction>,
     /// Whether the member is an intrinsic property, read without parentheses (`s.length`).
     pub(crate) property: bool,
-    /// Whether the intrinsic property is declared `intrinsic var`, so it can be assigned (D4
-    /// of `state-handles`).
-    pub(crate) writable: bool,
     /// The type of the extension's context parameter, if it has one (D8 of `receiver-lambdas`).
     pub(crate) context: Option<Type>,
     /// Whether the extension is declared `operator`, so operator syntax may call it (D1 of
@@ -2545,7 +2541,6 @@ impl TypeChecker {
                                 symbol,
                                 builtin: Some(entry.builtin),
                                 property: false,
-                                writable: false,
                                 context: None,
                                 is_operator: *is_operator,
                             });
@@ -2567,7 +2562,6 @@ impl TypeChecker {
                                 symbol: symbol.with_context(context_ty.clone()),
                                 builtin: None,
                                 property: false,
-                                writable: false,
                                 context: context_ty,
                                 is_operator: *is_operator,
                             };
@@ -2677,7 +2671,6 @@ impl TypeChecker {
                             symbol,
                             builtin: None,
                             property: false,
-                            writable: false,
                             context: None,
                             is_operator: false,
                         };
@@ -2695,7 +2688,6 @@ impl TypeChecker {
                         symbol,
                         builtin,
                         property: true,
-                        writable: *writable,
                         context: None,
                         is_operator: false,
                     };
@@ -2978,9 +2970,6 @@ impl TypeChecker {
                         }
                     }
                     self.check_type_parameter_names(&s.type_parameters);
-                    if s.is_intrinsic() {
-                        self.check_intrinsic_struct(s);
-                    }
                     let id = NominalId::new(self.module_path.clone(), s.name.clone());
                     let members: Vec<&prism_ast::types::Type> =
                         s.fields.iter().map(|f| &f.ty).collect();
@@ -3222,46 +3211,6 @@ impl TypeChecker {
         }
     }
 
-    /// Checks the `intrinsic struct` `s` of a library file against the catalog of intrinsic
-    /// structs (D16 of `compose-transform`): `E4029` for a name the compiler provides no
-    /// intrinsic struct of in this module, or another declaration than its canonical one
-    /// (visibility, type parameters and marker).
-    fn check_intrinsic_struct(&mut self, s: &prism_ast::StructDecl) {
-        let id = NominalId::new(self.module_path.clone(), s.name.clone());
-        let Some(intrinsic) = id.intrinsic() else {
-            self.errors.push(TypeError::InvalidLibraryDeclaration {
-                message: format!(
-                    "the compiler provides no intrinsic struct '{}' in '/{}'",
-                    s.name, self.module_path
-                ),
-                help: Some(
-                    "an intrinsic struct declares a type the compiler lays out itself; declare a struct with fields instead".to_string(),
-                ),
-                span: s.name_span,
-            });
-            return;
-        };
-        let mut text = format!("{} intrinsic struct {}", s.visibility, s.name);
-        if !s.type_parameters.is_empty() {
-            let names: Vec<&str> = s.type_parameters.iter().map(|p| p.name.as_str()).collect();
-            text.push_str(&format!("<{}>", names.join(", ")));
-        }
-        if let Some(marker) = s.marker {
-            text.push_str(&format!(" : {}", marker.as_str()));
-        }
-        let expected = intrinsic.declaration_text();
-        if text != expected {
-            self.errors.push(TypeError::InvalidLibraryDeclaration {
-                message: format!(
-                    "the intrinsic struct '{}' is declared as '{}', but the compiler provides '{}'",
-                    s.name, text, expected
-                ),
-                help: Some(format!("declare it as '{}'", expected)),
-                span: s.name_span,
-            });
-        }
-    }
-
     /// Checks the intrinsic declaration whose path is `module::receiver.name` and whose text
     /// is `text` against the catalog (D6 of `standard-library`), returning its entry, or
     /// reporting `E4029` for a path the catalog does not have or a different signature.
@@ -3287,29 +3236,10 @@ impl TypeChecker {
             return None;
         };
         if entry.signature != text {
-            // A property declared `var` that the catalog lists as read-only, or the reverse
-            // (D4 of `state-handles`).
-            let swapped = |text: &str| {
-                text.replacen(" intrinsic val ", " intrinsic \u{0}", 1)
-                    .replacen(" intrinsic var ", " intrinsic val ", 1)
-                    .replacen(" intrinsic \u{0}", " intrinsic var ", 1)
-            };
-            let message = if swapped(text) == entry.signature {
-                let provided = if entry.signature.contains(" intrinsic var ") {
-                    "a writable"
-                } else {
-                    "a read-only"
-                };
-                format!(
-                    "the compiler provides '{}' as {} property: declare it '{}'",
-                    name, provided, entry.signature
-                )
-            } else {
-                format!(
-                    "the intrinsic '{}' is declared as '{}', but the compiler provides '{}'",
-                    name, text, entry.signature
-                )
-            };
+            let message = format!(
+                "the intrinsic '{}' is declared as '{}', but the compiler provides '{}'",
+                name, text, entry.signature
+            );
             self.errors.push(TypeError::InvalidLibraryDeclaration {
                 message,
                 help: Some(format!("declare it as '{}'", entry.signature)),
@@ -3397,7 +3327,6 @@ impl TypeChecker {
                 symbol,
                 builtin: Some(entry.builtin),
                 property: false,
-                writable: false,
                 context: None,
                 is_operator: f.is_operator,
             },
@@ -3439,7 +3368,6 @@ impl TypeChecker {
                 symbol,
                 builtin: Some(entry.builtin),
                 property: true,
-                writable: p.writable,
                 context: None,
                 is_operator: false,
             },
@@ -3746,7 +3674,6 @@ impl TypeChecker {
             symbol,
             builtin: None,
             property,
-            writable: false,
             context,
             is_operator: f.is_operator,
         };
@@ -5801,17 +5728,6 @@ impl TypeChecker {
 
     /// A borrow of `id`, held in a temporary when it is not a place (D5 of `typed-tree`).
     fn borrow(&mut self, mutable: bool, origin: BorrowOrigin, id: ExpressionId) -> ExpressionId {
-        if mutable && origin != BorrowOrigin::Written {
-            // A `mut fun` receiver, a `&mut` argument or a mutable iteration of a state's value
-            // (D5 of `state-handles`); a written `&mut` is reported where it is checked.
-            let span = self.builder.span_of(id);
-            let what = match origin {
-                BorrowOrigin::Receiver => "a 'mut fun' call",
-                BorrowOrigin::Iteration => "a mutable iteration",
-                _ => "a mutable borrow",
-            };
-            self.reject_state_mutation(id, what, span);
-        }
         if mutable {
             self.make_accessors_mutable(id);
         }
@@ -5901,9 +5817,6 @@ impl TypeChecker {
                     return self.error_node(vec![value], span);
                 }
                 if self.reject_guard_mutation(inner, span) {
-                    return self.error_node(vec![value], span);
-                }
-                if self.reject_state_mutation(value, "a mutable borrow", span) {
                     return self.error_node(vec![value], span);
                 }
                 match (binding_name(inner), &inner.kind) {
@@ -6028,23 +5941,12 @@ impl TypeChecker {
                                 Some((base_id, _, _)) => base_id,
                                 None => self.infer_place(base).0,
                             };
-                            // `s.value = v` writes the state through a runtime call (D5 of
-                            // `state-handles`).
-                            if let Some(state_target) =
-                                self.state_value_target(base_id, member, span, target.span)
-                            {
-                                return state_target;
-                            }
                             let base_ty = self.ty(base_id);
                             let (field_id, is_var) =
                                 self.build_member_access(base_id, member, false, target.span);
                             (field_id, base_ty, is_var)
                         }
                     };
-                // A part of a state's value is changed only through `edit`.
-                if self.reject_state_mutation(field_id, "a write of a part", span) {
-                    return (self.wrap_error(field_id), Type::Error, false);
-                }
                 let field_ty = self.ty(field_id);
                 match is_var {
                     // A property is read by a call of its getter, and has no setter (D6 of
@@ -6118,9 +6020,6 @@ impl TypeChecker {
             }
             (ExprKind::Index { .. }, _) => {
                 let (node, writable) = self.with_origin(Origin::Value, |c| c.infer_place(target));
-                if self.reject_state_mutation(node, "a write of an element", span) {
-                    return (self.wrap_error(node), Type::Error, false);
-                }
                 if matches!(self.builder.kind(node), ExpressionKind::Index { .. }) {
                     // An element of a list (D7 of `collections`).
                     let element_ty = self.ty(node);
@@ -6243,7 +6142,6 @@ impl TypeChecker {
             }
         }
         let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
-        self.check_state_write(target_id, false, span);
 
         if let (Some(name), Type::Reference { mutable, inner }) = (binding_name(target), &target_ty)
         {
@@ -6332,7 +6230,6 @@ impl TypeChecker {
             }
         }
         let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
-        self.check_state_write(target_id, true, span);
         let compound = format!("{}=", operator.as_str());
         // A target of a type without built-in operators calls an operator function (D13 of
         // `operator-conventions`).
@@ -6409,9 +6306,6 @@ impl TypeChecker {
                 }
             }
         };
-        if fits && checked {
-            self.check_state_compound_value(target_id, operator.as_str(), value, span);
-        }
         let value_id = if fits {
             value_id
         } else {
@@ -6464,10 +6358,7 @@ impl TypeChecker {
             self.compound_function(operator, target, &target_ty, value, preinferred, span)
         };
         let (value_id, function) = match resolved {
-            Ok((value_id, function)) => {
-                self.check_state_compound_value(target_id, operator.as_str(), value, span);
-                (value_id, Some(Box::new(function)))
-            }
+            Ok((value_id, function)) => (value_id, Some(Box::new(function))),
             Err(miss) => {
                 let value_id = match preinferred {
                     Some((node, _)) => self.peel_indirection_nodes(node),
@@ -7371,9 +7262,6 @@ impl TypeChecker {
             }
             Some(BuiltinFunction::Remember) => {
                 return self.infer_remember(type_arguments, args, expected.as_ref(), span);
-            }
-            Some(BuiltinFunction::MutableStateOf) => {
-                self.reject_unremembered_state(callee, args, span);
             }
             _ => {}
         }
@@ -8597,22 +8485,6 @@ impl TypeChecker {
         expected: Option<&Type>,
         span: Span,
     ) -> ExpressionId {
-        if let Some(intrinsic) = id.intrinsic() {
-            // Only the intrinsic functions of its module make one (D16 of
-            // `compose-transform`).
-            self.errors.push(TypeError::CallSignatureMismatch {
-                message: format!(
-                    "'{}' is an intrinsic struct: it has no constructor and no fields",
-                    intrinsic.name()
-                ),
-                span,
-            });
-            let children = args
-                .iter()
-                .map(|arg| self.with_origin(Origin::Value, |c| c.infer_expr(&arg.value)))
-                .collect();
-            return self.error_node(children, span);
-        }
         let fields = self.struct_fields(&id).unwrap_or_default();
         let defaults = self.field_defaults.get(&id).cloned();
         // Every field a construction gives, or leaves out without a default, must be visible
@@ -9322,23 +9194,6 @@ impl TypeChecker {
         }
         let (joined, receiver_argument) =
             self.apply_receiver_adjustment(receiver, adjustment, &reached);
-        // A `MutableState<T>` receiver of a member of `State<T>` converts (D3 of
-        // `state-handles`).
-        let receiver_argument = match self.ty(receiver_argument) {
-            Type::Reference { mutable, inner }
-                if *inner != reached && state::state_handle(&inner).is_some() =>
-            {
-                let expected = Type::Reference {
-                    mutable,
-                    inner: Box::new(reached.clone()),
-                };
-                self.coerce_to(receiver_argument, &expected)
-            }
-            found if found != reached && state::state_handle(&found).is_some() => {
-                self.coerce_to(receiver_argument, &reached)
-            }
-            _ => receiver_argument,
-        };
         let call = self.call_extension(
             MethodCall {
                 callee,
@@ -9897,10 +9752,7 @@ impl TypeChecker {
                     }
                 }
                 let callee = match extension.builtin {
-                    Some(builtin) => {
-                        self.reject_state_member_in_composable(builtin, span);
-                        Callee::Builtin(builtin)
-                    }
+                    Some(builtin) => Callee::Builtin(builtin),
                     None => {
                         let path = extension.path(member);
                         if self.drives_composition.contains(&path) {
@@ -10074,21 +9926,6 @@ impl TypeChecker {
             match self.find_extension(&reached, member) {
                 ExtensionLookup::None => {}
                 found => return (found, reached),
-            }
-            // The members and extensions of `State<T>` apply to a `MutableState<T>`, whose
-            // receiver converts (D3 of `state-handles`).
-            if let Some(read_only) = state::read_only_handle(&reached) {
-                if let Some(extension) = self.member(&read_only, member).filter(|m| !m.property) {
-                    let found = ExtensionLookup::Found {
-                        extension: Box::new(extension.clone()),
-                        own: false,
-                    };
-                    return (found, read_only);
-                }
-                match self.find_extension(&read_only, member) {
-                    ExtensionLookup::None => {}
-                    found => return (found, read_only),
-                }
             }
             // The members and extensions of an embedded field's type apply to its struct, whose
             // receiver converts to the field (D7 of `library-state`).
@@ -11197,17 +11034,8 @@ impl TypeChecker {
                 return;
             }
         }
-        // The value of a state is a place of the state object, which is never moved out (D5 of
-        // `state-handles`).
-        let state_value = self.builder.state_value_spans.contains(&expr.span);
         let Some((source, borrowed)) = self.move_source(expr) else {
             return;
-        };
-        let source = match &expr.kind {
-            ExprKind::MemberAccess { target, .. } if state_value => {
-                format!("the value of the state '{}'", target)
-            }
-            _ => source,
         };
         let clone = self.is_clone(ty).then(|| match ty {
             Type::Nullable(_) => format!("{}?.clone()", expr),
@@ -11226,7 +11054,6 @@ impl TypeChecker {
         // A field of a whole owned struct local can be taken out by destructuring it (D7 of
         // `payload-patterns`).
         let destructure = match &expr.kind {
-            ExprKind::MemberAccess { .. } if state_value => None,
             ExprKind::MemberAccess {
                 target,
                 member,
@@ -11580,7 +11407,7 @@ impl TypeChecker {
             Type::Error | Type::Nullable(_) => true,
             _ => false,
         };
-        if field_or_variant || self.state_value_member(reached, member).is_some() {
+        if field_or_variant {
             return None;
         }
         // A property the struct lacks is read on its embedded field (D7 of `library-state`).
@@ -11748,11 +11575,6 @@ impl TypeChecker {
         };
         let base = self.peel_indirection_nodes(base);
         let body = match &reached {
-            // The value of a state handle (D5 of `state-handles`).
-            Type::Struct { .. } if state::state_handle(&reached).is_some() => {
-                let value = state::state_handle(&reached).expect("a handle").1.clone();
-                self.state_value_node(base, value, span)
-            }
             Type::Struct { id, arguments } => {
                 let index = self
                     .types
@@ -11920,10 +11742,6 @@ impl TypeChecker {
         let peeled_ty = peel_indirection(base_ty).clone();
         if self.reject_unimported_members(&peeled_ty, span) {
             return (Type::Error, None);
-        }
-        // The value of a state handle, typed by its own rule (D5 of `state-handles`).
-        if let Some((value, _)) = self.state_value_member(&peeled_ty, member) {
-            return (wrap(value), Some(true));
         }
         match &peeled_ty {
             Type::Struct { id, arguments } if self.members_visible(id) => {
@@ -12145,10 +11963,8 @@ impl TypeChecker {
                 let (base, _) = self.infer_place(target);
                 let (node, is_var) =
                     self.build_member_access(base, member, *is_safe_nav, expr.span);
-                // An enum variant is a fresh temporary rather than a field. Whether a state's
-                // value may be changed is the state rules' (D5 of `state-handles`).
+                // An enum variant is a fresh temporary rather than a field.
                 let writable = match is_var {
-                    _ if self.state_value_root(node).is_some() => true,
                     // A property read is a temporary, writable unless reached through a shared
                     // borrow (D6 of `core-library-in-prism`).
                     _ if self.builder.property_read_spans.contains(&expr.span) => true,
@@ -14129,7 +13945,6 @@ mod tests {
                     name_span: Span::dummy(),
                     type_parameters: Vec::new(),
                     marker: None,
-                    intrinsic: None,
                     fields: vec![
                         prism_ast::StructField {
                             annotations: Vec::new(),

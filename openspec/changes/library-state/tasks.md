@@ -27,8 +27,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 5. Remove the compiler's state (D8)
 
-- [ ] 5.1 Remove `crates/prism-typechecker/src/checker/state.rs`, `IntrinsicStruct` and its catalog, `ExpressionKind::StatePlace`, `BuiltinFunction::State*` (`crates/prism-typed-tree`), `crates/prism-mir/src/build/state.rs` and `StateOperation`, the state guards' `E5006`/`E5008` paths in `crates/prism-borrowck`, state handles and cell records in `crates/prism-codegen`, `intrinsic struct` and `intrinsic var` in `crates/prism-parser`, `prism-formatter` and `prism-abi`, and the old state entry points and cells in `crates/prism-compose`.
-- [ ] 5.2 Remove or rewrite every fixture of a REMOVED requirement; run `cargo test --workspace`.
+- [x] 5.1 Remove `crates/prism-typechecker/src/checker/state.rs`, `IntrinsicStruct` and its catalog, `ExpressionKind::StatePlace`, `BuiltinFunction::State*` (`crates/prism-typed-tree`), `crates/prism-mir/src/build/state.rs` and `StateOperation`, the state guards' `E5006`/`E5008` paths in `crates/prism-borrowck`, state handles and cell records in `crates/prism-codegen`, `intrinsic struct` and `intrinsic var` in `crates/prism-parser`, `prism-formatter` and `prism-abi`, and the old state entry points and cells in `crates/prism-compose`.
+- [x] 5.2 Remove or rewrite every fixture of a REMOVED requirement; run `cargo test --workspace`.
 
 ## 6. Records, timing and checks
 

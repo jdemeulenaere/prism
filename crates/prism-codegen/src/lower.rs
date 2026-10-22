@@ -2100,9 +2100,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Callee::Composer(operation) => {
                 self.composer_call(operation, arguments, parameters, destination, span)?
             }
-            Callee::State(operation) => {
-                self.state_call(*operation, arguments, type_arguments, destination, span)?
-            }
         }
         self.finish_call(target)
     }
@@ -2246,100 +2243,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     _ => "prism_compose_end_remember",
                 };
                 self.call_runtime(name, &[composer])?;
-            }
-        }
-        Ok(())
-    }
-
-    /// A call of a state operation (D19 of `state-handles`, D3 of `owned-state`): a direct call
-    /// of the compose runtime's state entry point with the state's word, loaded through the
-    /// borrow of the state object, the slot type record of the value type and, for a value
-    /// moving in or out, its address, followed by the failure test of D14: on a failure result,
-    /// a cold block calls `prism_compose_state_error` with the operation's location.
-    fn state_call(
-        &mut self,
-        operation: prism_mir::StateOperation,
-        arguments: &[Operand],
-        type_arguments: &[Type],
-        destination: &Place,
-        span: Span,
-    ) -> Result<(), BackendError> {
-        use prism_mir::StateOperation as Operation;
-        let value_type = type_arguments
-            .first()
-            .ok_or_else(|| BackendError::new("a state operation without its value type"))?
-            .clone();
-        // The word of the state object the first operand borrows.
-        let handle = |lowering: &mut Self| -> Result<Value, BackendError> {
-            let operand = arguments
-                .first()
-                .ok_or_else(|| BackendError::new("a state operation without its state"))?;
-            let pointer = match lowering.operand(operand, span)? {
-                Lowered::Scalar(pointer) => pointer,
-                Lowered::Memory(address) => {
-                    let pointer = lowering.pointer();
-                    lowering.builder.ins().load(pointer, aligned(), address, 0)
-                }
-                Lowered::Empty => return Err(BackendError::new("a state borrow without a word")),
-            };
-            Ok(lowering
-                .builder
-                .ins()
-                .load(types::I64, aligned(), pointer, 0))
-        };
-        let record = self.context.slot_type(&value_type)?;
-        let record = self.data(record);
-        let fail_on_zero = |lowering: &mut Self, result: Value| -> Result<(), BackendError> {
-            let failed = lowering.builder.ins().icmp_imm_s(IntCC::Equal, result, 0);
-            lowering.fail_if(failed, &[], span, |lowering, _, location| {
-                lowering.call_runtime("prism_compose_state_error", &location)?;
-                Ok(())
-            })
-        };
-        match operation {
-            Operation::Create => {
-                let value = self.slot_value(&arguments[0], &value_type, span)?;
-                let created = self.call_runtime("prism_compose_state_create", &[record, value])?[0];
-                fail_on_zero(self, created)?;
-                self.write_place(destination, Lowered::Scalar(created), false)?;
-            }
-            Operation::Read | Operation::BeginShared | Operation::BeginExclusive => {
-                let handle = handle(self)?;
-                let name = match operation {
-                    Operation::Read => "prism_compose_state_read",
-                    Operation::BeginShared => "prism_compose_state_begin_read",
-                    _ => "prism_compose_state_begin_edit",
-                };
-                let address = self.call_runtime(name, &[handle, record])?[0];
-                fail_on_zero(self, address)?;
-                self.write_place(destination, Lowered::Scalar(address), false)?;
-            }
-            Operation::Write | Operation::Put => {
-                let handle = handle(self)?;
-                let value = self.slot_value(&arguments[1], &value_type, span)?;
-                let name = match operation {
-                    Operation::Write => "prism_compose_state_write",
-                    _ => "prism_compose_state_put",
-                };
-                let status = self.call_runtime(name, &[handle, record, value])?[0];
-                fail_on_zero(self, status)?;
-            }
-            Operation::Take => {
-                let handle = handle(self)?;
-                let temporary = self.temporary(&value_type)?;
-                let status =
-                    self.call_runtime("prism_compose_state_take", &[handle, record, temporary])?[0];
-                fail_on_zero(self, status)?;
-                let value = self.read_location(Location::Memory(temporary), &value_type)?;
-                self.write_place(destination, value, false)?;
-            }
-            Operation::EndShared | Operation::EndExclusive => {
-                let handle = handle(self)?;
-                let name = match operation {
-                    Operation::EndShared => "prism_compose_state_end_read",
-                    _ => "prism_compose_state_end_edit",
-                };
-                self.call_runtime(name, &[handle, record])?;
             }
         }
         Ok(())

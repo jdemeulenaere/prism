@@ -111,7 +111,6 @@ pub(crate) fn needs_equality_glue(contents: &Type) -> bool {
 /// nullable in memory, whose values are passed by address.
 fn is_aggregate(ty: &Type) -> bool {
     match ty {
-        Type::Struct { id, .. } if id.intrinsic().is_some() => false,
         Type::Struct { .. } | Type::Enum { .. } => true,
         Type::Nullable(inner) => !is_pointer(inner),
         _ => false,
@@ -227,7 +226,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             | Type::Heap(inner)
             | Type::Rc(inner)
             | Type::Nullable(inner) => self.calls(inner),
-            Type::Struct { id, .. } if id.intrinsic().is_some() => Ok(false),
             _ if self.has_equality_operator(ty) => Ok(true),
             Type::Struct { .. } | Type::Enum { .. } => {
                 let layout = self.layout(ty)?;
@@ -418,7 +416,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 self.add_weight(inner, limit, weight)
             }
             Type::Nullable(inner) => Ok(count(weight, 1) && self.add_weight(inner, limit, weight)?),
-            Type::Struct { id, .. } if id.intrinsic().is_some() => Ok(count(weight, 1)),
             // A type's `equals` operator is one call (D16 of `operator-conventions`).
             _ if self.has_equality_operator(ty) => Ok(count(weight, 1)),
             Type::Struct { .. } | Type::Enum { .. } => {
@@ -698,12 +695,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                     let right = comparison.member(right, &payload)?;
                     comparison.part(inner, left, right)
                 })?;
-            }
-            // A one-word intrinsic struct, a state handle, compares its handle words.
-            Type::Struct { id, .. } if id.intrinsic().is_some() => {
-                let (left, right) = (left.scalar()?, right.scalar()?);
-                let equal = self.builder.ins().icmp(IntCC::Equal, left, right);
-                self.join(equal);
             }
             _ if self.has_equality_operator(ty) => self.call_equals(ty, left, right)?,
             Type::Struct { id, .. } => {

@@ -33,11 +33,6 @@ pub(crate) struct BodyBuilder {
     /// The number of closures opened in the body, so that a body without any skips deciding
     /// captures.
     opened_closures: usize,
-    /// The `s.value` nodes whose mutable use was reported, which are not reported again.
-    pub(crate) reported_state_values: HashSet<ExpressionId>,
-    /// The span of each `s.value` that is a place, so that a move out of it is reported as one
-    /// (`E4017`).
-    pub(crate) state_value_spans: HashSet<Span>,
     /// The element places reached through a shared `get` returning a borrow, by their
     /// dereference node, which a write switches to the `mut` `get` (D9 of
     /// `operator-conventions`).
@@ -84,8 +79,6 @@ impl BodyBuilder {
             closures: Vec::new(),
             loops: Vec::new(),
             opened_closures: 0,
-            reported_state_values: HashSet::new(),
-            state_value_spans: HashSet::new(),
             accessor_places: HashMap::new(),
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
@@ -189,15 +182,6 @@ impl BodyBuilder {
         self.closures
             .pop()
             .map(|closure| closure.captures)
-            .unwrap_or_default()
-    }
-
-    /// The name of binding `id`.
-    pub(crate) fn local_name(&self, id: LocalId) -> String {
-        self.body
-            .locals
-            .get(id)
-            .map(|local| local.name.clone())
             .unwrap_or_default()
     }
 

@@ -9,21 +9,20 @@
 //! (D15 of `borrowck-exclusivity`): a braced block's closing brace when it falls through, the
 //! jump's span for a `return`, `break` or `continue`, and otherwise the scope's own span.
 //!
-//! A guard of a state's flag (D3 of `owned-state`) is a local of the scope it ends with: where
-//! the scope ends, on every path, the call ending the guard takes the local's place of the drop.
-//! So is the record of a field access (D3 of `mutable-fields-through-references`): where its
+//! The record of a field access (D3 of `mutable-fields-through-references`) is a local of the
+//! scope it ends with: where its
 //! scope ends, its accesses end, or, on the way out of a body whose result can hold a borrow, are
 //! handed over to the caller (D5).
 
 use super::Builder;
 use crate::mir::{
-    Capture, LocalDeclaration, LocalId, LocalKind, Operand, Place, Rvalue, StateOperation,
-    StatementKind, TerminatorKind,
+    Capture, LocalDeclaration, LocalId, LocalKind, Operand, Place, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use prism_ast::Span;
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::Type;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A local owned by a scope.
 #[derive(Debug, Clone)]
@@ -33,8 +32,6 @@ struct ScopedLocal {
     moved: bool,
     /// Whether the local has storage markers (every local but the arguments).
     marked: bool,
-    /// For the local of a guard, the operation that ends it and the state's value type.
-    guard: Option<(StateOperation, Type)>,
     /// For the record of a field access, the accesses its end ends (D3 of
     /// `mutable-fields-through-references`).
     access: Option<AccessEnd>,
@@ -46,9 +43,6 @@ struct ScopedLocal {
 struct AccessEnd {
     start: LocalId,
     end: Option<LocalId>,
-    /// The local holding the borrow that took the accesses, when known: a guard local of the
-    /// same scope ends its guard, which reads it, before the accesses end.
-    holder: Option<LocalId>,
 }
 
 /// A scope: the locals it owns, in creation order, and the span its exit statements carry when
@@ -82,7 +76,6 @@ impl Scope {
             local,
             moved: false,
             marked: false,
-            guard: None,
             access: None,
         });
     }
@@ -150,33 +143,9 @@ impl Builder<'_> {
     pub(super) fn exit_scope(&mut self, index: usize, jump: Option<Span>) {
         let span = jump.unwrap_or(self.scopes[index].exit);
         let locals = self.scopes[index].locals.clone();
-        // A guard local holding a borrow of a guarded field (a state object in a `var` field)
-        // is created before the borrow's access record, but its end reads it: the record's
-        // accesses end right after the guard.
-        let guards: HashSet<LocalId> = locals
-            .iter()
-            .filter(|scoped| scoped.guard.is_some())
-            .map(|scoped| scoped.local)
-            .collect();
-        let mut after_guards: Vec<AccessEnd> = Vec::new();
         for scoped in locals.iter().rev() {
-            if let Some((end, value)) = &scoped.guard {
-                self.end_guard(scoped.local, *end, value, span);
-                let held = std::mem::take(&mut after_guards);
-                for access in held {
-                    if access.holder == Some(scoped.local) {
-                        self.end_access_record(access, span);
-                    } else {
-                        after_guards.push(access);
-                    }
-                }
-            }
             if let Some(access) = scoped.access {
-                if access.holder.is_some_and(|holder| guards.contains(&holder)) {
-                    after_guards.push(access);
-                } else {
-                    self.end_access_record(access, span);
-                }
+                self.end_access_record(access, span);
             }
             if !scoped.moved {
                 let ty = self.local_type(scoped.local).clone();
@@ -228,44 +197,9 @@ impl Builder<'_> {
             local,
             moved: false,
             marked: true,
-            guard: None,
             access: None,
         });
         self.push_statement(StatementKind::StorageLive(local), span);
-    }
-
-    /// A new local holding the state object borrow of a guard, owned by the scope at
-    /// `scope_index` and marked live: where that scope ends, `end` ends the guard on the
-    /// state of value type `value` (D3 of `owned-state`).
-    pub(super) fn new_guard_local(
-        &mut self,
-        ty: Type,
-        end: StateOperation,
-        value: Type,
-        scope_index: usize,
-        span: Span,
-    ) -> LocalId {
-        if self.current.is_none() {
-            return LocalId::RETURN;
-        }
-        let local = self.add_local(LocalDeclaration {
-            ty,
-            kind: LocalKind::Temporary,
-            mutable: false,
-            name: None,
-            binding: None,
-            parameter_kind: ParameterKind::Plain,
-            span,
-        });
-        self.scopes[scope_index].push(ScopedLocal {
-            local,
-            moved: false,
-            marked: true,
-            guard: Some((end, value)),
-            access: None,
-        });
-        self.push_statement(StatementKind::StorageLive(local), span);
-        local
     }
 
     /// A new access record owned by the scope at `scope_index`: where that scope ends, the
@@ -277,7 +211,6 @@ impl Builder<'_> {
         &mut self,
         scope_index: usize,
         range_start: Option<LocalId>,
-        holder: Option<LocalId>,
         span: Span,
     ) -> LocalId {
         let local = self.new_record_local(span);
@@ -285,19 +218,16 @@ impl Builder<'_> {
             Some(start) => AccessEnd {
                 start,
                 end: Some(local),
-                holder,
             },
             None => AccessEnd {
                 start: local,
                 end: None,
-                holder,
             },
         };
         self.scopes[scope_index].push(ScopedLocal {
             local,
             moved: false,
             marked: false,
-            guard: None,
             access: Some(access),
         });
         local
@@ -353,7 +283,6 @@ impl Builder<'_> {
             local,
             moved: false,
             marked: true,
-            guard: None,
             access: None,
         });
     }

@@ -511,7 +511,7 @@ impl Composer {
 
 impl Composer {
     /// Opens the window of a `remember` calculation that runs because its slot is missing or a
-    /// key changed: the calculation may create state cells, which the slot's value owns (D15 of
+    /// key changed: the calculation may create states, which the slot's value owns (D15 of
     /// `owned-state`).
     pub fn begin_remember(self) -> ComposeResult<()> {
         with_state(|state| {

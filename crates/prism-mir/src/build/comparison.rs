@@ -140,11 +140,7 @@ impl Builder<'_> {
     ) {
         let target_expression = self.expression(target);
         let (ty, target_span) = (target_expression.ty.clone(), target_expression.span);
-        if let ExpressionKind::StatePlace { handle } = target_expression.kind {
-            return self.lower_state_compound_assign(operator, handle, value, target_span, span);
-        }
-        // A part of a state's value is changed under an exclusive guard (D3 of `owned-state`).
-        let mut place = self.place_with_access(target, super::state::StateAccess::Exclusive);
+        let mut place = self.place(target);
         if self.may_repoint(target, value) {
             place = self.pin_referent(target, place, target_span);
         }
@@ -217,16 +213,7 @@ impl Builder<'_> {
     ) {
         let target_expression = self.expression(target);
         let (ty, target_span) = (target_expression.ty.clone(), target_expression.span);
-        if let ExpressionKind::StatePlace { handle } = target_expression.kind {
-            return self.lower_state_compound_through_function(
-                function,
-                handle,
-                value,
-                target_span,
-                span,
-            );
-        }
-        let place = self.place_with_access(target, super::state::StateAccess::Exclusive);
+        let place = self.place(target);
         let moved = function.mode == ReceiverMode::Consuming;
         // The receiver's borrow of a target reached through a guarded field ends its access
         // before the write takes its own (D6 of `mutable-fields-through-references`).
@@ -392,7 +379,6 @@ impl Builder<'_> {
         place_span: Span,
         span: Span,
     ) {
-        self.take_guard_read_by(&place);
         let tag = self.new_temporary(Type::Int, place_span);
         self.assign(Place::local(tag), Rvalue::Discriminant(place), place_span);
         let rvalue = Rvalue::Binary(

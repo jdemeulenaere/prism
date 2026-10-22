@@ -201,41 +201,6 @@ pub const CATALOG: &[Intrinsic] = &[
         "public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit",
         false,
     ),
-    // State objects (D2 of `state-handles`, D1 of `owned-state`). `value` is typed by its own
-    // rule: a copy for a `Copy` value type, a place otherwise, writable on `MutableState` only
-    // (D5 of `state-handles`).
-    entry(
-        COMPOSE_RUNTIME,
-        None,
-        "mutableStateOf",
-        BuiltinFunction::MutableStateOf,
-        "public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>",
-        false,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("State"),
-        "value",
-        BuiltinFunction::StateValue,
-        "public intrinsic val <T> State<T>.value: T",
-        true,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("MutableState"),
-        "value",
-        BuiltinFunction::StateValue,
-        "public intrinsic var <T> MutableState<T>.value: T",
-        true,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("MutableState"),
-        "update",
-        BuiltinFunction::StateUpdate,
-        "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
-        false,
-    ),
     // A replaced value kept for the compositions that read it (D13 of `library-state`): the
     // composition protocol, as `remember` is.
     entry(

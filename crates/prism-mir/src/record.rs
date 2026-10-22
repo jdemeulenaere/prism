@@ -133,8 +133,7 @@ impl GenericRecord {
             Callee::External(_)
             | Callee::Builtin(_)
             | Callee::Value(..)
-            | Callee::Composer(_)
-            | Callee::State(_) => {
+            | Callee::Composer(_) => {
                 None
             }
         }

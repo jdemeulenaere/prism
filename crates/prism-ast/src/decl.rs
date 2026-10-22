@@ -336,10 +336,6 @@ pub struct StructDecl {
     pub type_parameters: Vec<TypeParameter>,
     pub marker: Option<TypeMarker>,
     pub fields: Vec<StructField>,
-    /// The `intrinsic` modifier of a bundled library's `intrinsic struct`, which has no fields
-    /// and no constructor: the compiler provides its representation (D16 of
-    /// `compose-transform`).
-    pub intrinsic: Option<LibraryModifier>,
     pub span: Span,
 }
 
@@ -347,11 +343,6 @@ impl StructDecl {
     /// Whether it is annotated `@Keeper`.
     pub fn is_keeper(&self) -> bool {
         has_annotation(&self.annotations, KEEPER_ANNOTATION)
-    }
-
-    /// Whether the struct is an `intrinsic struct`.
-    pub fn is_intrinsic(&self) -> bool {
-        self.intrinsic.is_some()
     }
 }
 
@@ -627,8 +618,7 @@ impl Declaration {
         match self {
             Declaration::Function(f) => f.library,
             Declaration::ExtensionProperty(p) => p.library,
-            Declaration::Struct(s) => s.intrinsic,
-            Declaration::Enum(_) | Declaration::Var(_) => None,
+            Declaration::Struct(_) | Declaration::Enum(_) | Declaration::Var(_) => None,
         }
     }
 }
