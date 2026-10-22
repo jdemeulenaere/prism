@@ -1280,13 +1280,13 @@ impl Parser {
                     self.peek().span,
                 ));
             }
-            Some(Setter {
+            Some(Box::new(Setter {
                 parameter,
                 parameter_span,
                 parameter_type,
                 body,
                 span: set_span.merge(body_end),
-            })
+            }))
         } else if writable {
             return Err(ParseError::new(
                 format!(

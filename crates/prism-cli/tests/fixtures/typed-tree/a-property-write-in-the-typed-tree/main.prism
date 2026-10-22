@@ -1,0 +1,6 @@
+// expect: ok
+struct Counter { var n: Int }
+
+var Counter.count: Int get() = n set(value) { n = value }
+
+fun f(c: &Counter) { c.count = 2; c.count += 1 }

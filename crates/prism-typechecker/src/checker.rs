@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 
 mod operators;
 mod patterns;
+mod properties;
 mod state;
 
 /// The help of a type argument that cannot be inferred (`E4013`, D8 of `generics`).
@@ -702,6 +703,10 @@ pub struct TypeChecker {
     preinferred_places: HashMap<usize, (ExpressionId, bool, bool)>,
     /// How many names the checker made up for locals it synthesized (`index#1`).
     synthesized_names: usize,
+    /// The names of the writable extension properties the file declares or imports, so that
+    /// an assignment target looks a setter up only when one of its name exists (D4 of
+    /// `writable-extension-properties`).
+    setter_names: HashSet<String>,
     /// Unannotated private top-level declarations and extensions, and how far their inference is.
     inference: HashMap<InferenceKey, Inference>,
     /// Declarations already reported as depending on themselves (`E4013`).
@@ -833,6 +838,7 @@ impl TypeChecker {
             preinferred_arguments: HashMap::new(),
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
+            setter_names: HashSet::new(),
             inference: HashMap::new(),
             recursive_inference: HashSet::new(),
             own_extensions: HashMap::new(),
@@ -2616,7 +2622,7 @@ impl TypeChecker {
                     let property_ty = type_from_abi(ty, &type_parameters);
                     let symbol = Symbol::function_with_defaults(
                         name.clone(),
-                        Type::function(false, Vec::new(), property_ty),
+                        Type::function(false, Vec::new(), property_ty.clone()),
                         Vec::new(),
                         Vec::new(),
                         *visibility,
@@ -2624,8 +2630,46 @@ impl TypeChecker {
                         Span::dummy(),
                     )
                     .with_module(abi.module.clone())
-                    .with_type_parameters(type_parameters);
+                    .with_type_parameters(type_parameters.clone());
                     let key = (ReceiverKey::of(&receiver_ty), name.clone());
+                    // The setter of a writable property written in Prism, the extension
+                    // `name#set` taking the property's type, or `T` for `&T` (D2 and D8 of
+                    // `writable-extension-properties`).
+                    if *writable && builtin.is_none() {
+                        let parameter = match &property_ty {
+                            Type::Reference {
+                                mutable: false,
+                                inner,
+                            } => (**inner).clone(),
+                            other => other.clone(),
+                        };
+                        let setter_name = properties::setter_name(name);
+                        let symbol = Symbol::function_with_defaults(
+                            setter_name.clone(),
+                            Type::function(false, vec![parameter], Type::Unit),
+                            vec!["value".to_string()],
+                            vec![None],
+                            *visibility,
+                            abi.package.clone(),
+                            Span::dummy(),
+                        )
+                        .with_module(abi.module.clone())
+                        .with_type_parameters(type_parameters);
+                        let setter = Extension {
+                            mode: ReceiverMode::Shared,
+                            receiver: receiver_ty.clone(),
+                            module: abi.module.clone(),
+                            symbol,
+                            builtin: None,
+                            property: false,
+                            writable: false,
+                            context: None,
+                            is_operator: false,
+                        };
+                        let setter_key = (ReceiverKey::of(&receiver_ty), setter_name);
+                        self.ingest_extension(&abi.module, setter_key, setter);
+                        self.setter_names.insert(name.clone());
+                    }
                     let extension = Extension {
                         mode: ReceiverMode::Shared,
                         receiver: receiver_ty,
@@ -3137,6 +3181,12 @@ impl TypeChecker {
                 Declaration::ExtensionProperty(p) => {
                     if let Some(getter) = p.getter_function() {
                         self.register_extension_decl(&getter, true);
+                    }
+                    // A setter is the extension `name#set` (D8 of
+                    // `writable-extension-properties`).
+                    if let Some(setter) = p.setter_function() {
+                        self.register_extension_decl(&setter, false);
+                        self.setter_names.insert(p.name.clone());
                     }
                 }
                 _ => {}
@@ -3794,6 +3844,12 @@ impl TypeChecker {
                     if let Some(getter) = p.getter_function() {
                         self.check_function_body(&getter);
                     }
+                    // A setter is checked as the extension function it is (D3 of
+                    // `writable-extension-properties`).
+                    if let Some(setter) = p.setter_function() {
+                        self.check_setter_parameter(p);
+                        self.check_function_body(&setter);
+                    }
                 }
                 _ => {}
             }
@@ -3846,9 +3902,14 @@ impl TypeChecker {
                 }
                 // A getter is a function item; an intrinsic property has no code: its reads
                 // are lowered where they are.
-                Declaration::ExtensionProperty(_) => {
+                Declaration::ExtensionProperty(p) => {
                     if let Some(item) = file.items.remove(&decl.span()) {
                         items.push(item);
+                    }
+                    if let Some(setter) = &p.setter {
+                        if let Some(item) = file.items.remove(&setter.span) {
+                            items.push(item);
+                        }
                     }
                 }
             }
@@ -5967,7 +6028,15 @@ impl TypeChecker {
                     match self.type_name_member(base, member, target.span) {
                         Some((node, is_var)) => (node, self.ty(node), is_var),
                         None => {
-                            let (base_id, _) = self.infer_place(base);
+                            // A base inferred while looking for a setter is taken (D4 of
+                            // `writable-extension-properties`).
+                            let base_id = match self
+                                .preinferred_places
+                                .remove(&(base.as_ref() as *const Expr as usize))
+                            {
+                                Some((base_id, _, _)) => base_id,
+                                None => self.infer_place(base).0,
+                            };
                             // `s.value = v` writes the state through a runtime call (D5 of
                             // `state-handles`).
                             if let Some(state_target) =
@@ -5999,7 +6068,7 @@ impl TypeChecker {
                             ),
                             span,
                             help: Some(
-                                "an extension property is read-only: its getter computes its value"
+                                "its getter computes its value; to assign it, declare it 'var' with a setter after the getter, 'set(value) { ... }'"
                                     .to_string(),
                             ),
                         });
@@ -6161,6 +6230,18 @@ impl TypeChecker {
                 return statement;
             }
         }
+        // `r.name = v` calls the setter of a writable property (D4 of
+        // `writable-extension-properties`).
+        if let ExprKind::MemberAccess {
+            target: base,
+            member,
+            is_safe_nav: false,
+        } = &target.kind
+        {
+            if let Some(statement) = self.check_property_write(base, member, None, value, span) {
+                return statement;
+            }
+        }
         let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
         self.check_state_write(target_id, false, span);
 
@@ -6234,6 +6315,18 @@ impl TypeChecker {
         {
             if let Some(statement) =
                 self.check_indexed_set(indexed, indices, Some(operator), value, span)
+            {
+                return statement;
+            }
+        }
+        if let ExprKind::MemberAccess {
+            target: base,
+            member,
+            is_safe_nav: false,
+        } = &target.kind
+        {
+            if let Some(statement) =
+                self.check_property_write(base, member, Some(operator), value, span)
             {
                 return statement;
             }

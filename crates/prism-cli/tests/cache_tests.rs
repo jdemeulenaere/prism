@@ -283,6 +283,79 @@ fn a_property_s_type_is_part_of_the_abi() {
     );
 }
 
+/// The files of "A setter body is not part of the ABI" and "Adding a setter changes the ABI"
+/// (`compilation-and-abi`, D5 of `writable-extension-properties`): a library exporting a
+/// writable extension property, and an importer assigning it.
+const COUNT: &str = "package lib\npublic struct Counter { public var n: Int }\npublic var Counter.count: Int get() = n set(value) { n = value }\n";
+const COUNT_MAIN: &str = "package app\nimport /lib/count\nimport /prism/core\nfun main() { val c = Counter(0); c.count = 2; println(c.n) }\n";
+
+/// The ABI hash `prism abi <file>` prints, and its exported symbol lines.
+fn abi_of(workspace: &Workspace, file: &str) -> (String, Vec<String>) {
+    let output = workspace.run(&["abi", file]);
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    let hash = text
+        .lines()
+        .find_map(|line| line.strip_prefix("ABI Hash: "))
+        .expect("an ABI hash")
+        .to_string();
+    let symbols = text
+        .lines()
+        .filter(|line| line.starts_with("  public "))
+        .map(|line| line.trim().to_string())
+        .collect();
+    (hash, symbols)
+}
+
+/// compilation-and-abi: "A setter body is not part of the ABI".
+#[test]
+fn a_setter_body_is_not_part_of_the_abi() {
+    let workspace = Workspace::new(
+        "setter-body",
+        &[("lib/count.prism", COUNT), ("app/main.prism", COUNT_MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "2\n");
+    let (hash, symbols) = abi_of(&workspace, "lib/count.prism");
+    assert!(
+        symbols.contains(&"public var Counter.count: Int".to_string()),
+        "{:?}",
+        symbols
+    );
+    workspace.write(
+        "lib/count.prism",
+        &COUNT.replace("{ n = value }", "{ n = value + 1 }"),
+    );
+    assert_eq!(abi_of(&workspace, "lib/count.prism").0, hash);
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "3\n");
+    assert!(
+        explained.contains(&"checked lib/count.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
+/// compilation-and-abi: "Adding a setter changes the ABI".
+#[test]
+fn adding_a_setter_changes_the_abi() {
+    let read_only = "package lib\npublic struct Counter { public var n: Int }\npublic val Counter.count: Int get() = n\n";
+    let main = "package app\nimport /lib/count\nimport /prism/core\nfun main() { println(Counter(4).count) }\n";
+    let workspace = Workspace::new(
+        "setter-added",
+        &[("lib/count.prism", read_only), ("app/main.prism", main)],
+    );
+    workspace.explain("app/main.prism");
+    let (hash, _) = abi_of(&workspace, "lib/count.prism");
+    workspace.write("lib/count.prism", COUNT);
+    assert_ne!(abi_of(&workspace, "lib/count.prism").0, hash);
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked lib/count.prism", "checked app/main.prism"])
+    );
+}
+
 /// The files of "Changing a field default" and "A body edit beside a field default"
 /// (`compilation-and-abi`): a library exporting a struct whose field has a default, and an
 /// importer constructing it without that field.

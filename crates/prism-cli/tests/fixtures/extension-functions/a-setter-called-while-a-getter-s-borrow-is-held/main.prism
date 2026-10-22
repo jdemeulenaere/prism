@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Box<T> { var stored: T }
+
+var <T> Box<T>.value: &T get() = &stored set(value) { stored = value }
+
+fun main() { val b = Box("a"); val held = b.value; b.value = "b"; println(held) }

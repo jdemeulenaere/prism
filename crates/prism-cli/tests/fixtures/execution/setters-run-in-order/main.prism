@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Log { var n: Int }
+
+var Log.v: Int get() { println("get"); return n } set(value) { println("set $value"); n = value }
+
+fun main() { val l = Log(1); l.v += 2; l.v = 7 }

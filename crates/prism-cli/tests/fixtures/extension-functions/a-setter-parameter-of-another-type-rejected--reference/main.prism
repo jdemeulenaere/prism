@@ -1,0 +1,4 @@
+// expect: E4002
+struct Box<T> { var stored: T }
+
+var <T> Box<T>.value: &T get() = &stored set(value: &T) { }

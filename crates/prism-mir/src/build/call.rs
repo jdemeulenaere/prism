@@ -10,7 +10,7 @@ use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
     Argument, BorrowOrigin as TreeBorrowOrigin, BuiltinFunction, Call, Callee as TreeCallee,
     ConstructField, DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, NominalId,
-    SafeNavigationOrigin, Type, TypeTable, TypedFile,
+    SafeNavigationOrigin, SpelledOperator, Type, TypeTable, TypedFile,
 };
 
 /// A receiver that a call borrows: its place is evaluated before the written arguments and
@@ -249,6 +249,14 @@ impl Builder<'_> {
                 TreeCallee::Value(_) => "<value>".to_string(),
             };
             self.record_closure_argument(value, &callee_name, index);
+            // A setter's value is an assignment's: evaluated in a scope of its own, whose
+            // accesses end before the setter runs when it holds no borrow, so a getter lending
+            // the field the setter replaces no longer holds it (D6 of
+            // `mutable-fields-through-references`, D4 of `writable-extension-properties`).
+            if call.operator == Some(SpelledOperator::Assign) && index + 1 == count {
+                operands[index] = Some(self.isolated_argument(value, borrowed_by_default));
+                continue;
+            }
             operands[index] = Some(self.argument(value, borrowed_by_default));
         }
         if let Some(pending) = pending {
@@ -391,6 +399,21 @@ impl Builder<'_> {
             }
             _ => None,
         }
+    }
+
+    /// A written argument evaluated in a scope of its own when its type holds no borrow, so the
+    /// accesses taken while evaluating it end with it; otherwise as [`Self::argument`].
+    fn isolated_argument(&mut self, value: ExpressionId, borrowed_by_default: bool) -> Operand {
+        let expression = self.expression(value);
+        let (ty, span) = (expression.ty.clone(), expression.span);
+        if !holds_no_borrow(&ty) || self.current.is_none() {
+            return self.argument(value, borrowed_by_default);
+        }
+        let local = self.new_temporary(ty, span);
+        self.push_scope(span);
+        self.expression_into(Some(&Place::local(local)), value);
+        self.pop_scope();
+        Operand::Move(Place::local(local), span)
     }
 
     /// A written argument, in a temporary unless it is a constant that no default generator

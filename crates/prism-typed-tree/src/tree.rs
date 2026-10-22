@@ -699,6 +699,10 @@ pub enum SpelledOperator {
     IndexAssign,
     /// `a(...)` through `invoke`.
     Invoke,
+    /// `r.name = v` through a writable property's setter (D8 of
+    /// `writable-extension-properties`), which evaluates its value before the call as an
+    /// assignment does.
+    Assign,
 }
 
 impl SpelledOperator {
@@ -721,6 +725,7 @@ impl SpelledOperator {
             SpelledOperator::Index => "[]",
             SpelledOperator::IndexAssign => "[]=",
             SpelledOperator::Invoke => "()",
+            SpelledOperator::Assign => "=",
         }
     }
 }

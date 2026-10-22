@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Counter { var n: Int }
+
+var Counter.count: Int get() = n set(value) { n = value * 10 }
+
+fun main() { val c = Counter(0); c.count = 2; println(c.n); c.count += 1; println(c.n) }

@@ -390,7 +390,7 @@ pub struct ExtensionPropertyDecl {
     pub getter: Option<Getter>,
     /// The setter, `set(value) { ... }` or `set(value) = expression`; present exactly for a
     /// `var` property that is not intrinsic.
-    pub setter: Option<Setter>,
+    pub setter: Option<Box<Setter>>,
     pub span: Span,
 }
 

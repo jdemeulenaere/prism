@@ -1,0 +1,6 @@
+// expect: E4003
+struct Named { val id: Int, var name: String }
+
+var Named.title: String get() = name.clone() set(value) { name = value }
+
+var Named.code: Int get() = id set(value) { id = value }

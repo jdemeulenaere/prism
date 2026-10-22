@@ -13,15 +13,15 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 3. Checking (D2 to D4)
 
-- [ ] 3.1 In `crates/prism-typechecker/src/checker.rs`, check setter bodies as extension bodies with a shared receiver and one parameter (the property's type, or `T` for `&T`), not composable; register writable properties in the extension table with their setter.
-- [ ] 3.2 Type assignments and compound assignments whose target is a writable property as setter calls (a `PropertyWrite` node or a normalized call in `crates/prism-typed-tree/src/tree.rs`), keep `E4003` with help for properties without setters.
-- [ ] 3.3 Fixtures: "A property written through its setter", "A reference-typed property replaces its value", "A property assigned through a share", "A setter called while a getter's borrow is held", "A compound assignment through a getter lending a guarded field", "A compound assignment evaluates its receiver once", "A setter writes var fields through its shared receiver", "A setter parameter of another type rejected", "A property write in the typed tree".
+- [x] 3.1 In `crates/prism-typechecker/src/checker.rs`, check setter bodies as extension bodies with a shared receiver and one parameter (the property's type, or `T` for `&T`), not composable; register writable properties in the extension table with their setter.
+- [x] 3.2 Type assignments and compound assignments whose target is a writable property as setter calls (a normalized call marked `SpelledOperator::Assign` in `crates/prism-typed-tree/src/tree.rs`, D8), keep `E4003` with help for properties without setters.
+- [x] 3.3 Fixtures: "A property written through its setter", "A reference-typed property replaces its value", "A property assigned through a share", "A setter called while a getter's borrow is held", "A compound assignment through a getter lending a guarded field", "A compound assignment evaluates its receiver once", "A setter writes var fields through its shared receiver", "A setter parameter of another type rejected", "A property write in the typed tree".
 
 ## 4. ABI, lowering and code (D3, D5)
 
-- [ ] 4.1 Export setters in `crates/prism-abi/src/signature.rs` (presence and parameter type, hashed; `prism abi` prints `var`); ingest them for importers.
-- [ ] 4.2 Lower setter bodies and calls in `crates/prism-mir` and give setters symbols and function-table slots in `crates/prism-codegen`, so a reload swaps them.
-- [ ] 4.3 Fixtures: "A setter body is not part of the ABI", "Adding a setter changes the ABI", "Setters run in order", "A setter edit reaches the next assignment".
+- [x] 4.1 Export setters in `crates/prism-abi/src/signature.rs` (presence and parameter type, hashed; `prism abi` prints `var`); ingest them for importers.
+- [x] 4.2 Lower setter bodies and calls in `crates/prism-mir` and give setters symbols and function-table slots in `crates/prism-codegen`, so a reload swaps them.
+- [x] 4.3 Fixtures: "A setter body is not part of the ABI", "Adding a setter changes the ABI", "Setters run in order", "A setter edit reaches the next assignment".
 
 ## 5. Timing and checks
 

@@ -1,0 +1,45 @@
+module main
+struct main::Counter @2:1
+  field 0 var n: Int
+fun main::Counter.count(this): Int @4:1
+  local %0 this: &Counter (receiver)
+  copy: Int @4:32
+    field 0 n: Int @4:32
+      deref: Counter @4:32
+        local %0 this: &Counter @4:32
+fun main::Counter.count#set(this, value: Int): Unit @4:34
+  local %0 this: &Counter (receiver)
+  local %1 value: Int (parameter)
+  block: Unit @4:45
+    assign @4:47
+      target: field 0 n: Int @4:47
+        deref: Counter @4:47
+          local %0 this: &Counter @4:47
+      value: copy: Int @4:51
+        local %1 value: Int @4:51
+fun main::f(c: &Counter): Unit @6:1
+  local %0 c: &Counter (parameter)
+  local %1 receiver#1: &Counter (val)
+  block: Unit @6:20
+    expression @6:22
+      call operator = main::Counter.count#set: Unit @6:22
+        receiver: borrow (receiver): &Counter @6:22
+          deref: Counter @6:22
+            local %0 c: &Counter @6:22
+        argument value: literal 2: Int @6:32
+    expression @6:35
+      block: Unit @6:35
+        let %1 receiver#1 @6:35
+          borrow (written): &Counter @6:35
+            deref: Counter @6:35
+              local %0 c: &Counter @6:35
+        tail: call operator = main::Counter.count#set: Unit @6:35
+          receiver: borrow (receiver): &Counter @6:35
+            deref: Counter @6:35
+              local %1 receiver#1: &Counter @6:35
+          argument value: binary +: Int @6:35
+            call main::Counter.count: Int @6:35
+              receiver: borrow (receiver): &Counter @6:35
+                deref: Counter @6:35
+                  local %1 receiver#1: &Counter @6:35
+            literal 1: Int @6:46
