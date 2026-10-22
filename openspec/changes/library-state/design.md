@@ -73,7 +73,7 @@ Compose's observable list joins the library: `mutableStateListOf<T>(vararg eleme
 
 Rejected: **only replacement** (`items.value = items.value.plus(x)`): a copy of the list per change, and Compose's own answer is the observable list.
 
-*As implemented (apply).* `isEmpty()` is a function, as on `List<T>`; `set(index, element)` is a plain function with a shared receiver, as every change of the list is: the indexed-assignment convention requires a `mut` `set` operator (`operator-conventions`), which a list held by a `val` or captured by a composition's content could not call, so `list[i] = x` is not available (a follow-up: `set` operators with shared receivers for types that change through `var` fields); `remove(element: &T)` compares with `structurallyEqual`. The library writes its searches as loops over its own list, so `/prism/compose/runtime` imports only `/prism/core`. An element a cursor loop over a state list binds is a borrow returned by `next`, never durable (the list changes in place): `E4037` labels it and suggests `List<Rc<T>>`, as the todo app's `SnapshotStateList<Rc<Todo>>` does.
+*As implemented (apply).* `isEmpty()` is a function, as on `List<T>`; `set(index, element)` has a shared receiver, as every change of the list has, and since the review it is an `operator` (D15), so `list[i] = x` works on a list held by a `val` or a composition; `remove(element: &T)` compares with `structurallyEqual`. The library writes its searches as loops over its own list, so `/prism/compose/runtime` imports only `/prism/core`. An element a cursor loop over a state list binds is a borrow returned by `next`, never durable (the list changes in place): `E4037` labels it and suggests `List<Rc<T>>`, as the todo app's `SnapshotStateList<Rc<Todo>>` does.
 
 ### D5. `structurallyEqual`, a generic equality intrinsic (autonomous)
 
@@ -158,6 +158,12 @@ Rejected:
 Rejected: **leaving the borrow** (a `Copy` state value read into a local would hold the state against every later write in the block), and **copying every `&T` call result bound by `val`** (functions returning `&Int` keep returning a reference). **Compile-time cost.** One type test per unannotated binding.
 
 *Plain fix found while applying.* A call whose result may hold a borrow and whose receiver is reached through a guarded `var` field ended the receiver's access with the statement even when a `val` held the result (`val v = a.b.first`), so a use of `v` was `E5006`; the receiver's access now lasts as long as the binding, as the call's own does (references, "Returned Borrows Hand Their Accesses to the Caller", scenario "A receiver reached through a guarded field holds its access with the result").
+
+### D15. `set` operators may have a shared receiver (review, autonomous)
+
+`list[i] = v` on a `SnapshotStateList` needs the indexed-assignment convention, which required a `mut` `set` (`operator-conventions`), and a state list is held by a `val` or a composition. A type that changes through its `var` fields is written through any reference, as Kotlin writes through any reference, so `set`, like `get` and `next`, may now take a shared receiver; only a consuming `set` is `E4035`. `SnapshotStateList<T>.set` is an `operator`. The operators spec's scenario "set needs a mutable receiver" becomes "set does not consume its receiver", beside a new "A shared set writes through a val".
+
+Rejected: keeping the plain function `list.set(i, v)` (unlike Kotlin and Compose); a separate convention for shared writes. **Compile-time cost.** None: one receiver-mode test per declaration, as before.
 
 ### D16. A replaced value is dropped after the write (review, autonomous)
 

@@ -286,8 +286,9 @@ impl TypeChecker {
             | Convention::Contains
             | Convention::Iterator
             | Convention::HasNext => mode == ReceiverMode::Shared,
-            Convention::Get | Convention::Next => mode != ReceiverMode::Consuming,
-            Convention::Set => mode == ReceiverMode::Mutable,
+            // A shared `set` serves types that change through `var` fields, as a state list
+            // does (`library-state` D15).
+            Convention::Get | Convention::Next | Convention::Set => mode != ReceiverMode::Consuming,
             Convention::Invoke => true,
         };
         if !mode_ok {
@@ -295,10 +296,9 @@ impl TypeChecker {
                 Convention::Arithmetic | Convention::Unary => {
                     "has a shared or consuming receiver ('fun' or 'consuming fun')"
                 }
-                Convention::Get | Convention::Next => {
+                Convention::Get | Convention::Next | Convention::Set => {
                     "has a shared or 'mut' receiver ('fun' or 'mut fun')"
                 }
-                Convention::Set => "has a 'mut' receiver ('mut fun')",
                 _ => "has a shared receiver ('fun')",
             };
             return report(self, shape(required), None);

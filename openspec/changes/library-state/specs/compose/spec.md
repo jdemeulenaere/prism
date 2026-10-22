@@ -71,6 +71,13 @@ A write of a state MUST drop the value it replaces once the state holds the new 
 - **WHEN** `struct Item { val n: Int }`, `val S: MutableState<Item> = mutableStateOf(Item(1))` and `operator mut fun Item.drop() { if (n == 1) { println("drop 1, the state holds ${S.value.n}"); S.value = Item(3) } else { println("drop $n") } }` are declared and `fun main() { S.value = Item(2); println("after the write ${S.value.n}") }` runs with `--check-allocations`
 - **THEN** stdout is `drop 1, the state holds 2`, `drop 2`, `after the write 3` and `drop 3`, one per line, and the exit status is 0: the hook of the replaced value runs after the write, and its own write replaces the value again
 
+### Requirement: State List Elements Are Indexed
+A `SnapshotStateList<T>`'s `get` and `set` MUST be operators, so that `list[i]` reads an element and `list[i] = v` replaces one, through any reference to the list.
+
+#### Scenario: A state list element written by index
+- **WHEN** `compose fun First(s: &SnapshotStateList<Int>) { println("first ${s[0]}") }` is declared and `fun main() { val s = mutableStateListOf(1, 2); val c = composition { First(s) }; s[0] = 5; s[1] += 1; println(c.recompose()); println(s[1]) }` runs with `--check-allocations`
+- **THEN** stdout is `first 1`, `first 5`, `true` and `3`, one per line, and the exit status is 0
+
 ## MODIFIED Requirements
 
 ### Requirement: Creating a State

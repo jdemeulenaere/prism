@@ -167,15 +167,19 @@ A write or mutable borrow of a `var` field of `a[...]` MUST call the `mut` `get`
 - **THEN** stdout is `2`, and the exit status is 0: each write calls the shared `get`
 
 ### Requirement: Writing an Indexed Element Calls set
-`a[...] = v` MUST call `a.set(..., v)` when `set` is declared, a `mut fun` whose last parameter takes the value, and otherwise write through the `mut` `get`. `a[...] op= v` MUST call `set` with `get`'s element (copied out of a borrow) and `v` combined by `op`, each index evaluated once, or else update through the `mut` `get` in place.
+`a[...] = v` MUST call `a.set(..., v)` when `set` is declared, a shared or `mut` function whose last parameter takes the value, and otherwise write through the `mut` `get`. A shared `set` serves types that change through their `var` fields, as a state list does, so `a` may be a `val` or any reference. `a[...] op= v` MUST call `set` with `get`'s element (copied out of a borrow) and `v` combined by `op`, each index evaluated once, or else update through the `mut` `get` in place.
 
 #### Scenario: A matrix written through set
 - **WHEN** `struct Matrix { val columns: Int, var cells: List<Double> }`, `operator fun Matrix.get(row: Int, column: Int): Double = cells[row * columns + column]` and `operator mut fun Matrix.set(row: Int, column: Int, value: Double) { cells[row * columns + column] = value }` are declared and `fun f(m: &mut Matrix, k: Int) { m[0, 1] = 2.0; m[k, k] += 1.5 }` is checked
 - **THEN** the file typechecks: the first statement calls `set`, and the second evaluates `k` once for each index, calls `get`, adds `1.5` and calls `set`
 
-#### Scenario: set needs a mutable receiver
-- **WHEN** `operator fun Matrix.set(row: Int, column: Int, value: Double) {}` is declared
-- **THEN** the type checker emits `E4035`, saying that `set` has a `mut` receiver
+#### Scenario: A shared set writes through a val
+- **WHEN** `struct Row { var cells: List<Int> }`, `operator fun Row.get(index: Int): Int = cells[index]` and `operator fun Row.set(index: Int, value: Int) { cells[index] = value }` are declared and `fun main() { val row = Row(listOf(1, 2, 3)); row[0] = 10; row[2] += 5; println("${row[0]} ${row[1]} ${row[2]}") }` runs with `--check-allocations`
+- **THEN** stdout is `10 2 8`, and the exit status is 0
+
+#### Scenario: set does not consume its receiver
+- **WHEN** `operator consuming fun Matrix.set(row: Int, column: Int, value: Double) {}` is declared
+- **THEN** the type checker emits `E4035`, saying that `set` has a shared or `mut` receiver
 
 ### Requirement: Calling a Value Calls invoke
 A call whose callee is a value whose type, after its `&`, `&mut` and `Heap<T>` layers, is not a function type (a local, a parameter, a field, a top-level `val` or any expression) MUST call that type's `invoke` with the call's arguments, named arguments and defaults included. `invoke` MAY have any receiver mode and parameters.
@@ -254,3 +258,7 @@ Decisions from `operator-conventions` (part L1 of agreed item A4 of the post–M
 - **Typed tree and MIR: marked calls, accessor places and one loop shape** (D14). Operator uses are `Call` nodes marked with the operator spelled; an ordering use compares the call with `0`; `==` stays an equality node; an accessor place is `Deref` of a temporary holding the call, which borrows reborrow; a cursor loop is `ForIteration::Cursor`, lowered to a header calling `hasNext` and a body calling `next`. The borrow checker and the backend need nothing new. Rejected: an operator node in MIR, desugaring in the parser.
 - **Cost** (D3, D18). One table lookup per operator use that is not built in (two for an index place), a fixed check per declaration and a flag per type in Phase 1; `compile_timing`'s `operator-uses` shape keeps every stage linear.
 - **Review (archive).** A fresh review fixed `equals` being ignored by files importing the type's module (an importer took the flag only from reachable definitions, not from exported struct and enum symbols), and several diagnostics. User code now runs inside equality glue and the compose runtime, as in Compose: an `equals` reading or writing the state being written fails with the located `state accessed while borrowed`.
+
+Decision from `library-state`'s review (2026-10-22, logged in `docs/decisions-for-review.md`):
+
+- **A `set` operator may have a shared receiver** (D15 of `library-state`). A type that changes through its `var` fields, as Compose's `SnapshotStateList` does, is written through any reference, so its `set` takes a shared receiver and `list[i] = v` works on a `val` or a list a composition holds; only a consuming `set` is `E4035`. Rejected: a plain `set` function for such types (`list.set(i, v)`, unlike Kotlin), and a separate convention name.

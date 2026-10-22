@@ -289,11 +289,10 @@ public fun <T> SnapshotStateList<T>.clear() {
     prism_compose_observable_write(observer.word)
 }
 
-// Replaces the element at `index` with `element`. A shared receiver, as every change of the
-// list has: `list[index] = element` needs a `mut` `set` operator, which a list held by a `val`
-// or a composition could not call.
+// Replaces the element at `index` with `element`: `list[index] = element`. A shared receiver,
+// as every change of the list has, so a list held by a `val` or a composition is written too.
 @TrackCaller
-public fun <T> SnapshotStateList<T>.set(index: Int, element: T) {
+public operator fun <T> SnapshotStateList<T>.set(index: Int, element: T) {
     prism_compose_check_write()
     items[index] = element
     prism_compose_observable_write(observer.word)

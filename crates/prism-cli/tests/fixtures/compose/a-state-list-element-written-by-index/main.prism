@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+compose fun First(s: &SnapshotStateList<Int>) { println("first ${s[0]}") }
+
+fun main() {
+    val s = mutableStateListOf(1, 2)
+    val c = composition { First(s) }
+    s[0] = 5
+    s[1] += 1
+    println(c.recompose())
+    println(s[1])
+}
