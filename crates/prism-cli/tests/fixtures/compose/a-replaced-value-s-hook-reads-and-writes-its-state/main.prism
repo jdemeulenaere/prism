@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+struct Item { val n: Int }
+
+val S: MutableState<Item> = mutableStateOf(Item(1))
+
+operator mut fun Item.drop() {
+    if (n == 1) {
+        println("drop 1, the state holds ${S.value.n}")
+        S.value = Item(3)
+    } else {
+        println("drop $n")
+    }
+}
+
+fun main() {
+    S.value = Item(2)
+    println("after the write ${S.value.n}")
+}

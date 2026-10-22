@@ -149,12 +149,15 @@ private fun <T> State<T>.write(value: T) {
     replace(value)
 }
 
-// Replaces the value with `value` in new storage, keeping the old one for its readers, whom it
-// invalidates.
+// Replaces the value with `value` in new storage and invalidates the readers. The old value
+// is kept for the compositions that read it, or dropped once the state holds the new one,
+// outside any access to the state: a drop hook of the old value that reads the state sees the
+// new value, and one that writes it replaces it again.
 @TrackCaller
 private fun <T> State<T>.replace(value: T) {
-    keepForReaders(stored.clone(), observer.word)
+    val old = stored.clone()
     stored = Rc(value)
+    keepForReaders(old, observer.word)
     prism_compose_observable_write(observer.word)
 }
 

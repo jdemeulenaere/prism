@@ -64,6 +64,13 @@ Changing a state's value in place through `value` (a `mut fun` call or a mutable
 - **WHEN** `compose fun Count(s: &SnapshotStateList<Int>) { println("count ${s.size}") }` is declared and `fun main() { val s = mutableStateListOf(1); val c = composition { Count(s) }; s.add(2); println(c.recompose()); s.removeAt(0); println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `count 1`, `count 2`, `true`, `count 1` and `true`, one per line, and the exit status is 0
 
+### Requirement: A Replaced Value Is Dropped After the Write
+A write of a state MUST drop the value it replaces once the state holds the new one, outside any access to the state, so that a drop hook of the old value that reads the state sees the new value, and one that writes it replaces the value again.
+
+#### Scenario: A replaced value's hook reads and writes its state
+- **WHEN** `struct Item { val n: Int }`, `val S: MutableState<Item> = mutableStateOf(Item(1))` and `operator mut fun Item.drop() { if (n == 1) { println("drop 1, the state holds ${S.value.n}"); S.value = Item(3) } else { println("drop $n") } }` are declared and `fun main() { S.value = Item(2); println("after the write ${S.value.n}") }` runs with `--check-allocations`
+- **THEN** stdout is `drop 1, the state holds 2`, `drop 2`, `after the write 3` and `drop 3`, one per line, and the exit status is 0: the hook of the replaced value runs after the write, and its own write replaces the value again
+
 ## MODIFIED Requirements
 
 ### Requirement: Creating a State

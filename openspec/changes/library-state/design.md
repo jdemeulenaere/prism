@@ -159,6 +159,12 @@ Rejected: **leaving the borrow** (a `Copy` state value read into a local would h
 
 *Plain fix found while applying.* A call whose result may hold a borrow and whose receiver is reached through a guarded `var` field ended the receiver's access with the statement even when a `val` held the result (`val v = a.b.first`), so a use of `v` was `E5006`; the receiver's access now lasts as long as the binding, as the call's own does (references, "Returned Borrows Hand Their Accesses to the Caller", scenario "A receiver reached through a guarded field holds its access with the result").
 
+### D16. A replaced value is dropped after the write (review, autonomous)
+
+`State<T>.replace` assigned `stored = Rc(value)`, which drops the old share under the exclusive access the write holds (`mutable-fields-through-references`), so a drop hook of the old value that read its own state (through a top-level value) ended the program with `field accessed while borrowed`, and one that wrote it too. The library now takes a share of the old value first, assigns the new one (the old count stays above zero, so nothing is dropped under the access), then hands the old share to `keepForReaders`, which keeps it for the readers or drops it at once, outside any access, before the readers are invalidated. A hook so sees the new value and may write the state, whose nested write replaces the value again (compose, "A Replaced Value Is Dropped After the Write"). `update` goes through the same `replace`; `State`'s own drop hook was already outside any access to its fields.
+
+Rejected: keeping the run-time error (safe, but a Kotlin property write never fails this way); dropping the old value before storing the new one (a hook would see freed storage).
+
 ## Risks / Trade-offs
 
 - **[Writes in composable contexts become run-time errors]** → `E4031` caught `count.value += 1` in a composable body at compile time; now it is `state written during composition` when it runs. Compose reports neither statically.
