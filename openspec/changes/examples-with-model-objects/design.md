@@ -68,6 +68,7 @@ The sketch as written in Kotlin differs from Prism in three places, all outside 
 ## Risks / Trade-offs
 
 - **[Session snapshots]** → dumps keyed by text and kind are unchanged; `dump recompositions` sections name the same composables, and the counts are those `composable-arguments-outlive` pinned. Confirmed at apply: every session passed without a snapshot change.
+- **[Frames]** → `app_frame_timing` on an idle machine, against the examples at `e292d0f2` with the same binary run right before: frames that change nothing allocate nothing and live allocations stay constant (met); the counter's frame 0.003 ms median; the paced toggle's frame p99 4.08 ms (4.23 ms before), typing's recomposition median 2.089 ms (2.089 ms before) and frame p99 5.1 ms (5.3 ms before), the same three paced misses as before the change (the `ROADMAP.md` follow-up of `strong-skipping`); the first frame 48.8 ms cold (49.7 ms before), 5.2 ms warm.
 
 ## Migration Plan
 

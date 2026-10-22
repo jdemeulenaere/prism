@@ -6,7 +6,7 @@ It combines:
 - The **ergonomics and readability of Kotlin** (`fun`, `val`/`var`, `when`, expression bodies, null safety).
 - The **zero-cost safety and native performance of Rust** (value ownership, deterministic destruction, zero GC, zero hidden ARC, C++/Rust execution speed).
 - The **developer velocity of zero-config conventions and instant hot reload**.
-- Native, first-class compiler integration for **declarative tree transformations (Compose-style)** via the `compose` keyword and slot-table generational handles.
+- Native, first-class compiler integration for **declarative tree transformations (Compose-style)** via the `compose` keyword and a slot-table runtime.
 
 ---
 
@@ -47,7 +47,7 @@ See [`AGENTS.md`](AGENTS.md) for contributor and agent workflow guidelines.
 ### 4. First-Class `compose` Primitives & Hot Reload
 - The `compose` keyword (`compose fun`) is a native language modifier.
 - Recomposition keying, parameter change tracking, and slot-table tree reconciliation are intrinsic to the compiler and runtime.
-- State objects (`MutableState<T>`) are owned like any value and live in state holders, as Compose hoists state: composables take values and `attached` event callbacks, which capture states through generational handles, a runtime detail, and `NodeId` is a `Copy` ID.
+- State objects (`MutableState<T>`) are ordinary library values that model objects own (`struct CounterModel { val count: MutableState<Int> = mutableStateOf(0) }`); composables take references to them and event callbacks (`onClick: &() -> Unit`), whatever a composable is given outlives it, and `NodeId` is a `Copy` ID.
 
 ### 5. Two-Tier Native Execution Engine
 - **Tier 1 (Cranelift JIT & Dylib)**: Sub-second compilation (<15ms) directly into memory for instant scripting (`prism run`), unit tests, and function-pointer hot reloading during UI development.
@@ -59,10 +59,10 @@ See [`AGENTS.md`](AGENTS.md) for contributor and agent workflow guidelines.
 
 Milestones 1 and 2 are complete (2026-10-19). The bootstrap compiler, written in Rust, checks, formats and runs Prism programs, and runs reactive UI apps written as Jetpack Compose code, in a native window or headless, with hot reload that keeps their state:
 
-- **The language** of [`syntax`](openspec/specs/syntax/spec.md) and [`type-system`](openspec/specs/type-system/spec.md): structs, enums with payloads and `when` patterns, nullables, generics, extension functions, closures that own their captures, strings and templates, `Heap<T>` and `List<T>`, with value ownership checked by a borrow checker without lifetime annotations ([`ownership`](openspec/specs/ownership/spec.md), [`references`](openspec/specs/references/spec.md)).
-- **The tools:** `prism check` (with a per-user build cache), `prism fmt`, and `prism run`, which compiles a program with Cranelift in memory and reaches `main` in about 11 ms cold and 2 ms warm on a release build ([`execution`](openspec/specs/execution/spec.md), [`build-cache`](openspec/specs/build-cache/spec.md)); `--check-allocations` checks that every allocation, state cell, group and node is freed, and `--frame-stats` reports an app's frame times and allocations.
+- **The language** of [`syntax`](openspec/specs/syntax/spec.md) and [`type-system`](openspec/specs/type-system/spec.md): structs with field defaults and `var` fields writable through any reference, enums with payloads and `when` patterns, nullables, generics, extension functions and properties, closures that own their captures, `Rc<T>` shared references, strings and templates, `Heap<T>` and `List<T>`, with value ownership checked by a borrow checker without lifetime annotations ([`ownership`](openspec/specs/ownership/spec.md), [`references`](openspec/specs/references/spec.md)).
+- **The tools:** `prism check` (with a per-user build cache), `prism fmt`, and `prism run`, which compiles a program with Cranelift in memory and reaches `main` in about 11 ms cold and 2 ms warm on a release build ([`execution`](openspec/specs/execution/spec.md), [`build-cache`](openspec/specs/build-cache/spec.md)); `--check-allocations` checks that every allocation, observation record, group and node is freed, and `--frame-stats` reports an app's frame times and allocations.
 - **The library** in [`library/prism`](library/prism): `/prism/core`, `/prism/collections`, `/prism/system`, the compose runtime and the UI toolkit, as ordinary Prism files that the `prism` executable embeds and any workspace imports as `/prism/...`. There is no prelude: a file imports every library function it uses (`import /prism/core` for `println`, `import /prism/collections` for `listOf` and `map`), and only the built-in types and their members (`42.toString()`, `s.length`, `xs.size`) need no import; an unresolved library name gets help naming its import ([`standard-library`](openspec/specs/standard-library/spec.md)).
-- **Compose:** `compose fun`, `remember`, `key`, `mutableStateOf`, skipping of composables whose stable arguments did not change, and a toolkit after Compose's artifacts (`/prism/compose/ui`, `foundation`, `layout`, `material3`: `Column`, `Row`, `Box`, `Text`, `Button`, `Checkbox`, `TextField`, `Surface`, ordered `Modifier` chains, `16.dp`) ([`compose`](openspec/specs/compose/spec.md), [`ui`](openspec/specs/ui/spec.md), [`desktop`](openspec/specs/desktop/spec.md)).
+- **Compose:** `compose fun`, `remember`, `key`, `mutableStateOf` and `mutableStateListOf` (written in Prism), model objects remembered and passed by reference, callbacks as function references, skipping of composables whose arguments did not change (references compared by address), and a toolkit after Compose's artifacts (`/prism/compose/ui`, `foundation`, `layout`, `material3`: `Column`, `Row`, `Box`, `Text`, `Button`, `Checkbox`, `TextField`, `Surface`, ordered `Modifier` chains, `16.dp`) ([`compose`](openspec/specs/compose/spec.md), [`ui`](openspec/specs/ui/spec.md), [`desktop`](openspec/specs/desktop/spec.md)).
 - **Hot reload:** `prism run --watch` applies an edit at the program's next call or the app's next frame; a composable edit keeps every remembered value whose type did not change ([`hot-reload`](openspec/specs/hot-reload/spec.md)).
 - **Example apps** under [`examples/apps`](examples/apps): a counter and a todo list, verified by scripted sessions under the allocation check, and a tour of the toolkit in [`examples/demo/ui`](examples/demo/ui/ui.prism). A click of the counter takes 0.003 ms and toggling an item of a 1,000-item list 2.3 ms at the 99th percentile, headless on a release build, with no allocation left behind after any frame ([`example-apps`](openspec/specs/example-apps/spec.md)).
 
@@ -74,8 +74,8 @@ Milestones 1 and 2 are complete (2026-10-19). The bootstrap compiler, written in
 
 The example apps' sources:
 
-- [`examples/apps/counter/main.prism`](examples/apps/counter/main.prism): a button counting its clicks and a reset button, in one file.
-- [`examples/apps/todo/`](examples/apps/todo): a todo list split as an app would be: its items, filters and state holder in [`model.prism`](examples/apps/todo/model.prism), its screen (adding, checking, filtering and removing items) in [`screen.prism`](examples/apps/todo/screen.prism), and its entry points [`main.prism`](examples/apps/todo/main.prism) and [`large.prism`](examples/apps/todo/large.prism) (1,000 items).
+- [`examples/apps/counter/main.prism`](examples/apps/counter/main.prism): a button counting its clicks and a reset button, calling the methods of a remembered `CounterModel`, in one file.
+- [`examples/apps/todo/`](examples/apps/todo): a todo list split as an app would be: its model objects (`Todo` with `toggle`, a `TodoList` of shared items with `add` and `remove`) and filters in [`model.prism`](examples/apps/todo/model.prism), its screen (adding, checking, filtering and removing items, each row toggling its item with `{ todo.toggle() }`) in [`screen.prism`](examples/apps/todo/screen.prism), and its entry points [`main.prism`](examples/apps/todo/main.prism) and [`large.prism`](examples/apps/todo/large.prism) (1,000 items).
 - [`examples/demo/ui/ui.prism`](examples/demo/ui/ui.prism): a tour of the toolkit's components and modifiers.
 - [`examples/run/main.prism`](examples/run/main.prism): a plain program without UI, using the language's features.
 
@@ -114,7 +114,7 @@ Frame times and allocations of the 1,000-item list:
 
 Plain programs run the same way, for example `./target/release/prism run examples/run/main.prism`. The other commands are `prism check <path>` and `prism fmt <path>`; `prism help` lists them all.
 
-Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Rows that take a borrowed item skip while it is unchanged, but adding or removing an item reruns every row once, since a list has no per-element versions yet. The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
+Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Model objects are structs whose methods are extension functions (no `class`, no member functions, field types written out), there are no delegated properties (`var count by remember { ... }`), and a cycle of `Rc` shares leaks (the allocation check reports it; no `Weak<T>` yet). The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
