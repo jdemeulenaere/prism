@@ -414,12 +414,45 @@ fn place_root(body: &Body, types: &TypeTable, place: &Place) -> PlaceRoot {
         if *projection == Projection::View {
             return PlaceRoot::Unknown;
         }
+        // A part reached through a `var` field may change by a write through any reference,
+        // which no version records (D10 of `mutable-fields-through-references`).
+        if is_var_field(types, &ty, *projection) {
+            return PlaceRoot::Unknown;
+        }
         match prism_mir::projection_type(&ty, *projection, types) {
             Some(next) => ty = next,
             None => return PlaceRoot::Unknown,
         }
     }
     root
+}
+
+/// Whether `projection` of a value of type `ty` is a `var` field.
+pub(crate) fn is_var_field(types: &TypeTable, ty: &Type, projection: Projection) -> bool {
+    let (Projection::Field(index), Type::Struct { id, .. }) = (projection, ty) else {
+        return false;
+    };
+    types
+        .struct_fields(id)
+        .and_then(|fields| fields.get(index))
+        .is_some_and(|(_, is_var, _)| *is_var)
+}
+
+/// Whether `place` of `body` is reached through a `var` field.
+pub(crate) fn crosses_var_field(body: &Body, types: &TypeTable, place: &Place) -> bool {
+    let Some(mut ty) = body.locals.get(place.local).map(|local| local.ty.clone()) else {
+        return false;
+    };
+    for projection in &place.projections {
+        if is_var_field(types, &ty, *projection) {
+            return true;
+        }
+        match prism_mir::projection_type(&ty, *projection, types) {
+            Some(next) => ty = next,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// The version source of a borrow of `place` in `body`.

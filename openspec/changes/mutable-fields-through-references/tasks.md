@@ -28,8 +28,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 5. Compose identities (D10)
 
-- [ ] 5.1 In `crates/prism-compose-transform/src/identity.rs`, give no identity to borrows whose projections cross a `var` field of a remembered value, a top-level value or a borrowed parameter, and make borrows of a top-level value's `var` fields uncertain instead of static (`rewrite.rs`).
-- [ ] 5.2 Fixture: "A part reached through a var field has no identity".
+- [x] 5.1 In `crates/prism-compose-transform/src/identity.rs`, give no identity to borrows whose projections cross a `var` field of a remembered value, a top-level value or a borrowed parameter, and make borrows of a top-level value's `var` fields uncertain instead of static (`rewrite.rs`).
+- [x] 5.2 Fixture: "A part reached through a var field has no identity".
 
 ## 6. Records, timing and checks
 

@@ -736,11 +736,14 @@ impl<'a> Rewriter<'a> {
                 place: borrowed,
                 ..
             } if borrowed.projections.first() == Some(&Projection::Deref) => {
+                // A part reached through a `var` field may be written through any reference
+                // (D10 of `mutable-fields-through-references`).
                 if self.sources.get(&borrowed.local) == Some(&Source::TopLevelReference)
                     && !borrowed
                         .projections
                         .iter()
                         .any(|projection| matches!(projection, Projection::Index(_)))
+                    && !crate::identity::crosses_var_field(&self.body, self.types, borrowed)
                 {
                     Some(Source::Static)
                 } else if borrowed.projections.len() == 1
@@ -2048,6 +2051,30 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                     }
                 }
                 StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+                StatementKind::BeginAccess {
+                    place: p,
+                    record,
+                    holder,
+                    ..
+                } => {
+                    place(p, &shift);
+                    shift(record);
+                    if let Some(holder) = holder {
+                        shift(holder);
+                    }
+                }
+                StatementKind::AccessDepth { record, holder } => {
+                    shift(record);
+                    if let Some(holder) = holder {
+                        shift(holder);
+                    }
+                }
+                StatementKind::EndAccesses { start, end, .. } => {
+                    shift(start);
+                    if let Some(end) = end {
+                        shift(end);
+                    }
+                }
             }
         }
         match &mut block.terminator.kind {
