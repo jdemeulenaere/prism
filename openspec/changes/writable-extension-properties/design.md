@@ -62,7 +62,7 @@ An exported `var` property records its setter's presence and parameter type in i
 
 ### D6. Costs (autonomous summary)
 
-Compile time: one clause per declaration, one lookup per assignment target, linear; the `extension-properties` shape gains a write and a compound assignment per function. Run time: an assignment is one call; a compound assignment two. Measured while applying (release build, `extension-properties` shape with a write and two compound assignments per function, one of them through a getter lending a guarded field): type checking 8.5, 33.9 and 149.0 ms at 256, 1,024 and 4,096 functions (×4.0 and ×4.4 per ×4), MIR 6.0, 24.1 and 110.8 ms; the compose stage's ×5.7 at the largest size is the per-access cost of guarded fields this packet does not touch (see the compose-stage timing fix that follows it).
+Compile time: one clause per declaration, one lookup per assignment target, linear; the `extension-properties` shape gains a write and a compound assignment per function. Run time: an assignment is one call; a compound assignment two. Measured while applying (release build, `extension-properties` shape with a write and two compound assignments per function, one of them through a getter lending a guarded field): type checking 8.5, 33.9 and 149.0 ms at 256, 1,024 and 4,096 functions (×4.0 and ×4.4 per ×4), MIR 6.0, 24.1 and 110.8 ms; the compose stage's ×5.7 at the largest size was the compose transform copying the whole file, a plain fix after this packet (`fb196815`), after which the stage takes 0.1, 0.3 and 1.3 ms.
 
 ### D7. A compound assignment binds its receiver once (autonomous, apply)
 
