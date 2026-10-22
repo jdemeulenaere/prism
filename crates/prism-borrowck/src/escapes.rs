@@ -429,6 +429,22 @@ impl Escapes<'_> {
             return None;
         };
         let note = match widening.reason {
+            // A share read past a `var` field is not taken where the closure is built, which
+            // would miss a later write of the field; a share of a value holding the field is
+            // (D4 of `shared-references`).
+            WideningReason::VariableField if matches!(path_type, Type::Rc(_)) => {
+                let holder = widening
+                    .projections
+                    .split_last()
+                    .and_then(|(_, rest)| prism_typed_tree::path_type(ty, rest, types));
+                Some(match holder {
+                    Some(holder) => format!(
+                        "a closure takes a share read through a 'var' field only from an 'Rc' holding the field, and reads the field when it runs: keep the '{}' in an 'Rc' for the closure to see later writes of '{}'",
+                        holder, path
+                    ),
+                    None => "a closure takes a share read through a reference only when no 'var' field is on the way".to_string(),
+                })
+            }
             WideningReason::VariableField => Some(
                 "a closure copies a field read through a reference only when the field is a 'val'"
                     .to_string(),

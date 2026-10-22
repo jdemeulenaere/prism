@@ -1417,8 +1417,8 @@ fn guarded_field_accesses(n: usize) -> String {
 
 /// `n` functions whose owning closures capture paths through shares (D4 of
 /// `shared-references`): a share of a reference's `Rc`, of a `val` field holding one, of one
-/// past a guarded field and of a whole binding, beside a copied path, each found by one test per
-/// captured path.
+/// before a guarded field read through it when the closure runs and of a whole binding, beside a
+/// copied path, each found by one test per captured path.
 fn shared_captures(n: usize) -> String {
     let mut source = String::from(
         "import /prism/core\n\
@@ -1429,16 +1429,17 @@ fn shared_captures(n: usize) -> String {
     for i in 0..n {
         writeln!(
             source,
-            "fun f{i}(c: &Rc<Todo>, b: &Board, t: Rc<Todo>): Button {{\n    \
+            "fun f{i}(c: &Rc<Todo>, b: &Board, s: &Rc<Board>, t: Rc<Todo>): Button {{\n    \
              val k = Button({{ c.done = !c.done; println(t.title) }})\n    \
              k.onClick()\n    \
-             return Button({{ println(b.current.title + b.next.title); println(b.id + {i}) }})\n}}"
+             return Button({{ println(b.current.title + s.next.title); println(b.id + {i}) }})\n}}"
         )
         .unwrap();
     }
     source.push_str(
         "fun main() {\n    val t = Rc(Todo(\"a\", false))\n    \
-         val b = Board(t.clone(), t.clone(), 1)\n    f0(t, b, t.clone()).onClick()\n}\n",
+         val b = Board(t.clone(), t.clone(), 1)\n    val s = Rc(Board(t.clone(), t.clone(), 2))\n    \
+         f0(t, b, s, t.clone()).onClick()\n}\n",
     );
     source
 }

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Owning Closures Take Shares of the Paths They Capture
-A closure that owns its captures and reads a path of a `val` binding through an `Rc` MUST take, where it is built, a share of the first `Rc` on the path (the binding, a field holding one, or a reference's referent), instead of owning the binding or holding a borrow, and MUST read the rest of the path through it when it runs. The binding MUST stay usable, and the closure MUST hold no borrow for that path.
+A closure that owns its captures and reads a path of a `val` binding through an `Rc` MUST take, where it is built, a share of the first `Rc` on the path (the binding, a field holding one, or a reference's referent) when no `var` field comes before it ("A Share Is Taken Once per Rc and Before Var Fields"), instead of owning the binding or holding a borrow, and MUST read the rest of the path through it when it runs. The binding MUST stay usable, and the closure MUST hold no borrow for that path.
 
 #### Scenario: An escaping closure takes a share through a reference
 - **WHEN** `struct Counter { var n: Int }` and `fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }` are declared and `fun main() { val c = Rc(Counter(0)); val click = clicker(c); click(); click(); println(c.n) }` runs with `--check-allocations`
@@ -11,12 +11,16 @@ A closure that owns its captures and reads a path of a `val` binding through an 
 - **WHEN** `struct Todo { val title: String, var done: Bool }`, `fun Todo.toggle() { done = !done }` and `struct Button { val onClick: () -> Unit }` are declared and `fun main() { val t = Rc(Todo("a", false)); val b = Button({ t.toggle() }); b.onClick(); println(t.done) }` runs with `--check-allocations`
 - **THEN** stdout is `true`, and the exit status is 0
 
-### Requirement: A Share Is Taken Once per Rc and Past Guarded Fields
-An owning closure MUST take one share for every path it reads through the same `Rc`, and a share of an `Rc` reached past a guarded field (through a shared reference or a share) MUST read that field once, under a shared access held while the share is taken. A `var` binding MUST NOT be shared but taken by the rules for any `var` (`E4028`).
+### Requirement: A Share Is Taken Once per Rc and Before Var Fields
+An owning closure MUST take one share for every path it reads through the same `Rc`, and MUST NOT take a share of an `Rc` reached past a `var` field, which a later write may re-point: the share MUST be of an `Rc` before the path's first `var` field, through which the closure reads that field when it runs, as a Kotlin lambda reads a property. A path with no `Rc` before its first `var` field MUST be taken by the rules for paths through no share. A `var` binding MUST NOT be shared but taken by the rules for any `var` (`E4028`).
 
-#### Scenario: One share per Rc, past a guarded field too
-- **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }` are declared and `prism dump-typed-tree` runs on `fun watch(b: &Board): () -> String = { b.current.title + b.next.title + b.current.title + b.id.toString() }`
-- **THEN** the closure's captures print as `share b.current`, `share b.next` and `copy b.id`, and a `main` that builds `Board(Rc(Todo("a")), Rc(Todo("b")), 7)`, calls `watch` on it, then sets `next` to `Rc(Todo("c"))` and prints the closure's result prints `aba7` with `--check-allocations`, the share of `b.next` having been taken when the closure was built
+#### Scenario: One share per Rc, read past a var field when it runs
+- **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }` are declared and `prism dump-typed-tree` runs on `fun watch(b: &Board, s: &Rc<Board>): () -> String = { b.current.title + s.next.title + b.current.title + b.id.toString() }`
+- **THEN** the closure's captures print as `share b.current`, `copy b.id` and `share *s`, and a `main` that builds `Board(Rc(Todo("a")), Rc(Todo("x")), 7)` and `Rc(Board(Rc(Todo("y")), Rc(Todo("b")), 0))`, calls `watch` on them, then sets the share's `next` to `Rc(Todo("c"))` and prints the closure's result prints `aca7` with `--check-allocations`: the closure reads `next` through its share when it runs
+
+#### Scenario: A share past a var field of a borrowed value is not taken
+- **WHEN** the `Todo` and `Board` above are declared and `fun watch(b: &Board): () -> String = { b.next.title.clone() }` is checked
+- **THEN** the borrow checker emits `E5007` for the reference `b`, with a note that a closure takes a share read through a `var` field only from an `Rc` holding the field (keep the `Board` in an `Rc`) and help cloning `b.next` into a `val` before the closure; and an owning closure reading `board.next.title` of a local `val board: Board` owns `board`, so a later `board.next = Rc(Todo("c"))` is `E5001`
 
 #### Scenario: A nested closure's share is shared by its parent
 - **WHEN** `struct Todo { val title: String }`, `struct Board { val current: Rc<Todo> }` and `struct Button { val onClick: () -> Unit }` are declared and `fun outer(b: &Board): Button = Button({ val inner = Button({ println(b.current.title) }); inner.onClick() })` and `fun main() { val o = outer(Board(Rc(Todo("a")))); o.onClick() }` run with `--check-allocations`

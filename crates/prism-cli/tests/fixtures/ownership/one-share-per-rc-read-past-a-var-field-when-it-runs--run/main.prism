@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Todo { val title: String }
+
+struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }
+
+fun watch(b: &Board, s: &Rc<Board>): () -> String = { b.current.title + s.next.title + b.current.title + b.id.toString() }
+
+fun main() {
+    val board = Board(Rc(Todo("a")), Rc(Todo("x")), 7)
+    val shared = Rc(Board(Rc(Todo("y")), Rc(Todo("b")), 0))
+    val w = watch(board, shared)
+    shared.next = Rc(Todo("c"))
+    println(w())
+}

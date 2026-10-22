@@ -305,15 +305,18 @@ impl<'a> Graph<'a> {
             reborrowed: false,
         };
         let mut through_shared_reference = false;
-        for (position, &node) in chain.iter().enumerate().rev() {
+        for &node in chain.iter().rev() {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
                     // A share's contents are read like a shared reference's referent; an owning
                     // closure takes a share of the first `Rc` on the path (D4 of
                     // `shared-references`).
+                    // A share past a `var` field is not taken: the field may be re-pointed
+                    // after the closure is built, which a share of its old value would not see,
+                    // while a Kotlin lambda reads the field when it runs.
                     Type::Rc(_) => {
-                        if entry.share.is_none() {
+                        if entry.share.is_none() && !entry.variable_field {
                             entry.share = Some(entry.projections.clone());
                         }
                         through_shared_reference = true;
@@ -340,11 +343,6 @@ impl<'a> Graph<'a> {
                     if through_shared_reference && self.types.is_guarded_field(nominal, *index) {
                         let mut cut = entry.projections.clone();
                         cut.push(CaptureProjection::Field(*index));
-                        // An `Rc` reached past the field is shared by an owning closure, which
-                        // reads the field once where it is built (D4 of `shared-references`).
-                        if entry.share.is_none() {
-                            entry.share = self.share_past(&chain[..position], cut.clone());
-                        }
                         entry.cut = Some(cut);
                         break;
                     }
@@ -368,27 +366,6 @@ impl<'a> Graph<'a> {
         self.paths[closure].push(entry);
         self.chain = chain;
         true
-    }
-
-    /// The path to the first `Rc` that the rest of a place chain, `rest` from its innermost node
-    /// outward, reads through after `path`, through fields and boxes.
-    fn share_past(
-        &self,
-        rest: &[ExpressionId],
-        mut path: Vec<CaptureProjection>,
-    ) -> Option<Vec<CaptureProjection>> {
-        for &node in rest.iter().rev() {
-            match &self.body.expressions[node].kind {
-                ExpressionKind::Field { index, .. } => path.push(CaptureProjection::Field(*index)),
-                ExpressionKind::Deref { pointer } => match &self.body.expressions[*pointer].ty {
-                    Type::Heap(_) => path.push(CaptureProjection::Deref),
-                    Type::Rc(_) => return Some(path),
-                    _ => return None,
-                },
-                _ => return None,
-            }
-        }
-        None
     }
 
     /// Records the innermost closure being walked as reading the whole binding `local`.

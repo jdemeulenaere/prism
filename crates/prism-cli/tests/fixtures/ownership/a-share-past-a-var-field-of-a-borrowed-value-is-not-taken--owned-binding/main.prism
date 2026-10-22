@@ -1,0 +1,13 @@
+// expect: E5001
+struct Todo { val title: String }
+
+struct Board { val current: Rc<Todo>, var next: Rc<Todo>, val id: Int }
+
+struct Button { val onClick: () -> String }
+
+fun f(): Button {
+    val board = Board(Rc(Todo("a")), Rc(Todo("b")), 7)
+    val button = Button({ board.next.title.clone() })
+    board.next = Rc(Todo("c"))
+    return button
+}
