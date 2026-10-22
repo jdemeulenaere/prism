@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Inner { val names: List<String> }
+struct Item { var inner: Heap<Inner> }
+struct Bag { var items: List<Item> }
+// The callee walks the box's list through `t`; the write replaces the box's contents.
+fun show(t: &Item, b: &Bag) { for (s in t.inner.names) { *b.items[0].inner = Inner(listOf()); println(s) } }
+fun main() { val bag = Bag(listOf(Item(Heap(Inner(listOf("a")))))); show(bag.items[0], bag) }

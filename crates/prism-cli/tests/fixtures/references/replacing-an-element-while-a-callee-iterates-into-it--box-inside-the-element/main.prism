@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Inner { val names: List<String> }
+struct Item { val inner: Heap<Inner> }
+struct Bag { var items: List<Item> }
+// The loop walks a list in a box owned by the element the write replaces.
+fun f(a: &Bag, b: &Bag) {
+    for (x in a.items[0].inner.names) { b.items[0] = Item(Heap(Inner(listOf()))); println(x) }
+}
+fun main() { val bag = Bag(listOf(Item(Heap(Inner(listOf("a", "b")))))); f(bag, bag) }

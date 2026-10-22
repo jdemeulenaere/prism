@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<List<String>> }
+fun f(a: &Bag, b: &Bag) {
+    for (x in a.items[0]) { b.items[0].clear(); println(x) }
+}
+fun main() { val bag = Bag(listOf(listOf("a"))); f(bag, bag) }

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Item { val names: List<String> }
+mut fun Item.reset() { *this = Item(listOf()) }
+struct Bag { var items: List<Item> }
+// `reset` replaces the element `t` is: its receiver takes `b.items` exclusively.
+fun show(t: &Item, b: &Bag) { for (s in t.names) { b.items[0].reset(); println(s) } }
+fun main() { val bag = Bag(listOf(Item(listOf("a", "b")))); show(bag.items[0], bag) }

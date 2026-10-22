@@ -9,11 +9,13 @@
 //!   access to each guarded field its place crosses, the innermost of each run of fields
 //!   between two indirections (a dereference or an element), since a run's inner fields lie in
 //!   its outer ones' memory. A mutable borrow through a shared layer (a shared reference, or a
-//!   capture through one) takes the last of them exclusive, or, past an indirection after it,
-//!   an exclusive access to the borrowed place itself; one through no shared layer takes none,
-//!   the borrow checker seeing its conflicts (D4);
+//!   capture through one) takes the last of them exclusive, even past an indirection after it
+//!   (an element of the field's list, its box's contents), since a borrow reaching that place
+//!   through the field's value in another body holds an access to the field only; one through
+//!   no shared layer takes none, the borrow checker seeing its conflicts (D4);
 //! - a write of a value that owns memory through a shared layer, past a guarded field, takes an
-//!   exclusive access to the written place for the write alone, the old value's drop included.
+//!   exclusive access to the written field, or to the last guarded field before it when it is
+//!   an element or a box's contents, for the write alone, the old value's drop included.
 //!
 //! An access is recorded in an `Int` local of the scope that holds the borrow: the statement's,
 //! or the block of the binding the borrow, or the call whose result it is, initializes. The
@@ -107,21 +109,31 @@ impl Builder<'_> {
             Use::Borrow { mutable: false } => accesses,
             // Through no shared layer, the borrow checker sees every conflict (D4).
             _ if !shared_layer => Vec::new(),
+            // A mutable borrow of a place past an indirection after the last guarded field (an
+            // element of its list, its box's contents) may replace what other borrows reach
+            // through that field's value, which hold an access to the field, not to the place:
+            // a borrow of `xs[0]` in a callee given `&a.items` takes none of its own. So the
+            // exclusive access is to the last guarded field, as a Swift modify of an array
+            // property is.
             Use::Borrow { mutable: true } => {
-                if last_run {
-                    if let Some(last) = accesses.last_mut() {
-                        last.1 = true;
-                    }
-                } else if crossed {
-                    accesses.push((place.clone(), true));
+                if let Some(last) = accesses.last_mut() {
+                    last.1 = true;
                 }
                 accesses
             }
             // A write replaces one value: only one that owns memory, reached through a guarded
-            // field, needs its place to be held by no borrow.
+            // field, needs its place to be held by no borrow; past an indirection after the
+            // field, the field itself, for the same reason.
             Use::Write => {
-                if (last_run || crossed) && !self.is_copy(&ty) {
+                if self.is_copy(&ty) {
+                    Vec::new()
+                } else if last_run {
                     vec![(place.clone(), true)]
+                } else if crossed {
+                    accesses
+                        .pop()
+                        .map(|(field, _)| vec![(field, true)])
+                        .unwrap_or_default()
                 } else {
                     Vec::new()
                 }

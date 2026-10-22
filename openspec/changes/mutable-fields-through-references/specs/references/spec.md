@@ -31,11 +31,15 @@ A `var` field whose type is not `Copy` (a type parameter unless bounded by `Copy
 - **THEN** stdout is `1` and `2`, one per line, and the exit status is 0
 
 ### Requirement: Writes of Guarded Fields Are Exclusive Accesses
-A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST also hold an exclusive access to that place. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST end the program with the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
+A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST hold its access to the last guarded field it crosses exclusive. A write of an element or of a box's contents that owns memory, reached through a shared reference past a guarded field, MUST be an exclusive access to the last guarded field before it, as a mutable borrow of it is: a borrow reaching into that element through the field's value in another body holds an access to the field only. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST end the program with the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
 
 #### Scenario: Writing an element's field while the list is read
 - **WHEN** `struct Todo { var title: String }` and `struct Bag { var items: List<Todo> }` are declared and `fun f(a: &Bag, b: &Bag) { for (t in a.items) { b.items[0].title = "y" } }` and `fun main() { val bag = Bag(listOf(Todo("x"))); f(bag, bag); println(bag.items[0].title) }` run with `--check-allocations`
 - **THEN** stdout is `y`, and the exit status is 0: the loop only reads the list, and the write replaces a field of an element
+
+#### Scenario: Replacing an element while a callee iterates into it
+- **WHEN** `struct Bag { var items: List<List<String>> }` is declared and `fun h(xs: &List<List<String>>, b: &Bag) { for (x in xs[0]) { b.items[0] = listOf(); println(x) } }` and `fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }` run
+- **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items[0]` in the assignment, and the exit status is 101: the write would free the list the loop walks
 
 #### Scenario: Copy fields take no access
 - **WHEN** `struct Counter { var n: Int }` is declared and `fun f(a: &Counter, b: &Counter) { val r = &a.n; b.n = 5; println(r) }` and `fun main() { val c = Counter(1); f(c, c) }` run

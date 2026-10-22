@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<List<String>> }
+// The loop walks an element of `bag.items` through `xs`, which holds no access of its own: the
+// caller's argument holds `bag.items`, which the element write takes exclusively.
+fun h(xs: &List<List<String>>, b: &Bag) {
+    for (x in xs[0]) { b.items[0] = listOf(); println(x) }
+}
+fun main() { val bag = Bag(listOf(listOf("a"))); h(bag.items, bag) }
