@@ -1191,8 +1191,8 @@ fn an_imported_module_is_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "checked prism/compose/runtime.prism",
             "checked prism/core.prism",
+            "checked prism/compose/runtime.prism",
             "checked main.prism",
         ])
     );

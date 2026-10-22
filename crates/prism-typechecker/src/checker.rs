@@ -6063,7 +6063,16 @@ impl TypeChecker {
                                     .to_string(),
                             ),
                         });
-                        (field_id, field_ty, false)
+                        // The value is checked as a setter would take it: a `T` for a property
+                        // of type `&T` (D2 of `writable-extension-properties`).
+                        let value_ty = match field_ty {
+                            Type::Reference {
+                                mutable: false,
+                                inner,
+                            } => *inner,
+                            other => other,
+                        };
+                        (field_id, value_ty, false)
                     }
                     Some(false) => {
                         self.errors.push(TypeError::ImmutabilityViolation {
@@ -6748,7 +6757,26 @@ impl TypeChecker {
             (id, expected)
         } else {
             let id = self.with_consuming(true, |c| c.infer_expr(initializer));
-            (id, self.ty(id))
+            match self.ty(id) {
+                // A property of a `Copy` type read into a binding is a copy of the value, as a
+                // Kotlin property read is, even when its getter lends it (`val n =
+                // count.value`, D14 of `library-state`): the getter's access ends with the copy.
+                Type::Reference {
+                    mutable: false,
+                    inner,
+                } if self.is_property_read(initializer) && self.is_copy(&inner) => {
+                    let id = self.apply_adjustment(
+                        id,
+                        Adjustment::CopyOut {
+                            layers: 1,
+                            through_nullable: false,
+                        },
+                        &inner,
+                    );
+                    (id, *inner)
+                }
+                ty => (id, ty),
+            }
         };
 
         let mutability = if is_var {
@@ -10113,9 +10141,10 @@ impl TypeChecker {
                 if !self.reject_guard_mutation(expr, expr.span)
                     && !contents_writable(receiver.ty, receiver.writable)
                 {
+                    let property = self.is_property_read(expr);
                     self.report_immutable_receiver(receiver, method);
                     // D3 of `collections`: there is no separate mutable list type.
-                    if builtin {
+                    if builtin && !property {
                         if let Some(TypeError::ImmutabilityViolation { help, .. }) =
                             self.errors.last_mut()
                         {
@@ -10202,6 +10231,12 @@ impl TypeChecker {
         }
     }
 
+    /// Whether `expr` was checked as a read of an extension property, a call of its getter.
+    fn is_property_read(&self, expr: &Expr) -> bool {
+        matches!(expr.kind, ExprKind::MemberAccess { .. })
+            && self.builder.property_read_spans.contains(&expr.span)
+    }
+
     /// Reports `E4003` for the receiver of a call of `mut fun` `method` that is not a mutable
     /// place.
     fn report_immutable_receiver(&mut self, receiver: &ReceiverSite, method: &str) {
@@ -10212,6 +10247,18 @@ impl TypeChecker {
             .any(|layer| layer == &Layer::Reference { mutable: false });
         let share = receiver.layers.contains(&Layer::Rc);
         let (message, help) = match (&expr.kind, binding_name(expr)) {
+            // A property's getter lends what it reads shared (`library-state`): a state's value
+            // is replaced, never changed in place.
+            (ExprKind::MemberAccess { member, .. }, _) if self.is_property_read(expr) => (
+                format!(
+                    "cannot call 'mut fun' '{}' on '{}': the getter of '{}' lends it shared",
+                    method, expr, member
+                ),
+                Some(format!(
+                    "assign '{}' a new value through its setter, or keep a value that changes in place in a type whose functions change it",
+                    member
+                )),
+            ),
             // A share's contents are reached like a shared reference's referent (D2 of
             // `shared-references`).
             _ if share && !shared_borrow => (

@@ -14,7 +14,7 @@ fun main() {
     g(m)
     h(m)
     val r = &m
-    r.s.value.add("b")
+    r.s.value = listOf("a", "b")
     r.n.value += 1
     h(r)
 }

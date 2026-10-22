@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+// entry: app/main.prism
+package app
+
+import /prism/compose/runtime
+
+// A composable that creates a state during its pass, outside `remember`.
+compose fun Bad() {
+    val s = mutableStateOf(0)
+}
+
+fun main() { val c = composition { Bad() } }

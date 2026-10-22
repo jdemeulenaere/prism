@@ -16,12 +16,12 @@ compose fun ItemRow(item: &Item) {
     }
 }
 compose fun Screen() {
-    val items = remember { mutableStateOf(listOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false))))) }
+    val items = remember { mutableStateListOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false)))) }
     Column {
-        for (item in items.value) {
+        for (item in items) {
             key(item.id) { ItemRow(item) }
         }
-        Button(onClick = { items.value.removeAt(0) }) { Text("remove first") }
+        Button(onClick = { items.removeAt(0) }) { Text("remove first") }
     }
 }
 fun main() { runApp(width = 400, height = 300) { Screen() } }

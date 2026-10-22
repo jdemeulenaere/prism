@@ -148,7 +148,8 @@ impl Program {
 
 /// The report the allocation check writes before its leak line when `main` returns: the
 /// program's cells are released and undisposed compositions reported (`prism-compose`), then,
-/// when no composition is live, the groups, slots and state cells still live (`prism-compose`)
+/// when no composition is live, the groups, slots, observation records and handlers still live
+/// (`prism-compose`)
 /// and the nodes (`prism-ui`), one line each.
 pub fn finish_report() -> Option<String> {
     let lines: Vec<String> = [
@@ -172,13 +173,13 @@ mod finish_tests {
         std::thread::spawn(|| {
             assert_eq!(finish_report(), None);
             prism_compose::test_support::leak_group();
-            prism_compose::test_support::leak_cell();
+            prism_compose::test_support::leak_record();
             prism_ui::test_support::leak_node();
             assert_eq!(
                 finish_report().as_deref(),
                 Some(
                     "allocation check: groups still live at exit: 1\n\
-                     allocation check: state cells still live at exit: 1\n\
+                     allocation check: observation records still live at exit: 1\n\
                      allocation check: nodes still live at exit: 1"
                 )
             );

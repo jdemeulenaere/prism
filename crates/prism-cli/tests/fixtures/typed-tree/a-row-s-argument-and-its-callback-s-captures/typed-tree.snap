@@ -1,8 +1,18 @@
 module main
 import struct prism/compose/runtime::Composition
   field 0 val handle: Int
+import struct prism/compose/runtime::MutableState<T>
+  field 0 val state: State<T>
+import struct prism/compose/runtime::Observer
+  field 0 val word: Int
 import struct prism/compose/runtime::RecomposeScope : Copy
   field 0 val word: Int
+import struct prism/compose/runtime::SnapshotStateList<T>
+  field 0 var items: List<T>
+  field 1 val observer: Observer
+import struct prism/compose/runtime::State<T>
+  field 0 var stored: Rc<T>
+  field 1 val observer: Observer
 struct main::Todo @5:1
   field 0 val id: Int
   field 1 var done: Bool
@@ -10,17 +20,16 @@ compose fun main::Row(t: &Todo, onClick: &() -> Unit): Unit @6:1
   local %0 t: &Todo (parameter)
   local %1 onClick: &() -> Unit (parameter)
   block: Unit @6:49
-compose fun main::Rows(items: &MutableState<List<Rc<Todo>>>): Unit @7:1
-  local %0 items: &MutableState<List<Rc<Todo>>> (parameter)
+compose fun main::Rows(items: &SnapshotStateList<Rc<Todo>>): Unit @7:1
+  local %0 items: &SnapshotStateList<Rc<Todo>> (parameter)
   local %1 t: &Rc<Todo> (for)
-  block: Unit @7:56
+  block: Unit @7:55
     for #0 %1 t @8:5
-      list: borrow (iteration): &List<Rc<Todo>> @8:15
-        state place: List<Rc<Todo>> @8:15
-          handle: borrow (receiver): &MutableState<List<Rc<Todo>>> @8:15
-            deref: MutableState<List<Rc<Todo>>> @8:15
-              local %0 items: &MutableState<List<Rc<Todo>>> @8:15
-      body: block: Unit @8:28
+      cursor Int: iterator prism/compose/runtime::SnapshotStateList<T>.iterator, hasNext prism/compose/runtime::SnapshotStateList<T>.hasNext, next prism/compose/runtime::SnapshotStateList<T>.next, element &Rc<Todo>
+      iterable: borrow (iteration): &SnapshotStateList<Rc<Todo>> @8:15
+        deref: SnapshotStateList<Rc<Todo>> @8:15
+          local %0 items: &SnapshotStateList<Rc<Todo>> @8:15
+      body: block: Unit @8:22
         expression @9:9
           call compose main::Row: Unit @9:9
             argument t (share): borrow (argument): &Todo @9:13

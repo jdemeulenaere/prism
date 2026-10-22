@@ -19,20 +19,43 @@
 - **WHEN** `fun main() { val s = mutableStateOf("a"); s.value += "x"; println(s.value) }` runs with `--check-allocations`
 - **THEN** stdout is `ax`, and the exit status is 0: the getter lends the old value, `+` makes a new one and the setter writes it
 
+#### Scenario: A borrowing closure stored in a state rejected
+- **WHEN** `fun f(s: &MutableState<() -> Int>, r: &String) { s.value = { r.length + 1 } }` is checked
+- **THEN** the borrow checker emits `E5007` at the closure, labelling the capture of `r`: the setter's parameter is of a type parameter, which holds no borrow
+
+#### Scenario: A handler stored in a state owns its captures
+- **WHEN** `fun main() { val n = 2; val s = mutableStateOf({ 0 }); s.value = { n * 3 }; val f = &s.value; println(f()) }` runs with `--check-allocations`
+- **THEN** stdout is `6`, and the exit status is 0
+
 ### Requirement: A State's Value Is Lent by Its Getter
-`s.value` MUST call the library's `@ObservableRead` getter, which lends the value: it MAY be read in place, borrowed, iterated and given to composables; outside a pass its access lasts to the end of the reading statement or its `val` block. Moving the value out MUST be `E4017`, and changing it in place through `value` (a `mut fun` call, a mutable borrow, a part write) MUST be `E4003`, with help naming `mutableStateListOf`, `update` or a replacement.
+`s.value` MUST call the library's `@ObservableRead` getter, which lends the value: it MAY be read in place, borrowed, iterated and given to composables; outside a pass its access lasts to the end of the reading statement or its `val` block. Moving the value out MUST be `E4017`.
 
 #### Scenario: Iterating a list state in a composable
 - **WHEN** `struct Todo { val title: String }` and `compose fun Todos(todos: &State<List<Todo>>) { println("count ${todos.value.size}"); for (todo in todos.value) { println(todo.title) } }` are declared and `fun main() { val todos = mutableStateOf(listOf(Todo("a"), Todo("b"))); val c = composition { Todos(todos) } }` runs with `--check-allocations`
 - **THEN** stdout is `count 2`, `a` and `b`, one per line, and the exit status is 0
 
-#### Scenario: Changing a list state in place rejected
-- **WHEN** `fun add(todos: &MutableState<List<Int>>) { todos.value.add(1) }` is checked
-- **THEN** the type checker emits `E4003`, saying that the getter of `value` lends the value shared, with help suggesting `mutableStateListOf` or `todos.update { ... }`
+#### Scenario: Safe navigation through a nullable state's value
+- **WHEN** `fun main() { val name = mutableStateOf<String?>("a" + "b"); println(name.value?.length ?: 0); name.value = null; println(name.value?.length ?: 0) }` runs with `--check-allocations`
+- **THEN** stdout is `2` and `0`, one per line, and the exit status is 0
+
+#### Scenario: Moving a state's value out rejected
+- **WHEN** `fun take(t: String) {}` and `compose fun C(s: &State<String>) { take(s.value) }` are checked
+- **THEN** the type checker emits `E4017` at `s.value`, with help suggesting `s.value.clone()`
+
+#### Scenario: A borrowed value keeps its state borrowed
+- **WHEN** `fun take(s: MutableState<List<Int>>) {}` is declared and `fun f() { val s = mutableStateOf(listOf(1)); val items = &s.value; take(s); println(items.size) }` is checked
+- **THEN** the borrow checker emits `E5005` at `s` in `take(s)`, labelling the borrow and its later use
 
 #### Scenario: A conflicting write while the value is borrowed
 - **WHEN** `fun f(a: &MutableState<List<Int>>, b: &MutableState<List<Int>>) { val items = a.value; b.value = listOf(); println(items.size) }` is declared and `fun main() { val s = mutableStateOf(listOf(1)); f(s, s) }` runs
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.value = listOf()`, and the exit status is 101
+
+### Requirement: A State's Value Is Not Changed in Place
+Changing a state's value in place through `value` (a `mut fun` call or a mutable borrow) MUST be `E4003`, as for any property whose getter lends a borrow, with help suggesting a new value through the setter. A `var` field of the value stays writable through the borrow, as through any reference, without invalidating the readers.
+
+#### Scenario: Changing a list state in place rejected
+- **WHEN** `fun add(todos: &MutableState<List<Int>>) { todos.value.add(1) }` is checked
+- **THEN** the type checker emits `E4003`, saying that the getter of `value` lends it shared, with help suggesting a new value through its setter or a type whose functions change it in place
 
 ### Requirement: State Lists
 `mutableStateListOf(vararg elements)` MUST create a `SnapshotStateList<T>`, a list whose reads (`size`, `isEmpty`, `get`, `indexOfFirst`, `count`, iteration and `toList()`) register the current restart scope as states do, and whose changes (`add`, `removeAt`, `remove`, `clear`, `set`) invalidate its readers, and are `state written during composition` while a pass runs.
@@ -217,7 +240,7 @@ A group whose key matches after a reload MUST keep its slots. A remembered value
 
 ### Requirement: A State's Value Is a Place
 **Reason**: A state's value is lent by the library's getter (see "A State's Value Is Lent by Its Getter"); changing it in place is `E4003`.
-**Migration**: "Iterating a list state in a composable" keeps its name; changes in place use `mutableStateListOf` or `update`; moving out stays `E4017`, a guarded field's borrow stays checked by accesses.
+**Migration**: "Iterating a list state in a composable", "Safe navigation through a nullable state's value", "Moving a state's value out rejected" (a move, `take(s.value)`; a binding `val t = s.value` is a borrow) and "A borrowed value keeps its state borrowed" move to "A State's Value Is Lent by Its Getter"; changes in place use `mutableStateListOf` or `update`; taking the value apart destructures its borrow.
 
 ### Requirement: Conflicting Accesses to a Borrowed Cell
 **Reason**: A state's value is a guarded field; conflicts are `field accessed while borrowed` (references, "Writes of Guarded Fields Are Exclusive Accesses").

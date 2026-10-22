@@ -312,6 +312,11 @@ pub fn leak_slot() {
     });
 }
 
+/// Leaves an observation record in this thread's arena that no state owns.
+pub fn leak_record() {
+    crate::observation::Observations::create();
+}
+
 /// Leaves a state cell in this thread's cell arena that nothing owns. Its value is never read
 /// or dropped.
 pub fn leak_cell() {

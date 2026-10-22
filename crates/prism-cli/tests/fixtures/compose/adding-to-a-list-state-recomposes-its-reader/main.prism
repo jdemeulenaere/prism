@@ -4,10 +4,10 @@ import /prism/collections
 import /prism/compose/runtime
 import /prism/core
 
-compose fun Count(s: &State<List<Int>>) { println("count ${s.value.size}") }
+compose fun Count(s: &SnapshotStateList<Int>) { println("count ${s.size}") }
 fun main() {
-    val s = mutableStateOf(listOf(1))
+    val s = mutableStateListOf(1)
     val c = composition { Count(s) }
-    s.value.add(2)
+    s.add(2)
     println(c.recompose())
 }

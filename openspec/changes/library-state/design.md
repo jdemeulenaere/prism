@@ -61,7 +61,7 @@ public struct MutableState<T> { @Embedded private val state: State<T> }
 
 `MutableState<T>.value`'s setter checks that no pass runs (`prism_compose_in_pass()`; otherwise `state written during composition`, D6), compares the new value with `stored` through `structurallyEqual` (D5), and when they differ hands the current share to `keepForReaders` (D13), writes `stored = Rc(value)` (an exclusive access to a guarded field; new storage, so every reference to the old value differs by address) and calls `prism_compose_observable_write(observer.word)`, which invalidates the readers and forgets them. An equal value is dropped and invalidates nothing. `update(transform)` calls `transform(&stored)` and writes the result as the setter does, invalidating its readers whatever it returns (as `update` does today). A compound assignment `count.value += 1` is a getter read and a setter call (`writable-extension-properties` D4).
 
-A state's value is no longer changed in place through `value`: the getter lends it shared, so `todos.value.add(x)` is `E4003`. Lists that change in place are `SnapshotStateList<T>` (D4); other values are replaced (`s.value = next`) or updated (`s.update { ... }`).
+A state's value is no longer changed in place through `value`: the getter lends it shared, so `todos.value.add(x)` is `E4003`, the error of any getter that lends (its message says that the getter of `value` lends it shared, its help suggests a new value through the setter; the compiler cannot name `mutableStateListOf`). A `var` field of the value stays writable through the lent borrow, as through any reference, without invalidating the readers, as in Kotlin. Lists that change in place are `SnapshotStateList<T>` (D4); other values are replaced (`s.value = next`) or updated (`s.update { ... }`).
 
 Rejected:
 - **A mutable getter** (`s.value.add(x)` taking an exclusive access and invalidating): Kotlin has no such accessor; Compose itself does not observe in-place changes of a state's object, and recommends `mutableStateListOf`.
@@ -72,6 +72,8 @@ Rejected:
 Compose's observable list joins the library: `mutableStateListOf<T>(vararg elements: T): SnapshotStateList<T>`, a struct holding a private `var` list and an `Observer`, with reads registering (`size`, `isEmpty`, `operator get`, `indexOfFirst`, `count`, the cursor protocol of `for`, and `toList(): &List<T>` lending the whole list) and changes invalidating (`add`, `removeAt`, `remove`, `clear`, `operator set`), each written in Prism over the list's own members. Changes during a pass are `state written during composition`.
 
 Rejected: **only replacement** (`items.value = items.value.plus(x)`): a copy of the list per change, and Compose's own answer is the observable list.
+
+*As implemented (apply).* `isEmpty()` is a function, as on `List<T>`; `set` follows the indexed-assignment convention, `operator mut fun`, so `list[i] = x` needs a `var` or `&mut` list (the convention is `operator-conventions`'); `remove(element: &T)` compares with `structurallyEqual`. The library writes its searches as loops over its own list, so `/prism/compose/runtime` imports only `/prism/core`. An element a cursor loop over a state list binds is a borrow returned by `next`, never durable (the list changes in place): `E4037` labels it and suggests `List<Rc<T>>`, as the todo app's `SnapshotStateList<Rc<Todo>>` does.
 
 ### D5. `structurallyEqual`, a generic equality intrinsic (autonomous)
 
@@ -146,6 +148,14 @@ Rejected:
 - **A clone at each call** (`Text(name.value.clone())`): a copy per pass for the most common line.
 - **Making every call result durable when its inputs are**: unsound for getters of plain `var` fields (`composable-arguments-outlive` D2).
 - **Deferring every replaced value to the next pass, read or not**: unbounded memory for loops writing a state outside composition.
+
+### D14. A `Copy` property read into a binding is a copy (autonomous, found while applying)
+
+`val id = nextId.value` bound a `&Int` lent by the getter, holding the access to `stored` for the binding's block, so the todo app's `nextId.value = id + 1` stopped with `field accessed while borrowed`. A Kotlin property read gives a value. So an unannotated `val` or `var` initialized by an extension property read whose type is `&T`, `T` `Copy`, binds a copy of the value (`T`), and the getter's access ends with the copy; other reads, and every non-`Copy` value, keep the borrow. It is a rule of property reads, naming no state type.
+
+Rejected: **leaving the borrow** (a `Copy` state value read into a local would hold the state against every later write in the block), and **copying every `&T` call result bound by `val`** (functions returning `&Int` keep returning a reference). **Compile-time cost.** One type test per unannotated binding.
+
+*Plain fix found while applying.* A call whose result may hold a borrow and whose receiver is reached through a guarded `var` field ended the receiver's access with the statement even when a `val` held the result (`val v = a.b.first`), so a use of `v` was `E5006`; the receiver's access now lasts as long as the binding, as the call's own does (references, "Returned Borrows Hand Their Accesses to the Caller", scenario "A receiver reached through a guarded field holds its access with the result").
 
 ## Risks / Trade-offs
 

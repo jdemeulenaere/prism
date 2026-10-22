@@ -4,8 +4,8 @@
 A call of a function annotated `@TrackCaller` MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another `@TrackCaller` function MUST use that location instead of its own.
 
 #### Scenario: A state written during composition is located at the program's write
-- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: &MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 4, column 37, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
-- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:4:37`, each followed by a newline, and the exit status is 101
+- **WHEN** `fun reset(s: &MutableState<Int>) { s.value = 0 }` and `compose fun Bad(s: &MutableState<Int>) { reset(s) }` are declared in `app/main.prism`, `s.value = 0` starting at line 6, column 36, and `fun main() { val s = mutableStateOf(1); val c = composition { Bad(s) } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at app/main.prism:6:36`, each followed by a newline, and the exit status is 101
 
 ## REMOVED Requirements
 

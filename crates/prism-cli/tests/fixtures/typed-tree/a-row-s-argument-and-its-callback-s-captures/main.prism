@@ -4,8 +4,8 @@ import /prism/compose/runtime
 import /prism/core
 struct Todo { val id: Int, var done: Bool }
 compose fun Row(t: &Todo, onClick: &() -> Unit) { }
-compose fun Rows(items: &MutableState<List<Rc<Todo>>>) {
-    for (t in items.value) {
+compose fun Rows(items: &SnapshotStateList<Rc<Todo>>) {
+    for (t in items) {
         Row(t, onClick = {
             t.done = true
             println(t.id)

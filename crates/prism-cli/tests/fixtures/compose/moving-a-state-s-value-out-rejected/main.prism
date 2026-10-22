@@ -1,6 +1,8 @@
 // expect: E4017
 import /prism/compose/runtime
 
+fun take(t: String) {}
+
 compose fun C(s: &State<String>) {
-    val t = s.value
+    take(s.value)
 }

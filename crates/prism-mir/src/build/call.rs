@@ -19,6 +19,8 @@ use prism_typed_tree::{
 /// borrowed right after the test (`borrowck-exclusivity`). A receiver that the call moves or copies is
 /// evaluated as an ordinary argument, first (D10 of `borrowck-moves`).
 struct PendingReceiver {
+    /// The receiver's borrow node, whose accesses a binding the call initializes may extend.
+    id: ExpressionId,
     mutable: bool,
     place: Place,
     /// The receiver's own span, where its borrow is taken.
@@ -397,7 +399,11 @@ impl Builder<'_> {
             origin: BorrowOrigin::Receiver,
             place: pending.place,
         };
+        // The receiver of a call whose result a binding holds is held as long as the binding,
+        // since the result may borrow it (D5 of `mutable-fields-through-references`).
+        self.pending_access_scope = self.extended_accesses.remove(&pending.id);
         self.assign(Place::local(local), rvalue, pending.span);
+        self.pending_access_scope = None;
         Operand::Move(Place::local(local), pending.span)
     }
 
@@ -425,6 +431,7 @@ impl Builder<'_> {
                 );
                 self.defer_guard = false;
                 Some(PendingReceiver {
+                    id: receiver,
                     mutable,
                     place,
                     span,

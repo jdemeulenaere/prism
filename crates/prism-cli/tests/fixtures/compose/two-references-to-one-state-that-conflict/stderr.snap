@@ -1,2 +1,0 @@
-panic: state accessed while borrowed
-  at main.prism:9:5

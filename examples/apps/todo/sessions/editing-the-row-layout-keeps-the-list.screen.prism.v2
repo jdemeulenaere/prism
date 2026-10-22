@@ -24,10 +24,8 @@ package compose fun TodoScreen(list: &TodoList) {
     val filter = remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // A state's value is replaced by a write, so the field is given a clone, which the
-            // composition keeps.
             TextField(
-                value = draft.value.clone(),
+                value = draft.value,
                 onValueChange = { draft.value = it },
                 modifier = Modifier.weight(1.0),
             )
@@ -42,7 +40,7 @@ package compose fun TodoScreen(list: &TodoList) {
             }
         }
         FilterRow(selected = filter.value, onSelect = { filter.value = it })
-        for (todo in list.items.value) {
+        for (todo in list.items) {
             // The key is outermost in the loop's body, so an item's row keeps its groups and
             // nodes when the items before it are removed or filtered out.
             key(todo.id) {
@@ -58,7 +56,7 @@ package compose fun TodoScreen(list: &TodoList) {
 // The number of items left: a restart scope of its own, which reads each item's state, so a
 // toggle recomposes it alone with the toggled row.
 package compose fun LeftCount(list: &TodoList) {
-    Text("${activeCount(list.items.value)} left")
+    Text("${activeCount(list.items)} left")
 }
 
 // The filters, `selected` disabled, each button calling `onSelect` with its filter: one

@@ -1,0 +1,7 @@
+// expect: ok
+// run: 101
+// entry: app/main.prism
+package app
+import /prism/compose/runtime
+compose fun Bad() { val s = mutableStateOf(0) }
+fun main() { val c = composition { Bad() } }

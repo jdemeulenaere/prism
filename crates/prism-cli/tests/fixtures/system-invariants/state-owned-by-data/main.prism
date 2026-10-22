@@ -9,26 +9,26 @@ import /prism/compose/runtime
 import /prism/collections
 
 struct Task { val id: Int, val done: MutableState<Bool> }
-fun remove(tasks: &MutableState<List<Task>>, id: Int) {
+fun remove(tasks: &SnapshotStateList<Task>, id: Int) {
     var index = 0
-    while (tasks.value[index].id != id) { index += 1 }
-    tasks.value.removeAt(index)
+    while (tasks[index].id != id) { index += 1 }
+    tasks.removeAt(index)
 }
 // A row reads its task from the list by index, so that the task's state is owned by the list
 // alone and freed with the element (no task is shared).
-compose fun TaskRow(tasks: &MutableState<List<Task>>, index: Int) {
-    val task = &tasks.value[index]
+compose fun TaskRow(tasks: &SnapshotStateList<Task>, index: Int) {
+    val task = &tasks[index]
     val id = task.id
     Row {
-        Checkbox(checked = task.done.value, onCheckedChange = { tasks.value[index].done.value = it })
+        Checkbox(checked = task.done.value, onCheckedChange = { tasks[index].done.value = it })
         Button(onClick = { remove(tasks, id) }) { Text("remove $id") }
     }
 }
 compose fun Tasks() {
-    val tasks = remember { mutableStateOf(listOf(Task(1, mutableStateOf(true)), Task(2, mutableStateOf(false)))) }
+    val tasks = remember { mutableStateListOf(Task(1, mutableStateOf(true)), Task(2, mutableStateOf(false))) }
     Column {
-        for (index in tasks.value.indices) {
-            key(tasks.value[index].id) { TaskRow(tasks, index) }
+        for (index in 0..<tasks.size) {
+            key(tasks[index].id) { TaskRow(tasks, index) }
         }
     }
 }

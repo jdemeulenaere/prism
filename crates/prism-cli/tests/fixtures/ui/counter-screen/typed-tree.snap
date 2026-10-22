@@ -38,8 +38,18 @@ import struct prism/compose/material3::Typography : Copy
   field 1 val labelLarge: TextStyle
 import struct prism/compose/runtime::Composition
   field 0 val handle: Int
+import struct prism/compose/runtime::MutableState<T>
+  field 0 val state: State<T>
+import struct prism/compose/runtime::Observer
+  field 0 val word: Int
 import struct prism/compose/runtime::RecomposeScope : Copy
   field 0 val word: Int
+import struct prism/compose/runtime::SnapshotStateList<T>
+  field 0 var items: List<T>
+  field 1 val observer: Observer
+import struct prism/compose/runtime::State<T>
+  field 0 var stored: Rc<T>
+  field 1 val observer: Observer
 import struct prism/compose/ui::Alignment : Copy
   field 0 val code: Int
 import struct prism/compose/ui::Alignments : Copy
@@ -169,13 +179,14 @@ import struct prism/compose/ui::TextUnits : Copy
 compose fun main::Counter(): Unit @10:1
   local %0 c: &MutableState<Int> (val)
   local %1 this: &ColumnScope (closure receiver)
-  local %2 this: &RowScope (closure receiver)
+  local %2 receiver#1: &MutableState<Int> (val)
+  local %3 this: &RowScope (closure receiver)
   block: Unit @10:23
     let %0 c @11:5
       call compose builtin remember<MutableState<Int>>: &MutableState<Int> @11:13
         argument calculation: closure (): () -> MutableState<Int> @11:22
           block: MutableState<Int> @11:24
-            tail: call builtin mutableStateOf<Int>: MutableState<Int> @11:24
+            tail: call prism/compose/runtime::mutableStateOf<Int>: MutableState<Int> @11:24
               argument value: literal 0: Int @11:39
     expression @12:5
       call compose prism/compose/layout::Column: Unit @12:5
@@ -208,10 +219,11 @@ compose fun main::Counter(): Unit @10:1
                   temporary: String @13:14
                     template: String @13:14
                       text "Count: "
-                      call builtin value<Int>: Int @13:24
-                        receiver: borrow (receiver): &MutableState<Int> @13:24
-                          deref: MutableState<Int> @13:24
-                            local %0 c: &MutableState<Int> @13:24
+                      deref: Int @13:24
+                        call prism/compose/runtime::MutableState<T>.value<Int>: &Int @13:24
+                          receiver: borrow (receiver): &MutableState<Int> @13:24
+                            deref: MutableState<Int> @13:24
+                              local %0 c: &MutableState<Int> @13:24
                 argument modifier: default
                 argument color: default
                 argument fontSize: default
@@ -222,17 +234,28 @@ compose fun main::Counter(): Unit @10:1
                   temporary: () -> Unit @14:26
                     closure () captures [pointer %0 *c] (owning: kept by the composition here @14:26): () -> Unit @14:26
                       block: Unit @14:28
-                        compound-assign + @14:28
-                          target: state place: Int @14:28
-                            handle: borrow (receiver): &MutableState<Int> @14:28
-                              deref: MutableState<Int> @14:28
-                                local %0 c: &MutableState<Int> @14:28
-                          value: literal 1: Int @14:39
+                        expression @14:28
+                          block: Unit @14:28
+                            let %2 receiver#1 @14:28
+                              borrow (written): &MutableState<Int> @14:28
+                                deref: MutableState<Int> @14:28
+                                  local %0 c: &MutableState<Int> @14:28
+                            tail: call operator = prism/compose/runtime::MutableState<T>.value#set<Int>: Unit @14:28
+                              receiver: borrow (receiver): &MutableState<Int> @14:28
+                                deref: MutableState<Int> @14:28
+                                  local %2 receiver#1: &MutableState<Int> @14:28
+                              argument value: binary +: Int @14:28
+                                deref: Int @14:28
+                                  call prism/compose/runtime::MutableState<T>.value<Int>: &Int @14:28
+                                    receiver: borrow (receiver): &MutableState<Int> @14:28
+                                      deref: MutableState<Int> @14:28
+                                        local %2 receiver#1: &MutableState<Int> @14:28
+                                literal 1: Int @14:39
                 argument modifier: default
                 argument enabled: default
                 argument shape: default
                 argument colors: default
-                argument content: closure compose (%2 this): compose RowScope.() -> Unit @14:44
+                argument content: closure compose (%3 this): compose RowScope.() -> Unit @14:44
                   block: Unit @14:46
                     expression @14:46
                       call compose prism/compose/material3::Text: Unit @14:46

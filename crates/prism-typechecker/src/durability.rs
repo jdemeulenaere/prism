@@ -127,11 +127,16 @@ impl Step {
                 clone
             ),
             (StepKind::StateValue, None) => "share the items in an 'Rc' (as in 'List<Rc<T>>'), or pass the state's holder and read its value in the composable".to_string(),
-            (StepKind::CallResult(_) | StepKind::Other, Some(clone)) => format!(
+            (StepKind::CallResult(_), Some(clone)) => format!(
+                "share the items in an 'Rc' (as in 'List<Rc<T>>'), pass the object that holds it and read the part in the composable, or pass {}, which the composition keeps",
+                clone
+            ),
+            (StepKind::CallResult(_), None) => "share the items in an 'Rc' (as in 'List<Rc<T>>'), or pass the object that holds it and read the part in the composable".to_string(),
+            (StepKind::Other, Some(clone)) => format!(
                 "pass the object that holds it and read the part in the composable, or pass {}, which the composition keeps",
                 clone
             ),
-            (StepKind::CallResult(_) | StepKind::Other, None) => {
+            (StepKind::Other, None) => {
                 "pass the object that holds it and read the part in the composable".to_string()
             }
             (_, Some(clone)) => format!(
@@ -1141,8 +1146,15 @@ impl Walk<'_> {
                     };
                     self.origins[variable.0 as usize] = origin;
                 } else if matches!(self.body.locals[*variable].ty, Type::Reference { .. }) {
+                    // A cursor loop binds what `next` returns (D11 of `operator-conventions`):
+                    // a borrow a call returns, such as an element of a state list, which changes
+                    // in place.
+                    let kind = match iteration {
+                        ForIteration::Cursor { .. } => StepKind::CallResult("next".to_string()),
+                        _ => StepKind::Other,
+                    };
                     self.origins[variable.0 as usize] =
-                        Origin::NotDurable(Step::new(self.span(*iterable), StepKind::Other));
+                        Origin::NotDurable(Step::new(self.span(*iterable), kind));
                 }
                 self.expression(*loop_body);
             }

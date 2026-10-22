@@ -381,13 +381,13 @@ mod tests {
     /// execution: "A leaked group, cell and node are reported", for this crate's part: each
     /// leak gives its line, in the fixed order, and a live composition hides them.
     #[test]
-    fn leaked_groups_slots_and_cells_are_reported_in_order() {
+    fn leaked_groups_slots_and_records_are_reported_in_order() {
         std::thread::spawn(|| {
             assert_eq!(live_objects_report(), None);
-            crate::test_support::leak_cell();
+            crate::test_support::leak_record();
             assert_eq!(
                 live_objects_report().as_deref(),
-                Some("allocation check: state cells still live at exit: 1")
+                Some("allocation check: observation records still live at exit: 1")
             );
             crate::test_support::leak_slot();
             crate::test_support::leak_group();
@@ -397,7 +397,7 @@ mod tests {
                 Some(
                     "allocation check: groups still live at exit: 2\n\
                      allocation check: slots still live at exit: 1\n\
-                     allocation check: state cells still live at exit: 1"
+                     allocation check: observation records still live at exit: 1"
                 )
             );
             with_state(|state| state.live_compositions = 1);

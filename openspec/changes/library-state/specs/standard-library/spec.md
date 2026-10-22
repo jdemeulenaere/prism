@@ -5,7 +5,7 @@
 
 #### Scenario: Signatures of the state library
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
-- **THEN** it holds `public struct State<T>`, `public struct MutableState<T>`, `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, `@ObservableRead public val <T> State<T>.value: &T`, `@ObservableRead public var <T> MutableState<T>.value: &T`, `@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T)`, `public struct SnapshotStateList<T>`, `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>` and `public compose fun SideEffect(effect: &() -> Unit)`, and no `intrinsic` state declaration
+- **THEN** it holds the structs `State<T>`, `MutableState<T>` (its `State<T>` field `@Embedded`) and `SnapshotStateList<T>`, each with private fields, and `@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>`, `@ObservableRead @TrackCaller public val <T> State<T>.value: &T`, `@ObservableRead @TrackCaller public var <T> MutableState<T>.value: &T`, `@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T): Unit`, `@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>` and `public compose fun SideEffect(effect: &() -> Unit): Unit`, and no `intrinsic` state declaration
 
 #### Scenario: A program's own state type beside the library's
 - **WHEN** a file that does not import `/prism/compose/runtime` declares `struct MutableState<T> { var v: T }` and `fun main() { val s = MutableState(1); s.v = 2; println(s.v) }`
@@ -34,8 +34,8 @@ A library struct MAY annotate one `val` field `@Embedded`: a borrow of the struc
 A library function or property accessor MAY be annotated `@TrackCaller`: its located run-time errors, and those of the `@TrackCaller` functions it calls, MUST be reported at the location of its own call (code-generation, "Caller-Tracking Functions Take Their Call's Location"). A workspace file using it MUST be `E3002`.
 
 #### Scenario: An unremembered state located at the program's call
-- **WHEN** `compose fun Bad() { val s = mutableStateOf(0) }` is declared in `app/main.prism`, `mutableStateOf(0)` starting at line 3, column 33, and `fun main() { val c = composition { Bad() } }` runs
-- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:3:33`, each followed by a newline, and the exit status is 101
+- **WHEN** `compose fun Bad() { val s = mutableStateOf(0) }` is declared in `app/main.prism`, `mutableStateOf(0)` starting at line 6, column 29, and `fun main() { val c = composition { Bad() } }` runs
+- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:6:29`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Observable Reads
 A library getter returning a borrow MAY be annotated `@ObservableRead` (`E3002` in workspace files): its borrow stays valid until each composition that registered the read has ended a later pass, and moves to new storage when the value changes. `/prism/compose/runtime` MUST declare `public intrinsic fun <T> keepForReaders(value: T, record: Int)`, keeping `value` until each composition reading `record` has ended its next pass, after its releases, or dropping it at once without readers.

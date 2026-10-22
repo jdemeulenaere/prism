@@ -1,0 +1,13 @@
+// expect: ok
+import /prism/collections
+import /prism/compose/runtime
+
+struct Todo { val id: Int, var done: Bool }
+compose fun Row(t: &Todo) { }
+compose fun Button(onClick: &() -> Unit) { }
+compose fun Rows(items: &MutableState<List<Todo>>) {
+    for (t in items.value) {
+        Row(t)
+        Button(onClick = { t.done = true })
+    }
+}

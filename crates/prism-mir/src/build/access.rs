@@ -354,7 +354,22 @@ impl Builder<'_> {
                 }
                 ExpressionKind::Deref { pointer } => pending.push(*pointer),
                 ExpressionKind::NonNullPayload { nullable } => pending.push(*nullable),
-                ExpressionKind::Call(_) | ExpressionKind::Closure { .. } => {
+                ExpressionKind::Call(call) => {
+                    self.extended_accesses.insert(id, scope);
+                    // A borrowed receiver's accesses last as long as the result that may
+                    // borrow it, as a getter's lent field (D5).
+                    if call.has_receiver && holds_reference(&expression.ty) {
+                        let index = usize::from(call.has_context);
+                        if let Some(prism_typed_tree::Argument::Written(receiver)) =
+                            call.arguments.get(index)
+                        {
+                            if let ExpressionKind::Borrow { .. } = self.expression(*receiver).kind {
+                                self.extended_accesses.insert(*receiver, scope);
+                            }
+                        }
+                    }
+                }
+                ExpressionKind::Closure { .. } => {
                     self.extended_accesses.insert(id, scope);
                 }
                 ExpressionKind::If {

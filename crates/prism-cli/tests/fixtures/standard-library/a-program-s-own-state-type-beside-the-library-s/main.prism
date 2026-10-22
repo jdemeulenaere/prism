@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct MutableState<T> { var v: T }
+
+fun main() {
+    val s = MutableState(1)
+    s.v = 2
+    println(s.v)
+}

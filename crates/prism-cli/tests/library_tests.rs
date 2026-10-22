@@ -371,13 +371,12 @@ fn signatures_of_the_compose_module() {
         "public intrinsic compose fun currentComposer(): Int",
         "public compose fun currentRecomposeScope(): RecomposeScope",
         "public fun RecomposeScope.invalidate(): Unit",
-        // standard-library: "Signatures of the state declarations" (`owned-state`).
-        "public intrinsic struct State<T>",
-        "public intrinsic struct MutableState<T>",
-        "public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>",
-        "public intrinsic val <T> State<T>.value: T",
-        "public intrinsic var <T> MutableState<T>.value: T",
-        "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
+        // standard-library: "Signatures of the state library" (`library-state`).
+        "@TrackCaller public fun <T> mutableStateOf(value: T): MutableState<T>",
+        "@ObservableRead @TrackCaller public val <T> State<T>.value: &T",
+        "@ObservableRead @TrackCaller public var <T> MutableState<T>.value: &T",
+        "@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T): Unit",
+        "@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>",
         "public compose fun SideEffect(effect: &() -> Unit): Unit",
         "public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit",
     ] {
@@ -388,8 +387,16 @@ fn signatures_of_the_compose_module() {
             texts
         );
     }
+    // No state declaration is intrinsic (`library-state`).
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("intrinsic") && text.contains("State")),
+        "{:?}",
+        texts
+    );
     // The structs written in Prism, with their private fields (`compose-library-in-prism` D6
-    // and D7), `Composition` a keeper.
+    // and D7), `Composition` a keeper, `MutableState` embedding its `State` (`library-state`).
     let structs: Vec<String> = abi
         .symbols
         .iter()
@@ -399,12 +406,14 @@ fn signatures_of_the_compose_module() {
                 fields,
                 field_visibilities,
                 keeper,
+                embedded,
                 intrinsic: false,
                 ..
             } => Some(format!(
-                "{}{} {:?} {:?}",
+                "{}{}{} {:?} {:?}",
                 if *keeper { "@Keeper " } else { "" },
                 name,
+                embedded.map_or(String::new(), |index| format!(" @Embedded({})", index)),
                 fields
                     .iter()
                     .map(|(name, _, ty)| format!("{}: {}", name, ty))
@@ -418,10 +427,13 @@ fn signatures_of_the_compose_module() {
         structs,
         [
             "@Keeper Composition [\"handle: Int\"] [Private]",
+            "MutableState @Embedded(0) [\"state: State<T>\"] [Private]",
             "RecomposeScope [\"word: Int\"] [Private]",
+            "SnapshotStateList [\"items: List<T>\", \"observer: Observer\"] [Private, Private]",
+            "State [\"stored: Rc<T>\", \"observer: Observer\"] [Private, Private]",
         ]
     );
-    assert_eq!(texts.len(), 17, "{:?}", texts);
+    assert_eq!(texts.len(), 30, "{:?}", texts);
 }
 
 /// compilation-and-abi: "Adding caller tracking changes the ABI" (`library-state`).

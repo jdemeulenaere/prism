@@ -959,6 +959,10 @@ A function, extension, closure or composable whose result type can hold a borrow
 - **WHEN** the `Bag` and `first` above are declared and `fun f(a: &Bag, b: &Bag) { val s = a.first(); b.items = listOf(); println(s) }` and `fun main() { val bag = Bag(listOf("x")); f(bag, bag) }` run
 - **THEN** stderr is `panic: field accessed while borrowed` and the location of `b.items`, and the exit status is 101
 
+#### Scenario: A receiver reached through a guarded field holds its access with the result
+- **WHEN** `struct Box { var items: List<String> }`, `val Box.first: &List<String> get() = &items` and `struct M { var b: Box }` are declared and `fun g(a: &M) { val v = &a.b.first; println(v.size) }`, `fun h(a: &M) { val v = a.b.first; println(v.size) }` and `fun main() { val m = M(Box(listOf("a"))); g(m); h(m) }` run with `--check-allocations`
+- **THEN** stdout is `1` and `1`, one per line, and the exit status is 0: the access to `b` the receiver's borrow takes lasts as long as `v`, which may borrow it
+
 ### Requirement: Copy Reads and Assigned Values End Their Accesses Early
 A borrow of a guarded field, or a returned borrow holding accesses, that is used only to copy a `Copy` value out MUST hold its accesses only until the copy is made. An assignment MUST evaluate its value, then, when the value's type holds no borrow, end the accesses taken while evaluating it, and then write its target. Likewise, a call argument whose type holds no borrow MUST end the accesses taken while evaluating it before the call.
 

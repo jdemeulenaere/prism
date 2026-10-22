@@ -1,0 +1,10 @@
+// expect: E4037
+import /prism/compose/runtime
+
+struct Box { var title: String }
+fun Box.name(): &String = &title
+compose fun Label(s: &String) { }
+compose fun A(b: &Box, s: &MutableState<String>) {
+    Label(s.value)
+    Label(b.name())
+}

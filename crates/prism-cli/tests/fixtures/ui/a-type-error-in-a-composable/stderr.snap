@@ -1,4 +1,4 @@
-error[E4004]: argument type mismatch: expected '&String', found 'Int'
+error[E4004]: argument type mismatch: expected '&String', found '&Int'
   --> main.prism:10:14
    10 |         Text(c.value)
       |              ^

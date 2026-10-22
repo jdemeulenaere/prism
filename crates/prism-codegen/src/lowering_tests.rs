@@ -1166,41 +1166,6 @@ fn composed_bodies_run() {
     assert_eq!(prism_compose::live_compositions_report(), None);
 }
 
-/// state-handles, task 7.2: state operations run. A handle is created, read, written,
-/// compounded, read through `read`, replaced through `update` and changed in place through
-/// `edit`; an equal write keeps the value.
-#[test]
-fn state_operations_run() {
-    let program = compile(
-        "fun counter(): Int {\n\
-             val s = mutableStateOf(2)\n\
-             s.value = 3\n\
-             s.value += 4\n\
-             s.update { it * 2 }\n\
-             s.value = 14\n\
-             return s.value + 1\n\
-         }\n\
-         fun list(): Int {\n\
-             val l = mutableStateOf(listOf(1, 2))\n\
-             l.value.add(3)\n\
-             l.value = listOf(4, 5, 6, 7)\n\
-             return l.value.size * 10 + l.value[0]\n\
-         }\n",
-    );
-    let counter: extern "C" fn() -> i64 = function(&program, "main::counter");
-    // The lists allocate through the runtime's allocator, which is process-wide: a concurrent
-    // test under the allocation check would count them as its own leaks, or their frees as
-    // invalid ones.
-    let _lock = prism_runtime::test_lock();
-    assert_eq!(counter(), 15);
-    let list: extern "C" fn() -> i64 = function(&program, "main::list");
-    assert_eq!(list(), 44);
-    // Each state object retired its state when its function returned; with no composition
-    // live, the cells are freed at once (D7 of `owned-state`).
-    prism_compose::finish_report();
-    assert_eq!(prism_compose::States::live_cells(), 0);
-}
-
 /// ui (code-generation delta): "A UI entry point declared with the wrong signature".
 #[test]
 fn a_ui_entry_point_declared_with_the_wrong_signature() {

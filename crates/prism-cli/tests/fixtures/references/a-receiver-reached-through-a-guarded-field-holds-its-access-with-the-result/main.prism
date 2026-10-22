@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Box { var items: List<String> }
+val Box.first: &List<String> get() = &items
+struct M { var b: Box }
+fun g(a: &M) { val v = &a.b.first; println(v.size) }
+fun h(a: &M) { val v = a.b.first; println(v.size) }
+fun main() { val m = M(Box(listOf("a"))); g(m); h(m) }

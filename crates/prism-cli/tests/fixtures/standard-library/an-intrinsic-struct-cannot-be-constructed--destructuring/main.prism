@@ -1,4 +1,0 @@
-// expect: E4024
-import /prism/compose/runtime
-
-fun g(r: MutableState<Int>) { val (h) = r }

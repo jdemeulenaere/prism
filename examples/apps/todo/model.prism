@@ -19,18 +19,18 @@ package fun Todo.toggle() {
     done.value = !done.value
 }
 
-// The app's state holder, as Compose's hoisted state classes: the items, each shared so that a
-// row keeps its item while the list changes, and the next item's identifier, each a state.
-// Only the functions below write them.
+// The app's state holder, as Compose's hoisted state classes: the items, a state list whose
+// elements are shared so that a row keeps its item while the list changes, and the next
+// item's identifier, a state. Only the functions below write them.
 package struct TodoList {
-    val items: MutableState<List<Rc<Todo>>>
+    val items: SnapshotStateList<Rc<Todo>>
     val nextId: MutableState<Int>
 }
 
 // A holder of `todos`, numbering new items after them.
 package fun todoListOf(todos: List<Rc<Todo>>): TodoList {
     val nextId = todos.size + 1
-    return TodoList(mutableStateOf(todos), mutableStateOf(nextId))
+    return TodoList(mutableStateListOf(*todos), mutableStateOf(nextId))
 }
 
 // Adds an item, not done, titled `title` and numbered by `nextId`; an empty title adds
@@ -41,14 +41,14 @@ package fun TodoList.add(title: String) {
     }
     val id = nextId.value
     nextId.value = id + 1
-    items.value.add(Rc(Todo(id, title, mutableStateOf(false))))
+    items.add(Rc(Todo(id, title, mutableStateOf(false))))
 }
 
 // Removes the item `id`, keeping the others in order; its state goes with its last share.
 package fun TodoList.remove(id: Int) {
-    val index = items.value.indexOfFirst { it.id == id }
+    val index = items.indexOfFirst { it.id == id }
     if (index >= 0) {
-        items.value.removeAt(index)
+        items.removeAt(index)
     }
 }
 
@@ -77,7 +77,7 @@ package fun Filter.shows(todo: &Todo): Bool = when (this) {
 }
 
 // How many of `todos` are not done.
-package fun activeCount(todos: &List<Rc<Todo>>): Int = todos.count { !it.done.value }
+package fun activeCount(todos: &SnapshotStateList<Rc<Todo>>): Int = todos.count { !it.done.value }
 
 // `count` items titled `Item 1` to `Item <count>`, every third one done.
 package fun sampleTodos(count: Int): List<Rc<Todo>> {

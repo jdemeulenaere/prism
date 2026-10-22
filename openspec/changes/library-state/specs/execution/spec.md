@@ -8,8 +8,8 @@ The runtime errors of state, `state written during composition` and `state creat
 - **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101
 
 #### Scenario: Location of a creation during composition
-- **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 9, `mutableStateOf(0)` starting at column 13
-- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:9:13`, each followed by a newline, and the exit status is 101
+- **WHEN** `app/main.prism` creates a state during a pass outside `remember` with `val s = mutableStateOf(0)` in a composable on line 10, `mutableStateOf(0)` starting at column 13
+- **THEN** stderr is exactly `panic: state created during composition outside remember` and `  at app/main.prism:10:13`, each followed by a newline, and the exit status is 101
 
 ### Requirement: States Owned by Data Run
 A state object held by a struct, a list element or a local MUST be created, read, written and borrowed in place like any value, and when its owner drops it, its value MUST be dropped and its observation record released exactly once.
@@ -17,6 +17,14 @@ A state object held by a struct, a list element or a local MUST be created, read
 #### Scenario: Items holding their own states
 - **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }` is declared and `main` builds `val todos = mutableStateListOf(Todo(1, mutableStateOf(false)), Todo(2, mutableStateOf(true)))`, runs `todos[0].done.value = true`, `val removed = todos.removeAt(1)`, `println(removed.done.value)`, `var left = 0`, `for (t in todos) { if (!t.done.value) { left += 1 } }` and `println(left)`, with `--check-allocations`
 - **THEN** stdout is `true` and `0`, one per line, and the exit status is 0
+
+#### Scenario: A state holding a composition
+- **WHEN** `compose fun Empty() { }` and `fun main() { val s = mutableStateOf(composition { Empty() }) }` run with `--check-allocations`
+- **THEN** the program exits with status 0: dropping the state disposes the composition before live compositions are counted
+
+#### Scenario: A top-level state
+- **WHEN** `val Count: MutableState<Int> = mutableStateOf(1)` and `fun main() { Count.value += 1; println(Count.value) }` run with `--check-allocations`
+- **THEN** stdout is `2`, and the exit status is 0
 
 ### Requirement: Live Runtime Objects Are Reported
 Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, observation records, handlers (registrations) and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `observation records`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be.
@@ -37,5 +45,5 @@ Under `--check-allocations`, when `main` returns with no live composition, the p
 
 ### Requirement: Retired Cells Are Freed Before the Allocation Check
 **Reason**: There are no retired cells: a dropped state drops its value at once. Top-level states are dropped with the top-level values before the check.
-**Migration**: The scenarios "A state holding a composition" and "A top-level state" hold through the ordinary release of top-level values and locals.
+**Migration**: The scenarios "A state holding a composition" and "A top-level state" move to "States Owned by Data Run" and hold through the ordinary release of top-level values and locals.
 

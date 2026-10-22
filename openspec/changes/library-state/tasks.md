@@ -21,9 +21,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 4. The state library (D1 to D4, D6)
 
-- [ ] 4.1 Write `State<T>` (value as `Rc<T>`, a drop hook calling `keepForReaders`), `MutableState<T>`, `Observer`, `mutableStateOf`, the `value` properties, `update`, `SnapshotStateList<T>` and `mutableStateListOf` in `library/prism/compose/runtime.prism`, with `@TrackCaller` on every function and accessor that can raise a state error, the run-time checks of D6, the equality of D3 and `keepForReaders` before every replacement (D13), `@ObservableRead` on both `value` getters; remove the intrinsic state declarations from the catalog.
-- [ ] 4.2 Migrate `examples/apps/todo/model.prism` (`items: SnapshotStateList<Rc<Todo>>`, its `add`/`remove` over the list) and every fixture changing a state's value in place; remove the `.clone()`s `composable-arguments-outlive` added for states' values given to composables (`TextField(value = draft.value, ...)` in the todo app and the tour).
-- [ ] 4.3 Fixtures for every compose, standard-library, code-generation and execution scenario of this change; rerun the compose fixtures of states (reads, writes, equal writes, errors) unchanged.
+- [x] 4.1 Write `State<T>` (value as `Rc<T>`, a drop hook calling `keepForReaders`), `MutableState<T>`, `Observer`, `mutableStateOf`, the `value` properties, `update`, `SnapshotStateList<T>` and `mutableStateListOf` in `library/prism/compose/runtime.prism`, with `@TrackCaller` on every function and accessor that can raise a state error, the run-time checks of D6, the equality of D3 and `keepForReaders` before every replacement (D13), `@ObservableRead` on both `value` getters; remove the intrinsic state declarations from the catalog.
+- [x] 4.2 Migrate `examples/apps/todo/model.prism` (`items: SnapshotStateList<Rc<Todo>>`, its `add`/`remove` over the list) and every fixture changing a state's value in place; remove the `.clone()`s `composable-arguments-outlive` added for states' values given to composables (`TextField(value = draft.value, ...)` in the todo app and the tour).
+- [x] 4.3 Fixtures for every compose, standard-library, code-generation and execution scenario of this change; rerun the compose fixtures of states (reads, writes, equal writes, errors) unchanged.
 
 ## 5. Remove the compiler's state (D8)
 

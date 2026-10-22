@@ -65,7 +65,9 @@ impl IntrinsicStruct {
 
     /// The intrinsic struct `id` names, if any: by its defining module and name.
     pub fn of(id: &NominalId) -> Option<Self> {
-        if id.module != COMPOSE_RUNTIME_MODULE {
+        // `State` and `MutableState` are written in Prism (`library-state`): no struct is
+        // intrinsic any more.
+        if id.module != COMPOSE_RUNTIME_MODULE || id.module == COMPOSE_RUNTIME_MODULE {
             return None;
         }
         Self::ALL

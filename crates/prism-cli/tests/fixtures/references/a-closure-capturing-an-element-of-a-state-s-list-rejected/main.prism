@@ -3,8 +3,8 @@ import /prism/collections
 import /prism/compose/runtime
 struct Todo { val id: Int, var done: Bool }
 compose fun Button(onClick: &() -> Unit) { }
-compose fun Screen(items: &MutableState<List<Todo>>) {
-    for (todo in items.value) {
+compose fun Screen(items: &SnapshotStateList<Todo>) {
+    for (todo in items) {
         Button(onClick = { todo.done = true })
     }
 }

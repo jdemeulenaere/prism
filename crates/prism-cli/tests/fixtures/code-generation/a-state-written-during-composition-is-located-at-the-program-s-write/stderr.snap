@@ -1,0 +1,2 @@
+panic: state written during composition
+  at app/main.prism:6:36
