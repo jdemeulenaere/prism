@@ -1,0 +1,18 @@
+// expect: E4037 E4037
+import /prism/compose/foundation
+import /prism/compose/layout
+import /prism/compose/ui
+import /prism/core
+
+fun make(f: () -> Modifier): Modifier = f()
+compose fun A(n: Int) {
+    val text = "t $n"
+    val cb = { println(text) }
+    val f: () -> Modifier = { Modifier.clickable(onClick = cb) }
+    Box(modifier = f()) { }
+}
+compose fun B(n: Int) {
+    val text = "t $n"
+    val cb = { println(text) }
+    Box(modifier = make { Modifier.clickable(onClick = cb) }) { }
+}

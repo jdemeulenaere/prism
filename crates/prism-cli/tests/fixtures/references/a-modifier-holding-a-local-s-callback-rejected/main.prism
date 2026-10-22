@@ -1,0 +1,19 @@
+// expect: E4037 E4037
+import /prism/compose/foundation
+import /prism/compose/layout
+import /prism/compose/ui
+import /prism/core
+
+compose fun Card(m: &Modifier) { Box(modifier = m) { } }
+compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }
+compose fun A(n: Int) {
+    val text = "t $n"
+    val cb = { println(text) }
+    Card(Modifier.clickable(onClick = cb))
+}
+compose fun B(n: Int) {
+    val text = "t $n"
+    val cb = { println(text) }
+    val m = Modifier.clickable(onClick = cb)
+    Show(onShow = { m })
+}

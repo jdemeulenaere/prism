@@ -1043,7 +1043,7 @@ impl<'a> Graph<'a> {
                 // a share covers the paths through it (D7 of `composable-arguments-outlive`).
                 for entry in entries.iter_mut() {
                     if position[entry.local.0 as usize] != NONE {
-                        self.prepare_kept(entry);
+                        self.prepare_kept(index, entry);
                     }
                 }
                 promote_pointers(&mut entries);
@@ -1180,7 +1180,7 @@ impl<'a> Graph<'a> {
     /// could change; else a pointer to the longest durable prefix of the path when its binding
     /// is durable; else a share of the first `Rc` on it; else the path needs its whole binding,
     /// which [`Graph::decide_kept`] decides.
-    fn prepare_kept(&self, entry: &mut PathEntry) {
+    fn prepare_kept(&self, index: usize, entry: &mut PathEntry) {
         let local = &self.body.locals[entry.local];
         if local.mutable {
             entry.needs_whole = true;
@@ -1191,11 +1191,21 @@ impl<'a> Graph<'a> {
         } else {
             entry.refusal(false, self.body, self.types).is_none()
         };
+        let keeper_not_durable = entry.projections.is_empty()
+            && local.ty.contains_keeper(self.types)
+            && !self.content_captures(index, entry.local)
+            && self
+                .durability
+                .is_some_and(|durability| !durability.holds_durable(entry.local));
+        if keeper_not_durable {
+            entry.needs_whole = true;
+            return;
+        }
         if copyable {
             entry.mode = CaptureMode::Copied;
             return;
         }
-        if let Some(length) = self.durable_prefix(entry) {
+        if let Some(length) = self.durable_prefix(index, entry) {
             entry.projections.truncate(length);
             entry.mode = CaptureMode::Pointer;
             entry.node = None;
@@ -1227,10 +1237,12 @@ impl<'a> Graph<'a> {
     /// The number of steps of the longest durable prefix of the path `entry`, when its binding
     /// is durable (D2 of `composable-arguments-outlive`): dereferences and `val` fields, up to
     /// the first `var` field. A reference binding's prefix holds at least its dereference, so
-    /// that a pointer never points at the frame's own local.
-    fn durable_prefix(&self, entry: &PathEntry) -> Option<usize> {
+    /// that a pointer never points at the frame's own local. A binding a composition's content
+    /// captures is durable in that content and the closures it encloses only (`index` and its
+    /// ancestors).
+    fn durable_prefix(&self, index: usize, entry: &PathEntry) -> Option<usize> {
         let durability = self.durability?;
-        if !durability.is_durable(entry.local) {
+        if !durability.is_durable(entry.local) && !self.content_captures(index, entry.local) {
             return None;
         }
         let local = &self.body.locals[entry.local];
@@ -1257,6 +1269,25 @@ impl<'a> Graph<'a> {
             return None;
         }
         Some(length)
+    }
+
+    /// Whether the closure `index`, or a closure enclosing it, is a composition's content that
+    /// captures `local`.
+    fn content_captures(&self, index: usize, local: LocalId) -> bool {
+        let Some(durability) = self.durability else {
+            return false;
+        };
+        let mut current = Some(index);
+        while let Some(closure) = current {
+            let info = &self.closures[closure];
+            if durability.is_content(info.expression)
+                && info.captures.iter().any(|capture| capture.local == local)
+            {
+                return true;
+            }
+            current = info.parent;
+        }
+        false
     }
 
     /// Decides how the kept closure `index` takes the binding `local_id`, whose paths `group`
@@ -1286,8 +1317,16 @@ impl<'a> Graph<'a> {
         let author = self.closures[index]
             .parent
             .map_or(NONE, |parent| parent as u32);
+        // A keeper (a `Modifier`) taken whole holds borrows, which must outlive the closure as
+        // a kept argument's must (D12, Rule B).
+        let keeper_not_durable = local.ty.contains_keeper(self.types)
+            && !self.content_captures(index, local_id)
+            && self
+                .durability
+                .is_some_and(|durability| !durability.holds_durable(local_id));
         let owned_by_author = self.declared_in[local_id.0 as usize] == author
-            && !matches!(local.ty, Type::Reference { .. });
+            && !matches!(local.ty, Type::Reference { .. })
+            && !keeper_not_durable;
         if local.mutable {
             let owning = reason.clone().expect("a kept closure has a reason");
             errors.push(TypeError::CannotCaptureByValue {
@@ -1311,13 +1350,10 @@ impl<'a> Graph<'a> {
             };
             return Some(vec![entry]);
         } else {
-            let path = group.iter().find(|entry| entry.needs_whole).map(|entry| {
-                prism_typed_tree::path_text(&local.name, &local.ty, &entry.projections, self.types)
-            });
             let step = self
                 .durability
                 .and_then(|durability| durability.reason(local_id).cloned())
-                .filter(|step| !matches!(step.kind, StepKind::OwnedLocal(_)))
+                .filter(|step| keeper_not_durable || !matches!(step.kind, StepKind::OwnedLocal(_)))
                 .unwrap_or_else(|| Step {
                     span,
                     kind: StepKind::Capture(local.name.clone()),
@@ -1327,7 +1363,12 @@ impl<'a> Graph<'a> {
                 owner: "the composition".to_string(),
                 label: step.label(),
                 label_span: step.span,
-                help: step.help(path.as_deref()),
+                // A clone of a captured path would not be what the closure reads or writes.
+                help: if keeper_not_durable {
+                    crate::durability::KEEPER_HELP.to_string()
+                } else {
+                    step.help(None)
+                },
                 span,
             });
         }
