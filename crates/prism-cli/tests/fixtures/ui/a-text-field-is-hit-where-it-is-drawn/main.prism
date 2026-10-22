@@ -12,6 +12,6 @@ import /prism/core
 fun main() {
     runApp(width = 400, height = 300) {
         val name = remember { mutableStateOf("") }
-        TextField(name.value.clone(), { name.value = it }, modifier = Modifier.offset(x = 150.dp))
+        TextField(name.value, { name.value = it }, modifier = Modifier.offset(x = 150.dp))
     }
 }

@@ -1580,3 +1580,84 @@ fn the_examples_composables_take_no_state() {
     }
     assert!(composables > 10, "only {} composables found", composables);
 }
+
+/// example-apps: "The examples' models" (`examples-with-model-objects`): the examples keep
+/// their state in model objects with methods, constructed with field defaults, as Kotlin code
+/// would write them: the counter's `CounterModel` and the todo app's `Todo` and `TodoList`.
+#[test]
+fn the_examples_models() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    // Each model: its file, its struct, the field whose default makes the model and that
+    // default as written, and the methods declared on it in the same file.
+    let models: [(&str, &str, &str, &str, &[&str]); 3] = [
+        (
+            "apps/counter/main.prism",
+            "CounterModel",
+            "count",
+            "mutableStateOf(0)",
+            &["inc", "reset"],
+        ),
+        (
+            "apps/todo/model.prism",
+            "Todo",
+            "done",
+            "mutableStateOf(false)",
+            &["toggle"],
+        ),
+        (
+            "apps/todo/model.prism",
+            "TodoList",
+            "items",
+            "mutableStateListOf()",
+            &["add", "remove"],
+        ),
+    ];
+    for (file, model, field, default, methods) in models {
+        let path = examples.join(file);
+        let source = fs::read_to_string(&path).unwrap();
+        let parsed = prism_parser::parse_source(&source)
+            .unwrap_or_else(|error| panic!("{} does not parse: {:?}", path.display(), error));
+        let structure = parsed
+            .declarations
+            .iter()
+            .find_map(|declaration| match declaration {
+                prism_ast::Declaration::Struct(structure) if structure.name == model => {
+                    Some(structure)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{} declares no struct {}", path.display(), model));
+        let written = structure
+            .fields
+            .iter()
+            .find(|candidate| candidate.name == field)
+            .and_then(|found| found.default.as_ref())
+            .map(|value| source[value.span.start..value.span.end].to_string());
+        assert_eq!(
+            written.as_deref(),
+            Some(default),
+            "{}: the field {}.{} defaults to {}",
+            path.display(),
+            model,
+            field,
+            default
+        );
+        for method in methods {
+            let declared = parsed.declarations.iter().any(|declaration| {
+                matches!(declaration, prism_ast::Declaration::Function(function)
+                    if function.name == *method
+                        && function
+                            .receiver
+                            .as_ref()
+                            .is_some_and(|receiver| receiver.ty.to_string() == model))
+            });
+            assert!(
+                declared,
+                "{} declares no method {}.{}",
+                path.display(),
+                model,
+                method
+            );
+        }
+    }
+}

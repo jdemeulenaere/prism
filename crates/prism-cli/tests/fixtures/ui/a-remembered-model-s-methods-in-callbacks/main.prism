@@ -1,0 +1,34 @@
+// expect: ok
+// run: 0
+// events: events.txt
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+
+// The user's counter sketch (C9 of docs/milestone-2-review-notes.md): a remembered model
+// object whose methods the buttons' callbacks call.
+struct CounterModel {
+    val count: MutableState<Int> = mutableStateOf(0)
+}
+
+fun CounterModel.inc() {
+    count.value += 1
+}
+
+fun CounterModel.dec() {
+    count.value -= 1
+}
+
+compose fun Counter() {
+    val counter = remember { CounterModel() }
+    Row {
+        Button(onClick = { counter.dec() }) { Text("-") }
+        Text("${counter.count.value}")
+        Button(onClick = { counter.inc() }) { Text("+") }
+    }
+}
+
+fun main() {
+    runApp(title = "Counter", width = 300, height = 200) { Counter() }
+}

@@ -1,6 +1,6 @@
-// The todo app's model: its items, each holding its own done state and shared in an `Rc`, the
-// state holder that keeps the list, with the ordinary functions that change it, and the
-// filters. Composables take the holder and the items they show, and toggle an item in place.
+// The todo app's model objects: its items, each holding its own done state and shared in an
+// `Rc`, and the list that keeps them, with the methods that change them, and the filters.
+// Composables take the list and the items they show, and their callbacks call these methods.
 package apps.todo
 
 import /prism/collections
@@ -11,7 +11,7 @@ import /prism/compose/runtime
 package struct Todo {
     val id: Int
     val title: String
-    val done: MutableState<Bool>
+    val done: MutableState<Bool> = mutableStateOf(false)
 }
 
 // Checks this item off, or back: writes only its own state.
@@ -19,18 +19,18 @@ package fun Todo.toggle() {
     done.value = !done.value
 }
 
-// The app's state holder, as Compose's hoisted state classes: the items, a state list whose
-// elements are shared so that a row keeps its item while the list changes, and the next
-// item's identifier, a state. Only the functions below write them.
+// The app's list, as Compose's state holder classes: the items, a state list whose elements
+// are shared so that a row keeps its item while the list changes, and the next item's
+// identifier, a plain field since nothing shows it. Only the methods below write them.
 package struct TodoList {
-    val items: SnapshotStateList<Rc<Todo>>
-    val nextId: MutableState<Int>
+    val items: SnapshotStateList<Rc<Todo>> = mutableStateListOf()
+    var nextId: Int = 1
 }
 
-// A holder of `todos`, numbering new items after them.
+// A list of `todos`, numbering new items after them.
 package fun todoListOf(todos: List<Rc<Todo>>): TodoList {
     val nextId = todos.size + 1
-    return TodoList(mutableStateListOf(*todos), mutableStateOf(nextId))
+    return TodoList(mutableStateListOf(*todos), nextId)
 }
 
 // Adds an item, not done, titled `title` and numbered by `nextId`; an empty title adds
@@ -39,9 +39,8 @@ package fun TodoList.add(title: String) {
     if (title.length == 0) {
         return
     }
-    val id = nextId.value
-    nextId.value = id + 1
-    items.add(Rc(Todo(id, title, mutableStateOf(false))))
+    items.add(Rc(Todo(nextId, title)))
+    nextId += 1
 }
 
 // Removes the item `id`, keeping the others in order; its state goes with its last share.

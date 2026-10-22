@@ -1,6 +1,6 @@
 // The todo app's screen: a field and a button that add items, a row of filters, one row per
 // shown item, keyed by its identifier, and the number of items left. The screen takes the
-// state holder and reads its items; each row takes its item through the item's share and
+// model's list and calls its methods; each row takes its item through the item's share and
 // toggles it in place, and callbacks are function references, as Compose passes lambdas.
 package apps.todo
 
@@ -9,15 +9,14 @@ import /prism/compose/ui
 import /prism/compose/layout
 import /prism/compose/material3
 import /prism/compose/runtime
-import /prism/collections
 
-// The app over an empty list: it remembers the state holder and gives it to the screen.
+// The app over an empty list: it remembers the list and gives it to the screen.
 package compose fun TodoApp() {
-    val list = remember { todoListOf(listOf()) }
+    val list = remember { TodoList() }
     TodoScreen(list)
 }
 
-// The whole screen of the holder `list`'s items. The draft and the selected filter are the
+// The whole screen of `list`'s items. The draft and the selected filter are the
 // screen's own element state, remembered here.
 package compose fun TodoScreen(list: &TodoList) {
     val draft = remember { mutableStateOf("") }

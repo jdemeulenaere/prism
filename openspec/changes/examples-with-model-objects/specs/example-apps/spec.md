@@ -21,7 +21,7 @@ The counter app MUST show a button whose label is `Count: <n>`, starting at 0, a
 - **THEN** the first click changes nothing, and the dump reads `Count: 0` with the `Reset` button disabled
 
 ### Requirement: The Todo App Adds Items From Its Text Field
-The todo app MUST hold its items in a remembered model `TodoList`: a `SnapshotStateList<Rc<Todo>>` and the next identifier, changed only by its functions `add` and `remove`, each item a shared `Todo` holding its done state in a `MutableState<Bool>` that its `toggle` changes. Clicking `Add` MUST append an item, not done, whose title is the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
+The todo app MUST hold its items in a remembered model object `TodoList`: a state list of shared items (`SnapshotStateList<Rc<Todo>>`) and the next identifier, a plain `var` field, changed only by its methods `add` and `remove`, each item a `Todo` holding its done state in a `MutableState<Bool>` that its `toggle` changes. Clicking `Add` MUST append an item, not done, titled with the text field's value, and clear the field. With an empty field, `Add` MUST add nothing. Below the items, the app MUST show `<n> left`, the number of items not done.
 
 #### Scenario: Adding, toggling and removing
 - **WHEN** the session `adding-toggling-and-removing` adds `Milk`, `Eggs` and `Bread` by `click textfield`, `type` and `click "Add"`, then runs `click checkbox 2`, `click "Remove" 1` and `dump`
@@ -31,3 +31,9 @@ The todo app MUST hold its items in a remembered model `TodoList`: a `SnapshotSt
 - **WHEN** the session `an-empty-title-is-not-added` runs `click "Add"` and `dump` on the empty app
 - **THEN** the dump shows no row and `0 left`
 
+### Requirement: The Examples Hoist Their State
+Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered `TodoList`, whose items are a state list of shared items (`SnapshotStateList<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
+
+#### Scenario: The examples' composables take no state
+- **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/` or in a session's reload copy of one (`<name>.prism.v<n>`), whatever its visibility
+- **THEN** no parameter, receiver or context type of any of them names `State` or `MutableState`

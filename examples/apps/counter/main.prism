@@ -1,6 +1,6 @@
 // A counter, as Jetpack Compose's own first sample: a button counts its clicks and a second
-// one resets the count, disabled while it is zero. Run it in a window with
-// `prism run examples/apps/counter/main.prism`, headless with
+// one resets the count, disabled while it is zero, through the methods of a remembered model.
+// Run it in a window with `prism run examples/apps/counter/main.prism`, headless with
 // `prism run --headless --events <script> examples/apps/counter/main.prism`, and with hot
 // reload under `prism run --watch examples/apps/counter/main.prism`.
 package apps.counter
@@ -10,13 +10,30 @@ import /prism/compose/material3
 import /prism/compose/runtime
 import /prism/compose/ui
 
+// The counter's model: its count, a state that the button's label reads, and the methods
+// that change it.
+struct CounterModel {
+    val count: MutableState<Int> = mutableStateOf(0)
+}
+
+// Adds one to the count.
+fun CounterModel.inc() {
+    count.value += 1
+}
+
+// Sets the count back to zero.
+fun CounterModel.reset() {
+    count.value = 0
+}
+
+// The screen: it remembers its model, and its buttons call the model's methods.
 compose fun Counter() {
-    val count = remember { mutableStateOf(0) }
+    val counter = remember { CounterModel() }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { count.value += 1 }) {
-            Text("Count: ${count.value}")
+        Button(onClick = { counter.inc() }) {
+            Text("Count: ${counter.count.value}")
         }
-        Button(onClick = { count.value = 0 }, enabled = count.value > 0) {
+        Button(onClick = { counter.reset() }, enabled = counter.count.value > 0) {
             Text("Reset")
         }
     }

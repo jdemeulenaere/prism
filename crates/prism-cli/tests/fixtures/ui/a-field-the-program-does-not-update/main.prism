@@ -11,7 +11,7 @@ import /prism/core
 compose fun Form() {
     val name = remember { mutableStateOf("") }
     Column {
-        TextField(value = name.value.clone(), onValueChange = { println(it) })
+        TextField(value = name.value, onValueChange = { println(it) })
         Text("Hello ${name.value}")
     }
 }
