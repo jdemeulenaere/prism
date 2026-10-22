@@ -57,18 +57,11 @@ pub enum IntrinsicStruct {
     /// `MutableState<T>`, an owned state object that may be written; it converts to
     /// `State<T>`.
     MutableState,
-    /// `WeakReference<T>`, a `Copy` word naming a state without keeping it (D11 of
-    /// `owned-state`).
-    WeakReference,
 }
 
 impl IntrinsicStruct {
     /// Every intrinsic struct, in the order of the library's declarations.
-    pub const ALL: [IntrinsicStruct; 3] = [
-        IntrinsicStruct::State,
-        IntrinsicStruct::MutableState,
-        IntrinsicStruct::WeakReference,
-    ];
+    pub const ALL: [IntrinsicStruct; 2] = [IntrinsicStruct::State, IntrinsicStruct::MutableState];
 
     /// The intrinsic struct `id` names, if any: by its defining module and name.
     pub fn of(id: &NominalId) -> Option<Self> {
@@ -85,16 +78,13 @@ impl IntrinsicStruct {
         match self {
             IntrinsicStruct::State => "State",
             IntrinsicStruct::MutableState => "MutableState",
-            IntrinsicStruct::WeakReference => "WeakReference",
         }
     }
 
     /// The names of its type parameters: `T`, the value type, for the state handles.
     pub fn type_parameters(self) -> &'static [&'static str] {
         match self {
-            IntrinsicStruct::State
-            | IntrinsicStruct::MutableState
-            | IntrinsicStruct::WeakReference => &["T"],
+            IntrinsicStruct::State | IntrinsicStruct::MutableState => &["T"],
         }
     }
 
@@ -120,13 +110,10 @@ impl IntrinsicStruct {
 
     /// Its marker, which its declaration must write.
     pub fn marker(self) -> Option<TypeMarker> {
+        // A state object owns its state, so it is move-only whatever its value type (D1 of
+        // `owned-state`). The markers of an intrinsic struct hold for every type argument.
         match self {
-            // A state object owns its state, so it is move-only whatever its value type (D1 of
-            // `owned-state`).
             IntrinsicStruct::State | IntrinsicStruct::MutableState => None,
-            // The markers of an intrinsic struct hold for every type argument: a weak reference
-            // is `Copy` whatever it names.
-            IntrinsicStruct::WeakReference => Some(TypeMarker::Copy),
         }
     }
 
@@ -238,10 +225,6 @@ pub struct TypeTable {
     /// The position of each field of a struct, or variant of an enum, by name (the first of a
     /// repeated name), so that a member is found in constant time however many there are.
     member_indices: BTreeMap<NominalId, HashMap<String, usize>>,
-    /// The types a `capture` function of the library captures (D12 of `owned-state`), found
-    /// from declarations, never from names: closures given to `attached` parameters capture
-    /// their values weakly, and composables compare borrowed ones by identity.
-    captured_weakly: std::collections::BTreeSet<NominalId>,
     /// The structs and enums with an `equals` operator, which `==` calls wherever their values
     /// are compared (D6 of `operator-conventions`), from their declarations and ABI records.
     equality_operators: std::collections::BTreeSet<NominalId>,
@@ -251,8 +234,8 @@ pub struct TypeTable {
     drop_hooks: std::collections::BTreeSet<NominalId>,
     clone_hooks: std::collections::BTreeSet<NominalId>,
     /// The structs annotated `@Keeper` (D6 of `compose-library-in-prism`), from their
-    /// declarations and ABI records: their values keep the attached arguments of the calls
-    /// that make or change them.
+    /// declarations and ABI records: their values returned by a call hold the borrows of the
+    /// call's arguments (D12 of `composable-arguments-outlive`).
     keepers: std::collections::BTreeSet<NominalId>,
 }
 
@@ -514,9 +497,6 @@ impl TypeTable {
                 }
                 restricted.insert_definition(id.clone(), definition.clone());
             }
-            if self.captured_weakly.contains(&id) {
-                restricted.captured_weakly.insert(id.clone());
-            }
             if self.equality_operators.contains(&id) {
                 restricted.equality_operators.insert(id.clone());
             }
@@ -534,25 +514,6 @@ impl TypeTable {
             }
         }
         restricted
-    }
-
-    /// Records that the type `id` has a capture function (D12 of `owned-state`).
-    pub fn insert_capture_function(&mut self, id: NominalId) {
-        self.captured_weakly.insert(id);
-    }
-
-    /// Whether values of `ty` have a capture function: a struct whose declarations include one.
-    /// A set lookup, constant time per captured path and per parameter type.
-    pub fn has_capture_function(&self, ty: &Type) -> bool {
-        match ty {
-            Type::Struct { id, .. } => self.captured_weakly.contains(id),
-            _ => false,
-        }
-    }
-
-    /// The types with a capture function, in order.
-    pub fn capture_function_types(&self) -> impl Iterator<Item = &NominalId> {
-        self.captured_weakly.iter()
     }
 
     /// Records that the struct or enum `id` has an `equals` operator (D6 of
@@ -663,9 +624,7 @@ impl TypeTable {
         let mut pending = vec![ty.clone()];
         while let Some(ty) = pending.pop() {
             match ty {
-                Type::Fn {
-                    attached: false, ..
-                } if functions => return true,
+                Type::Fn { .. } if functions => return true,
                 Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
                     pending.push(*inner)
                 }
@@ -708,8 +667,6 @@ impl TypeTable {
     /// of one program never disagree about a type, since a [`NominalId`] is unique in a program
     /// and every definition comes from the same declarations (D5 of `monomorphization`).
     pub fn extend_from(&mut self, other: &TypeTable) {
-        self.captured_weakly
-            .extend(other.captured_weakly.iter().cloned());
         self.equality_operators
             .extend(other.equality_operators.iter().cloned());
         self.drop_hooks.extend(other.drop_hooks.iter().cloned());
@@ -752,9 +709,12 @@ impl TypeTable {
                     && self.marker_arguments_satisfy(id, arguments, |ty| self.is_copy(ty))
             }
             Type::Parameter(parameter) => parameter.bound == Some(TypeMarker::Copy),
-            // An attached function value is a handle (D1 of `shareable-handlers`).
-            Type::Fn { attached, .. } => *attached,
-            Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Opaque(_) => false,
+            Type::Fn { .. }
+            | Type::String
+            | Type::Heap(_)
+            | Type::Rc(_)
+            | Type::List(_)
+            | Type::Opaque(_) => false,
         }
     }
 
@@ -815,23 +775,16 @@ pub enum Type {
     /// A type name with no struct or enum declaration in scope. Opaque types compare by name,
     /// and have no members.
     Opaque(String),
-    /// First-class function type, with each parameter's kind (plain, `escaping` or `attached`):
-    /// one per parameter, always as many as `params`. With `receiver`, a function type with a
+    /// First-class function type, with each parameter's kind (plain or `escaping`): one per
+    /// parameter, always as many as `params`. With `receiver`, a function type with a
     /// receiver (`ColumnScope.(Int) -> Unit`, D2 of `receiver-lambdas`): `params[0]` is the
     /// receiver's borrow, `&T` or `&mut T` for `mut T.() -> R`, and is always plain. The kinds
     /// are part of the type's identity, but not of its representation: `converts_in_place`
-    /// relates them by [`ParameterKind::converts_to`].
-    ///
-    /// With `attached`, an attached function type (D1 of `shareable-handlers`): a `Copy` handle
-    /// naming an entry of the compose runtime's handler table, one word, rendered
-    /// `attached () -> Unit`. The parameter of a function or function type declared `attached`
-    /// has such a type (or a nullable of one), and its kind is [`ParameterKind::Attached`]. It
-    /// never converts in place to or from the plain function type it names: the `attach` and
-    /// `plain view` coercions change the representation.
+    /// relates them by [`ParameterKind::converts_to`]. A callback is a shared reference to a
+    /// function type, `&() -> Unit` (D7 of `composable-arguments-outlive`).
     Fn {
         is_compose: bool,
         receiver: bool,
-        attached: bool,
         params: Vec<Type>,
         kinds: Vec<ParameterKind>,
         ret: Box<Type>,
@@ -848,86 +801,9 @@ impl Type {
         Type::Fn {
             is_compose,
             receiver: false,
-            attached: false,
             kinds: vec![ParameterKind::Plain; params.len()],
             params,
             ret: Box::new(ret),
-        }
-    }
-
-    /// The type of a parameter declared with `kind`: for an `attached` one, its function type
-    /// (or the function type under its nullable) made attached (D1 of `shareable-handlers`);
-    /// any other type as it is.
-    pub fn of_parameter(self, kind: ParameterKind) -> Type {
-        if kind.is_attached() {
-            self.attached()
-        } else {
-            self
-        }
-    }
-
-    /// The attached form of a function type, or of the function type under a nullable; any
-    /// other type as it is.
-    pub fn attached(self) -> Type {
-        match self {
-            Type::Fn {
-                is_compose,
-                receiver,
-                params,
-                kinds,
-                ret,
-                ..
-            } => Type::Fn {
-                is_compose,
-                receiver,
-                attached: true,
-                params,
-                kinds,
-                ret,
-            },
-            Type::Nullable(inner) if matches!(*inner, Type::Fn { .. }) => {
-                Type::Nullable(Box::new(inner.attached()))
-            }
-            other => other,
-        }
-    }
-
-    /// The plain function type an attached one names, also under a nullable; any other type as
-    /// it is.
-    pub fn unattached(&self) -> Type {
-        match self {
-            Type::Fn {
-                is_compose,
-                receiver,
-                attached: true,
-                params,
-                kinds,
-                ret,
-            } => Type::Fn {
-                is_compose: *is_compose,
-                receiver: *receiver,
-                attached: false,
-                params: params.clone(),
-                kinds: kinds.clone(),
-                ret: ret.clone(),
-            },
-            Type::Nullable(inner) if inner.is_attached() => {
-                Type::Nullable(Box::new(inner.unattached()))
-            }
-            other => other.clone(),
-        }
-    }
-
-    /// Whether the type is an attached function type (D1 of `shareable-handlers`).
-    pub fn is_attached(&self) -> bool {
-        matches!(self, Type::Fn { attached: true, .. })
-    }
-
-    /// Whether the type is an attached function type or a nullable of one.
-    pub fn is_attached_value(&self) -> bool {
-        match self {
-            Type::Nullable(inner) => inner.is_attached(),
-            other => other.is_attached(),
         }
     }
 
@@ -986,14 +862,12 @@ impl Type {
             Type::Fn {
                 is_compose,
                 receiver,
-                attached,
                 params,
                 kinds,
                 ret,
             } => Type::Fn {
                 is_compose: *is_compose,
                 receiver: *receiver,
-                attached: *attached,
                 params: params.iter().map(|ty| ty.substitute(arguments)).collect(),
                 kinds: kinds.clone(),
                 ret: Box::new(ret.substitute(arguments)),
@@ -1153,7 +1027,6 @@ impl Type {
                 // share a representation (D2 of `receiver-lambdas`).
                 Type::Fn {
                     is_compose,
-                    attached,
                     params,
                     kinds,
                     ret,
@@ -1161,16 +1034,13 @@ impl Type {
                 },
                 Type::Fn {
                     is_compose: target_compose,
-                    attached: target_attached,
                     params: target_params,
                     kinds: target_kinds,
                     ret: target_ret,
                     ..
                 },
             ) => {
-                // An attached value is a word, a plain one two (D3 of `shareable-handlers`).
                 is_compose == target_compose
-                    && attached == target_attached
                     && params.len() == target_params.len()
                     && kinds
                         .iter()
@@ -1186,8 +1056,9 @@ impl Type {
         }
     }
 
-    /// Whether the type is a keeper (D24 of `owned-state`), or a nullable or `Heap<T>` of one:
-    /// a value that may hold the borrows of the weak captures of the attached content it keeps.
+    /// Whether the type is a keeper (D12 of `composable-arguments-outlive`), or a nullable or
+    /// `Heap<T>` of one: a value that may hold the borrows of the arguments of the call that
+    /// made it.
     ///
     /// Keepers are the structs `types` records as annotated `@Keeper` (D6 of
     /// `compose-library-in-prism`): a set lookup.
@@ -1268,19 +1139,10 @@ impl Type {
             Type::Fn {
                 is_compose,
                 receiver,
-                attached,
                 params,
                 kinds,
                 ret,
-            } => render_function(
-                *is_compose,
-                *receiver,
-                *attached,
-                params,
-                kinds,
-                ret,
-                Type::qualified,
-            ),
+            } => render_function(*is_compose, *receiver, params, kinds, ret, Type::qualified),
             other => other.to_string(),
         }
     }
@@ -1318,22 +1180,13 @@ impl fmt::Display for Type {
             Type::Fn {
                 is_compose,
                 receiver,
-                attached,
                 params,
                 kinds,
                 ret,
             } => write!(
                 f,
                 "{}",
-                render_function(
-                    *is_compose,
-                    *receiver,
-                    *attached,
-                    params,
-                    kinds,
-                    ret,
-                    Type::to_string
-                )
+                render_function(*is_compose, *receiver, params, kinds, ret, Type::to_string)
             ),
             Type::Parameter(parameter) => write!(f, "{}", parameter.name),
             Type::Error => write!(f, "<error>"),
@@ -1341,22 +1194,17 @@ impl fmt::Display for Type {
     }
 }
 
-/// Renders a function type as written: `attached `, `compose `, then the receiver (`mut
-/// Builder.`) when it has one, then its other parameters and its result. A parameter's
-/// `attached` is its type's own.
+/// Renders a function type as written: `compose `, then the receiver (`mut Builder.`) when it
+/// has one, then its other parameters and its result.
 fn render_function(
     is_compose: bool,
     receiver: bool,
-    attached: bool,
     params: &[Type],
     kinds: &[ParameterKind],
     ret: &Type,
     render: impl Fn(&Type) -> String,
 ) -> String {
     let mut text = String::new();
-    if attached {
-        text.push_str("attached ");
-    }
     if is_compose {
         text.push_str("compose ");
     }
@@ -1377,11 +1225,7 @@ fn render_function(
         .skip(skipped)
         .map(|(index, param)| {
             let kind = kinds.get(index).copied().unwrap_or_default();
-            if kind.is_attached() && param.is_attached_value() {
-                render(param)
-            } else {
-                format!("{}{}", kind, render(param))
-            }
+            format!("{}{}", kind, render(param))
         })
         .collect();
     text.push_str(&format!("({}) -> {}", rendered.join(", "), render(ret)));
@@ -1422,7 +1266,6 @@ mod tests {
         Type::Fn {
             is_compose: false,
             receiver: false,
-            attached: false,
             kinds: vec![ParameterKind::Escaping; params.len()],
             params,
             ret: Box::new(ret),
@@ -1452,7 +1295,6 @@ mod tests {
         Type::Fn {
             is_compose: false,
             receiver: true,
-            attached: false,
             kinds: vec![ParameterKind::Plain; all.len()],
             params: all,
             ret: Box::new(ret),

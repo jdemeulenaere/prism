@@ -1,4 +1,0 @@
-// expect: ok
-import /prism/compose/runtime
-
-fun main() { val c = composition { } }

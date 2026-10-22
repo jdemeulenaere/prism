@@ -137,15 +137,6 @@ impl MirFile {
                 .unwrap();
             }
         }
-        // A comparable closure's capture identities (D9 of `comparable-borrowing-lambdas`).
-        if !body.capture_identities.is_empty() {
-            let identities: Vec<&str> = body
-                .capture_identities
-                .iter()
-                .map(|identity| identity.name())
-                .collect();
-            writeln!(out, "  comparable [{}]", identities.join(", ")).unwrap();
-        }
         for (local, declaration) in body.locals.iter() {
             let name = match &declaration.name {
                 Some(name) => format!(" {}", name),
@@ -229,6 +220,9 @@ impl MirFile {
                             None => format!("access {} _{}", verb, start.0),
                         }
                     }
+                    StatementKind::KeepShare(place) => {
+                        format!("keep share {}", printer.place(place))
+                    }
                 };
                 writeln!(out, "    {} {}", text, position(statement.span)).unwrap();
             }
@@ -283,7 +277,6 @@ impl Printer<'_> {
         for projection in &place.projections {
             text = match projection {
                 Projection::Deref => format!("(*{})", text),
-                Projection::View => format!("view({})", text),
                 Projection::Field(index) => {
                     let name = match &ty {
                         Some(Type::Struct { id, .. }) => self
@@ -412,9 +405,7 @@ impl Printer<'_> {
             }
             Rvalue::WrapNullable(operand) => format!("wrap {}", self.operand(operand)),
             Rvalue::Subtype(operand) => format!("subtype {}", self.operand(operand)),
-            Rvalue::Attach(operand) => format!("attach {}", self.operand(operand)),
-            Rvalue::Handle(place) => format!("handle {}", self.place(place)),
-            Rvalue::PlainView(operand) => format!("plain view {}", self.operand(operand)),
+            Rvalue::Keep(operand) => format!("keep {}", self.operand(operand)),
             Rvalue::Closure { body, captures } => {
                 // An owned capture is an operand, `move _1` or `copy _2`; elaborated MIR prints
                 // how the closure borrows each other capture (D10 of `borrowck-exclusivity`).
@@ -432,7 +423,7 @@ impl Printer<'_> {
                     .enumerate()
                     .map(|(index, capture)| match (capture, modes.get(index)) {
                         (Capture::Owned(operand), _) => self.operand(operand),
-                        (Capture::Weak(place), _) => format!("weak {}", self.place(place)),
+                        (Capture::Pointer(place), _) => format!("pointer {}", self.place(place)),
                         (Capture::Borrowed(place), Some(CaptureMode::Shared)) => {
                             format!("&{}", self.place(place))
                         }
@@ -548,12 +539,11 @@ fn composer_operation(operation: &crate::mir::ComposerOperation) -> String {
         Operation::Changed(ty)
         | Operation::SetSlot(ty)
         | Operation::Keep(ty)
-        | Operation::KeepLambda(ty) => {
+        | Operation::KeepValue(ty)
+        | Operation::KeepShare(ty) => {
             format!("<{}>", ty.qualified())
         }
-        Operation::KeptParameter { index, ty }
-        | Operation::KeptVersion { index, ty }
-        | Operation::KeptLambda { index, ty } => {
+        Operation::KeptParameter { index, ty } => {
             format!(" {}<{}>", index, ty.qualified())
         }
         _ => String::new(),
@@ -695,7 +685,6 @@ pub(crate) mod tests {
             capture_modes: Vec::new(),
             ownership_reason: None,
             capture_widenings: Vec::new(),
-            capture_identities: Vec::new(),
             blocks,
             groups: Arena::new(),
             origin: None,

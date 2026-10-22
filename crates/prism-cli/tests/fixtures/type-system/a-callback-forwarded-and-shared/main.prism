@@ -1,0 +1,15 @@
+// expect: ok
+compose fun Button(onClick: &() -> Unit) { }
+compose fun Row(onRemove: &() -> Unit, content: compose () -> Unit) {
+    content()
+    Button(onClick = onRemove)
+}
+compose fun Item(onRemove: &() -> Unit) {
+    Row(onRemove) {
+        Button(onClick = onRemove)
+        Button(onClick = {
+            onRemove()
+            onRemove()
+        })
+    }
+}

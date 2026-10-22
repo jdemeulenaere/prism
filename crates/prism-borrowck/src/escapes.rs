@@ -15,16 +15,15 @@
 //! closure without captures. The type checker makes every closure at such a position own its
 //! captures (D1), so this check is the safety net for borrows they still hold.
 //!
-//! A closure given to an `attached` parameter holds the loans of its weak captures, and a value
-//! of an `attached` parameter its input: both may be passed to `attached` parameters, and
-//! anywhere else they escape is `AttachedFunctionEscapes` (`E5010`, D9 and D24 of
-//! `owned-state`). A keeper (`Composition`) holding loans may be moved between locals and
-//! returned under the elision rules, never stored where loans are not tracked: `E5010` for the
-//! weak captures of its content, `E5007` for other borrows.
+//! A keeper (`Composition`, `Modifier`) holds the borrows of the arguments of the call that
+//! made it (D12 and D13 of `composable-arguments-outlive`): it may be moved between locals and
+//! returned under the elision rules, never stored where loans are not tracked (`E5007`), and
+//! the value a composable keeps for a call is a loan no value holding it may take out of the
+//! body.
 
 use crate::borrows::{BorrowSet, Item, LoanId, LoanKind};
 use crate::dataflow::Results;
-use crate::error::{AttachedHolder, BorrowError, BorrowErrorKind, EscapingHolder, Label};
+use crate::error::{BorrowError, BorrowErrorKind, EscapingHolder, Label};
 use crate::loan_flow::{Holdings, LoanFlow};
 use crate::location::locations;
 use crate::places;
@@ -84,11 +83,6 @@ pub(crate) fn check_escapes(
                         .is_some_and(|kind| kind.is_escaping())
                     {
                         "passed to an escaping parameter here"
-                    } else if parameter_kinds
-                        .get(index)
-                        .is_some_and(|kind| kind.is_attached())
-                    {
-                        "passed to an attached parameter here"
                     } else if matches!(callee, Callee::State(_))
                         && parameter.mentions_parameter_outside_functions()
                     {
@@ -102,8 +96,8 @@ pub(crate) fn check_escapes(
                 )
             };
             // The arguments that may escape: those of function or keeper type at an escaping
-            // position. The loan flow's state is sought only when there is one, or an `attached`
-            // argument that a keeper may keep, so a body without such calls replays nothing.
+            // position. The loan flow's state is sought only when there is one, or a keeper
+            // given by reference, so a body without such calls replays nothing.
             let candidates: Vec<(usize, &'static str, &Place, Type)> = arguments
                 .iter()
                 .zip(parameters)
@@ -115,42 +109,36 @@ pub(crate) fn check_escapes(
                     Some((index, position, place, ty))
                 })
                 .collect();
-            if candidates.is_empty() && !parameter_kinds.iter().any(|kind| kind.is_attached()) {
+            let gives_keeper = parameters.iter().any(|parameter| {
+                referent(parameter).is_some_and(|ty| places::contains_keeper(&ty, &file.types))
+            });
+            if candidates.is_empty() && !gives_keeper {
                 continue;
             }
+            let _ = parameter_kinds;
             let state = cursor.seek(location);
             for (index, position, place, ty) in candidates {
                 let operand = &arguments[index];
-                let attached = parameter_kinds
-                    .get(index)
-                    .is_some_and(|kind| kind.is_attached());
                 let items = flow.analysis.holds(state, place.local);
                 let value = Value::Local(place.local);
-                // What an attached parameter keeps stays borrowed in this body, by what keeps
-                // it (D24 of `owned-state`): its end is still checked.
-                let escaping = if attached {
-                    checker.partition_attached(state, &items, &value).1
-                } else {
-                    items.clone()
-                };
-                escaped.extend(checker.loans(&escaping));
+                escaped.extend(checker.loans(&items));
                 errors.extend(checker.escape(
                     state,
                     &items,
                     &value,
                     &ty,
                     position,
-                    attached,
                     operand_span(operand, terminator.span),
                 ));
             }
-            errors.extend(checker.untracked_keepers(
-                state,
-                arguments,
-                parameters,
-                parameter_kinds,
-                terminator.span,
-            ));
+            if gives_keeper {
+                errors.extend(checker.untracked_keepers(
+                    state,
+                    arguments,
+                    parameters,
+                    terminator.span,
+                ));
+            }
             continue;
         };
         let StatementKind::Assign(destination, rvalue) = &statement.kind else {
@@ -195,7 +183,6 @@ pub(crate) fn check_escapes(
                     &value,
                     &ty,
                     position,
-                    false,
                     operand_span(operand, statement.span),
                 ));
             }
@@ -229,7 +216,7 @@ pub(crate) fn check_escapes(
             _ => (Value::Other, statement.span),
         };
         escaped.extend(checker.loans(&items));
-        errors.extend(checker.escape(state, &items, &value, &ty, position, false, span));
+        errors.extend(checker.escape(state, &items, &value, &ty, position, span));
     }
     (errors, escaped)
 }
@@ -260,9 +247,7 @@ struct Escapes<'a> {
     closures: HashMap<LocalId, (BodyId, &'a [Capture])>,
 }
 
-/// The closure each temporary of `body` is first assigned, in block and statement order: a
-/// closure value, or the handle of a registration of one, or a copy of a registration local's
-/// handle (D13 of `shareable-handlers`), which hold what the closure holds.
+/// The closure each temporary of `body` is first assigned, in block and statement order.
 fn temporary_closures(body: &Body) -> HashMap<LocalId, (BodyId, &[Capture])> {
     let mut closures: HashMap<LocalId, (BodyId, &[Capture])> = HashMap::new();
     for (_, block) in body.blocks.iter() {
@@ -281,9 +266,6 @@ fn temporary_closures(body: &Body) -> HashMap<LocalId, (BodyId, &[Capture])> {
                     body: closure,
                     captures,
                 } => Some((*closure, captures.as_slice())),
-                Rvalue::Attach(Operand::Move(source, _)) | Rvalue::Handle(source) => source
-                    .as_local()
-                    .and_then(|source| closures.get(&source).copied()),
                 _ => None,
             };
             if let Some(closure) = closure {
@@ -397,24 +379,6 @@ impl Escapes<'_> {
         let expression = path.trim_start_matches('*');
         let field = expression.rsplit('.').next().filter(|field| *field != name);
         let fresh = field.unwrap_or(if name == "m" { "k" } else { "m" });
-        // A state is captured weakly by a closure the composition keeps, and through an
-        // explicit weak reference by any other (D10 and D11 of `owned-state`).
-        if types.has_capture_function(&path_type) {
-            let base = field.unwrap_or(expression);
-            let base = base.rsplit('.').next().unwrap_or(base);
-            let help = format!(
-                "make a weak reference before the closure, 'val {}Ref = {}.weak()', and use '{}Ref.get()' inside it",
-                base, expression, base
-            );
-            let note = match widening.reason {
-                WideningReason::VariableField | WideningReason::MutableReference => Some(
-                    "a closure captures a state read through a reference weakly only when every field on the way is a 'val' and no reference on the way is mutable"
-                        .to_string(),
-                ),
-                WideningReason::NotCopy | WideningReason::VariableBinding => None,
-            };
-            return Some((help, note));
-        }
         let help = if types.is_copy(&path_type) {
             format!(
                 "copy '{}' into a 'val' before the closure and capture that instead: 'val {} = {}'",
@@ -458,67 +422,8 @@ impl Escapes<'_> {
         Some((help, note))
     }
 
-    /// Whether `item` is attached rather than a borrow (D24 of `owned-state`): a loan of a weak
-    /// capture or of a registration local (D8 of `shareable-handlers`), or the input of an
-    /// `attached` parameter.
-    fn is_attached_item(&self, item: &Item) -> bool {
-        match item {
-            Item::Loan(loan) => matches!(
-                self.borrows.loans[*loan].kind,
-                LoanKind::Capture { weak: true, .. }
-                    | LoanKind::Borrow(prism_mir::BorrowOrigin::Registration)
-            ),
-            // A capture of an attached value is attached too (D1 of `shareable-handlers`).
-            Item::Input(local) => {
-                let declaration = &self.body.locals[*local];
-                declaration.parameter_kind.is_attached() || declaration.ty.is_attached_value()
-            }
-        }
-    }
-
-    /// `items`, held by `value`, split into what is attached to the composition (weak captures,
-    /// `attached` parameters, and what a closure holds through its weak captures alone, such as
-    /// the input of the reference a captured path goes through, `*count`) and the rest.
-    fn partition_attached(
-        &self,
-        state: &Holdings,
-        items: &[Item],
-        value: &Value,
-    ) -> (Vec<Item>, Vec<Item>) {
-        // Only a closure with weak captures holding something else needs its captures read.
-        let through_weak: Vec<Item> = match self.closure_captures(value) {
-            Some((_, captures))
-                if items.iter().any(|item| !self.is_attached_item(item))
-                    && captures
-                        .iter()
-                        .any(|capture| matches!(capture, Capture::Weak(_))) =>
-            {
-                let items_of = |weak: bool| -> Vec<Item> {
-                    captures
-                        .iter()
-                        .filter(|capture| matches!(capture, Capture::Weak(_)) == weak)
-                        .flat_map(|capture| self.flow.capture_items(state, capture))
-                        .map(|item| self.borrows.item(item))
-                        .collect()
-                };
-                let others = items_of(false);
-                items_of(true)
-                    .into_iter()
-                    .filter(|item| !others.contains(item))
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
-        items
-            .iter()
-            .copied()
-            .partition(|item| self.is_attached_item(item) || through_weak.contains(item))
-    }
-
     /// The error for a value of type `ty` holding `items` that escapes at `span` (`position`):
-    /// `E5007` for a borrow it may hold, else, unless the position is an `attached` parameter,
-    /// `E5010` for what is attached to the composition.
-    #[allow(clippy::too_many_arguments)]
+    /// `E5007` for a borrow it may hold.
     fn escape(
         &self,
         state: &Holdings,
@@ -526,46 +431,53 @@ impl Escapes<'_> {
         value: &Value,
         ty: &Type,
         position: &str,
-        attached_position: bool,
         span: Span,
     ) -> Option<BorrowError> {
-        let (attached, borrowed) = self.partition_attached(state, items, value);
-        if !borrowed.is_empty() {
-            return self.error(state, &borrowed, value, position, span);
+        let mut error = self.error(state, items, value, position, span)?;
+        // A keeper that holds borrows says so (D13 of `composable-arguments-outlive`).
+        if places::contains_keeper(ty, &self.file.types) {
+            let borrowed = match &error.kind {
+                BorrowErrorKind::EscapingClosure { holder } => match holder {
+                    EscapingHolder::Parameter(name)
+                    | EscapingHolder::ClosureOwningParameter(name)
+                    | EscapingHolder::ClosureOwningReference(name)
+                    | EscapingHolder::ClosureBorrowing(name)
+                    | EscapingHolder::Borrow(name) => name.clone(),
+                    EscapingHolder::ClosureOwningBorrower { capture, .. } => capture.clone(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            error.kind = BorrowErrorKind::EscapingClosure {
+                holder: EscapingHolder::Keeper {
+                    keeper: escaping_type(ty),
+                    borrowed,
+                },
+            };
+            error.notes = vec![format!(
+                "a value of '{}' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive",
+                escaping_type(ty)
+            )];
+            error.helps = vec![
+                "keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns".to_string(),
+            ];
         }
-        if attached_position {
-            return None;
-        }
-        let item = *attached.first()?;
-        Some(self.attached_error(item, ty, position, span))
+        Some(error)
     }
 
-    /// `E5010` for each keeper given by reference to a call that keeps what its `attached`
-    /// arguments hold (`app.c.setContent { ... }`), when the keeper is held where loans are not
-    /// tracked: in a field of a struct, an element, a box's or a state's contents (D24 of
-    /// `owned-state`). A keeper in a local, or reached through a reference parameter, is
-    /// tracked by the loan flow.
+    /// `E5007` for each keeper given by reference to a call whose other operands hold borrows,
+    /// which a callee may give it (`app.c.setContent { ... }`), when the keeper is held where
+    /// loans are not tracked: in a field of a struct, an element, a box's or a state's contents
+    /// (D13 of `composable-arguments-outlive`). A keeper in a local, or reached through a
+    /// reference parameter, is tracked by the loan flow.
     fn untracked_keepers(
         &self,
         state: &Holdings,
         arguments: &[Operand],
         parameters: &[Type],
-        parameter_kinds: &[prism_mir::ParameterKind],
         span: Span,
     ) -> Option<BorrowError> {
-        let attached: Vec<Item> = arguments
-            .iter()
-            .zip(parameter_kinds)
-            .filter(|(_, kind)| kind.is_attached())
-            .filter_map(|(operand, _)| operand.place())
-            .flat_map(|place| {
-                let items = self.flow.holds(state, place.local);
-                self.partition_attached(state, &items, &Value::Local(place.local))
-                    .0
-            })
-            .collect();
-        let item = *attached.first()?;
-        for (operand, parameter) in arguments.iter().zip(parameters) {
+        for (index, (operand, parameter)) in arguments.iter().zip(parameters).enumerate() {
             let Some(keeper) =
                 referent(parameter).filter(|ty| places::contains_keeper(ty, &self.file.types))
             else {
@@ -582,14 +494,30 @@ impl Escapes<'_> {
                     Item::Loan(loan) => !self.tracks_loans(&self.borrows.loans[*loan].place),
                     Item::Input(_) => false,
                 });
-            if untracked {
-                return Some(self.attached_error(
-                    item,
-                    &keeper,
-                    "given to a composition held in a field, an element, a box or a state here",
-                    operand_span(operand, span),
-                ));
+            if !untracked {
+                continue;
             }
+            let given: Vec<Item> = arguments
+                .iter()
+                .zip(parameters)
+                .enumerate()
+                .filter(|(other, (_, parameter))| {
+                    *other != index && places::carries_loans(parameter, &self.file.types)
+                })
+                .filter_map(|(_, (operand, _))| operand.place())
+                .flat_map(|place| self.flow.holds(state, place.local))
+                .collect();
+            if given.is_empty() {
+                continue;
+            }
+            return self.escape(
+                state,
+                &given,
+                &Value::Other,
+                &keeper,
+                "given to a composition held in a field, an element, a box or a state here",
+                operand_span(operand, span),
+            );
         }
         None
     }
@@ -605,94 +533,6 @@ impl Escapes<'_> {
             prefix.projections.push(*projection);
         }
         places::carries_loans(&prefix.ty(self.body, &self.file.types), &self.file.types)
-    }
-
-    /// `E5010` for a value of type `ty` holding the attached `item` that escapes at `span`.
-    fn attached_error(&self, item: Item, ty: &Type, position: &str, span: Span) -> BorrowError {
-        let primary = Label {
-            span,
-            message: position.to_string(),
-        };
-        let (holder, related, notes) = match item {
-            Item::Input(local) => {
-                let declaration = &self.body.locals[local];
-                let name = declaration.name.clone();
-                let related = vec![Label {
-                    span: declaration.span,
-                    message: format!("{} is an attached parameter here", places::quoted(&name)),
-                }];
-                let holder = if places::contains_keeper(ty, &self.file.types) {
-                    AttachedHolder::Composition(name)
-                } else {
-                    AttachedHolder::Parameter(name)
-                };
-                (
-                    holder,
-                    related,
-                    vec!["an attached function value is kept only by the composition, which releases it with the group that passed it".to_string()],
-                )
-            }
-            Item::Loan(loan)
-                if self.borrows.loans[loan].kind
-                    == LoanKind::Borrow(prism_mir::BorrowOrigin::Registration) =>
-            {
-                let composition = places::contains_keeper(ty, &self.file.types);
-                (
-                    AttachedHolder::Registration { composition },
-                    vec![Label {
-                        span: self.borrows.loans[loan].span,
-                        message: "the handler is made for this call here".to_string(),
-                    }],
-                    vec!["outside composable code, a handler made for a call is released at the end of its statement, and an attached function value is kept only by the composition".to_string()],
-                )
-            }
-            Item::Loan(loan) => {
-                let loan_data = &self.borrows.loans[loan];
-                let LoanKind::Capture { closure, index, .. } = loan_data.kind else {
-                    unreachable!("an attached loan is a weak capture or a registration")
-                };
-                let closure_body = &self.file.bodies[closure];
-                let capture =
-                    &closure_body.locals[LocalId((closure_body.argument_count + 1 + index) as u32)];
-                let name = capture.name.clone();
-                let related = vec![Label {
-                    span: capture.span,
-                    message: format!("{} is captured weakly here", places::quoted(&name)),
-                }];
-                if places::contains_keeper(ty, &self.file.types) {
-                    (
-                        AttachedHolder::Composition(name.clone()),
-                        related,
-                        vec![format!(
-                            "the composition's content captures {} weakly, so the composition keeps it borrowed while it is used",
-                            places::quoted(&name)
-                        )],
-                    )
-                } else {
-                    (
-                        AttachedHolder::Closure(name),
-                        related,
-                        vec!["a closure given to an attached parameter captures states weakly, and only the composition may keep it".to_string()],
-                    )
-                }
-            }
-        };
-        let helps = match &holder {
-            AttachedHolder::Composition(_) => vec![
-                "keep the composition in a local of the scope that owns the state, or remember the state in the content".to_string(),
-            ],
-            _ => vec![
-                "declare the receiving parameter 'attached', or call the function value here"
-                    .to_string(),
-            ],
-        };
-        BorrowError {
-            kind: BorrowErrorKind::AttachedFunctionEscapes { holder },
-            primary,
-            related,
-            notes,
-            helps,
-        }
     }
 
     /// The error for a value holding `items` that escapes at `span`, when it may hold a
@@ -861,6 +701,23 @@ impl Escapes<'_> {
                             ),
                         }
                     }
+                    // A value the composition keeps for a call, which only the body may use
+                    // (D12 of `composable-arguments-outlive`).
+                    LoanKind::Kept => (
+                        EscapingHolder::Kept,
+                        vec![Label {
+                            span: loan_data.span,
+                            message: "the composition keeps this for the call here".to_string(),
+                        }],
+                        vec![
+                            "a closure written in a composable body for a callback, or a value given to a composable, is kept by the composition for that call only"
+                                .to_string(),
+                        ],
+                        vec![
+                            "build the value where it is used, in the composable body that gives it to the composition"
+                                .to_string(),
+                        ],
+                    ),
                     LoanKind::Borrow(_) | LoanKind::Access => {
                         let borrowed =
                             places::place_name(self.body, &self.file.types, &loan_data.place);

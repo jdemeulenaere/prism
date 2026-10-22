@@ -19,12 +19,10 @@
 //!   can all be kept ([`stability`]) keeps its arguments in its restart group's slots, compares
 //!   them, skips its body when nothing changed and its scope is valid, and ends its group with
 //!   its restart function, a static closure reading the kept slots ([`restart`]).
-//! - **Borrowed identities** (`strong-skipping`). A borrowed argument is kept as its address
-//!   and a version that the caller derives syntactically from where its reference comes from:
-//!   a state's version, permanent, the caller's own, or none, passed as one `Int` per borrowed
-//!   parameter after the change words; a composable closure owns the versions of the
-//!   references it borrows from as hidden captures; a call whose borrow has none runs in a
-//!   replaceable group ([`identity`]).
+//! - **Kept values** (`composable-arguments-outlive`). Whatever a composable is given outlives
+//!   it, so a reference argument is kept as its address; the values the composition keeps for
+//!   a call and the shares it keeps, which the type checker decided and MIR marks, become keep
+//!   operations in the group open at the call ([`rewrite`]).
 //! - **The compose runtime module** (D12 to D15). `remember` and `key` become composer
 //!   operations, and `currentComposer` a copy of the composer (D3 of `compose-library-in-prism`).
 //!   Everything else of the compose library is ordinary Prism, called like any function.
@@ -34,7 +32,6 @@
 //! Only composable bodies are rewritten; each is walked once, with constant work per statement,
 //! argument and group (D24).
 
-mod identity;
 pub mod keys;
 mod restart;
 mod rewrite;
@@ -44,13 +41,9 @@ use prism_mir::{Body, BodyId, BodyOwner, MirFile, MirPhase};
 use prism_typed_tree::ArenaId;
 
 /// The composed MIR of `file`, elaborated MIR without errors, rewritten in place: only
-/// composable bodies and comparable lambdas change, so the rest of the file is moved through
-/// rather than copied (D24).
+/// composable bodies change, so the rest of the file is moved through rather than copied (D24).
 pub fn compose_file(mut file: MirFile) -> MirFile {
     let keys = BodyKeys::of(&file);
-    // Each composable closure's hidden version captures, which its author's composition and
-    // its own both need (D6 of `strong-skipping`).
-    let hidden = identity::HiddenCaptures::of(&file);
     let mut appended = Appended {
         next: file.bodies.len(),
         bodies: Vec::new(),
@@ -59,7 +52,7 @@ pub fn compose_file(mut file: MirFile) -> MirFile {
     let mut rewritten = Vec::new();
     for (id, body) in file.bodies.iter() {
         if body.is_compose {
-            let mut composed = rewrite::compose_body(&file, id, &keys, &mut appended, &hidden);
+            let mut composed = rewrite::compose_body(&file, id, &keys, &mut appended);
             // The body key a reload names the body by (D5 of `compose-hot-reload`).
             if matches!(
                 body.owner,
@@ -73,16 +66,6 @@ pub fn compose_file(mut file: MirFile) -> MirFile {
     file.phase = MirPhase::Composed;
     for (id, body) in rewritten {
         file.bodies[id] = body;
-    }
-    // A comparable lambda gets its hidden version captures and its capture identities, and no
-    // other rewrite: it is not composable (D3 of `comparable-borrowing-lambdas`).
-    for id in hidden.lambdas() {
-        let body = &mut file.bodies[id];
-        if body.is_compose {
-            continue;
-        }
-        rewrite::append_hidden_capture_locals(body, hidden.of_body(id), false);
-        body.capture_identities = hidden.identities_of(id).to_vec();
     }
     appended.bodies.sort_by_key(|(id, _)| id.index());
     for (id, body) in appended.bodies {

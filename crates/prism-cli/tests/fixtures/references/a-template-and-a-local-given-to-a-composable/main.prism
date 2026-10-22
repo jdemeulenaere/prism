@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+compose fun Label(s: &String) { println(s) }
+fun main() {
+    val c = composition {
+        val n = 2
+        Label("count $n")
+        val label = "x" + "y"
+        Label(label)
+    }
+}

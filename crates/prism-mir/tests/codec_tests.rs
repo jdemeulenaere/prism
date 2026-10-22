@@ -240,25 +240,22 @@ fn a_summary_round_trips() {
     assert!(types.iter().all(|ty| !ty.mentions_parameter()));
 }
 
-/// `strong-skipping`: the state's version and the kept identity's operations round-trip.
+/// `composable-arguments-outlive`: the operations keeping arguments round-trip.
 #[test]
-fn identity_operations_round_trip() {
+fn keeping_operations_round_trip() {
     use prism_mir::codec::{decode, encode};
-    use prism_mir::{Callee, ComposerOperation, StateOperation};
+    use prism_mir::{Callee, ComposerOperation};
     let identity = Type::Reference {
         mutable: false,
         inner: Box::new(Type::String),
     };
     let callees = [
-        Callee::State(StateOperation::Version),
         Callee::Composer(ComposerOperation::Keep(identity.clone())),
+        Callee::Composer(ComposerOperation::KeepValue(Type::String)),
+        Callee::Composer(ComposerOperation::KeepShare(Type::String)),
         Callee::Composer(ComposerOperation::KeptParameter {
             index: 2,
             ty: identity.clone(),
-        }),
-        Callee::Composer(ComposerOperation::KeptVersion {
-            index: 2,
-            ty: identity.nullable(),
         }),
     ];
     for callee in callees {

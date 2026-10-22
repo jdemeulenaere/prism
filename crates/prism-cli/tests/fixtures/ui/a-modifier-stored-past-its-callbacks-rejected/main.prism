@@ -1,0 +1,14 @@
+// expect: E5007
+import /prism/compose/ui
+import /prism/compose/foundation
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/core
+compose fun Screen() {
+    val saved = remember { mutableStateOf(Modifier) }
+    Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }
+}
+compose fun Keep(saved: &MutableState<Modifier>) {
+    val m = Modifier.clickable { println("x") }
+    SideEffect { saved.value = m }
+}

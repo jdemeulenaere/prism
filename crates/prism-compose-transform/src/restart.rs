@@ -10,8 +10,7 @@ use crate::rewrite::{bit_position, word_count, FORCE, SAME};
 use prism_ast::Span;
 use prism_mir::{
     BasicBlock, Body, BodyId, BodyOwner, Callee, ComposerOperation, Constant, LocalDeclaration,
-    LocalId, LocalKind, Operand, Place, Rvalue, Statement, StatementKind, Terminator,
-    TerminatorKind,
+    LocalId, LocalKind, Operand, Place, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{Arena, Type};
@@ -36,14 +35,13 @@ fn block(statements: Vec<Statement>, kind: TerminatorKind, span: Span) -> BasicB
 }
 
 /// The restart function of the skippable composable `function`, whose body is `original` as
-/// elaborated, with `declared` parameters.
+/// elaborated, with `declared` parameters, each kept in a slot of its own type: a `Copy` value,
+/// or a reference as its address (D8 of `composable-arguments-outlive`).
 pub(crate) fn restart_body(
     original: &Body,
     function: BodyId,
     composed: &Body,
     declared: usize,
-    versioned: &[bool],
-    types: &prism_typed_tree::TypeTable,
     span: Span,
 ) -> Body {
     let BodyOwner::Function(path) = &original.owner else {
@@ -60,13 +58,7 @@ pub(crate) fn restart_body(
     let parameter_types: Vec<Type> = (1..=declared)
         .map(|index| composed.locals[LocalId(index as u32)].ty.clone())
         .collect();
-    // A borrowed state is kept as its weak handle, which the call borrows viewed as the state
-    // object (D13 of `owned-state`).
-    let kept_types: Vec<Type> = parameter_types
-        .iter()
-        .map(|ty| crate::stability::kept_type(ty, types))
-        .collect();
-    let kept: Vec<LocalId> = kept_types
+    let kept: Vec<LocalId> = parameter_types
         .iter()
         .enumerate()
         .map(|(index, ty)| {
@@ -74,64 +66,18 @@ pub(crate) fn restart_body(
             locals.alloc(local(ty.clone(), LocalKind::Temporary, name, span))
         })
         .collect();
-    // A kept identity's version, read beside its reference (D7 of `strong-skipping`). A
-    // borrowed state object takes a version word it does not use, passed as `0` (D21).
-    let versions: Vec<Option<LocalId>> = versioned
-        .iter()
-        .zip(&parameter_types)
-        .map(|(versioned, ty)| {
-            (*versioned && crate::stability::has_identity(ty, types))
-                .then(|| locals.alloc(local(Type::Int, LocalKind::Temporary, None, span)))
-        })
-        .collect();
-    let viewed: Vec<Option<LocalId>> = parameter_types
-        .iter()
-        .map(|ty| {
-            crate::stability::is_borrowed_state(ty, types)
-                .then(|| locals.alloc(local(ty.clone(), LocalKind::Temporary, None, span)))
-        })
-        .collect();
     let copy = |local: LocalId| Operand::Copy(Place::local(local), span);
     let mut blocks = Arena::new();
     let lives: Vec<Statement> = kept
         .iter()
-        .chain(versions.iter().flatten())
-        .chain(viewed.iter().flatten())
         .map(|local| Statement {
             kind: StatementKind::StorageLive(*local),
             span,
         })
         .collect();
-    // One block per kept argument, read in parameter order, and one per kept version.
-    let mut reads: Vec<(ComposerOperation, LocalId)> = Vec::new();
-    for (index, (local, ty)) in kept.iter().zip(&kept_types).enumerate() {
-        // A plain lambda is called with the environment its slot holds (D4 of
-        // `comparable-borrowing-lambdas`).
-        let parameter = &composed.locals[LocalId((index + 1) as u32)];
-        let operation = if crate::stability::is_lambda_parameter(ty, parameter.parameter_kind) {
-            ComposerOperation::KeptLambda {
-                index: index as u32,
-                ty: ty.clone(),
-            }
-        } else {
-            ComposerOperation::KeptParameter {
-                index: index as u32,
-                ty: ty.clone(),
-            }
-        };
-        reads.push((operation, *local));
-        if let Some(version) = versions[index] {
-            reads.push((
-                ComposerOperation::KeptVersion {
-                    index: index as u32,
-                    ty: ty.clone(),
-                },
-                version,
-            ));
-        }
-    }
-    for (position, (operation, destination)) in reads.into_iter().enumerate() {
-        let statements = if position == 0 {
+    // One block per kept argument, read in parameter order.
+    for (index, (local, ty)) in kept.iter().zip(&parameter_types).enumerate() {
+        let statements = if index == 0 {
             lives.clone()
         } else {
             Vec::new()
@@ -139,13 +85,16 @@ pub(crate) fn restart_body(
         blocks.alloc(block(
             statements,
             TerminatorKind::Call {
-                callee: Callee::Composer(operation),
+                callee: Callee::Composer(ComposerOperation::KeptParameter {
+                    index: index as u32,
+                    ty: ty.clone(),
+                }),
                 arguments: vec![copy(composer)],
                 parameters: vec![Type::Int],
                 parameter_kinds: vec![ParameterKind::Plain],
                 type_arguments: Vec::new(),
-                destination: Place::local(destination),
-                target: Some(prism_mir::BlockId((position + 1) as u32)),
+                destination: Place::local(*local),
+                target: Some(prism_mir::BlockId((index + 1) as u32)),
                 is_compose: false,
             },
             span,
@@ -160,50 +109,14 @@ pub(crate) fn restart_body(
         let (word, shift) = bit_position(index);
         constants[word] |= SAME << shift;
     }
-    let mut borrows = Vec::new();
-    let mut arguments: Vec<Operand> = kept
-        .iter()
-        .zip(&parameter_types)
-        .zip(&viewed)
-        .map(|((local, ty), viewed)| {
-            if let Some(viewed) = viewed {
-                borrows.push(Statement {
-                    kind: StatementKind::assign(
-                        Place::local(*viewed),
-                        Rvalue::Borrow {
-                            mutable: false,
-                            origin: prism_mir::BorrowOrigin::Argument,
-                            place: Place::local(*local).project(prism_mir::Projection::View),
-                        },
-                    ),
-                    span,
-                });
-                copy(*viewed)
-            } else if crate::stability::is_function_parameter(ty) {
-                Operand::Move(Place::local(*local), span)
-            } else {
-                copy(*local)
-            }
-        })
-        .collect();
+    let mut arguments: Vec<Operand> = kept.iter().map(|local| copy(*local)).collect();
     arguments.push(copy(composer));
     arguments.extend(
         constants
             .into_iter()
             .map(|word| Operand::Constant(Constant::Int(word))),
     );
-    let version_words = versioned.iter().filter(|versioned| **versioned).count();
-    arguments.extend(
-        versioned
-            .iter()
-            .zip(&versions)
-            .filter(|(versioned, _)| **versioned)
-            .map(|(_, version)| match version {
-                Some(version) => copy(*version),
-                None => Operand::Constant(Constant::Int(0)),
-            }),
-    );
-    let added = 1 + words + version_words;
+    let added = 1 + words;
     let mut parameters = original
         .arguments()
         .map(|local| original.locals[local].ty.clone())
@@ -220,8 +133,7 @@ pub(crate) fn restart_body(
         .map(|parameter| parameter.as_type())
         .collect();
     let call_block = blocks.len();
-    let mut statements = if declared == 0 { lives } else { Vec::new() };
-    statements.extend(borrows);
+    let statements = if declared == 0 { lives } else { Vec::new() };
     blocks.alloc(block(
         statements,
         TerminatorKind::Call {
@@ -238,8 +150,6 @@ pub(crate) fn restart_body(
     ));
     let deads = kept
         .iter()
-        .chain(versions.iter().flatten())
-        .chain(viewed.iter().flatten())
         .rev()
         .map(|local| Statement {
             kind: StatementKind::StorageDead(*local),
@@ -259,7 +169,6 @@ pub(crate) fn restart_body(
         capture_modes: Vec::new(),
         ownership_reason: None,
         capture_widenings: Vec::new(),
-        capture_identities: Vec::new(),
         blocks,
         groups: Arena::new(),
         origin: None,

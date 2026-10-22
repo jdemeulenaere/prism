@@ -187,8 +187,9 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The blocks whose first statement, the write of a replaced value, was lowered with the
     /// drop of the old value before it ([`BodyLowering::replace`]).
     replaced: HashSet<prism_mir::BlockId>,
-    /// The temporaries holding a keepable closure value that a registration takes, whose
-    /// environment is built in this frame (D12 of `shareable-handlers`).
+    /// The temporaries holding a keepable closure value that the composition keeps, whose
+    /// environment is built in this frame and copied only when it is kept (D10 of
+    /// `composable-arguments-outlive`).
     framed: HashSet<LocalId>,
 }
 
@@ -240,29 +241,33 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// The temporaries assigned a closure value whose environment is allocated and keepable,
-    /// once, and moved by a registration (`attach`): their environments are built in this
-    /// frame, so a registration equal to the one its position held allocates nothing (D12 of
-    /// `shareable-handlers`).
+    /// once, and moved into the composition (`keep value`): their environments are built in
+    /// this frame, so a closure equal to the one its position kept allocates nothing (D10 of
+    /// `composable-arguments-outlive`).
     fn framed_closures(&self) -> HashSet<LocalId> {
         let mut closures: HashMap<LocalId, (BodyId, usize)> = HashMap::new();
-        let mut attached = HashSet::new();
+        let mut kept = HashSet::new();
         for (_, block) in self.body.blocks.iter() {
             for statement in &block.statements {
                 let StatementKind::Assign(place, rvalue) = &statement.kind else {
                     continue;
                 };
-                match rvalue.as_ref() {
-                    Rvalue::Closure { body, .. } => {
-                        if let Some(local) = place.as_local() {
-                            closures.entry(local).or_insert((*body, 0)).1 += 1;
-                        }
+                if let Rvalue::Closure { body, .. } = rvalue.as_ref() {
+                    if let Some(local) = place.as_local() {
+                        closures.entry(local).or_insert((*body, 0)).1 += 1;
                     }
-                    Rvalue::Attach(Operand::Move(moved, _)) => {
-                        if let Some(local) = moved.as_local() {
-                            attached.insert(local);
-                        }
+                }
+            }
+            if let TerminatorKind::Call {
+                callee: Callee::Composer(prism_mir::ComposerOperation::KeepValue(_)),
+                arguments,
+                ..
+            } = &block.terminator.kind
+            {
+                if let Some(Operand::Move(moved, _)) = arguments.get(1) {
+                    if let Some(local) = moved.as_local() {
+                        kept.insert(local);
                     }
-                    _ => {}
                 }
             }
         }
@@ -270,7 +275,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .into_iter()
             .filter(|(local, (body, assignments))| {
                 *assignments == 1
-                    && attached.contains(local)
+                    && kept.contains(local)
                     && self.body.locals[*local].kind == LocalKind::Temporary
                     && self
                         .context
@@ -488,10 +493,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 StatementKind::Assign(place, rvalue) => {
                     self.assign(place, rvalue, statement.span)?
                 }
-                // Storage markers and reads only matter to the borrow checker.
+                // Storage markers and reads only matter to the borrow checker, and composed MIR
+                // keeps shares through composer operations.
                 StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
-                | StatementKind::Read(_) => {}
+                | StatementKind::Read(_)
+                | StatementKind::KeepShare(_) => {}
                 StatementKind::BeginAccess {
                     place,
                     exclusive,
@@ -687,16 +694,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         other => {
                             return Err(BackendError::new(format!("dereference of {}", other)))
                         }
-                    };
-                }
-                // A weak reference's word is the state object's word, viewed in place (D10 of
-                // `owned-state`).
-                Projection::View => {
-                    ty = match ty {
-                        Type::Struct { mut arguments, .. } if arguments.len() == 1 => {
-                            arguments.remove(0)
-                        }
-                        other => return Err(BackendError::new(format!("view of {}", other))),
                     };
                 }
                 Projection::Field(index) => {
@@ -1075,25 +1072,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Rvalue::Template(parts) => self.template(place, parts, span),
             Rvalue::Closure { body, captures } => self.closure(place, *body, captures, span),
-            // A plain view of an attached value: the descriptor of the plain type's call-handler
-            // glue, and the handle as its inline environment word (D3 of
-            // `shareable-handlers`).
-            Rvalue::PlainView(operand) => {
-                let pointer = self.pointer();
-                let word = self.operand(operand, span)?.scalar()?;
-                let descriptor = self.context.call_handler_descriptor(&ty)?;
-                let descriptor = self.data(descriptor);
-                let destination = self.address(place)?;
-                let descriptor_offset = FunctionField::Descriptor.offset(pointer) as i32;
-                let environment_offset = FunctionField::Environment.offset(pointer) as i32;
-                self.builder
-                    .ins()
-                    .store(aligned(), descriptor, destination, descriptor_offset);
-                self.builder
-                    .ins()
-                    .store(aligned(), word, destination, environment_offset);
-                Ok(())
-            }
             Rvalue::Subtype(operand) => match self.operand_type(operand) {
                 // `Nothing?` to any nullable is `null`.
                 Some(Type::Nullable(inner)) if *inner == Type::Nothing => {
@@ -1322,14 +1300,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for capture in captures {
             values.push(match capture {
                 Capture::Owned(operand) => self.operand(operand, span)?,
-                // A weak capture is the state object's word, made where the closure is built by
-                // the capture function, which copies it (D10 of `owned-state`).
-                Capture::Weak(captured) => {
-                    let ty = captured.ty(self.body, self.types());
-                    let location = self.location(captured)?;
-                    self.read_location(location, &ty)?
+                // A pointer capture is the address of its durable place (D7 of
+                // `composable-arguments-outlive`), as a borrowed capture's is.
+                Capture::Borrowed(captured) | Capture::Pointer(captured) => {
+                    Lowered::Scalar(self.address(captured)?)
                 }
-                Capture::Borrowed(captured) => Lowered::Scalar(self.address(captured)?),
             });
         }
         debug_assert_eq!(values.len(), layout.captures.len());
@@ -1429,29 +1404,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         match rvalue {
             Rvalue::Use(operand) | Rvalue::Subtype(operand) => self.operand(operand, span),
             Rvalue::Borrow { place, .. } => Ok(Lowered::Scalar(self.address(place)?)),
-            // A registration takes the function value, or only reads it when its environment
-            // is in this frame (D12 of `shareable-handlers`).
-            Rvalue::Attach(operand) => {
-                let framed = operand
-                    .place()
-                    .and_then(Place::as_local)
-                    .is_some_and(|local| self.framed.contains(&local));
-                let function = match self.operand(operand, span)? {
-                    Lowered::Memory(address) => address,
-                    other => {
-                        return Err(BackendError::new(format!(
-                            "a registration of {:?}, which is not in memory",
-                            other
-                        )))
-                    }
-                };
-                let framed = self.builder.ins().iconst(types::I8, i64::from(framed));
-                let handle =
-                    self.call_runtime("prism_compose_register_handler", &[function, framed])?;
-                Ok(Lowered::Scalar(handle[0]))
-            }
-            // A handle is copied out of its registration local.
-            Rvalue::Handle(place) => self.read_place(place),
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
@@ -1864,60 +1816,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // descriptor names, and its environment passed after the result address (D6 of
                 // `closures`).
                 let function_value = match callee {
-                    // An attached value's function value is in the handler table, which gives
-                    // it by the handle, or the call raises `stale handler` (D12 of
-                    // `shareable-handlers`).
-                    Callee::Value(place, callee_span)
-                        if place.ty(self.body, self.types()).is_attached() =>
-                    {
-                        let pointer = self.pointer();
-                        let handle = self.read_place(place)?.scalar()?;
-                        let value =
-                            self.temporary(&place.ty(self.body, self.types()).unattached())?;
-                        let found =
-                            self.call_runtime("prism_compose_handler", &[handle, value])?[0];
-                        let stale = self.builder.ins().icmp_imm_s(IntCC::Equal, found, 0);
-                        let span = if callee_span.line > 0 {
-                            *callee_span
-                        } else {
-                            span
-                        };
-                        self.fail_if(stale, &[], span, |lowering, _, location| {
-                            let function = lowering.runtime_function("prism_rt_panic")?;
-                            let kind = lowering
-                                .builder
-                                .ins()
-                                .iconst(types::I32, i64::from(PanicKind::StaleHandler as u32));
-                            let detail = lowering.context.text("")?;
-                            let detail = lowering.data(detail);
-                            let pointer = lowering.pointer();
-                            let length = lowering.builder.ins().iconst(pointer, 0);
-                            let [file, file_length, line, column] = location;
-                            lowering.builder.ins().call(
-                                function,
-                                &[kind, detail, length, file, file_length, line, column],
-                            );
-                            Ok(())
-                        })?;
-                        let descriptor = self.builder.ins().load(
-                            pointer,
-                            aligned(),
-                            value,
-                            FunctionField::Descriptor.offset(pointer) as i32,
-                        );
-                        let environment = self.builder.ins().load(
-                            pointer,
-                            aligned(),
-                            value,
-                            FunctionField::Environment.offset(pointer) as i32,
-                        );
-                        let slot = self.builder.ins().load(pointer, aligned(), descriptor, 0);
-                        let code =
-                            self.builder
-                                .ins()
-                                .load(pointer, MemFlagsData::trusted(), slot, 0);
-                        Some((code, environment))
-                    }
                     Callee::Value(place, _) => {
                         let pointer = self.pointer();
                         let value = self.address(place)?;
@@ -2047,11 +1945,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let receiver = self.receiver(arguments, span)?;
                 let referent = self.read_location(Location::Memory(receiver), &result_type)?;
                 self.write_place(destination, referent, true)?;
-            }
-            // The end of a registration local (D8 of `shareable-handlers`).
-            Callee::Builtin(BuiltinFunction::ReleaseHandler) => {
-                let handle = self.argument_value(arguments, 0, span)?.scalar()?;
-                self.call_runtime("prism_compose_release_handler", &[handle])?;
             }
             Callee::Builtin(BuiltinFunction::StringLength) => {
                 // The stored count of characters (D2 and D4 of `runtime-strings-and-drops`).
@@ -2268,30 +2161,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.call_runtime("prism_compose_set_slot", &[composer, record, value])?;
                 }
             }
-            // A borrowed argument's identity is kept as its two words: the reference and its
-            // version (D7 of `strong-skipping`).
-            Operation::Keep(ty) if crate::representation::is_identity_type(ty) => {
-                let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
-                let record = self.data(record);
-                let reference = word(self, 1)?;
-                let version = word(self, 2)?;
-                let passed = word(self, 3)?;
-                let pointer = self.pointer();
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    2 * pointer.bytes(),
-                    pointer.bytes().trailing_zeros() as u8,
-                ));
-                let identity = self.builder.ins().stack_addr(pointer, slot, 0);
-                self.builder.ins().store(aligned(), reference, identity, 0);
-                self.builder
-                    .ins()
-                    .store(aligned(), version, identity, pointer.bytes() as i32);
-                let result =
-                    self.call_runtime("prism_compose_keep", &[composer, record, identity, passed])?;
-                self.write_place(destination, Lowered::Scalar(result[0]), false)?;
-            }
             Operation::Keep(ty) => {
                 let composer = word(self, 0)?;
                 let record = self.context.slot_type(ty)?;
@@ -2309,77 +2178,41 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let index = self.builder.ins().iconst(types::I64, i64::from(*index));
                 let address =
                     self.call_runtime("prism_compose_kept_slot", &[composer, index, record])?[0];
-                if crate::representation::is_function_type(ty) {
-                    // A kept function value is duplicated: the slot keeps the original.
-                    let destination = self.address(destination)?;
-                    self.duplicate_function(destination, address, ty)?;
-                } else {
-                    let value = self.read_location(Location::Memory(address), ty)?;
-                    self.write_place(destination, value, false)?;
-                }
+                let value = self.read_location(Location::Memory(address), ty)?;
+                self.write_place(destination, value, false)?;
             }
-            Operation::KeptVersion { index, ty } => {
+            // A value the composition keeps for a call, moved into the slot at the cursor, or
+            // dropped when an equal one is kept there; the kept value's address, which does not
+            // change while it is kept. A closure whose environment is in this frame is
+            // duplicated only when it is stored (D10 of `composable-arguments-outlive`).
+            Operation::KeepValue(ty) => {
                 let composer = word(self, 0)?;
                 let record = self.context.slot_type(ty)?;
                 let record = self.data(record);
-                let index = self.builder.ins().iconst(types::I64, i64::from(*index));
-                let address =
-                    self.call_runtime("prism_compose_kept_slot", &[composer, index, record])?[0];
-                let offset = self.pointer().bytes() as i32;
-                let version = self
-                    .builder
-                    .ins()
-                    .load(types::I64, aligned(), address, offset);
-                self.write_place(destination, Lowered::Scalar(version), false)?;
+                let framed = arguments
+                    .get(1)
+                    .and_then(Operand::place)
+                    .and_then(Place::as_local)
+                    .is_some_and(|local| self.framed.contains(&local));
+                let value = self.slot_value(&arguments[1], ty, span)?;
+                let framed = self.builder.ins().iconst(types::I8, i64::from(framed));
+                let kept = self.call_runtime(
+                    "prism_compose_keep_value",
+                    &[composer, record, value, framed],
+                )?[0];
+                self.write_place(destination, Lowered::Scalar(kept), false)?;
             }
-            Operation::Keepable => {
-                let value = word(self, 0)?;
-                let ty = match &parameters[0] {
-                    Type::Reference { inner, .. } => inner.as_ref().clone(),
-                    other => other.clone(),
-                };
-                let keepable = self.keepable(value, &ty)?;
-                self.write_place(destination, Lowered::Scalar(keepable), false)?;
-            }
-            Operation::Duplicate => {
-                let value = word(self, 0)?;
-                let ty = match &parameters[0] {
-                    Type::Reference { inner, .. } => inner.as_ref().clone(),
-                    other => other.clone(),
-                };
-                let destination = self.address(destination)?;
-                self.duplicate_function(destination, value, &ty)?;
-            }
-            // A plain lambda is kept by its identity, through its closure's kept-lambda record
-            // (D8 of `comparable-borrowing-lambdas`): the operations pass the function value's
-            // address, and the function type's slot type that the kept block records.
-            Operation::KeepableLambda => {
-                let function = word(self, 0)?;
-                let keepable = self.call_runtime("prism_compose_lambda_keepable", &[function])?[0];
-                self.write_place(destination, Lowered::Scalar(keepable), false)?;
-            }
-            Operation::KeepLambda(ty) => {
+            // A share of the `Rc` the operand borrows, kept in the slot at the cursor: counted
+            // only when it is another share than the one kept (D3 of
+            // `composable-arguments-outlive`).
+            Operation::KeepShare(ty) => {
                 let composer = word(self, 0)?;
                 let record = self.context.slot_type(ty)?;
                 let record = self.data(record);
-                let function = word(self, 1)?;
-                let passed = word(self, 2)?;
-                let result = self.call_runtime(
-                    "prism_compose_keep_lambda",
-                    &[composer, record, function, passed],
-                )?;
-                self.write_place(destination, Lowered::Scalar(result[0]), false)?;
-            }
-            Operation::KeptLambda { index, ty } => {
-                let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
-                let record = self.data(record);
-                let index = self.builder.ins().iconst(types::I64, i64::from(*index));
-                let destination = self.address(destination)?;
-                self.call_runtime(
-                    "prism_compose_kept_lambda",
-                    &[composer, index, record, destination],
-                )?;
+                let borrow = word(self, 1)?;
+                let pointer = self.pointer();
+                let share = self.builder.ins().load(pointer, aligned(), borrow, 0);
+                self.call_runtime("prism_compose_keep_share", &[composer, record, share])?;
             }
             Operation::BeginRemember | Operation::EndRemember => {
                 let composer = word(self, 0)?;
@@ -2397,9 +2230,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// of the compose runtime's state entry point with the state's word, loaded through the
     /// borrow of the state object, the slot type record of the value type and, for a value
     /// moving in or out, its address, followed by the failure test of D14: on a failure result,
-    /// a cold block calls `prism_compose_state_error` with the operation's location. A weak
-    /// reference copies the word; `get` gives its own address, viewed as the state object, or
-    /// null once the state is retired.
+    /// a cold block calls `prism_compose_state_error` with the operation's location.
     fn state_call(
         &mut self,
         operation: prism_mir::StateOperation,
@@ -2431,24 +2262,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 .ins()
                 .load(types::I64, aligned(), pointer, 0))
         };
-        if let Operation::Weak = operation {
-            let word = handle(self)?;
-            self.write_place(destination, Lowered::Scalar(word), false)?;
-            return Ok(());
-        }
-        if let Operation::Get = operation {
-            let operand = arguments
-                .first()
-                .ok_or_else(|| BackendError::new("a weak reference's get without its reference"))?;
-            let pointer = self.operand(operand, span)?.scalar()?;
-            let word = self.builder.ins().load(types::I64, aligned(), pointer, 0);
-            let live = self.call_runtime("prism_compose_state_upgrade", &[word])?[0];
-            let pointer_type = self.pointer();
-            let null = self.builder.ins().iconst(pointer_type, 0);
-            let result = self.builder.ins().select(live, pointer, null);
-            self.write_place(destination, Lowered::Scalar(result), false)?;
-            return Ok(());
-        }
         let record = self.context.slot_type(&value_type)?;
         let record = self.data(record);
         let fail_on_zero = |lowering: &mut Self, result: Value| -> Result<(), BackendError> {
@@ -2503,14 +2316,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 };
                 self.call_runtime(name, &[handle, record])?;
             }
-            Operation::Version => {
-                let handle = handle(self)?;
-                let version =
-                    self.call_runtime("prism_compose_state_version", &[handle, record])?[0];
-                fail_on_zero(self, version)?;
-                self.write_place(destination, Lowered::Scalar(version), false)?;
-            }
-            Operation::Weak | Operation::Get => unreachable!("lowered above"),
         }
         Ok(())
     }
@@ -2540,121 +2345,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 Ok(self.builder.ins().stack_addr(pointer, slot, 0))
             }
         }
-    }
-
-    /// Whether the function value (or nullable of one) at `value` is keepable: `null`, or its
-    /// descriptor's environment equality entry is not null (D9 of `compose-transform`).
-    fn keepable(&mut self, value: Value, ty: &Type) -> Result<Value, BackendError> {
-        let pointer = self.pointer();
-        match ty {
-            Type::Nullable(inner) => {
-                let layout = self.layout(ty)?;
-                let Shape::Nullable { payload } = &layout.shape else {
-                    return Err(BackendError::new(format!("a keepable {}", ty)));
-                };
-                let offset = payload.offset;
-                let tag = self.builder.ins().load(types::I8, aligned(), value, 0);
-                let present = self.builder.create_block();
-                let done = self.builder.create_block();
-                self.builder.append_block_param(done, types::I8);
-                let yes = self.builder.ins().iconst(types::I8, 1);
-                self.builder
-                    .ins()
-                    .brif(tag, present, &[], done, &[yes.into()]);
-                self.builder.switch_to_block(present);
-                let payload = self.add(value, offset);
-                let keepable = self.keepable(payload, inner)?;
-                self.builder.ins().jump(done, &[keepable.into()]);
-                self.builder.switch_to_block(done);
-                Ok(self.builder.block_params(done)[0])
-            }
-            _ => {
-                let descriptor = self.builder.ins().load(
-                    pointer,
-                    aligned(),
-                    value,
-                    FunctionField::Descriptor.offset(pointer) as i32,
-                );
-                let entry = self.builder.ins().load(
-                    pointer,
-                    aligned(),
-                    descriptor,
-                    2 * pointer.bytes() as i32,
-                );
-                Ok(self.builder.ins().icmp_imm_s(IntCC::NotEqual, entry, 0))
-            }
-        }
-    }
-
-    /// Writes at `destination` a duplicate of the keepable function value (or nullable of one)
-    /// at `source`: its descriptor, and its environment word, or a copy of an allocated
-    /// environment made by the duplicate entry (D9 of `compose-transform`).
-    fn duplicate_function(
-        &mut self,
-        destination: Value,
-        source: Value,
-        ty: &Type,
-    ) -> Result<(), BackendError> {
-        let pointer = self.pointer();
-        if let Type::Nullable(inner) = ty {
-            let layout = self.layout(ty)?;
-            let Shape::Nullable { payload } = &layout.shape else {
-                return Err(BackendError::new(format!("a duplicate of {}", ty)));
-            };
-            let offset = payload.offset;
-            let tag = self.builder.ins().load(types::I8, aligned(), source, 0);
-            self.builder.ins().store(aligned(), tag, destination, 0);
-            let present = self.builder.create_block();
-            let done = self.builder.create_block();
-            self.builder.ins().brif(tag, present, &[], done, &[]);
-            self.builder.switch_to_block(present);
-            let to = self.add(destination, offset);
-            let from = self.add(source, offset);
-            self.duplicate_function(to, from, inner)?;
-            self.builder.ins().jump(done, &[]);
-            self.builder.switch_to_block(done);
-            return Ok(());
-        }
-        let descriptor_offset = FunctionField::Descriptor.offset(pointer) as i32;
-        let environment_offset = FunctionField::Environment.offset(pointer) as i32;
-        let descriptor = self
-            .builder
-            .ins()
-            .load(pointer, aligned(), source, descriptor_offset);
-        let environment = self
-            .builder
-            .ins()
-            .load(pointer, aligned(), source, environment_offset);
-        let entry =
-            self.builder
-                .ins()
-                .load(pointer, aligned(), descriptor, 3 * pointer.bytes() as i32);
-        let call = self.builder.create_block();
-        let done = self.builder.create_block();
-        self.builder.append_block_param(done, pointer);
-        self.builder
-            .ins()
-            .brif(entry, call, &[], done, &[environment.into()]);
-        self.builder.switch_to_block(call);
-        let mut signature = ir::Signature::new(self.context.call_conv);
-        signature.params.push(ir::AbiParam::new(pointer));
-        signature.returns.push(ir::AbiParam::new(pointer));
-        let signature = self.builder.import_signature(signature);
-        let copied = self
-            .builder
-            .ins()
-            .call_indirect(signature, entry, &[environment]);
-        let copied = self.builder.inst_results(copied)[0];
-        self.builder.ins().jump(done, &[copied.into()]);
-        self.builder.switch_to_block(done);
-        let environment = self.builder.block_params(done)[0];
-        self.builder
-            .ins()
-            .store(aligned(), descriptor, destination, descriptor_offset);
-        self.builder
-            .ins()
-            .store(aligned(), environment, destination, environment_offset);
-        Ok(())
     }
 
     /// A read of the slot at the composer's cursor (D19 of `compose-transform`): when it holds
@@ -3258,9 +2948,7 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                         | Rvalue::Unary(_, operand)
                         | Rvalue::WrapNullable(operand)
                         | Rvalue::Subtype(operand)
-                        | Rvalue::Attach(operand)
-                        | Rvalue::PlainView(operand) => used.extend(operand_place(operand)),
-                        Rvalue::Handle(place) => used.push(place),
+                        | Rvalue::Keep(operand) => used.extend(operand_place(operand)),
                         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                             used.extend(operand_place(left));
                             used.extend(operand_place(right));
@@ -3288,7 +2976,9 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                         destination.projections.is_empty(),
                     );
                 }
-                StatementKind::Read(place) => mention(&mut seen, place.local, block, false),
+                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                    mention(&mut seen, place.local, block, false)
+                }
                 StatementKind::Destructure { source, parts, .. } => {
                     mention(&mut seen, *source, block, false);
                     for (_, target) in parts {
@@ -3377,10 +3067,10 @@ fn borrowed_locals(body: &Body) -> HashSet<LocalId> {
             if let StatementKind::Assign(_, rvalue) = &statement.kind {
                 match rvalue.as_ref() {
                     Rvalue::Borrow { place, .. } => take_address(place),
-                    // Only a borrowed capture's address is taken; an owned one is read.
+                    // A borrowed or pointer capture's address is taken; an owned one is read.
                     Rvalue::Closure { captures, .. } => {
                         for capture in captures {
-                            if let Capture::Borrowed(place) = capture {
+                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
                                 take_address(place);
                             }
                         }

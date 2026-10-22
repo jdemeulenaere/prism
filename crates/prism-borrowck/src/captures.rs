@@ -7,8 +7,8 @@
 //! nested closure that captures a place rooted at it mutably; otherwise it is shared. Closures
 //! are visited innermost first, so a nested closure's mode is known when its parent is decided.
 //! A capture that the closure value moves or copies, as the type checker decided (D2 of
-//! `escaping-closures`), is `Owned`: it is a `val`, which the body never writes. A weak capture
-//! of a state object is `Weak` (D10 of `owned-state`).
+//! `escaping-closures`), is `Owned`: it is a `val`, which the body never writes. A pointer
+//! capture is `Pointer` (D7 of `composable-arguments-outlive`).
 
 use prism_ast::Span;
 use prism_mir::{
@@ -89,7 +89,7 @@ pub fn infer_capture_modes(file: &MirFile) -> CaptureModes {
 }
 
 /// The captures, by closure body and index, that the closure values of `file` move or copy
-/// (`Owned`) or hold weak handles of (`Weak`).
+/// (`Owned`) or hold pointers to (`Pointer`).
 fn owned_captures(file: &MirFile) -> HashMap<(BodyId, usize), CaptureMode> {
     let mut owned = HashMap::new();
     for (_, body) in file.bodies.iter() {
@@ -103,8 +103,8 @@ fn owned_captures(file: &MirFile) -> HashMap<(BodyId, usize), CaptureMode> {
                     {
                         for (index, capture) in captures.iter().enumerate() {
                             match capture {
-                                prism_mir::Capture::Weak(_) => {
-                                    owned.insert((*closure, index), CaptureMode::Weak);
+                                prism_mir::Capture::Pointer(_) => {
+                                    owned.insert((*closure, index), CaptureMode::Pointer);
                                 }
                                 prism_mir::Capture::Owned(_) => {
                                     owned.insert((*closure, index), CaptureMode::Owned);

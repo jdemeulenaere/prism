@@ -603,9 +603,7 @@ const INSTANCE_SCENARIOS: &[&str] = &[
 const COMPOSED_SCENARIOS: &[&str] = &[
     "composer-passed-to-composable-calls",
     "a-skippable-body-keeping-a-borrow",
-    "versions-passed-to-a-row",
-    "versions-of-locals-top-level-values-and-parameters",
-    "a-key-lambda-captures-a-version",
+    "a-template-and-a-closure-kept-for-a-call",
     "a-composable-lambda-takes-the-composer",
     "a-skippable-body-and-its-restart-closure",
     "a-composition-started-in-mir",
@@ -635,7 +633,6 @@ const LAYOUT_SCENARIOS: &[&str] = &[
     "a-nullable-string",
     "a-struct-holding-a-list",
     "layout-of-a-struct-holding-a-function-value",
-    "layout-and-signature-of-attached-values",
 ];
 
 const SNAPSHOTS: &[Snapshot] = &[
@@ -1484,6 +1481,12 @@ fn example_app_sessions() {
         }
     }
     for missing in named.difference(&found) {
+        // An active change that renames a session says so in a migration ("`<old>` is renamed
+        // `<new>`"); the main spec names the old session until the change is archived.
+        let renamed = format!("`{}` is renamed", missing);
+        if texts.iter().any(|text| text.contains(&renamed)) {
+            continue;
+        }
         problems.push(format!(
             "the example-apps scenarios name the session `{}`, which does not exist",
             missing
@@ -1499,7 +1502,7 @@ fn example_app_sessions() {
 
 /// example-apps: "The examples' composables take no state" (`hoisted-state`): no composable
 /// declared under `examples/` takes a `State` or a `MutableState`, in a parameter, its receiver
-/// or its context. Composables take values and `attached` callbacks; states live in state
+/// or its context. Composables take values and callbacks; states live in state
 /// holders that ordinary functions write, as Compose hoists state. The sessions' reload copies
 /// (`<name>.prism.v<n>`) are example sources too, so they are read with the `.prism` files.
 #[test]

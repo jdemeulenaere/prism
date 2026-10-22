@@ -26,9 +26,9 @@
 //! pass: under `PRISM_ASSERT_TIMING=1` it fails when the time per cell of either grows by a
 //! factor of 2 or more from the smallest count to the largest.
 //!
-//! `re_registering_equal_handlers` (`shareable-handlers`, compose: "Handler Operations Take
-//! Constant Time") re-registers 1,000, 10,000 and 100,000 handlers equal to their positions'
-//! in one pass: under `PRISM_ASSERT_TIMING=1` it fails when the time per registration grows by a
+//! `re_registering_equal_handlers` (`composable-arguments-outlive`, compose: "Kept Values Cost
+//! Constant Work") keeps and registers again 1,000, 10,000 and 100,000 closures equal to their
+//! positions' in one pass: under `PRISM_ASSERT_TIMING=1` it fails when the time per registration grows by a
 //! factor of 2 or more from the smallest count to the largest.
 //!
 //! `invalidating_after_a_reload` (`compose-hot-reload`, compose: "Invalidating after a reload
@@ -414,9 +414,10 @@ thread_local! {
 
 unsafe extern "C" fn pair_code(_: *mut u8, _: u64) {}
 
-/// The root of `re_registering_equal_handlers`: one group registering `HANDLERS` handlers whose
-/// environments, two `Copy` words, are built in the frame, as generated code registers keepable
-/// closures (D12 of `shareable-handlers`).
+/// The root of `re_registering_equal_handlers`: one group keeping and registering `HANDLERS`
+/// closures whose environments, two `Copy` words, are built in the frame, as generated code
+/// keeps closures given to function-reference parameters and the toolkit registers them (D4
+/// and D12 of `composable-arguments-outlive`).
 unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) {
     let k = Composer(composer);
     k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
@@ -424,7 +425,8 @@ unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) {
     for index in 0..HANDLERS.with(Cell::get) {
         let environment = [index, 7];
         let function = prism_compose::test_support::framed_pair(descriptor, &environment);
-        std::hint::black_box(prism_compose::handlers::register(function, true));
+        let kept = prism_compose::test_support::kept(k, function, true).unwrap();
+        std::hint::black_box(prism_compose::handlers::register(kept).unwrap());
     }
     k.end_group().unwrap();
 }
@@ -453,9 +455,9 @@ fn measure_registrations(count: u64) -> Duration {
     median(samples)
 }
 
-/// compose: "Handler Operations Take Constant Time" (D5 and D18 of `shareable-handlers`): passes
-/// re-registering 1,000, 10,000 and 100,000 handlers equal to their positions' keep their
-/// handles; under `PRISM_ASSERT_TIMING=1` the time per registration may not grow by a factor
+/// compose: "Kept Values Cost Constant Work" (D4 and D12 of `composable-arguments-outlive`):
+/// passes keeping and registering again 1,000, 10,000 and 100,000 closures equal to their
+/// positions' keep their storage and registrations; under `PRISM_ASSERT_TIMING=1` the time per registration may not grow by a factor
 /// of 2 or more from the smallest count to the largest.
 #[test]
 #[ignore]

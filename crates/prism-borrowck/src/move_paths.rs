@@ -232,9 +232,7 @@ impl MoveData {
                 Projection::Payload | Projection::VariantField { .. } | Projection::Index(_) => {
                     return (path, false)
                 }
-                // A weak reference viewed as its state object is never moved out of, like the
-                // referent of a shared reference (D10 of `owned-state`).
-                Projection::Deref | Projection::View => return (path, true),
+                Projection::Deref => return (path, true),
             }
         }
         (path, false)

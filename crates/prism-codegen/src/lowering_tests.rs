@@ -1275,8 +1275,8 @@ fn ui_entry_points_resolve() {
 #[test]
 fn content_given_to_an_external() {
     let source = "package prism\n\
-        private external fun prism_compose_start_composable(content: attached compose () -> Unit): Int\n\
-        public fun start(content: attached compose () -> Unit): Int = prism_compose_start_composable(content)\n";
+        private external fun prism_compose_start_composable(content: compose () -> Unit): Int\n\
+        public fun start(content: compose () -> Unit): Int = prism_compose_start_composable(content)\n";
     let file = lower_files(&[("prism/test", source)]).remove(0);
     check_file(&file).expect("the signature matches the entry point's");
     let dump = crate::dump::dump_file(&file).expect("it lowers");

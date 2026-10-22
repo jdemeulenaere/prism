@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+compose fun Plus(onClick: &() -> Unit) { println("plus") }
+compose fun Screen(tick: &MutableState<Int>) {
+    println("screen ${tick.value}")
+    val n = tick.value / 10
+    Plus(onClick = { println(n) })
+}
+fun main() {
+    val tick = mutableStateOf(0)
+    val c = composition { Screen(tick) }
+    tick.value = 1
+    println(c.recompose())
+    tick.value = 10
+    println(c.recompose())
+}

@@ -4,7 +4,7 @@ import /prism/compose/runtime
 import /prism/core
 
 struct Todo { val id: Int, val done: MutableState<Bool> }
-fun deliver(v: Bool, f: attached (Bool) -> Unit) { f(v) }
+fun deliver(v: Bool, f: &(Bool) -> Unit) { f(v) }
 fun toggle(todo: &Todo) { deliver(true, { todo.done.value = it }) }
 fun main() {
     val t = Todo(1, mutableStateOf(false))

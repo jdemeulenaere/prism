@@ -1286,6 +1286,7 @@ impl TypeChecker {
                 has_context: false,
                 is_compose: false,
                 operator: Some(spelled),
+                keeps: Vec::new(),
             };
             self.add(ExpressionKind::Call(call), Type::Bool, span)
         } else {

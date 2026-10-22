@@ -29,7 +29,6 @@ static CONTENT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_closure),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_closure(environment: *mut u8, composer: u64) {
@@ -61,7 +60,6 @@ static COMPOSABLE_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_composable),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_composable(environment: *mut u8, composer: u64, changed: u64) {
@@ -94,7 +92,6 @@ static EFFECT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_effect),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_effect(environment: *mut u8) {
@@ -116,12 +113,64 @@ pub fn effect(body: impl Fn() + 'static) -> FunctionValue {
     }
 }
 
-/// Registers `function` as generated code registers an attached value (D12 of
-/// `shareable-handlers`): during a pass, the innermost group open owns it; outside one, a
-/// temporary does.
-pub fn registered(function: FunctionValue) -> crate::Handle {
-    // SAFETY: the caller gives up a live function value.
-    unsafe { crate::handlers::register(function, false) }
+/// The slot type record of a function value, as generated code gives `keep_value` for a
+/// closure the composition keeps: its drop entry releases the value, its equality entry
+/// compares through the descriptor's (D4 of `composable-arguments-outlive`).
+pub fn function_slot_type() -> &'static SlotType {
+    static RECORD: SlotType = SlotType {
+        fingerprint: [0xf0, 0x5107_7e57, 0, 0],
+        size: std::mem::size_of::<FunctionValue>(),
+        alignment: std::mem::align_of::<FunctionValue>(),
+        drop: Some(drop_function_value),
+        equals: Some(equal_function_values),
+        name: "() -> Unit".as_ptr(),
+        name_length: "() -> Unit".len(),
+    };
+    &RECORD
+}
+
+unsafe extern "C" fn drop_function_value(value: *mut u8) {
+    FunctionValue::read_from(value).release()
+}
+
+unsafe extern "C" fn equal_function_values(a: *const u8, b: *const u8) -> u8 {
+    (*a.cast::<FunctionValue>()).equals(&*b.cast::<FunctionValue>()) as u8
+}
+
+/// Keeps `function` in the group open at `composer`'s cursor, as generated code keeps a closure
+/// given to a function-reference parameter (D4 of `composable-arguments-outlive`), and gives the
+/// kept value's address, stable while it is kept. A `framed` value's environment is in the
+/// caller's frame, and is duplicated when it is stored.
+pub fn kept(
+    composer: Composer,
+    function: FunctionValue,
+    framed: bool,
+) -> crate::composer::ComposeResult<*const FunctionValue> {
+    let mut function = std::mem::ManuallyDrop::new(function);
+    // SAFETY: the record is a function value's, and the value is given up.
+    let kept = unsafe {
+        composer.keep_value(
+            function_slot_type(),
+            (&mut *function as *mut FunctionValue).cast(),
+            framed,
+        )
+    }?;
+    Ok(kept.cast())
+}
+
+/// `function`, leaked so that it outlives whatever refers to it: a side effect or a
+/// registration made from Rust.
+pub fn leaked(function: FunctionValue) -> *const FunctionValue {
+    Box::leak(Box::new(function))
+}
+
+/// Registers `function`, which the test leaks so that it outlives the registration, as a
+/// toolkit external registers a callback during a pass: the innermost group open owns the
+/// registration (D12 of `composable-arguments-outlive`).
+pub fn registered(function: FunctionValue) -> crate::composer::ComposeResult<crate::Handle> {
+    let function: &'static FunctionValue = Box::leak(Box::new(function));
+    // SAFETY: the leaked function value lives as long as the thread.
+    unsafe { crate::handlers::register(function) }
 }
 
 /// A static descriptor whose slot holds `code` and whose environment needs no drop. Leaked
@@ -134,7 +183,6 @@ pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descript
         drop_environment: None,
         equals_environment: None,
         duplicate_environment: None,
-        kept_lambda: std::ptr::null(),
     }))
 }
 
@@ -153,7 +201,6 @@ pub fn keepable_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static
         drop_environment: None,
         equals_environment: Some(inline_words_equal),
         duplicate_environment: None,
-        kept_lambda: std::ptr::null(),
     }))
 }
 
@@ -180,58 +227,6 @@ pub fn pair_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Des
         drop_environment: Some(drop_pair),
         equals_environment: Some(pairs_equal),
         duplicate_environment: Some(duplicate_pair),
-        kept_lambda: std::ptr::null(),
-    }))
-}
-
-unsafe extern "C" fn pair_identified(environment: *const u8) -> u8 {
-    let words = environment as *const [*const i64; 2];
-    (*(*words)[1] != 0) as u8
-}
-
-unsafe extern "C" fn pair_equals_kept(kept: *const u8, environment: *const u8) -> u8 {
-    let kept = kept as *const [*const i64; 2];
-    let live = environment as *const [*const i64; 2];
-    (*(*kept)[0] == *(*live)[0] && *(*kept)[1] == *(*live)[1]) as u8
-}
-
-unsafe extern "C" fn pair_keep(kept: *mut u8, environment: *const u8) {
-    let words = kept as *mut [*const i64; 2];
-    let copies = kept.add(16) as *mut [i64; 2];
-    let live = environment as *const [*const i64; 2];
-    *copies = [*(*live)[0], *(*live)[1]];
-    *words = [&(*copies)[0], &(*copies)[1]];
-}
-
-/// A static descriptor of a comparable lambda whose slot holds `code`, as generated code gives
-/// a borrowing closure capturing an `Int` value and a version (D7 of
-/// `comparable-borrowing-lambdas`): its environment, built in the caller's frame, is two
-/// pointers, at the value and at the version, and its kept-lambda record keeps copies of both.
-/// Leaked once per call.
-pub fn kept_lambda_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
-    let slot: &'static AtomicUsize =
-        Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
-    let name = "kept test lambda";
-    let record: &'static crate::slot::KeptLambda = Box::leak(Box::new(crate::slot::KeptLambda {
-        slot_type: SlotType {
-            fingerprint: crate::slot::KEPT_LAMBDA_FINGERPRINT,
-            size: crate::slot::KEPT_LAMBDA_HEADER + 32,
-            alignment: 8,
-            drop: None,
-            equals: None,
-            name: name.as_ptr(),
-            name_length: name.len(),
-        },
-        identified: Some(pair_identified),
-        equals: Some(pair_equals_kept),
-        keep: Some(pair_keep),
-    }));
-    Box::leak(Box::new(Descriptor {
-        slot,
-        drop_environment: None,
-        equals_environment: None,
-        duplicate_environment: None,
-        kept_lambda: (record as *const crate::slot::KeptLambda).cast(),
     }))
 }
 
@@ -322,7 +317,6 @@ pub fn leak_slot() {
 pub fn leak_cell() {
     let record = slot_type::<i64>("Int");
     crate::thread::with_state(|state| {
-        let version = state.fresh_version();
         state.cells.insert(crate::state::Cell {
             record,
             value: std::ptr::null_mut(),
@@ -330,7 +324,6 @@ pub fn leak_cell() {
             readers: Default::default(),
             retired: false,
             released: false,
-            version,
         });
     });
 }

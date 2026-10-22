@@ -53,8 +53,7 @@ mod test_bodies;
 pub mod uses;
 
 pub use error::{
-    AccessKind, AttachedHolder, BorrowError, BorrowErrorKind, Borrowed, EscapingHolder, Label,
-    UntiedReason,
+    AccessKind, BorrowError, BorrowErrorKind, Borrowed, EscapingHolder, Label, UntiedReason,
 };
 pub use location::Location;
 
@@ -70,9 +69,15 @@ use prism_typed_tree::Arena;
 /// an error, or the errors sorted by primary location, then code.
 pub fn check_file(file: &MirFile) -> Result<MirFile, Vec<BorrowError>> {
     let (elaborated, captures) = check_moves_and_elaborate(file)?;
+    let remembered = returns::remembered_calculations(&elaborated);
     let mut errors = Vec::new();
-    for (_, body) in elaborated.bodies.iter() {
-        errors.extend(check_exclusivity(&elaborated, body, &captures));
+    for (id, body) in elaborated.bodies.iter() {
+        errors.extend(check_exclusivity(
+            &elaborated,
+            body,
+            &captures,
+            remembered.contains(&id),
+        ));
     }
     if !errors.is_empty() {
         sort_errors(&mut errors);
@@ -82,11 +87,13 @@ pub fn check_file(file: &MirFile) -> Result<MirFile, Vec<BorrowError>> {
 }
 
 /// The conflicts, escapes and returned borrows of the elaborated `body` of `file`, whose
-/// closures borrow their captures by `captures`.
+/// closures borrow their captures by `captures`; `remembered` says whether the body is a
+/// `remember` calculation, whose result the composition keeps.
 fn check_exclusivity(
     file: &MirFile,
     body: &prism_mir::Body,
     captures: &captures::CaptureModes,
+    remembered: bool,
 ) -> Vec<BorrowError> {
     let borrows = borrows::BorrowSet::gather(file, body);
     // A body that makes no loan and has no local that could hold one, as most bodies of plain
@@ -109,7 +116,9 @@ fn check_exclusivity(
     let mut errors =
         conflicts::check_conflicts(file, body, captures, &borrows, &liveness, &flow, &escaped);
     errors.extend(escapes);
-    errors.extend(returns::check_returns(file, body, &borrows, &flow));
+    errors.extend(returns::check_returns(
+        file, body, &borrows, &flow, remembered,
+    ));
     errors
 }
 

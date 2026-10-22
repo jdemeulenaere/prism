@@ -1,5 +1,0 @@
-// expect: ok
-import /prism/core
-
-fun run(f: () -> Int): Int = f()
-compose fun Screen(s: &String) { println(run { s.length }) }

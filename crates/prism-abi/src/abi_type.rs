@@ -130,9 +130,8 @@ pub enum AbiType {
     Rc(Box<AbiType>),
     /// The built-in growable list `List<T>` (D2 of `collections`).
     List(Box<AbiType>),
-    /// A function type, possibly composable, with each parameter's kind (plain, `escaping` or
-    /// `attached`). With
-    /// `receiver`, the first parameter is the receiver's borrow, `&T` for `T.() -> R` and
+    /// A function type, possibly composable, with each parameter's kind (plain or `escaping`).
+    /// With `receiver`, the first parameter is the receiver's borrow, `&T` for `T.() -> R` and
     /// `&mut T` for `mut T.() -> R` (D9 of `receiver-lambdas`).
     Fn {
         compose: bool,
@@ -302,7 +301,6 @@ impl AbiType {
                     hasher.write_u8(match kind {
                         ParameterKind::Plain => 0,
                         ParameterKind::Escaping => 1,
-                        ParameterKind::Attached => 2,
                     });
                 }
                 ret.hash_into(hasher);
@@ -368,8 +366,14 @@ impl fmt::Display for AbiType {
                 write!(f, "({})?", inner)
             }
             AbiType::Nullable(inner) => write!(f, "{}?", inner),
+            // `&(User.() -> Unit)`: without parentheses the reference would read as the
+            // function type's receiver.
             AbiType::Ref { mutable, inner } => {
-                write!(f, "{}{}", if *mutable { "&mut " } else { "&" }, inner)
+                let prefix = if *mutable { "&mut " } else { "&" };
+                match &**inner {
+                    AbiType::Fn { receiver: true, .. } => write!(f, "{}({})", prefix, inner),
+                    _ => write!(f, "{}{}", prefix, inner),
+                }
             }
             AbiType::Heap(inner) => write!(f, "Heap<{}>", inner),
             AbiType::List(inner) => write!(f, "List<{}>", inner),

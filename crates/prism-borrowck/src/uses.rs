@@ -47,7 +47,9 @@ pub fn statement_effects(statement: &Statement) -> Vec<PlaceEffect> {
         }
         StatementKind::StorageLive(local) => effects.push(PlaceEffect::StorageLive(*local)),
         StatementKind::StorageDead(local) => effects.push(PlaceEffect::StorageDead(*local)),
-        StatementKind::Read(place) => use_place(place, UseKind::Used, span, &mut effects),
+        StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+            use_place(place, UseKind::Used, span, &mut effects)
+        }
         // A whole-value move of the source, then an initialization of each part (D16 of
         // `payload-patterns`).
         StatementKind::Destructure { source, parts, .. } => {
@@ -149,9 +151,7 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
-        | Rvalue::Attach(operand)
-        | Rvalue::PlainView(operand) => operand_effects(operand, effects),
-        Rvalue::Handle(place) => use_place(place, UseKind::Borrowed, span, effects),
+        | Rvalue::Keep(operand) => operand_effects(operand, effects),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_effects(left, effects);
             operand_effects(right, effects);
@@ -173,7 +173,7 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
         Rvalue::Closure { captures, .. } => {
             for capture in captures {
                 match capture {
-                    Capture::Borrowed(place) | Capture::Weak(place) => {
+                    Capture::Borrowed(place) | Capture::Pointer(place) => {
                         use_place(place, UseKind::Captured, span, effects)
                     }
                     Capture::Owned(Operand::Copy(place, at)) => {

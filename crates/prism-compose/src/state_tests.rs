@@ -295,14 +295,12 @@ fn a_retired_cell_outlives_the_pass_that_retired_it() {
     let dump = Composition::dump(c).unwrap();
     assert!(dump.contains("slot MutableState<Tracked>\n"), "{}", dump);
     assert!(!dump.contains("cell"), "no cell lines: {}", dump);
-    assert!(States::upgrade(cell));
     show.set(false);
     invalidate_root(c);
     Composition::recompose(c).unwrap();
     // Slots last to first; the state object's slot retires its cell, which stays.
     assert_eq!(events(), ["drop slot"]);
     event("mark 1");
-    assert!(!States::upgrade(cell), "a weak reference finds it retired");
     assert!(
         States::read(cell, tracked).is_ok(),
         "its value is still valid"
@@ -352,7 +350,6 @@ fn releasing_a_cell_during_an_edit() {
     States::end_read(cell);
     assert_eq!(events(), ["drop v"], "dropped once, when the guard ends");
     assert_eq!(States::read(cell, tracked).err(), Some(StateError::Stale));
-    assert!(!States::upgrade(cell));
     Composition::dispose(c).unwrap();
     reset();
 }
@@ -399,14 +396,10 @@ fn side_effects_run_after_the_pass_and_its_releases() {
                 unsafe { k.set_slot(record, (&mut *slot as *mut Tracked).cast()) }.unwrap();
                 k.end_group().unwrap();
             }
-            k.side_effect(crate::test_support::registered(effect(|| {
-                event("effect 1")
-            })))
-            .unwrap();
-            k.side_effect(crate::test_support::registered(effect(|| {
-                event("effect 2")
-            })))
-            .unwrap();
+            k.side_effect(crate::test_support::leaked(effect(|| event("effect 1"))))
+                .unwrap();
+            k.side_effect(crate::test_support::leaked(effect(|| event("effect 2"))))
+                .unwrap();
         }),
     )
     .unwrap();
@@ -433,7 +426,7 @@ fn a_side_effect_runs_as_a_handler_and_may_write() {
         Box::new(NodeTree::new()),
         content(move |k: Composer| {
             let keep = keep.clone();
-            k.side_effect(crate::test_support::registered(effect(move || {
+            k.side_effect(crate::test_support::leaked(effect(move || {
                 write(cell, int, 1i64).unwrap();
                 keep.set(Some(create(int, 5i64).unwrap()));
             })))
@@ -453,68 +446,6 @@ fn a_side_effect_runs_as_a_handler_and_may_write() {
     States::retire(made);
     States::retire(cell);
     assert_eq!(read::<i64>(made, int), Err(StateError::Stale));
-    reset();
-}
-
-/// compose: "Versions are never repeated": creating, writing, an exclusive guard, `update`,
-/// retiring, and a cell created after the first was freed each give a new, increasing version,
-/// never 0 or 1.
-#[test]
-fn versions_are_never_repeated() {
-    let int = slot_type::<i64>("Int");
-    let c = Composition::start(Box::new(NodeTree::new()), content(|_: Composer| {})).unwrap();
-    let first = create(int, 1i64).unwrap();
-    let mut versions = vec![States::version(first, int).unwrap()];
-    write(first, int, 2i64).unwrap();
-    versions.push(States::version(first, int).unwrap());
-    States::begin_edit(first, int).unwrap();
-    States::end_edit(first);
-    versions.push(States::version(first, int).unwrap());
-    let mut taken = 0i64;
-    unsafe { States::take(first, int, (&mut taken as *mut i64).cast()) }.unwrap();
-    unsafe { States::put(first, int, (&mut taken as *mut i64).cast()) }.unwrap();
-    versions.push(States::version(first, int).unwrap());
-    States::retire(first);
-    versions.push(States::version(first, int).unwrap());
-    // The next pass frees the retired cell; a new cell may reuse its storage, never its version.
-    invalidate_root(c);
-    Composition::recompose(c).unwrap();
-    assert_eq!(States::version(first, int), Err(StateError::Stale));
-    let second = create(int, 1i64).unwrap();
-    versions.push(States::version(second, int).unwrap());
-    assert!(
-        versions.iter().all(|version| *version > 1),
-        "{:?}",
-        versions
-    );
-    assert!(
-        versions.windows(2).all(|pair| pair[0] < pair[1]),
-        "{:?}",
-        versions
-    );
-    // A version read registers no reader, and fails like a read on a held cell.
-    States::begin_edit(second, int).unwrap();
-    assert_eq!(States::version(second, int), Err(StateError::Borrowed));
-    States::end_edit(second);
-    States::retire(second);
-    Composition::dispose(c).unwrap();
-    reset();
-}
-
-/// compose: "An equal write keeps the version".
-#[test]
-fn an_equal_write_keeps_the_version() {
-    let int = slot_type::<i64>("Int");
-    let cell = create(int, 5i64).unwrap();
-    let before = States::version(cell, int).unwrap();
-    write(cell, int, 5i64).unwrap();
-    assert_eq!(States::version(cell, int), Ok(before), "an equal write");
-    write(cell, int, 6i64).unwrap();
-    assert!(
-        States::version(cell, int).unwrap() > before,
-        "a different write"
-    );
-    States::retire(cell);
     reset();
 }
 

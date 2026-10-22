@@ -98,7 +98,7 @@ impl Builder<'_> {
                 self.pending_access_scope = None;
             }
             ExpressionKind::Coerce { value, kind } => {
-                self.lower_coercion(destination, id, *value, *kind, &ty, span)
+                self.lower_coercion(destination, *value, *kind, &ty, span)
             }
             ExpressionKind::Construct {
                 kind,
@@ -636,22 +636,12 @@ impl Builder<'_> {
     fn lower_coercion(
         &mut self,
         destination: Option<&Place>,
-        id: ExpressionId,
         value: ExpressionId,
         kind: CoercionKind,
         ty: &Type,
         span: Span,
     ) {
         match kind {
-            CoercionKind::Attach { taken } => {
-                let operand = self.operand(value);
-                self.attach_value(destination, Some(id), operand, ty, taken, span);
-            }
-            CoercionKind::PlainView => {
-                let operand = self.operand(value);
-                let destination = self.destination_or_temporary(destination, ty, span);
-                self.assign(destination, Rvalue::PlainView(operand), span);
-            }
             CoercionKind::Diverge => self.expression_into(None, value),
             CoercionKind::WrapNullable => {
                 let Some(destination) = destination else {
@@ -879,7 +869,6 @@ impl Builder<'_> {
         span: Span,
     ) {
         self.preallocate_extended_temporaries(initializer);
-        self.extend_registrations(initializer);
         let local = self.declare_binding(binding, span);
         if super::call::may_hold_borrow(&self.locals[local].ty, self.types) {
             self.extend_accesses(initializer);
@@ -910,81 +899,6 @@ impl Builder<'_> {
             self.preallocated
                 .insert(temporary, Preallocated::Local(local));
         }
-    }
-
-    /// Records the `attach` coercions of the arguments of the call `value` is, through
-    /// coercions, as extended to the innermost scope, the block of the binding `value`
-    /// initializes: their registrations last as long as the binding (D8 of
-    /// `shareable-handlers`).
-    fn extend_registrations(&mut self, mut value: ExpressionId) {
-        if self.is_compose {
-            return;
-        }
-        loop {
-            match &self.expression(value).kind {
-                ExpressionKind::Coerce { value: inner, .. } => value = *inner,
-                ExpressionKind::Call(call) => {
-                    let scope = self.scope_depth() - 1;
-                    let mut attached = Vec::new();
-                    for argument in &call.arguments {
-                        let prism_typed_tree::Argument::Written(mut id) = argument else {
-                            continue;
-                        };
-                        loop {
-                            match &self.expression(id).kind {
-                                ExpressionKind::Coerce {
-                                    kind: CoercionKind::Attach { taken: false },
-                                    ..
-                                } => {
-                                    attached.push(id);
-                                    break;
-                                }
-                                ExpressionKind::Coerce { value, .. } => id = *value,
-                                _ => break,
-                            }
-                        }
-                    }
-                    for id in attached {
-                        self.extended_registrations.insert(id, scope);
-                    }
-                    return;
-                }
-                _ => return,
-            }
-        }
-    }
-
-    /// Assigns `destination` the handle of a registration of the function value `operand`,
-    /// for the `attach` node `id` of type `ty` (D13 of `shareable-handlers`). In a composable
-    /// body, or when a composition takes it, the handle itself; elsewhere a registration
-    /// local of the statement's temporary scope, or of the block of the binding whose call it
-    /// is passed to, holds the registration and releases it where it ends, and the value is a
-    /// handle copied out of it, which borrows it.
-    pub(super) fn attach_value(
-        &mut self,
-        destination: Option<&Place>,
-        id: Option<ExpressionId>,
-        operand: Operand,
-        ty: &Type,
-        taken: bool,
-        span: Span,
-    ) {
-        if self.is_compose || taken {
-            let destination = self.destination_or_temporary(destination, ty, span);
-            self.assign(destination, Rvalue::Attach(operand), span);
-            return;
-        }
-        let scope = id
-            .and_then(|id| self.extended_registrations.remove(&id))
-            .unwrap_or(self.scope_depth() - 1);
-        let registration = self.new_registration_local(ty.clone(), scope, span);
-        self.assign(Place::local(registration), Rvalue::Attach(operand), span);
-        let destination = self.destination_or_temporary(destination, ty, span);
-        self.assign(
-            destination,
-            Rvalue::Handle(Place::local(registration)),
-            span,
-        );
     }
 
     /// The `Temporary` nodes at the root of the places of the written borrows that may be the

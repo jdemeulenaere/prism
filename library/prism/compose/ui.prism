@@ -5,9 +5,9 @@
 // `Constraints`, `Measurable`, `Placeable` and `MeasureScope`. With `package` visibility, it
 // also holds the node layer that the other toolkit modules of `prism.compose` are written over:
 // `Node`, `LeafNode`, `LayoutNode`, the node kinds and the UI runtime's setters, whose nodes
-// live in `prism-ui`; the handlers and measure policies they name are attached function values,
-// which the groups that made them own. A modifier is plain data, an ordered chain
-// of elements that its node applies; no modifier composes.
+// live in `prism-ui`; the handlers and measure policies they name are function references,
+// registered with the groups that made them. A modifier is plain data, an ordered chain of
+// elements that its node applies; no modifier composes.
 package prism.compose
 
 import /prism/core
@@ -16,10 +16,11 @@ import runtime
 // A node of the UI tree: one word naming a node of the UI runtime, `Copy`.
 package struct NodeId : Copy { package val word: Int }
 
-// A handler named by a modifier element: the word of an attached function value's handle, an
-// entry of the compose runtime's handler table that the group that made it owns. `Copy`, no
-// program constructs one, and two ids are equal when they name one handler: a group that makes
-// an equal handler again at the same position keeps its handle.
+// A handler named by a modifier element: the word of a registration's handle, an entry of the
+// compose runtime's registration table that the group that made it owns, referring to a
+// function value that outlives it. `Copy`, no program constructs one, and two ids are equal
+// when they name one registration: a group that registers the same function value again at
+// the same position keeps its handle.
 public struct HandlerId : Copy { package val word: Int }
 
 // A node group of `kind`: `update` receives its node on every pass, then `content` composes
@@ -87,26 +88,27 @@ package external fun prism_ui_set_enabled(node: Int, enabled: Bool): Unit
 // Gives a text field the handler its edits call.
 package external fun prism_ui_set_on_value_change(node: Int, handler: Int): Unit
 
-// Marks a click handler as one and gives its id, the word of its handle; it moves nothing.
-package external fun prism_ui_register_click(handler: attached () -> Unit): Int
+// Registers a click handler with the group open at the call and gives its id, the word of its
+// handle; it moves nothing.
+package external fun prism_ui_register_click(handler: &() -> Unit): Int
 
-// Marks a toggle handler as one and gives its id; it moves nothing.
-package external fun prism_ui_register_toggle(handler: attached (Bool) -> Unit): Int
+// Registers a toggle handler and gives its id; it moves nothing.
+package external fun prism_ui_register_toggle(handler: &(Bool) -> Unit): Int
 
-// Marks a text field's edit handler as one and gives its id; it moves nothing.
-package external fun prism_ui_register_text(handler: attached (String) -> Unit): Int
+// Registers a text field's edit handler and gives its id; it moves nothing.
+package external fun prism_ui_register_text(handler: &(String) -> Unit): Int
 
 // Ends the program: a chain cannot hold a seventeenth element.
 package external fun prism_ui_modifier_overflow(): Nothing
 
-// Marks a layout's measure policy as one and gives its id; it moves nothing.
+// Registers a layout's measure policy and gives its id; it moves nothing.
 package external fun prism_ui_register_measure_policy(
-    policy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
+    policy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
 ): Int
 
-// Marks a `Modifier.layout`'s step as one and gives its id; it moves nothing.
+// Registers a `Modifier.layout`'s step and gives its id; it moves nothing.
 package external fun prism_ui_register_layout_modifier(
-    measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult,
+    measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
 ): Int
 
 // Gives a layout node its measure policy.
@@ -289,7 +291,9 @@ public struct ModifierElements : Copy {
 }
 
 // An ordered chain of at most 16 elements: each one applies to the layout of the elements after
-// it. Two chains are equal when they hold equal elements in the same order.
+// it. Two chains are equal when they hold equal elements in the same order. A keeper: a chain
+// made from function references holds their borrows, as the handlers it names refer to them.
+@Keeper
 public struct Modifier : Copy {
     private val count: Int
     private val first: ModifierElements
@@ -376,7 +380,7 @@ public fun runApp(
     title: &String = "Prism",
     width: Int = 800,
     height: Int = 600,
-    content: attached compose () -> Unit,
+    content: compose () -> Unit,
 ): Unit = prism_ui_run_app(
     title,
     width,
@@ -580,7 +584,7 @@ public fun Dp.roundToPx(): Int = value
 // keeps `measure` as it keeps a click handler, so a chain with a step of the same code and equal
 // captures is equal. Compose's `Modifier.layout`.
 public fun Modifier.layout(
-    measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult,
+    measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
 ): Modifier = append(
     ModifierElement.LayoutModifier(HandlerId(prism_ui_register_layout_modifier(measure))),
 )
@@ -771,7 +775,7 @@ package struct MeasuredChild : Copy {
 @ExplicitGroupsComposable
 package compose fun LayoutNode(
     kind: Int,
-    measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
     modifier: Modifier,
     update: (NodeId) -> Unit,
     content: compose () -> Unit,
@@ -793,7 +797,7 @@ package compose fun LayoutNode(
 @ExplicitGroupsComposable
 package compose fun LeafLayoutNode(
     kind: Int,
-    measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
     modifier: Modifier,
     update: (NodeId) -> Unit,
 ) {
@@ -812,7 +816,7 @@ package compose fun LeafLayoutNode(
 public compose fun Layout(
     content: compose () -> Unit,
     modifier: Modifier = Modifier,
-    measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
 ) {
     LayoutNode(layoutKind, measurePolicy, modifier, { node -> }, content)
 }
@@ -849,8 +853,8 @@ private external fun prism_ui_run_app(
     title: &String,
     width: Int,
     height: Int,
-    content: attached compose () -> Unit,
-    elementMeasurer: attached MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult,
+    content: compose () -> Unit,
+    elementMeasurer: &(MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult),
 )
 
 // Starts a node group.

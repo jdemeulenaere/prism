@@ -3,7 +3,7 @@
 import /prism/compose/runtime
 import /prism/core
 
-compose fun Plus(onClick: attached () -> Unit) {
+compose fun Plus(onClick: &() -> Unit) {
     println("plus")
 }
 

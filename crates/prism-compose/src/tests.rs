@@ -467,9 +467,10 @@ impl Applier for RecordingReleases {
     }
 }
 
-/// compose: "Release order of a removed subtree" (R1 of `owned-state`, D6 of
-/// `shareable-handlers`): a group's node first, then the handlers it owns, then its restart
-/// function, then its slots last to first, children before parents.
+/// compose: "Release order of a removed subtree" (R1 of `owned-state`, D10 of
+/// `composable-arguments-outlive`): children before parents; within a group, its node first,
+/// then its registrations, which own nothing, then its restart function, then its slots and
+/// kept values together, last to first.
 #[test]
 fn release_order_of_a_removed_subtree() {
     let tracked = slot_type::<Tracked>("Tracked");
@@ -484,10 +485,10 @@ fn release_order_of_a_removed_subtree() {
             k.start_group(GroupKind::Restart, 1, 0).unwrap();
             set(k, tracked, Tracked("first slot"));
             set(k, tracked, Tracked("second slot"));
-            registered(named_restart("handler", |_| {}));
+            kept_and_registered(k, named_restart("handler", |_| {}));
             k.start_node_group(2, 7).unwrap();
             set(k, tracked, Tracked("child's slot"));
-            registered(named_restart("child's handler", |_| {}));
+            kept_and_registered(k, named_restart("child's handler", |_| {}));
             k.end_group().unwrap();
             k.end_restart_group(named_restart("restart function", |_| {}))
                 .unwrap();
@@ -503,8 +504,8 @@ fn release_order_of_a_removed_subtree() {
             "release node 1",
             "drop child's handler",
             "drop child's slot",
-            "drop handler",
             "drop restart function",
+            "drop handler",
             "drop second slot",
             "drop first slot",
         ]
@@ -512,54 +513,29 @@ fn release_order_of_a_removed_subtree() {
     Composition::dispose(c).unwrap();
 }
 
-/// compose: "A handler made for a plain call is released after it" (D8 of
-/// `shareable-handlers`): outside a pass, a temporary owns the registration until it ends.
-#[test]
-fn a_handler_made_for_a_plain_call_is_released_after_it() {
-    let calls = Rc::new(Cell::new(0));
-    let counted = calls.clone();
-    let handler = registered(named_restart("plain", move |_| {
-        counted.set(counted.get() + 1)
-    }));
-    for _ in 0..2 {
-        let function = crate::handlers::function(handler).expect("live");
-        unsafe { function.call_with_word(0) };
-    }
-    assert_eq!(calls.get(), 2);
-    assert!(drops().is_empty());
-    crate::handlers::release_temporary(handler);
-    assert_eq!(drops(), ["drop plain"]);
-    assert!(!crate::handlers::is_live(handler));
-    // Releasing again does nothing.
-    crate::handlers::release_temporary(handler);
-    assert_eq!(drops(), ["drop plain"]);
-}
-
-/// compose: "A released handler called" (D7 and D12 of `shareable-handlers`): the entry point
-/// that gives a handler's function reports a released handle as stale.
-#[test]
-fn a_released_handler_called() {
-    let handler = registered(named_restart("released", |_| {}));
-    crate::handlers::release_temporary(handler);
-    let mut value = std::mem::MaybeUninit::<FunctionValue>::uninit();
-    let found =
-        unsafe { crate::entry::prism_compose_handler(handler.word(), value.as_mut_ptr().cast()) };
-    assert_eq!(found, 0, "stale handler");
+/// Keeps `function` in the group open at `k`'s cursor and registers it, as a toolkit callback
+/// written in a composable body is kept and registered (D4 and D12 of
+/// `composable-arguments-outlive`).
+fn kept_and_registered(k: Composer, function: FunctionValue) -> Handle {
+    let kept = kept(k, function, false).unwrap();
+    unsafe { crate::handlers::register(kept) }.unwrap()
 }
 
 unsafe extern "C" fn handler_code(_: *mut u8, _: u64) {}
 
-/// D4 and D5 of `shareable-handlers`: a group's registrations are matched in order with its
-/// last run's: an equal one keeps its handle, an unequal one gets a new one and the replaced
-/// entry is released at the end of the pass, the entries of the last run left unmatched too; a
-/// skipped group keeps its entries.
+/// D12 of `composable-arguments-outlive`: a group's registrations are matched in order with
+/// its last run's by their function value's address alone: the same function value keeps its
+/// handle, another gets a new one and the replaced entry is released at the end of the pass,
+/// the entries of the last run left unmatched too; a skipped group keeps its entries.
 #[test]
 fn registrations_are_matched_in_order_with_the_last_run() {
-    let keepable = keepable_descriptor(handler_code);
-    let words = Rc::new(RefCell::new(vec![1u64, 2, 3]));
+    let functions: Vec<*const FunctionValue> = (0..6u64)
+        .map(|word| leaked(inline_function(keepable_descriptor(handler_code), word)))
+        .collect();
+    let chosen = Rc::new(RefCell::new(vec![functions[1], functions[2], functions[3]]));
     let skip = Rc::new(Cell::new(false));
     let handles: Rc<RefCell<Vec<Handle>>> = Rc::default();
-    let (w, s, h) = (words.clone(), skip.clone(), handles.clone());
+    let (w, s, h) = (chosen.clone(), skip.clone(), handles.clone());
     let c = Composition::start(
         tree(),
         content(move |k| {
@@ -568,9 +544,9 @@ fn registrations_are_matched_in_order_with_the_last_run() {
                 k.skip_to_group_end().unwrap();
             } else {
                 h.borrow_mut().clear();
-                for &word in w.borrow().iter() {
+                for &function in w.borrow().iter() {
                     h.borrow_mut()
-                        .push(registered(inline_function(keepable, word)));
+                        .push(unsafe { crate::handlers::register(function) }.unwrap());
                 }
             }
             k.end_group().unwrap();
@@ -580,12 +556,12 @@ fn registrations_are_matched_in_order_with_the_last_run() {
     let first = handles.borrow().clone();
     assert_eq!(crate::handlers::live_count(), 3);
     let root = Composition::root_scope(c).unwrap();
-    // Equal registrations keep their handles.
+    // The same function values keep their handles.
     invalidate(root);
     Composition::recompose(c).unwrap();
     assert_eq!(*handles.borrow(), first);
     // The second differs: a new handle, and the old one is released; the third is matched.
-    *words.borrow_mut() = vec![1, 5, 3];
+    *chosen.borrow_mut() = vec![functions[1], functions[5], functions[3]];
     invalidate(root);
     Composition::recompose(c).unwrap();
     let second = handles.borrow().clone();
@@ -603,7 +579,7 @@ fn registrations_are_matched_in_order_with_the_last_run() {
         .all(|handle| crate::handlers::is_live(*handle)));
     // One registration fewer: the unmatched last entry is released.
     skip.set(false);
-    *words.borrow_mut() = vec![1, 5];
+    *chosen.borrow_mut() = vec![functions[1], functions[5]];
     invalidate(root);
     Composition::recompose(c).unwrap();
     assert_eq!(*handles.borrow(), second[..2]);
@@ -627,7 +603,12 @@ fn a_remembered_handler_belongs_to_its_slot() {
             let changed = k.changed_word(1, k_.get()).unwrap();
             if changed || unsafe { k.slot(tracked).unwrap() }.is_null() {
                 k.begin_remember().unwrap();
-                h.set(Some(registered(named_restart("remembered", |_| {}))));
+                h.set(Some(
+                    unsafe {
+                        crate::handlers::register(leaked(named_restart("remembered", |_| {})))
+                    }
+                    .unwrap(),
+                ));
                 let mut value = std::mem::ManuallyDrop::new(Tracked("value"));
                 unsafe {
                     k.remember_slot(tracked, (&mut *value as *mut Tracked).cast())
@@ -649,7 +630,7 @@ fn a_remembered_handler_belongs_to_its_slot() {
     invalidate(root);
     Composition::recompose(c).unwrap();
     assert!(!crate::handlers::is_live(first));
-    assert_eq!(drops(), ["drop remembered", "drop value"]);
+    assert_eq!(drops(), ["drop value"], "a registration owns nothing");
     Composition::dispose(c).unwrap();
 }
 
@@ -782,122 +763,62 @@ fn a_restart_reads_its_kept_slots() {
     Composition::dispose(d).unwrap();
 }
 
-/// `keep_lambda` and `kept_lambda` (D4, D6 and D8 of `comparable-borrowing-lambdas`): a lambda
-/// is kept as a block holding its function type, descriptor and copies of its captures;
-/// uncertain compares them, different stores, same reads past; a restart calls the kept
-/// lambda with the block's environment, and a slot kept for another function type, or a
-/// lambda with a zero version, is never read as this one.
+/// compose: "Kept values in a Rust test" (D4 of `composable-arguments-outlive`): a value kept
+/// at a group's position stays at its address while equal values are given again, the new
+/// value dropped; a different value is stored in new storage and the old one released at the
+/// end of the pass; a framed closure is duplicated when stored; and removing the group releases
+/// what it keeps.
 #[test]
-fn keeping_lambdas_by_their_identity() {
-    unsafe extern "C" fn code(_: *mut u8, _: u64) {}
-    let descriptor = kept_lambda_descriptor(code);
-    let other_descriptor = kept_lambda_descriptor(code);
-    let function_type = slot_type::<[u64; 2]>("() -> Int");
-    let other_type = slot_type::<[u64; 2]>("() -> Bool");
-    let value = Rc::new(Cell::new(1i64));
-    let version = Rc::new(Cell::new(2i64));
-    let bits = Rc::new(Cell::new(UNCERTAIN));
-    let use_other = Rc::new(Cell::new(false));
-    let results: Rc<RefCell<Vec<i64>>> = Rc::default();
-    type Read = Result<(i64, i64, bool), Misuse>;
-    let restarted: Rc<RefCell<Vec<Read>>> = Rc::default();
-    let scope: Rc<Cell<Option<Handle>>> = Rc::default();
-    let (v, w, b, o, r, s, x) = (
-        value.clone(),
-        version.clone(),
-        bits.clone(),
-        use_other.clone(),
-        results.clone(),
-        scope.clone(),
-        restarted.clone(),
-    );
+fn kept_values_in_a_rust_test() {
+    let tracked = slot_type::<Tracked>("Tracked");
+    let name = Rc::new(Cell::new("a"));
+    let show = Rc::new(Cell::new(true));
+    let addresses: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let (n, sh, a) = (name.clone(), show.clone(), addresses.clone());
     let c = Composition::start(
         tree(),
-        content(move |k| unsafe {
-            k.start_group(GroupKind::Restart, 9, 0).unwrap();
-            s.set(Some(k.current_scope().unwrap()));
-            let (number, word) = (v.get(), w.get());
-            let environment = [&number as *const i64, &word as *const i64];
-            let function = FunctionValue {
-                descriptor: if o.get() {
-                    other_descriptor
-                } else {
-                    descriptor
-                },
-                environment: environment.as_ptr() as *mut u8,
-            };
-            assert!(lambda_keepable(&function));
-            r.borrow_mut()
-                .push(k.keep_lambda(function_type, &function, b.get()).unwrap());
-            let x = x.clone();
-            k.end_restart_group(content(move |k| {
-                let mut kept = std::mem::MaybeUninit::<FunctionValue>::uninit();
-                let mut read = |function_type| {
-                    k.kept_lambda(0, function_type, kept.as_mut_ptr())
-                        .map(|()| {
-                            let kept = kept.assume_init_read();
-                            let words = kept.environment as *const [*const i64; 2];
-                            (*(*words)[0], *(*words)[1], kept.descriptor == descriptor)
-                        })
-                };
-                x.borrow_mut().push(read(other_type));
-                x.borrow_mut().push(read(function_type));
-                k.start_group(GroupKind::Restart, 9, 0).unwrap();
-                k.skip_to_group_end().unwrap();
-                k.end_restart_group(content(|_| {})).unwrap();
-            }))
-            .unwrap();
+        content(move |k| {
+            if !sh.get() {
+                return;
+            }
+            k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
+            let mut value = std::mem::ManuallyDrop::new(Tracked(n.get()));
+            let kept =
+                unsafe { k.keep_value(tracked, (&mut *value as *mut Tracked).cast(), false) }
+                    .unwrap();
+            a.borrow_mut().push(kept as usize);
+            k.end_group().unwrap();
         }),
     )
     .unwrap();
-    let pass = |number: i64, passed: i64, other: bool| {
-        value.set(number);
-        bits.set(passed);
-        use_other.set(other);
-        invalidate(Composition::root_scope(c).unwrap());
-        Composition::recompose(c).unwrap();
-    };
-    pass(1, UNCERTAIN, false);
-    pass(3, UNCERTAIN, false);
-    pass(3, SAME, false);
-    pass(3, UNCERTAIN, true);
-    pass(3, UNCERTAIN, false);
+    let root = Composition::root_scope(c).unwrap();
+    invalidate(root);
+    Composition::recompose(c).unwrap();
     assert_eq!(
-        *results.borrow(),
-        [
-            DIFFERENT | KEEP_CHANGED,
-            SAME,
-            DIFFERENT | KEEP_CHANGED,
-            SAME,
-            DIFFERENT | KEEP_CHANGED,
-            DIFFERENT | KEEP_CHANGED
-        ]
+        drops(),
+        ["drop a"],
+        "the equal value given again is dropped"
     );
-    // A restart reads the kept copies, not the frame that built the lambda.
-    invalidate(scope.get().unwrap());
-    assert!(Composition::recompose(c).unwrap());
-    assert_eq!(*restarted.borrow(), [Err(NO_SLOT), Ok((3, 2, true))]);
-    // A zero version, or a closure without a record, is not keepable.
-    let (number, zero) = (1i64, 0i64);
-    let environment = [&number as *const i64, &zero as *const i64];
-    let unidentified = FunctionValue {
-        descriptor,
-        environment: environment.as_ptr() as *mut u8,
-    };
-    let plain = FunctionValue {
-        descriptor: descriptor_without_record(),
-        environment: std::ptr::null_mut(),
-    };
-    unsafe {
-        assert!(!lambda_keepable(&unidentified));
-        assert!(!lambda_keepable(&plain));
-    }
+    name.set("b");
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert_eq!(
+        drops(),
+        ["drop a", "drop a"],
+        "the old kept value, at the end of the pass"
+    );
+    let kept = addresses.borrow().clone();
+    assert_eq!(kept[0], kept[1]);
+    assert_ne!(kept[1], kept[2]);
+    show.set(false);
+    invalidate(root);
+    Composition::recompose(c).unwrap();
+    assert_eq!(
+        drops(),
+        ["drop a", "drop a", "drop b"],
+        "removing the group releases what it keeps"
+    );
     Composition::dispose(c).unwrap();
-}
-
-fn descriptor_without_record() -> &'static prism_runtime::Descriptor {
-    unsafe extern "C" fn code(_: *mut u8, _: u64) {}
-    descriptor(code)
 }
 
 /// compose: "A restart function that starts another key".
@@ -2157,8 +2078,8 @@ fn composable_root_content_is_called_with_the_force_bit() {
 }
 
 /// The entry points of composable content (`prism_compose_start_composable`,
-/// `prism_compose_set_composable`) take the handler a temporary owns as the root content (D8 of
-/// `shareable-handlers`); setting the same content again keeps it, and disposing releases it.
+/// `prism_compose_set_composable`) take the content by value, which the composition owns (D13
+/// of `composable-arguments-outlive`); disposing releases it.
 #[test]
 fn composable_content_through_the_entry_points() {
     let log = log();
@@ -2168,27 +2089,22 @@ fn composable_content_through_the_entry_points() {
     else {
         unreachable!()
     };
-    let content = unsafe { crate::handlers::register(content, false) };
-    let c = crate::entry::prism_compose_start_composable(content.word());
+    let mut content = std::mem::ManuallyDrop::new(content);
+    let c = unsafe {
+        crate::entry::prism_compose_start_composable((&mut *content as *mut FunctionValue).cast())
+    };
     let seen = log.clone();
     let crate::RootContent::Composable(next) =
         composable_content(move |_, changed| push(&seen, format!("set {}", changed)))
     else {
         unreachable!()
     };
-    let next = unsafe { crate::handlers::register(next, false) };
-    crate::entry::prism_compose_set_composable(c, next.word());
-    // The temporaries' ends find their entries taken.
-    crate::handlers::release_temporary(content);
-    crate::handlers::release_temporary(next);
-    crate::entry::prism_compose_set_composable(c, next.word());
-    assert_eq!(*log.borrow(), ["start 1", "set 1", "set 1"]);
-    assert!(
-        !crate::handlers::is_live(content),
-        "the replaced content is released"
-    );
+    let mut next = std::mem::ManuallyDrop::new(next);
+    unsafe {
+        crate::entry::prism_compose_set_composable(c, (&mut *next as *mut FunctionValue).cast())
+    };
+    assert_eq!(*log.borrow(), ["start 1", "set 1"]);
     crate::entry::prism_compose_dispose(c);
-    assert!(!crate::handlers::is_live(next));
     assert_eq!(crate::handlers::live_count(), 0);
     assert_eq!(crate::live_compositions_report(), None);
 }

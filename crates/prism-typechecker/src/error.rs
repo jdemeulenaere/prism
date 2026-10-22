@@ -453,6 +453,20 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4037: A reference argument of a composable, or a capture of a closure the composition
+    /// keeps, that may not outlive the composable (D5 and D7 of
+    /// `composable-arguments-outlive`): neither a durable place, nor reached through an `Rc`,
+    /// nor moved into the composition. `what` names the argument or capture, `owner` the
+    /// composable or the composition, and the label the step that is not durable.
+    ArgumentDoesNotOutliveComposable {
+        what: String,
+        owner: String,
+        label: String,
+        label_span: Span,
+        help: String,
+        span: Span,
+    },
+
     /// E4034: A call of a function with a context parameter, or a reference to one, where the
     /// context has no candidate of a type it is declared for (D10 of `receiver-lambdas`).
     /// `needed` holds the context types the function, or the extensions of its name on the
@@ -727,6 +741,7 @@ impl TypeError {
             TypeError::MissingOperatorFunction { .. } => "E4002",
             TypeError::PolymorphicRecursion { .. } => "E4027",
             TypeError::CannotCaptureByValue { .. } => "E4028",
+            TypeError::ArgumentDoesNotOutliveComposable { .. } => "E4037",
             TypeError::MissingContext { .. } => "E4034",
             TypeError::StateWriteInComposable { .. } => "E4031",
             TypeError::UnrememberedState { .. } => "E4032",
@@ -790,6 +805,7 @@ impl TypeError {
             TypeError::MissingOperatorFunction { span, .. } => *span,
             TypeError::PolymorphicRecursion { span, .. } => *span,
             TypeError::CannotCaptureByValue { span, .. } => *span,
+            TypeError::ArgumentDoesNotOutliveComposable { span, .. } => *span,
             TypeError::MissingContext { span, .. } => *span,
             TypeError::StateWriteInComposable { span, .. } => *span,
             TypeError::UnrememberedState { span, .. } => *span,
@@ -1219,6 +1235,9 @@ impl TypeError {
             } => format!("cannot capture the variable '{}' by value", name),
             TypeError::CannotCaptureByValue { name, .. } => {
                 format!("cannot move '{}' into the closure", name)
+            }
+            TypeError::ArgumentDoesNotOutliveComposable { what, owner, .. } => {
+                format!("{} may not outlive {}", what, owner)
             }
         }
     }

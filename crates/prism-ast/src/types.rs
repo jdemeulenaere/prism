@@ -22,22 +22,20 @@ pub enum TypeKind {
         /// `ColumnScope.() -> Unit`); `params` holds the written parameters only.
         receiver: Option<Box<FunctionTypeReceiver>>,
         params: Vec<Type>,
-        /// How each parameter is written, one kind per parameter: plain, `escaping` as in
-        /// `(escaping () -> Unit) -> Unit`, or `attached`.
+        /// How each parameter is written, one kind per parameter: plain, or `escaping` as in
+        /// `(escaping () -> Unit) -> Unit`.
         parameter_kinds: Vec<ParameterKind>,
         return_type: Box<Type>,
     },
 }
 
 /// How a callee may keep the function value given for a parameter of function type: plain
-/// (it keeps nothing), `escaping` (it may keep it anywhere) or `attached` (the composition keeps
-/// it, and releases it no later than the group that passed it: D9 of `owned-state`).
+/// (it keeps nothing) or `escaping` (it may keep it anywhere).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub enum ParameterKind {
     #[default]
     Plain,
     Escaping,
-    Attached,
 }
 
 impl ParameterKind {
@@ -55,12 +53,7 @@ impl ParameterKind {
         self == ParameterKind::Escaping
     }
 
-    /// Whether the parameter is `attached`.
-    pub fn is_attached(self) -> bool {
-        self == ParameterKind::Attached
-    }
-
-    /// Whether the callee may keep the value past the call: `escaping` or `attached`.
+    /// Whether the callee may keep the value past the call: `escaping`.
     pub fn keeps(self) -> bool {
         self != ParameterKind::Plain
     }
@@ -70,22 +63,16 @@ impl ParameterKind {
         match self {
             ParameterKind::Plain => None,
             ParameterKind::Escaping => Some("escaping"),
-            ParameterKind::Attached => Some("attached"),
         }
     }
 
     /// Whether a function value whose parameter has this kind converts in place to one whose
-    /// parameter has the kind `target` (D9 of `owned-state`, contravariance): a callee that keeps
-    /// nothing accepts anything, an attached callee what an escaping one accepts.
+    /// parameter has the kind `target` (contravariance): a callee that keeps nothing accepts
+    /// anything.
     pub fn converts_to(self, target: ParameterKind) -> bool {
         matches!(
             (self, target),
-            (ParameterKind::Plain, _)
-                | (
-                    ParameterKind::Attached,
-                    ParameterKind::Attached | ParameterKind::Escaping
-                )
-                | (ParameterKind::Escaping, ParameterKind::Escaping)
+            (ParameterKind::Plain, _) | (ParameterKind::Escaping, ParameterKind::Escaping)
         )
     }
 }
@@ -209,10 +196,14 @@ impl fmt::Display for Type {
             }
             TypeKind::Nullable(inner) => write!(f, "{}?", inner),
             TypeKind::Reference { mutable, inner } => {
-                if *mutable {
-                    write!(f, "&mut {}", inner)
-                } else {
-                    write!(f, "&{}", inner)
+                let prefix = if *mutable { "&mut " } else { "&" };
+                // `&(User.() -> Unit)`: without parentheses the reference would read as the
+                // function type's receiver.
+                match &inner.kind {
+                    TypeKind::Function {
+                        receiver: Some(_), ..
+                    } => write!(f, "{}({})", prefix, inner),
+                    _ => write!(f, "{}{}", prefix, inner),
                 }
             }
             TypeKind::Unit => write!(f, "()"),

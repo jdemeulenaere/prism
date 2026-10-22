@@ -15,7 +15,7 @@ Every reference argument of a call of a composable or composable function value,
 A place MUST be durable when its root is a value `remember` lends, a top-level value, a shared-reference parameter of the enclosing composable (or lambda), or a lambda's capture of a durable place, and each step is a `val` field, a dereference, a list element or box contents, also through `val` reference locals and bindings. A `var` field, a state's value, a borrow a call returns, a `var` or owned local and a `&mut` parameter MUST NOT be durable, nor anything reached through them.
 
 #### Scenario: Durable arguments
-- **WHEN** `struct Item { val id: Int, val title: String }`, `struct Catalog { val items: List<Item> }`, `val Default: Item = Item(0, "none")` and `compose fun Show(i: &Item) { }` are declared and `compose fun Screen(c: &Catalog) { val kept = remember { Item(1, "a") }; Show(kept); Show(Default); Show(c.items[0]); for (i in c.items) { Show(i) }; val first = c.items[0]; Show(first) }` is checked
+- **WHEN** `struct Item { val id: Int, val title: String }`, `struct Catalog { val items: List<Item> }`, `val Default: Item = Item(0, "none")` and `compose fun Show(i: &Item) { }` are declared and `compose fun Screen(c: &Catalog) { val kept = remember { Item(1, "a") }; Show(kept); Show(Default); Show(c.items[0]); for (i in c.items) { Show(i) }; val first = &c.items[0]; Show(first) }` is checked
 - **THEN** the file typechecks: every argument is durable and passed as a pointer
 
 ### Requirement: Captures of a Composition's Content Are Durable

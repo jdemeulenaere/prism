@@ -1,10 +1,7 @@
-// expect: ok
-// run: 101
-import /prism/core
+// expect: E5001
 import /prism/compose/runtime
 
-fun two(content: attached compose () -> Unit) {
+fun two(content: compose () -> Unit) {
     val a = composition(content)
     val b = composition(content)
 }
-fun main() { two { println("x") } }

@@ -174,11 +174,6 @@ pub struct Body {
     /// widened from, as the typed tree records it (D10 of `path-captures`), for diagnostics.
     /// Empty when no capture was widened.
     pub capture_widenings: Vec<Option<prism_typed_tree::Widening>>,
-    /// For a comparable closure with captures, how a composable keeping it identifies each
-    /// capture local, in capture order (D2 and D9 of `comparable-borrowing-lambdas`): set by the
-    /// compose transform on the borrowing closures a composable body gives to a plain function
-    /// parameter of a composable call. Empty for every other body.
-    pub capture_identities: Vec<CaptureIdentity>,
     /// The blocks; `bb0` is the entry.
     pub blocks: Arena<BlockId, BasicBlock>,
     /// The regions of a composable body that contain composable calls, each run in a group of
@@ -335,33 +330,6 @@ impl Body {
     }
 }
 
-/// How a composable that keeps a comparable closure identifies one of its captures (D2 of
-/// `comparable-borrowing-lambdas`). The closure borrows every capture, so its environment holds
-/// one pointer per capture local.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CaptureIdentity {
-    /// A place reached through a reference: identified by its address, the environment's word,
-    /// with the version of a hidden capture.
-    Address,
-    /// A `Copy` value without borrows, a state object or a reference: identified by its value,
-    /// compared with `==` of its type (a state object and a reference by their word), and kept
-    /// as a copy.
-    Value,
-    /// A hidden version capture: an `Int` that must not be `0`, compared and kept as a value.
-    Version,
-}
-
-impl CaptureIdentity {
-    /// The identity's name in dumps.
-    pub fn name(self) -> &'static str {
-        match self {
-            CaptureIdentity::Address => "address",
-            CaptureIdentity::Value => "value",
-            CaptureIdentity::Version => "version",
-        }
-    }
-}
-
 /// How a closure takes one of its captures: owned, as lowering decided it, or borrowed, as the
 /// borrow checker infers it (D10 of `borrowck-exclusivity`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -374,9 +342,10 @@ pub enum CaptureMode {
     /// The closure owns the binding's value, moved or copied into it when it was built (D2 of
     /// `escaping-closures`).
     Owned,
-    /// The closure holds a weak handle of the state object at the place (D10 of
-    /// `owned-state`).
-    Weak,
+    /// The closure holds the address of a durable place, a `Copy` word it owns, through which
+    /// its body reads and writes the place like a shared borrow's (D7 of
+    /// `composable-arguments-outlive`). Only a closure the composition keeps takes one.
+    Pointer,
 }
 
 /// A local of a body.
@@ -391,8 +360,7 @@ pub struct LocalDeclaration {
     /// The typed-tree binding the local stands for, if any.
     pub binding: Option<prism_typed_tree::LocalId>,
     /// How an argument's parameter is declared: `escaping`, when it holds no borrow of the
-    /// caller's (D4 of `escaping-closures`), `attached` (D9 of `owned-state`), else plain.
-    /// Always plain for other locals.
+    /// caller's (D4 of `escaping-closures`), else plain. Always plain for other locals.
     pub parameter_kind: ParameterKind,
     pub span: Span,
 }
@@ -484,6 +452,12 @@ pub enum StatementKind {
         record: LocalId,
         holder: Option<LocalId>,
     },
+    /// The group open at the call that follows keeps a share of the `Rc` at the place, an
+    /// argument's way to outlive a composable it is lent to (D3 of
+    /// `composable-arguments-outlive`): the borrow checker sees a read of the place. Only
+    /// composable bodies have one, which the compose transform turns into a `keep share`
+    /// operation.
+    KeepShare(Place),
     /// Ends the accesses from the position `start` holds up to the depth `end` holds, or the
     /// one access at `start` without `end`. When `handed_over`, the body is returning a result
     /// that can hold a borrow: the accesses stay held for the caller, which ends them (D5 of
@@ -531,8 +505,7 @@ pub enum TerminatorKind {
         /// `type_arguments` substituted ([`TerminatorKind::parameter_type`]).
         parameters: Vec<Type>,
         /// The kind of each parameter, in the same order: what is passed for an `escaping` one
-        /// escapes (D4 of `escaping-closures`), and the composition keeps what is passed for an
-        /// `attached` one (D9 of `owned-state`).
+        /// escapes (D4 of `escaping-closures`).
         parameter_kinds: Vec<ParameterKind>,
         /// The type arguments of a generic callee, in the order of its type parameters; empty
         /// for any other callee. Inside a generic body they may mention the body's own type
@@ -665,10 +638,6 @@ pub enum Projection {
     /// out of (D16 of `collections`). A string is never indexed: its character is computed by
     /// the built-in `get` (D5 of `runtime-strings-and-drops`).
     Index(LocalId),
-    /// The word of a `WeakReference<S>` viewed as the state object `S` it names, in place (D10
-    /// and D11 of `owned-state`): a weak capture's uses and what `get()` lends. It is read and
-    /// borrowed shared like the referent of a shared reference, never moved out of or dropped.
-    View,
 }
 
 /// A value read by an rvalue or a terminator. An operand that reads a place records the span of
@@ -734,16 +703,13 @@ pub enum Rvalue {
     /// A bitwise operation on two `Int`s, without overflow checks: how composed MIR builds
     /// change words (D19 of `compose-transform`). No source operator lowers to it yet.
     Bits(BitOperator, Operand, Operand),
-    /// The handle of a registration of the function value, moved into the compose runtime's
-    /// handler table, of the attached form of its type (D12 and D13 of `shareable-handlers`).
-    /// Outside composable bodies, a registration local holds it unless a composition takes it.
-    Attach(Operand),
-    /// A copy of the handle the registration local at the place holds, which the borrow checker
-    /// sees as a shared borrow of that local held by the result (D8 of `shareable-handlers`).
-    Handle(Place),
-    /// The attached value lent as a value of its plain function type, which calls it and owns
-    /// nothing (D3 of `shareable-handlers`).
-    PlainView(Operand),
+    /// The value moved into the composition, which the group open at the call keeps, and a
+    /// shared reference to where it is kept (D4 and D12 of `composable-arguments-outlive`): an
+    /// argument of a composable that is a temporary or a whole owned local, or a closure written
+    /// in a composable body for a function-reference parameter. The borrow checker sees a loan
+    /// held by the result that lasts the whole body; only composable bodies make one, which the
+    /// compose transform turns into a `keep value` operation.
+    Keep(Operand),
 }
 
 /// A bitwise operator of [`Rvalue::Bits`].
@@ -776,27 +742,25 @@ pub enum Capture {
     Borrowed(Place),
     /// A move or a copy of a binding the closure owns.
     Owned(Operand),
-    /// The place of a state object the closure holds a weak handle of, made by its type's
-    /// capture function where the closure is built (D10 of `owned-state`): the closure owns
-    /// the handle, a `Copy` word, and the borrow checker sees a shared borrow of the place
-    /// held by the closure value (D24).
-    Weak(Place),
+    /// A durable place the closure holds the address of, taken where the closure is built (D7
+    /// of `composable-arguments-outlive`): the closure owns the address, a `Copy` word, and the
+    /// borrow checker sees a shared borrow of the place held by the closure value.
+    Pointer(Place),
 }
 
 impl Capture {
     /// The captured binding's place.
     pub fn place(&self) -> Option<&Place> {
         match self {
-            Capture::Borrowed(place) | Capture::Weak(place) => Some(place),
+            Capture::Borrowed(place) | Capture::Pointer(place) => Some(place),
             Capture::Owned(Operand::Copy(place, _) | Operand::Move(place, _)) => Some(place),
             Capture::Owned(Operand::Constant(_)) => None,
         }
     }
 
-    /// Whether the closure owns the captured value: a value moved or copied in, or a weak
-    /// handle.
+    /// Whether the closure owns the captured value: a value moved or copied in, or a pointer.
     pub fn is_owned(&self) -> bool {
-        matches!(self, Capture::Owned(_) | Capture::Weak(_))
+        matches!(self, Capture::Owned(_) | Capture::Pointer(_))
     }
 }
 
@@ -921,19 +885,11 @@ pub enum StateOperation {
     Take,
     /// `(&MutableState<T>, value: T moved)`: moves the result of `update` back in.
     Put,
-    /// `(&S) -> WeakReference<S>`: a weak reference, a copy of the state's word.
-    Weak,
-    /// `(&WeakReference<T>) -> (&T)?`, with the state object type as its type argument: `null`
-    /// once the state is retired, else the reference's own word viewed as the state object.
-    Get,
-    /// `(&S) -> Int`: the state's version, which every change of its value renews; it
-    /// registers no reader (D3 of `strong-skipping`).
-    Version,
 }
 
 impl StateOperation {
     /// Every operation, in code order.
-    pub const ALL: [StateOperation; 12] = [
+    pub const ALL: [StateOperation; 9] = [
         StateOperation::Create,
         StateOperation::Read,
         StateOperation::Write,
@@ -943,9 +899,6 @@ impl StateOperation {
         StateOperation::EndExclusive,
         StateOperation::Take,
         StateOperation::Put,
-        StateOperation::Weak,
-        StateOperation::Get,
-        StateOperation::Version,
     ];
 
     /// The operation's name in dumps: `state read<Int>`.
@@ -960,9 +913,6 @@ impl StateOperation {
             StateOperation::EndExclusive => "end exclusive",
             StateOperation::Take => "take",
             StateOperation::Put => "put",
-            StateOperation::Weak => "weak",
-            StateOperation::Get => "get",
-            StateOperation::Version => "version",
         }
     }
 
@@ -1029,16 +979,12 @@ impl StateOperation {
             StateOperation::BeginShared | StateOperation::BeginExclusive => {
                 vec![object.clone(), shared(object)]
             }
-            StateOperation::Get => vec![shared(Type::Struct {
-                id: prism_typed_tree::IntrinsicStruct::WeakReference.id(),
-                arguments: vec![value],
-            })],
             _ => vec![object],
         }
     }
 
     /// The declared result type, with a state object of kind `handle`.
-    pub fn result(self, handle: prism_typed_tree::IntrinsicStruct) -> Type {
+    pub fn result(self, _handle: prism_typed_tree::IntrinsicStruct) -> Type {
         let value = Self::value_parameter();
         match self {
             StateOperation::Create => Type::Struct {
@@ -1054,19 +1000,6 @@ impl StateOperation {
                 inner: Box::new(value),
             },
             StateOperation::Take => value,
-            StateOperation::Weak => Type::Struct {
-                id: prism_typed_tree::IntrinsicStruct::WeakReference.id(),
-                arguments: vec![Type::Struct {
-                    id: handle.id(),
-                    arguments: vec![value],
-                }],
-            },
-            StateOperation::Get => Type::Reference {
-                mutable: false,
-                inner: Box::new(value),
-            }
-            .nullable(),
-            StateOperation::Version => Type::Int,
             StateOperation::Write
             | StateOperation::EndShared
             | StateOperation::Put
@@ -1112,30 +1045,23 @@ pub enum ComposerOperation {
     /// the slot at the cursor by the change bits its caller passed: compared when uncertain,
     /// stored when different, read past when same or static (stored when missing). Gives the
     /// bits the body now knows, plus 4 when the value changed (D8 of `compose-transform`). A
-    /// borrowed argument's identity, of a reference type `&T` or `(&T)?`, is kept as its two
-    /// words: `(composer, reference, version, passed bits) -> Int` (D7 of `strong-skipping`).
+    /// reference, `&T` or `(&T)?`, is kept as its address and compared by it (D8 of
+    /// `composable-arguments-outlive`).
     Keep(Type),
     /// `(composer) -> T`: during a restart, the value kept in slot `index` of the scope's
-    /// group, copied out or duplicated; for a kept identity, its reference.
+    /// group, copied out.
     KeptParameter { index: u32, ty: Type },
-    /// `(composer) -> Int`: during a restart, the version of the identity of reference type
-    /// `ty` kept in slot `index` of the scope's group (D7 of `strong-skipping`).
-    KeptVersion { index: u32, ty: Type },
-    /// `(&function value) -> Bool`: whether the function value can be kept and compared.
-    Keepable,
-    /// `(&function value) -> function value`: a duplicate of a keepable function value.
-    Duplicate,
-    /// `(&function value) -> Bool`: whether a plain function value can be kept by its identity:
-    /// its closure is comparable and none of its versions is `0` (D6 of
-    /// `comparable-borrowing-lambdas`).
-    KeepableLambda,
-    /// `(composer, &function value, passed bits) -> Int`: keeps a plain function argument of
-    /// type `F` by its identity in the slot at the cursor, by the change bits as `Keep` does
-    /// (D8 of `comparable-borrowing-lambdas`).
-    KeepLambda(Type),
-    /// `(composer) -> F`: during a restart, the lambda of type `ty` kept in slot `index` of the
-    /// scope's group, calling the closure with the environment the slot holds.
-    KeptLambda { index: u32, ty: Type },
+    /// `(composer, value moved) -> &T`: keeps a value a call is given in the slot at the cursor
+    /// of the group open at the call, giving its address there, which never changes while it
+    /// is kept (D10 of `composable-arguments-outlive`): an equal `Copy` value or closure keeps
+    /// the old one, and the new value is dropped; any other value is stored in new storage, the
+    /// old one released at the end of the pass.
+    KeepValue(Type),
+    /// `(composer, &Rc<T>)`: keeps a share of the `Rc` in the slot at the cursor of the group
+    /// open at the call: the same share again keeps the slot as it is, another one is counted
+    /// and stored, the old one released at the end of the pass (D3 of
+    /// `composable-arguments-outlive`).
+    KeepShare(Type),
     /// `(composer)`: before a `remember` calculation that runs, opens the window whose state
     /// cells belong to the slot the result is stored in (D11 of `state-handles`).
     BeginRemember,
@@ -1159,12 +1085,8 @@ impl ComposerOperation {
             ComposerOperation::SetSlot(_) => "set_slot",
             ComposerOperation::Keep(_) => "keep",
             ComposerOperation::KeptParameter { .. } => "kept_parameter",
-            ComposerOperation::KeptVersion { .. } => "kept_version",
-            ComposerOperation::Keepable => "keepable",
-            ComposerOperation::Duplicate => "duplicate",
-            ComposerOperation::KeepableLambda => "keepable_lambda",
-            ComposerOperation::KeepLambda(_) => "keep_lambda",
-            ComposerOperation::KeptLambda { .. } => "kept_lambda",
+            ComposerOperation::KeepValue(_) => "keep_value",
+            ComposerOperation::KeepShare(_) => "keep_share",
             ComposerOperation::BeginRemember => "begin_remember",
             ComposerOperation::EndRemember => "end_remember",
         }
@@ -1177,9 +1099,8 @@ impl ComposerOperation {
             | ComposerOperation::SetSlot(ty)
             | ComposerOperation::Keep(ty)
             | ComposerOperation::KeptParameter { ty, .. }
-            | ComposerOperation::KeptVersion { ty, .. }
-            | ComposerOperation::KeepLambda(ty)
-            | ComposerOperation::KeptLambda { ty, .. } => Some(ty),
+            | ComposerOperation::KeepValue(ty)
+            | ComposerOperation::KeepShare(ty) => Some(ty),
             _ => None,
         }
     }
@@ -1245,10 +1166,6 @@ pub enum BorrowOrigin {
     /// reference the call gives keeps, whatever its type, so that no reference to the state's
     /// value outlives the guard that holds its flag (D3 of `owned-state`).
     StateGuard,
-    /// The loan of a registration local that the handle copied out of it holds, outside
-    /// composable bodies, so that no keeper of the handle outlives the registration (D8 of
-    /// `shareable-handlers`). Only [`Rvalue::Handle`] makes one.
-    Registration,
 }
 
 impl From<prism_typed_tree::BorrowOrigin> for BorrowOrigin {
@@ -1276,7 +1193,6 @@ impl BorrowOrigin {
             BorrowOrigin::Pattern => "pattern",
             BorrowOrigin::Guard => "guard",
             BorrowOrigin::StateGuard => "state guard",
-            BorrowOrigin::Registration => "registration",
         }
     }
 }

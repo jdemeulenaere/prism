@@ -220,8 +220,7 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
                 | Rvalue::Unary(_, o)
                 | Rvalue::WrapNullable(o)
                 | Rvalue::Subtype(o)
-                | Rvalue::Attach(o)
-                | Rvalue::PlainView(o) => operand(o, ids),
+                | Rvalue::Keep(o) => operand(o, ids),
                 Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                     operand(left, ids);
                     operand(right, ids);
@@ -242,7 +241,6 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
                     operands.iter().for_each(|o| operand(o, ids));
                 }
                 Rvalue::Borrow { .. }
-                | Rvalue::Handle(_)
                 | Rvalue::Discriminant(_)
                 | Rvalue::Closure { .. }
                 | Rvalue::Template(_) => {}

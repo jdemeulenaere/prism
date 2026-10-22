@@ -2,4 +2,4 @@ package prism
 
 import /prism/compose/runtime
 
-@DrivesComposition public fun drive(content: attached compose () -> Unit = { }): Unit {}
+@DrivesComposition public fun drive(content: compose () -> Unit = { }): Unit {}

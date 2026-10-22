@@ -227,14 +227,12 @@ impl Codec for ParameterKind {
         encoder.u8(match self {
             ParameterKind::Plain => 0,
             ParameterKind::Escaping => 1,
-            ParameterKind::Attached => 2,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(match decoder.u8()? {
             0 => ParameterKind::Plain,
             1 => ParameterKind::Escaping,
-            2 => ParameterKind::Attached,
             _ => return None,
         })
     }
@@ -493,19 +491,13 @@ impl Codec for Type {
             Type::Fn {
                 is_compose,
                 receiver,
-                attached,
                 params,
                 kinds: parameter_kinds,
                 ret,
             } => {
-                // A function type with a receiver, or attached, has its own tag, so plain ones
-                // encode as they always did.
-                encoder.u8(match (*attached, *receiver) {
-                    (false, false) => 14,
-                    (false, true) => 17,
-                    (true, false) => 18,
-                    (true, true) => 19,
-                });
+                // A function type with a receiver has its own tag, so plain ones encode as they
+                // always did.
+                encoder.u8(if *receiver { 17 } else { 14 });
                 is_compose.encode(encoder);
                 params.encode(encoder);
                 parameter_kinds.encode(encoder);
@@ -544,9 +536,8 @@ impl Codec for Type {
                 arguments: decoder.decode()?,
             },
             13 => Type::Opaque(decoder.decode()?),
-            tag @ (14 | 17 | 18 | 19) => {
-                let receiver = tag == 17 || tag == 19;
-                let attached = tag >= 18;
+            tag @ (14 | 17) => {
+                let receiver = tag == 17;
                 let is_compose = decoder.decode()?;
                 let params: Vec<Type> = decoder.decode()?;
                 let parameter_kinds: Vec<ParameterKind> = decoder.decode()?;
@@ -556,7 +547,6 @@ impl Codec for Type {
                 Type::Fn {
                     is_compose,
                     receiver,
-                    attached,
                     params,
                     kinds: parameter_kinds,
                     ret: decoder.decode()?,
@@ -659,11 +649,6 @@ impl Codec for TypeTable {
                 }
             }
         }
-        let captured: Vec<&NominalId> = self.capture_function_types().collect();
-        encoder.length(captured.len());
-        for id in captured {
-            id.encode(encoder);
-        }
         let equality: Vec<&NominalId> = self.equality_operator_types().collect();
         encoder.length(equality.len());
         for id in equality {
@@ -706,10 +691,6 @@ impl Codec for TypeTable {
                 table.insert_marker(id.clone(), marker, parameters);
             }
             previous = Some(id);
-        }
-        let captured = decoder.sequence_length()?;
-        for _ in 0..captured {
-            table.insert_capture_function(decoder.decode()?);
         }
         let equality = decoder.sequence_length()?;
         for _ in 0..equality {
@@ -824,14 +805,11 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::Key => 26,
             BuiltinFunction::MutableStateOf => 29,
             BuiltinFunction::StateValue => 30,
-            BuiltinFunction::StateWeak => 31,
             BuiltinFunction::StateUpdate => 32,
-            BuiltinFunction::WeakGet => 33,
             BuiltinFunction::RangeContains => 40,
             BuiltinFunction::CurrentComposer => 41,
             BuiltinFunction::IntToDouble => 42,
             BuiltinFunction::DoubleToInt => 43,
-            BuiltinFunction::ReleaseHandler => 44,
             BuiltinFunction::RcAllocate => 45,
         });
     }
@@ -858,12 +836,9 @@ impl Codec for BuiltinFunction {
             26 => BuiltinFunction::Key,
             29 => BuiltinFunction::MutableStateOf,
             30 => BuiltinFunction::StateValue,
-            31 => BuiltinFunction::StateWeak,
             32 => BuiltinFunction::StateUpdate,
-            33 => BuiltinFunction::WeakGet,
             40 => BuiltinFunction::RangeContains,
             41 => BuiltinFunction::CurrentComposer,
-            44 => BuiltinFunction::ReleaseHandler,
             42 => BuiltinFunction::IntToDouble,
             43 => BuiltinFunction::DoubleToInt,
             45 => BuiltinFunction::RcAllocate,
@@ -941,7 +916,8 @@ impl Codec for OwnershipReason {
                 name.encode(encoder);
             }
             OwnershipReasonKind::StoredInState => encoder.u8(11),
-            OwnershipReasonKind::PassedToAttachedParameter => encoder.u8(12),
+            OwnershipReasonKind::KeptByComposition => encoder.u8(12),
+            OwnershipReasonKind::ContentOfComposition => encoder.u8(14),
             OwnershipReasonKind::StoredInShare => encoder.u8(13),
         }
     }
@@ -962,7 +938,8 @@ impl Codec for OwnershipReason {
                 name: decoder.decode()?,
             },
             11 => OwnershipReasonKind::StoredInState,
-            12 => OwnershipReasonKind::PassedToAttachedParameter,
+            12 => OwnershipReasonKind::KeptByComposition,
+            14 => OwnershipReasonKind::ContentOfComposition,
             13 => OwnershipReasonKind::StoredInShare,
             _ => return None,
         };
@@ -1033,7 +1010,7 @@ impl Codec for CaptureMode {
             CaptureMode::Shared => 0,
             CaptureMode::Mutable => 1,
             CaptureMode::Owned => 2,
-            CaptureMode::Weak => 3,
+            CaptureMode::Pointer => 3,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1041,27 +1018,7 @@ impl Codec for CaptureMode {
             0 => CaptureMode::Shared,
             1 => CaptureMode::Mutable,
             2 => CaptureMode::Owned,
-            3 => CaptureMode::Weak,
-            _ => return None,
-        })
-    }
-}
-
-impl Codec for crate::mir::CaptureIdentity {
-    fn encode(&self, encoder: &mut Encoder) {
-        use crate::mir::CaptureIdentity as Identity;
-        encoder.u8(match self {
-            Identity::Address => 0,
-            Identity::Value => 1,
-            Identity::Version => 2,
-        });
-    }
-    fn decode(decoder: &mut Decoder) -> Option<Self> {
-        use crate::mir::CaptureIdentity as Identity;
-        Some(match decoder.u8()? {
-            0 => Identity::Address,
-            1 => Identity::Value,
-            2 => Identity::Version,
+            3 => CaptureMode::Pointer,
             _ => return None,
         })
     }
@@ -1143,7 +1100,6 @@ impl Codec for Projection {
                 encoder.u8(4);
                 local.encode(encoder);
             }
-            Projection::View => encoder.u8(5),
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1156,7 +1112,6 @@ impl Codec for Projection {
                 field: decoder.decode()?,
             },
             4 => Projection::Index(decoder.decode()?),
-            5 => Projection::View,
             _ => return None,
         })
     }
@@ -1267,7 +1222,6 @@ impl Codec for BorrowOrigin {
             BorrowOrigin::Guard => 7,
             BorrowOrigin::Iteration => 8,
             BorrowOrigin::StateGuard => 9,
-            BorrowOrigin::Registration => 10,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1282,7 +1236,6 @@ impl Codec for BorrowOrigin {
             7 => BorrowOrigin::Guard,
             8 => BorrowOrigin::Iteration,
             9 => BorrowOrigin::StateGuard,
-            10 => BorrowOrigin::Registration,
             _ => return None,
         })
     }
@@ -1335,7 +1288,7 @@ impl Codec for Capture {
                 encoder.u8(1);
                 operand.encode(encoder);
             }
-            Capture::Weak(place) => {
+            Capture::Pointer(place) => {
                 encoder.u8(2);
                 place.encode(encoder);
             }
@@ -1345,7 +1298,7 @@ impl Codec for Capture {
         Some(match decoder.u8()? {
             0 => Capture::Borrowed(decoder.decode()?),
             1 => Capture::Owned(decoder.decode()?),
-            2 => Capture::Weak(decoder.decode()?),
+            2 => Capture::Pointer(decoder.decode()?),
             _ => return None,
         })
     }
@@ -1433,16 +1386,8 @@ impl Codec for Rvalue {
                 left.encode(encoder);
                 right.encode(encoder);
             }
-            Rvalue::Attach(operand) => {
+            Rvalue::Keep(operand) => {
                 encoder.u8(11);
-                operand.encode(encoder);
-            }
-            Rvalue::Handle(place) => {
-                encoder.u8(12);
-                place.encode(encoder);
-            }
-            Rvalue::PlainView(operand) => {
-                encoder.u8(13);
                 operand.encode(encoder);
             }
         }
@@ -1467,9 +1412,7 @@ impl Codec for Rvalue {
             },
             9 => Rvalue::Template(decoder.decode()?),
             10 => Rvalue::Bits(decoder.decode()?, decoder.decode()?, decoder.decode()?),
-            11 => Rvalue::Attach(decoder.decode()?),
-            12 => Rvalue::Handle(decoder.decode()?),
-            13 => Rvalue::PlainView(decoder.decode()?),
+            11 => Rvalue::Keep(decoder.decode()?),
             _ => return None,
         })
     }
@@ -1547,27 +1490,18 @@ impl Codec for crate::mir::ComposerOperation {
                 index.encode(encoder);
                 ty.encode(encoder);
             }
-            Operation::Keepable => encoder.u8(10),
-            Operation::Duplicate => encoder.u8(11),
             Operation::Keep(ty) => {
                 encoder.u8(18);
                 ty.encode(encoder);
             }
             Operation::BeginRemember => encoder.u8(19),
             Operation::EndRemember => encoder.u8(20),
-            Operation::KeptVersion { index, ty } => {
-                encoder.u8(23);
-                index.encode(encoder);
+            Operation::KeepValue(ty) => {
+                encoder.u8(27);
                 ty.encode(encoder);
             }
-            Operation::KeepableLambda => encoder.u8(24),
-            Operation::KeepLambda(ty) => {
-                encoder.u8(25);
-                ty.encode(encoder);
-            }
-            Operation::KeptLambda { index, ty } => {
-                encoder.u8(26);
-                index.encode(encoder);
+            Operation::KeepShare(ty) => {
+                encoder.u8(28);
                 ty.encode(encoder);
             }
         }
@@ -1594,21 +1528,11 @@ impl Codec for crate::mir::ComposerOperation {
                 index: decoder.decode()?,
                 ty: decoder.decode()?,
             },
-            10 => Operation::Keepable,
-            11 => Operation::Duplicate,
             18 => Operation::Keep(decoder.decode()?),
             19 => Operation::BeginRemember,
             20 => Operation::EndRemember,
-            23 => Operation::KeptVersion {
-                index: decoder.decode()?,
-                ty: decoder.decode()?,
-            },
-            24 => Operation::KeepableLambda,
-            25 => Operation::KeepLambda(decoder.decode()?),
-            26 => Operation::KeptLambda {
-                index: decoder.decode()?,
-                ty: decoder.decode()?,
-            },
+            27 => Operation::KeepValue(decoder.decode()?),
+            28 => Operation::KeepShare(decoder.decode()?),
             _ => return None,
         })
     }
@@ -1679,6 +1603,10 @@ impl Codec for StatementKind {
                 end.encode(encoder);
                 handed_over.encode(encoder);
             }
+            StatementKind::KeepShare(place) => {
+                encoder.u8(10);
+                place.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1709,6 +1637,7 @@ impl Codec for StatementKind {
                 end: decoder.decode()?,
                 handed_over: decoder.decode()?,
             },
+            10 => StatementKind::KeepShare(decoder.decode()?),
             _ => return None,
         })
     }
@@ -2033,7 +1962,6 @@ impl Codec for Body {
             capture_modes,
             ownership_reason,
             capture_widenings,
-            capture_identities,
             blocks,
             groups,
             origin,
@@ -2054,7 +1982,6 @@ impl Codec for Body {
         capture_modes.encode(encoder);
         ownership_reason.encode(encoder);
         capture_widenings.encode(encoder);
-        capture_identities.encode(encoder);
         blocks.encode(encoder);
         groups.encode(encoder);
         origin.encode(encoder);
@@ -2074,7 +2001,6 @@ impl Codec for Body {
             capture_modes: decoder.decode()?,
             ownership_reason: decoder.decode()?,
             capture_widenings: decoder.decode()?,
-            capture_identities: decoder.decode()?,
             blocks: decoder.decode()?,
             groups: decoder.decode()?,
             origin: decoder.decode()?,
@@ -2192,7 +2118,6 @@ mod tests {
         let ty = Type::Fn {
             is_compose: true,
             receiver: true,
-            attached: false,
             params: vec![
                 Type::Reference {
                     mutable: true,
@@ -2210,19 +2135,19 @@ mod tests {
             }),
         };
         assert_eq!(decode::<Type>(&encode(&ty)), Some(ty.clone()));
-        // Attached function types, and a parameter of one, keep their flag (D1 of
-        // `shareable-handlers`).
-        let handler = Type::function(false, vec![Type::Bool], Type::Unit).attached();
+        // A function reference parameter (D1 of `composable-arguments-outlive`).
+        let callback = Type::function(false, vec![Type::Bool], Type::Unit);
         let taking = Type::Fn {
             is_compose: false,
             receiver: false,
-            attached: false,
-            params: vec![handler.clone().nullable()],
-            kinds: vec![ParameterKind::Attached],
+            params: vec![Type::Reference {
+                mutable: false,
+                inner: Box::new(callback),
+            }
+            .nullable()],
+            kinds: vec![ParameterKind::Plain],
             ret: Box::new(Type::Unit),
         };
-        for ty in [handler, taking, ty.attached()] {
-            assert_eq!(decode::<Type>(&encode(&ty)), Some(ty));
-        }
+        assert_eq!(decode::<Type>(&encode(&taking)), Some(taking));
     }
 }

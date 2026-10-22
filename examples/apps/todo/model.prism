@@ -1,6 +1,6 @@
-// The todo app's model: its items, each holding its own done state, the state holder that
-// keeps the list, with the ordinary functions that change it, and the filters. Composables
-// take the items as values and call back into the holder, as Compose hoists state.
+// The todo app's model: its items, each holding its own done state and shared in an `Rc`, the
+// state holder that keeps the list, with the ordinary functions that change it, and the
+// filters. Composables take the holder and the items they show, and toggle an item in place.
 package apps.todo
 
 import /prism/collections
@@ -14,16 +14,21 @@ package struct Todo {
     val done: MutableState<Bool>
 }
 
-// The app's state holder, as Compose's hoisted state classes: the items and the next item's
-// identifier, each a state. Only the functions below write them; the screen is given the
-// items' value and callbacks that call these functions.
+// Checks this item off, or back: writes only its own state.
+package fun Todo.toggle() {
+    done.value = !done.value
+}
+
+// The app's state holder, as Compose's hoisted state classes: the items, each shared so that a
+// row keeps its item while the list changes, and the next item's identifier, each a state.
+// Only the functions below write them.
 package struct TodoList {
-    val items: MutableState<List<Todo>>
+    val items: MutableState<List<Rc<Todo>>>
     val nextId: MutableState<Int>
 }
 
 // A holder of `todos`, numbering new items after them.
-package fun todoListOf(todos: List<Todo>): TodoList {
+package fun todoListOf(todos: List<Rc<Todo>>): TodoList {
     val nextId = todos.size + 1
     return TodoList(mutableStateOf(todos), mutableStateOf(nextId))
 }
@@ -36,21 +41,10 @@ package fun TodoList.add(title: String) {
     }
     val id = nextId.value
     nextId.value = id + 1
-    items.value.add(Todo(id, title, mutableStateOf(false)))
+    items.value.add(Rc(Todo(id, title, mutableStateOf(false))))
 }
 
-// Marks the item `id` done or not, writing only that item's state: the list is only read, so
-// no composable that shows it reruns.
-package fun TodoList.toggle(id: Int, done: Bool) {
-    for (todo in items.value) {
-        if (todo.id == id) {
-            todo.done.value = done
-            break
-        }
-    }
-}
-
-// Removes the item `id`, keeping the others in order; its state goes with it.
+// Removes the item `id`, keeping the others in order; its state goes with its last share.
 package fun TodoList.remove(id: Int) {
     val index = items.value.indexOfFirst { it.id == id }
     if (index >= 0) {
@@ -83,13 +77,13 @@ package fun Filter.shows(todo: &Todo): Bool = when (this) {
 }
 
 // How many of `todos` are not done.
-package fun activeCount(todos: &List<Todo>): Int = todos.count { !it.done.value }
+package fun activeCount(todos: &List<Rc<Todo>>): Int = todos.count { !it.done.value }
 
 // `count` items titled `Item 1` to `Item <count>`, every third one done.
-package fun sampleTodos(count: Int): List<Todo> {
-    var todos: List<Todo> = listOf()
+package fun sampleTodos(count: Int): List<Rc<Todo>> {
+    var todos: List<Rc<Todo>> = listOf()
     for (n in 1..count) {
-        todos.add(Todo(n, "Item $n", mutableStateOf(n % 3 == 0)))
+        todos.add(Rc(Todo(n, "Item $n", mutableStateOf(n % 3 == 0))))
     }
     return todos
 }

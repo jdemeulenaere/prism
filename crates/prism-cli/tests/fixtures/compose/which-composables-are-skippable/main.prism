@@ -11,7 +11,7 @@ compose fun <T : Copy> F(x: T) { }
 compose fun G(onClick: escaping () -> Unit) { }
 compose fun H(): Int = 1
 compose fun I(s: &State<Int>, m: &MutableState<String>) { }
-compose fun J(onClick: attached () -> Unit) { }
+compose fun J(onClick: &() -> Unit) { }
 compose fun K(s: MutableState<Int>) { }
 compose fun L(s: (&String)?, p: &Point) { }
 compose fun M(r: &mut Int) { }

@@ -1,3 +1,0 @@
-// expect: E5010
-fun later(f: escaping () -> Unit) {}
-fun f(onClick: attached () -> Unit) { later { onClick() } }

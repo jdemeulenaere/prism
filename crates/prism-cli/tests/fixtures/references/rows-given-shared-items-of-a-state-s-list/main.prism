@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+struct Todo { val id: Int, val title: String }
+compose fun Row(t: &Todo) { println("row ${t.title}") }
+compose fun Rows(items: &MutableState<List<Rc<Todo>>>) {
+    for (t in items.value) {
+        key(t.id) { Row(t) }
+    }
+}
+fun main() {
+    val items = mutableStateOf(listOf(Rc(Todo(1, "a")), Rc(Todo(2, "b"))))
+    val c = composition { Rows(items) }
+    items.value.add(Rc(Todo(3, "c")))
+    println(c.recompose())
+}

@@ -48,7 +48,7 @@ compose fun Inputs() {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextField(
-                value = name.value,
+                value = name.value.clone(),
                 onValueChange = { name.value = it },
                 modifier = Modifier.weight(1.0),
             )
@@ -56,7 +56,7 @@ compose fun Inputs() {
             BasicText("Hello ${name.value}", style = TextStyle(Color.DarkGray, 14.sp))
         }
         BasicTextField(
-            value = name.value,
+            value = name.value.clone(),
             onValueChange = { name.value = it },
             modifier = Modifier.border(1.dp, Color.LightGray).padding(4.dp).fillMaxWidth(0.5),
         )

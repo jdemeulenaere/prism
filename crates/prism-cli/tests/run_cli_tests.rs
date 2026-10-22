@@ -243,24 +243,6 @@ fn retiring_the_states_of_a_list_of_items() {
     assert!(glue.contains("= load.i64 notrap aligned v0\n"), "{}", glue);
 }
 
-/// code-generation: "A handler with one weak capture allocates nothing" (`owned-state`, D10):
-/// the weak handle is the environment word, and the closure has environment equality.
-#[test]
-fn a_handler_with_one_weak_capture_allocates_nothing() {
-    let dump = clif_of(
-        "weak_inline_environment",
-        &[],
-        "import /prism/compose/runtime\nfun keep(f: attached () -> Unit) {}\nfun f(count: &MutableState<Int>) { keep { count.value += 1 } }\n",
-    );
-    assert!(!dump.contains("prism_rt_allocate"), "{}", dump);
-    assert!(!dump.contains("drop-environment"), "{}", dump);
-    assert!(
-        function_headers(&dump).contains(&"main::f#closure0#equals-environment"),
-        "{}",
-        dump
-    );
-}
-
 /// code-generation: "Records of a unit's cells" (`state-handles`): the unit has one slot type
 /// record for each cell type, and the equality and drop glue they name.
 #[test]
@@ -1435,128 +1417,45 @@ fn signature_of_a_function_taking_a_function_value() {
     assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
 }
 
-/// code-generation: "Layout and signature of attached values" (D12 of `shareable-handlers`): an
-/// attached value is passed and returned as one word; its layout is the
-/// `layout-and-signature-of-attached-values` fixture's.
+/// code-generation: "Calling a callback parameter" (D1 of `composable-arguments-outlive`): a
+/// function reference is the address of a function value, called through its descriptor's
+/// slot with no compose runtime entry point.
 #[test]
-fn layout_and_signature_of_attached_values() {
+fn calling_a_callback_parameter() {
     let dump = clif_of(
-        "attached_signature",
+        "callback_call",
         &[],
-        "fun later(f: attached (() -> Unit)?) {}
-fun call(f: attached () -> Int): Int = f()
-",
+        "compose fun Button(onClick: &() -> Unit) { onClick() }\n",
     );
-    let line = signature_line(&dump, "main::call");
-    assert!(line.contains("\"main::call\"(i64) -> i64"), "{}", line);
+    let button = function_ir(&dump, "main::Button");
+    assert!(button.contains("call_indirect"), "{}", button);
+    assert!(!button.contains("prism_compose_handler"), "{}", button);
 }
 
-/// code-generation: "A handler built in the frame" (D12 of `shareable-handlers`): a keepable
-/// closure given to an attached parameter has its environment built in the frame, and a
-/// registration duplicates it only when it keeps a new entry.
+/// code-generation: "A kept callback is compared by its address" (D8 of
+/// `composable-arguments-outlive`): the slot type record of a function reference has glue
+/// comparing two words and no drop glue, and the composable calls no environment equality.
 #[test]
-fn a_handler_built_in_the_frame() {
+fn a_kept_callback_is_compared_by_its_address() {
     let dump = clif_of(
-        "handler_in_frame",
+        "kept_callback",
         &[],
-        "import /prism/core
-fun keep(f: attached () -> Unit) {}
-compose fun Row(id: Int, n: Int) { keep { println(id + n) } }
-",
-    );
-    let row = function_ir(&dump, "main::Row");
-    assert!(
-        calls_directly(row, "prism_compose_register_handler"),
-        "{}",
-        row
-    );
-    assert!(!row.contains("prism_rt_allocate"), "{}", row);
-    // The registration is told that the environment is the frame's.
-    assert!(
-        row.contains("symbol %\"main::Row#closure0#descriptor\""),
-        "{}",
-        row
-    );
-    assert!(
-        function_headers(&dump).contains(&"main::Row#closure0#duplicate-environment"),
-        "{}",
-        dump
-    );
-}
-
-/// code-generation: "A call of an attached value in the IR dump" (D12 of
-/// `shareable-handlers`): the call gets the function value from the handler table by the
-/// handle, raises the error it reports at the call, and calls through the descriptor's slot.
-#[test]
-fn a_call_of_an_attached_value_in_the_ir_dump() {
-    let dump = clif_of(
-        "attached_call",
-        &[],
-        "fun call(f: attached () -> Int): Int = f()
-",
-    );
-    let call = function_ir(&dump, "main::call");
-    assert!(calls_directly(call, "prism_compose_handler"), "{}", call);
-    assert!(call.contains("brif"), "{}", call);
-    assert!(calls_directly(call, "prism_rt_panic"), "{}", call);
-    assert!(call.contains("call_indirect"), "{}", call);
-}
-
-/// code-generation: "A lent handler in the IR dump" (D3 of `shareable-handlers`): the plain
-/// view names the call-handler glue's descriptor, with the handle as its environment word, and
-/// allocates nothing.
-#[test]
-fn a_lent_handler_in_the_ir_dump() {
-    let dump = clif_of(
-        "lent_handler",
-        &[],
-        "fun runNow(f: () -> Unit) { f() }
-fun g(onClick: attached () -> Unit) { runNow(onClick) }
-",
-    );
-    assert!(
-        function_headers(&dump).contains(&"main#call-handler(() -> Unit)"),
-        "{}",
-        dump
-    );
-    let g = function_ir(&dump, "main::g");
-    assert!(
-        g.contains("symbol %\"main#call-handler(() -> Unit)#descriptor\""),
-        "{}",
-        g
-    );
-    assert!(!g.contains("prism_rt_allocate"), "{}", g);
-    let glue = function_ir(&dump, "main#call-handler(() -> Unit)");
-    assert!(calls_directly(glue, "prism_compose_handler"), "{}", glue);
-    assert!(glue.contains("call_indirect"), "{}", glue);
-}
-
-/// code-generation: "A kept attached argument is compared by its handle" (D10 and D12 of
-/// `shareable-handlers`): the slot type record of an attached type has equality glue comparing
-/// two words and no drop glue, and the composable calls no environment equality.
-#[test]
-fn a_kept_attached_argument_is_compared_by_its_handle() {
-    let dump = clif_of(
-        "kept_attached",
-        &[],
-        "compose fun Plus(onClick: attached () -> Unit) {}
-",
+        "compose fun Plus(onClick: &() -> Unit) {}\n",
     );
     let plus = function_ir(&dump, "main::Plus");
     assert!(
-        plus.contains("symbol %\"main#slot-type(attached () -> Unit)\""),
+        plus.contains("symbol %\"main#slot-type(&() -> Unit)\""),
         "{}",
         plus
     );
     assert!(!plus.contains("equals-environment"), "{}", plus);
-    let equals = function_ir(&dump, "main#equals(attached () -> Unit)");
-    assert_eq!(equals.matches("load.i64").count(), 3, "{}", equals);
+    let equals = function_ir(&dump, "main#identity(&() -> Unit)");
     assert!(equals.contains("icmp eq"), "{}", equals);
     assert!(!equals.contains("call_indirect"), "{}", equals);
     assert!(
         !function_headers(&dump)
             .iter()
-            .any(|header| header.starts_with("main#drop(attached")),
+            .any(|header| header.starts_with("main#drop(&")),
         "{}",
         dump
     );
@@ -2248,8 +2147,9 @@ fn composable_signatures_and_calls() {
     );
 }
 
-/// code-generation: "Signature of a composable taking a borrow" (`strong-skipping`): one version
-/// word after the composer and the change word.
+/// code-generation: "Signature of a composable taking a borrow" (D8 of
+/// `composable-arguments-outlive`): the address of the borrow, the composer and the change word,
+/// and no version word.
 #[test]
 fn signature_of_a_composable_taking_a_borrow() {
     let directory = single_file(
@@ -2258,88 +2158,15 @@ fn signature_of_a_composable_taking_a_borrow() {
     );
     let show = clif_function(&directory, "main::Show");
     assert!(
-        show.contains("function %\"main::Show\"(i64, i64, i64, i64, i64)"),
+        show.contains("function %\"main::Show\"(i64, i64, i64, i64)"),
         "{}",
         show
     );
 }
 
-/// code-generation: "A version read in the IR dump" (`strong-skipping`): the version of the
-/// state whose contents `Show` borrows is read with the record of `List<String>` and passed
-/// as the call's last argument.
-#[test]
-fn a_version_read_in_the_ir_dump() {
-    let directory = single_file(
-        "version_read_ir",
-        "import /prism/compose/runtime\ncompose fun Show(s: &String) {}\n\
-         compose fun Screen(items: &State<List<String>>) { Show(items.value[0]) }\n",
-    );
-    let screen = clif_function(&directory, "main::Screen");
-    let entry = screen
-        .lines()
-        .find_map(|line| {
-            let line = line.trim();
-            let (name, symbol) = line.split_once(" = %\"")?;
-            (symbol.starts_with("prism_compose_state_version\"")).then(|| name.to_string())
-        })
-        .unwrap_or_else(|| panic!("no version entry in\n{}", screen));
-    let record = screen
-        .lines()
-        .find_map(|line| {
-            let (name, _) = line
-                .trim()
-                .split_once(" = symbol %\"main#slot-type(List<String>)\"")?;
-            Some(name.to_string())
-        })
-        .expect("the record of List<String>");
-    let call = screen
-        .lines()
-        .find(|line| line.contains(&format!("call {}(", entry)))
-        .unwrap_or_else(|| panic!("no call of {} in\n{}", entry, screen));
-    let (result, arguments) = call.trim().split_once(" = ").expect("a result");
-    // The handle, then a value loaded from the record's symbol.
-    assert!(arguments.ends_with(")"), "{}", call);
-    let record_value = screen
-        .lines()
-        .filter_map(|line| {
-            line.trim()
-                .split_once(&format!(" = symbol_value.i64 {}", record))
-        })
-        .map(|(name, _)| name.to_string())
-        .collect::<Vec<_>>();
-    assert!(
-        record_value
-            .iter()
-            .any(|value| arguments.contains(&format!(", {})", value))),
-        "{} with {:?}",
-        call,
-        record_value
-    );
-    // The result, or an alias of it, is the last argument of the call of `Show`'s slot.
-    let aliases: Vec<String> = screen
-        .lines()
-        .filter_map(|line| {
-            let (alias, of) = line.trim().split_once(" -> ")?;
-            (of == result).then(|| alias.to_string())
-        })
-        .chain([result.to_string()])
-        .collect();
-    let show_call = screen
-        .lines()
-        .find(|line| line.contains("call_indirect"))
-        .unwrap_or_else(|| panic!("no call of Show in\n{}", screen));
-    let arguments = show_call
-        .split_once('(')
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(arguments, _)| arguments)
-        .expect("arguments");
-    let last = arguments.rsplit(", ").next().unwrap();
-    assert!(aliases.iter().any(|alias| alias == last), "{}", show_call);
-}
-
-/// code-generation: "The record of a kept borrow" (`strong-skipping`): `&String` has a record
-/// whose equality entry is the identity glue, which compares two words and calls no glue of
-/// `String`, and no drop glue.
+/// code-generation: "The record of a kept borrow" (D8 of `composable-arguments-outlive`):
+/// `&String` has a record whose equality entry is the identity glue, which compares the two
+/// addresses and calls no glue of `String`, and no drop glue.
 #[test]
 fn the_record_of_a_kept_borrow() {
     let directory = single_file("kept_borrow_record", "compose fun Show(s: &String) {}\n");
@@ -2353,16 +2180,12 @@ fn the_record_of_a_kept_borrow() {
         show
     );
     let identity = function_ir(&dump, "main#identity(&String)");
-    // Each value's two words, at its address and 8 bytes after, and nothing else but the
-    // stack check every glue starts with.
-    for word in [
-        "aligned v0\n",
-        "aligned v0+8\n",
-        "aligned v1\n",
-        "aligned v1+8\n",
-    ] {
+    // Each value's one word, the kept address, and nothing else but the stack check every
+    // glue starts with.
+    for word in ["aligned v0\n", "aligned v1\n"] {
         assert!(identity.contains(word), "{} in\n{}", word, identity);
     }
+    assert!(!identity.contains("+8\n"), "{}", identity);
     assert!(!identity.contains("equals"), "{}", identity);
     assert!(!dump.contains("main#drop(&String)"), "{}", dump);
     assert!(!dump.contains("prism_rt_string_equals"), "{}", dump);
@@ -2424,37 +2247,6 @@ fn entries_of_closures() {
     assert!(dump.contains("function main::main#closure0#duplicate-environment\n"));
     assert!(!dump.contains("main::main#closure1#equals-environment"));
     assert!(!dump.contains("main::main#closure1#duplicate-environment"));
-}
-
-/// code-generation: "Entries of a comparable closure" (`comparable-borrowing-lambdas`): the
-/// lambda a composable gives to a plain function parameter of a composable has a kept-lambda
-/// record with its three entries, and one given to a plain function has none.
-#[test]
-fn entries_of_a_comparable_closure() {
-    let directory = single_file(
-        "comparable_closure_entries",
-        "import /prism/core
-import /prism/compose/runtime
-         compose fun Count(n: () -> Int) {}
-         fun run(f: () -> Int): Int = f()
-         compose fun Screen(items: &State<List<String>>) { val list = &items.value; Count(n = { list.size }); println(run { list.size }) }
-",
-    );
-    let output = prism(&["dump-clif", "main.prism"], &directory);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let dump = stdout(&output);
-    for entry in [
-        "identified-environment",
-        "equals-kept-environment",
-        "keep-environment",
-    ] {
-        assert!(
-            dump.contains(&format!("function main::Screen#closure0#{}\n", entry)),
-            "{}",
-            dump
-        );
-        assert!(!dump.contains(&format!("main::Screen#closure1#{}", entry)));
-    }
 }
 
 /// execution: "Events without headless mode": `--events` needs `--headless`, and nothing runs.
@@ -3138,13 +2930,13 @@ fn the_drop_glue_of_a_composition_calls_its_hook() {
     assert!(!dump.contains("prism_compose_dispose"), "{}", dump);
 }
 
-/// code-generation: "A weak reference passed as a word" (`compose-library-in-prism` D13): the
-/// state handles are the only intrinsic structs, and travel as one 64-bit word.
+/// code-generation: "A state handle passed as a word" (`compose-library-in-prism` D13): the
+/// state objects are the only intrinsic structs, and travel as one 64-bit word.
 #[test]
-fn a_weak_reference_passed_as_a_word() {
+fn a_state_handle_passed_as_a_word() {
     let directory = single_file(
-        "weak_reference_word",
-        "import /prism/compose/runtime\n\nfun f(r: WeakReference<MutableState<Int>>): WeakReference<MutableState<Int>> = r\n",
+        "state_handle_word",
+        "import /prism/compose/runtime\n\nfun f(s: MutableState<Int>): MutableState<Int> = s\n",
     );
     let output = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));

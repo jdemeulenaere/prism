@@ -5,7 +5,7 @@ import /prism/core
 
 struct Item { val id: Int, val title: String }
 
-compose fun Plus(onClick: escaping () -> Unit) {
+compose fun Plus(onClick: &() -> Unit) {
     println("plus")
 }
 

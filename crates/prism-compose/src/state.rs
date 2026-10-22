@@ -25,19 +25,13 @@
 //!   created during a pass outside every window is `state created during composition outside
 //!   remember`.
 //! - **Retirement** (D7 of `owned-state`). Dropping a state object retires its cell: its
-//!   readers are invalidated and forgotten, a weak reference to it upgrades to nothing, and no
-//!   read registers a reader again, but its value stays valid, so borrows taken before and weak
-//!   handles held by nodes keep working. The cell is freed, its value dropped, at the end of the
+//!   readers are invalidated and forgotten, and no read registers a reader again, but its value
+//!   stays valid, so borrows taken before keep working. The cell is freed, its value dropped, at the end of the
 //!   first pass on the thread that starts after the retirement, after that pass's releases; at
 //!   once when no composition is live on the thread, and when the last one is disposed.
 //! - **Frees** (D12 of `state-handles`). Freeing a cell drops its value through its record and
 //!   frees its block, outside the thread's state; a cell held by a guard or `update` when its
 //!   free is due becomes stale at once and is freed when the last hold ends.
-//! - **Versions** (D3 of `strong-skipping`). Each cell holds a 64-bit version from one counter
-//!   per thread: a fresh one when it is created, and a new one whenever a write stores a value
-//!   (not an equal one), `put` stores `update`'s result, an exclusive guard is taken, or it is
-//!   retired. A composable keeps a borrow of a state's contents with the state's version, so a
-//!   changed version means the data may have changed. Reading it registers no reader.
 //! - **Errors** (D14). An entry that fails records the error's kind in the thread's state and
 //!   returns a failure result; generated code then calls `prism_compose_state_error` with the
 //!   access's location.
@@ -143,14 +137,12 @@ pub struct Cell {
     pub value: *mut u8,
     pub flag: Flag,
     pub readers: Readers,
-    /// Whether its state object was dropped (D7 of `owned-state`): its readers were forgotten,
-    /// and a weak reference to it upgrades to nothing; its value stays valid until it is freed.
+    /// Whether its state object was dropped (D7 of `owned-state`): its readers were forgotten;
+    /// its value stays valid until it is freed.
     pub retired: bool,
     /// Whether its free came due while a guard or `update` held it: it is stale from then on,
     /// and freed when the last hold ends (D12 of `state-handles`).
     pub released: bool,
-    /// Its version, renewed by every change of its value (D3 of `strong-skipping`).
-    pub version: u64,
 }
 
 /// A state error waiting for its location (D14).
@@ -271,7 +263,6 @@ impl States {
             }
             let block = allocate_block(&*record);
             std::ptr::copy_nonoverlapping(value, block, (*record).size);
-            let version = state.fresh_version();
             Ok(state.cells.insert(Cell {
                 record,
                 value: block,
@@ -279,7 +270,6 @@ impl States {
                 readers: Readers::default(),
                 retired: false,
                 released: false,
-                version,
             }))
         })
     }
@@ -295,9 +285,6 @@ impl States {
                 return None;
             }
             cell.retired = true;
-            let version = state.fresh_version();
-            let cell = state.cells.get_mut(handle).unwrap();
-            cell.version = version;
             // A reader that ran in the pass whose releases retire the cell read the states it
             // needs then; any other reader showed the retired state (D7 of `owned-state`).
             let releasing = state.releasing_pass;
@@ -368,17 +355,6 @@ impl States {
         }
     }
 
-    /// Whether `handle` names a live cell that is not retired: what a weak reference's `get()`
-    /// tests (D11 of `owned-state`).
-    pub fn upgrade(handle: Handle) -> bool {
-        with_state(|state| {
-            state
-                .cells
-                .get(handle)
-                .is_some_and(|cell| !cell.retired && !cell.released)
-        })
-    }
-
     /// The address of the cell's value, which a read copies out of or a composable context
     /// borrows until its body ends; during a pass the current scope becomes a reader (D9).
     pub fn read(handle: Handle, record: *const SlotType) -> StateResult<*const u8> {
@@ -390,19 +366,6 @@ impl States {
             let value = cell.value as *const u8;
             register_reader(state, handle);
             Ok(value)
-        })
-    }
-
-    /// The cell's version (D3 of `strong-skipping`), validating the handle and record as
-    /// [`States::read`] does; it registers no reader. During a pass no state is written, so a
-    /// version read in a pass holds until the pass ends.
-    pub fn version(handle: Handle, record: *const SlotType) -> StateResult<u64> {
-        with_state(|state| {
-            let cell = cell_mut(state, handle, record)?;
-            if matches!(cell.flag, Flag::Empty | Flag::Exclusive) {
-                return Err(StateError::Borrowed);
-            }
-            Ok(cell.version)
         })
     }
 
@@ -443,12 +406,6 @@ impl States {
             drop(old);
         }
         std::ptr::copy_nonoverlapping(value, old, (*record).size);
-        with_state(|state| {
-            let version = state.fresh_version();
-            if let Some(cell) = state.cells.get_mut(handle) {
-                cell.version = version;
-            }
-        });
         Self::end_hold(handle, true);
         Ok(())
     }
@@ -532,8 +489,6 @@ impl States {
                 return Ok(state.cells.remove(handle));
             }
             std::ptr::copy_nonoverlapping(value, cell.value, (*cell.record).size);
-            let version = state.fresh_version();
-            state.cells.get_mut(handle).unwrap().version = version;
             invalidate_readers(state, handle);
             Ok(None)
         })?;
@@ -555,11 +510,7 @@ impl States {
                 return Err(StateError::Borrowed);
             }
             cell.flag = Flag::Exclusive;
-            let value = cell.value;
-            // What the guard's holder writes cannot be compared, so the version changes now.
-            let version = state.fresh_version();
-            state.cells.get_mut(handle).unwrap().version = version;
-            Ok(value)
+            Ok(cell.value)
         })
     }
 

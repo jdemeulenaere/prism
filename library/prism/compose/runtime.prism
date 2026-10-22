@@ -8,8 +8,7 @@ package prism.compose
 
 // A composition: the groups, slots and nodes of one tree of composables. It is owned, neither
 // `Copy` nor `Clone`, and dropping it disposes everything it holds. It owns the content it was
-// given, a handler it takes from the code that made it, so the states that content captures
-// stay borrowed while it is used.
+// given, moved into it, and keeps borrowed what that content borrows while it is used.
 @Keeper
 public struct Composition { private val handle: Int }
 
@@ -19,18 +18,18 @@ operator mut fun Composition.drop() {
 }
 
 // Starts a composition of `content` and composes it once. The composition owns the content,
-// which captures the states it uses weakly, so those states stay borrowed while the
-// composition is used.
+// so what the content borrows stays borrowed while the composition is used.
 @DrivesComposition
-public fun composition(content: attached compose () -> Unit): Composition = Composition(
+public fun composition(content: compose () -> Unit): Composition = Composition(
     prism_compose_start_composable(content),
 )
 
 // Replaces the content of this composition and recomposes its root.
 @DrivesComposition
-public fun Composition.setContent(
-    content: attached compose () -> Unit,
-): Unit = prism_compose_set_composable(handle, content)
+public fun Composition.setContent(content: compose () -> Unit): Unit = prism_compose_set_composable(
+    handle,
+    content,
+)
 
 // Recomposes the invalid scopes of this composition, giving whether any was invalid.
 @DrivesComposition
@@ -74,10 +73,6 @@ public intrinsic struct State<T>
 // A state object that may be written; a borrow of one converts to a borrow of a `State<T>`.
 public intrinsic struct MutableState<T>
 
-// A reference to a state that does not keep it: `get` gives the state while it lives, and
-// `null` once its owner dropped it.
-public intrinsic struct WeakReference<T> : Copy
-
 // Creates a state holding `value`. In a composable, create it in `remember`.
 public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>
 
@@ -92,34 +87,20 @@ public intrinsic var <T> MutableState<T>.value: T
 // Replaces the value with what `transform` makes of it, outside composition.
 public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit
 
-// A weak reference to this state. Closures given to `attached` parameters capture states
-// through it.
-public intrinsic capture fun <T> State<T>.weak(): WeakReference<State<T>>
-
-// A weak reference to this state. Closures given to `attached` parameters capture states
-// through it.
-public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>
-
-// The state this reference names, or `null` once its owner dropped it.
-public intrinsic fun <T> WeakReference<T>.get(): (&T)?
-
 // Runs `effect` after the pass that composed this call, outside composition. It starts no
-// group and never skips, so every pass that calls it queues its effect, a handler its caller's
-// group owns.
+// group and never skips, so every pass that calls it queues its effect, a closure its caller's
+// group keeps.
 @ExplicitGroupsComposable
-public compose fun SideEffect(effect: attached () -> Unit): Unit = prism_compose_side_effect(
+public compose fun SideEffect(effect: &() -> Unit): Unit = prism_compose_side_effect(
     currentComposer(),
     effect,
 )
 
 // Starts a composition of composable content.
-private external fun prism_compose_start_composable(content: attached compose () -> Unit): Int
+private external fun prism_compose_start_composable(content: compose () -> Unit): Int
 
 // Replaces a composition's content by composable content.
-private external fun prism_compose_set_composable(
-    composition: Int,
-    content: attached compose () -> Unit,
-)
+private external fun prism_compose_set_composable(composition: Int, content: compose () -> Unit)
 
 // Runs a pass over a composition's invalid scopes.
 private external fun prism_compose_recompose(composition: Int): Bool
@@ -137,4 +118,4 @@ private external fun prism_compose_current_scope(composer: Int): Int
 private external fun prism_compose_invalidate(scope: Int)
 
 // Queues a side effect of the current pass.
-private external fun prism_compose_side_effect(composer: Int, effect: attached () -> Unit)
+private external fun prism_compose_side_effect(composer: Int, effect: &() -> Unit)

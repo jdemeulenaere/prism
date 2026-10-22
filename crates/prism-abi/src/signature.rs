@@ -17,8 +17,8 @@ pub struct AbiReceiver {
     pub ty: AbiType,
 }
 
-/// A parameter of an exported function: its name, type, whether it is `escaping` or `attached`, the
-/// span-free hash of its default value's syntax, if it has one, and the inputs that default
+/// A parameter of an exported function: its name, type, whether it is `escaping`, the span-free
+/// hash of its default value's syntax, if it has one, and the inputs that default
 /// reads, which its generator takes (D26 of `ui-toolkit`). The inputs follow from the hashed
 /// syntax, so they are not hashed again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +99,6 @@ pub enum ExportedSymbol {
         /// Whether the function has a body, or is intrinsic or external.
         kind: FunctionKind,
         is_compose: bool,
-        /// Whether it is a `capture` function (D12 of `owned-state`).
-        is_capture: bool,
         /// Whether it is an `operator` function, which operator syntax may call (D15 of
         /// `operator-conventions`).
         is_operator: bool,
@@ -145,8 +143,8 @@ pub enum ExportedSymbol {
         /// Whether its file declares a clone hook for it, which its clone glue calls (D10 of
         /// `drop-and-clone-hooks`).
         clone_hook: bool,
-        /// Whether it is annotated `@Keeper`: its values keep the attached arguments of the
-        /// calls that make or change them (D12 of `compose-library-in-prism`).
+        /// Whether it is annotated `@Keeper`: its values returned by a call hold the borrows of
+        /// the call's arguments (D12 of `composable-arguments-outlive`).
         keeper: bool,
     },
     Enum {
@@ -196,7 +194,6 @@ impl ExportedSymbol {
                 visibility,
                 kind,
                 is_compose,
-                is_capture,
                 is_operator,
                 drives_composition,
                 receiver,
@@ -215,11 +212,7 @@ impl ExportedSymbol {
                 });
                 hasher.write_str(visibility.as_str());
                 hasher.write_u8(if *is_compose { 1 } else { 0 });
-                // A function that is no capture function keeps the bytes it always had.
-                if *is_capture {
-                    hasher.write_str("capture");
-                }
-                // So does a function that is no operator.
+                // A function that is no operator keeps the bytes it always had.
                 if *is_operator {
                     hasher.write_str("operator");
                 }
@@ -251,13 +244,12 @@ impl ExportedSymbol {
                     hasher.write_str(&parameter.name);
                     parameter.ty.hash_into(hasher);
                     // Plain and `escaping` keep the bytes they always had. A vararg is never
-                    // `escaping` or `attached` (the parser rejects both), so it takes its own
-                    // value of the same byte.
+                    // `escaping` (the parser rejects it), so it takes its own value of the same
+                    // byte.
                     hasher.write_u8(match (parameter.is_vararg, parameter.kind) {
                         (true, _) => 3,
                         (false, ParameterKind::Plain) => 0,
                         (false, ParameterKind::Escaping) => 1,
-                        (false, ParameterKind::Attached) => 2,
                     });
                     if let Some(def) = &parameter.default {
                         hasher.write_u8(1);
@@ -406,7 +398,6 @@ impl ExportedSymbol {
                 visibility,
                 kind,
                 is_compose,
-                is_capture,
                 is_operator,
                 drives_composition,
                 receiver,
@@ -430,9 +421,6 @@ impl ExportedSymbol {
                 }
                 if *is_operator {
                     text.push_str("operator ");
-                }
-                if *is_capture {
-                    text.push_str("capture ");
                 }
                 if *is_compose {
                     text.push_str("compose ");
@@ -1256,7 +1244,6 @@ impl FileAbi {
                         visibility: vis,
                         kind: FunctionKind::of(f),
                         is_compose: f.is_compose,
-                        is_capture: f.is_capture,
                         is_operator: f.is_operator,
                         drives_composition: f.drives_composition(),
                         receiver,

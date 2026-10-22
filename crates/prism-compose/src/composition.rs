@@ -30,21 +30,19 @@ const FORCE: u64 = 1;
 /// `compose () -> Unit`, which it calls with the composer and the force bit, as Compose's
 /// `invokeComposable` does (D4 of `compose-library-in-prism`).
 ///
-/// Composable content given by a program is a handler (`content: attached compose () -> Unit`),
-/// which the composition takes from the temporary that owns it and owns until it is disposed
-/// or its content replaced (D8 of `shareable-handlers`).
+/// Composable content given by a program is a function value moved into the composition,
+/// which owns it until it is disposed or its content replaced (D13 of
+/// `composable-arguments-outlive`).
 #[derive(Debug)]
 pub enum RootContent {
     Word(FunctionValue),
     Composable(FunctionValue),
-    /// Composable content named by the handle of a handler.
-    Handler(Handle),
 }
 
 impl RootContent {
     /// Whether it is composable content.
     pub fn is_composable(&self) -> bool {
-        matches!(self, RootContent::Composable(_) | RootContent::Handler(_))
+        matches!(self, RootContent::Composable(_))
     }
 }
 
@@ -72,9 +70,6 @@ impl Composition {
             if state.active.is_some() {
                 return Err(DURING_PASS);
             }
-            if let RootContent::Handler(handler) = content {
-                crate::handlers::may_take_content(state, handler)?;
-            }
             let handle = state.compositions.insert(CompositionRecord {
                 root: Handle(0),
                 applier,
@@ -83,16 +78,11 @@ impl Composition {
                 effects: Vec::new(),
                 reloaded: false,
                 composable_root,
-                content: None,
             });
             let mut root = Group::new(GroupKind::Restart, 0, 0, handle);
             match content {
                 RootContent::Word(function) | RootContent::Composable(function) => {
                     root.restart = Some(function)
-                }
-                RootContent::Handler(handler) => {
-                    crate::handlers::take_content(state, handler, handle)?;
-                    state.compositions.get_mut(handle).unwrap().content = Some(handler);
                 }
             }
             root.invalid = true;
@@ -114,25 +104,11 @@ impl Composition {
         let composable_root = content.is_composable();
         with_state(|state| {
             let record = live_record(state, composition)?;
-            let (root, old_content) = (record.root, record.content);
-            // The same handler given again stays the content (D8 of `shareable-handlers`).
-            if let RootContent::Handler(handler) = content {
-                if old_content != Some(handler) {
-                    crate::handlers::take_content(state, handler, composition)?;
-                }
-            }
-            let record = state.compositions.get_mut(composition).unwrap();
+            let root = record.root;
             record.composable_root = composable_root;
-            let (function, handler) = match content {
-                RootContent::Word(function) | RootContent::Composable(function) => {
-                    (Some(function), None)
-                }
-                RootContent::Handler(handler) => (None, Some(handler)),
+            let function = match content {
+                RootContent::Word(function) | RootContent::Composable(function) => Some(function),
             };
-            record.content = handler;
-            if let Some(old) = old_content.filter(|old| Some(*old) != handler) {
-                crate::handlers::release_at_end_of_pass(state, old);
-            }
             let old = std::mem::replace(&mut state.groups.get_mut(root).unwrap().restart, function);
             if let Some(old) = old {
                 state.releases.push_back(Release::Function(old));
@@ -168,18 +144,15 @@ impl Composition {
             Ok(())
         })?;
         process_releases();
-        // The effects no pass ran name handlers its groups owned (D15 of
-        // `shareable-handlers`); then its content is released.
-        let content = with_state(|state| {
-            let record = state.compositions.get_mut(composition).unwrap();
-            record.effects.clear();
-            let content = record.content.take()?;
-            state.handlers.remove(content).map(|entry| entry.function)
+        // The effects no pass ran name closures its groups kept.
+        with_state(|state| {
+            state
+                .compositions
+                .get_mut(composition)
+                .unwrap()
+                .effects
+                .clear()
         });
-        if let Some(content) = content {
-            // SAFETY: the composition owned its content, released once.
-            unsafe { content.release() };
-        }
         // The applier is dropped outside the state.
         let record = with_state(|state| state.compositions.remove(composition));
         drop(record);
@@ -315,12 +288,16 @@ fn run_effects(composition: Handle) {
         return;
     };
     for effect in effects.drain(..) {
-        // A queued effect names a handler of a group that ran in the pass, so it is live (D15
-        // of `shareable-handlers`); the queue keeps nothing.
-        let Some(function) = crate::handlers::function(effect) else {
-            continue;
+        // A queued effect is a closure a group that ran in the pass keeps, so it is live (D10
+        // of `composable-arguments-outlive`); the queue keeps nothing.
+        // SAFETY: the effect is a live `() -> Unit` function value its group keeps.
+        let function = unsafe {
+            FunctionValue {
+                descriptor: (*effect).descriptor,
+                environment: (*effect).environment,
+            }
         };
-        // SAFETY: the entry is a live `() -> Unit` function value the table owns.
+        // SAFETY: as above.
         Composition::run_handler(composition, || unsafe { function.call() });
     }
     with_state(|state| {
@@ -380,15 +357,7 @@ fn open_scope(state: &mut State, index: usize) -> Option<(FunctionValue, bool)> 
         return None;
     }
     let group = state.groups.get(scope)?;
-    let function = match (&group.restart, group.parent) {
-        (Some(restart), _) => borrowed(restart),
-        // A composition's content may be a handler it owns (D8 of `shareable-handlers`).
-        (None, None) => {
-            let content = state.compositions.get(state.active?.composition)?.content?;
-            borrowed(&state.handlers.get(content)?.function)
-        }
-        (None, Some(_)) => return None,
-    };
+    let function = borrowed(group.restart.as_ref()?);
     let group = state.groups.get_mut(scope)?;
     let mut frame = Frame {
         group: scope,
@@ -564,15 +533,14 @@ fn next_release(state: &mut State) -> ReleaseStep {
                     state.release_work.push(work);
                     return ReleaseStep::Continue;
                 }
-                // Then the handlers the group owns, in registration order (D6 of
-                // `shareable-handlers`).
+                // Then the registrations the group owns, in registration order.
                 if let Some(head) = record.handlers {
-                    let (function, next) = crate::handlers::take_first(state, head);
+                    let next = crate::handlers::take_first(state, head);
                     if let Some(record) = state.groups.get_mut(group) {
                         record.handlers = next;
                     }
                     state.release_work.push(work);
-                    return function.map_or(ReleaseStep::Continue, ReleaseStep::Function);
+                    return ReleaseStep::Continue;
                 }
                 let record = state.groups.get_mut(group).unwrap();
                 if let Some(function) = record.restart.take() {
@@ -586,7 +554,7 @@ fn next_release(state: &mut State) -> ReleaseStep {
                 }) = record.slots.last_mut()
                 {
                     let head = handlers.take().unwrap();
-                    let (function, next) = crate::handlers::take_first(state, head);
+                    let next = crate::handlers::take_first(state, head);
                     if let Some(Some(Slot::Typed { handlers, .. })) = state
                         .groups
                         .get_mut(group)
@@ -595,7 +563,7 @@ fn next_release(state: &mut State) -> ReleaseStep {
                         *handlers = next;
                     }
                     state.release_work.push(work);
-                    return function.map_or(ReleaseStep::Continue, ReleaseStep::Function);
+                    return ReleaseStep::Continue;
                 }
                 if let Some(slot) = record.slots.pop() {
                     state.release_work.push(work);
@@ -619,19 +587,19 @@ fn next_release(state: &mut State) -> ReleaseStep {
             value,
             handlers: Some(head),
         })) => {
-            let (function, next) = crate::handlers::take_first(state, head);
+            let next = crate::handlers::take_first(state, head);
             state.releases.push_front(Release::Slot(Slot::Typed {
                 slot_type,
                 value,
                 handlers: next,
             }));
-            function.map_or(ReleaseStep::Continue, ReleaseStep::Function)
+            ReleaseStep::Continue
         }
         Some(Release::Slot(slot)) => ReleaseStep::Slot(slot),
-        Some(Release::Handler(handler)) => match state.handlers.remove(handler) {
-            Some(entry) => ReleaseStep::Function(entry.function),
-            None => ReleaseStep::Continue,
-        },
+        Some(Release::Handler(handler)) => {
+            state.handlers.remove(handler);
+            ReleaseStep::Continue
+        }
         Some(Release::Function(function)) => ReleaseStep::Function(function),
         Some(Release::Node {
             composition,

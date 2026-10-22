@@ -6,9 +6,9 @@ use prism_mir::{Body, Place, Projection};
 use prism_typed_tree::{Type, TypeTable};
 
 /// Whether a value of type `ty` can hold loans: a reference or a function type outside a
-/// nominal type (`&T`, `&mut T`, `() -> Int`), a keeper (a `@Keeper` struct such as `Composition`, which holds the loans of
-/// the weak captures of the content it keeps, D24 of `owned-state`), or a nullable or `Heap<T>`
-/// of one. Other structs and enums never carry loans, since their fields and payloads cannot be
+/// nominal type (`&T`, `&mut T`, `() -> Int`), a keeper (a `@Keeper` struct such as
+/// `Composition`, which holds the loans of the content it keeps, or `Modifier`, which holds its
+/// callbacks', D12 and D13 of `composable-arguments-outlive`), or a nullable or `Heap<T>` of one. Other structs and enums never carry loans, since their fields and payloads cannot be
 /// borrows and a capturing closure cannot be stored in them. Neither does a value of a type
 /// parameter: type arguments are borrow-free, and a capturing closure is never passed for one
 /// (D7 of `generics`).
@@ -21,8 +21,8 @@ pub fn carries_loans(ty: &Type, types: &TypeTable) -> bool {
     }
 }
 
-/// Whether a value of type `ty` keeps attached function values past the call that gives them
-/// (D24 of `owned-state`): a keeper, or a nullable or `Heap<T>` of one.
+/// Whether a value of type `ty` holds the borrows of the calls that make it (D12 of
+/// `composable-arguments-outlive`): a keeper, or a nullable or `Heap<T>` of one.
 pub fn contains_keeper(ty: &Type, types: &TypeTable) -> bool {
     ty.contains_keeper(types)
 }
@@ -38,17 +38,20 @@ pub fn contains_function(ty: &Type) -> bool {
 }
 
 /// Whether a value of type `ty` lets whoever holds it write loans into what it points at: a
-/// `&mut R` whose `R` carries loans (`&mut &Int`), a reference to a keeper (`&Composition`), or
-/// a nullable of one.
+/// `&mut R` whose `R` carries loans (`&mut &Int`), a reference to a keeper that is not `Copy`
+/// (`&Composition`), or a nullable of one.
 pub fn writes_loans_through(ty: &Type, types: &TypeTable) -> bool {
     match ty {
         Type::Reference {
             mutable: true,
             inner,
         } => carries_loans(inner, types),
-        // A keeper keeps what an `attached` argument holds through any reference to it (D24 of
-        // `owned-state`).
-        Type::Reference { inner, .. } if inner.contains_keeper(types) => true,
+        // A keeper keeps what an argument holds through any reference to it (`setContent`, D13
+        // of `composable-arguments-outlive`); a `Copy` keeper (`Modifier`) is plain data, which
+        // nothing writes through a shared reference.
+        Type::Reference { inner, .. } if inner.contains_keeper(types) && !types.is_copy(inner) => {
+            true
+        }
         Type::Nullable(inner) => writes_loans_through(inner, types),
         _ => false,
     }
@@ -147,10 +150,7 @@ pub fn extends_through_reference(
     }
     let mut ty = prefix.ty(body, types);
     for projection in &place.projections[prefix.projections.len()..] {
-        // A weak reference's view names a state object owned elsewhere (D10 of `owned-state`).
-        if (*projection == Projection::Deref && matches!(ty, Type::Reference { .. }))
-            || *projection == Projection::View
-        {
+        if *projection == Projection::Deref && matches!(ty, Type::Reference { .. }) {
             return true;
         }
         match prism_mir::projection_type(&ty, *projection, types) {

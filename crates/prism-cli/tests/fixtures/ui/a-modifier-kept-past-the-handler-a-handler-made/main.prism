@@ -1,6 +1,4 @@
-// expect: ok
-// run: 101
-// events: events.txt
+// expect: E5007
 import /prism/compose/ui
 import /prism/compose/foundation
 import /prism/compose/layout

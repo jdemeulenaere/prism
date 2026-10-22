@@ -13,9 +13,7 @@
 //!   or the block of the binding it initializes;
 //! - `s.value = v` is `state write(&s, v)`, the state evaluated first and the value moved in,
 //!   and `s.value op= e` reads, applies the operator with its checks and writes;
-//! - `update` is `take`, a call of the transform and `put`; `weak` copies the state's word into
-//!   a weak reference, and `get` gives the reference's own word viewed as the state object, or
-//!   `null`.
+//! - `update` is `take`, a call of the transform and `put`.
 //!
 //! Each access costs a constant number of calls.
 
@@ -418,7 +416,7 @@ impl Builder<'_> {
     }
 
     /// A call of one of the state built-ins (D6, D17 of `state-handles`, D11 of
-    /// `owned-state`): `mutableStateOf`, a `Copy` read of `value`, `update`, `weak` or `get`.
+    /// `owned-state`): `mutableStateOf`, a `Copy` read of `value` or `update`.
     pub(super) fn lower_state_call(
         &mut self,
         destination: Option<&Place>,
@@ -473,53 +471,6 @@ impl Builder<'_> {
                     let copied = Operand::Copy(Self::deref(Place::local(pointer)), span);
                     self.assign(destination.clone(), Rvalue::Use(copied), span);
                 }
-            }
-            BuiltinFunction::StateWeak => {
-                let (handle, kind, value_ty) = self.held_handle(written(0));
-                if self.current.is_none() {
-                    return;
-                }
-                let destination = self.destination_or_temporary(destination, ty, span);
-                self.state_call(
-                    StateOperation::Weak,
-                    kind,
-                    &value_ty,
-                    vec![handle],
-                    destination,
-                    span,
-                );
-            }
-            BuiltinFunction::WeakGet => {
-                let receiver = written(0);
-                let receiver_ty = self.expression(receiver).ty.clone();
-                let state = match &receiver_ty {
-                    Type::Reference { inner, .. } => match inner.as_ref() {
-                        Type::Struct { arguments, .. } if arguments.len() == 1 => {
-                            arguments[0].clone()
-                        }
-                        other => panic!("internal error: get on a {}", other),
-                    },
-                    other => panic!("internal error: get on a {}", other),
-                };
-                let operand = self.operand(receiver);
-                let local = self.new_temporary(receiver_ty, span);
-                self.assign(Place::local(local), Rvalue::Use(operand), span);
-                if self.current.is_none() {
-                    return;
-                }
-                let destination = self.destination_or_temporary(destination, ty, span);
-                let parameters = StateOperation::Get.parameters(IntrinsicStruct::MutableState);
-                self.emit_call(
-                    Callee::State(StateOperation::Get),
-                    vec![Operand::Copy(Place::local(local), span)],
-                    parameters,
-                    vec![ParameterKind::Plain],
-                    vec![state],
-                    destination,
-                    false,
-                    true,
-                    span,
-                );
             }
             BuiltinFunction::StateUpdate => {
                 let (handle, kind, value_ty) = self.held_handle(written(0));

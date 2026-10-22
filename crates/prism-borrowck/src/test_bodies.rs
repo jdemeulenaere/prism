@@ -55,7 +55,6 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         capture_modes: Vec::new(),
         ownership_reason: None,
         capture_widenings: Vec::new(),
-        capture_identities: Vec::new(),
         blocks,
         groups: Arena::new(),
         origin: None,

@@ -259,8 +259,6 @@ impl<'t> LayoutTable<'t> {
                 align: pointer.bytes(),
                 shape: Shape::String,
             },
-            // An attached function value is one handle word (D12 of `shareable-handlers`).
-            Type::Fn { attached: true, .. } => Layout::scalar(types::I64),
             Type::Fn { .. } => Layout {
                 size: 2 * pointer.bytes(),
                 align: pointer.bytes(),
@@ -315,14 +313,15 @@ impl<'t> LayoutTable<'t> {
         let mut members = Vec::with_capacity(closure.capture_count);
         let mut owned = Vec::with_capacity(closure.capture_count);
         let mut needs_drop = false;
+        // A pointer capture is an address the closure owns, so its environment is never the
+        // frame's (D7 of `composable-arguments-outlive`).
+        let mut held = false;
         for index in 0..closure.capture_count {
             let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
             let ty = closure.locals[local].ty.clone();
-            // A weak capture is an owned `Copy` word (D10 of `owned-state`).
-            let is_owned = matches!(
-                closure.capture_modes.get(index),
-                Some(CaptureMode::Owned | CaptureMode::Weak)
-            );
+            let mode = closure.capture_modes.get(index);
+            let is_owned = mode == Some(&CaptureMode::Owned);
+            held |= is_owned || mode == Some(&CaptureMode::Pointer);
             if is_owned {
                 needs_drop |= crate::glue::needs_glue(crate::glue::GlueKind::Drop, &ty, self.types);
                 members.push((String::new(), ty));
@@ -342,7 +341,7 @@ impl<'t> LayoutTable<'t> {
         let word = self.pointer.bytes();
         let kind = if members.is_empty() {
             EnvironmentKind::None
-        } else if !owned.contains(&true) {
+        } else if !held {
             EnvironmentKind::Frame
         } else if size <= word && align <= word {
             // A one-word value that needs a drop, a share most often, is inline too: its drop
@@ -366,39 +365,6 @@ impl<'t> LayoutTable<'t> {
             align,
             captures,
             needs_drop,
-        })
-    }
-
-    /// The kept form of the comparable closure `closure` (D4 of `comparable-borrowing-lambdas`):
-    /// after a header of two words (the function type's slot type and the descriptor), an
-    /// environment of the closure's own frame layout, then a copy of each value and version
-    /// capture, placed in capture order by its alignment. A closure capturing nothing keeps the
-    /// header alone.
-    pub fn kept_lambda_layout(&self, closure: &Body) -> Result<KeptLambdaLayout, Construct> {
-        let environment = self.environment_layout(closure)?;
-        let mut end = environment.size;
-        let mut align = environment.align.max(self.pointer.bytes());
-        let mut copies = Vec::with_capacity(closure.capture_count);
-        for index in 0..closure.capture_count {
-            let identity = closure.capture_identities.get(index).copied();
-            if matches!(identity, None | Some(prism_mir::CaptureIdentity::Address)) {
-                copies.push(None);
-                continue;
-            }
-            let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
-            let layout = self.layout(&closure.locals[local].ty)?;
-            let field_align = layout.align.max(1);
-            end = round_up(end, field_align);
-            copies.push(Some(end));
-            end += layout.storage_size();
-            align = align.max(field_align);
-        }
-        let header = 2 * self.pointer.bytes();
-        Ok(KeptLambdaLayout {
-            size: round_up(header + end, align),
-            align,
-            environment,
-            copies,
         })
     }
 
@@ -527,19 +493,6 @@ pub struct EnvironmentLayout {
     pub needs_drop: bool,
 }
 
-/// The kept form of a comparable closure (D4 of `comparable-borrowing-lambdas`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptLambdaLayout {
-    /// The block's size: the two-word header, the environment and the copies.
-    pub size: u32,
-    pub align: u32,
-    /// The closure's environment, which the block holds after its header.
-    pub environment: EnvironmentLayout,
-    /// Per capture, in capture order: for a value or version capture, the offset of its copy
-    /// from the start of the block's environment.
-    pub copies: Vec<Option<u32>>,
-}
-
 /// The smallest unsigned integer numbering `count` variants: 8, 16 or 32 bits (D6).
 fn tag_type(count: usize) -> MachineType {
     if count <= 1 << 8 {
@@ -615,7 +568,7 @@ fn body_types(body: &Body) -> impl Iterator<Item = Type> + '_ {
     body.locals.iter().map(|(_, local)| local.ty.clone())
 }
 
-/// Records in `held` every struct, enum, nullable, list and attached function type a value of
+/// Records in `held` every struct, enum, nullable and list type a value of
 /// `ty` holds: `ty` itself, the referent of a reference, and the fields and payloads of structs,
 /// enums and nullables, but not what a `Heap<T>` points at or the elements of a list, which live
 /// in their buffer.
@@ -638,18 +591,12 @@ fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>,
             .into_iter()
             .flat_map(|(_, payloads)| payloads)
             .collect(),
-        // An attached function value is a handle word, listed as one (D12 of
-        // `shareable-handlers`).
-        Type::List(_) | Type::Fn { attached: true, .. } => Vec::new(),
+        Type::List(_) => Vec::new(),
         _ => return,
     };
     if matches!(
         ty,
-        Type::Nullable(_)
-            | Type::Struct { .. }
-            | Type::Enum { .. }
-            | Type::List(_)
-            | Type::Fn { attached: true, .. }
+        Type::Nullable(_) | Type::Struct { .. } | Type::Enum { .. } | Type::List(_)
     ) && held.insert(rendered_name(ty), ty.clone()).is_some()
     {
         return;

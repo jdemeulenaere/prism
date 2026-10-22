@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime
+
+val Count: MutableState<Int> = mutableStateOf(0)
+
+fun bump() {
+    Count.value = 1
+}
+
+compose fun Screen() { bump() }
+
+fun main() { val c = composition { Screen() } }

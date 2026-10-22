@@ -7,7 +7,7 @@ import /prism/compose/ui
 import /prism/compose/runtime
 import /prism/core
 
-compose fun Screen(run: (&String, Int, Int, attached compose () -> Unit) -> Unit) {
+compose fun Screen(run: (&String, Int, Int, compose () -> Unit) -> Unit) {
     println("screen")
     run("inner", 10, 10) { }
 }

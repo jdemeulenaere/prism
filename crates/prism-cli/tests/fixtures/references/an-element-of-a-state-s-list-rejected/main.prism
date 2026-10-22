@@ -1,0 +1,10 @@
+// expect: E4037
+import /prism/collections
+import /prism/compose/runtime
+struct Todo { val id: Int, val title: String }
+compose fun Row(t: &Todo) { }
+compose fun Rows(items: &MutableState<List<Todo>>) {
+    for (t in items.value) {
+        Row(t)
+    }
+}

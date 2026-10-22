@@ -114,9 +114,8 @@ pub enum PanicKind {
     /// while the check drops top-level values; the detail is its name (D13 of
     /// `drop-and-clone-hooks`).
     TopLevelValueDropped = 18,
-    /// A call of an attached function value whose handler was released (D7 and D12 of
-    /// `shareable-handlers`): reported at the call, or without a location from a plain view.
-    StaleHandler = 19,
+    // 19 was `StaleHandler`, the call of a released attached value, removed with `attached` by
+    // `composable-arguments-outlive`.
     /// A write or borrow of a guarded field, or of a place reached through one, whose memory
     /// another borrow's access holds, one of the two exclusively (D3 of
     /// `mutable-fields-through-references`). Reported at the access that failed.
@@ -125,7 +124,7 @@ pub enum PanicKind {
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 21] = [
+    pub const ALL: [PanicKind; 20] = [
         PanicKind::IntegerOverflow,
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
@@ -145,7 +144,6 @@ impl PanicKind {
         PanicKind::EventScriptFailed,
         PanicKind::DisplayFailed,
         PanicKind::TopLevelValueDropped,
-        PanicKind::StaleHandler,
         PanicKind::FieldAccessedWhileBorrowed,
     ];
 
@@ -189,7 +187,6 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
             "top-level value '{}' read after the allocation check dropped it",
             detail
         ),
-        PanicKind::StaleHandler => "stale handler".to_string(),
         PanicKind::FieldAccessedWhileBorrowed => "field accessed while borrowed".to_string(),
     }
 }
@@ -383,7 +380,6 @@ mod tests {
                 "A",
                 "top-level value 'A' read after the allocation check dropped it",
             ),
-            (PanicKind::StaleHandler, "", "stale handler"),
             (
                 PanicKind::FieldAccessedWhileBorrowed,
                 "",

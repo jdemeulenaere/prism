@@ -1823,7 +1823,6 @@ mod tests {
             drop_environment: None,
             equals_environment: None,
             duplicate_environment: None,
-            kept_lambda: std::ptr::null(),
         };
         unsafe extern "C" fn hide(
             _: *mut MeasureResultMirror,

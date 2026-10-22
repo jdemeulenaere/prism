@@ -88,8 +88,7 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         // A list owns its buffer, or may come to: an empty list grows (D13 of `collections`).
         // A share owns one count of its allocation (D5 of `shared-references`).
         Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) => true,
-        // An attached function value is a handle, owning nothing (D12 of `shareable-handlers`).
-        Type::Fn { attached, .. } => !attached,
+        Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
         // A state object retires its state (D1 of `owned-state`).
         Type::Struct { id, .. } if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) => {
@@ -140,8 +139,8 @@ pub enum GlueKind {
     Equals,
     /// The search of a list for an element (D15 of `collections`).
     IndexOf,
-    /// The comparison of two kept identities of a borrowed argument, its address and version,
-    /// word by word (D7 of `strong-skipping`): never the referents.
+    /// The comparison of two kept references by their addresses (D8 of
+    /// `composable-arguments-outlive`): never the referents.
     Identity,
 }
 
@@ -184,21 +183,10 @@ pub struct GlueTable {
     /// The drop function of each closure's allocated environment (D8 of `escaping-closures`).
     environment_drops: HashMap<BodyId, FuncId>,
     queued_environment_drops: Vec<(BodyId, String, FuncId)>,
-    /// The call-handler glue of each plain function type the unit lends attached values as,
-    /// still to lower (D3 of `shareable-handlers`).
-    queued_call_handlers: Vec<(Type, String, FuncId)>,
     /// The environment equality and duplicate functions of keepable closures (D9 of
     /// `compose-transform`), by closure and kind.
     environment_functions: HashMap<(BodyId, EnvironmentFunction), FuncId>,
     queued_environment_functions: Vec<(BodyId, EnvironmentFunction, String, FuncId)>,
-}
-
-impl GlueTable {
-    /// Queues the call-handler glue `symbol`, declared as `id`, of the plain function type
-    /// `ty`.
-    pub fn queue_call_handler(&mut self, ty: Type, symbol: String, id: FuncId) {
-        self.queued_call_handlers.push((ty, symbol, id));
-    }
 }
 
 /// A function of a keepable closure's environment (D9 of `compose-transform`).
@@ -208,15 +196,6 @@ pub enum EnvironmentFunction {
     Equals,
     /// `<closure>#duplicate-environment(environment word) -> environment word`.
     Duplicate,
-    /// `<closure>#identified-environment(environment) -> Bool`: none of a comparable
-    /// closure's version captures is `0` (D7 of `comparable-borrowing-lambdas`).
-    Identified,
-    /// `<closure>#equals-kept-environment(kept environment, environment) -> Bool`: a kept
-    /// lambda's environment holds the same captures as an environment of its closure.
-    EqualsKept,
-    /// `<closure>#keep-environment(kept environment, environment)`: fills a kept lambda's
-    /// environment and copies from an environment of its closure.
-    Keep,
 }
 
 /// The symbol of the glue of `kind` for `ty` in the unit named `module` (a file's module or an
@@ -255,7 +234,6 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
         Type::Fn {
             is_compose,
             receiver,
-            attached,
             params,
             kinds,
             ret,
@@ -273,18 +251,10 @@ pub(crate) fn qualified_name(ty: &Type) -> String {
                 .iter()
                 .zip(kinds)
                 .skip(skipped)
-                .map(|(param, kind)| {
-                    // A parameter's `attached` is its type's own.
-                    if kind.is_attached() && param.is_attached_value() {
-                        qualified_name(param)
-                    } else {
-                        format!("{}{}", kind, qualified_name(param))
-                    }
-                })
+                .map(|(param, kind)| format!("{}{}", kind, qualified_name(param)))
                 .collect();
             format!(
-                "{}{}{}({}) -> {}",
-                if *attached { "attached " } else { "" },
+                "{}{}({}) -> {}",
                 if *is_compose { "compose " } else { "" },
                 receiver_name,
                 params.join(", "),
@@ -323,9 +293,8 @@ impl<M: Module> UnitContext<'_, M> {
         self.generated_glue(GlueKind::Equals, ty)
     }
 
-    /// The glue comparing two kept identities of reference type `ty`,
-    /// `<unit module>#identity(<type>)`: equal when both their addresses and their versions are
-    /// (D7 of `strong-skipping`).
+    /// The glue comparing two kept references of type `ty`, `<unit module>#identity(<type>)`:
+    /// equal when their addresses are (D8 of `composable-arguments-outlive`).
     pub fn identity_glue(&mut self, ty: &Type) -> Result<FuncId, BackendError> {
         self.generated_glue(GlueKind::Identity, ty)
     }
@@ -376,9 +345,6 @@ impl<M: Module> UnitContext<'_, M> {
         let suffix = match function {
             EnvironmentFunction::Equals => "equals-environment",
             EnvironmentFunction::Duplicate => "duplicate-environment",
-            EnvironmentFunction::Identified => "identified-environment",
-            EnvironmentFunction::EqualsKept => "equals-kept-environment",
-            EnvironmentFunction::Keep => "keep-environment",
         };
         let symbol = format!("{}#{}", self.symbol(body), suffix);
         let signature = self.environment_function_signature(function);
@@ -403,33 +369,10 @@ impl<M: Module> UnitContext<'_, M> {
         self.environment_function(body, EnvironmentFunction::Duplicate)
     }
 
-    /// `<closure>#identified-environment` of the comparable closure `body`.
-    pub fn environment_identified(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
-        self.environment_function(body, EnvironmentFunction::Identified)
-    }
-
-    /// `<closure>#equals-kept-environment` of the comparable closure `body`.
-    pub fn kept_environment_equality(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
-        self.environment_function(body, EnvironmentFunction::EqualsKept)
-    }
-
-    /// `<closure>#keep-environment` of the comparable closure `body`.
-    pub fn environment_keep(&mut self, body: BodyId) -> Result<FuncId, BackendError> {
-        self.environment_function(body, EnvironmentFunction::Keep)
-    }
-
     fn environment_function_signature(&self, function: EnvironmentFunction) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         match function {
-            EnvironmentFunction::Identified => {
-                signature.params.push(AbiParam::new(self.pointer));
-                signature.returns.push(AbiParam::new(types::I8));
-            }
-            EnvironmentFunction::Keep => {
-                signature.params.push(AbiParam::new(self.pointer));
-                signature.params.push(AbiParam::new(self.pointer));
-            }
-            EnvironmentFunction::Equals | EnvironmentFunction::EqualsKept => {
+            EnvironmentFunction::Equals => {
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.params.push(AbiParam::new(self.pointer));
                 signature.returns.push(AbiParam::new(types::I8));
@@ -520,25 +463,6 @@ impl<M: Module> UnitContext<'_, M> {
                     function: function_ir,
                     contract: None,
                 });
-            } else if let Some((ty, symbol, id)) = self.glue.queued_call_handlers.pop() {
-                let Type::Fn { params, ret, .. } = &ty else {
-                    return Err(BackendError::new(format!("call-handler glue for {}", ty)));
-                };
-                let signature = crate::representation::function_value_signature(
-                    params,
-                    ret,
-                    self.call_conv,
-                    self.pointer,
-                );
-                let mut function =
-                    Function::with_name_signature(UserFuncName::user(0, id.as_u32()), signature);
-                GlueLowering::lower_call_handler(self, &ty, &mut function, builder_context)?;
-                lowered.push(LoweredFunction {
-                    symbol,
-                    id,
-                    function,
-                    contract: None,
-                });
             } else if let Some((body, symbol, id)) = self.glue.queued_environment_drops.pop() {
                 let signature = self.glue_signature(GlueKind::Drop);
                 let mut function =
@@ -586,25 +510,15 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         match (kind, ty) {
             (GlueKind::Identity, _) => {
                 let flags = MemFlagsData::trusted();
-                let mut equal = None;
-                for offset in [0, 8] {
-                    let left =
-                        lowering
-                            .builder
-                            .ins()
-                            .load(types::I64, flags, parameters[0], offset);
-                    let right =
-                        lowering
-                            .builder
-                            .ins()
-                            .load(types::I64, flags, parameters[1], offset);
-                    let same = lowering.builder.ins().icmp(IntCC::Equal, left, right);
-                    equal = Some(match equal {
-                        Some(previous) => lowering.builder.ins().band(previous, same),
-                        None => same,
-                    });
-                }
-                let equal = equal.expect("two words");
+                let left = lowering
+                    .builder
+                    .ins()
+                    .load(types::I64, flags, parameters[0], 0);
+                let right = lowering
+                    .builder
+                    .ins()
+                    .load(types::I64, flags, parameters[1], 0);
+                let equal = lowering.builder.ins().icmp(IntCC::Equal, left, right);
                 lowering.builder.ins().return_(&[equal]);
             }
             (GlueKind::Drop, Type::List(element)) => lowering.drop_list(element, parameters[0])?,
@@ -628,22 +542,12 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             (GlueKind::Drop, Type::Heap(contents)) => lowering.drop_box(contents, parameters[0])?,
             (GlueKind::Drop, Type::Rc(contents)) => lowering.drop_share(contents, parameters[0])?,
             (GlueKind::Clone, Type::Rc(_)) => lowering.clone_share(parameters[0], parameters[1]),
-            (
-                GlueKind::Drop,
-                Type::Fn {
-                    attached: false, ..
-                },
-            ) => lowering.drop_function_value(parameters[0])?,
+            (GlueKind::Drop, Type::Fn { .. }) => lowering.drop_function_value(parameters[0])?,
             // Two function values are equal when they have one descriptor whose environment
-            // equality entry finds their environments equal (D9 of `compose-transform`); two
-            // attached values when their handles are (D10 of `shareable-handlers`), which the
-            // comparison of their words gives below.
-            (
-                GlueKind::Equals,
-                Type::Fn {
-                    attached: false, ..
-                },
-            ) => lowering.function_equality(parameters[0], parameters[1])?,
+            // equality entry finds their environments equal (D9 of `compose-transform`).
+            (GlueKind::Equals, Type::Fn { .. }) => {
+                lowering.function_equality(parameters[0], parameters[1])?
+            }
             // A state object's drop retires its state (D7 of `owned-state`).
             (GlueKind::Drop, Type::Struct { id, .. })
                 if id.intrinsic().is_some_and(IntrinsicStruct::is_state_handle) =>
@@ -740,102 +644,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     /// The drop function of the allocated environment of the closure `body`, at the address it
     /// takes (D8 of `escaping-closures`): each owned capture needing a drop is dropped by its
     /// glue, in capture order, then the allocation is freed.
-    /// The call-handler glue of the plain function type `ty` (D3 of `shareable-handlers`): the
-    /// code of a plain view, which receives the handle as its environment word, gets the
-    /// handler's function value from the compose runtime, raising `stale handler` without a
-    /// location when it was released, and calls it with the result address and the arguments
-    /// it received, giving its result.
-    fn lower_call_handler(
-        context: &'c mut UnitContext<'m, M>,
-        ty: &Type,
-        function: &'a mut Function,
-        builder_context: &'a mut FunctionBuilderContext,
-    ) -> Result<(), BackendError> {
-        let Type::Fn { params, ret, .. } = ty else {
-            return Err(BackendError::new(format!("call-handler glue for {}", ty)));
-        };
-        let pointer = context.pointer;
-        let signature = crate::representation::function_value_signature(
-            params,
-            ret,
-            context.call_conv,
-            pointer,
-        );
-        let builder = FunctionBuilder::new(function, builder_context);
-        let mut lowering = GlueLowering { context, builder };
-        let entry = lowering.builder.create_block();
-        lowering
-            .builder
-            .append_block_params_for_function_params(entry);
-        lowering.builder.switch_to_block(entry);
-        let mut arguments = lowering.builder.block_params(entry).to_vec();
-        lowering.check_stack()?;
-        // The environment word follows the result address, when there is one.
-        let position = usize::from(representation(ret, pointer) == Some(Representation::Memory));
-        let handle = arguments[position];
-        let slot = lowering
-            .builder
-            .create_sized_stack_slot(ir::StackSlotData::new(
-                ir::StackSlotKind::ExplicitSlot,
-                2 * pointer.bytes(),
-                pointer.bytes().trailing_zeros() as u8,
-            ));
-        let value = lowering.builder.ins().stack_addr(pointer, slot, 0);
-        let id = lowering.context.runtime_function("prism_compose_handler")?;
-        let handler = lowering
-            .context
-            .module
-            .declare_func_in_func(id, lowering.builder.func);
-        let call = lowering.builder.ins().call(handler, &[handle, value]);
-        let found = lowering.builder.inst_results(call)[0];
-        let stale = lowering.builder.create_block();
-        let live = lowering.builder.create_block();
-        lowering.builder.set_cold_block(stale);
-        lowering.builder.ins().brif(found, live, &[], stale, &[]);
-        lowering.builder.switch_to_block(stale);
-        let id = lowering
-            .context
-            .runtime_function("prism_rt_panic_without_location")?;
-        let panic = lowering
-            .context
-            .module
-            .declare_func_in_func(id, lowering.builder.func);
-        let kind = lowering
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(PanicKind::StaleHandler as u32));
-        lowering.builder.ins().call(panic, &[kind]);
-        lowering.builder.ins().trap(UNREACHABLE);
-        lowering.builder.switch_to_block(live);
-        let flags = MemFlagsData::trusted();
-        let descriptor = lowering.builder.ins().load(
-            pointer,
-            flags,
-            value,
-            FunctionField::Descriptor.offset(pointer) as i32,
-        );
-        let environment = lowering.builder.ins().load(
-            pointer,
-            flags,
-            value,
-            FunctionField::Environment.offset(pointer) as i32,
-        );
-        let slot = lowering.builder.ins().load(pointer, flags, descriptor, 0);
-        let code = lowering.builder.ins().load(pointer, flags, slot, 0);
-        arguments[position] = environment;
-        let signature = lowering.builder.import_signature(signature);
-        let call = lowering
-            .builder
-            .ins()
-            .call_indirect(signature, code, &arguments);
-        let results = lowering.builder.inst_results(call).to_vec();
-        lowering.builder.ins().return_(&results);
-        let config = lowering.context.module.target_config();
-        lowering.builder.seal_all_blocks();
-        lowering.builder.finalize(config);
-        Ok(())
-    }
-
     fn lower_environment_drop(
         context: &'c mut UnitContext<'m, M>,
         body: BodyId,
@@ -952,10 +760,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         Ok(())
     }
 
-    /// The environment function `function` of the keepable closure `body` (D9 of
-    /// `compose-transform`). Its captures are all owned and `Copy`: equality compares each with
-    /// `==` of its type, in capture order, reading an inline environment from its word; a
-    /// duplicate is a new allocation holding a copy of the captures.
+    /// The environment function `function` of the comparable closure `body` (D9 of
+    /// `compose-transform`, D7 of `composable-arguments-outlive`). Equality compares each
+    /// capture in capture order, reading an inline environment from its word: a pointer and a
+    /// share by address, a `Copy` value with `==` of its type; a duplicate, of an environment
+    /// that needs no drop, is a new allocation holding a copy of its bytes.
     fn lower_environment_function(
         context: &'c mut UnitContext<'m, M>,
         body: BodyId,
@@ -985,11 +794,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let pointer = lowering.context.pointer;
         let flags = MemFlagsData::trusted();
         match function {
-            EnvironmentFunction::Identified
-            | EnvironmentFunction::EqualsKept
-            | EnvironmentFunction::Keep => {
-                lowering.lower_kept_environment_function(body, function, &parameters)?;
-            }
             EnvironmentFunction::Equals => {
                 // An inline environment arrives as the word itself, spilled to be read.
                 let addresses: Vec<Value> = parameters
@@ -1016,6 +820,15 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 for field in &layout.captures {
                     let left = lowering.add(addresses[0], field.offset);
                     let right = lowering.add(addresses[1], field.offset);
+                    // A pointer capture is compared by the address it holds, and a share by
+                    // its allocation, never through what they reach.
+                    if !field.owned || matches!(field.ty, Type::Rc(_)) {
+                        let left = lowering.builder.ins().load(pointer, flags, left, 0);
+                        let right = lowering.builder.ins().load(pointer, flags, right, 0);
+                        let equal = lowering.builder.ins().icmp(IntCC::Equal, left, right);
+                        all = lowering.builder.ins().band(all, equal);
+                        continue;
+                    }
                     let (left, right) = match representation(&field.ty, pointer) {
                         Some(Representation::Scalar(machine)) => (
                             Compared::Scalar(lowering.builder.ins().load(machine, flags, left, 0)),
@@ -1051,126 +864,6 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let config = lowering.context.module.target_config();
         lowering.builder.seal_all_blocks();
         lowering.builder.finalize(config);
-        Ok(())
-    }
-
-    /// The body of a kept-lambda entry of the comparable closure `body` (D4 and D7 of
-    /// `comparable-borrowing-lambdas`). Every capture is borrowed, so the environment holds
-    /// one pointer per capture. An address capture is its pointer; a value or version capture
-    /// is the value it points at, which a kept environment holds as a copy in its block, its
-    /// word pointing at that copy. Identified tests every version against `0`; equality
-    /// compares addresses and references by word and other values with `==` of their type;
-    /// keep copies addresses and values, then points each value's word at its copy. Linear in
-    /// the captures.
-    fn lower_kept_environment_function(
-        &mut self,
-        body: BodyId,
-        function: EnvironmentFunction,
-        parameters: &[Value],
-    ) -> Result<(), BackendError> {
-        use prism_mir::CaptureIdentity;
-        let file = self.context.file;
-        let closure = &file.bodies[body];
-        let layout = self
-            .context
-            .layouts
-            .kept_lambda_layout(closure)
-            .map_err(|construct| {
-                BackendError::new(format!(
-                    "no layout for a kept lambda: {}",
-                    construct.description()
-                ))
-            })?;
-        let pointer = self.context.pointer;
-        let flags = MemFlagsData::trusted();
-        let mut all = self.builder.ins().iconst(types::I8, 1);
-        for (index, identity) in closure.capture_identities.iter().enumerate() {
-            let offset = layout.environment.captures[index].offset as i32;
-            let local = prism_mir::LocalId((closure.argument_count + 1 + index) as u32);
-            let ty = &closure.locals[local].ty;
-            let copy = layout.copies[index];
-            match (function, identity, copy) {
-                (EnvironmentFunction::Identified, CaptureIdentity::Version, _) => {
-                    let place = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[0], offset);
-                    let version = self.builder.ins().load(types::I64, flags, place, 0);
-                    let present = self.builder.ins().icmp_imm_s(IntCC::NotEqual, version, 0);
-                    all = self.builder.ins().band(all, present);
-                }
-                (EnvironmentFunction::Identified, _, _) => {}
-                (EnvironmentFunction::EqualsKept, CaptureIdentity::Address, _) => {
-                    let kept = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[0], offset);
-                    let live = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[1], offset);
-                    let equal = self.builder.ins().icmp(IntCC::Equal, kept, live);
-                    all = self.builder.ins().band(all, equal);
-                }
-                (EnvironmentFunction::EqualsKept, _, Some(copy)) => {
-                    let kept = self.add(parameters[0], copy);
-                    let live = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[1], offset);
-                    let equal = if crate::representation::is_identity_type(ty) {
-                        // A reference is identified by its address, never by its referent.
-                        let kept = self.builder.ins().load(pointer, flags, kept, 0);
-                        let live = self.builder.ins().load(pointer, flags, live, 0);
-                        self.builder.ins().icmp(IntCC::Equal, kept, live)
-                    } else {
-                        let (left, right) = match representation(ty, pointer) {
-                            Some(Representation::Scalar(machine)) => (
-                                Compared::Scalar(self.builder.ins().load(machine, flags, kept, 0)),
-                                Compared::Scalar(self.builder.ins().load(machine, flags, live, 0)),
-                            ),
-                            Some(Representation::Memory) => {
-                                (Compared::Memory(kept), Compared::Memory(live))
-                            }
-                            Some(Representation::Empty) | None => continue,
-                        };
-                        let mut functions = HashMap::new();
-                        let mut comparison =
-                            Comparison::new(&mut self.builder, &mut *self.context, &mut functions);
-                        comparison.equality(ty, left, right)?
-                    };
-                    all = self.builder.ins().band(all, equal);
-                }
-                (EnvironmentFunction::Keep, CaptureIdentity::Address, _) => {
-                    let live = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[1], offset);
-                    self.builder.ins().store(flags, live, parameters[0], offset);
-                }
-                (EnvironmentFunction::Keep, _, Some(copy)) => {
-                    let kept = self.add(parameters[0], copy);
-                    let live = self
-                        .builder
-                        .ins()
-                        .load(pointer, flags, parameters[1], offset);
-                    let value_layout = self.layout(ty)?;
-                    self.copy(kept, live, &value_layout);
-                    self.builder.ins().store(flags, kept, parameters[0], offset);
-                }
-                _ => {
-                    return Err(BackendError::new(format!(
-                        "no kept-lambda entry {:?} for a {} capture",
-                        function,
-                        identity.name()
-                    )))
-                }
-            }
-        }
-        match function {
-            EnvironmentFunction::Keep => self.builder.ins().return_(&[]),
-            _ => self.builder.ins().return_(&[all]),
-        };
         Ok(())
     }
 

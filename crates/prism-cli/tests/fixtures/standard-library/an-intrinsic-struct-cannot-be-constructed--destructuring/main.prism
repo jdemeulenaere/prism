@@ -1,4 +1,4 @@
 // expect: E4024
 import /prism/compose/runtime
 
-fun g(r: WeakReference<MutableState<Int>>) { val (h) = r }
+fun g(r: MutableState<Int>) { val (h) = r }

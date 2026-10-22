@@ -1,0 +1,17 @@
+// expect: ok
+import /prism/compose/runtime
+struct Item { val id: Int, val title: String }
+struct Catalog { val items: List<Item> }
+val Default: Item = Item(0, "none")
+compose fun Show(i: &Item) { }
+compose fun Screen(c: &Catalog) {
+    val kept = remember { Item(1, "a") }
+    Show(kept)
+    Show(Default)
+    Show(c.items[0])
+    for (i in c.items) {
+        Show(i)
+    }
+    val first = &c.items[0]
+    Show(first)
+}

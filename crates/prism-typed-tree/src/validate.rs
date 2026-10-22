@@ -212,10 +212,7 @@ impl Validator<'_> {
                 for ((name, ty), default) in f.parameters.iter().zip(&self.body.defaults) {
                     if let Some(default) = default {
                         self.expression(*default);
-                        // The default of an `attached` parameter is the plain function value
-                        // its call attaches (D2 of `shareable-handlers`).
-                        let ty = ty.unattached();
-                        self.expect_type(*default, &ty, &format!("default of '{}'", name));
+                        self.expect_type(*default, ty, &format!("default of '{}'", name));
                     }
                 }
                 self.composable.pop();
@@ -715,27 +712,6 @@ impl Validator<'_> {
                         }
                     }
                     CoercionKind::Subtype => {}
-                    // An attach gives the attached form of the plain function value it takes,
-                    // and a plain view the plain form of the attached value it lends.
-                    CoercionKind::Attach { .. } => {
-                        if !ty.is_attached() && self.error_free {
-                            self.report(format!("attach {} is not of an attached type", id.0));
-                        }
-                        self.expect_type(*value, &ty.unattached(), "attached value");
-                    }
-                    CoercionKind::PlainView => {
-                        if value_ty.as_ref().is_some_and(|t| !t.is_attached()) && self.error_free {
-                            self.report(format!("plain view {} of a value not attached", id.0));
-                        }
-                        if let Some(value_ty) = value_ty {
-                            if ty != value_ty.unattached() && self.error_free {
-                                self.report(format!(
-                                    "plain view {} is not of the plain form of its value",
-                                    id.0
-                                ));
-                            }
-                        }
-                    }
                 }
             }
             ExpressionKind::Call(call) => {
@@ -1092,19 +1068,20 @@ impl Validator<'_> {
                             format!("closure {} moves the path '{}' out alone", id.0, path);
                         self.report(message);
                     }
-                    // A weak capture is of a state object, by a closure the composition keeps
-                    // (D10 of `owned-state`).
-                    if capture.mode == CaptureMode::Weak {
-                        let attached = matches!(
+                    // A pointer is taken only by a closure the composition keeps, or owns as
+                    // its content (D7 and D13 of `composable-arguments-outlive`).
+                    if capture.mode == CaptureMode::Pointer {
+                        let kept = matches!(
                             ownership_reason,
                             Some(crate::tree::OwnershipReason {
-                                kind: crate::tree::OwnershipReasonKind::PassedToAttachedParameter,
+                                kind: crate::tree::OwnershipReasonKind::KeptByComposition
+                                    | crate::tree::OwnershipReasonKind::ContentOfComposition,
                                 ..
                             })
                         );
-                        if !matches!(path_type, Type::Struct { .. } | Type::Error) || !attached {
+                        if !kept {
                             let message = format!(
-                                "closure {} captures '{}' weakly, but it is not a state object captured by an attached closure",
+                                "closure {} captures '{}' as a pointer, but the composition does not keep it",
                                 id.0, path
                             );
                             self.report(message);
@@ -1121,7 +1098,7 @@ impl Validator<'_> {
                         self.report(message);
                     }
                     let widens = capture.mode.is_owned()
-                        && !matches!(capture.mode, CaptureMode::Weak | CaptureMode::Share)
+                        && !matches!(capture.mode, CaptureMode::Pointer | CaptureMode::Share)
                         && capture.projections.is_empty();
                     if capture.widened.is_some() && !widens {
                         let message = format!(
@@ -2060,6 +2037,7 @@ mod tests {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             }),
             Type::Int,
         );
@@ -2164,6 +2142,7 @@ mod tests {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             }),
             Type::Int,
         );
@@ -2214,6 +2193,7 @@ mod tests {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             }),
             boxed.clone(),
         );
@@ -2230,6 +2210,7 @@ mod tests {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             }),
             contents,
         );
@@ -2290,6 +2271,7 @@ mod tests {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             }),
             Type::Int,
         );

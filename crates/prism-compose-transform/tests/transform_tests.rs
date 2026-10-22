@@ -201,11 +201,16 @@ fn which_composables_are_skippable() {
          compose fun <T : Copy> F(x: T) {}\n\
          compose fun G(onClick: escaping () -> Unit) {}\n\
          compose fun H(): Int = 1\n\
+         compose fun I(s: &State<Int>, m: &MutableState<String>) {}\n\
+         compose fun J(onClick: &() -> Unit) {}\n\
+         compose fun K(s: MutableState<Int>) {}\n\
          compose fun L(s: (&String)?, p: &Point) {}\n\
          compose fun M(r: &mut Int) {}\n",
     );
     let dump = file.dump();
-    for name in ["A", "B", "C", "D", "E", "F", "G", "H", "L", "M"] {
+    for name in [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    ] {
         let header = dump
             .lines()
             .find(|line| {
@@ -216,7 +221,7 @@ fn which_composables_are_skippable() {
         let skippable = header.contains("skippable");
         assert_eq!(
             skippable,
-            matches!(name, "A" | "C" | "F" | "G" | "L"),
+            matches!(name, "A" | "C" | "F" | "I" | "J" | "L"),
             "{}: {}",
             name,
             header
@@ -310,121 +315,21 @@ fn summaries_list_the_body_keys_of_composable_bodies() {
     assert_eq!(decoded, summary);
 }
 
-/// The version operand of each call of `main::Show` in the body named `name`, in block order:
-/// `const <n>`, the name of the argument or capture copied, or `local` for a version local.
-fn show_versions(file: &MirFile, name: &str) -> Vec<String> {
-    let (_, body) = file
-        .bodies
-        .iter()
-        .find(|(id, _)| file.body_name(*id) == name)
-        .unwrap_or_else(|| panic!("no body {}", name));
-    calls(file, name)
-        .into_iter()
-        .filter_map(|kind| match kind {
-            TerminatorKind::Call {
-                callee: Callee::Function(path),
-                arguments,
-                ..
-            } if path.name == "Show" => Some(match arguments.last() {
-                Some(Operand::Constant(prism_mir::Constant::Int(n))) => format!("const {}", n),
-                Some(Operand::Copy(place, _)) => body.locals[place.local]
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| "local".to_string()),
-                other => format!("{:?}", other),
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Whether the body named `name` calls `state version`.
-fn reads_a_version(file: &MirFile, name: &str) -> bool {
-    calls(file, name).into_iter().any(|kind| {
-        matches!(
-            kind,
-            TerminatorKind::Call {
-                callee: Callee::State(prism_mir::StateOperation::Version),
-                ..
-            }
-        )
-    })
-}
-
-/// compose: "A Borrowed Argument's Identity Is Its Address and Its Source's Version": each
-/// source of a borrow gives its version (D2 of `strong-skipping`).
+/// compose: "The Group of a Call Keeps What the Call Is Given": a closure literal given to a
+/// function-reference parameter is kept by the caller's group, and a share of an `Rc` reached
+/// through a non-durable step is kept as a share; no call passes a version (D3, D4 and D6 of
+/// `composable-arguments-outlive`).
 #[test]
-fn identities_of_each_source() {
+fn kept_arguments_are_composer_operations() {
     let file = compose(
-        "val Title: String = \"t\"\n\
-         struct Item { val title: String }\n\
-         compose fun Show(s: &String) {}\n\
-         compose fun Screen(items: &State<List<String>>, item: &Item, p: &String) {\n\
-             val local = \"a\" + \"b\"\n\
-             Show(local)\n\
-             Show(Title)\n\
-             Show(p)\n\
-             Show(item.title)\n\
-             val r = remember { \"x\" + \"y\" }\n\
-             Show(r)\n\
-             Show(items.value[0])\n\
+        "struct Item { val title: String }\n\
+         fun Log(item: &Item) {}\n\
+         compose fun Show(s: &String, onClick: &() -> Unit) {}\n\
+         compose fun Screen(item: &Item) {\n\
+             Show(item.title, { Log(item) })\n\
          }\n",
     );
-    // `items` takes `$version0`, unused (D21 of `strong-skipping`), `item` and `p` the next.
-    assert_eq!(
-        show_versions(&file, "main::Screen"),
-        [
-            "const 0",
-            "const 1",
-            "$version2",
-            "$version1",
-            "const 1",
-            "local"
-        ]
-    );
-    assert!(reads_a_version(&file, "main::Screen"));
-}
-
-/// The version of a `for` variable over a state's contents is the state's, through the loop.
-#[test]
-fn identities_through_a_loop_and_its_closures() {
-    let file = compose(
-        "compose fun Show(s: &String) {}\n\
-         compose fun Screen(items: &State<List<String>>) {\n\
-             for (s in items.value) { Show(s); key(s.length) { Show(s) } }\n\
-         }\n",
-    );
-    assert_eq!(show_versions(&file, "main::Screen"), ["local"]);
-    assert!(reads_a_version(&file, "main::Screen"));
-    // The key lambda passes its hidden capture.
-    assert_eq!(
-        show_versions(&file, "main::Screen#closure0"),
-        ["$version(s)"]
-    );
-}
-
-/// A reference assigned on two branches gets a version local assigned on each; a call's result
-/// has no identity.
-#[test]
-fn identities_of_branches_and_call_results() {
-    let file = compose(
-        "fun first(xs: &List<String>): &String = &xs[0]\n\
-         compose fun Show(s: &String) {}\n\
-         compose fun Screen(items: &State<List<String>>, c: Bool) {\n\
-             val local = \"a\" + \"b\"\n\
-             val r = if (c) &items.value[0] else &local\n\
-             Show(r)\n\
-             Show(first(&items.value))\n\
-         }\n",
-    );
-    assert_eq!(show_versions(&file, "main::Screen"), ["local", "const 0"]);
-    let (_, body) = file
-        .bodies
-        .iter()
-        .find(|(id, _)| file.body_name(*id) == "main::Screen")
-        .unwrap();
-    // The version local of `r`'s value is assigned a constant on the branch of the local.
     let dump = file.dump();
-    assert!(body.blocks.len() > 1, "{}", dump);
-    assert!(reads_a_version(&file, "main::Screen"), "{}", dump);
+    assert!(dump.contains("keep_value"), "{}", dump);
+    assert!(!dump.contains("version"), "{}", dump);
 }

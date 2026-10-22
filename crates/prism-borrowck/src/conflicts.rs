@@ -95,7 +95,7 @@ pub(crate) fn location_events(
                     rvalue_events(file, body, rvalue, span, &mut events);
                     destination_events(destination, span, &mut events);
                 }
-                StatementKind::Read(place) => {
+                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
                     access(&mut events, place, AccessKind::Read, span);
                 }
                 // One whole-value move of the source, then a write of each part (D16 of
@@ -279,11 +279,7 @@ fn rvalue_events(
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
-        | Rvalue::Attach(operand)
-        | Rvalue::PlainView(operand) => operand_events(file, body, operand, events),
-        // A handle copied out of a registration local is a shared borrow of it (D8 of
-        // `shareable-handlers`).
-        Rvalue::Handle(place) => access(events, place, AccessKind::SharedBorrow, span),
+        | Rvalue::Keep(operand) => operand_events(file, body, operand, events),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_events(file, body, left, events);
             operand_events(file, body, right, events);
@@ -320,9 +316,9 @@ fn rvalue_events(
                         continue;
                     }
                     prism_mir::Capture::Borrowed(place) => place,
-                    // A weak capture reads the state object it names, as a shared borrow held
-                    // by the closure (D24 of `owned-state`).
-                    prism_mir::Capture::Weak(place) => {
+                    // A pointer capture is a shared borrow of its place held by the closure (D7
+                    // of `composable-arguments-outlive`).
+                    prism_mir::Capture::Pointer(place) => {
                         access(events, place, AccessKind::SharedBorrow, span);
                         continue;
                     }
@@ -538,12 +534,12 @@ impl Checker<'_, '_> {
         let mut related = Vec::new();
         let mut helps = Vec::new();
         let mut notes = Vec::new();
-        // A weak capture keeps its state borrowed while what keeps the closure, such as a
-        // composition, is used (D24 of `owned-state`).
+        // A pointer capture keeps its place borrowed while what keeps the closure, such as a
+        // composition, is used (D13 of `composable-arguments-outlive`).
         if let LoanKind::Capture {
             closure,
             index,
-            weak: true,
+            pointer: true,
         } = loan.kind
         {
             let captured = places::quoted(
@@ -552,7 +548,7 @@ impl Checker<'_, '_> {
                 .name,
             );
             notes.push(format!(
-                "a closure given to an attached parameter captures {} weakly, so what keeps it, such as a composition, keeps {} borrowed while it is used",
+                "a composition holds what its content borrows: the content's capture of {} keeps {} borrowed while the composition is used",
                 captured, captured
             ));
             helps.push(format!(
@@ -626,40 +622,6 @@ impl Checker<'_, '_> {
                             ),
                             None => "a field is borrowed here, holding its access".to_string(),
                         },
-                    },
-                    related,
-                    notes,
-                    helps,
-                };
-            }
-            // The end of a registration local, with a keeper of the handle made from it still in
-            // use (D8 of `shareable-handlers`).
-            AccessKind::Drop | AccessKind::StorageDead
-                if loan.kind == LoanKind::Borrow(BorrowOrigin::Registration) =>
-            {
-                related.push(Label {
-                    span,
-                    message: "the handler is released here".to_string(),
-                });
-                if let Some(later) = later {
-                    related.push(later.label("borrow later used here"));
-                }
-                sort_labels(&mut related);
-                notes.push(
-                    "outside composable contexts, the handler made for this call is released at the end of its statement, or at the end of the block of the 'val' its call initializes"
-                        .to_string(),
-                );
-                helps.push(
-                    "bind the call's result with 'val' in the block that uses it, so that the handler lives as long as that block"
-                        .to_string(),
-                );
-                return BorrowError {
-                    kind: BorrowErrorKind::DroppedWhileBorrowed { name: None },
-                    primary: Label {
-                        span: loan.span,
-                        message:
-                            "the handler made for this call is released at the end of its statement"
-                                .to_string(),
                     },
                     related,
                     notes,
@@ -794,7 +756,7 @@ impl Checker<'_, '_> {
             LoanKind::Capture {
                 closure,
                 index,
-                weak,
+                pointer,
             } => {
                 let captured = self.file.bodies[closure].locals
                     [LocalId((self.file.bodies[closure].argument_count + 1 + index) as u32)]
@@ -803,8 +765,8 @@ impl Checker<'_, '_> {
                 let captured = places::quoted(&captured);
                 related.push(Label {
                     span: loan.span,
-                    message: if weak {
-                        format!("the closure captures {} weakly here", captured)
+                    message: if pointer {
+                        format!("the closure captures {} here", captured)
                     } else if loan.mutable {
                         format!("closure borrows {} mutably here", captured)
                     } else {
@@ -821,6 +783,8 @@ impl Checker<'_, '_> {
                     });
                 }
             }
+            // A value the composition keeps is reached by nothing else in the body.
+            LoanKind::Kept => {}
             // The subject of a guarded pattern that takes it apart (D9 of `payload-patterns`):
             // its loan lasts from the pattern's test to the take-apart, which is the only
             // later use worth naming.

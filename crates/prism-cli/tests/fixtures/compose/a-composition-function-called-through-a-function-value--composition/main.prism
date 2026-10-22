@@ -5,7 +5,7 @@
 import /prism/compose/runtime
 import /prism/core
 
-compose fun Screen(start: (attached compose () -> Unit) -> Composition) {
+compose fun Screen(start: (compose () -> Unit) -> Composition) {
     println("screen")
     val d = start { }
 }

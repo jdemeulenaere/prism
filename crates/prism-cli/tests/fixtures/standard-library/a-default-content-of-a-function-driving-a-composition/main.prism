@@ -1,4 +1,4 @@
-// expect: E4029
+// expect: ok
 // library: lib
 import /prism/test
 

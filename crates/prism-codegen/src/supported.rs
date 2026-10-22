@@ -300,7 +300,7 @@ impl BodyChecker<'_> {
             StatementKind::Assign(place, rvalue) => {
                 self.place(place).or_else(|| self.rvalue(place, rvalue))
             }
-            StatementKind::Read(place) => self.place(place),
+            StatementKind::Read(place) | StatementKind::KeepShare(place) => self.place(place),
             StatementKind::Destructure { source, parts, .. } => {
                 self.place(&Place::local(*source)).or_else(|| {
                     parts
@@ -323,9 +323,7 @@ impl BodyChecker<'_> {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
             | Rvalue::WrapNullable(operand)
-            | Rvalue::Attach(operand)
-            | Rvalue::PlainView(operand) => self.operand(operand),
-            Rvalue::Handle(place) => self.place(place),
+            | Rvalue::Keep(operand) => self.operand(operand),
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                 self.operand(left).or_else(|| self.operand(right))
             }
@@ -344,7 +342,7 @@ impl BodyChecker<'_> {
             // The captured places are the body's own; a composable closure is its own body's
             // error (D10 of `closures`).
             Rvalue::Closure { captures, .. } => captures.iter().find_map(|capture| match capture {
-                prism_mir::Capture::Borrowed(place) | prism_mir::Capture::Weak(place) => {
+                prism_mir::Capture::Borrowed(place) | prism_mir::Capture::Pointer(place) => {
                     self.place(place)
                 }
                 prism_mir::Capture::Owned(operand) => self.operand(operand),

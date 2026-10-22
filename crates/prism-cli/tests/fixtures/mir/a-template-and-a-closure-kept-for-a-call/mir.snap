@@ -1,0 +1,50 @@
+module main
+compose fun main::Button(_1: &String, _2: &() -> Unit): Unit @3:1
+  local _0: Unit (return)
+  local _1 label: &String (argument)
+  local _2 onClick: &() -> Unit (argument)
+  bb0:
+    _0 = const () @3:58
+    return @3:1
+compose fun main::Screen(_1: Int): Unit @4:1
+  local _0: Unit (return)
+  local _1 n: Int (argument)
+  local _2: String (temporary)
+  local _3: &String (temporary)
+  local _4: () -> Unit (temporary)
+  local _5: &() -> Unit (temporary)
+  local _6: Unit (temporary)
+  bb0:
+    storage_live _2 @4:37
+    _2 = template("count ", copy _1) @4:37
+    storage_live _3 @4:37
+    _3 = keep move _2 @4:37
+    storage_live _4 @4:49
+    _4 = closure main::Screen#closure0 [copy _1] @4:49
+    storage_live _5 @4:49
+    _5 = keep move _4 @4:49
+    storage_live _6 @4:30
+    _6 = call compose main::Button(move _3, move _5) -> bb1 @4:30
+  bb1:
+    storage_dead _6 @4:30
+    storage_dead _5 @4:30
+    storage_dead _4 @4:30
+    storage_dead _3 @4:30
+    storage_dead _2 @4:30
+    _0 = const () @4:28
+    return @4:1
+closure main::Screen#closure0(): Unit @4:49
+  local _0: Unit (return)
+  local _1 n: Int (capture)
+  local _2: Int (temporary)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _2 @4:59
+    _2 = copy _1 @4:59
+    storage_live _3 @4:51
+    _3 = call builtin println(move _2) -> bb1 @4:51
+  bb1:
+    storage_dead _3 @4:51
+    storage_dead _2 @4:51
+    _0 = const () @4:51
+    return @4:49

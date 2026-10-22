@@ -8,7 +8,6 @@ use prism_abi::{
 };
 use prism_typed_tree::types::NominalMarker;
 pub use prism_typed_tree::types::{NominalId, Type, TypeDef, TypeParameter, BUILTIN_MODULE};
-use prism_typed_tree::ParameterKind;
 
 /// The assignability rules over semantic types: subtyping, and the join of two branches.
 pub trait TypeRelations {
@@ -158,7 +157,6 @@ impl TypeRelations for Type {
             // into each other (D2 of `receiver-lambdas`).
             Type::Fn {
                 is_compose: self_comp,
-                attached: self_attached,
                 params: self_params,
                 kinds: self_kinds,
                 ret: self_ret,
@@ -166,7 +164,6 @@ impl TypeRelations for Type {
             },
             Type::Fn {
                 is_compose: exp_comp,
-                attached: exp_attached,
                 params: exp_params,
                 kinds: exp_kinds,
                 ret: exp_ret,
@@ -174,12 +171,8 @@ impl TypeRelations for Type {
             },
         ) = (self, expected)
         {
-            // A parameter may gain `escaping`, never lose it (D3 of `escaping-closures`). An
-            // attached function value is a handle, so neither it nor a parameter of attached
-            // type converts to or from a plain one (D3 of `shareable-handlers`): the parameter
-            // types then differ in their flag.
+            // A parameter may gain `escaping`, never lose it (D3 of `escaping-closures`).
             if self_comp == exp_comp
-                && self_attached == exp_attached
                 && self_params.len() == exp_params.len()
                 && self_kinds
                     .iter()
@@ -188,17 +181,7 @@ impl TypeRelations for Type {
                 && exp_params
                     .iter()
                     .zip(self_params.iter())
-                    .zip(self_kinds)
-                    .all(|((exp_p, self_p), kind)| {
-                        // A function taking a plain function value can be given an attached
-                        // one, lent through a plain view (D3 of `shareable-handlers`); only a
-                        // named function's adapter does it, so the representation check
-                        // rejects any other value.
-                        exp_p.is_assignable_to(self_p)
-                            || (*kind == ParameterKind::Plain
-                                && exp_p.is_attached_value()
-                                && exp_p.unattached().is_assignable_to(self_p))
-                    })
+                    .all(|(exp_p, self_p)| exp_p.is_assignable_to(self_p))
                 && self_ret.is_assignable_to(exp_ret)
             {
                 return true;
@@ -303,14 +286,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
         } => Type::Fn {
             is_compose: *compose,
             receiver: *receiver,
-            attached: false,
-            // A parameter declared `attached` has an attached function type (D1 of
-            // `shareable-handlers`); the ABI records the kind, as written.
-            params: params
-                .iter()
-                .zip(kinds)
-                .map(|(param, kind)| convert(param).of_parameter(*kind))
-                .collect(),
+            params: params.iter().map(convert).collect(),
             kinds: kinds.clone(),
             ret: Box::new(convert(ret)),
         },
@@ -383,7 +359,6 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
             // A receiver does not change the representation (D2 of `receiver-lambdas`).
             Type::Fn {
                 is_compose: a_compose,
-                attached: a_attached,
                 params: a_params,
                 kinds: a_kinds,
                 ret: a_ret,
@@ -391,7 +366,6 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
             },
             Type::Fn {
                 is_compose: b_compose,
-                attached: b_attached,
                 params: b_params,
                 kinds: b_kinds,
                 ret: b_ret,
@@ -399,7 +373,6 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
             },
         ) => {
             a_compose == b_compose
-                && a_attached == b_attached
                 && a_kinds == b_kinds
                 && a_params.len() == b_params.len()
                 && a_params

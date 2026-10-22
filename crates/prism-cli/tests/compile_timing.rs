@@ -72,7 +72,7 @@ const SIZES: &[usize] = &[256, 1024, 4096];
 /// conflict check's search among them). Their `borrow` time may grow at most `BORROW_GROWTH`
 /// per x4 on average from the smallest size to the largest, which leaves room for the slower
 /// memory accesses of larger programs, while a quadratic step grows x16.
-const LINEAR_BORROW: [&str; 10] = [
+const LINEAR_BORROW: [&str; 9] = [
     "handlers-kept-to-end",
     "live-handlers",
     "many-closures",
@@ -80,9 +80,8 @@ const LINEAR_BORROW: [&str; 10] = [
     "live-borrows",
     "template-computed-parts",
     "state-accesses",
-    "weak-captures",
-    "shared-handlers",
-    "plain-registrations",
+    "durable-arguments",
+    "kept-callbacks",
 ];
 const BORROW_GROWTH: f64 = 4.6;
 /// The shapes whose borrow check is held to near-linear growth with heavier items: each item
@@ -528,71 +527,11 @@ fn guarded_state_accesses(n: usize) -> String {
     )
 }
 
-/// `n` handlers given to an attached parameter, each capturing three state paths through
-/// references weakly (D10 and D23 of `owned-state`).
-fn weak_captures(n: usize) -> String {
-    format!(
-        "struct Todo {{ val id: Int, val done: MutableState<Bool>, val title: MutableState<String> }}\n\
-         fun keep(f: attached () -> Unit) {{ f() }}\n\
-         fun row(todo: &Todo, count: &MutableState<Int>) {{\n{}\n}}\n\
-         fun main() {{\n\
-         val todo = Todo(1, mutableStateOf(false), mutableStateOf(\"a\"))\n\
-         val count = mutableStateOf(0)\n\
-         row(todo, count)\n\
-         }}\n",
-        join(n, "\n", |i| format!(
-            "keep {{ todo.done.value = true; todo.title.value = \"t{i}\"; count.value += 1 }}"
-        )),
-    )
-}
-
-/// `n` composables each forwarding an attached parameter from inside a content lambda and
-/// sharing it among three handlers made in a loop (D18 of `shareable-handlers`): attaches,
-/// copies of handles in content lambdas and handlers, and kept attached arguments.
-fn shared_handlers(n: usize) -> String {
-    let mut source = String::from(
-        "compose fun Row(content: compose () -> Unit) { content() }\n\
-         compose fun Button(onClick: attached () -> Unit) { }\n",
-    );
-    for i in 0..n {
-        writeln!(
-            source,
-            "compose fun Item{i}(onSelect: attached (Int) -> Unit) {{\n\
-             Row {{ Button(onClick = {{ onSelect({i}) }}) }}\n\
-             for (k in 1..3) {{ Button(onClick = {{ onSelect(k) }}) }}\n\
-             }}"
-        )
-        .unwrap();
-    }
-    let calls = join(n, "\n", |i| {
-        format!("Item{i}(onSelect = {{ println(it) }})")
-    });
-    writeln!(
-        source,
-        "compose fun Screen() {{\n{calls}\n}}\nfun main() {{ val c = composition {{ Screen() }} }}"
-    )
-    .unwrap();
-    source
-}
-
-/// One plain function making `n` registrations for calls, each held by a registration local
-/// until its statement ends, through the borrow checker's loan flow (D8 and D18 of
-/// `shareable-handlers`).
-fn plain_registrations(n: usize) -> String {
-    format!(
-        "fun keep(f: attached (Int) -> Unit) {{ f(1) }}\n\
-         fun main() {{\n\
-         val base = 1\n\
-         {}\n\
-         }}\n",
-        join(n, "\n", |i| format!("keep {{ println(it + base + {i}) }}")),
-    )
-}
-
-/// `n` composables each passing borrows to skippable callees (D5 and D18 of `strong-skipping`):
-/// a state's elements through a `for` loop and a `key` lambda, a field of a borrowed parameter,
-/// and a local, so the transform classifies each argument and gives versions to closures.
-fn borrowed_arguments(n: usize) -> String {
+/// `n` composables each passing borrows to skippable callees (D1 to D4 of
+/// `composable-arguments-outlive`): shared items of a state's list through a `for` loop and a
+/// `key` lambda (shares), a field of a borrowed parameter (durable), and a local (moved), so the
+/// type checker classifies each argument and the transform keeps it.
+fn durable_arguments(n: usize) -> String {
     let mut source = String::from(
         "struct Item { val id: Int, val title: String }\n\
          compose fun Show(s: &String) { }\n\
@@ -601,7 +540,7 @@ fn borrowed_arguments(n: usize) -> String {
     for i in 0..n {
         writeln!(
             source,
-            "compose fun Screen{i}(items: &State<List<Item>>, item: &Item) {{\n\
+            "compose fun Screen{i}(items: &State<List<Rc<Item>>>, item: &Item) {{\n\
              for (it in items.value) {{ key(it.id) {{ Row(it) }} }}\n\
              Show(item.title)\n\
              val local = \"a\" + \"{i}\"\n\
@@ -612,7 +551,7 @@ fn borrowed_arguments(n: usize) -> String {
     }
     writeln!(
         source,
-        "fun main() {{ val items = mutableStateOf(listOf(Item(1, \"a\"))); val item = Item(2, \"b\"); \
+        "fun main() {{ val items = mutableStateOf(listOf(Rc(Item(1, \"a\")))); val item = Item(2, \"b\"); \
          val c = composition {{ Screen{}(items, item) }} }}",
         n - 1
     )
@@ -620,42 +559,44 @@ fn borrowed_arguments(n: usize) -> String {
     source
 }
 
-/// `n` composables, each giving `Count` a lambda with an address, a value and a reference
-/// capture, and one capturing a field of a borrowed item (`comparable-borrowing-lambdas`): the
-/// search for comparable lambdas, their hidden captures and identities, and their kept-lambda
-/// records and entries.
-fn comparable_lambdas(n: usize) -> String {
+/// `n` composables each forwarding a function reference from inside a content lambda, sharing
+/// it among three callbacks made in a loop, and giving a callback that writes a field of a
+/// borrowed item (D7 and D12 of `composable-arguments-outlive`): kept closures with copied,
+/// pointer and forwarded captures, and the kept values of their calls.
+fn kept_callbacks(n: usize) -> String {
     let mut source = String::from(
-        "struct Item { val id: Int, val title: String }\n\
-         compose fun Count(n: () -> Int) { }\n",
+        "struct Todo { val id: Int, var done: Bool }\n\
+         compose fun Row(content: compose () -> Unit) { content() }\n\
+         compose fun Button(onClick: &() -> Unit) { }\n",
     );
     for i in 0..n {
         writeln!(
             source,
-            "compose fun Screen{i}(items: &State<List<Item>>, item: &Item, tick: &State<Int>) {{\n\
-             val list = &items.value\n\
-             val k = tick.value + {i}\n\
-             Count(n = {{ list.size + k + item.title.length }})\n\
-             Count(n = {{ item.id + {i} }})\n\
+            "compose fun Item{i}(todo: &Todo, onSelect: &(Int) -> Unit) {{\n\
+             Row {{ Button(onClick = {{ onSelect({i}) }}) }}\n\
+             for (k in 1..3) {{ Button(onClick = {{ onSelect(k) }}) }}\n\
+             Button(onClick = {{ todo.done = true; onSelect(todo.id) }})\n\
              }}"
         )
         .unwrap();
     }
+    let calls = join(n, "\n", |i| {
+        format!("Item{i}(todo, onSelect = {{ println(it) }})")
+    });
     writeln!(
         source,
-        "fun main() {{ val items = mutableStateOf(listOf(Item(1, \"a\"))); val item = Item(2, \"b\"); \
-         val tick = mutableStateOf(0); val c = composition {{ Screen{}(items, item, tick) }} }}",
-        n - 1
+        "compose fun Screen(todo: &Todo) {{\n{calls}\n}}\n\
+         fun main() {{ val t = Todo(1, false); val c = composition {{ Screen(t) }} }}"
     )
     .unwrap();
     source
 }
 
-/// One lambda given to a composable, capturing `n` locals and `n` places reached through a
-/// borrowed parameter (`comparable-borrowing-lambdas`): the width of one kept-lambda record
-/// and of its entries.
+/// One closure kept for a composable call, capturing `n` locals and `n` places reached through
+/// a borrowed parameter (D7 of `composable-arguments-outlive`): the width of one kept closure's
+/// environment and of its equality entry.
 fn lambda_captures(n: usize) -> String {
-    let mut source = String::from("compose fun Count(n: () -> Int) { }\n");
+    let mut source = String::from("compose fun Count(n: &() -> Int) { }\n");
     writeln!(
         source,
         "struct Wide {{ {} }}",
@@ -1562,11 +1503,8 @@ fn shapes() -> Vec<Shape> {
             SIZES,
             guarded_state_accesses,
         ),
-        shape("weak-captures", true, SIZES, weak_captures),
-        shape("shared-handlers", true, SIZES, shared_handlers),
-        shape("plain-registrations", true, SIZES, plain_registrations),
-        shape("borrowed-arguments", true, SIZES, borrowed_arguments),
-        shape("comparable-lambdas", true, SIZES, comparable_lambdas),
+        shape("durable-arguments", true, SIZES, durable_arguments),
+        shape("kept-callbacks", true, SIZES, kept_callbacks),
         shape("lambda-captures", true, SIZES, lambda_captures),
         shape("many-captures", true, SIZES, many_captures),
         shape("field-path-captures", true, SIZES, field_path_captures),
@@ -2144,7 +2082,7 @@ fn composed_file(source: &str) -> prism_mir::MirFile {
 /// file outgrowing the caches. The single cold run of the main benchmark's `inst` column stays
 /// under a millisecond, too little for its growth to be measured reliably.
 const LINEAR_INSTANCES: [(&str, Generator); 4] = [
-    ("borrowed-arguments", borrowed_arguments),
+    ("durable-arguments", durable_arguments),
     ("generic-hook-instances", generic_hook_instances),
     ("many-composables", many_composables),
     ("many-instances", many_instances),

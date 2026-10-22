@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+struct Item { val id: Int, val title: String }
+compose fun Show(i: &Item, t: &MutableState<Int>) { println("${i.title} ${t.value}") }
+fun main() {
+    val item = Item(1, "a" + "b")
+    val t = mutableStateOf(0)
+    val c = composition { Show(item, t) }
+    t.value = 1
+    println(c.recompose())
+}

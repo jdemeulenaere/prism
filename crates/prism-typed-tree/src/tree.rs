@@ -301,9 +301,8 @@ pub struct Local {
     pub mutable: bool,
     pub kind: LocalKind,
     /// How a parameter or closure parameter is declared: `escaping`, when its function value
-    /// holds no borrow and may be kept (D4 of `escaping-closures`), `attached`, when the
-    /// composition may keep it (D9 of `owned-state`), else plain. Always plain for other
-    /// bindings.
+    /// holds no borrow and may be kept (D4 of `escaping-closures`), else plain. Always plain for
+    /// other bindings.
     pub parameter_kind: ParameterKind,
     pub span: Span,
 }
@@ -630,8 +629,8 @@ pub struct Call {
     /// or `T`). The type of argument `i` is [`Call::parameter_type`].
     pub parameters: Vec<(Option<String>, Type)>,
     /// The kind of each parameter, in the same order: whether the callee may keep what is passed
-    /// for it, anywhere (`escaping`, D3 of `escaping-closures`) or in the composition
-    /// (`attached`, D9 of `owned-state`). The receiver of an extension is always plain.
+    /// for it (`escaping`, D3 of `escaping-closures`). The receiver of an extension is always
+    /// plain.
     pub parameter_kinds: Vec<ParameterKind>,
     /// The type arguments of a generic callee, written or inferred, in the order of its type
     /// parameters; empty for any other callee. Inside a generic body they may mention the
@@ -650,6 +649,43 @@ pub struct Call {
     /// The operator the call spells, when operator syntax calls an operator function (D14 of
     /// `operator-conventions`): `a + b` is a call of `plus` marked `+`.
     pub operator: Option<SpelledOperator>,
+    /// How each argument outlives the call, in argument order, for a call that keeps some (D1
+    /// to D6 and D12 of `composable-arguments-outlive`): every reference argument of a call of
+    /// a composable, and the closures written in a composable body for function-reference
+    /// parameters of any callee. Empty for a call that keeps nothing.
+    pub keeps: Vec<Option<ArgumentKeep>>,
+}
+
+/// How an argument outlives the composable it is given to (D1 to D4 of
+/// `composable-arguments-outlive`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentKeep {
+    /// A durable place, passed as a plain pointer.
+    Durable,
+    /// A place reached through the share at `at`, a place of type `Rc<T>` inside the argument,
+    /// of which the group open at the call keeps a share.
+    Share { at: ExpressionId },
+    /// A temporary or a whole owned local, moved into the composition and kept by the group
+    /// open at the call.
+    Moved,
+}
+
+impl ArgumentKeep {
+    /// Its name in dumps.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArgumentKeep::Durable => "durable",
+            ArgumentKeep::Share { .. } => "share",
+            ArgumentKeep::Moved => "moved",
+        }
+    }
+}
+
+impl Call {
+    /// How argument `index` outlives the call, when the call keeps it.
+    pub fn keep(&self, index: usize) -> Option<ArgumentKeep> {
+        self.keeps.get(index).copied().flatten()
+    }
 }
 
 /// The operator function a compound assignment `target op= value` calls when its operator is
@@ -834,22 +870,10 @@ pub enum BuiltinFunction {
     /// `s.update(transform)`: moves the value out of the state, calls `transform` with it and
     /// moves the result back in. Its receiver is a shared borrow of the state object.
     StateUpdate,
-    /// `s.weak()`, the capture function of `State<T>` and `MutableState<T>` (D11 and D12 of
-    /// `owned-state`): a `WeakReference` of the state object, a copy of its word. Its type
-    /// argument is the value type.
-    StateWeak,
-    /// `r.get()` of a `WeakReference<S>`: `null` once the state is retired, else a shared
-    /// borrow of a state object reaching it, the reference's own word viewed as one (D11 of
-    /// `owned-state`). Its type argument is the state object's type `S`.
-    WeakGet,
     /// `currentComposer()` of `/prism/compose/runtime`, a composable: the composer word of the body
     /// running it, which the compose transform reads from the body's `$composer` argument (D3
     /// of `compose-library-in-prism`). It adds no group.
     CurrentComposer,
-    /// Releases the registration an attached value's handle names, when a temporary still owns
-    /// it: what the end of a registration local calls (D8 of `shareable-handlers`). Only MIR
-    /// calls it, with the handle by copy.
-    ReleaseHandler,
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -893,10 +917,7 @@ impl BuiltinFunction {
             BuiltinFunction::MutableStateOf => "mutableStateOf",
             BuiltinFunction::StateValue => "value",
             BuiltinFunction::StateUpdate => "update",
-            BuiltinFunction::StateWeak => "weak",
-            BuiltinFunction::WeakGet => "get",
             BuiltinFunction::CurrentComposer => "currentComposer",
-            BuiltinFunction::ReleaseHandler => "releaseHandler",
         }
     }
 
@@ -908,8 +929,6 @@ impl BuiltinFunction {
             BuiltinFunction::MutableStateOf
                 | BuiltinFunction::StateValue
                 | BuiltinFunction::StateUpdate
-                | BuiltinFunction::StateWeak
-                | BuiltinFunction::WeakGet
         )
     }
 
@@ -1018,7 +1037,6 @@ impl BuiltinFunction {
                 | BuiltinFunction::Key
                 | BuiltinFunction::MutableStateOf
                 | BuiltinFunction::CurrentComposer
-                | BuiltinFunction::ReleaseHandler
         )
     }
 
@@ -1127,14 +1145,6 @@ pub enum CoercionKind {
     /// function-type variance. Boxes are invariant (D8 of `heap-boxes`), so no step converts
     /// one `Heap` type to another.
     Subtype,
-    /// A function value given to an `attached` parameter, moved into a registration that gives
-    /// its handle, of the attached function type (D2 and D13 of `shareable-handlers`).
-    /// `taken` when the callee drives a composition (`@DrivesComposition`), which takes the
-    /// registration as its content: it then belongs to no temporary of the caller (D8).
-    Attach { taken: bool },
-    /// An attached value lent to a plain function parameter as a value of the plain function
-    /// type that calls it, owning nothing (D3 of `shareable-handlers`).
-    PlainView,
 }
 
 /// What a [`ExpressionKind::SafeNavigation`] was written as or converts.
@@ -1460,10 +1470,11 @@ pub enum CaptureMode {
     Moved,
     /// The closure owns a copy of the binding, whose type is `Copy`.
     Copied,
-    /// The closure holds a weak handle of the state object at the path, made by its type's
-    /// capture function where the closure is built: one `Copy` word that owns nothing (D10
-    /// of `owned-state`). Only a closure given to `attached` parameters takes one.
-    Weak,
+    /// The closure holds the address of the durable place at the path, taken where the closure
+    /// is built: one `Copy` word that owns nothing, through which the closure reaches the place
+    /// each time it runs (D7 of `composable-arguments-outlive`). Only a closure the composition
+    /// keeps takes one.
+    Pointer,
     /// The closure owns a share of the `Rc` at the path, taken where the closure is built: a
     /// clone of the share, one increment of its count (D4 of `shared-references`). Only a
     /// closure that owns its captures takes one, of the first `Rc` on a path it reads; the
@@ -1472,7 +1483,8 @@ pub enum CaptureMode {
 }
 
 impl CaptureMode {
-    /// Whether the closure owns what it captures: a value moved or copied in, or a weak handle.
+    /// Whether the closure owns what it captures: a value moved or copied in, a share, or a
+    /// pointer, a copied word.
     pub fn is_owned(self) -> bool {
         !matches!(self, CaptureMode::Borrowed)
     }
@@ -1509,9 +1521,14 @@ pub enum OwnershipReasonKind {
     PassedToGenericParameter,
     /// An argument for an `escaping` parameter.
     PassedToEscapingParameter,
-    /// An argument for an `attached` parameter (D10 of `owned-state`): the composition keeps the
-    /// closure, which captures states through weak handles.
-    PassedToAttachedParameter,
+    /// An argument the composition keeps (D4 and D12 of `composable-arguments-outlive`): a
+    /// function value given to a function-reference parameter of a composable, or a closure
+    /// written in a composable body for one of any callee. Its captures outlive it (D7).
+    KeptByComposition,
+    /// A closure given by value to a function annotated `@DrivesComposition` (D13 of
+    /// `composable-arguments-outlive`): the composition owns it as its content, and its
+    /// captures are taken as a kept closure's.
+    ContentOfComposition,
     /// A capture of a closure that owns its captures.
     CapturedByOwningClosure,
     /// A store into a binding declared outside the block of the captured binding `name`; the
@@ -1547,9 +1564,8 @@ impl OwnershipReason {
             OwnershipReasonKind::PassedToEscapingParameter => {
                 "passed to an escaping parameter here"
             }
-            OwnershipReasonKind::PassedToAttachedParameter => {
-                "passed to an attached parameter here"
-            }
+            OwnershipReasonKind::KeptByComposition => "kept by the composition here",
+            OwnershipReasonKind::ContentOfComposition => "the content of a composition here",
             OwnershipReasonKind::CapturedByOwningClosure => {
                 "captured here by a closure that owns its captures"
             }

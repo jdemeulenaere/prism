@@ -1346,60 +1346,6 @@ mod tests {
     }
 
     #[test]
-    fn attached_parameters() {
-        let file = parse_source(
-            "fun b(onClick: attached () -> Unit, content: attached compose () -> Unit, f: attached (() -> Unit)? = null, n: Int, r: (attached (Bool) -> Unit) -> Int) {}",
-        )
-        .unwrap();
-        let Declaration::Function(f) = &file.declarations[0] else {
-            panic!("Expected function");
-        };
-        let kinds: Vec<ParameterKind> = f.params.iter().map(|p| p.kind).collect();
-        assert_eq!(
-            kinds,
-            [
-                ParameterKind::Attached,
-                ParameterKind::Attached,
-                ParameterKind::Attached,
-                ParameterKind::Plain,
-                ParameterKind::Plain,
-            ]
-        );
-        let shown: Vec<String> = f.params.iter().map(|p| p.ty.to_string()).collect();
-        assert_eq!(
-            shown,
-            [
-                "() -> Unit",
-                "compose () -> Unit",
-                "(() -> Unit)?",
-                "Int",
-                "(attached (Bool) -> Unit) -> Int",
-            ]
-        );
-        let TypeKind::Function {
-            parameter_kinds, ..
-        } = &f.params[4].ty.kind
-        else {
-            panic!("Expected function type");
-        };
-        assert_eq!(parameter_kinds, &[ParameterKind::Attached]);
-    }
-
-    #[test]
-    fn attached_on_another_type_or_with_escaping_rejected() {
-        for src in [
-            "fun f(n: attached Int) {}",
-            "fun f(n: attached &Int) {}",
-            "fun h() { val k: attached () -> Unit = {} }",
-            "fun h(f: escaping attached () -> Unit) {}",
-            "fun h(f: attached escaping () -> Unit) {}",
-            "fun m(): attached () -> Unit = {}",
-        ] {
-            assert_parse_error(src, "marks parameters of function type");
-        }
-    }
-
-    #[test]
     fn attached_and_capture_as_identifiers() {
         let types = param_types("fun f(x: attached, y: attached?, capture: Int) {}");
         let shown: Vec<String> = types.iter().map(|t| t.to_string()).collect();
@@ -1408,50 +1354,16 @@ mod tests {
         parse_source("fun g() { val capture = 1; h(attached = capture); x.capture() }").unwrap();
     }
 
+    /// syntax, "attached and capture as identifiers": neither is a modifier any more
+    /// (`composable-arguments-outlive`).
     #[test]
-    fn a_capture_function() {
-        let file = parse_source(
-            "public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>",
-        )
-        .unwrap();
-        let Declaration::Function(f) = &file.declarations[0] else {
-            panic!("Expected function");
-        };
-        assert!(f.is_capture && f.is_intrinsic());
-        assert_eq!(f.name, "weak");
-        assert_eq!(f.type_parameters.len(), 1);
-        assert_eq!(
-            f.receiver.as_ref().map(|r| r.ty.to_string()),
-            Some("MutableState<T>".to_string())
-        );
-    }
-
-    #[test]
-    fn capture_outside_its_form_rejected() {
-        for (src, message) in [
-            ("capture fun Int.weak(): Int = 1", "intrinsic extension"),
-            (
-                "public intrinsic capture fun weak(): Int",
-                "has no receiver",
-            ),
-            (
-                "public intrinsic capture mut fun Int.weak(): Int",
-                "directly before 'fun'",
-            ),
-            (
-                "public intrinsic capture compose fun Int.weak(): Int",
-                "directly before 'fun'",
-            ),
-            (
-                "public intrinsic compose capture fun Int.weak(): Int",
-                "directly before 'fun'",
-            ),
-            (
-                "public intrinsic capture consuming fun Int.weak(): Int",
-                "directly before 'fun'",
-            ),
+    fn attached_and_capture_are_not_modifiers() {
+        for src in [
+            "fun f(g: attached () -> Unit) {}",
+            "capture fun g() {}",
+            "public intrinsic capture fun <T> MutableState<T>.weak(): Int",
         ] {
-            assert_parse_error(src, message);
+            assert!(parse_source(src).is_err(), "{} parses", src);
         }
     }
 
@@ -2004,10 +1916,6 @@ mod tests {
             (
                 "fun c(vararg f: escaping () -> Unit) {}",
                 "cannot be 'escaping'",
-            ),
-            (
-                "fun c(vararg f: attached () -> Unit) {}",
-                "cannot be 'attached'",
             ),
             ("struct S(vararg xs: Int)", "not a struct's field"),
             (

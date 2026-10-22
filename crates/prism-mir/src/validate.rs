@@ -175,8 +175,7 @@ impl Validator<'_> {
                     local.0, parameter
                 ));
             }
-            // Only an argument of function type is `escaping` or `attached` (D4 of
-            // `escaping-closures`).
+            // Only an argument of function type is `escaping` (D4 of `escaping-closures`).
             if declaration.parameter_kind.keeps()
                 && (declaration.kind != LocalKind::Argument
                     || !(declaration.ty.is_function_value() || declaration.ty == Type::Error))
@@ -203,18 +202,6 @@ impl Validator<'_> {
         }
         if body.locals.len() <= body.argument_count + body.capture_count {
             self.report("fewer locals than arguments and captures".to_string());
-        }
-        // A comparable closure identifies each of its captures, and only composed MIR has
-        // comparable closures (D9 of `comparable-borrowing-lambdas`).
-        if !body.capture_identities.is_empty()
-            && (self.file.phase != MirPhase::Composed
-                || body.capture_identities.len() != body.capture_count)
-        {
-            self.report(format!(
-                "{} capture identities for {} captures",
-                body.capture_identities.len(),
-                body.capture_count
-            ));
         }
         // Capture modes are the borrow checker's: none as lowered, one per capture local once
         // elaborated (D10 of `borrowck-exclusivity`).
@@ -490,6 +477,16 @@ impl Validator<'_> {
                 }
                 StatementKind::Read(place) => {
                     self.place_type(place, &at);
+                }
+                // A share is kept only for a composable call (D3 of
+                // `composable-arguments-outlive`).
+                StatementKind::KeepShare(place) => {
+                    if !matches!(self.place_type(place, &at), Some(Type::Rc(_)) | None) {
+                        self.report(format!("{} keeps a share of a place that is no Rc", at));
+                    }
+                    if !self.body.is_compose {
+                        self.report(format!("{} keeps a share outside composable code", at));
+                    }
                 }
                 StatementKind::Destructure {
                     source,
@@ -843,7 +840,9 @@ impl Validator<'_> {
                     }
                     used_by_rvalue(rvalue, &mut used);
                 }
-                StatementKind::Read(place) => used_by_place(place, &mut used),
+                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                    used_by_place(place, &mut used)
+                }
                 StatementKind::Destructure { source, parts, .. } => {
                     used.push(*source);
                     used.extend(parts.iter().map(|(_, target)| *target));
@@ -964,29 +963,19 @@ impl Validator<'_> {
                     }
                 }
             }
-            // A registration gives the attached form of the function value it takes, a handle
-            // copies a registration local's, and a plain view lends an attached value as its
-            // plain form (D13 of `shareable-handlers`).
-            Rvalue::Attach(operand) => {
-                if !ty.is_attached() {
-                    self.report(format!("{} attaches to a {}", at, ty));
-                }
+            // A value kept by the composition gives a shared reference to it, in composable
+            // code only (D4 of `composable-arguments-outlive`).
+            Rvalue::Keep(operand) => {
                 let found = self.operand_type(operand, at);
-                self.expect(found, &ty.unattached(), &what);
-            }
-            Rvalue::Handle(place) => {
-                let found = self.place_type(place, at);
-                if !ty.is_attached() {
-                    self.report(format!("{} copies a handle to a {}", at, ty));
+                match ty {
+                    Type::Reference {
+                        mutable: false,
+                        inner,
+                    } => self.expect(found, inner, &what),
+                    _ => self.report(format!("{} keeps a value as a {}", at, ty)),
                 }
-                self.expect(found, ty, &what);
-            }
-            Rvalue::PlainView(operand) => {
-                if let Some(found) = self.operand_type(operand, at) {
-                    if !found.is_attached() {
-                        self.report(format!("{} lends a {} as a plain view", at, found));
-                    }
-                    self.expect(Some(found.unattached()), ty, &what);
+                if !self.body.is_compose {
+                    self.report(format!("{} keeps a value outside composable code", at));
                 }
             }
             Rvalue::Unary(operator, operand) => {
@@ -1062,16 +1051,10 @@ impl Validator<'_> {
                 let found: Vec<Option<Type>> = captures
                     .iter()
                     .map(|capture| match capture {
-                        Capture::Borrowed(place) => self.place_type(place, at),
-                        Capture::Owned(operand) => self.operand_type(operand, at),
-                        // A weak capture's local holds the weak reference (D10 of
-                        // `owned-state`).
-                        Capture::Weak(place) => {
-                            self.place_type(place, at).map(|state| Type::Struct {
-                                id: prism_typed_tree::IntrinsicStruct::WeakReference.id(),
-                                arguments: vec![state],
-                            })
+                        Capture::Borrowed(place) | Capture::Pointer(place) => {
+                            self.place_type(place, at)
                         }
+                        Capture::Owned(operand) => self.operand_type(operand, at),
                     })
                     .collect();
                 match self.file.bodies.get(*body) {
@@ -1091,14 +1074,15 @@ impl Validator<'_> {
                                 }
                             }
                             if self.file.phase == MirPhase::Elaborated {
-                                // A weak capture's mode is `Weak` (D10 of `owned-state`).
+                                // A pointer capture's mode is `Pointer` (D7 of
+                                // `composable-arguments-outlive`).
                                 let expected = match capture {
-                                    Capture::Weak(_) => CaptureMode::Weak,
+                                    Capture::Pointer(_) => CaptureMode::Pointer,
                                     _ if capture.is_owned() => CaptureMode::Owned,
                                     _ => CaptureMode::Shared,
                                 };
                                 let owned = closure.capture_modes.get(index).is_some_and(|mode| {
-                                    matches!(mode, CaptureMode::Owned | CaptureMode::Weak)
+                                    matches!(mode, CaptureMode::Owned | CaptureMode::Pointer)
                                 });
                                 let matches = match expected {
                                     CaptureMode::Shared => !owned,
@@ -1240,7 +1224,9 @@ impl Validator<'_> {
                         used_by_place(place, &mut used);
                         used_by_rvalue(rvalue, &mut used);
                     }
-                    StatementKind::Read(place) => used_by_place(place, &mut used),
+                    StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                        used_by_place(place, &mut used)
+                    }
                     StatementKind::Destructure { source, parts, .. } => {
                         used.push(*source);
                         used.extend(parts.iter().map(|(_, target)| *target));
@@ -1351,15 +1337,12 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
-        | Rvalue::Attach(operand)
-        | Rvalue::PlainView(operand) => used_by_operand(operand, used),
+        | Rvalue::Keep(operand) => used_by_operand(operand, used),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             used_by_operand(left, used);
             used_by_operand(right, used);
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Handle(place) => {
-            used_by_place(place, used)
-        }
+        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) => used_by_place(place, used),
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 used_by_operand(operand, used);
@@ -1368,7 +1351,9 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
         Rvalue::Closure { captures, .. } => {
             for capture in captures {
                 match capture {
-                    Capture::Borrowed(place) | Capture::Weak(place) => used_by_place(place, used),
+                    Capture::Borrowed(place) | Capture::Pointer(place) => {
+                        used_by_place(place, used)
+                    }
                     Capture::Owned(operand) => used_by_operand(operand, used),
                 }
             }

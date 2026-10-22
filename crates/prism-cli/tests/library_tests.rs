@@ -360,8 +360,8 @@ fn signatures_of_the_compose_module() {
         .filter_map(prism_abi::ExportedSymbol::declaration_text)
         .collect();
     for expected in [
-        "@DrivesComposition public fun composition(content: attached compose () -> Unit): Composition",
-        "@DrivesComposition public fun Composition.setContent(content: attached compose () -> Unit): Unit",
+        "@DrivesComposition public fun composition(content: compose () -> Unit): Composition",
+        "@DrivesComposition public fun Composition.setContent(content: compose () -> Unit): Unit",
         "@DrivesComposition public fun Composition.recompose(): Bool",
         "public fun Composition.dump(): String",
         "public intrinsic compose fun <T> remember(calculation: () -> T): T",
@@ -372,15 +372,11 @@ fn signatures_of_the_compose_module() {
         // standard-library: "Signatures of the state declarations" (`owned-state`).
         "public intrinsic struct State<T>",
         "public intrinsic struct MutableState<T>",
-        "public intrinsic struct WeakReference<T> : Copy",
         "public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>",
         "public intrinsic val <T> State<T>.value: T",
         "public intrinsic var <T> MutableState<T>.value: T",
         "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
-        "public intrinsic capture fun <T> State<T>.weak(): WeakReference<State<T>>",
-        "public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>",
-        "public intrinsic fun <T> WeakReference<T>.get(): (&T)?",
-        "public compose fun SideEffect(effect: attached () -> Unit): Unit",
+        "public compose fun SideEffect(effect: &() -> Unit): Unit",
     ] {
         assert!(
             texts.contains(expected),
@@ -422,7 +418,7 @@ fn signatures_of_the_compose_module() {
             "RecomposeScope [\"word: Int\"] [Private]",
         ]
     );
-    assert_eq!(texts.len(), 20, "{:?}", texts);
+    assert_eq!(texts.len(), 16, "{:?}", texts);
 }
 
 /// `ui-toolkit` task 11.1: `prism-ui`'s mirrors of `Modifier`, `ModifierElements` and
@@ -675,7 +671,7 @@ fn the_public_ui_declarations() {
         .expect("runApp is exported");
     assert_eq!(
         run_app.0.declaration_text().unwrap(),
-        "@DrivesComposition public fun runApp(title: &String, width: Int, height: Int, content: attached compose () -> Unit): Unit"
+        "@DrivesComposition public fun runApp(title: &String, width: Int, height: Int, content: compose () -> Unit): Unit"
     );
     let defaults: Vec<bool> = run_app.1.iter().map(|p| p.default.is_some()).collect();
     assert_eq!(defaults, [true, true, true, false]);
@@ -747,8 +743,9 @@ fn the_public_ui_declarations() {
     }
 }
 
-/// ui: "The toolkit's handler parameters in the ABI" (`owned-state`, D9): the handlers of the
-/// toolkit's clickable, toggleable and editable components are `attached`.
+/// ui: "The toolkit's handler parameters in the ABI" (D7 of `composable-arguments-outlive`): the
+/// handlers of the toolkit's clickable, toggleable and editable components are function
+/// references.
 #[test]
 fn the_toolkit_s_handler_parameters_in_the_abi() {
     let abis = prism_cli::library_abis(&["prism/compose/material3", "prism/compose/foundation"])
@@ -766,26 +763,23 @@ fn the_toolkit_s_handler_parameters_in_the_abi() {
             .unwrap_or_else(|| panic!("no declaration starting with {} in {:#?}", prefix, texts))
     };
     for (prefix, parameter) in [
-        ("public compose fun Button(", "onClick: attached () -> Unit"),
-        (
-            "public fun Modifier.clickable(",
-            "onClick: attached () -> Unit",
-        ),
+        ("public compose fun Button(", "onClick: &() -> Unit"),
+        ("public fun Modifier.clickable(", "onClick: &() -> Unit"),
         (
             "public compose fun Checkbox(",
-            "onCheckedChange: attached (Bool) -> Unit",
+            "onCheckedChange: &(Bool) -> Unit",
         ),
         (
             "public fun Modifier.toggleable(",
-            "onValueChange: attached (Bool) -> Unit",
+            "onValueChange: &(Bool) -> Unit",
         ),
         (
             "public compose fun TextField(",
-            "onValueChange: attached (String) -> Unit",
+            "onValueChange: &(String) -> Unit",
         ),
         (
             "public compose fun BasicTextField(",
-            "onValueChange: attached (String) -> Unit",
+            "onValueChange: &(String) -> Unit",
         ),
     ] {
         let text = declaration(prefix);
@@ -802,14 +796,14 @@ fn names_a_state_type(text: &str) -> bool {
 
 /// ui: "Toolkit composables take no state" (`hoisted-state`): no public composable of the
 /// toolkit modules takes a `State` or a `MutableState`, in a parameter, its receiver or its
-/// context; each takes values and `attached` event callbacks, as Compose's do.
+/// context; each takes values and event callbacks, as Compose's do.
 #[test]
 fn toolkit_composables_take_no_state() {
     assert!(names_a_state_type("&MutableState<Int>"));
     assert!(names_a_state_type(
         "(prism/compose/runtime::State<Bool>) -> Unit"
     ));
-    assert!(!names_a_state_type("attached (String) -> Unit"));
+    assert!(!names_a_state_type("&(String) -> Unit"));
     assert!(!names_a_state_type("StateHolder"));
     let modules = [
         "prism/compose/ui",
@@ -843,7 +837,7 @@ fn toolkit_composables_take_no_state() {
         for text in types {
             assert!(
                 !names_a_state_type(&text),
-                "the toolkit composable {} takes a state ({}): take its value and an attached \
+                "the toolkit composable {} takes a state ({}): take its value and a \
                  callback instead",
                 name,
                 text

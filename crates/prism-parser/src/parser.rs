@@ -482,21 +482,12 @@ impl Parser {
         // before `compose` and the receiver mode.
         let operator = self.parse_operator_modifier()?;
 
-        // The `capture` modifier (`intrinsic capture fun T.weak()`, D12 of `owned-state`),
-        // directly before `fun`. Before `compose`, `mut` or `consuming` it is read as the
-        // modifier too, since an identifier never starts a declaration, for a better error.
-        let capture = self.parse_capture_modifier(library, false)?;
-
         // Check compose modifier (`compose fun`)
         let mut is_compose = false;
         if self.peek_kind() == &TokenKind::Compose {
             self.bump();
             is_compose = true;
         }
-        let capture = match capture {
-            Some(span) => Some(span),
-            None => self.parse_capture_modifier(library, is_compose)?,
-        };
 
         // Receiver mode modifier (`mut fun T.name()`, `consuming fun T.name()`), always last.
         let mut mode = None;
@@ -578,18 +569,6 @@ impl Parser {
                 let mut func =
                     self.parse_function(visibility, is_compose, mode, library, start_span)?;
                 func.is_operator = operator.is_some();
-                if let Some(span) = capture {
-                    if func.receiver.is_none() {
-                        return Err(ParseError::new(
-                            format!(
-                                "'capture' marks the extension that captures a value of its receiver's type, as in 'intrinsic capture fun <T> MutableState<T>.weak()'; '{}' has no receiver",
-                                func.name
-                            ),
-                            span,
-                        ));
-                    }
-                    func.is_capture = true;
-                }
                 if let Some(context) = &context {
                     Self::reject_context_type_parameters(context, &func.type_parameters)?;
                 }
@@ -809,7 +788,6 @@ impl Parser {
             context: None,
             visibility,
             is_compose,
-            is_capture: false,
             is_operator: false,
             receiver,
             name,
@@ -820,47 +798,6 @@ impl Parser {
             library,
             span: start_span.merge(end_span),
         })
-    }
-
-    /// The `capture` modifier at the cursor, if any: its span. It is a modifier directly before
-    /// `fun`, `compose`, `mut` or `consuming` on the same line, and a name everywhere else. It
-    /// must follow `intrinsic`, come directly before `fun` and not join `compose` (`compose`
-    /// written before it), `mut` or `consuming`.
-    fn parse_capture_modifier(
-        &mut self,
-        library: Option<LibraryModifier>,
-        is_compose: bool,
-    ) -> Result<Option<Span>, ParseError> {
-        let following = &self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)];
-        let at_modifier = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "capture")
-            && !following.is_preceded_by_newline
-            && match &following.kind {
-                TokenKind::Fun | TokenKind::Compose | TokenKind::Mut => true,
-                TokenKind::Ident(word) => word == "consuming",
-                _ => false,
-            };
-        if !at_modifier {
-            return Ok(None);
-        }
-        let span = self.bump().span;
-        let misplaced = |message: &str| Err(ParseError::new(message.to_string(), span));
-        if !matches!(
-            library,
-            Some(LibraryModifier {
-                kind: LibraryKind::Intrinsic,
-                ..
-            })
-        ) {
-            return misplaced(
-                "'capture' marks an intrinsic extension of the library, written 'intrinsic capture fun T.weak()'",
-            );
-        }
-        if is_compose || self.peek_kind() != &TokenKind::Fun {
-            return misplaced(
-                "'capture' comes directly before 'fun', and a capture function is neither 'compose', 'mut' nor 'consuming'",
-            );
-        }
-        Ok(Some(span))
     }
 
     /// The `operator` modifier at the cursor, if any: its span. At a declaration's start an
@@ -1022,9 +959,7 @@ impl Parser {
             | TokenKind::Val
             | TokenKind::Var
             | TokenKind::Struct => true,
-            TokenKind::Ident(word) => {
-                word == "consuming" || word == "capture" || word == "operator"
-            }
+            TokenKind::Ident(word) => word == "consuming" || word == "operator",
             _ => false,
         };
         let next = self.peek_ahead(1).clone();
@@ -1424,16 +1359,9 @@ impl Parser {
                 }
             }
             self.expect(TokenKind::Colon)?;
-            if let (Some(_), Some(kind)) = (vararg_span, self.parameter_modifier_before_type()) {
-                let word = match kind {
-                    ParameterKind::Attached => "attached",
-                    _ => "escaping",
-                };
+            if let (Some(_), Some(_)) = (vararg_span, self.parameter_modifier_before_type()) {
                 return Err(ParseError::new(
-                    format!(
-                        "A vararg parameter cannot be '{}': it is a list the callee owns, whose function-typed elements are stored values",
-                        word
-                    ),
+                    "A vararg parameter cannot be 'escaping': it is a list the callee owns, whose function-typed elements are stored values",
                     self.peek().span,
                 ));
             }
@@ -1832,14 +1760,13 @@ impl Parser {
 
     // --- Type Parsing ---
 
-    /// The parameter modifier at the cursor, `escaping` or `attached` written before a type on
-    /// the same line: the modifier, directly before `(`, `compose`, `mut` or a receiver's type
-    /// name, or misplaced before a type that cannot take it (`escaping Int`, `attached &T`).
-    /// Before anything else either word is a name, also a type name.
+    /// The parameter modifier at the cursor, `escaping` written before a type on the same line:
+    /// the modifier, directly before `(`, `compose`, `mut` or a receiver's type name, or
+    /// misplaced before a type that cannot take it (`escaping Int`). Before anything else the
+    /// word is a name, also a type name.
     fn parameter_modifier_before_type(&self) -> Option<ParameterKind> {
         let kind = match self.peek_kind() {
             TokenKind::Ident(name) if name == "escaping" => ParameterKind::Escaping,
-            TokenKind::Ident(name) if name == "attached" => ParameterKind::Attached,
             _ => return None,
         };
         let following = &self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)];
@@ -1855,19 +1782,13 @@ impl Parser {
         (!following.is_preceded_by_newline && before_type).then_some(kind)
     }
 
-    fn parameter_modifier_misplaced(kind: ParameterKind, span: Span) -> ParseError {
-        match kind {
-            ParameterKind::Attached => ParseError::new(
-                "'attached' marks parameters of function type that the composition keeps",
-                span,
-            ),
-            _ => ParseError::new("'escaping' marks parameters of function type", span),
-        }
+    fn parameter_modifier_misplaced(_kind: ParameterKind, span: Span) -> ParseError {
+        ParseError::new("'escaping' marks parameters of function type", span)
     }
 
-    /// The type of a parameter of a declaration or a function type, with its `escaping` or
-    /// `attached` modifier: `escaping () -> Unit`, `attached compose () -> Unit`,
-    /// `escaping mut Builder.() -> Unit` or `attached (() -> Unit)?`. A modifier is accepted
+    /// The type of a parameter of a declaration or a function type, with its `escaping`
+    /// modifier: `escaping () -> Unit`, `escaping compose () -> Unit`,
+    /// `escaping mut Builder.() -> Unit` or `escaping (() -> Unit)?`. A modifier is accepted
     /// only before a function type or a parenthesized nullable function type, and only one.
     fn parse_parameter_type(&mut self) -> Result<(ParameterKind, Type), ParseError> {
         let Some(kind) = self.parameter_modifier_before_type() else {
@@ -1902,8 +1823,8 @@ impl Parser {
     fn parse_type_inner(&mut self) -> Result<Type, ParseError> {
         let start_span = self.peek().span;
 
-        // `escaping` or `attached` outside a parameter's type (`val h: escaping () -> Unit`),
-        // or after another modifier (`escaping attached () -> Unit`).
+        // `escaping` outside a parameter's type (`val h: escaping () -> Unit`), or after another
+        // modifier (`escaping escaping () -> Unit`).
         if let Some(kind) = self.parameter_modifier_before_type() {
             return Err(Self::parameter_modifier_misplaced(kind, start_span));
         }
@@ -2105,7 +2026,7 @@ impl Parser {
                 span,
             ));
         }
-        // `escaping` or `attached` inside parentheses that are not a function type's parameter
+        // `escaping` inside parentheses that are not a function type's parameter
         // list, as in `val h: (escaping () -> Unit)?`.
         if let Some((kind, span)) = first_modifier {
             return Err(Self::parameter_modifier_misplaced(kind, span));

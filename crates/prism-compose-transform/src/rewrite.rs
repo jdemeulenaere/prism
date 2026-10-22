@@ -7,7 +7,10 @@
 //! - region markers become group starts and ends with their keys;
 //! - composable calls get the composer and change words, each argument's two bits computed from
 //!   a block-local map of what each local copies: a constant, or a parameter of the body, whose
-//!   own bits are forwarded (D4);
+//!   own bits are forwarded (D4), or a value the composition keeps, which is different when it
+//!   can never be kept equal;
+//! - values the composition keeps for a call and shares it keeps become keep operations (D10 of
+//!   `composable-arguments-outlive`);
 //! - `remember` and `key` become slot reads and writes and movable groups, and
 //!   `currentComposer` a copy of the composer (D12, D13; D3 of `compose-library-in-prism`);
 //! - every return goes to one end block, which ends the body group.
@@ -17,8 +20,7 @@
 //! temporaries are live from `bb0` to the return. One walk of the body, with constant work per
 //! statement, argument and group.
 
-use crate::identity::{operand_source, rvalue_source, HiddenCaptures, HiddenKind, VersionSource};
-use crate::stability::{has_version_word, is_function_parameter, is_skippable};
+use crate::stability::is_skippable;
 use crate::{Appended, BodyKeys};
 use prism_ast::Span;
 use prism_mir::{
@@ -33,8 +35,7 @@ use std::collections::HashMap;
 /// How many parameters one change word describes (D4).
 pub(crate) const PARAMETERS_PER_WORD: usize = 31;
 
-/// The change bits of a parameter.
-pub(crate) const UNCERTAIN: i64 = 0;
+/// The change bits of a parameter, uncertain being `0`.
 pub(crate) const SAME: i64 = 1;
 pub(crate) const DIFFERENT: i64 = 2;
 pub(crate) const STATIC: i64 = 3;
@@ -56,28 +57,11 @@ pub(crate) fn bit_position(index: usize) -> (usize, i64) {
     )
 }
 
-/// The kind and value type of the state object a `&State<T>` or `&MutableState<T>` borrows.
-pub(crate) fn state_object(ty: &Type) -> (prism_typed_tree::IntrinsicStruct, Type) {
-    let object = match ty {
-        Type::Reference { inner, .. } => inner.as_ref(),
-        other => other,
-    };
-    match object {
-        Type::Struct { id, arguments } => (
-            id.intrinsic()
-                .unwrap_or(prism_typed_tree::IntrinsicStruct::State),
-            arguments.first().cloned().unwrap_or(Type::Error),
-        ),
-        _ => (prism_typed_tree::IntrinsicStruct::State, Type::Error),
-    }
-}
-
 /// The `(Int) -> Unit` type of restart functions.
 pub(crate) fn word_function() -> Type {
     Type::Fn {
         is_compose: false,
         receiver: false,
-        attached: false,
         params: vec![Type::Int],
         kinds: vec![ParameterKind::Plain],
         ret: Box::new(Type::Unit),
@@ -93,6 +77,9 @@ enum Source {
     TopLevelReference,
     /// Declared parameter `index` of the body (0-based), the receiver and context included.
     Parameter(usize),
+    /// A reference to a value the composition keeps for this call that is never equal to the
+    /// one it kept before, so always new (D8 of `composable-arguments-outlive`).
+    Different,
 }
 
 /// The composed form of body `id` of `file`.
@@ -101,14 +88,11 @@ pub(crate) fn compose_body(
     id: BodyId,
     keys: &BodyKeys,
     appended: &mut Appended,
-    hidden: &HiddenCaptures,
 ) -> Body {
     let original = &file.bodies[id];
-    let mut rewriter = Rewriter::new(file, id, keys, appended, hidden);
+    let mut rewriter = Rewriter::new(file, id, keys, appended);
     if original.is_compose {
         rewriter.add_composer_arguments();
-        rewriter.add_hidden_captures();
-        rewriter.plan_identities();
     }
     rewriter.replay();
     rewriter.finish()
@@ -150,31 +134,10 @@ pub(crate) struct Rewriter<'a> {
     call_site_ordinals: HashMap<GroupId, u32>,
     /// A `Unit` temporary that operations without a result write.
     unit: Option<LocalId>,
-    /// The hidden version captures of the file's composable closures (D6 of `strong-skipping`).
-    hidden: &'a HiddenCaptures,
-    /// Per declared parameter, its version argument, for any borrow (D4 and D21 of
-    /// `strong-skipping`). A borrowed state object's is not its identity: see
-    /// [`Rewriter::identity_version`].
-    version_arguments: Vec<Option<LocalId>>,
-    /// For a composable closure, per hidden capture: the capture local it versions, its own
-    /// local and its kind (D6 of `strong-skipping`).
-    hidden_locals: Vec<(LocalId, LocalId, HiddenKind)>,
-    /// The version local of each reference local whose value reaches a borrowed argument or a
-    /// hidden capture (D5 of `strong-skipping`).
-    version_locals: HashMap<LocalId, LocalId>,
-    /// The reference locals whose version is fixed for the whole body (D5 of
-    /// `strong-skipping`).
-    fixed_versions: HashMap<LocalId, crate::identity::Fixed>,
 }
 
 impl<'a> Rewriter<'a> {
-    fn new(
-        file: &'a MirFile,
-        id: BodyId,
-        keys: &'a BodyKeys,
-        appended: &'a mut Appended,
-        hidden: &'a HiddenCaptures,
-    ) -> Self {
+    fn new(file: &'a MirFile, id: BodyId, keys: &'a BodyKeys, appended: &'a mut Appended) -> Self {
         let body = file.bodies[id].clone();
         let declared = body.argument_count;
         let skippable = is_skippable(&body, &file.types);
@@ -203,22 +166,14 @@ impl<'a> Rewriter<'a> {
             key_ordinals: HashMap::new(),
             call_site_ordinals: HashMap::new(),
             unit: None,
-            hidden,
-            version_arguments: vec![None; declared],
-            hidden_locals: Vec::new(),
-            version_locals: HashMap::new(),
-            fixed_versions: HashMap::new(),
         }
     }
 
-    /// Inserts `$composer`, the change words and the version words after the declared
-    /// arguments, renumbering every later local (D19; D4 of `strong-skipping`).
+    /// Inserts `$composer` and the change words after the declared arguments, renumbering
+    /// every later local (D19).
     fn add_composer_arguments(&mut self) {
         let words = word_count(self.declared);
-        let versioned: Vec<usize> = (0..self.declared)
-            .filter(|index| has_version_word(&self.declared_type(*index)))
-            .collect();
-        let added = 1 + words + versioned.len();
+        let added = 1 + words;
         let first = self.declared + 1;
         renumber_locals(&mut self.body, first, added);
         let old = std::mem::take(&mut self.body.locals).into_vec();
@@ -245,172 +200,11 @@ impl<'a> Rewriter<'a> {
             };
             self.changed.push(locals.alloc(argument(name)));
         }
-        for (ordinal, index) in versioned.into_iter().enumerate() {
-            self.version_arguments[index] =
-                Some(locals.alloc(argument(format!("$version{}", ordinal))));
-        }
         for local in old {
             locals.alloc(local);
         }
         self.body.locals = locals;
         self.body.argument_count += added;
-    }
-
-    /// For a composable closure, appends one `Int` capture local per hidden version capture
-    /// after its captures, renumbering every later local (D6 of `strong-skipping`).
-    fn add_hidden_captures(&mut self) {
-        let hidden = self.hidden.of_body(self.id).to_vec();
-        let owning = crate::identity::HiddenCaptures::owns_captures(self.file, self.id);
-        self.hidden_locals = append_hidden_capture_locals(&mut self.body, &hidden, owning);
-    }
-
-    /// Finds the versions of the reference locals that reach borrowed arguments and hidden
-    /// captures, and gives a version local to each one whose version is not fixed (D5 of
-    /// `strong-skipping`).
-    fn plan_identities(&mut self) {
-        let own: Vec<crate::identity::HiddenCapture> = self.hidden.of_body(self.id).to_vec();
-        let analysis =
-            crate::identity::analyze(self.file, &self.body, self.hidden, &own, |local| {
-                self.given_version(local)
-            });
-        self.fixed_versions = analysis.fixed;
-        let mut needed: Vec<LocalId> = analysis.needed.into_iter().collect();
-        needed.sort();
-        for local in needed {
-            let version = self.temporary(Type::Int);
-            self.version_locals.insert(local, version);
-        }
-    }
-
-    /// The version argument of declared parameter `index` when it is the parameter's identity:
-    /// a shared borrow other than of a state object. A borrowed state object is kept by its
-    /// cell (D13 of `owned-state`), and a mutable borrow has no identity, so the version word
-    /// either is passed is not used, as when it took none (D21 of `strong-skipping`): the body
-    /// never takes the replaceable path for it, and forwards it as no identity.
-    fn identity_version(&self, index: usize) -> Option<LocalId> {
-        let version = self.version_arguments[index]?;
-        crate::stability::has_identity(&self.declared_type(index), self.types).then_some(version)
-    }
-
-    /// The version the body was given for the argument or capture local `local`: its version
-    /// argument or its hidden capture.
-    fn given_version(&self, local: LocalId) -> Option<crate::identity::Fixed> {
-        let index = local.index();
-        if index >= 1 && index <= self.declared {
-            return self
-                .identity_version(index - 1)
-                .map(crate::identity::Fixed::Given);
-        }
-        self.hidden_locals
-            .iter()
-            .find(|(captured, _, _)| *captured == local)
-            .map(|(_, hidden, _)| crate::identity::Fixed::Given(*hidden))
-    }
-
-    /// Whether `local` is a capture local with a hidden version of the place it stands for.
-    fn is_hidden_place(&self, local: LocalId) -> bool {
-        self.hidden_locals
-            .iter()
-            .any(|(captured, _, kind)| *captured == local && *kind == HiddenKind::Place)
-    }
-
-    /// The version a borrowed argument or hidden capture derived from `source` has (D2 of
-    /// `strong-skipping`): a constant, a version argument, a hidden capture or a version local.
-    fn version_operand(&self, source: VersionSource) -> Operand {
-        let fixed = |fixed: crate::identity::Fixed| match fixed {
-            crate::identity::Fixed::Constant(value) => Self::int(value),
-            crate::identity::Fixed::Given(local) => self.copy(local),
-        };
-        match source {
-            VersionSource::None => Self::int(0),
-            VersionSource::Permanent => Self::int(1),
-            VersionSource::CapturedPlace(captured) => {
-                if !self.is_hidden_place(captured) {
-                    return Self::int(0);
-                }
-                self.given_version(captured).map_or(Self::int(0), fixed)
-            }
-            VersionSource::Reference(local) => {
-                if let Some(version) = self.fixed_versions.get(&local) {
-                    return fixed(*version);
-                }
-                if let Some(version) = self.version_locals.get(&local) {
-                    return self.copy(*version);
-                }
-                self.given_version(local).map_or(Self::int(0), fixed)
-            }
-        }
-    }
-
-    /// The source of the version of a reference assigned `rvalue` in this body.
-    fn assigned_source(&self, rvalue: &Rvalue) -> VersionSource {
-        rvalue_source(&self.body, self.types, rvalue, |local| {
-            self.is_hidden_place(local)
-        })
-    }
-
-    /// The hidden version captures to append to a composable closure value built from
-    /// `captures`, in the order of its hidden captures (D6 of `strong-skipping`).
-    ///
-    /// A closure that owns its captures gets copies of the versions. A borrowing closure, whose
-    /// environment lives in the creating frame, borrows the locals holding them (a constant is
-    /// put in a temporary first), as it borrows the references they describe, so a value built
-    /// in an earlier iteration of a loop reads the reference and its version as they are now.
-    fn hidden_capture_values(
-        &mut self,
-        closure: BodyId,
-        captures: &[Capture],
-        span: Span,
-    ) -> Vec<Capture> {
-        let owning = crate::identity::HiddenCaptures::owns_captures(self.file, closure);
-        let hidden: Vec<_> = self.hidden.of_body(closure).to_vec();
-        hidden
-            .into_iter()
-            .map(|hidden| {
-                let source = crate::identity::hidden_source(
-                    &self.body,
-                    self.types,
-                    &captures[hidden.capture],
-                    hidden.kind,
-                    |local| self.is_hidden_place(local),
-                );
-                let version = self.version_operand(source);
-                if owning {
-                    return Capture::Owned(version);
-                }
-                match version {
-                    Operand::Copy(place, _) | Operand::Move(place, _) => Capture::Borrowed(place),
-                    constant => {
-                        let local = self.temporary(Type::Int);
-                        self.assign(local, Rvalue::Use(constant), span);
-                        Capture::Borrowed(Place::local(local))
-                    }
-                }
-            })
-            .collect()
-    }
-
-    /// When `destination` is a reference local with a version local, a block assigning it
-    /// `value` before going to `target`, for a call whose result has that version; else
-    /// `target`.
-    fn version_after_call(&mut self, destination: &Place, target: BlockId, value: i64) -> BlockId {
-        let Some(version) = destination
-            .as_local()
-            .and_then(|local| self.version_locals.get(&local).copied())
-        else {
-            return target;
-        };
-        let block = self.new_block();
-        let span = self.span;
-        self.blocks[block.index()].statements.push(Statement {
-            kind: StatementKind::assign(Place::local(version), Rvalue::Use(Self::int(value))),
-            span,
-        });
-        self.blocks[block.index()].terminator = Terminator {
-            kind: TerminatorKind::Goto(target),
-            span,
-        };
-        block
     }
 
     // Blocks.
@@ -645,26 +439,69 @@ impl<'a> Rewriter<'a> {
                 );
                 self.regions.pop();
             }
-            StatementKind::Assign(place, mut rvalue) => {
-                self.note_assignment(&place, &rvalue);
-                // A composable closure also owns the versions of the references it borrows
-                // from (D6 of `strong-skipping`).
-                if let Rvalue::Closure { body, captures } = rvalue.as_mut() {
-                    let hidden = self.hidden_capture_values(*body, captures, span);
-                    captures.extend(hidden);
+            // A value the composition keeps for a call, in the slot at the cursor of the group
+            // open here (D10 of `composable-arguments-outlive`).
+            StatementKind::Assign(place, rvalue) if matches!(*rvalue, Rvalue::Keep(_)) => {
+                let Rvalue::Keep(operand) = *rvalue else {
+                    unreachable!("matched above")
+                };
+                let value_type = match &operand {
+                    Operand::Move(moved, _) | Operand::Copy(moved, _) => {
+                        moved.ty(&self.body, self.types)
+                    }
+                    Operand::Constant(_) => panic!("internal error: a kept constant"),
+                };
+                if let Some(local) = place.as_local() {
+                    // A value that never compares equal is always new.
+                    if self.types.is_copy(&value_type) || value_type.is_function_value() {
+                        self.sources.remove(&local);
+                    } else {
+                        self.sources.insert(local, Source::Different);
+                    }
                 }
-                let version = place
-                    .as_local()
-                    .and_then(|local| self.version_locals.get(&local).copied())
-                    .map(|version| (version, self.version_operand(self.assigned_source(&rvalue))));
+                let composer = self.composer();
+                self.operation(
+                    ComposerOperation::KeepValue(value_type.clone()),
+                    vec![composer, operand],
+                    vec![Type::Int, value_type],
+                    place,
+                    span,
+                );
+            }
+            StatementKind::Assign(place, rvalue) => {
+                self.note_assignment(&place, &rvalue);
                 self.pending.push(Statement {
                     kind: StatementKind::Assign(place, rvalue),
                     span,
                 });
-                // A reference's version is assigned beside it, so they agree on every path.
-                if let Some((version, operand)) = version {
-                    self.assign(version, Rvalue::Use(operand), span);
-                }
+            }
+            // A share of an `Rc` the call after it is given a place through (D3 of
+            // `composable-arguments-outlive`).
+            StatementKind::KeepShare(shared) => {
+                let share_type = shared.ty(&self.body, self.types);
+                let reference = Type::Reference {
+                    mutable: false,
+                    inner: Box::new(share_type.clone()),
+                };
+                let borrow = self.temporary(reference.clone());
+                self.assign(
+                    borrow,
+                    Rvalue::Borrow {
+                        mutable: false,
+                        origin: BorrowOrigin::Argument,
+                        place: shared,
+                    },
+                    span,
+                );
+                let composer = self.composer();
+                let unit = self.unit();
+                self.operation(
+                    ComposerOperation::KeepShare(share_type),
+                    vec![composer, Operand::Move(Place::local(borrow), span)],
+                    vec![Type::Int, reference],
+                    unit,
+                    span,
+                );
             }
             StatementKind::Destructure {
                 source,
@@ -674,10 +511,6 @@ impl<'a> Rewriter<'a> {
                 for (_, target) in &parts {
                     self.sources.remove(target);
                 }
-                let versions: Vec<LocalId> = parts
-                    .iter()
-                    .filter_map(|(_, target)| self.version_locals.get(target).copied())
-                    .collect();
                 self.pending.push(Statement {
                     kind: StatementKind::Destructure {
                         source,
@@ -686,9 +519,6 @@ impl<'a> Rewriter<'a> {
                     },
                     span,
                 });
-                for version in versions {
-                    self.assign(version, Rvalue::Use(Self::int(0)), span);
-                }
             }
             kind => self.pending.push(Statement { kind, span }),
         }
@@ -724,7 +554,9 @@ impl<'a> Rewriter<'a> {
                 Some(Source::TopLevelReference)
             }
             Rvalue::Use(Operand::Constant(_)) => Some(Source::Static),
-            Rvalue::Use(Operand::Copy(source, _) | Operand::Move(source, _)) => {
+            Rvalue::Use(Operand::Copy(source, _) | Operand::Move(source, _))
+            | Rvalue::WrapNullable(Operand::Copy(source, _) | Operand::Move(source, _))
+            | Rvalue::Subtype(Operand::Copy(source, _) | Operand::Move(source, _)) => {
                 self.place_source(source)
             }
             // A borrow of a top-level value, or of a part of it named by fields alone, is
@@ -743,7 +575,7 @@ impl<'a> Rewriter<'a> {
                         .projections
                         .iter()
                         .any(|projection| matches!(projection, Projection::Index(_)))
-                    && !crate::identity::crosses_var_field(&self.body, self.types, borrowed)
+                    && !crosses_var_field(&self.body, self.types, borrowed)
                 {
                     Some(Source::Static)
                 } else if borrowed.projections.len() == 1
@@ -802,13 +634,6 @@ impl<'a> Rewriter<'a> {
                 target,
                 is_compose,
             } if builtin.is_compose_runtime() => {
-                // The value a `remember` lends is permanent (D2 of `strong-skipping`).
-                let target = match target {
-                    Some(target) if builtin == BuiltinFunction::Remember => {
-                        Some(self.version_after_call(&destination, target, 1))
-                    }
-                    target => target,
-                };
                 let call = IntrinsicCall {
                     builtin,
                     arguments,
@@ -870,23 +695,14 @@ impl<'a> Rewriter<'a> {
             } if self.body.is_compose => {
                 let wrapped = self.start_call_site_group(span);
                 let words = self.change_words(&arguments, span);
-                // One version per borrowed parameter, after the change words (D4 of
-                // `strong-skipping`).
-                let versions: Vec<Operand> = arguments
-                    .iter()
-                    .zip(parameters.iter())
-                    .filter(|(_, parameter)| has_version_word(parameter))
-                    .map(|(argument, _)| self.version_operand(operand_source(argument)))
-                    .collect();
                 arguments.push(self.composer());
                 parameters.push(Type::Int);
                 parameter_kinds.push(ParameterKind::Plain);
-                for word in words.into_iter().chain(versions) {
+                for word in words {
                     arguments.push(word);
                     parameters.push(Type::Int);
                     parameter_kinds.push(ParameterKind::Plain);
                 }
-                let target = target.map(|target| self.version_after_call(&destination, target, 0));
                 if let Some(local) = destination.as_local() {
                     self.sources.remove(&local);
                 }
@@ -917,51 +733,10 @@ impl<'a> Rewriter<'a> {
                     self.end_call_site_group(target, span);
                 }
             }
-            mut kind => {
-                if let TerminatorKind::Call {
-                    callee,
-                    arguments,
-                    parameters,
-                    type_arguments,
-                    destination,
-                    target,
-                    ..
-                } = &mut kind
-                {
+            kind => {
+                if let TerminatorKind::Call { destination, .. } = &kind {
                     if let Some(local) = destination.as_local() {
                         self.sources.remove(&local);
-                    }
-                    let version = destination
-                        .as_local()
-                        .and_then(|local| self.version_locals.get(&local).copied());
-                    match (callee, version) {
-                        // A borrow of a state's contents has the state's version, read on
-                        // the same state object right before the read (D2 of
-                        // `strong-skipping`).
-                        (Callee::State(prism_mir::StateOperation::Read), Some(version)) => {
-                            let state = match &arguments[0] {
-                                Operand::Move(place, span) | Operand::Copy(place, span) => {
-                                    Operand::Copy(place.clone(), *span)
-                                }
-                                constant => constant.clone(),
-                            };
-                            let kind = prism_mir::StateOperation::kind_of(parameters);
-                            self.call_with(
-                                Callee::State(prism_mir::StateOperation::Version),
-                                vec![state],
-                                prism_mir::StateOperation::Version.parameters(kind),
-                                type_arguments.clone(),
-                                Place::local(version),
-                                span,
-                            );
-                        }
-                        (_, Some(_)) => {
-                            if let Some(next) = *target {
-                                let destination = destination.clone();
-                                *target = Some(self.version_after_call(&destination, next, 0));
-                            }
-                        }
-                        _ => {}
                     }
                 }
                 self.terminate(kind, span)
@@ -1032,6 +807,7 @@ impl<'a> Rewriter<'a> {
             };
             match source {
                 Some(Source::Static) => constants[word] |= STATIC << shift,
+                Some(Source::Different) => constants[word] |= DIFFERENT << shift,
                 Some(Source::Parameter(parameter)) => {
                     let bits = self.parameter_bits(parameter);
                     forwarded[word].push((bits, shift));
@@ -1333,21 +1109,9 @@ impl<'a> Rewriter<'a> {
                 block.statements.extend(deads.iter().cloned());
             }
         }
-        // Version locals start with no identity, so that one read on a path where its
-        // reference was never assigned is defined.
-        let mut versions: Vec<LocalId> = self.version_locals.values().copied().collect();
-        versions.sort();
-        let initial: Vec<Statement> = versions
-            .into_iter()
-            .map(|local| Statement {
-                kind: StatementKind::assign(Place::local(local), Rvalue::Use(Self::int(0))),
-                span: self.span,
-            })
-            .collect();
         let entry = &mut self.blocks[0].statements;
         let rest = std::mem::take(entry);
         entry.extend(lives);
-        entry.extend(initial);
         entry.extend(rest);
         let mut arena = Arena::new();
         for block in self.blocks {
@@ -1389,8 +1153,8 @@ impl<'a> Rewriter<'a> {
             self.current = end;
             self.goto(ret, self.span);
         } else if self.skippable {
-            let restarted = self.skippable_prologue(key.clone());
-            self.skippable_end(end, ret, restarted);
+            self.skippable_prologue(key);
+            self.skippable_end(end, ret);
         } else {
             self.compute_passed_bits();
             let composer = self.composer();
@@ -1440,70 +1204,22 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-    /// The prologue of a skippable body (D7, D8, D11), from the current block: with function
-    /// parameters, a test that each is keepable, else the replaceable path; the restart group;
-    /// each argument kept by its bits; the skip decision. Returns the `Bool` recording whether
-    /// the restart group was started, when there is a replaceable path.
-    fn skippable_prologue(&mut self, key: GroupKey) -> Option<LocalId> {
+    /// The prologue of a skippable body (D7, D8, D11), from the current block: the restart
+    /// group; each argument kept by its bits; the skip decision.
+    fn skippable_prologue(&mut self, key: GroupKey) {
         let span = self.span;
-        let functions: Vec<usize> = (0..self.declared)
-            .filter(|index| is_function_parameter(&self.declared_type(*index)))
-            .collect();
-        let versions: Vec<LocalId> = (0..self.declared)
-            .filter_map(|index| self.identity_version(index))
-            .collect();
         for index in 0..self.declared {
             self.parameter_bits(index);
-        }
-        let restarted =
-            (!functions.is_empty() || !versions.is_empty()).then(|| self.temporary(Type::Bool));
-        let replaceable = restarted.map(|_| self.new_block());
-        if let Some(replaceable) = replaceable {
-            // A borrow without identity may be of the caller's frame, which a restart could
-            // not read later: the call runs in the replaceable group (D8 of `strong-skipping`).
-            for &version in &versions {
-                let next = self.new_block();
-                self.switch(self.copy(version), vec![(0, replaceable)], next);
-                self.current = next;
-            }
-            for &index in &functions {
-                let keepable = self.temporary(Type::Bool);
-                let borrow = self.parameter_borrow(index);
-                // A plain lambda is kept by its identity when its closure is comparable and none
-                // of its versions is `0` (D6 of `comparable-borrowing-lambdas`).
-                let operation = if self.is_lambda_parameter(index) {
-                    ComposerOperation::KeepableLambda
-                } else {
-                    ComposerOperation::Keepable
-                };
-                self.operation(
-                    operation,
-                    vec![Operand::Move(Place::local(borrow), span)],
-                    vec![self.body.locals[borrow].ty.clone()],
-                    Place::local(keepable),
-                    span,
-                );
-                let next = self.new_block();
-                self.switch(self.copy(keepable), vec![(0, replaceable)], next);
-                self.current = next;
-            }
         }
         let composer = self.composer();
         let unit = self.unit();
         self.operation(
-            ComposerOperation::StartRestartGroup { key: key.clone() },
+            ComposerOperation::StartRestartGroup { key },
             vec![composer],
             vec![Type::Int],
             unit.clone(),
             span,
         );
-        if let Some(restarted) = restarted {
-            self.assign(
-                restarted,
-                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
-                span,
-            );
-        }
         // `KEEP_CHANGED` is or-ed into `dirty` for each argument that changed.
         let dirty = self.temporary(Type::Int);
         self.assign(dirty, Rvalue::Use(Self::int(0)), span);
@@ -1545,99 +1261,26 @@ impl<'a> Rewriter<'a> {
         );
         self.switch(self.copy(skipping), vec![(0, body)], skip);
         self.current = skip;
-        // The skip path drops the function values the body owns, which nothing moved yet.
-        for &index in &functions {
-            let next = self.new_block();
-            self.drop_then(Place::local(LocalId((index + 1) as u32)), next, span);
-            self.current = next;
-        }
         let composer = self.composer();
         self.operation(
             ComposerOperation::SkipToGroupEnd,
             vec![composer],
             vec![Type::Int],
-            unit.clone(),
+            unit,
             span,
         );
         let end = self.end.expect("an end");
         self.goto(end, span);
         self.current = body;
         self.goto(self.entry, span);
-        if let (Some(replaceable), Some(restarted)) = (replaceable, restarted) {
-            // An unkeepable function argument runs the call in a replaceable group of the same
-            // key, which never matches the restart group (D7).
-            self.current = replaceable;
-            let composer = self.composer();
-            self.operation(
-                ComposerOperation::StartGroup { key },
-                vec![composer],
-                vec![Type::Int],
-                unit,
-                span,
-            );
-            self.assign(
-                restarted,
-                Rvalue::Use(Operand::Constant(Constant::Bool(false))),
-                span,
-            );
-            self.compute_passed_bits();
-            self.goto(self.entry, span);
-        }
-        restarted
-    }
-
-    /// Whether declared parameter `index` is a plain function parameter, kept by its lambda's
-    /// identity (D1 of `comparable-borrowing-lambdas`).
-    fn is_lambda_parameter(&self, index: usize) -> bool {
-        let local = &self.body.locals[LocalId((index + 1) as u32)];
-        crate::stability::is_lambda_parameter(&local.ty, local.parameter_kind)
-    }
-
-    /// A shared borrow of declared parameter `index`, in a new temporary.
-    fn parameter_borrow(&mut self, index: usize) -> LocalId {
-        let ty = self.declared_type(index);
-        let borrow = self.temporary(Type::Reference {
-            mutable: false,
-            inner: Box::new(ty),
-        });
-        self.assign(
-            borrow,
-            Rvalue::Borrow {
-                mutable: false,
-                origin: BorrowOrigin::Argument,
-                place: Place::local(LocalId((index + 1) as u32)),
-            },
-            self.span,
-        );
-        borrow
-    }
-
-    /// The value of declared parameter `index` to keep in a slot: a copy, or a duplicate of a
-    /// function value, which the body keeps (D8).
-    fn kept_value(&mut self, index: usize) -> Operand {
-        let ty = self.declared_type(index);
-        if !is_function_parameter(&ty) {
-            return self.copy(LocalId((index + 1) as u32));
-        }
-        let borrow = self.parameter_borrow(index);
-        let duplicate = self.temporary(ty.clone());
-        let borrow_type = self.body.locals[borrow].ty.clone();
-        self.operation(
-            ComposerOperation::Duplicate,
-            vec![Operand::Move(Place::local(borrow), self.span)],
-            vec![borrow_type],
-            Place::local(duplicate),
-            self.span,
-        );
-        Operand::Move(Place::local(duplicate), self.span)
     }
 
     /// Keeps declared parameter `index` in the next slot of the restart group by its bits
-    /// (D8): uncertain compares it, different stores it, same and static read past the kept
-    /// slot, storing it only when there is none. Sets its bits to what the body now knows, and
-    /// or-s `KEEP_CHANGED` into `dirty` when it changed. A `Copy` value is kept by one call of
-    /// the runtime's `keep`, which makes that decision; a function value, which is duplicated
-    /// only when it is stored or compared, by a switch over its bits here.
+    /// (D8), by one call of the runtime's `keep`: uncertain compares it, different stores it,
+    /// same and static read past the kept slot, storing it only when there is none. A `Copy`
+    /// value is kept by copy and compared by `==`, a reference by its address (D8 of
+    /// `composable-arguments-outlive`). Sets its bits to what the body now knows, and or-s
+    /// `KEEP_CHANGED` into `dirty` when it changed.
     fn keep_parameter(&mut self, index: usize, dirty: LocalId) {
         let span = self.span;
         let ty = self.declared_type(index);
@@ -1655,240 +1298,44 @@ impl<'a> Rewriter<'a> {
             Rvalue::Bits(BitOperator::And, self.copy(passed), Self::int(3)),
             span,
         );
-        if self.is_lambda_parameter(index) {
-            // A plain lambda is kept by its identity, its closure and captures, in a block the
-            // runtime compares and fills (D4 and D8 of `comparable-borrowing-lambdas`).
-            let result = self.temporary(Type::Int);
-            let borrow = self.parameter_borrow(index);
-            let borrow_type = self.body.locals[borrow].ty.clone();
-            let composer = self.composer();
-            self.operation(
-                ComposerOperation::KeepLambda(ty),
-                vec![
-                    composer,
-                    Operand::Move(Place::local(borrow), span),
-                    self.copy(passed),
-                ],
-                vec![Type::Int, borrow_type, Type::Int],
-                Place::local(result),
-                span,
-            );
-            self.assign(
-                bits,
-                Rvalue::Bits(BitOperator::And, self.copy(result), Self::int(3)),
-                span,
-            );
-            self.assign(
-                dirty,
-                Rvalue::Bits(BitOperator::Or, self.copy(dirty), self.copy(result)),
-                span,
-            );
-            return;
-        }
-        if let Some(version) = self.identity_version(index) {
-            // A borrow is kept as its identity, its address and version, compared by its two
-            // words (D7 of `strong-skipping`).
-            let result = self.temporary(Type::Int);
-            let composer = self.composer();
-            self.operation(
-                ComposerOperation::Keep(ty.clone()),
-                vec![
-                    composer,
-                    self.copy(LocalId((index + 1) as u32)),
-                    self.copy(version),
-                    self.copy(passed),
-                ],
-                vec![Type::Int, ty, Type::Int, Type::Int],
-                Place::local(result),
-                span,
-            );
-            self.assign(
-                bits,
-                Rvalue::Bits(BitOperator::And, self.copy(result), Self::int(3)),
-                span,
-            );
-            self.assign(
-                dirty,
-                Rvalue::Bits(BitOperator::Or, self.copy(dirty), self.copy(result)),
-                span,
-            );
-            return;
-        }
-        if !is_function_parameter(&ty) {
-            // A borrowed state is kept as its weak handle, compared by identity (D13 of
-            // `owned-state`).
-            let (kept, value) = if crate::stability::is_borrowed_state(&ty, self.types) {
-                let kept = crate::stability::kept_type(&ty, self.types);
-                let weak = self.temporary(kept.clone());
-                let (state_kind, value_type) = state_object(&ty);
-                let parameters = prism_mir::StateOperation::Weak.parameters(state_kind);
-                self.call_with(
-                    Callee::State(prism_mir::StateOperation::Weak),
-                    vec![self.copy(LocalId((index + 1) as u32))],
-                    parameters,
-                    vec![value_type],
-                    Place::local(weak),
-                    span,
-                );
-                (kept, self.copy(weak))
-            } else {
-                (ty.clone(), self.copy(LocalId((index + 1) as u32)))
-            };
-            let result = self.temporary(Type::Int);
-            let composer = self.composer();
-            self.operation(
-                ComposerOperation::Keep(kept.clone()),
-                vec![composer, value, self.copy(passed)],
-                vec![Type::Int, kept, Type::Int],
-                Place::local(result),
-                span,
-            );
-            self.assign(
-                bits,
-                Rvalue::Bits(BitOperator::And, self.copy(result), Self::int(3)),
-                span,
-            );
-            self.assign(
-                dirty,
-                Rvalue::Bits(BitOperator::Or, self.copy(dirty), self.copy(result)),
-                span,
-            );
-            return;
-        }
-        let uncertain = self.new_block();
-        let same = self.new_block();
-        let different = self.new_block();
-        let constant = self.new_block();
-        let next = self.new_block();
-        self.switch(
-            self.copy(passed),
-            vec![
-                (UNCERTAIN as u64, uncertain),
-                (SAME as u64, same),
-                (DIFFERENT as u64, different),
-            ],
-            constant,
-        );
-        let set_bits = |rewriter: &mut Self, value: i64, changed: bool| {
-            rewriter.assign(bits, Rvalue::Use(Self::int(value)), span);
-            if changed {
-                rewriter.assign(
-                    dirty,
-                    Rvalue::Bits(
-                        BitOperator::Or,
-                        rewriter.copy(dirty),
-                        Self::int(KEEP_CHANGED),
-                    ),
-                    span,
-                );
-            }
-            rewriter.goto(next, span);
-        };
-        // Uncertain: compared through the slot type's equality.
-        self.current = uncertain;
-        let value = self.kept_value(index);
-        let result = self.temporary(Type::Bool);
+        let result = self.temporary(Type::Int);
         let composer = self.composer();
         self.operation(
-            ComposerOperation::Changed(ty.clone()),
-            vec![composer, value],
-            vec![Type::Int, ty.clone()],
+            ComposerOperation::Keep(ty.clone()),
+            vec![
+                composer,
+                self.copy(LocalId((index + 1) as u32)),
+                self.copy(passed),
+            ],
+            vec![Type::Int, ty, Type::Int],
             Place::local(result),
             span,
         );
-        let equal = self.new_block();
-        let unequal = self.new_block();
-        self.switch(self.copy(result), vec![(0, equal)], unequal);
-        self.current = equal;
-        set_bits(self, SAME, false);
-        self.current = unequal;
-        set_bits(self, DIFFERENT, true);
-        // Different: stored.
-        self.current = different;
-        self.store_parameter(index);
-        set_bits(self, DIFFERENT, true);
-        // Same and static: read past the kept slot, stored when missing.
-        for (block, value) in [(same, SAME), (constant, STATIC)] {
-            self.current = block;
-            let scratch = self.temporary(ty.clone());
-            let found = self.new_block();
-            let missing = self.new_block();
-            let composer = self.composer();
-            self.terminate(
-                TerminatorKind::Remembered {
-                    composer,
-                    slot_type: ty.clone(),
-                    destination: Place::local(scratch),
-                    found,
-                    missing,
-                },
-                span,
-            );
-            self.current = missing;
-            self.store_parameter(index);
-            self.goto(found, span);
-            self.current = found;
-            set_bits(self, value, false);
-        }
-        self.current = next;
-    }
-
-    /// Stores declared parameter `index`'s value in the slot at the cursor.
-    fn store_parameter(&mut self, index: usize) {
-        let ty = self.declared_type(index);
-        let value = self.kept_value(index);
-        let composer = self.composer();
-        let unit = self.unit();
-        self.operation(
-            ComposerOperation::SetSlot(ty.clone()),
-            vec![composer, value],
-            vec![Type::Int, ty],
-            unit,
-            self.span,
+        self.assign(
+            bits,
+            Rvalue::Bits(BitOperator::And, self.copy(result), Self::int(3)),
+            span,
+        );
+        self.assign(
+            dirty,
+            Rvalue::Bits(BitOperator::Or, self.copy(dirty), self.copy(result)),
+            span,
         );
     }
 
-    /// The end of a skippable body: its restart group ended with its restart function, or,
-    /// after the replaceable path, its replaceable group ended.
-    fn skippable_end(&mut self, end: BlockId, ret: BlockId, restarted: Option<LocalId>) {
+    /// The end of a skippable body: its restart group ended with its restart function.
+    fn skippable_end(&mut self, end: BlockId, ret: BlockId) {
         let span = self.span;
         let restart = self.appended.reserve();
-        let versioned: Vec<bool> = self.version_arguments.iter().map(Option::is_some).collect();
         let restart_body = crate::restart::restart_body(
             &self.file.bodies[self.id],
             self.id,
             &self.body,
             self.declared,
-            &versioned,
-            self.types,
             span,
         );
         self.appended.fill(restart, restart_body);
-        let end_restart = self.new_block();
         self.current = end;
-        match restarted {
-            Some(restarted) => {
-                let end_replaceable = self.new_block();
-                self.switch(
-                    self.copy(restarted),
-                    vec![(0, end_replaceable)],
-                    end_restart,
-                );
-                self.current = end_replaceable;
-                let composer = self.composer();
-                let unit = self.unit();
-                self.operation(
-                    ComposerOperation::EndGroup,
-                    vec![composer],
-                    vec![Type::Int],
-                    unit,
-                    span,
-                );
-                self.goto(ret, span);
-            }
-            None => self.goto(end_restart, span),
-        }
-        self.current = end_restart;
         let function = self.temporary(word_function());
         self.assign(
             function,
@@ -1922,61 +1369,28 @@ struct IntrinsicCall {
     span: Span,
 }
 
-/// Appends one `Int` capture local, `$version(<path>)`, per hidden version capture of the closure
-/// `body` after its captures, renumbering every later local, with the capture mode its closure
-/// takes them by (D6 of `strong-skipping`, D3 of `comparable-borrowing-lambdas`). Gives, per
-/// hidden capture, the capture local it versions, its own local and its kind.
-pub(crate) fn append_hidden_capture_locals(
-    body: &mut Body,
-    hidden: &[crate::identity::HiddenCapture],
-    owning: bool,
-) -> Vec<(LocalId, LocalId, HiddenKind)> {
-    if hidden.is_empty() {
-        return Vec::new();
-    }
-    let span = body.span;
-    let first_capture = body.argument_count + 1;
-    let first = first_capture + body.capture_count;
-    renumber_locals(body, first, hidden.len());
-    let old = std::mem::take(&mut body.locals).into_vec();
-    let mut locals = Arena::new();
-    let mut old = old.into_iter();
-    for _ in 0..first {
-        locals.alloc(old.next().expect("the arguments and the captures"));
-    }
-    let mut added = Vec::with_capacity(hidden.len());
-    for capture in hidden {
-        let captured = LocalId((first_capture + capture.capture) as u32);
-        let name = locals[captured].name.clone().unwrap_or_default();
-        let local = locals.alloc(LocalDeclaration {
-            ty: Type::Int,
-            kind: LocalKind::Capture,
-            mutable: false,
-            name: Some(format!("$version({})", name)),
-            binding: None,
-            parameter_kind: ParameterKind::Plain,
-            span,
-        });
-        added.push((captured, local, capture.kind));
-    }
-    for local in old {
-        locals.alloc(local);
-    }
-    body.locals = locals;
-    let widened = body.capture_widenings.len() == body.capture_count;
-    body.capture_count += hidden.len();
-    let mode = if owning {
-        prism_mir::CaptureMode::Owned
-    } else {
-        prism_mir::CaptureMode::Shared
+/// Whether `place` of `body` is reached through a `var` field, which any reference may write
+/// (D10 of `mutable-fields-through-references`).
+fn crosses_var_field(body: &Body, types: &TypeTable, place: &Place) -> bool {
+    let Some(mut ty) = body.locals.get(place.local).map(|local| local.ty.clone()) else {
+        return false;
     };
-    for _ in hidden {
-        body.capture_modes.push(mode);
-        if widened {
-            body.capture_widenings.push(None);
+    for projection in &place.projections {
+        if let (Projection::Field(index), Type::Struct { id, .. }) = (projection, &ty) {
+            if types
+                .struct_fields(id)
+                .and_then(|fields| fields.get(*index))
+                .is_some_and(|(_, is_var, _)| *is_var)
+            {
+                return true;
+            }
+        }
+        match prism_mir::projection_type(&ty, *projection, types) {
+            Some(next) => ty = next,
+            None => return false,
         }
     }
-    added
+    false
 }
 
 /// Renumbers every local of `body` from `first` on by `by`, in its blocks: places, operands,
@@ -2011,22 +1425,21 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         | Rvalue::Unary(_, o)
                         | Rvalue::WrapNullable(o)
                         | Rvalue::Subtype(o)
-                        | Rvalue::Attach(o)
-                        | Rvalue::PlainView(o) => operand(o, &shift),
+                        | Rvalue::Keep(o) => operand(o, &shift),
                         Rvalue::Binary(_, a, b) | Rvalue::Bits(_, a, b) => {
                             operand(a, &shift);
                             operand(b, &shift);
                         }
-                        Rvalue::Borrow { place: p, .. }
-                        | Rvalue::Discriminant(p)
-                        | Rvalue::Handle(p) => place(p, &shift),
+                        Rvalue::Borrow { place: p, .. } | Rvalue::Discriminant(p) => {
+                            place(p, &shift)
+                        }
                         Rvalue::Aggregate(_, operands) => {
                             operands.iter_mut().for_each(|o| operand(o, &shift))
                         }
                         Rvalue::Closure { captures, .. } => {
                             for capture in captures {
                                 match capture {
-                                    Capture::Borrowed(p) | Capture::Weak(p) => place(p, &shift),
+                                    Capture::Borrowed(p) | Capture::Pointer(p) => place(p, &shift),
                                     Capture::Owned(o) => operand(o, &shift),
                                 }
                             }
@@ -2043,7 +1456,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                 StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                     shift(local)
                 }
-                StatementKind::Read(p) => place(p, &shift),
+                StatementKind::Read(p) | StatementKind::KeepShare(p) => place(p, &shift),
                 StatementKind::Destructure { source, parts, .. } => {
                     shift(source);
                     for (_, target) in parts {

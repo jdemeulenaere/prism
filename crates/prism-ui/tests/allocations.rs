@@ -96,14 +96,14 @@ fn counter_screen() -> prism_runtime::FunctionValue {
         setters::set_text(text, "Count: 0").unwrap();
         k.end_group().unwrap();
         let button = node_group(k, 3, 3);
-        // A handler capturing two `Copy` values, built in the frame and registered as generated
-        // code does: equal to the one its position held, it keeps its handle and allocates
-        // nothing (D5 and D12 of `shareable-handlers`).
+        // A handler capturing two `Copy` values, built in the frame, kept and registered as
+        // generated code does: equal to the one its position held, it keeps its storage and
+        // its registration, and allocates nothing (D4 and D12 of
+        // `composable-arguments-outlive`).
         let environment = [1u64, 2u64];
         let function = framed_pair_handler(&environment);
-        let handle = unsafe { prism_compose::handlers::register(function, true) };
-        let handler =
-            setters::register(HandlerKind::Click, prism_ui::HandlerId(handle.word())).unwrap();
+        let kept = prism_compose::test_support::kept(k, function, true).unwrap();
+        let handler = unsafe { setters::register(HandlerKind::Click, kept) }.unwrap();
         let chain = ModifierMirror::encode(&[
             background(0xFF67_50A4, Shape::new(0, 50)),
             clickable(handler, true, Some(Role::Button)),

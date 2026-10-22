@@ -5,8 +5,8 @@
 //! which stands for the binding itself and is never marked or dropped. The enclosing body builds
 //! the closure value from a move or copy of each binding the typed tree records as owned, the
 //! place of each other one, whose borrow's kind is left to the borrow checker (D2 of
-//! `escaping-closures`), and the place of each state object it captures weakly, whose capture
-//! local holds a weak reference viewed in place by the body's uses (D10 of `owned-state`).
+//! `escaping-closures`), and the place each pointer capture points at, whose address the
+//! closure value holds (D7 of `composable-arguments-outlive`).
 //!
 //! A function name or variant constructor read as a value is an adapter: a closure without
 //! captures that calls the function or builds the variant (D7 of `closures`).
@@ -90,17 +90,9 @@ impl Builder<'_> {
             // A captured path of reference type (`*slot` for `slot: &mut &T`) may be re-pointed
             // as the place it stands for, as a `var` holding a reference is.
             let mutable = binding.mutable || (!whole && matches!(ty, Type::Reference { .. }));
-            // A weak capture's local holds a weak reference to the state object, which its
-            // uses view in place (D10 of `owned-state`).
-            let weak = capture.mode == TreeCaptureMode::Weak;
-            let ty = if weak {
-                Type::Struct {
-                    id: prism_typed_tree::IntrinsicStruct::WeakReference.id(),
-                    arguments: vec![ty],
-                }
-            } else {
-                ty
-            };
+            // A pointer capture's local is the durable place it points at, which others may
+            // reach too (D7 of `composable-arguments-outlive`).
+            let pointer = capture.mode == TreeCaptureMode::Pointer;
             let local = closure.add_local(LocalDeclaration {
                 ty,
                 kind: LocalKind::Capture,
@@ -115,19 +107,11 @@ impl Builder<'_> {
             // A path through a shared reference or a share reaches memory others may reach too:
             // a write through it is a write through a shared layer (D4 of
             // `mutable-fields-through-references`, D2 of `shared-references`).
-            if crosses_shared_layer(&binding.ty, &capture.projections, self.types) {
+            if pointer || crosses_shared_layer(&binding.ty, &capture.projections, self.types) {
                 closure.shared_captures.insert(local);
             }
-            if weak {
-                closure.weak_captures.insert(local);
-            }
             if whole {
-                let place = if weak {
-                    Place::local(local).project(Projection::View)
-                } else {
-                    Place::local(local)
-                };
-                closure.bindings.insert(capture.local, place);
+                closure.bindings.insert(capture.local, Place::local(local));
             } else {
                 let projections = capture.projections.iter().map(projection).collect();
                 closure
@@ -160,7 +144,7 @@ impl Builder<'_> {
                         self.record_operand_moved(&operand);
                         MirCapture::Owned(operand)
                     }
-                    TreeCaptureMode::Weak => MirCapture::Weak(place),
+                    TreeCaptureMode::Pointer => MirCapture::Pointer(place),
                     TreeCaptureMode::Copied => {
                         MirCapture::Owned(Operand::Copy(place, capture.span))
                     }
@@ -259,9 +243,6 @@ impl Builder<'_> {
         match prefix {
             Some((length, local)) => {
                 let mut place = Place::local(local);
-                if self.weak_captures.contains(&local) {
-                    place = place.project(Projection::View);
-                }
                 place.projections.extend_from_slice(&projections[length..]);
                 place
             }
@@ -463,18 +444,6 @@ impl Builder<'_> {
         let rvalue = match to {
             Type::Nullable(inner) if !matches!(from, Type::Nullable(_)) => {
                 Rvalue::WrapNullable(self.convert_operand(operand, from, inner, span))
-            }
-            // An adapter lends an attached argument to a plain parameter (D3 of
-            // `shareable-handlers`).
-            _ if from.is_attached() && !to.is_attached() => {
-                let plain = from.unattached();
-                if plain == *to {
-                    Rvalue::PlainView(operand)
-                } else {
-                    let view = self.new_temporary(plain.clone(), span);
-                    self.assign(Place::local(view), Rvalue::PlainView(operand), span);
-                    Rvalue::Subtype(Operand::Move(Place::local(view), span))
-                }
             }
             _ => Rvalue::Subtype(operand),
         };

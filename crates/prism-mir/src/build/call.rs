@@ -8,9 +8,10 @@ use crate::mir::{
 use prism_ast::{DefaultInputs, Span};
 use prism_typed_tree::ParameterKind;
 use prism_typed_tree::{
-    Argument, BorrowOrigin as TreeBorrowOrigin, BuiltinFunction, Call, Callee as TreeCallee,
-    ConstructField, DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, NominalId,
-    SafeNavigationOrigin, SpelledOperator, Type, TypeTable, TypedFile,
+    Argument, ArgumentKeep, BorrowOrigin as TreeBorrowOrigin, BuiltinFunction, Call,
+    Callee as TreeCallee, CoercionKind, ConstructField, DeclarationPath, ExpressionId,
+    ExpressionKind, FunctionItem, NominalId, SafeNavigationOrigin, SpelledOperator, Type,
+    TypeTable, TypedFile,
 };
 
 /// A receiver that a call borrows: its place is evaluated before the written arguments and
@@ -249,6 +250,22 @@ impl Builder<'_> {
                 TreeCallee::Value(_) => "<value>".to_string(),
             };
             self.record_closure_argument(value, &callee_name, index);
+            // An argument the composition keeps: a temporary or a whole owned local moved into
+            // it, or a place reached through a share it keeps (D3, D4 and D12 of
+            // `composable-arguments-outlive`).
+            match call.keep(index) {
+                Some(ArgumentKeep::Moved) => {
+                    operands[index] = Some(self.kept_argument(value));
+                    continue;
+                }
+                Some(ArgumentKeep::Share { at }) => {
+                    let operand = self.argument(value, borrowed_by_default);
+                    self.keep_share(&operand, value, at);
+                    operands[index] = Some(operand);
+                    continue;
+                }
+                _ => {}
+            }
             // A setter's value is an assignment's: evaluated in a scope of its own, whose
             // accesses end before the setter runs when it holds no borrow, so a getter lending
             // the field the setter replaces no longer holds it (D6 of
@@ -407,6 +424,119 @@ impl Builder<'_> {
         }
     }
 
+    /// The argument `value` of a reference type that the composition keeps (D4 and D12 of
+    /// `composable-arguments-outlive`): the value its borrow lends, evaluated into a temporary
+    /// and moved into the composition, which gives the reference, then the argument's
+    /// coercions.
+    fn kept_argument(&mut self, value: ExpressionId) -> Operand {
+        let expression = self.expression(value);
+        let (ty, span) = (expression.ty.clone(), expression.span);
+        match expression.kind.clone() {
+            ExpressionKind::Coerce { value: inner, kind } => {
+                let operand = self.kept_argument(inner);
+                let rvalue = match kind {
+                    CoercionKind::WrapNullable => Rvalue::WrapNullable(operand),
+                    _ => Rvalue::Subtype(operand),
+                };
+                let local = self.new_temporary(ty, span);
+                self.assign(Place::local(local), rvalue, span);
+                Operand::Move(Place::local(local), span)
+            }
+            ExpressionKind::Borrow { place, .. } => {
+                let held = match self.expression(place).kind.clone() {
+                    ExpressionKind::Temporary { value: held } => held,
+                    _ => place,
+                };
+                let held_expression = self.expression(held);
+                let (held_ty, held_span) = (held_expression.ty.clone(), held_expression.span);
+                let temporary = self.new_temporary(held_ty, held_span);
+                self.expression_into(Some(&Place::local(temporary)), held);
+                let operand = Operand::Move(Place::local(temporary), held_span);
+                let local = self.new_temporary(ty, span);
+                self.assign(Place::local(local), Rvalue::Keep(operand), span);
+                Operand::Move(Place::local(local), span)
+            }
+            _ => self.argument(value, false),
+        }
+    }
+
+    /// Keeps a share of the `Rc` the argument `value`, lowered to `operand`, reaches at the
+    /// typed-tree place `at` (D3 of `composable-arguments-outlive`): the place of the borrow
+    /// that made the operand, shortened by the steps from its typed-tree place down to `at`.
+    fn keep_share(&mut self, operand: &Operand, value: ExpressionId, at: ExpressionId) {
+        let Some(block) = self.current else {
+            return;
+        };
+        let span = self.expression(value).span;
+        // The steps between the argument's borrowed place and `at`, each one projection.
+        let mut node = value;
+        let mut steps = None;
+        loop {
+            match &self.expression(node).kind {
+                ExpressionKind::Coerce { value, .. } => node = *value,
+                ExpressionKind::Borrow { place, .. } => {
+                    let mut current = *place;
+                    let mut count = 0;
+                    while current != at {
+                        current = match &self.expression(current).kind {
+                            ExpressionKind::Field { base, .. }
+                            | ExpressionKind::Index { base, .. } => *base,
+                            ExpressionKind::Deref { pointer } => *pointer,
+                            ExpressionKind::NonNullPayload { nullable } => *nullable,
+                            _ => break,
+                        };
+                        count += 1;
+                    }
+                    if current == at {
+                        steps = Some(count);
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let Some(steps) = steps else {
+            panic!("internal error: a shared argument whose share is not on its place");
+        };
+        // The borrow that made the operand, through the coercions applied to it.
+        let mut local = match operand {
+            Operand::Move(place, _) | Operand::Copy(place, _) => place.local,
+            Operand::Constant(_) => return,
+        };
+        let statements = &self.blocks[block.0 as usize].statements;
+        let mut borrowed = None;
+        for statement in statements.iter().rev() {
+            let crate::mir::StatementKind::Assign(target, rvalue) = &statement.kind else {
+                continue;
+            };
+            if target.as_local() != Some(local) {
+                continue;
+            }
+            match rvalue.as_ref() {
+                Rvalue::Borrow { place, .. } => {
+                    borrowed = Some(place.clone());
+                    break;
+                }
+                Rvalue::Use(Operand::Move(place, _) | Operand::Copy(place, _))
+                | Rvalue::WrapNullable(Operand::Move(place, _) | Operand::Copy(place, _))
+                | Rvalue::Subtype(Operand::Move(place, _) | Operand::Copy(place, _)) => {
+                    local = place.local;
+                }
+                _ => break,
+            }
+        }
+        let Some(mut place) = borrowed else {
+            panic!("internal error: a shared argument not made by a borrow");
+        };
+        let length = place.projections.len().saturating_sub(steps);
+        place.projections.truncate(length);
+        assert!(
+            matches!(self.place_type(&place), Type::Rc(_)),
+            "internal error: the share of an argument is not an `Rc` place"
+        );
+        self.push_statement(crate::mir::StatementKind::KeepShare(place), span);
+    }
+
     /// A written argument evaluated in a scope of its own when its type holds no borrow, so the
     /// accesses taken while evaluating it end with it; otherwise as [`Self::argument`].
     fn isolated_argument(&mut self, value: ExpressionId, borrowed_by_default: bool) -> Operand {
@@ -492,8 +622,10 @@ impl Builder<'_> {
             arguments.push(Operand::Move(Place::local(borrow), span));
             parameters.push(shared(declared_earlier));
         }
+        let mut kept_slot = None;
         if let Some(slot_ty) = slot_type(&parameter_ty) {
             let slot = self.new_temporary(slot_ty.clone(), span);
+            kept_slot = Some((slot, slot_ty.clone()));
             let null = Rvalue::Use(Operand::Constant(Constant::Null(slot_ty.clone())));
             self.assign(Place::local(slot), null, span);
             let slot_reference = Type::Reference {
@@ -514,10 +646,7 @@ impl Builder<'_> {
                 inner: Box::new(declared_slot),
             });
         }
-        // The default of an `attached` parameter is a plain function value, attached here as an
-        // argument written at the call would be (D2 of `shareable-handlers`).
-        let attached = parameter_ty.is_attached().then(|| parameter_ty.clone());
-        let result = self.new_temporary(parameter_ty.unattached(), span);
+        let result = self.new_temporary(parameter_ty.clone(), span);
         let callee = Callee::Default {
             function: function.clone(),
             parameter: index - usize::from(call.has_receiver) - usize::from(call.has_context),
@@ -535,24 +664,28 @@ impl Builder<'_> {
             true,
             span,
         );
-        let Some(attached) = attached else {
-            return Operand::Move(Place::local(result), span);
-        };
-        if self.current.is_none() {
-            return Operand::Constant(Constant::Unit);
+        // The default of a reference parameter of a composable lives in its slot, which the
+        // composition keeps; the argument borrows the slot's payload where it is kept (D4 of
+        // `composable-arguments-outlive`).
+        match (call.keep(index), kept_slot) {
+            (Some(ArgumentKeep::Moved), Some((slot, slot_ty))) if self.current.is_some() => {
+                let kept = self.new_temporary(shared(slot_ty), span);
+                let operand = Operand::Move(Place::local(slot), span);
+                self.assign(Place::local(kept), Rvalue::Keep(operand), span);
+                let argument = self.new_temporary(parameter_ty, span);
+                let place = Place::local(kept)
+                    .project(Projection::Deref)
+                    .project(Projection::Payload);
+                let rvalue = Rvalue::Borrow {
+                    mutable: false,
+                    origin: BorrowOrigin::Argument,
+                    place,
+                };
+                self.assign(Place::local(argument), rvalue, span);
+                Operand::Move(Place::local(argument), span)
+            }
+            _ => Operand::Move(Place::local(result), span),
         }
-        let handle = self.new_temporary(attached.clone(), span);
-        let operand = Operand::Move(Place::local(result), span);
-        self.record_operand_moved(&operand);
-        self.attach_value(
-            Some(&Place::local(handle)),
-            None,
-            operand,
-            &attached,
-            false,
-            span,
-        );
-        Operand::Move(Place::local(handle), span)
     }
 
     /// A construction of struct `structure` leaving fields out (D2 of `struct-field-defaults`):
@@ -762,8 +895,7 @@ impl<'a> Builder<'a> {
         };
         let mut builder = Builder::new(file, types, bodies, tree, id, owner, span);
         builder.type_parameters = function.type_parameters.clone();
-        // The default of an `attached` parameter is the plain function value the call attaches.
-        builder.set_return_type(parameter_ty.unattached(), span);
+        builder.set_return_type(parameter_ty.clone(), span);
         let declared_inputs = function
             .default_inputs
             .get(index)

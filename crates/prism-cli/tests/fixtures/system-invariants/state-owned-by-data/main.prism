@@ -14,18 +14,21 @@ fun remove(tasks: &MutableState<List<Task>>, id: Int) {
     while (tasks.value[index].id != id) { index += 1 }
     tasks.value.removeAt(index)
 }
-compose fun TaskRow(task: &Task, tasks: &MutableState<List<Task>>) {
+// A row reads its task from the list by index, so that the task's state is owned by the list
+// alone and freed with the element (no task is shared).
+compose fun TaskRow(tasks: &MutableState<List<Task>>, index: Int) {
+    val task = &tasks.value[index]
     val id = task.id
     Row {
-        Checkbox(checked = task.done.value, onCheckedChange = { task.done.value = it })
+        Checkbox(checked = task.done.value, onCheckedChange = { tasks.value[index].done.value = it })
         Button(onClick = { remove(tasks, id) }) { Text("remove $id") }
     }
 }
 compose fun Tasks() {
     val tasks = remember { mutableStateOf(listOf(Task(1, mutableStateOf(true)), Task(2, mutableStateOf(false)))) }
     Column {
-        for (task in tasks.value) {
-            key(task.id) { TaskRow(task, tasks) }
+        for (index in tasks.value.indices) {
+            key(tasks.value[index].id) { TaskRow(tasks, index) }
         }
     }
 }

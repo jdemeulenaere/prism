@@ -115,6 +115,35 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether the move `event` moves a value into a temporary that a composable call keeps
+    /// (D4 of `composable-arguments-outlive`): `_t = move x`, then `keep move _t`.
+    fn kept_move(&self, event: Event) -> bool {
+        let location = self.data.event_location(event);
+        let Some(statement) = self.body.blocks[location.block]
+            .statements
+            .get(location.statement)
+        else {
+            return false;
+        };
+        let StatementKind::Assign(destination, _) = &statement.kind else {
+            return false;
+        };
+        let Some(temporary) = destination.as_local() else {
+            return false;
+        };
+        self.body.blocks[location.block].statements[location.statement + 1..]
+            .iter()
+            .any(|later| {
+                matches!(
+                    &later.kind,
+                    StatementKind::Assign(_, rvalue) if matches!(
+                        rvalue.as_ref(),
+                        Rvalue::Keep(operand) if operand.place().is_some_and(|place| place.local == temporary)
+                    )
+                )
+            })
+    }
+
     fn error(
         &self,
         path: MovePathId,
@@ -252,6 +281,19 @@ impl Checker<'_> {
                 name
             ));
         }
+        let mut notes = vec![format!("'{}' has type '{}', which is not 'Copy'", name, ty)];
+        // A composable keeps what it is given, so a local given to one is moved into the
+        // composition (D4 of `composable-arguments-outlive`).
+        if moves.iter().any(|event| self.kept_move(*event)) {
+            notes.push("a composable keeps what it is given: the composition owns the value from the call on".to_string());
+            helps.insert(
+                0,
+                format!(
+                    "to give one value to several composables, remember it: 'val {} = remember {{ ... }}'",
+                    name
+                ),
+            );
+        }
         BorrowError {
             kind: BorrowErrorKind::UseAfterMove {
                 name: name.clone(),
@@ -259,7 +301,7 @@ impl Checker<'_> {
             },
             primary,
             related,
-            notes: vec![format!("'{}' has type '{}', which is not 'Copy'", name, ty)],
+            notes,
             helps,
         }
     }

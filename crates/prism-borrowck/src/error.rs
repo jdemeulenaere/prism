@@ -72,23 +72,6 @@ pub enum BorrowErrorKind {
         parameter: Option<String>,
         reason: UntiedReason,
     },
-    /// `E5010`: a value attached to the composition escapes elsewhere than to an `attached`
-    /// parameter (D9 and D24 of `owned-state`); `holder` says what holds it.
-    AttachedFunctionEscapes { holder: AttachedHolder },
-}
-
-/// What attaches an escaping value to the composition (D9 and D24 of `owned-state`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachedHolder {
-    /// The value of an `attached` parameter, named `name`.
-    Parameter(Option<String>),
-    /// A closure capturing the state `name` weakly.
-    Closure(Option<String>),
-    /// A composition whose content captures the state `name` weakly.
-    Composition(Option<String>),
-    /// An attached value made for a call outside composable code, or a composition holding
-    /// one, when `composition` (D8 of `shareable-handlers`).
-    Registration { composition: bool },
 }
 
 /// What makes an escaping function value hold a borrow (D6 of `escaping-closures`).
@@ -109,6 +92,18 @@ pub enum EscapingHolder {
     },
     /// A function value holding a borrow of `borrowed`.
     Borrow(Option<String>),
+    /// A value holding a borrow of a value the composition keeps for a call (D12 of
+    /// `composable-arguments-outlive`).
+    Kept,
+    /// A keeper (a `Composition`, a `Modifier`) holding a borrow of `borrowed`, which made it
+    /// (D12 and D13 of `composable-arguments-outlive`).
+    Keeper {
+        keeper: String,
+        borrowed: Option<String>,
+    },
+    /// A `remember` calculation's result holding a borrow of what the calculation captures,
+    /// which the remembered slot would keep past it (D12 of `composable-arguments-outlive`).
+    Remembered,
 }
 
 /// What a dangling returned borrow borrows.
@@ -180,7 +175,6 @@ impl BorrowError {
             BorrowErrorKind::EscapingClosure { .. } => "E5007",
             BorrowErrorKind::DanglingBorrowReturn { .. } => "E5008",
             BorrowErrorKind::UntiedBorrowReturn { .. } => "E5009",
-            BorrowErrorKind::AttachedFunctionEscapes { .. } => "E5010",
         }
     }
 
@@ -247,6 +241,25 @@ impl BorrowError {
                         "a function value that holds a borrow of {} cannot escape",
                         quoted(name)
                     ),
+                    EscapingHolder::Kept => {
+                        "a value holding what the composition keeps for a call cannot escape"
+                            .to_string()
+                    }
+                    EscapingHolder::Keeper {
+                        keeper,
+                        borrowed: Some(borrowed),
+                    } => format!(
+                        "a value of '{}' that holds a borrow of '{}' cannot escape",
+                        keeper, borrowed
+                    ),
+                    EscapingHolder::Keeper {
+                        keeper,
+                        borrowed: None,
+                    } => format!("a value of '{}' that holds a borrow cannot escape", keeper),
+                    EscapingHolder::Remembered => {
+                        "a remembered value cannot hold a borrow of what its calculation captures"
+                            .to_string()
+                    }
                 }
             }
             BorrowErrorKind::DanglingBorrowReturn { borrowed, .. } => {
@@ -264,29 +277,6 @@ impl BorrowError {
                     }
                     Borrowed::StateValue => {
                         "cannot return a borrow of a state's value from a function that is not composable"
-                            .to_string()
-                    }
-                }
-            }
-            BorrowErrorKind::AttachedFunctionEscapes { holder } => {
-                return match holder {
-                    AttachedHolder::Parameter(name) => format!(
-                        "the attached parameter {} cannot escape: an attached function value is kept only by the composition",
-                        quoted(name)
-                    ),
-                    AttachedHolder::Closure(name) => format!(
-                        "a closure that captures {} weakly cannot escape: an attached function value is kept only by the composition",
-                        quoted(name)
-                    ),
-                    AttachedHolder::Composition(name) => format!(
-                        "a composition whose content captures {} weakly cannot be stored here",
-                        quoted(name)
-                    ),
-                    AttachedHolder::Registration { composition: false } => {
-                        "the handler made for this call cannot escape: an attached function value is kept only by the composition".to_string()
-                    }
-                    AttachedHolder::Registration { composition: true } => {
-                        "a composition holding a handler made for a call cannot be stored here"
                             .to_string()
                     }
                 }

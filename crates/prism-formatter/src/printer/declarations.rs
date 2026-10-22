@@ -272,9 +272,6 @@ impl<'a> Printer<'a> {
         if function.is_operator {
             parts.push(text("operator "));
         }
-        if function.is_capture {
-            parts.push(text("capture "));
-        }
         if function.is_compose {
             parts.push(text("compose "));
         }
@@ -548,10 +545,17 @@ impl<'a> Printer<'a> {
                     concat(vec![inner, text("?")])
                 }
             }
-            TypeKind::Reference { mutable, inner } => concat(vec![
-                text(if *mutable { "&mut " } else { "&" }),
-                self.ty(inner),
-            ]),
+            // `&(User.() -> Unit)`: without parentheses the reference would read as the
+            // function type's receiver.
+            TypeKind::Reference { mutable, inner } => {
+                let prefix = text(if *mutable { "&mut " } else { "&" });
+                match &inner.kind {
+                    TypeKind::Function {
+                        receiver: Some(_), ..
+                    } => concat(vec![prefix, text("("), self.ty(inner), text(")")]),
+                    _ => concat(vec![prefix, self.ty(inner)]),
+                }
+            }
             TypeKind::Unit => text("()"),
             TypeKind::Function {
                 is_compose,

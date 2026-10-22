@@ -172,13 +172,6 @@ enum Adjustment {
         mutable: bool,
         origin: BorrowOrigin,
     },
-    /// A plain function value given where an attached one is expected (an `attached`
-    /// parameter): moved into a registration that gives its handle (D2 of
-    /// `shareable-handlers`).
-    Attach,
-    /// An attached value given where a plain function value is expected: lent as a plain view
-    /// that calls it (D3 of `shareable-handlers`).
-    PlainView,
 }
 
 /// Where a value is checked against an expected type, which decides the implicit borrows
@@ -995,14 +988,6 @@ impl TypeChecker {
                 let compose_function =
                     matches!(declaration, Declaration::Function(f) if f.is_compose);
                 let function = matches!(declaration, Declaration::Function(_));
-                // The composition takes what is given for an `attached` parameter, which MIR
-                // knows only of written arguments (D8 of `shareable-handlers`).
-                let attached_default = match declaration {
-                    Declaration::Function(f) => f.params.iter().any(|parameter| {
-                        parameter.kind.is_attached() && parameter.default_value.is_some()
-                    }),
-                    _ => false,
-                };
                 let problem = match name {
                     _ if repeated => Some(format!("'@{}' is written twice", name)),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION if !compose_function => Some(format!(
@@ -1020,10 +1005,6 @@ impl TypeChecker {
                             name
                         ))
                     }
-                    prism_ast::DRIVES_COMPOSITION_ANNOTATION if attached_default => Some(format!(
-                        "a function annotated '@{}' gives no default value to an 'attached' parameter: the composition takes the content written at the call",
-                        name
-                    )),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION
                     | prism_ast::KEEPER_ANNOTATION
                     | prism_ast::DRIVES_COMPOSITION_ANNOTATION => None,
@@ -1298,62 +1279,6 @@ impl TypeChecker {
         }
     }
 
-    /// Wraps the plain function value `id` in an `attach` coercion to the attached function
-    /// type of `expected` (itself, or the one under its nullable), converting it to that type's
-    /// plain form first (D2 of `shareable-handlers`). Whether a composition takes it is decided
-    /// with the call ([`Self::mark_taken`]).
-    fn attach(&mut self, id: ExpressionId, expected: &Type) -> ExpressionId {
-        let attached = match expected {
-            Type::Nullable(inner) => inner.as_ref().clone(),
-            other => other.clone(),
-        };
-        let id = self.coerce_to(id, &attached.unattached());
-        let span = self.builder.span_of(id);
-        let kind = ExpressionKind::Coerce {
-            value: id,
-            kind: CoercionKind::Attach { taken: false },
-        };
-        self.add(kind, attached, span)
-    }
-
-    /// Wraps the attached value `id` in a `plain view` coercion to its plain function type (D3
-    /// of `shareable-handlers`).
-    fn plain_view(&mut self, id: ExpressionId) -> ExpressionId {
-        let (plain, span) = (self.ty(id).unattached(), self.builder.span_of(id));
-        let kind = ExpressionKind::Coerce {
-            value: id,
-            kind: CoercionKind::PlainView,
-        };
-        self.add(kind, plain, span)
-    }
-
-    /// Marks the `attach` coercions of `arguments`, the arguments of a call of a function
-    /// annotated `@DrivesComposition`, as taken by the composition the callee drives (D8 of
-    /// `shareable-handlers`).
-    fn mark_taken(&mut self, arguments: &[Argument]) {
-        for argument in arguments {
-            let Argument::Written(mut id) = argument else {
-                continue;
-            };
-            loop {
-                match self.builder.kind(id).clone() {
-                    ExpressionKind::Coerce {
-                        value,
-                        kind: CoercionKind::Attach { .. },
-                    } => {
-                        self.builder.expression_mut(id).kind = ExpressionKind::Coerce {
-                            value,
-                            kind: CoercionKind::Attach { taken: true },
-                        };
-                        break;
-                    }
-                    ExpressionKind::Coerce { value, .. } => id = value,
-                    _ => break,
-                }
-            }
-        }
-    }
-
     /// Whether the node `id`, of the function type (or nullable of one) `found`, may be used as
     /// an `expected` (D8 of `closures`). Any value converts in place. A named function or
     /// variant constructor, which MIR lowers as an adapter closure, converts its own parameters
@@ -1375,9 +1300,7 @@ impl TypeChecker {
             return false;
         }
         let (
-            Type::Fn {
-                params, kinds, ret, ..
-            },
+            Type::Fn { params, ret, .. },
             Type::Fn {
                 params: expected_params,
                 ret: expected_ret,
@@ -1390,18 +1313,10 @@ impl TypeChecker {
         let adapts = |from: &Type, to: &Type| {
             !(from.is_function_value() || to.is_function_value()) || from.converts_in_place(to)
         };
-        // An adapter lends an attached argument to a plain parameter through a plain view (D3
-        // of `shareable-handlers`).
-        let lends = |from: &Type, to: &Type, kind: ParameterKind| {
-            kind == ParameterKind::Plain
-                && from.is_attached()
-                && from.unattached().converts_in_place(to)
-        };
         expected_params
             .iter()
             .zip(params)
-            .zip(kinds)
-            .all(|((from, to), kind)| adapts(from, to) || lends(from, to, *kind))
+            .all(|(from, to)| adapts(from, to))
             && adapts(ret, expected_ret)
     }
 
@@ -1747,13 +1662,12 @@ impl TypeChecker {
                     params
                         .iter()
                         .zip(parameter_kinds)
-                        .map(|(p, kind)| self.lower_type(p).of_parameter(*kind)),
+                        .map(|(p, _)| self.lower_type(p)),
                 );
                 flags.extend(parameter_kinds.iter().copied());
                 Type::Fn {
                     is_compose: *is_compose,
                     receiver: receiver.is_some(),
-                    attached: false,
                     params: lowered,
                     kinds: flags,
                     ret: Box::new(self.lower_type(return_type)),
@@ -1847,7 +1761,6 @@ impl TypeChecker {
                             Type::Fn {
                                 is_compose: self.is_in_compose(),
                                 receiver: receiver.is_some(),
-                                attached: false,
                                 kinds: vec![ParameterKind::Plain; params.len()],
                                 params,
                                 ret: Box::new(ret),
@@ -2468,7 +2381,6 @@ impl TypeChecker {
                     visibility,
                     kind,
                     is_compose,
-                    is_capture,
                     is_operator,
                     drives_composition,
                     receiver,
@@ -2481,10 +2393,7 @@ impl TypeChecker {
                     let type_parameters = type_parameters_from_abi(type_parameters);
                     let param_types = params
                         .iter()
-                        .map(|parameter| {
-                            type_from_abi(&parameter.ty, &type_parameters)
-                                .of_parameter(parameter.kind)
-                        })
+                        .map(|parameter| type_from_abi(&parameter.ty, &type_parameters))
                         .collect();
                     let param_names = params.iter().map(|p| p.name.clone()).collect();
                     let defaults = params
@@ -2494,7 +2403,6 @@ impl TypeChecker {
                     let fn_ty = Type::Fn {
                         is_compose: *is_compose,
                         receiver: false,
-                        attached: false,
                         params: param_types,
                         kinds: params.iter().map(|p| p.kind).collect(),
                         ret: Box::new(type_from_abi(return_type, &type_parameters)),
@@ -2524,13 +2432,6 @@ impl TypeChecker {
                                 continue;
                             };
                             let receiver_ty = type_from_abi(&receiver.ty, &type_parameters);
-                            // A capture function the catalog lists makes its receiver type
-                            // captured weakly (D12 of `owned-state`).
-                            if *is_capture && entry.signature.contains(" intrinsic capture fun ") {
-                                if let Type::Struct { id, .. } = &receiver_ty {
-                                    self.types.insert_capture_function(id.clone());
-                                }
-                            }
                             let key = (ReceiverKey::of(&receiver_ty), name.clone());
                             self.members.entry(key).or_insert(Extension {
                                 mode: receiver.mode,
@@ -3351,9 +3252,6 @@ impl TypeChecker {
         let receiver = f.receiver.as_ref().expect("an extension has a receiver");
         let text = crate::intrinsics::declaration_text(f);
         let constructor = crate::intrinsics::constructor_name(&receiver.ty);
-        if f.is_capture && !self.check_capture_function(f, constructor) {
-            return;
-        }
         let Some(entry) = self.check_intrinsic(constructor, &f.name, &text, f.span) else {
             return;
         };
@@ -3361,13 +3259,6 @@ impl TypeChecker {
             c.check_annotation_names(&receiver.ty);
             c.lower_type(&receiver.ty)
         });
-        // The compiler finds a type's capture function through its declarations, never by
-        // its name (D12 of `owned-state`).
-        if f.is_capture && entry.signature == text {
-            if let Type::Struct { id, .. } = &receiver_ty {
-                self.types.insert_capture_function(id.clone());
-            }
-        }
         let symbol = self.function_symbol(f);
         let key = (ReceiverKey::of(&receiver_ty), f.name.clone());
         self.members.insert(
@@ -3384,46 +3275,6 @@ impl TypeChecker {
                 is_operator: f.is_operator,
             },
         );
-    }
-
-    /// Reports `E4029` for the `capture` declaration `f` on the receiver type constructor
-    /// `constructor` when the catalog lists no capture function there, or when it takes
-    /// parameters (D12 of `owned-state`); other shapes differ from the catalog's text, which
-    /// `check_intrinsic` reports. Gives whether it reported nothing.
-    fn check_capture_function(&mut self, f: &FunctionDecl, constructor: Option<&str>) -> bool {
-        let listed = crate::intrinsics::lookup(&self.module_path, constructor, &f.name)
-            .is_some_and(|entry| entry.signature.contains(" intrinsic capture fun "));
-        if !listed {
-            self.errors.push(TypeError::InvalidLibraryDeclaration {
-                message: format!(
-                    "the compiler provides no capture function for '{}' in '/{}'",
-                    constructor.unwrap_or("?"),
-                    self.module_path
-                ),
-                help: Some(
-                    "a capture function is the compiler's: one per type it captures weakly, declared in that type's module".to_string(),
-                ),
-                span: f.span,
-            });
-            return false;
-        }
-        if !f.params.is_empty() {
-            self.errors.push(TypeError::InvalidLibraryDeclaration {
-                message: format!(
-                    "a capture function takes no parameters, but '{}' takes {}",
-                    f.name,
-                    f.params.len()
-                ),
-                help: Some(format!(
-                    "declare it as '{}'",
-                    crate::intrinsics::lookup(&self.module_path, constructor, &f.name)
-                        .map_or("", |entry| entry.signature)
-                )),
-                span: f.span,
-            });
-            return false;
-        }
-        true
     }
 
     /// Registers the intrinsic property `p` of a library file as a member of its receiver type
@@ -3583,7 +3434,6 @@ impl TypeChecker {
         let fn_ty = Type::Fn {
             is_compose: f.is_compose,
             receiver: false,
-            attached: false,
             params,
             kinds: f.params.iter().map(|p| p.kind).collect(),
             ret: Box::new(ret),
@@ -3610,8 +3460,7 @@ impl TypeChecker {
         if p.is_vararg && ty != Type::Error {
             Type::List(Box::new(ty))
         } else {
-            // A parameter declared `attached` holds a handle (D1 of `shareable-handlers`).
-            ty.of_parameter(p.kind)
+            ty
         }
     }
 
@@ -3939,14 +3788,27 @@ impl TypeChecker {
         &mut self,
         previous: BodyBuilder,
         kind: BodyKind,
+        composable: bool,
         span: Span,
         item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
     ) {
         let built = std::mem::replace(&mut self.builder, previous);
         let has_closures = built.has_closures();
         let mut built = built.finish();
+        // How the arguments of composables outlive them, which the captures of the closures
+        // the composition keeps follow (D6 of `composable-arguments-outlive`).
+        let durability = (composable || has_closures).then(|| {
+            let (durability, errors) = crate::durability::decide_durability(
+                &mut built,
+                &self.types,
+                composable,
+                &self.drives_composition,
+            );
+            self.errors.extend(errors);
+            durability
+        });
         if has_closures {
-            let errors = decide_captures(&mut built, &self.types, kind);
+            let errors = decide_captures(&mut built, &self.types, kind, durability.as_ref());
             self.errors.extend(errors);
         }
         let body = self.file.bodies.alloc(built);
@@ -4026,7 +3888,7 @@ impl TypeChecker {
         let has_closures = built.has_closures();
         let mut built = built.finish();
         if has_closures {
-            let errors = decide_captures(&mut built, &self.types, BodyKind::Function);
+            let errors = decide_captures(&mut built, &self.types, BodyKind::Function, None);
             self.errors.extend(errors);
         }
         let body = self.file.bodies.alloc(built);
@@ -4059,7 +3921,7 @@ impl TypeChecker {
         };
         self.builder.body_mut().value = Some(value);
         let path = DeclarationPath::new(self.module_path.clone(), &v.name);
-        self.finish_body(previous, BodyKind::TopLevelValue, v.span, |body| {
+        self.finish_body(previous, BodyKind::TopLevelValue, false, v.span, |body| {
             Item::Value(ValueItem {
                 path,
                 visibility: v.visibility,
@@ -4301,9 +4163,7 @@ impl TypeChecker {
             // groups, so it is never a composable context (D17 of `compose-transform`).
             self.push_compose_context(false);
             let saved_in_default = std::mem::replace(&mut self.in_default, true);
-            // The default of an `attached` parameter is a plain function value, attached at
-            // the call as an argument written there would be (D2 of `shareable-handlers`).
-            let default_ty = p_ty.unattached();
+            let default_ty = p_ty.clone();
             let default = p.default_value.as_ref().map(|default| {
                 self.with_consuming(true, |c| {
                     c.check_argument(default, &default_ty, Origin::Value)
@@ -4380,7 +4240,6 @@ impl TypeChecker {
                         let inferred = Type::Fn {
                             is_compose: f.is_compose,
                             receiver: false,
-                            attached: false,
                             params: f.params.iter().map(|p| self.parameter_type(p)).collect(),
                             kinds: f.params.iter().map(|p| p.kind).collect(),
                             ret: Box::new(expr_ty),
@@ -4434,7 +4293,7 @@ impl TypeChecker {
             .zip(receiver_ty)
             .map(|(receiver, ty)| (receiver.mode, ty));
         let type_parameters = self.type_parameter_scope.clone();
-        self.finish_body(previous, BodyKind::Function, f.span, |body| {
+        self.finish_body(previous, BodyKind::Function, f.is_compose, f.span, |body| {
             Item::Function(FunctionItem {
                 path,
                 visibility: f.visibility,
@@ -4706,7 +4565,6 @@ impl TypeChecker {
             if let Type::Fn {
                 is_compose,
                 receiver: expected_receiver,
-                attached,
                 params: exp_params,
                 kinds: exp_kinds,
                 ret: exp_ret,
@@ -4723,13 +4581,6 @@ impl TypeChecker {
                     ClosureReturn::Expected(exp_ret),
                     expr.span,
                 );
-                // A closure given to an `attached` parameter is attached there (D2 of
-                // `shareable-handlers`).
-                let closure = if *attached {
-                    self.attach(closure, function_type)
-                } else {
-                    closure
-                };
                 return if nullable {
                     self.coerce_to(closure, expected)
                 } else {
@@ -4941,7 +4792,6 @@ impl TypeChecker {
         let ty = Type::Fn {
             is_compose,
             receiver,
-            attached: false,
             params: exp_params.to_vec(),
             kinds: (0..exp_params.len())
                 .map(|index| exp_kinds.get(index).copied().unwrap_or_default())
@@ -7540,7 +7390,6 @@ impl TypeChecker {
         params.push(Type::Fn {
             is_compose: false,
             receiver: false,
-            attached: false,
             params: Vec::new(),
             kinds: Vec::new(),
             ret: Box::new(value_parameter.as_type()),
@@ -7601,6 +7450,7 @@ impl TypeChecker {
                     has_context: false,
                     is_compose: true,
                     operator: None,
+                    keeps: Vec::new(),
                 };
                 self.add(ExpressionKind::Call(call), ty, span)
             }
@@ -7669,6 +7519,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         self.add(ExpressionKind::Call(call), Type::Unit, span)
     }
@@ -7753,6 +7604,7 @@ impl TypeChecker {
                     has_context: false,
                     is_compose: false,
                     operator: None,
+                    keeps: Vec::new(),
                 };
                 self.add(ExpressionKind::Call(call), ty, span)
             }
@@ -8490,7 +8342,6 @@ impl TypeChecker {
                     Callee::External(path)
                 } else if self.drives_composition.contains(&path) {
                     self.reject_driving_call(&path, span);
-                    self.mark_taken(&arguments);
                     Callee::Function(path)
                 } else {
                     Callee::Function(path)
@@ -8506,6 +8357,7 @@ impl TypeChecker {
                     has_context,
                     is_compose,
                     operator: None,
+                    keeps: Vec::new(),
                 };
                 self.builder
                     .replace(callee_node, ExpressionKind::Call(call), ret, span);
@@ -8552,6 +8404,7 @@ impl TypeChecker {
                     has_context: false,
                     is_compose,
                     operator: None,
+                    keeps: Vec::new(),
                 };
                 self.add(ExpressionKind::Call(call), ret, span)
             }
@@ -9418,6 +9271,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         self.add(ExpressionKind::Call(call), contents, span)
     }
@@ -9877,7 +9731,6 @@ impl TypeChecker {
                         let path = extension.path(member);
                         if self.drives_composition.contains(&path) {
                             self.reject_driving_call(&path, span);
-                            self.mark_taken(&all_arguments);
                         }
                         Callee::Function(path)
                     }
@@ -9904,6 +9757,7 @@ impl TypeChecker {
                     has_context,
                     is_compose,
                     operator: None,
+                    keeps: Vec::new(),
                 };
                 self.add(ExpressionKind::Call(call), ret, span)
             }
@@ -10517,6 +10371,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         let node = self.add(
             ExpressionKind::Call(construction),
@@ -10779,37 +10634,6 @@ impl TypeChecker {
     /// nullable view, or by copying a `Copy` value out of borrows. Reports nothing.
     fn coerce(&self, found: &Type, expected: &Type, site: Site) -> Coercion {
         let is_place = matches!(site, Site::Argument { is_place: true });
-        // A function value and an attached one differ in representation: a plain value given
-        // for an attached one is attached, an attached one given for a plain one lent through
-        // a plain view (D2 and D3 of `shareable-handlers`).
-        let expected_function = match expected {
-            Type::Nullable(inner) => inner.as_ref(),
-            other => other,
-        };
-        if expected_function.is_attached()
-            && matches!(
-                found,
-                Type::Fn {
-                    attached: false,
-                    ..
-                }
-            )
-            && found.is_assignable_to(&expected_function.unattached())
-        {
-            return Coercion::Fits(Adjustment::Attach);
-        }
-        if found.is_attached()
-            && matches!(
-                expected_function,
-                Type::Fn {
-                    attached: false,
-                    ..
-                }
-            )
-            && found.unattached().is_assignable_to(expected_function)
-        {
-            return Coercion::Fits(Adjustment::PlainView);
-        }
         if found.is_assignable_to(expected) {
             return Coercion::Fits(
                 if is_place && matches!(found, Type::Reference { mutable: true, .. }) {
@@ -10905,11 +10729,6 @@ impl TypeChecker {
         // is lent unchanged, since references are invariant.
         let converted_to = match coercion {
             Coercion::Fits(Adjustment::None) => Some(expected.clone()),
-            // An attached value is made from the plain value it fits.
-            Coercion::Fits(Adjustment::Attach) => Some(match expected {
-                Type::Nullable(inner) => inner.unattached(),
-                other => other.unattached(),
-            }),
             Coercion::Fits(Adjustment::BorrowTemporary) => {
                 Some(temporary_referent(&found, expected))
             }
@@ -10939,17 +10758,6 @@ impl TypeChecker {
                     self.consume(found_id)
                 } else {
                     found_id
-                };
-                self.coerce_to(id, expected)
-            }
-            Coercion::Fits(adjustment @ (Adjustment::Attach | Adjustment::PlainView)) => {
-                if deferred_move {
-                    self.check_move_source(expr, &found);
-                }
-                let id = self.consume(found_id);
-                let id = match adjustment {
-                    Adjustment::Attach => self.attach(id, expected),
-                    _ => self.plain_view(id),
                 };
                 self.coerce_to(id, expected)
             }
@@ -11113,14 +10921,6 @@ impl TypeChecker {
                 self.borrow(mutable, BorrowOrigin::Argument, referent)
             }
             Adjustment::NullableView => self.nullable_view_chain(found_id),
-            Adjustment::Attach => {
-                let id = self.consume(found_id);
-                self.attach(id, expected)
-            }
-            Adjustment::PlainView => {
-                let id = self.consume(found_id);
-                self.plain_view(id)
-            }
             Adjustment::BoxContents {
                 steps,
                 through_nullable,
@@ -11432,6 +11232,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         let call = self.add(ExpressionKind::Call(call), cloned, span);
         if nullable {
@@ -11481,6 +11282,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         self.add(ExpressionKind::Call(call), result, span)
     }
@@ -11511,6 +11313,7 @@ impl TypeChecker {
             has_context: false,
             is_compose: false,
             operator: None,
+            keeps: Vec::new(),
         };
         self.add(ExpressionKind::Call(call), result, span)
     }
@@ -13661,7 +13464,6 @@ mod tests {
                     visibility: Visibility::Public,
                     kind: prism_abi::FunctionKind::Prism,
                     is_compose: false,
-                    is_capture: false,
                     is_operator: false,
                     drives_composition: false,
                     receiver: None,
@@ -13692,7 +13494,6 @@ mod tests {
                     visibility: Visibility::Package,
                     kind: prism_abi::FunctionKind::Prism,
                     is_compose: false,
-                    is_capture: false,
                     is_operator: false,
                     drives_composition: false,
                     receiver: None,

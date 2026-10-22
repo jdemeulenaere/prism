@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+compose fun Show(t: &MutableState<Int>, onShow: &() -> Unit) {
+    println("show ${t.value}")
+    onShow()
+}
+compose fun Pair(n: Int, t: &MutableState<Int>) {
+    println("pair")
+    Show(t) { println("callback $n") }
+}
+fun main() {
+    val t = mutableStateOf(0)
+    val c = composition { Pair(1, t) }
+    t.value = 1
+    println(c.recompose())
+}

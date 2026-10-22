@@ -1,9 +1,0 @@
-// expect: ok
-fun keep(f: attached () -> Unit) {}
-fun twice(onClick: attached () -> Unit) {
-    val again = onClick
-    keep(onClick)
-    keep(again)
-    onClick()
-    again()
-}

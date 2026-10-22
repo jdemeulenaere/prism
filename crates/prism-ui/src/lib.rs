@@ -14,11 +14,11 @@
 //! - **Per-thread state** (D2). The tree and at most one running app live in a `thread_local!`
 //!   ([`thread`]), and nothing in it is borrowed while program code runs: a handler's function
 //!   value is copied out of its entry before it is called.
-//! - **Handlers by handle** (D11 of `shareable-handlers`). A `Copy` modifier element names a
-//!   handler by a [`HandlerId`], the word of an attached function value's handle into the
-//!   compose runtime's handler table ([`handlers`]), whose entries the groups that made them own
-//!   and release exactly once without counting, as the zero-cost memory safety invariant
-//!   requires; any number of nodes may name one.
+//! - **Handlers by handle** (D12 of `composable-arguments-outlive`). A `Copy` modifier element
+//!   names a handler by a [`HandlerId`], the word of a registration's handle in the compose
+//!   runtime's registration table ([`handlers`]), which refers to a function value that outlives
+//!   it and which the group that made it owns and releases exactly once without counting, as the
+//!   zero-cost memory safety invariant requires; any number of nodes may name one.
 //! - **Modifiers are plain data** (D25). A chain is decoded into its node, compared element by
 //!   element on every pass, and the state a stateful modifier needs (bounds, focus, the
 //!   pressed target, handler entries) lives in the node or the dispatcher, never in the

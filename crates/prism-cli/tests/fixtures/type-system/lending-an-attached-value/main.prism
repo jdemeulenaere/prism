@@ -1,6 +1,0 @@
-// expect: ok
-fun runNow(f: () -> Unit) { f() }
-fun g(onClick: attached () -> Unit) {
-    runNow(onClick)
-    runNow(onClick)
-}

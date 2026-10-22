@@ -1,6 +1,7 @@
 // The todo app's screen: a field and a button that add items, a row of filters, one row per
-// shown item, keyed by its identifier, and the number of items left. Its composables take
-// values and `attached` callbacks, never a state, as Compose's stateless composables do.
+// shown item, keyed by its identifier, and the number of items left. The screen takes the
+// state holder and reads its items; each row takes its item through the item's share and
+// toggles it in place, and callbacks are function references, as Compose passes lambdas.
 package apps.todo
 
 import model
@@ -10,41 +11,30 @@ import /prism/compose/material3
 import /prism/compose/runtime
 import /prism/collections
 
-// The app over an empty list: it remembers the state holder and gives the screen the items'
-// value and callbacks that call the holder's functions.
+// The app over an empty list: it remembers the state holder and gives it to the screen.
 package compose fun TodoApp() {
     val list = remember { todoListOf(listOf()) }
-    TodoScreen(
-        todos = list.items.value,
-        onAdd = { list.add(it) },
-        onToggle = { id, done -> list.toggle(id, done) },
-        onRemove = { list.remove(it) },
-    )
+    TodoScreen(list)
 }
 
-// The whole screen of the items `todos`, calling `onAdd` with the draft's text, `onToggle`
-// with an item's identifier and whether it is now done, and `onRemove` with an item's
-// identifier. The draft and the selected filter are the screen's own element state,
-// remembered here.
-package compose fun TodoScreen(
-    todos: &List<Todo>,
-    onAdd: attached (String) -> Unit,
-    onToggle: attached (Int, Bool) -> Unit,
-    onRemove: attached (Int) -> Unit,
-) {
+// The whole screen of the holder `list`'s items. The draft and the selected filter are the
+// screen's own element state, remembered here.
+package compose fun TodoScreen(list: &TodoList) {
     val draft = remember { mutableStateOf("") }
     val filter = remember { mutableStateOf(Filter.All) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // A state's value is replaced by a write, so the field is given a clone, which the
+            // composition keeps.
             TextField(
-                value = draft.value,
+                value = draft.value.clone(),
                 onValueChange = { draft.value = it },
                 modifier = Modifier.weight(1.0),
             )
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
-                    onAdd(draft.value.clone())
+                    list.add(draft.value.clone())
                     draft.value = ""
                 },
             ) {
@@ -52,33 +42,29 @@ package compose fun TodoScreen(
             }
         }
         FilterRow(selected = filter.value, onSelect = { filter.value = it })
-        for (todo in todos) {
+        for (todo in list.items.value) {
             // The key is outermost in the loop's body, so an item's row keeps its groups and
             // nodes when the items before it are removed or filtered out.
             key(todo.id) {
                 if (filter.value.shows(todo)) {
-                    TodoRow(
-                        todo,
-                        onToggle = { onToggle(todo.id, it) },
-                        onRemove = { onRemove(todo.id) },
-                    )
+                    TodoRow(todo, onRemove = { list.remove(todo.id) })
                 }
             }
         }
-        LeftCount(todos)
+        LeftCount(list)
     }
 }
 
 // The number of items left: a restart scope of its own, which reads each item's state, so a
 // toggle recomposes it alone with the toggled row.
-package compose fun LeftCount(todos: &List<Todo>) {
-    Text("${activeCount(todos)} left")
+package compose fun LeftCount(list: &TodoList) {
+    Text("${activeCount(list.items.value)} left")
 }
 
 // The filters, `selected` disabled, each button calling `onSelect` with its filter: one
-// callback shared by every button, which each button's handler copies (Compose's stateless
-// `value` plus event shape). It skips while `selected` and `onSelect` are the same.
-package compose fun FilterRow(selected: Filter, onSelect: attached (Filter) -> Unit) {
+// callback shared by every button (Compose's stateless `value` plus event shape). It skips
+// while `selected` and `onSelect` are the same.
+package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (filter in Filters) {
             Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
@@ -89,12 +75,8 @@ package compose fun FilterRow(selected: Filter, onSelect: attached (Filter) -> U
 }
 
 // One item: its title, grey once it is done, a checkbox showing whether it is done, which
-// calls `onToggle`, and a button calling `onRemove`.
-package compose fun TodoRow(
-    todo: &Todo,
-    onToggle: attached (Bool) -> Unit,
-    onRemove: attached () -> Unit,
-) {
+// toggles the item in place, and a button calling `onRemove`.
+package compose fun TodoRow(todo: &Todo, onRemove: &() -> Unit) {
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -104,7 +86,7 @@ package compose fun TodoRow(
             modifier = Modifier.weight(1.0),
             color = if (todo.done.value) Color.Gray else Color.Unspecified,
         )
-        Checkbox(checked = todo.done.value, onCheckedChange = onToggle)
+        Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
         Spacer(Modifier.width(8.dp))
         Button(onClick = onRemove) {
             Text("Remove")

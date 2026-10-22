@@ -1,12 +1,12 @@
-//! Handlers as the UI names them (D11 of `shareable-handlers`): the handlers of `clickable`,
-//! `toggleable` and text fields, the measure policies of layout nodes (D8 of
+//! Handlers as the UI names them (D12 of `composable-arguments-outlive`): the handlers of
+//! `clickable`, `toggleable` and text fields, the measure policies of layout nodes (D8 of
 //! `layout-primitive`) and the steps of `Modifier.layout` (D3 of `layout-in-prism`) are
-//! attached function values, entries of the compose runtime's handler table named by
-//! [`HandlerId`]s, the handles' words.
+//! registrations of function values that outlive them, entries of the compose runtime's
+//! registration table named by [`HandlerId`]s, the handles' words.
 //!
-//! The UI keeps no table and owns no handler: the group that made a handler owns it (compose,
-//! "Handlers Belong to the Group That Made Them"), and a node only names it, so any number of
-//! nodes may name one handler, whatever its captures. Registering one for the UI sets its
+//! The UI keeps no table and owns no handler: the group that made a registration owns it
+//! (compose, "Handlers Belong to the Group That Made Them"), and a node only names it, so
+//! any number of nodes may name one handler, whatever its captures. Registering one for the UI sets its
 //! entry's tag to its kind, so a handler of another kind given to a modifier is a misuse; a
 //! node given a released handler is `stale modifier handler`. The UI calls a handler by copying
 //! its function value out of the compose table, and lets go of every borrow before it calls
@@ -82,21 +82,38 @@ pub fn is_live(id: HandlerId) -> bool {
     prism_compose::handlers::is_live(Handle(id.0))
 }
 
-/// Registers `function`, a function value the caller gives up, as a handler of `kind` outside
-/// a pass, owned by a temporary as a registration of program code is: for Rust tests and
-/// [`crate::test_support`], which build handlers that generated code would register. Release
-/// it with [`release`].
+/// Registers `function`, a function value the UI takes, as a handler of `kind` held outside
+/// any composition: for Rust tests and [`crate::test_support`], which build handlers that
+/// program code would register. The UI keeps the function value until [`release`] releases the
+/// registration and drops it.
 pub fn register(kind: HandlerKind, function: FunctionValue) -> HandlerId {
-    // SAFETY: the caller gives up a live function value, whose environment the table owns.
-    let handle = unsafe { prism_compose::handlers::register(function, false) };
+    let function = Box::new(function);
+    // SAFETY: the boxed function value lives until `release` drops it, after the registration.
+    let handle = unsafe { prism_compose::handlers::register_held(&*function) };
     let id = HandlerId(handle.word());
+    HELD.with(|held| held.borrow_mut().push((id, function)));
     tag(id, kind).expect("a handler just registered");
     id
 }
 
-/// Releases a handler [`register`] made, when its temporary still owns it.
+/// Releases a handler [`register`] made, and drops its function value.
 pub fn release(id: HandlerId) {
-    prism_compose::handlers::release_temporary(Handle(id.0))
+    prism_compose::handlers::release_held(Handle(id.0));
+    let function = HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let index = held.iter().position(|(held, _)| *held == id)?;
+        Some(held.swap_remove(index).1)
+    });
+    if let Some(function) = function {
+        // SAFETY: the UI owned the function value, and no registration refers to it any more.
+        unsafe { function.release() }
+    }
+}
+
+thread_local! {
+    /// The function values of the handlers [`register`] made, with their ids.
+    static HELD: std::cell::RefCell<Vec<(HandlerId, Box<FunctionValue>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Drops the function values in `drops`, emptying it and keeping its capacity: what every

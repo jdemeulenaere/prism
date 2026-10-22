@@ -544,7 +544,6 @@ fn run_abi(path: &str) {
                 visibility,
                 kind,
                 is_compose,
-                is_capture,
                 is_operator,
                 drives_composition,
                 receiver,
@@ -562,15 +561,12 @@ fn run_abi(path: &str) {
                 let context = context
                     .as_ref()
                     .map_or_else(String::new, |c| format!("context({}) ", c));
-                let capture = if *is_capture { "capture " } else { "" };
                 let operator = if *is_operator { "operator " } else { "" };
                 let comp = match kind.as_str() {
                     "" if *is_compose => format!("{}compose ", operator),
                     "" => operator.to_string(),
-                    library if *is_compose => {
-                        format!("{} {}{}compose ", library, operator, capture)
-                    }
-                    library => format!("{} {}{}", library, operator, capture),
+                    library if *is_compose => format!("{} {}compose ", library, operator),
+                    library => format!("{} {}", library, operator),
                 };
                 let (mode, receiver) = match receiver {
                     Some(r) if r.mode.as_str().is_empty() => (String::new(), format!("{}.", r.ty)),

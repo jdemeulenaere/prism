@@ -105,28 +105,24 @@ static UNIT_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_unit),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 static BOOL_DESCRIPTOR: Descriptor = Descriptor {
     slot: &BOOL_SLOT,
     drop_environment: Some(drop_bool),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 static TEXT_DESCRIPTOR: Descriptor = Descriptor {
     slot: &TEXT_SLOT,
     drop_environment: Some(drop_text),
     equals_environment: None,
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 static INLINE_DESCRIPTOR: Descriptor = Descriptor {
     slot: &INLINE_SLOT,
     drop_environment: None,
     equals_environment: Some(inline_words_equal),
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 
 /// The environment equality entry of an inline environment of one `Copy` word, as generated
@@ -222,7 +218,6 @@ static PAIR_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: Some(drop_pair),
     equals_environment: Some(pairs_equal),
     duplicate_environment: Some(duplicate_pair),
-    kept_lambda: std::ptr::null(),
 };
 
 unsafe extern "C" fn call_pair(environment: *mut u8) {
@@ -597,8 +592,11 @@ pub fn node_group(k: prism_compose::Composer, key: i64, kind: i64) -> NodeId {
     if let Some(policy) = NodeKind::from_code(kind).and_then(policy) {
         // Registered during the pass, the policy belongs to the node's group, as a toolkit
         // layout's does (D4 of `shareable-handlers`).
-        let handle = unsafe { prism_compose::handlers::register(policy, false) };
-        let id = crate::setters::register_measure_policy(HandlerId(handle.word())).unwrap();
+        // Kept by the node's group, as a toolkit layout's policy written in a composable body
+        // is (D4 of `composable-arguments-outlive`).
+        let policy = prism_compose::test_support::kept(k, policy, false).unwrap();
+        // SAFETY: the kept policy lives as long as the group's position.
+        let id = unsafe { crate::setters::register_measure_policy(policy) }.unwrap();
         crate::setters::set_measure_policy(node, id).unwrap();
     }
     node
@@ -705,7 +703,6 @@ macro_rules! policy_descriptor {
             drop_environment: None,
             equals_environment: Some(prism_rt_empty_environments_equal_entry),
             duplicate_environment: None,
-            kept_lambda: std::ptr::null(),
         };
     };
 }
@@ -1009,7 +1006,6 @@ static STEP_DESCRIPTOR: Descriptor = Descriptor {
     drop_environment: None,
     equals_environment: Some(prism_rt_empty_environments_equal_entry),
     duplicate_environment: None,
-    kept_lambda: std::ptr::null(),
 };
 
 /// The element measurer of Rust trees and apps: the steps of the built-in layout modifiers,
@@ -1023,14 +1019,21 @@ pub fn element_measurer() -> FunctionValue {
     }
 }
 
-/// Registers `function` as generated code registers an attached value given to a toolkit
-/// parameter, then tags it as `prism_ui_register_*` does: during a pass, the innermost group
-/// owns it (D4 of `shareable-handlers`); outside one, a temporary does, which leaks it unless
-/// released.
+/// Keeps `function` in the group open during a pass and registers it there, tagged, as a
+/// callback written in a composable body is kept by the composition and the toolkit registers
+/// it (D4 and D12 of `composable-arguments-outlive`): an equal function value given again
+/// keeps its storage and its registration. Outside a pass, the function value is leaked and the
+/// result is the misuse.
 pub fn registered(kind: HandlerKind, function: FunctionValue) -> UiResult<HandlerId> {
-    // SAFETY: the caller gives up a live function value.
-    let handle = unsafe { prism_compose::handlers::register(function, false) };
-    crate::setters::register(kind, HandlerId(handle.word()))
+    let function: *const FunctionValue = match prism_compose::active_composer() {
+        Some(composer) => {
+            prism_compose::test_support::kept(composer, function, false).expect("a kept callback")
+        }
+        None => prism_compose::test_support::leaked(function),
+    };
+    // SAFETY: a kept function value lives as long as its group's position, and a leaked one
+    // as long as the thread.
+    unsafe { crate::setters::register(kind, function) }
 }
 
 /// [`element_measurer`] registered as a handler a temporary owns, as `runApp`'s element measurer

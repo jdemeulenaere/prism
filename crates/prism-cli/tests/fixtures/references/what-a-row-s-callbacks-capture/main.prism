@@ -1,0 +1,13 @@
+// expect: ok
+import /prism/collections
+import /prism/compose/runtime
+struct Todo { val id: Int, var done: Bool }
+struct TodoList { val items: MutableState<List<Rc<Todo>>> }
+fun TodoList.remove(id: Int) { }
+compose fun Button(onClick: &() -> Unit) { }
+compose fun Screen(list: &TodoList) {
+    for (todo in list.items.value) {
+        Button(onClick = { list.remove(todo.id) })
+        Button(onClick = { todo.done = true })
+    }
+}

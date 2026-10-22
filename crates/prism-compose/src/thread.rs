@@ -46,11 +46,8 @@ pub struct CompositionRecord {
     /// need the applier run.
     pub disposed: bool,
     /// The side effects its passes queued, run after each pass (D13 of `state-handles`): the
-    /// handles of handlers their groups own (D15 of `shareable-handlers`).
-    pub effects: Vec<Handle>,
-    /// Its root content when it is a handler it owns (D8 of `shareable-handlers`), whose
-    /// root group then keeps no restart function.
-    pub content: Option<Handle>,
+    /// closures their groups keep (D10 of `composable-arguments-outlive`).
+    pub effects: Vec<*const prism_runtime::FunctionValue>,
     /// Whether a reload was applied since its last pass, whose next pass then compares every
     /// kept argument (`compose-hot-reload`).
     pub reloaded: bool,
@@ -202,8 +199,8 @@ pub struct State {
     /// The error the last failed state operation recorded, for its location (D14).
     pub state_error: Option<crate::state::StateError>,
     /// A spare effect queue, swapped with a composition's while its effects run.
-    pub spare_effects: Vec<Handle>,
-    /// The handlers of the thread (D11 of `shareable-handlers`).
+    pub spare_effects: Vec<*const prism_runtime::FunctionValue>,
+    /// The registrations of the thread (D12 of `composable-arguments-outlive`).
     pub handlers: Arena<crate::handlers::HandlerEntry>,
     /// The handlers registered in each `remember` calculation running in a pass, as the first
     /// and last entries of their list, which the slot the calculation fills owns.
@@ -220,23 +217,12 @@ pub struct State {
     pub reload_targets: Vec<Handle>,
     /// The scopes reloads invalidated since `--timings` last asked.
     pub invalidated_by_reloads: usize,
-    /// The next version a state cell is given (D3 of `strong-skipping`): one counter per
-    /// thread, from 2, so a version names one cell between two writes and is never 0 (no
-    /// identity) or 1 (permanent).
-    pub next_version: u64,
     /// The recomposition counts of the bodies counted, while counting is on (D14 of
     /// `strong-skipping`).
     pub counting: Option<Box<HashMap<i64, crate::counts::Counts>>>,
 }
 
 impl State {
-    /// A version no cell of the thread had before (D3 of `strong-skipping`).
-    pub fn fresh_version(&mut self) -> u64 {
-        let version = self.next_version;
-        self.next_version += 1;
-        version
-    }
-
     const fn new() -> State {
         State {
             pass_counter: 0,
@@ -268,7 +254,6 @@ impl State {
             reload_walk: Vec::new(),
             reload_targets: Vec::new(),
             invalidated_by_reloads: 0,
-            next_version: 2,
             counting: None,
         }
     }
@@ -415,9 +400,9 @@ mod tests {
         .unwrap();
     }
 
-    /// execution: "A leaked handler is reported" (D11 of `shareable-handlers`): a handler
-    /// registered outside a pass and never released is reported between the state cells and
-    /// the nodes.
+    /// execution: "A leaked handler is reported" (D11 of `shareable-handlers`): a registration
+    /// Rust code holds and never releases, as a runtime bug would leave, is reported between
+    /// the state cells and the nodes.
     #[test]
     fn a_leaked_handler_is_reported() {
         std::thread::spawn(|| {
@@ -426,7 +411,10 @@ mod tests {
             let descriptor: &'static prism_runtime::Descriptor = Box::leak(Box::new(
                 prism_runtime::Descriptor::new(Box::leak(Box::new(slot))),
             ));
-            crate::test_support::registered(crate::test_support::inline_function(descriptor, 1));
+            let function =
+                crate::test_support::leaked(crate::test_support::inline_function(descriptor, 1));
+            // SAFETY: the leaked function value outlives the registration.
+            unsafe { crate::handlers::register_held(function) };
             assert_eq!(
                 live_objects_report().as_deref(),
                 Some("allocation check: handlers still live at exit: 1")

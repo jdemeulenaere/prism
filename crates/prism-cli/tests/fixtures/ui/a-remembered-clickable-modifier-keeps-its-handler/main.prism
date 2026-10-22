@@ -9,7 +9,7 @@ import /prism/compose/runtime
 
 compose fun Screen() {
     val c = remember { mutableStateOf(0) }
-    val m = remember { Modifier.size(20.dp).clickable { c.value += 1 } }
+    val m = Modifier.size(20.dp).clickable { c.value += 1 }
     Column {
         Box(modifier = m) { }
         Text("${c.value}")

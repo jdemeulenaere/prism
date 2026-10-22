@@ -123,15 +123,12 @@ impl<'t> TypeFingerprints<'t> {
             // A receiver does not change the representation (D2 of `receiver-lambdas`).
             Type::Fn {
                 is_compose,
-                attached,
                 params,
                 kinds,
                 ret,
                 ..
             } => {
-                // An attached function type is a handle word, distinct from the plain one (D12
-                // of `shareable-handlers`).
-                hasher.write_u8(if *attached { 17 } else { 12 });
+                hasher.write_u8(12);
                 hasher.write_u8(u8::from(*is_compose));
                 hasher.write_u64(params.len() as u64);
                 let mut lowest = usize::MAX;
@@ -139,7 +136,6 @@ impl<'t> TypeFingerprints<'t> {
                     hasher.write_u8(match kind {
                         prism_typed_tree::ParameterKind::Plain => 0,
                         prism_typed_tree::ParameterKind::Escaping => 1,
-                        prism_typed_tree::ParameterKind::Attached => 2,
                     });
                     lowest = lowest.min(self.hash_type(param, stack, cycles, hasher));
                 }
@@ -347,7 +343,7 @@ pub fn slot_contract(
                 Some(CaptureMode::Shared) => 1,
                 Some(CaptureMode::Mutable) => 2,
                 Some(CaptureMode::Owned) => 3,
-                Some(CaptureMode::Weak) => 4,
+                Some(CaptureMode::Pointer) => 4,
                 None => 0,
             });
             hasher.write_hash(&fingerprints.fingerprint(&body.locals[local].ty));

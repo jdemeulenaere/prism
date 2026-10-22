@@ -118,7 +118,7 @@ fun main() {
     screens.setContent(screen(2))
     println(screens.recompose())
 
-    val clicks = mutableStateOf(0)
+    val clicks = Rc(mutableStateOf(0))
     val counter = composition { Counter(clicks.value) }
     val click = clicker(clicks)
     click()

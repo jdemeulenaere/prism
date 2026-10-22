@@ -1,0 +1,7 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+fun hello() { println("hello") }
+compose fun Button(onClick: &() -> Unit) { onClick() }
+fun main() { val c = composition { Button(onClick = hello) } }

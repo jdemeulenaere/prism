@@ -1,0 +1,11 @@
+// expect: E5007 E5008
+import /prism/compose/ui
+import /prism/compose/foundation
+import /prism/compose/runtime
+compose fun A() {
+    val c = remember { mutableStateOf(0) }
+    val m = remember { Modifier.clickable { c.value += 1 } }
+}
+compose fun B(onClick: &() -> Unit) {
+    val m = remember { Modifier.clickable(onClick = onClick) }
+}

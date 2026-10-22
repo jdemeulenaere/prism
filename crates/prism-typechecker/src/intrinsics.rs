@@ -194,8 +194,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // State objects (D2 of `state-handles`, D1 of `owned-state`). `value` is typed by its own
     // rule: a copy for a `Copy` value type, a place otherwise, writable on `MutableState` only
-    // (D5 of `state-handles`). `weak` is the capture function of both state types (D12 of
-    // `owned-state`).
+    // (D5 of `state-handles`).
     entry(
         COMPOSE_RUNTIME,
         None,
@@ -226,30 +225,6 @@ pub const CATALOG: &[Intrinsic] = &[
         "update",
         BuiltinFunction::StateUpdate,
         "public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T): Unit",
-        false,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("State"),
-        "weak",
-        BuiltinFunction::StateWeak,
-        "public intrinsic capture fun <T> State<T>.weak(): WeakReference<State<T>>",
-        false,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("MutableState"),
-        "weak",
-        BuiltinFunction::StateWeak,
-        "public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>",
-        false,
-    ),
-    entry(
-        COMPOSE_RUNTIME,
-        Some("WeakReference"),
-        "get",
-        BuiltinFunction::WeakGet,
-        "public intrinsic fun <T> WeakReference<T>.get(): (&T)?",
         false,
     ),
     // The composer of the running body, Compose's `currentComposer`: the one composer-access
@@ -310,9 +285,6 @@ pub fn declaration_text(f: &FunctionDecl) -> String {
     }
     if f.is_operator {
         text.push_str("operator ");
-    }
-    if f.is_capture {
-        text.push_str("capture ");
     }
     if f.is_compose {
         text.push_str("compose ");

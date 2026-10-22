@@ -97,6 +97,7 @@ impl TypeChecker {
                 has_context: false,
                 is_compose: false,
                 operator: None,
+                keeps: Vec::new(),
             };
             return self.add(ExpressionKind::Call(call), value, span);
         }

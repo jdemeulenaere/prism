@@ -62,7 +62,9 @@ pub(crate) fn shared_variables(
                     rvalue_reads(rvalue, &mut |local| note(local, false));
                     write(place, &mut note);
                 }
-                StatementKind::Read(place) => place_reads(place, &mut |local| note(local, false)),
+                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                    place_reads(place, &mut |local| note(local, false))
+                }
                 StatementKind::Destructure { source, parts, .. } => {
                     note(*source, false);
                     for (_, target) in parts {
@@ -239,9 +241,7 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
-        | Rvalue::Attach(operand)
-        | Rvalue::PlainView(operand) => operand_reads(operand, read),
-        Rvalue::Handle(place) => place_reads(place, read),
+        | Rvalue::Keep(operand) => operand_reads(operand, read),
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_reads(left, read);
             operand_reads(right, read);

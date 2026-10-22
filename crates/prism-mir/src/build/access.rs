@@ -81,7 +81,7 @@ impl Builder<'_> {
                         }
                     }
                 }
-                Projection::Deref | Projection::Index(_) | Projection::View => {
+                Projection::Deref | Projection::Index(_) => {
                     if let Some(length) = guarded.take() {
                         accesses.push((prefix(place, length), false));
                         crossed = true;
@@ -94,8 +94,7 @@ impl Builder<'_> {
                             Projection::Deref,
                             Type::Reference { mutable: false, .. } | Type::Rc(_)
                         )
-                    ) || *projection == Projection::View
-                    {
+                    ) {
                         shared_layer = true;
                     }
                 }

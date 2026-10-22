@@ -29,13 +29,17 @@ pub enum LoanKind {
     /// An `Rvalue::Borrow`, with its origin.
     Borrow(BorrowOrigin),
     /// Capture `index` of a value of the closure `closure`: a borrowed capture, or, when
-    /// `weak`, a weak capture of a state object, a shared borrow the closure value holds until
-    /// what keeps it is no longer used (D24 of `owned-state`).
+    /// `pointer`, a pointer capture, a shared borrow the closure value holds (D7 of
+    /// `composable-arguments-outlive`).
     Capture {
         closure: BodyId,
         index: usize,
-        weak: bool,
+        pointer: bool,
     },
+    /// A value the composition keeps for a call, which the reference [`Rvalue::Keep`] gives
+    /// borrows for the rest of the body (D4 and D12 of `composable-arguments-outlive`): never
+    /// ended by a storage end, so only returning or storing a value that holds it is an error.
+    Kept,
     /// A field access's tie of its holder to its record (D7 of
     /// `mutable-fields-through-references`): a shared loan of the record, whose end of storage,
     /// where the access ends, is `E5006` while the holder is used.
@@ -168,15 +172,20 @@ impl BorrowSet {
                         });
                         by_location.entry(location).or_default().push(id);
                     }
-                    // A handle copied out of a registration local holds a shared loan of it
-                    // (D8 of `shareable-handlers`).
-                    Rvalue::Handle(place) => {
+                    // A kept value's reference holds a loan of the composition's storage, named
+                    // by the moved temporary.
+                    Rvalue::Keep(operand) => {
+                        let place = match operand {
+                            prism_mir::Operand::Move(place, _)
+                            | prism_mir::Operand::Copy(place, _) => place.clone(),
+                            prism_mir::Operand::Constant(_) => Place::return_place(),
+                        };
                         let id = loans.alloc(Loan {
-                            place: place.clone(),
+                            place,
                             mutable: false,
                             location,
                             span: statement.span,
-                            kind: LoanKind::Borrow(BorrowOrigin::Registration),
+                            kind: LoanKind::Kept,
                             of_reference: false,
                         });
                         by_location.entry(location).or_default().push(id);
@@ -185,17 +194,17 @@ impl BorrowSet {
                         body: closure,
                         captures,
                     } => {
-                        // Only borrowed and weak captures are loans; an owned one is an operand
+                        // Only borrowed and pointer captures are loans; an owned one is an operand
                         // (D2 of `escaping-closures`).
                         let modes = &file.bodies[*closure].capture_modes;
                         for (capture, place) in captures.iter().enumerate() {
-                            let (place, weak) = match place {
+                            let (place, pointer) = match place {
                                 prism_mir::Capture::Borrowed(place) => (place, false),
-                                prism_mir::Capture::Weak(place) => (place, true),
+                                prism_mir::Capture::Pointer(place) => (place, true),
                                 prism_mir::Capture::Owned(_) => continue,
                             };
                             let mutable =
-                                !weak && modes.get(capture) == Some(&CaptureMode::Mutable);
+                                !pointer && modes.get(capture) == Some(&CaptureMode::Mutable);
                             let id = loans.alloc(Loan {
                                 place: place.clone(),
                                 mutable,
@@ -204,7 +213,7 @@ impl BorrowSet {
                                 kind: LoanKind::Capture {
                                     closure: *closure,
                                     index: capture,
-                                    weak,
+                                    pointer,
                                 },
                                 of_reference: is_reference(place),
                             });
@@ -218,6 +227,11 @@ impl BorrowSet {
         let mut by_root = vec![Vec::new(); body.locals.len()];
         let mut mutable_by_root = vec![Vec::new(); body.locals.len()];
         for (id, loan) in loans.iter() {
+            // A kept value's loan is of the composition's storage, which nothing in the body
+            // reaches or ends.
+            if loan.kind == LoanKind::Kept {
+                continue;
+            }
             by_root[loan.place.local.index()].push(id);
             if loan.mutable {
                 mutable_by_root[loan.place.local.index()].push(id);
@@ -394,7 +408,7 @@ fun run(f: () -> Int): Int = f()
                 LoanKind::Capture {
                     closure,
                     index: 0,
-                    weak: false
+                    pointer: false
                 },
                 true
             )]

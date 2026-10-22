@@ -1,2 +1,0 @@
-// expect: E2001
-fun h(f: escaping attached () -> Unit) {}

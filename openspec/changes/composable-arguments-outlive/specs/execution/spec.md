@@ -40,3 +40,15 @@ Under `--check-allocations`, when `main` returns with no live composition, the p
 **Reason**: `attached` is removed; a function reference is called like any function value.
 **Migration**: None.
 
+### Requirement: State Errors Are Runtime Errors at the Access
+**Reason**: Its scenario read a stale handle through a weak reference, which this change removes: no program code names a state its owner dropped. Replaced by "State Errors End the Program Where They Happen", without `stale state handle`.
+**Migration**: "Location of a stale access" becomes "Location of a write during composition".
+
+## ADDED Requirements
+
+### Requirement: State Errors End the Program Where They Happen
+The runtime errors of state, `state accessed while borrowed`, `state written during composition` and `state created during composition outside remember`, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the access, write or creation that failed.
+
+#### Scenario: Location of a write during composition
+- **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` with the write on line 8 at column 5, and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101

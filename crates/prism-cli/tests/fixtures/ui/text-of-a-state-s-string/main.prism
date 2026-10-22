@@ -6,6 +6,6 @@ import /prism/compose/material3
 import /prism/compose/runtime
 
 compose fun Name(name: &State<String>) {
-    Text(name.value)
+    Text(name.value.clone())
     Text("Hello ${name.value}")
 }

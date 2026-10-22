@@ -124,7 +124,7 @@ public compose fun Text(
 // A filled button calling `onClick`, its content in a row centred in at least 58 × 40 pixels
 // with 24 pixels of padding on the sides and 8 above and below.
 public compose fun Button(
-    onClick: attached () -> Unit,
+    onClick: &() -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     shape: Shape = ButtonDefaults.shape,
@@ -151,7 +151,7 @@ public compose fun Button(
 // changes when the program passes it back.
 public compose fun Checkbox(
     checked: Bool,
-    onCheckedChange: attached (Bool) -> Unit,
+    onCheckedChange: &(Bool) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
 ) {
@@ -176,7 +176,7 @@ public compose fun Checkbox(
 // pixels inside the frame.
 public compose fun TextField(
     value: &String,
-    onValueChange: attached (String) -> Unit,
+    onValueChange: &(String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Bool = true,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,

@@ -10,6 +10,7 @@
 mod builder;
 mod captures;
 pub mod checker;
+mod durability;
 pub mod error;
 pub mod exhaustiveness;
 pub mod inference;

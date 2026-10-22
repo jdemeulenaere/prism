@@ -151,15 +151,12 @@ pub fn run_app_with(
     )
 }
 
-/// Releases the content and element measurer of an app that does not start: a function value
-/// the app was given, or a handler a temporary still owns.
+/// Releases the content and element measurer of an app that does not start: the function value
+/// the app was given, and the registration of the element measurer it borrows.
 fn release_content(content: RootContent, element_measurer: HandlerId) {
     match content {
         RootContent::Word(function) | RootContent::Composable(function) => {
             release_functions(&mut vec![function])
-        }
-        RootContent::Handler(handler) => {
-            prism_compose::handlers::release_temporary(handler);
         }
     }
     crate::handlers::release(element_measurer);
@@ -1026,8 +1023,9 @@ mod tests {
                 "drop unclaimed",
                 "drop second",
                 "drop unclaimed",
-                "drop third",
-                "drop unclaimed"
+                // Disposal releases what the group keeps last to first.
+                "drop unclaimed",
+                "drop third"
             ]
         );
     }

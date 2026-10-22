@@ -1,8 +1,0 @@
-// expect: E5008
-// run: 1
-import /prism/core
-import /prism/compose/runtime
-
-fun start(onDone: attached () -> Unit): Composition = composition { onDone() }
-fun f(): Composition = start { println("x") }
-fun main() {}

@@ -36,7 +36,7 @@ use prism_mir::{
     Body, BorrowOrigin, Callee, Capture, LocalId, MirFile, Operand, Place, Projection, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
 };
-use prism_typed_tree::{ArenaId, Type};
+use prism_typed_tree::{ArenaId, Type, TypeTable};
 
 /// The state of the loan flow: the items each loan-carrying local may hold, as pairs of a
 /// carrier (its position among [`BorrowSet::carriers`]) and an item, sorted, and the same pairs
@@ -348,7 +348,7 @@ impl<'a> LoanFlow<'a> {
             .iter()
             .map(|capture| {
                 let mut items = self.capture_items(state, capture);
-                if let Capture::Borrowed(_) | Capture::Weak(_) = capture {
+                if let Capture::Borrowed(_) | Capture::Pointer(_) = capture {
                     if let Some(loan) = loans.next() {
                         items.push(loan.index());
                     }
@@ -385,8 +385,9 @@ impl<'a> LoanFlow<'a> {
 
     /// The items a closure value carries for `capture`: those of the captured place's root
     /// local, except for an owned value whose type carries no loans, such as an `Int` copied
-    /// through a reference (D6 of `escaping-closures`). A weak capture carries them as a
-    /// borrowed one does, since it is a shared borrow of the place (D24 of `owned-state`).
+    /// through a reference (D6 of `escaping-closures`). A pointer capture carries them as a
+    /// borrowed one does, since it is a shared borrow of the place (D7 of
+    /// `composable-arguments-outlive`).
     pub fn capture_items(&self, state: &Holdings, capture: &Capture) -> Vec<usize> {
         let Some(place) = capture.place() else {
             return Vec::new();
@@ -415,12 +416,13 @@ impl<'a> LoanFlow<'a> {
         location: Location,
     ) -> Vec<usize> {
         let mut items = match rvalue {
-            Rvalue::Use(operand)
-            | Rvalue::WrapNullable(operand)
-            | Rvalue::Subtype(operand)
-            | Rvalue::Attach(operand)
-            | Rvalue::PlainView(operand) => self.operand_items(state, operand),
-            Rvalue::Borrow { place, .. } | Rvalue::Handle(place) => self.held(state, place.local),
+            Rvalue::Use(operand) | Rvalue::WrapNullable(operand) | Rvalue::Subtype(operand) => {
+                self.operand_items(state, operand)
+            }
+            Rvalue::Borrow { place, .. } => self.held(state, place.local),
+            // A kept value's reference holds the loan of where the composition keeps it, not
+            // what the value held (D4 of `composable-arguments-outlive`).
+            Rvalue::Keep(_) => Vec::new(),
             Rvalue::Closure { captures, .. } => captures
                 .iter()
                 .flat_map(|capture| self.capture_items(state, capture))
@@ -435,7 +437,7 @@ impl<'a> LoanFlow<'a> {
         };
         if matches!(
             rvalue,
-            Rvalue::Borrow { .. } | Rvalue::Closure { .. } | Rvalue::Handle(_)
+            Rvalue::Borrow { .. } | Rvalue::Closure { .. } | Rvalue::Keep(_)
         ) {
             items.extend(
                 self.borrows
@@ -575,12 +577,10 @@ impl<'a> LoanFlow<'a> {
     ) -> Vec<(LocalId, Vec<usize>)> {
         // Each loan-carrying operand's items, and whether the call may write through it, with
         // the type of what it writes when that is known: `R` for a `&mut R` argument. A
-        // reference to a keeper, shared or not, receives what the call's `attached` arguments
-        // hold, which it keeps, and what its other operands hold, which a callee may give it
-        // (D24 of `owned-state`).
+        // reference to a keeper, shared or not, receives what the call's other operands hold,
+        // which a callee may give it (D13 of `composable-arguments-outlive`).
         let mut sources: Vec<(Vec<usize>, Option<Option<Type>>, bool)> = Vec::new();
-        let attached = self.attached_items(state, arguments, parameter_kinds);
-        let mut keepers: Vec<LocalId> = Vec::new();
+        let _ = parameter_kinds;
         for (argument, parameter) in arguments.iter().zip(parameters) {
             if places::carries_loans(parameter, &self.file.types) {
                 let keeps = referent(parameter)
@@ -593,9 +593,6 @@ impl<'a> LoanFlow<'a> {
                     None
                 };
                 let items = self.operand_items(state, argument);
-                if keeps && !attached.is_empty() {
-                    keepers.extend(self.referents(&items, false));
-                }
                 sources.push((items, writes, keeps));
             }
         }
@@ -603,9 +600,6 @@ impl<'a> LoanFlow<'a> {
             sources.push((self.held(state, place.local), Some(None), false));
         }
         let mut writes = Vec::new();
-        for keeper in keepers {
-            writes.push((keeper, attached.clone()));
-        }
         for (index, (items, through, keeps)) in sources.iter().enumerate() {
             let Some(written) = through else {
                 continue;
@@ -648,8 +642,7 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
         | Rvalue::Unary(_, operand)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
-        | Rvalue::Attach(operand)
-        | Rvalue::PlainView(operand) => vec![operand],
+        | Rvalue::Keep(operand) => vec![operand],
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => vec![left, right],
         Rvalue::Aggregate(_, operands) => operands.iter().collect(),
         Rvalue::Template(_) => rvalue.template_operands().collect(),
@@ -658,10 +651,10 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
             .iter()
             .filter_map(|capture| match capture {
                 Capture::Owned(operand) => Some(operand),
-                Capture::Borrowed(_) | Capture::Weak(_) => None,
+                Capture::Borrowed(_) | Capture::Pointer(_) => None,
             })
             .collect(),
-        Rvalue::Borrow { .. } | Rvalue::Handle(_) | Rvalue::Discriminant(_) => Vec::new(),
+        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) => Vec::new(),
     }
 }
 
@@ -701,7 +694,10 @@ impl Analysis for LoanFlow<'_> {
             StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                 self.clear(state, *local)
             }
-            StatementKind::Read(_) | StatementKind::GroupStart(_) | StatementKind::GroupEnd(_) => {}
+            StatementKind::Read(_)
+            | StatementKind::KeepShare(_)
+            | StatementKind::GroupStart(_)
+            | StatementKind::GroupEnd(_) => {}
             // A field access ties its holder to its record (D7 of
             // `mutable-fields-through-references`).
             StatementKind::BeginAccess {
@@ -773,14 +769,18 @@ impl LoanFlow<'_> {
         {
             let ty = destination.ty(self.body, &self.file.types);
             let keeper = places::contains_keeper(&ty, &self.file.types);
-            let mut items = self.call_items(state, callee, arguments, parameters);
-            // A keeper's result also holds what it keeps: the arguments of its `attached`
-            // parameters (D24 of `owned-state`).
-            if keeper {
-                items.extend(self.attached_items(state, arguments, parameter_kinds));
+            // A keeper's result, a struct that holds no reference, holds what it keeps: the
+            // borrows of every argument that is or holds a reference (D12 of
+            // `composable-arguments-outlive`, Rule B), and no returned borrow.
+            let items = if keeper {
+                let mut items = self.keeper_items(state, arguments, parameters);
                 items.sort_unstable();
                 items.dedup();
-            }
+                items
+            } else {
+                self.call_items(state, callee, arguments, parameters)
+            };
+            let _ = parameter_kinds;
             for (local, written) in
                 self.call_writes(state, callee, arguments, parameters, parameter_kinds)
             {
@@ -798,19 +798,53 @@ impl LoanFlow<'_> {
         }
     }
 
-    /// The items of the arguments of a call's `attached` parameters (D24 of `owned-state`).
-    pub fn attached_items(
+    /// The items a keeper a call returns holds: those of every argument whose parameter
+    /// carries loans, by the callee's signature (D12 of `composable-arguments-outlive`, Rule B).
+    /// A keeper given by reference (`&Modifier`) passes on what it holds, not a loan of itself:
+    /// a keeper holds only the borrows it was made from.
+    pub fn keeper_items(
         &self,
         state: &Holdings,
         arguments: &[Operand],
-        parameter_kinds: &[prism_mir::ParameterKind],
+        parameters: &[Type],
     ) -> Vec<usize> {
-        arguments
-            .iter()
-            .zip(parameter_kinds)
-            .filter(|(_, kind)| kind.is_attached())
-            .flat_map(|(argument, _)| self.operand_items(state, argument))
-            .collect()
+        let types = &self.file.types;
+        let mut items = Vec::new();
+        for (argument, parameter) in arguments.iter().zip(parameters) {
+            if !places::carries_loans(parameter, types) {
+                continue;
+            }
+            let held = self.operand_items(state, argument);
+            match keeper_referent(parameter, types) {
+                Some(referent) => {
+                    items.extend(
+                        held.into_iter()
+                            .filter(|&item| match self.borrows.item(item) {
+                                Item::Loan(loan) => {
+                                    self.borrows.loans[loan].place.ty(self.body, types) != *referent
+                                }
+                                Item::Input(_) => true,
+                            }),
+                    )
+                }
+                None => items.extend(held),
+            }
+        }
+        items
+    }
+}
+
+/// The keeper a parameter of type `&K` (or `(&K)?`) refers to, when `K` is a keeper that is not
+/// a function type.
+fn keeper_referent<'t>(parameter: &'t Type, types: &TypeTable) -> Option<&'t Type> {
+    match parameter {
+        Type::Nullable(inner) => keeper_referent(inner, types),
+        Type::Reference { inner, .. }
+            if !matches!(**inner, Type::Fn { .. }) && inner.contains_keeper(types) =>
+        {
+            Some(inner)
+        }
+        _ => None,
     }
 }
 

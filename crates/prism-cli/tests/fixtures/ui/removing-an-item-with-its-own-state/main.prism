@@ -16,7 +16,7 @@ compose fun ItemRow(item: &Item) {
     }
 }
 compose fun Screen() {
-    val items = remember { mutableStateOf(listOf(Item(1, "a", mutableStateOf(false)), Item(2, "b", mutableStateOf(false)))) }
+    val items = remember { mutableStateOf(listOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false))))) }
     Column {
         for (item in items.value) {
             key(item.id) { ItemRow(item) }

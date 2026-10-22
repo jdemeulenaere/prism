@@ -74,8 +74,8 @@ impl ImportDecl {
 pub struct Param {
     pub name: String,
     pub ty: Type,
-    /// How the parameter is written: plain, or `escaping` or `attached` before a function type,
-    /// when the callee may keep its function value.
+    /// How the parameter is written: plain, or `escaping` before a function type, when the
+    /// callee may keep its function value.
     pub kind: ParameterKind,
     pub default_value: Option<Expr>,
     /// Whether the parameter is written `vararg name: E` (D1 of `vararg`): its type `ty` is the
@@ -184,8 +184,9 @@ pub struct Annotation {
 /// (D5 of `compose-library-in-prism`).
 pub const EXPLICIT_GROUPS_ANNOTATION: &str = "ExplicitGroupsComposable";
 
-/// `@Keeper`: a struct of the library whose values keep the attached arguments of the calls
-/// that make or change them (D6 of `compose-library-in-prism`).
+/// `@Keeper`: a struct of the library whose values hold the borrows of the arguments of the
+/// calls that make or change them (D6 of `compose-library-in-prism`, D12 of
+/// `composable-arguments-outlive`).
 pub const KEEPER_ANNOTATION: &str = "Keeper";
 
 /// `@DrivesComposition`: a function of the library that runs composition passes, which no
@@ -208,10 +209,6 @@ pub struct FunctionDecl {
     pub visibility: Visibility,
     /// Native `compose` modifier (`compose fun`) per the first-class compose invariant.
     pub is_compose: bool,
-    /// The `capture` modifier (`intrinsic capture fun T.weak()`): the function that closures
-    /// given to `attached` parameters use to capture a value of the receiver's type (D12 of
-    /// `owned-state`).
-    pub is_capture: bool,
     /// The `operator` modifier (`operator fun Vector2.plus(other: Vector2)`): operator syntax may
     /// call the function (D1 of `operator-conventions`).
     pub is_operator: bool,
@@ -444,7 +441,6 @@ impl ExtensionPropertyDecl {
             context: None,
             visibility: self.visibility,
             is_compose: false,
-            is_capture: false,
             is_operator: false,
             receiver: Some(Box::new(Receiver {
                 ty: self.receiver.clone(),
@@ -487,7 +483,6 @@ impl ExtensionPropertyDecl {
             context: None,
             visibility: self.visibility,
             is_compose: false,
-            is_capture: false,
             is_operator: false,
             receiver: Some(Box::new(Receiver {
                 ty: self.receiver.clone(),

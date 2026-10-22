@@ -24,26 +24,65 @@ use crate::borrows::{BorrowSet, Item, LoanId, LoanKind};
 use crate::check::sort_labels;
 use crate::dataflow::Results;
 use crate::elision::{self, Rule, Signature};
-use crate::error::{BorrowError, BorrowErrorKind, Borrowed, Label, UntiedReason};
+use crate::error::{BorrowError, BorrowErrorKind, Borrowed, EscapingHolder, Label, UntiedReason};
 use crate::loan_flow::LoanFlow;
 use crate::location::locations;
 use crate::places;
 use prism_ast::Span;
 use prism_mir::{
-    Body, BodyOwner, BorrowOrigin, LocalId, LocalKind, MirFile, Operand, Place, Projection, Rvalue,
-    StatementKind, TerminatorKind,
+    Body, BodyId, BodyOwner, BorrowOrigin, Callee, LocalId, LocalKind, MirFile, Operand, Place,
+    Projection, Rvalue, StatementKind, TerminatorKind,
 };
-use prism_typed_tree::{ArenaId, Type};
+use prism_typed_tree::{ArenaId, BuiltinFunction, Type};
+use std::collections::{HashMap, HashSet};
 
-/// The returned borrows of `body` of `file` that its elision rule does not allow.
+/// The closure bodies given as the calculation of a `remember` call in a body of `file`: their
+/// results live in a slot of the composition, past what they capture.
+pub(crate) fn remembered_calculations(file: &MirFile) -> HashSet<BodyId> {
+    let mut remembered = HashSet::new();
+    let mut closures: HashMap<LocalId, BodyId> = HashMap::new();
+    for (_, body) in file.bodies.iter() {
+        closures.clear();
+        for (_, block) in body.blocks.iter() {
+            for statement in &block.statements {
+                if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                    if let (Some(local), Rvalue::Closure { body, .. }) =
+                        (place.as_local(), rvalue.as_ref())
+                    {
+                        closures.insert(local, *body);
+                    }
+                }
+            }
+        }
+        for (_, block) in body.blocks.iter() {
+            if let TerminatorKind::Call {
+                callee: Callee::Builtin(BuiltinFunction::Remember),
+                arguments,
+                ..
+            } = &block.terminator.kind
+            {
+                let calculation = arguments.last().and_then(Operand::place);
+                if let Some(body) = calculation.and_then(|place| closures.get(&place.local)) {
+                    remembered.insert(*body);
+                }
+            }
+        }
+    }
+    remembered
+}
+
+/// The returned borrows of `body` of `file` that its elision rule does not allow; in a
+/// `remember` calculation (`remembered`), also any borrow of what it captures, `E5007`.
 pub(crate) fn check_returns(
     file: &MirFile,
     body: &Body,
     borrows: &BorrowSet,
     flow: &Results<LoanFlow>,
+    remembered: bool,
 ) -> Vec<BorrowError> {
     let keeper = places::contains_keeper(body.return_type(), &file.types);
-    if !places::is_input_borrow(body.return_type()) && !keeper {
+    let remembered = remembered && places::carries_loans(body.return_type(), &file.types);
+    if !places::is_input_borrow(body.return_type()) && !keeper && !remembered {
         return Vec::new();
     }
     let parameters: Vec<Type> = body
@@ -51,11 +90,11 @@ pub(crate) fn check_returns(
         .map(|local| body.locals[local].ty.clone())
         .collect();
     let (rule, mut tied) = elision::tied_inputs(Signature::of_body(body), &parameters);
-    // A returned keeper is tied to the `attached` parameters too, whose values it keeps (D24
-    // of `owned-state`).
+    // A returned keeper is tied to every parameter that carries loans, whose borrows it may
+    // hold (D12 of `composable-arguments-outlive`, Rule B).
     if keeper {
-        for (position, local) in body.arguments().enumerate() {
-            if body.locals[local].parameter_kind.is_attached() && !tied.contains(&position) {
+        for (position, ty) in parameters.iter().enumerate() {
+            if places::carries_loans(ty, &file.types) && !tied.contains(&position) {
                 tied.push(position);
             }
         }
@@ -106,17 +145,16 @@ pub(crate) fn check_returns(
                     continue;
                 }
                 let state = cursor.seek(location);
-                let mut items = flow
-                    .analysis
-                    .call_items(state, callee, arguments, parameters);
-                if keeper {
-                    items.extend(
-                        flow.analysis
-                            .attached_items(state, arguments, parameter_kinds),
-                    );
+                let items = if keeper {
+                    let mut items = flow.analysis.keeper_items(state, arguments, parameters);
                     items.sort_unstable();
                     items.dedup();
-                }
+                    items
+                } else {
+                    flow.analysis
+                        .call_items(state, callee, arguments, parameters)
+                };
+                let _ = parameter_kinds;
                 (items, block.terminator.span)
             }
         };
@@ -131,7 +169,31 @@ pub(crate) fn check_returns(
                 !matches!(item, Item::Loan(loan) if borrows.loans[*loan].kind == LoanKind::Access)
             })
             .collect();
-        errors.extend(checker.check_write(&items, span));
+        let write = checker.check_write(&items, span);
+        if write.is_some() {
+            errors.extend(write);
+            continue;
+        }
+        // A remembered value outlives the calculation's captures: a stale callback (D12 of
+        // `composable-arguments-outlive`).
+        if remembered && items.iter().any(|item| checker.is_of_capture(*item)) {
+            errors.push(BorrowError {
+                kind: BorrowErrorKind::EscapingClosure {
+                    holder: EscapingHolder::Remembered,
+                },
+                primary: Label {
+                    span,
+                    message: "the value `remember` keeps here".to_string(),
+                },
+                related: Vec::new(),
+                notes: vec![
+                    "the composition keeps a remembered value past the calls that run its calculation, while what it captures may change on the next pass".to_string(),
+                ],
+                helps: vec![
+                    "build the value in the composable's body, where the composition keeps the callbacks it is given".to_string(),
+                ],
+            });
+        }
     }
     errors
 }
@@ -191,6 +253,15 @@ impl Returns<'_> {
             })
             .min_by_key(|(local, _, _)| *local)
             .map(|(local, reason, loan)| self.untied(local, reason, loan, span))
+    }
+
+    /// Whether `item` is a borrow of, or the input of, a capture.
+    fn is_of_capture(&self, item: Item) -> bool {
+        let local = match item {
+            Item::Loan(loan) => self.borrows.loans[loan].place.local,
+            Item::Input(local) => local,
+        };
+        self.body.locals[local].kind == LocalKind::Capture
     }
 
     fn is_closure(&self) -> bool {
@@ -347,15 +418,15 @@ impl Returns<'_> {
             (LocalKind::Capture, Some(capture)) => Borrowed::OwnedCapture(capture.clone()),
             _ => Borrowed::Temporary,
         };
-        // A keeper of the handler made for a call (D8 of `shareable-handlers`).
-        let registration = loan.kind == LoanKind::Borrow(BorrowOrigin::Registration);
+        // A value the composition keeps for a call (D12 of `composable-arguments-outlive`).
+        let kept = loan.kind == LoanKind::Kept;
         let mut related = Vec::new();
         if loan.span != span {
             related.push(Label {
                 span: loan.span,
                 message: match &borrowed {
-                    Borrowed::Temporary if registration => {
-                        "the handler made for this call is released at the end of its statement"
+                    Borrowed::Temporary if kept => {
+                        "the composition keeps this for the call here, for this body only"
                             .to_string()
                     }
                     Borrowed::Temporary => "a temporary value is borrowed here".to_string(),
@@ -385,15 +456,16 @@ impl Returns<'_> {
                     .to_string(),
             );
         }
-        if registration {
+        if kept {
             notes.push(
-                "outside composable contexts, the handler made for a call is released at the end of its statement, or at the end of the block of the 'val' its call initializes"
+                "a closure written in a composable body for a callback, or a value given to a composable, is kept by the composition for that call only"
                     .to_string(),
             );
         }
         let help = match (&borrowed, &self.body.owner) {
-            _ if registration => {
-                "take the handler as an 'attached' parameter, so that the caller makes it".to_string()
+            _ if kept => {
+                "take the callback as a parameter ('onClick: &() -> Unit') and pass it on, so that the caller makes it"
+                    .to_string()
             }
             (Borrowed::StateValue, _) => {
                 "return a copy or a clone of what the caller needs, or borrow the value where it is used"

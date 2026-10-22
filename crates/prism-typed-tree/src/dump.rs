@@ -93,12 +93,7 @@ impl TypedFile {
                             .get(index)
                             .map(|&local| self.bodies[f.body].locals[local].parameter_kind)
                             .unwrap_or_default();
-                        // An attached parameter's type says `attached` itself.
-                        if kind.is_attached() && ty.is_attached_value() {
-                            parameters.push(format!("{}: {}", name, ty));
-                        } else {
-                            parameters.push(format!("{}: {}{}", name, kind, ty));
-                        }
+                        parameters.push(format!("{}: {}{}", name, kind, ty));
                     }
                     let type_parameters = TypeParameter::render_list(&f.type_parameters);
                     writeln!(
@@ -231,7 +226,6 @@ impl Printer<'_> {
             let kind = match local.kind {
                 LocalKind::Receiver => "receiver",
                 LocalKind::Parameter if local.parameter_kind.is_escaping() => "escaping parameter",
-                LocalKind::Parameter if local.parameter_kind.is_attached() => "attached parameter",
                 LocalKind::Parameter => "parameter",
                 LocalKind::Let if local.mutable => "var",
                 LocalKind::Let => "val",
@@ -239,15 +233,9 @@ impl Printer<'_> {
                 LocalKind::ClosureParameter if local.parameter_kind.is_escaping() => {
                     "escaping closure parameter"
                 }
-                LocalKind::ClosureParameter if local.parameter_kind.is_attached() => {
-                    "attached closure parameter"
-                }
                 LocalKind::ClosureParameter => "closure parameter",
                 LocalKind::ImplicitClosureParameter if local.parameter_kind.is_escaping() => {
                     "escaping implicit closure parameter"
-                }
-                LocalKind::ImplicitClosureParameter if local.parameter_kind.is_attached() => {
-                    "attached implicit closure parameter"
                 }
                 LocalKind::ImplicitClosureParameter => "implicit closure parameter",
                 LocalKind::ClosureReceiver => "closure receiver",
@@ -322,11 +310,6 @@ impl Printer<'_> {
                 CoercionKind::WrapNullable => "coerce wrap nullable".to_string(),
                 CoercionKind::Diverge => "coerce diverge".to_string(),
                 CoercionKind::Subtype => "coerce subtype".to_string(),
-                CoercionKind::Attach { taken: false } => "coerce attach".to_string(),
-                CoercionKind::Attach { taken: true } => {
-                    "coerce attach taken by the composition".to_string()
-                }
-                CoercionKind::PlainView => "coerce plain view".to_string(),
             },
             ExpressionKind::FunctionReference(path) => format!("function {}", path),
             ExpressionKind::VariantConstructor {
@@ -438,7 +421,7 @@ impl Printer<'_> {
                                 CaptureMode::Borrowed => "borrow",
                                 CaptureMode::Moved => "move",
                                 CaptureMode::Copied => "copy",
-                                CaptureMode::Weak => "weak",
+                                CaptureMode::Pointer => "pointer",
                                 CaptureMode::Share => "share",
                             };
                             let path = match self.body.locals.get(c.local) {
@@ -512,13 +495,18 @@ impl Printer<'_> {
                 }
                 for (index, argument) in call.arguments.iter().enumerate() {
                     let receiver_index = usize::from(call.has_context);
-                    let label = if call.has_context && index == 0 {
+                    let mut label = if call.has_context && index == 0 {
                         "context".to_string()
                     } else if call.has_receiver && index == receiver_index {
                         "receiver".to_string()
                     } else {
                         format!("argument {}", parameter_label(call, index))
                     };
+                    // How a kept argument outlives the call (D6 of
+                    // `composable-arguments-outlive`).
+                    if let Some(keep) = call.keep(index) {
+                        write!(label, " ({})", keep.as_str()).unwrap();
+                    }
                     match argument {
                         Argument::Written(value) => self.expression(*value, depth, &label),
                         Argument::Default(_) => self.line(depth, &label, "default"),

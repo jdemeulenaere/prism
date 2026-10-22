@@ -21,21 +21,23 @@
 //! of a non-`Copy` binding the closure's builder does not own, and records such a capture as
 //! borrowed.
 //!
-//! A closure whose owning roots are all arguments for `attached` parameters is *attached-owned*
-//! (D10 of `owned-state`): the roots of that kind are searched after the others, so the nodes
-//! the second search marks escape only through them. Such a closure captures each path whose
-//! type has a capture function (a state object, by the type table's record of the library's
-//! `capture` functions, never by name) through a weak handle, when its binding is a `val`, it
-//! dereferences no `&mut` reference and every field it reads after a reference is a `val`
-//! field: one more test per captured path.
+//! A closure whose owning roots are all arguments the composition keeps is *kept* (D7 and D12
+//! of `composable-arguments-outlive`): the roots of that kind are searched after the others, so
+//! the nodes the second search marks escape only through them. A kept closure takes each path
+//! it captures by the first rule that applies: a `Copy` path of `val` fields is copied, the
+//! longest durable prefix of a path whose binding is durable is a pointer, a path through an
+//! `Rc` takes a share of the first one, an owned `val` local of the closure's author is moved
+//! in; a `var` is `E4028` and anything else `E4037`. One more walk of each captured path's
+//! steps.
 
+use crate::durability::{Durability, Step, StepKind};
 use crate::error::{CaptureRefusal, TypeError};
 use prism_ast::{ParameterKind, Span};
 use prism_typed_tree::{
-    Argument, BindingMode, Body, BuiltinFunction, Callee, Capture, CaptureMode, CaptureProjection,
-    ConstructKind, ExpressionId, ExpressionKind, LocalId, LocalKind, OwnershipReason,
-    OwnershipReasonKind, Pattern, StatementId, StatementKind, Type, TypeTable, Widening,
-    WideningReason,
+    Argument, ArgumentKeep, BindingMode, Body, BuiltinFunction, Callee, Capture, CaptureMode,
+    CaptureProjection, ConstructKind, ExpressionId, ExpressionKind, LocalId, LocalKind,
+    OwnershipReason, OwnershipReasonKind, Pattern, StatementId, StatementKind, Type, TypeTable,
+    Widening, WideningReason,
 };
 use std::collections::HashSet;
 
@@ -128,12 +130,9 @@ struct Graph<'a> {
     paths: Vec<Vec<PathEntry>>,
     /// A buffer for the nodes of a place chain.
     chain: Vec<ExpressionId>,
-    /// Per closure and binding, the number of whole uses of the binding in the closure's own
-    /// body, and the copies of it among them: a reference to a state object copied only is
-    /// captured weakly through its referent, the copies becoming reborrows (D10 of
-    /// `owned-state`).
-    whole_counts: std::collections::HashMap<(usize, LocalId), usize>,
-    reference_copies: std::collections::HashMap<(usize, LocalId), Vec<ExpressionId>>,
+    /// The durability of the body's locals, which kept closures capture by (D7 of
+    /// `composable-arguments-outlive`); `None` when nothing in the body is kept.
+    durability: Option<&'a Durability>,
 }
 
 /// A captured path, as recorded or as decided (D1 to D3 of `path-captures`).
@@ -161,47 +160,27 @@ struct PathEntry {
     share: Option<Vec<CaptureProjection>>,
     /// How the closure takes the path, once decided.
     mode: CaptureMode,
-    /// Whether the path is a reference binding's referent, captured weakly, whose copies in the
-    /// closure become reborrows of it (D10 of `owned-state`).
-    reborrowed: bool,
+    /// For a kept closure, that the path can be taken only with its whole binding.
+    needs_whole: bool,
 }
 
 /// Decides the captures of every closure of `body`, recording each capture's mode and each
-/// owning closure's reason in the body, and returns the `E4028` errors. The checker calls it
-/// only for bodies with closures.
+/// owning closure's reason in the body, and returns the `E4028` and `E4037` errors. The checker
+/// calls it only for bodies with closures; `durability` is the body's when it has one.
 pub(crate) fn decide_captures(
     body: &mut Body,
     types: &TypeTable,
     kind: BodyKind,
+    durability: Option<&Durability>,
 ) -> Vec<TypeError> {
     let decisions = {
-        let mut graph = Graph::new(body, types);
+        let mut graph = Graph::new(body, types, durability);
         graph.walk_body(kind);
         graph.decide()
     };
     let mut errors = Vec::new();
     for decision in decisions {
         errors.extend(decision.errors);
-        // `count` copied in the closure is `&*count`, whose referent it captures weakly.
-        for copy in decision.reborrows {
-            let ExpressionKind::Copy { place } = body.expressions[copy].kind else {
-                continue;
-            };
-            let Type::Reference { inner, .. } = body.expressions[place].ty.clone() else {
-                continue;
-            };
-            let span = body.expressions[place].span;
-            let referent = body.expressions.alloc(prism_typed_tree::Expression {
-                kind: ExpressionKind::Deref { pointer: place },
-                ty: *inner,
-                span,
-            });
-            body.expressions[copy].kind = ExpressionKind::Borrow {
-                mutable: false,
-                origin: prism_typed_tree::BorrowOrigin::Argument,
-                place: referent,
-            };
-        }
         if let ExpressionKind::Closure {
             captures,
             ownership_reason,
@@ -220,9 +199,6 @@ struct Decision {
     captures: Vec<Capture>,
     reason: Option<OwnershipReason>,
     errors: Vec<TypeError>,
-    /// The copies of reference bindings captured weakly through their referent, which become
-    /// reborrows of it.
-    reborrows: Vec<ExpressionId>,
 }
 
 fn reason(span: Span, kind: OwnershipReasonKind) -> OwnershipReason {
@@ -230,7 +206,7 @@ fn reason(span: Span, kind: OwnershipReasonKind) -> OwnershipReason {
 }
 
 impl<'a> Graph<'a> {
-    fn new(body: &'a Body, types: &'a TypeTable) -> Self {
+    fn new(body: &'a Body, types: &'a TypeTable, durability: Option<&'a Durability>) -> Self {
         let local_count = body.locals.len();
         Self {
             body,
@@ -253,8 +229,7 @@ impl<'a> Graph<'a> {
             whole_use: vec![(NONE, NONE); local_count],
             paths: Vec::new(),
             chain: Vec::new(),
-            whole_counts: std::collections::HashMap::new(),
-            reference_copies: std::collections::HashMap::new(),
+            durability,
         }
     }
 
@@ -302,13 +277,30 @@ impl<'a> Graph<'a> {
             widened: None,
             share: None,
             mode: CaptureMode::Borrowed,
-            reborrowed: false,
+            needs_whole: false,
         };
         let mut through_shared_reference = false;
+        // In a composable lambda, a path stops at the first `Rc` it reads through: a composable
+        // call given a part of its contents keeps a share of that `Rc`, which the lambda must
+        // reach (D3 of `composable-arguments-outlive`). The paths of closures nested in it
+        // reach the lambda's capture as any nested path does.
+        let stops_at_shares = matches!(
+            body.expressions[self.closures[closure].expression].kind,
+            ExpressionKind::Closure {
+                is_compose: true,
+                ..
+            }
+        );
         for &node in chain.iter().rev() {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
+                    Type::Rc(_) if stops_at_shares => {
+                        if entry.share.is_none() && !entry.variable_field {
+                            entry.share = Some(entry.projections.clone());
+                        }
+                        break;
+                    }
                     // A share's contents are read like a shared reference's referent; an owning
                     // closure takes a share of the first `Rc` on the path (D4 of
                     // `shared-references`).
@@ -375,12 +367,6 @@ impl<'a> Graph<'a> {
         };
         if !self.captures(closure, local) {
             return;
-        }
-        if matches!(
-            self.body.locals[local].ty,
-            Type::Reference { mutable: false, .. }
-        ) {
-            *self.whole_counts.entry((closure, local)).or_default() += 1;
         }
         let (owner, last) = self.whole_use[local.0 as usize];
         if owner == closure as u32 {
@@ -543,6 +529,33 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The function value an argument the composition keeps lends from its temporary: the value
+    /// under the argument's borrow and coercions.
+    /// The closure `id` stands for through coercions and moves, or `id` itself.
+    fn unwrapped(&self, mut id: ExpressionId) -> ExpressionId {
+        loop {
+            match &self.body.expressions[id].kind {
+                ExpressionKind::Coerce { value, .. } | ExpressionKind::Move { place: value } => {
+                    id = *value
+                }
+                _ => return id,
+            }
+        }
+    }
+
+    fn kept_value(&self, mut id: ExpressionId) -> ExpressionId {
+        loop {
+            match &self.body.expressions[id].kind {
+                ExpressionKind::Coerce { value, .. } => id = *value,
+                ExpressionKind::Borrow { place, .. } => match &self.body.expressions[*place].kind {
+                    ExpressionKind::Temporary { value } => return *value,
+                    _ => return *place,
+                },
+                _ => return id,
+            }
+        }
+    }
+
     /// Records the value `id` as written at an owning position of `kind`.
     fn own(&mut self, id: ExpressionId, kind: OwnershipReasonKind) {
         let mut tops = std::mem::take(&mut self.scratch);
@@ -595,27 +608,6 @@ impl<'a> Graph<'a> {
             ExpressionKind::Local(local) => {
                 let span = body.expressions[id].span;
                 self.record_whole(*local, span);
-            }
-            // A copy of a shared reference a closure captures, which it may take weakly through
-            // its referent (D10 of `owned-state`).
-            ExpressionKind::Copy { place }
-                if matches!(
-                    &body.expressions[*place].kind,
-                    ExpressionKind::Local(local)
-                        if matches!(body.locals[*local].ty, Type::Reference { mutable: false, .. })
-                ) =>
-            {
-                if let (Some(&closure), ExpressionKind::Local(local)) =
-                    (self.closure_stack.last(), &body.expressions[*place].kind)
-                {
-                    if self.captures(closure, *local) {
-                        self.reference_copies
-                            .entry((closure, *local))
-                            .or_default()
-                            .push(id);
-                    }
-                }
-                self.expression(*place);
             }
             ExpressionKind::Field { .. } | ExpressionKind::Deref { .. }
                 if self.record_chain(id) => {}
@@ -687,22 +679,35 @@ impl<'a> Graph<'a> {
                     let Argument::Written(value) = argument else {
                         continue;
                     };
+                    // A function value the composition keeps (D4 and D12 of
+                    // `composable-arguments-outlive`), lent from its temporary.
+                    if call.keep(index) == Some(ArgumentKeep::Moved) {
+                        let kept = self.kept_value(*value);
+                        self.own(kept, OwnershipReasonKind::KeptByComposition);
+                        self.expression(*value);
+                        continue;
+                    }
+                    // A composition's content, which it owns (D13 of
+                    // `composable-arguments-outlive`).
+                    let content = self.unwrapped(*value);
+                    if self
+                        .durability
+                        .is_some_and(|durability| durability.is_content(content))
+                    {
+                        self.own(content, OwnershipReasonKind::ContentOfComposition);
+                        self.expression(*value);
+                        continue;
+                    }
                     let kind = if call.callee == Callee::Builtin(BuiltinFunction::HeapAllocate) {
                         Some(OwnershipReasonKind::StoredInBox)
                     } else if call.callee == Callee::Builtin(BuiltinFunction::RcAllocate) {
                         Some(OwnershipReasonKind::StoredInShare)
-                    } else if let Some(kind) =
-                        call.parameter_kinds.get(index).and_then(|kind| match kind {
-                            ParameterKind::Escaping => {
-                                Some(OwnershipReasonKind::PassedToEscapingParameter)
-                            }
-                            ParameterKind::Attached => {
-                                Some(OwnershipReasonKind::PassedToAttachedParameter)
-                            }
-                            ParameterKind::Plain => None,
-                        })
+                    } else if call
+                        .parameter_kinds
+                        .get(index)
+                        .is_some_and(|kind| *kind == ParameterKind::Escaping)
                     {
-                        Some(kind)
+                        Some(OwnershipReasonKind::PassedToEscapingParameter)
                     } else if call
                         .parameters
                         .get(index)
@@ -920,9 +925,14 @@ impl<'a> Graph<'a> {
         // an index into `reasons`.
         let mut escaping: Vec<u32> = vec![NONE; node_count];
         let roots = std::mem::take(&mut self.roots);
-        let (mut attached_roots, mut roots): (Vec<_>, Vec<_>) = roots
-            .into_iter()
-            .partition(|(_, reason)| reason.kind == OwnershipReasonKind::PassedToAttachedParameter);
+        let (mut kept_roots, mut roots): (Vec<_>, Vec<_>) =
+            roots.into_iter().partition(|(_, reason)| {
+                matches!(
+                    reason.kind,
+                    OwnershipReasonKind::KeptByComposition
+                        | OwnershipReasonKind::ContentOfComposition
+                )
+            });
         let mut reasons: Vec<OwnershipReason> = Vec::new();
         self.search(
             &mut roots,
@@ -931,23 +941,34 @@ impl<'a> Graph<'a> {
             &sources_start,
             &sources,
         );
-        // The roots of `attached` arguments last: a closure they alone mark is attached-owned
-        // (D10 of `owned-state`).
-        let before_attached = escaping.clone();
+        // The roots the composition keeps last: a closure they alone mark is kept, and so is a
+        // closure such a closure captures, which it keeps with it (D7 of
+        // `composable-arguments-outlive`).
+        let before_kept = escaping.clone();
         self.search(
-            &mut attached_roots,
+            &mut kept_roots,
             &mut escaping,
             &mut reasons,
             &sources_start,
             &sources,
         );
-        let attached_owned: Vec<bool> = (0..self.closures.len())
+        // A closure kept through another one owns its captures as the composition keeps them.
+        let kept_reasons: Vec<Option<OwnershipReason>> = (0..self.closures.len())
             .map(|index| {
                 let node = self.local_count + index;
-                before_attached[node] == NONE
-                    && escaping[node] != NONE
-                    && reasons[escaping[node] as usize].kind
-                        == OwnershipReasonKind::PassedToAttachedParameter
+                (before_kept[node] == NONE && escaping[node] != NONE).then(|| {
+                    let found = &reasons[escaping[node] as usize];
+                    let kind = match found.kind {
+                        OwnershipReasonKind::ContentOfComposition => {
+                            OwnershipReasonKind::ContentOfComposition
+                        }
+                        _ => OwnershipReasonKind::KeptByComposition,
+                    };
+                    OwnershipReason {
+                        span: found.span,
+                        kind,
+                    }
+                })
             })
             .collect();
 
@@ -1005,33 +1026,46 @@ impl<'a> Graph<'a> {
         for index in (0..self.closures.len()).rev() {
             let closure = &self.closures[index];
             let node = self.local_count + index;
+            let kept = kept_reasons[index].is_some();
             let (owns_all, mut reason) = match escaping[node] {
                 NONE => (false, outlived_reasons[index].clone()),
+                _ if kept => (true, kept_reasons[index].clone()),
                 found => (true, Some(reasons[found as usize].clone())),
             };
             entries.clear();
             entries.append(&mut recorded[index]);
             entries.append(&mut pending[index]);
-            // A path an owning closure reads through an `Rc` is the share of the first one
-            // before paths are merged, so that a share covers the paths through it and a path
-            // it does not cover keeps its own decision (D4 of `shared-references`).
             for (ordinal, capture) in closure.captures.iter().enumerate() {
                 position[capture.local.0 as usize] = ordinal as u32;
             }
-            for entry in entries.iter_mut() {
-                let ordinal = position[entry.local.0 as usize];
-                if ordinal == NONE || self.body.locals[entry.local].mutable {
-                    continue;
+            if kept {
+                // A kept closure decides each path before paths are merged, so that a pointer or
+                // a share covers the paths through it (D7 of `composable-arguments-outlive`).
+                for entry in entries.iter_mut() {
+                    if position[entry.local.0 as usize] != NONE {
+                        self.prepare_kept(entry);
+                    }
                 }
-                let owned = owns_all || outlived[index][ordinal as usize];
-                if let (true, Some(prefix)) = (owned, entry.share.take()) {
-                    entry.projections = prefix;
-                    entry.mode = CaptureMode::Share;
-                    entry.node = None;
-                    entry.cut = None;
-                    entry.widened = None;
-                    entry.mutable_reference = false;
-                    entry.variable_field = false;
+                promote_pointers(&mut entries);
+            } else {
+                // A path an owning closure reads through an `Rc` is the share of the first one
+                // before paths are merged, so that a share covers the paths through it and a
+                // path it does not cover keeps its own decision (D4 of `shared-references`).
+                for entry in entries.iter_mut() {
+                    let ordinal = position[entry.local.0 as usize];
+                    if ordinal == NONE || self.body.locals[entry.local].mutable {
+                        continue;
+                    }
+                    let owned = owns_all || outlived[index][ordinal as usize];
+                    if let (true, Some(prefix)) = (owned, entry.share.take()) {
+                        entry.projections = prefix;
+                        entry.mode = CaptureMode::Share;
+                        entry.node = None;
+                        entry.cut = None;
+                        entry.widened = None;
+                        entry.mutable_reference = false;
+                        entry.variable_field = false;
+                    }
                 }
             }
             for capture in closure.captures {
@@ -1041,7 +1075,6 @@ impl<'a> Graph<'a> {
             merge_paths(closure.captures, &mut entries, &mut merged, &mut position);
             let mut captures = Vec::with_capacity(merged.len());
             let mut errors = Vec::new();
-            let mut reborrows = Vec::new();
             let mut start = 0;
             // The k-th run of `merged` holds the paths of the k-th capture of the checker.
             for (ordinal, _) in closure.captures.iter().enumerate() {
@@ -1059,24 +1092,16 @@ impl<'a> Graph<'a> {
                         entry.mode = CaptureMode::Borrowed;
                     }
                     None
+                } else if kept {
+                    self.decide_kept(index, local_id, group, &reason, &mut errors)
                 } else {
-                    let attached = owns_all && attached_owned[index];
-                    self.decide_owned(index, local_id, group, attached, &reason, &mut errors)
+                    self.decide_owned(index, local_id, group, &reason, &mut errors)
                 };
                 let finals: &[PathEntry] = match &decided {
                     Some(entries) => entries,
                     None => group,
                 };
                 for entry in finals {
-                    if entry.reborrowed {
-                        reborrows.extend(
-                            self.reference_copies
-                                .get(&(index, entry.local))
-                                .into_iter()
-                                .flatten()
-                                .copied(),
-                        );
-                    }
                     captures.push(entry.capture());
                     if let Some(parent) = closure.parent {
                         if self.captures(parent, entry.local) {
@@ -1100,7 +1125,6 @@ impl<'a> Graph<'a> {
                 captures,
                 reason,
                 errors,
-                reborrows,
             });
         }
         decisions
@@ -1116,7 +1140,6 @@ impl<'a> Graph<'a> {
         index: usize,
         local_id: LocalId,
         group: &mut [PathEntry],
-        attached: bool,
         reason: &Option<OwnershipReason>,
         errors: &mut Vec<TypeError>,
     ) -> Option<Vec<PathEntry>> {
@@ -1134,7 +1157,7 @@ impl<'a> Graph<'a> {
         }
         if !group.iter().any(|entry| entry.mode == CaptureMode::Share) {
             return self
-                .decide_unshared(index, local_id, group, attached, reason, errors)
+                .decide_unshared(index, local_id, group, reason, errors)
                 .map(|whole| vec![whole]);
         }
         let (mut shares, mut others): (Vec<PathEntry>, Vec<PathEntry>) = group
@@ -1142,8 +1165,7 @@ impl<'a> Graph<'a> {
             .cloned()
             .partition(|entry| entry.mode == CaptureMode::Share);
         if !others.is_empty() {
-            if let Some(whole) =
-                self.decide_unshared(index, local_id, &mut others, attached, reason, errors)
+            if let Some(whole) = self.decide_unshared(index, local_id, &mut others, reason, errors)
             {
                 return Some(vec![whole]);
             }
@@ -1153,72 +1175,185 @@ impl<'a> Graph<'a> {
         Some(shares)
     }
 
+    /// Decides how a kept closure takes the path `entry` of a binding it captures, before paths
+    /// are merged (D7 of `composable-arguments-outlive`): a copy of a `Copy` path that no write
+    /// could change; else a pointer to the longest durable prefix of the path when its binding
+    /// is durable; else a share of the first `Rc` on it; else the path needs its whole binding,
+    /// which [`Graph::decide_kept`] decides.
+    fn prepare_kept(&self, entry: &mut PathEntry) {
+        let local = &self.body.locals[entry.local];
+        if local.mutable {
+            entry.needs_whole = true;
+            return;
+        }
+        let copyable = if entry.projections.is_empty() {
+            self.types.is_copy(&local.ty)
+        } else {
+            entry.refusal(false, self.body, self.types).is_none()
+        };
+        if copyable {
+            entry.mode = CaptureMode::Copied;
+            return;
+        }
+        if let Some(length) = self.durable_prefix(entry) {
+            entry.projections.truncate(length);
+            entry.mode = CaptureMode::Pointer;
+            entry.node = None;
+            entry.cut = None;
+            entry.widened = None;
+            entry.share = None;
+            entry.mutable_reference = false;
+            entry.variable_field = false;
+            return;
+        }
+        // A whole `val` binding of an `Rc` is shared, as an owning closure shares it.
+        if entry.projections.is_empty() && matches!(local.ty, Type::Rc(_)) {
+            entry.mode = CaptureMode::Share;
+            return;
+        }
+        if let Some(prefix) = entry.share.take() {
+            entry.projections = prefix;
+            entry.mode = CaptureMode::Share;
+            entry.node = None;
+            entry.cut = None;
+            entry.widened = None;
+            entry.mutable_reference = false;
+            entry.variable_field = false;
+            return;
+        }
+        entry.needs_whole = true;
+    }
+
+    /// The number of steps of the longest durable prefix of the path `entry`, when its binding
+    /// is durable (D2 of `composable-arguments-outlive`): dereferences and `val` fields, up to
+    /// the first `var` field. A reference binding's prefix holds at least its dereference, so
+    /// that a pointer never points at the frame's own local.
+    fn durable_prefix(&self, entry: &PathEntry) -> Option<usize> {
+        let durability = self.durability?;
+        if !durability.is_durable(entry.local) {
+            return None;
+        }
+        let local = &self.body.locals[entry.local];
+        let mut length = 0;
+        for (index, projection) in entry.projections.iter().enumerate() {
+            if let CaptureProjection::Field(field) = projection {
+                let owner =
+                    prism_typed_tree::path_type(&local.ty, &entry.projections[..index], self.types);
+                let variable = match &owner {
+                    Some(Type::Struct { id, .. }) => self
+                        .types
+                        .struct_fields(id)
+                        .and_then(|fields| fields.get(*field))
+                        .is_some_and(|(_, variable, _)| *variable),
+                    _ => true,
+                };
+                if variable {
+                    break;
+                }
+            }
+            length = index + 1;
+        }
+        if length == 0 && matches!(local.ty, Type::Reference { .. }) {
+            return None;
+        }
+        Some(length)
+    }
+
+    /// Decides how the kept closure `index` takes the binding `local_id`, whose paths `group`
+    /// were prepared by [`Graph::prepare_kept`]: as they are, or, when one needs its whole
+    /// binding, the whole binding moved in when it is an owned `val` of the closure's author,
+    /// else `E4028` for a `var` and `E4037` for anything else (D7 of
+    /// `composable-arguments-outlive`). Returns the captures replacing `group`, or `None` when
+    /// `group` holds them.
+    fn decide_kept(
+        &self,
+        index: usize,
+        local_id: LocalId,
+        group: &mut [PathEntry],
+        reason: &Option<OwnershipReason>,
+        errors: &mut Vec<TypeError>,
+    ) -> Option<Vec<PathEntry>> {
+        if !group.iter().any(|entry| entry.needs_whole) {
+            return None;
+        }
+        let local = &self.body.locals[local_id];
+        let span = group
+            .iter()
+            .map(|entry| entry.span)
+            .min_by_key(|span| span.start)
+            .expect("a group has a path");
+        let mut entry = PathEntry::whole(local_id, span);
+        let author = self.closures[index]
+            .parent
+            .map_or(NONE, |parent| parent as u32);
+        let owned_by_author = self.declared_in[local_id.0 as usize] == author
+            && !matches!(local.ty, Type::Reference { .. });
+        if local.mutable {
+            let owning = reason.clone().expect("a kept closure has a reason");
+            errors.push(TypeError::CannotCaptureByValue {
+                name: local.name.clone(),
+                refusal: CaptureRefusal::Variable,
+                help: capture_help(
+                    &local.name,
+                    None,
+                    CaptureRefusal::Variable,
+                    self.types.is_clone(&local.ty),
+                    self.writes.contains(&(index, local_id)),
+                ),
+                reason: owning,
+                span,
+            });
+        } else if owned_by_author {
+            entry.mode = if self.types.is_copy(&local.ty) {
+                CaptureMode::Copied
+            } else {
+                CaptureMode::Moved
+            };
+            return Some(vec![entry]);
+        } else {
+            let path = group.iter().find(|entry| entry.needs_whole).map(|entry| {
+                prism_typed_tree::path_text(&local.name, &local.ty, &entry.projections, self.types)
+            });
+            let step = self
+                .durability
+                .and_then(|durability| durability.reason(local_id).cloned())
+                .filter(|step| !matches!(step.kind, StepKind::OwnedLocal(_)))
+                .unwrap_or_else(|| Step {
+                    span,
+                    kind: StepKind::Capture(local.name.clone()),
+                });
+            errors.push(TypeError::ArgumentDoesNotOutliveComposable {
+                what: format!("the capture of '{}'", local.name),
+                owner: "the composition".to_string(),
+                label: step.label(),
+                label_span: step.span,
+                help: step.help(path.as_deref()),
+                span,
+            });
+        }
+        entry.mode = CaptureMode::Borrowed;
+        Some(vec![entry])
+    }
+
     /// Decides how closure `index`, which owns the binding `local_id`, takes the paths `group`
-    /// of it that reach no share: when the closure is `attached`-owned, each path of a type with a capture function
-    /// it may take weakly through a weak handle (D10 of `owned-state`); copies each other one,
-    /// setting its mode, when it can (D3 of `path-captures`) and returns `None`, or returns the
-    /// whole binding, by today's rules, reporting `E4028` into `errors` when it cannot take it.
+    /// of it that reach no share: copies each one, setting its mode, when it can (D3 of
+    /// `path-captures`) and returns `None`, or returns the whole binding, by today's rules,
+    /// reporting `E4028` into `errors` when it cannot take it.
     fn decide_unshared(
         &self,
         index: usize,
         local_id: LocalId,
         group: &mut [PathEntry],
-        attached: bool,
         reason: &Option<OwnershipReason>,
         errors: &mut Vec<TypeError>,
     ) -> Option<PathEntry> {
         let types = self.types;
         let closure = &self.closures[index];
         let local = &self.body.locals[local_id];
-        // Weak captures first: a state object read through `val`s only. A `val` reference to
-        // one that the closure only copies is captured through its referent, `*count`, each
-        // copy becoming a reborrow of it.
-        if attached && group.len() == 1 && group[0].projections.is_empty() && !local.mutable {
-            if let Type::Reference {
-                mutable: false,
-                inner,
-            } = &local.ty
-            {
-                let copies = self
-                    .reference_copies
-                    .get(&(index, local_id))
-                    .map_or(0, Vec::len);
-                let wholes = self
-                    .whole_counts
-                    .get(&(index, local_id))
-                    .copied()
-                    .unwrap_or(0);
-                if types.has_capture_function(inner) && copies > 0 && copies == wholes {
-                    group[0].projections = vec![CaptureProjection::Deref];
-                    group[0].mode = CaptureMode::Weak;
-                    group[0].reborrowed = true;
-                    return None;
-                }
-            }
-        }
-        if attached {
-            for entry in group.iter_mut() {
-                let ty = match entry.node {
-                    Some(node) => &self.body.expressions[node].ty,
-                    None => &local.ty,
-                };
-                if types.has_capture_function(ty)
-                    && !local.mutable
-                    && !entry.mutable_reference
-                    && !entry.variable_field
-                {
-                    entry.mode = CaptureMode::Weak;
-                }
-            }
-            if group.iter().all(|entry| entry.mode == CaptureMode::Weak) {
-                return None;
-            }
-        }
-        let weak = |entry: &PathEntry| entry.mode == CaptureMode::Weak;
         let widening = if group.len() == 1 && group[0].projections.is_empty() {
             None
         } else {
-            group.iter().filter(|entry| !weak(entry)).find_map(|entry| {
+            group.iter().find_map(|entry| {
                 entry
                     .refusal(local.mutable, self.body, types)
                     .map(|reason| Widening {
@@ -1232,9 +1367,7 @@ impl<'a> Graph<'a> {
         };
         if !group[0].projections.is_empty() && widening.is_none() {
             for entry in group.iter_mut() {
-                if !weak(entry) {
-                    entry.mode = CaptureMode::Copied;
-                }
+                entry.mode = CaptureMode::Copied;
             }
             return None;
         }
@@ -1486,7 +1619,7 @@ impl PathEntry {
             widened: None,
             share: None,
             mode: CaptureMode::Borrowed,
-            reborrowed: false,
+            needs_whole: false,
         }
     }
 
@@ -1573,6 +1706,32 @@ fn merge_paths(
     }
     for capture in captures {
         position[capture.local.0 as usize] = NONE;
+    }
+}
+
+/// Makes each copied path of a kept closure that is a prefix of a pointer path of the same
+/// binding a pointer too, so that the merged capture reads the place where it lives (D7 of
+/// `composable-arguments-outlive`): a prefix of a durable path is durable.
+fn promote_pointers(entries: &mut [PathEntry]) {
+    let pointers: Vec<(LocalId, Vec<CaptureProjection>)> = entries
+        .iter()
+        .filter(|entry| entry.mode == CaptureMode::Pointer)
+        .map(|entry| (entry.local, entry.projections.clone()))
+        .collect();
+    if pointers.is_empty() {
+        return;
+    }
+    for entry in entries.iter_mut() {
+        if entry.mode != CaptureMode::Copied {
+            continue;
+        }
+        let covers = pointers.iter().any(|(local, projections)| {
+            *local == entry.local && projections.starts_with(&entry.projections)
+        });
+        if covers && !entry.projections.is_empty() {
+            entry.mode = CaptureMode::Pointer;
+            entry.node = None;
+        }
     }
 }
 
@@ -1697,48 +1856,37 @@ mod tests {
         file
     }
 
-    /// `owned-state` D10: a closure given to an attached parameter captures a state path whose
-    /// fields are `val`s weakly, through a reference too, and a state behind a `var` field or a
-    /// `&mut` dereference widens to the binding.
+    /// D7 of `composable-arguments-outlive`: a closure the composition keeps takes the address
+    /// of a durable place, copies a `Copy` path of `val` fields and moves an owned `val` local
+    /// of its composable, kept by the composition.
     #[test]
-    fn attached_closures_capture_state_paths_weakly() {
+    fn kept_closures_take_pointers_copies_and_moves() {
         let file = checked(
-            "struct Todo { val id: Int, val done: MutableState<Bool> }\n\
-             struct Holder { var s: MutableState<Int> }\n\
-             fun attach(f: attached () -> Unit) {}\n\
-             fun a(todo: &Todo) { attach { todo.done.value = true } }\n\
-             fun b(count: &MutableState<Int>) { attach { count.value += 1 } }\n\
-             fun c() { val s = mutableStateOf(0); attach { s.value = 1 } }\n\
-             fun d(h: &Holder) { attach { h.s.value = 1 } }\n\
-             fun e(todo: &mut Todo) { attach { todo.done.value = true } }\n",
+            "struct Todo { val id: Int, val title: String }\n\
+             fun look(todo: &Todo) {}\n\
+             fun say(s: &String) {}\n\
+             compose fun Show(onClick: &() -> Unit) {}\n\
+             compose fun a(todo: &Todo) { Show { say(todo.title) } }\n\
+             compose fun d(todo: &Todo) { Show { look(todo) } }\n\
+             compose fun b(todo: &Todo) { Show { println(todo.id) } }\n\
+             compose fun c(todo: &Todo) { val s = \"x\" + todo.title; Show { say(s) } }\n",
         );
-        for (name, captured) in [("a", "todo"), ("b", "count"), ("c", "s")] {
+        for (name, captured, mode) in [
+            ("a", "todo", CaptureMode::Pointer),
+            ("b", "todo", CaptureMode::Copied),
+            ("c", "s", CaptureMode::Moved),
+            // A durable reference is copied whole: its copy is the address.
+            ("d", "todo", CaptureMode::Copied),
+        ] {
             let found = closures(&file, name);
             assert_eq!(found.len(), 1, "{}", name);
             let (captures, reason) = &found[0];
-            assert_eq!(
-                captures,
-                &vec![(captured.to_string(), CaptureMode::Weak)],
-                "{}",
-                name
-            );
+            assert_eq!(captures, &vec![(captured.to_string(), mode)], "{}", name);
             assert_eq!(
                 reason,
-                &Some(OwnershipReasonKind::PassedToAttachedParameter),
+                &Some(OwnershipReasonKind::KeptByComposition),
                 "{}",
                 name
-            );
-        }
-        for name in ["d", "e"] {
-            let found = closures(&file, name);
-            assert!(
-                found[0]
-                    .0
-                    .iter()
-                    .all(|(_, mode)| *mode != CaptureMode::Weak),
-                "{}: {:?}",
-                name,
-                found
             );
         }
     }
@@ -2097,8 +2245,8 @@ mod tests {
 /// The cost of deciding captures (D2 of `escaping-closures`) on generated bodies of growing
 /// size: thousands of closures, locals and reassigned `var`s in one function, some escaping,
 /// some kept past a block, some reassigned in cycles, and field paths through references and
-/// boxes, borrowed, copied and taken from nested closures (`path-captures`), and handlers given
-/// to an attached parameter capturing state paths weakly (`owned-state`). It reports the pass's time against the
+/// boxes, borrowed, copied and taken from nested closures (`path-captures`), and callbacks given
+/// to a function-reference parameter. It reports the pass's time against the
 /// whole check of the file and the growth from one size to the next. It is ignored by default;
 /// run it on a release build with
 ///
@@ -2134,8 +2282,8 @@ mod timing {
             writeln!(body, "    val p{i} = P({i}, {i}, Heap(R({i})))").unwrap();
             writeln!(body, "    run {{ p{i}.x + p{i}.inner.z + t.id }}").unwrap();
             writeln!(body, "    store {{ p{i}.y + t.id + r + run {{ p{i}.x }} }}").unwrap();
-            // Handlers given to an attached parameter, capturing state paths through references
-            // weakly (`owned-state`).
+            // Callbacks given to a function-reference parameter of a plain function, temporaries
+            // of their statement that borrow their captures.
             writeln!(
                 body,
                 "    keep {{ t.done.value = true; st.value += {i}; println(r) }}"
@@ -2151,7 +2299,7 @@ mod timing {
             }
         }
         format!(
-            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun keep(f: attached () -> Unit) {{}}\nfun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
+            "struct R {{ val z: Int }}\nstruct P {{ val x: Int, val y: Int, val inner: Heap<R> }}\nstruct Todo {{ val id: Int, val done: MutableState<Bool> }}\nfun greet(s: &String): Int = 1\nfun store(f: escaping () -> Int): Int = 1\nfun keep(f: &() -> Unit) {{}}\nfun run(f: () -> Int): Int = f()\nfun f(c: Bool, t: &Todo, r: &Int, st: &MutableState<Int>) {{\n{body}}}\n"
         )
     }
 
@@ -2180,7 +2328,7 @@ mod timing {
         }
         let start = Instant::now();
         for (_, body) in typed.bodies.iter_mut() {
-            decide_captures(body, &types, BodyKind::Function);
+            decide_captures(body, &types, BodyKind::Function, None);
         }
         (start.elapsed(), check)
     }

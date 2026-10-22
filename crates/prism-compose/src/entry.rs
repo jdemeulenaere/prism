@@ -46,63 +46,30 @@ pub unsafe extern "C" fn prism_compose_set_content(composition: u64, content: *m
     or_misuse(Composition::set_content(Handle(composition), content))
 }
 
-/// Starts a composition of the composable `content`, the handle of a handler a temporary
-/// owns, which the composition takes (D8 of `shareable-handlers`), with the node tree applier,
-/// and runs its first pass, which calls the content with the composer and the force bit (D4 of
+/// Starts a composition of the composable `content`, a function value moved in, which the
+/// composition owns (D13 of `composable-arguments-outlive`), with the node tree applier, and
+/// runs its first pass, which calls the content with the composer and the force bit (D4 of
 /// `compose-library-in-prism`).
+///
+/// # Safety
+///
+/// `content` must point at a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
-pub extern "C" fn prism_compose_start_composable(content: u64) -> u64 {
-    let content = RootContent::Handler(Handle(content));
+pub unsafe extern "C" fn prism_compose_start_composable(content: *mut u8) -> u64 {
+    let content = RootContent::Composable(FunctionValue::read_from(content));
     or_misuse(Composition::start(Box::new(NodeTree::new()), content)).word()
 }
 
-/// Replaces a composition's content by the composable `content`, a handler the composition
-/// takes, and recomposes its root.
+/// Replaces a composition's content by the composable `content`, a function value the
+/// composition takes, and recomposes its root.
+///
+/// # Safety
+///
+/// `content` must point at a `compose () -> Unit` function value the caller gives up.
 #[no_mangle]
-pub extern "C" fn prism_compose_set_composable(composition: u64, content: u64) {
-    let content = RootContent::Handler(Handle(content));
+pub unsafe extern "C" fn prism_compose_set_composable(composition: u64, content: *mut u8) {
+    let content = RootContent::Composable(FunctionValue::read_from(content));
     or_misuse(Composition::set_content(Handle(composition), content))
-}
-
-/// Registers the function value at `function`, giving its handle (D12 of
-/// `shareable-handlers`): during a pass in the innermost group open, or the `remember` slot
-/// being computed, keeping the handle of an equal handler the group made at the same position
-/// in its last run; outside a pass for a temporary. When `framed` is 1, the value's environment
-/// is in the caller's frame and stays the caller's; otherwise the table takes the value over.
-///
-/// # Safety
-///
-/// `function` must point at a function value, given up unless `framed`, whose environment
-/// can be duplicated when `framed`.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_register_handler(function: *mut u8, framed: u8) -> u64 {
-    let function = FunctionValue::read_from(function);
-    crate::handlers::register(function, framed != 0).word()
-}
-
-/// Releases the handler `handle` when a temporary still owns it: the end of a registration
-/// local (D8 of `shareable-handlers`).
-#[no_mangle]
-pub extern "C" fn prism_compose_release_handler(handle: u64) {
-    crate::handlers::release_temporary(Handle(handle))
-}
-
-/// Copies the function value of the handler `handle` to `destination` and gives 1, or gives
-/// 0 when the handler was released, after which generated code raises `stale handler` at the
-/// call (D12 of `shareable-handlers`). The table keeps owning the value.
-///
-/// # Safety
-///
-/// `destination` must point at writable memory for a function value.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_handler(handle: u64, destination: *mut u8) -> u8 {
-    match crate::handlers::function(Handle(handle)) {
-        Some(function) => {
-            destination.cast::<FunctionValue>().write(function);
-            1
-        }
-        None => 0,
-    }
 }
 
 /// Runs a pass when a scope of the composition is invalid; 1 when it ran one.
@@ -314,61 +281,39 @@ pub unsafe extern "C" fn prism_compose_kept_slot(
     or_misuse(Composer(composer).kept_slot(index, slot_type))
 }
 
-/// Whether the plain function value at `function` can be kept by its identity: its closure is
-/// comparable and none of its versions is `0` (D6 of `comparable-borrowing-lambdas`).
+/// Keeps the value at `value`, of `slot_type`, moved in, in the slot at the cursor of the group
+/// open at a call, giving the address where it is kept, which does not change while it is
+/// kept (D10 of `composable-arguments-outlive`). When `framed` is 1, the value is a function
+/// value whose environment is in the caller's frame, duplicated only when it is stored.
 ///
 /// # Safety
 ///
-/// `function` must point at a live function value.
+/// `slot_type` must be a valid record and `value` a value of it that the caller gives up,
+/// whose environment can be duplicated when `framed`.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_lambda_keepable(function: *const u8) -> u8 {
-    crate::composer::lambda_keepable(function.cast::<FunctionValue>()) as u8
+pub unsafe extern "C" fn prism_compose_keep_value(
+    composer: u64,
+    slot_type: *const SlotType,
+    value: *mut u8,
+    framed: u8,
+) -> *const u8 {
+    or_misuse(Composer(composer).keep_value(slot_type, value, framed != 0))
 }
 
-/// Keeps the plain function value at `function`, of the function type `function_type`, by its
-/// identity in the slot at the cursor, by the change bits `passed` its caller gave; the bits the
-/// body now knows, plus 4 when the lambda changed (D8 of `comparable-borrowing-lambdas`). The
-/// function value stays the caller's.
+/// Keeps a share of the `Rc` whose contents are at `share`, of `slot_type`, in the slot at the
+/// cursor of the group open at a call: counted only when it is another share than the one kept
+/// there (D3 of `composable-arguments-outlive`).
 ///
 /// # Safety
 ///
-/// `function_type` must be a valid record, and `function` a live function value whose closure is
-/// comparable.
+/// `slot_type` must be the record of an `Rc` type and `share` a live share's word.
 #[no_mangle]
-pub unsafe extern "C" fn prism_compose_keep_lambda(
+pub unsafe extern "C" fn prism_compose_keep_share(
     composer: u64,
-    function_type: *const SlotType,
-    function: *const u8,
-    passed: i64,
-) -> i64 {
-    or_misuse(Composer(composer).keep_lambda(
-        function_type,
-        function.cast::<FunctionValue>(),
-        passed,
-    ))
-}
-
-/// During a restart, writes to `destination` the lambda of the function type `function_type`
-/// kept in slot `index` of the restarted scope's group, calling its closure with the
-/// environment the slot holds; the misuse `no slot to read` otherwise (D4 of
-/// `comparable-borrowing-lambdas`).
-///
-/// # Safety
-///
-/// `function_type` must be a valid record, and `destination` writable for a function value.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_kept_lambda(
-    composer: u64,
-    index: i64,
-    function_type: *const SlotType,
-    destination: *mut u8,
+    slot_type: *const SlotType,
+    share: *mut u8,
 ) {
-    let index = usize::try_from(index).unwrap_or(usize::MAX);
-    or_misuse(Composer(composer).kept_lambda(
-        index,
-        function_type,
-        destination.cast::<FunctionValue>(),
-    ))
+    or_misuse(Composer(composer).keep_share(slot_type, share))
 }
 
 // State cells (D14 of `state-handles`). Each operation that can fail records its error and
@@ -410,16 +355,6 @@ pub unsafe extern "C" fn prism_compose_state_read(
     record: *const SlotType,
 ) -> *const u8 {
     or_record(States::read(Handle(handle), record), std::ptr::null())
-}
-
-/// The version of the cell `handle` (D3 of `strong-skipping`), or 0.
-///
-/// # Safety
-///
-/// `record` must be a valid record.
-#[no_mangle]
-pub unsafe extern "C" fn prism_compose_state_version(handle: u64, record: *const SlotType) -> u64 {
-    or_record(States::version(Handle(handle), record), 0)
 }
 
 /// Replaces the value of the cell `handle` with the value at `value`, moved in; 1, or 0.
@@ -517,13 +452,6 @@ pub extern "C" fn prism_compose_state_retire(handle: u64) {
     States::retire(Handle(handle))
 }
 
-/// Whether the weak handle `handle` names a live state that is not retired: 1, or 0 (D11 of
-/// `owned-state`), for `WeakReference.get()`.
-#[no_mangle]
-pub extern "C" fn prism_compose_state_upgrade(handle: u64) -> u8 {
-    u8::from(States::upgrade(Handle(handle)))
-}
-
 /// Ends the program with the error the last failed state operation recorded, at
 /// `file:line:column`.
 ///
@@ -574,9 +502,13 @@ pub extern "C" fn prism_compose_end_remember(composer: u64) {
     or_misuse(Composer(composer).end_remember())
 }
 
-/// Queues the side effect `effect`, the handle of a `() -> Unit` handler its group owns, to
-/// run after the pass.
+/// Queues the side effect `effect`, a reference to a `() -> Unit` function value the
+/// composition keeps, to run after the pass (D10 of `composable-arguments-outlive`).
+///
+/// # Safety
+///
+/// `effect` must point at a function value that lives until the effect runs.
 #[no_mangle]
-pub extern "C" fn prism_compose_side_effect(composer: u64, effect: u64) {
-    or_misuse(Composer(composer).side_effect(Handle(effect)))
+pub unsafe extern "C" fn prism_compose_side_effect(composer: u64, effect: *const u8) {
+    or_misuse(Composer(composer).side_effect(effect.cast::<FunctionValue>()))
 }

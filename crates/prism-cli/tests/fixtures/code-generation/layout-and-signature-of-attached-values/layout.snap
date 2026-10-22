@@ -1,4 +1,0 @@
-nullable (attached () -> Unit)? (size 16, align 8, tag u8 at 0)
-  payload attached () -> Unit at 8
-handle attached () -> Int (size 8, align 8)
-handle attached () -> Unit (size 8, align 8)

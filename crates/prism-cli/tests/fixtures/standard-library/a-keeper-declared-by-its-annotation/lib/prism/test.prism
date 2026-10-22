@@ -3,4 +3,5 @@ package prism
 @Keeper
 public struct Holder(private val n: Int)
 
-public fun hold(content: attached () -> Unit): Holder = Holder(1)
+@DrivesComposition
+public fun hold(content: () -> Unit): Holder = Holder(1)

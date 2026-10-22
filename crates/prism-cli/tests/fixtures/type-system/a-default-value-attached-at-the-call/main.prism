@@ -1,9 +1,0 @@
-// expect: ok
-// run: 0
-import /prism/core
-
-fun keep(f: attached () -> Unit = { println("default") }) { f() }
-fun main() {
-    keep()
-    keep { println("given") }
-}

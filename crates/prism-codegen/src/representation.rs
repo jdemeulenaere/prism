@@ -3,8 +3,8 @@
 //!
 //! An `Int` is an `i64`, a `Double` an `f64`, a `Bool` an `i8` holding 0 or 1, a `Char` an
 //! `i32` holding a Unicode scalar value, and a reference, a `Heap<T>` and a nullable of either a
-//! pointer (0 for `null`). A one-word intrinsic struct (a state handle or a weak reference) is
-//! an `i64` holding its handle. A `String`, a struct, an enum, a function value (a descriptor address
+//! pointer (0 for `null`). A one-word intrinsic struct (a state handle) is an `i64` holding its
+//! handle. A `String`, a struct, an enum, a function value (a descriptor address
 //! and an environment address, D2 of `closures`) and any other nullable live in memory, laid out
 //! as [`crate::layout`] says. `Unit` and `Nothing` have no representation: they are left out of
 //! signatures. A value in memory is passed as its address, and returned through an address the
@@ -40,8 +40,6 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
         Type::Struct { id, .. } if id.intrinsic().is_some() => {
             Some(Representation::Scalar(types::I64))
         }
-        // An attached function value is its handle word (D12 of `shareable-handlers`).
-        Type::Fn { attached: true, .. } => Some(Representation::Scalar(types::I64)),
         Type::String
         | Type::List(_)
         | Type::Struct { .. }
@@ -69,7 +67,6 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         Type::Struct { id, .. } if id.intrinsic().is_some() => Some(types::I64),
-        Type::Fn { attached: true, .. } => Some(types::I64),
         _ => None,
     }
 }
@@ -129,20 +126,10 @@ pub fn closure_signature(body: &Body, call_conv: CallConv, pointer: MachineType)
     function_value_signature(&parameters, body.return_type(), call_conv, pointer)
 }
 
-/// Whether `ty` is a function type that is not attached, or a nullable of one: a value of a
-/// descriptor and an environment.
+/// Whether `ty` is a function type, or a nullable of one: a value of a descriptor and an
+/// environment.
 pub fn is_function_type(ty: &Type) -> bool {
-    match ty {
-        Type::Fn { attached, .. } => !attached,
-        Type::Nullable(inner) => matches!(
-            **inner,
-            Type::Fn {
-                attached: false,
-                ..
-            }
-        ),
-        _ => false,
-    }
+    ty.is_function_value()
 }
 
 /// The signature with which a function value taking `parameters` and returning `result` is
@@ -161,9 +148,8 @@ pub fn function_value_signature(
     signature
 }
 
-/// Whether a kept value of `ty` is a borrowed argument's identity, its address and its
-/// version in two words (D7 of `strong-skipping`): a reference or a nullable of one, which a
-/// slot never holds otherwise.
+/// Whether a kept value of `ty` is a reference, or a nullable of one, kept as its address and
+/// compared by it (D8 of `composable-arguments-outlive`).
 pub fn is_identity_type(ty: &Type) -> bool {
     match ty {
         Type::Reference { .. } => true,
@@ -411,7 +397,7 @@ mod tests {
                 }
             }
         }
-        // Seven plain calls, and the composable calls with their version words (D4 of
+        // Seven plain calls, and the composable calls (D4 of
         // `strong-skipping`): `Screen`'s of `Show`, and each restart function's.
         assert_eq!(calls, 10);
     }

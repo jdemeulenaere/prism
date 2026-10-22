@@ -27,10 +27,6 @@ public compose fun Counter(count: Int) {
     CounterLabel(count)
 }
 
-// The click handler of a counter: it adds one to the count, outside composition. A handler
-// kept outside the composition reaches the state through a weak reference, which finds
-// nothing once the state is gone.
-public fun clicker(count: &MutableState<Int>): () -> Unit {
-    val ref = count.weak()
-    return { ref.get()?.update { it + 1 } }
-}
+// The click handler of a counter: it adds one to the count, outside composition. The state is
+// shared in an `Rc`, so the handler keeps a share of it and outlives the code that made it.
+public fun clicker(count: &Rc<MutableState<Int>>): () -> Unit = { count.update { it + 1 } }

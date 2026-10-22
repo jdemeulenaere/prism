@@ -5,7 +5,7 @@ In composed MIR, a call of a composable MUST be preceded, for each argument move
 
 #### Scenario: A template and a closure kept for a call
 - **WHEN** `compose fun Button(label: &String, onClick: &() -> Unit) { }` is declared and `prism dump-mir --composed` runs on `compose fun Screen(n: Int) { Button("count $n") { println(n) } }`
-- **THEN** `main::Screen` builds the template into a temporary and keeps it with `keep value<String>`, builds the closure and keeps it with `keep value<() -> Unit>`, and calls `main::Button` with the two kept addresses, the bits of the first saying different unless it was kept
+- **THEN** `main::Screen` builds the template into a temporary and keeps it with `composer keep_value<String>`, builds the closure and keeps it with `composer keep_value<() -> Unit>`, and calls `main::Button` with the two kept addresses, the bits of the template saying different (a `String` is never compared) and those of the closure uncertain (its callee compares the kept address)
 
 ## MODIFIED Requirements
 
@@ -41,6 +41,10 @@ A skippable body MUST keep each argument in a slot of its restart group (a refer
 ### Requirement: Lent Attached Values Are Plain Views
 **Reason**: `attached` is removed; a function reference is passed as is.
 **Migration**: None.
+
+### Requirement: Skippable Bodies Keep Lambdas
+**Reason**: `comparable-borrowing-lambdas` is replaced: a by-value function parameter is owned by the call and never kept, and a function reference (`&() -> Int`) is kept by its address as any reference ("Skippable Bodies Keep, Compare and Skip"); `keepable_lambda`, `keep_lambda` and `kept_lambda` are removed.
+**Migration**: "A skippable body keeping a lambda" has no equivalent; "A skippable body keeping a borrow" covers function references.
 
 ### Requirement: Comparable Lambdas Capture Versions and Identities
 **Reason**: `comparable-borrowing-lambdas` is replaced by closures kept by the caller's group (compose, "The Group of a Call Keeps What the Call Is Given").

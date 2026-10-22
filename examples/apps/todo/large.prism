@@ -8,16 +8,10 @@ import /prism/compose/ui
 import model
 import screen
 
-// The screen over a remembered holder of 1,000 items, given their value and callbacks into
-// the holder, as `TodoApp` does.
+// The screen over a remembered holder of 1,000 items, as `TodoApp` does.
 compose fun LargeTodoApp() {
     val list = remember { todoListOf(sampleTodos(1000)) }
-    TodoScreen(
-        todos = list.items.value,
-        onAdd = { list.add(it) },
-        onToggle = { id, done -> list.toggle(id, done) },
-        onRemove = { list.remove(it) },
-    )
+    TodoScreen(list)
 }
 
 fun main() {

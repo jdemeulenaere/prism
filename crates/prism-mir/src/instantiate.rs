@@ -147,9 +147,7 @@ impl Instance<'_> {
                 Rvalue::Bits(*operator, self.operand(left), self.operand(right))
             }
             Rvalue::Unary(operator, operand) => Rvalue::Unary(*operator, self.operand(operand)),
-            Rvalue::Attach(operand) => Rvalue::Attach(self.operand(operand)),
-            Rvalue::Handle(place) => Rvalue::Handle(self.place(place)),
-            Rvalue::PlainView(operand) => Rvalue::PlainView(self.operand(operand)),
+            Rvalue::Keep(operand) => Rvalue::Keep(self.operand(operand)),
             Rvalue::Discriminant(place) => Rvalue::Discriminant(self.place(place)),
             Rvalue::Aggregate(kind, operands) => Rvalue::Aggregate(
                 match kind {
@@ -191,7 +189,7 @@ impl Instance<'_> {
                     .map(|capture| match capture {
                         Capture::Borrowed(place) => Capture::Borrowed(self.place(place)),
                         Capture::Owned(operand) => Capture::Owned(self.operand(operand)),
-                        Capture::Weak(place) => Capture::Weak(self.place(place)),
+                        Capture::Pointer(place) => Capture::Pointer(self.place(place)),
                     })
                     .collect(),
             },
@@ -213,6 +211,7 @@ impl Instance<'_> {
                 StatementKind::assign(self.place(place), self.rvalue(rvalue))
             }
             StatementKind::Read(place) => StatementKind::Read(self.place(place)),
+            StatementKind::KeepShare(place) => StatementKind::KeepShare(self.place(place)),
             StatementKind::BeginAccess {
                 place,
                 exclusive,
@@ -248,15 +247,8 @@ impl Instance<'_> {
                 index: *index,
                 ty: self.substitute(ty),
             },
-            Operation::KeptVersion { index, ty } => Operation::KeptVersion {
-                index: *index,
-                ty: self.substitute(ty),
-            },
-            Operation::KeepLambda(ty) => Operation::KeepLambda(self.substitute(ty)),
-            Operation::KeptLambda { index, ty } => Operation::KeptLambda {
-                index: *index,
-                ty: self.substitute(ty),
-            },
+            Operation::KeepValue(ty) => Operation::KeepValue(self.substitute(ty)),
+            Operation::KeepShare(ty) => Operation::KeepShare(self.substitute(ty)),
             other => other.clone(),
         }
     }
