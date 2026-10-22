@@ -112,12 +112,18 @@ impl Builder<'_> {
             // A mutable borrow of a place past an indirection after the last guarded field (an
             // element of its list, its box's contents) may replace what other borrows reach
             // through that field's value, which hold an access to the field, not to the place:
-            // a borrow of `xs[0]` in a callee given `&a.items` takes none of its own. So the
-            // exclusive access is to the last guarded field, as a Swift modify of an array
-            // property is.
+            // a borrow of `xs[0]` in a callee given `&a.items` takes none of its own. So unless
+            // the place is `Copy`, the exclusive access is to the last guarded field, as a Swift
+            // modify of an array property is.
             Use::Borrow { mutable: true } => {
-                if let Some(last) = accesses.last_mut() {
-                    last.1 = true;
+                if last_run || !self.is_copy(&ty) {
+                    if let Some(last) = accesses.last_mut() {
+                        last.1 = true;
+                    }
+                } else if crossed {
+                    // A `Copy` element owns nothing a borrow could reach, so mutating it frees
+                    // nothing: its own memory is enough.
+                    accesses.push((place.clone(), true));
                 }
                 accesses
             }
