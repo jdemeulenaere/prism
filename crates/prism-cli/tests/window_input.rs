@@ -279,7 +279,7 @@ fn scenario(name: &str) -> (String, Box<dyn FnOnce(Driver) + Send>) {
                 "import /prism/core\nimport /prism/compose/runtime\n{}compose fun Form() {{
     val name = remember {{ mutableStateOf(\"\") }}
     Column {{
-        TextField(value = name.value, onValueChange = {{ println(\"value ${{it}}\"); name.value = it }})
+        TextField(value = name.value.clone(), onValueChange = {{ println(\"value ${{it}}\"); name.value = it }})
         Text(\"Hello ${{name.value}}\")
     }}
 }}

@@ -594,7 +594,9 @@ fn kept_callbacks(n: usize) -> String {
 
 /// One closure kept for a composable call, capturing `n` locals and `n` places reached through
 /// a borrowed parameter (D7 of `composable-arguments-outlive`): the width of one kept closure's
-/// environment and of its equality entry.
+/// environment and of its equality entry. The locals are computed in one block: a kept closure
+/// copies its `Copy` captures, and reading `n` values defined in `n` blocks of a chain costs
+/// Cranelift's SSA construction `n` steps each, as it does for any owning closure.
 fn lambda_captures(n: usize) -> String {
     let mut source = String::from("compose fun Count(n: &() -> Int) { }\n");
     writeln!(
@@ -605,8 +607,8 @@ fn lambda_captures(n: usize) -> String {
     .unwrap();
     writeln!(
         source,
-        "compose fun Screen(wide: &Wide, tick: &State<Int>) {{\n{}\nCount(n = {{ var t = 0\n{}\n{}\nt }})\n}}",
-        join(n, "\n", |i| format!("val v{i} = tick.value + {i}")),
+        "compose fun Screen(wide: &Wide, tick: &State<Int>) {{\nval base = tick.value\n{}\nCount(n = {{ var t = 0\n{}\n{}\nt }})\n}}",
+        join(n, "\n", |i| format!("val v{i} = base + {i}")),
         join(n, "\n", |i| format!("t += v{i}")),
         join(n, "\n", |i| format!("t += wide.s{i}.length")),
     )

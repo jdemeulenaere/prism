@@ -3054,7 +3054,7 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
 
 /// The locals whose address is taken: a borrow of the local itself, rather than of what it
 /// points at, or a capture of it by a closure, whose environment holds its address (D5 of
-/// `closures`).
+/// `closures`), and the locals a closure copies, read from memory where it is built.
 fn borrowed_locals(body: &Body) -> HashSet<LocalId> {
     let mut borrowed = HashSet::new();
     let mut take_address = |place: &Place| {
@@ -3067,11 +3067,18 @@ fn borrowed_locals(body: &Body) -> HashSet<LocalId> {
             if let StatementKind::Assign(_, rvalue) = &statement.kind {
                 match rvalue.as_ref() {
                     Rvalue::Borrow { place, .. } => take_address(place),
-                    // A borrowed or pointer capture's address is taken; an owned one is read.
+                    // A borrowed or pointer capture's address is taken. A copied one is read
+                    // from memory too: a closure copying many locals defined along a long chain
+                    // of blocks would otherwise make Cranelift's SSA construction walk the
+                    // chain once per local, quadratic in the body (`lambda-captures` of
+                    // `compile_timing`).
                     Rvalue::Closure { captures, .. } => {
                         for capture in captures {
-                            if let Capture::Borrowed(place) | Capture::Pointer(place) = capture {
-                                take_address(place);
+                            match capture {
+                                Capture::Borrowed(place)
+                                | Capture::Pointer(place)
+                                | Capture::Owned(Operand::Copy(place, _)) => take_address(place),
+                                Capture::Owned(_) => {}
                             }
                         }
                     }

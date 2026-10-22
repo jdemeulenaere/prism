@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// watch: edits
+// events: events
+import /prism/compose/ui
+import /prism/compose/runtime
+import /prism/core
+
+struct Pick { val id: Int }
+compose fun Show(p: &Pick) { println("show ${p.id}") }
+compose fun Screen() {
+    val p = remember { Pick(1) }
+    println("screen")
+    Show(p)
+}
+fun main() { runApp(width = 100, height = 100) { Screen() } }

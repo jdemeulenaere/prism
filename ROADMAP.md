@@ -564,13 +564,20 @@ Follow-ups of `writable-extension-properties`:
 - [ ] Safe-navigation assignments (`r?.name = v`) for fields and properties alike, a grammar change for every target (dropped while reconciling the change).
 - [ ] A `mut fun` receiver (or `&mut` argument) reached through a shared reference past a guarded `var` field holds that field exclusively for the call, so the `mut fun`'s own reads of its non-`Copy` fields fail with `field accessed while borrowed` (`fun f(m: &Model) { m.sub.shout() }`, references "A mutable receiver past a guarded field holds it exclusively"); a method with a shared receiver writes the same fields. Lifting it needs writes and mutable borrows through `&mut` references to take accesses, so that the exclusive access can get holes as shared ones did (D9 of the change, found in its review).
 
-Follow-ups of `comparable-borrowing-lambdas`:
+Follow-ups of `composable-arguments-outlive`:
+- [ ] A state-based text field: `TextField(value = draft.value.clone(), ...)` until `library-state` makes a state's getter durable, after which the clones go (risk of the change).
+- [ ] Keeping composable content lambdas given to composables (`Row { ... }`), so that a composable taking content can skip; content parameters are owned by the call today, as Compose's are not (non-goal of the change).
+- [ ] Function references in fields, payloads and lists (`data class Action(val onClick: () -> Unit)` holding a callback the composition keeps), which needs a keeper rule for user structs.
+- [ ] Cranelift's SSA construction walks a chain of blocks once per variable it looks up, so reading `n` locals defined along `n` blocks is quadratic; locals copied into closures are kept in memory to avoid it (`lambda-captures` of `compile_timing`), other long-lived reads are not yet.
+- [ ] Kept closures that capture a `var` local of their composable (`E4028` today): a remembered state is the idiom; a pointer to a `var` the composition writes would need the guard of `mutable-fields-through-references` on locals.
+
+Follow-ups of `comparable-borrowing-lambdas` (superseded by `composable-arguments-outlive`, which replaced kept lambdas by function references):
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).
 - [ ] Lambdas capturing a function value (`{ size(s) }` for a plain parameter `size`), comparable through the captured lambda's own kept identity (non-goal; found while implementing).
 - [ ] Memoizing lambdas at the call site, as Compose's compiler does, if a profile ever shows the receiving-site comparison (the user chose the receiving site, C8 (c)).
 
-Follow-ups of `shareable-handlers`:
+Follow-ups of `shareable-handlers` (superseded by `composable-arguments-outlive`, which removed `attached` values):
 - [ ] Attached values in fields, enum payloads, lists, boxes, states and top-level values (Compose's `data class Action(val label: String, val onClick: () -> Unit)`), through a keeper-like owner that the group releasing a handle can reach (non-goal of the change).
 - [ ] `attached` on local declarations (`val onToggle: attached (Bool) -> Unit = { ... }`), which outside composable code needs a scope-bound registration of its own (D2, non-goal of the change).
 - [ ] Plain function-typed parameters of composables attached by default, closer to Kotlin's spelling, at the cost of registering `remember` calculations and node callbacks and forbidding their borrowed captures (D1, for the user).

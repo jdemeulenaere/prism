@@ -33,6 +33,10 @@ A remembered value computed again, because its keys changed or because a reload 
 - **WHEN** `struct Pick { val id: Int }`, `compose fun Show(p: &Pick) { println("show ${p.id}") }` and `compose fun Screen(k: &MutableState<Int>) { val key = k.value; val p = remember(key) { Pick(key) }; println("screen"); Show(p) }` are declared and `fun main() { val k = mutableStateOf(1); val c = composition { Screen(k) }; k.value = 2; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `screen`, `show 1`, `screen`, `show 2` and `true`, one per line, and the exit status is 0
 
+#### Scenario: A remembered value reset by a reload is passed again by its parent
+- **WHEN** a watch session runs, headless under `--check-allocations`, `struct Pick { val id: Int }`, `compose fun Show(p: &Pick) { println("show ${p.id}") }`, `compose fun Screen() { val p = remember { Pick(1) }; println("screen"); Show(p) }` and `fun main() { runApp(width = 100, height = 100) { Screen() } }`, and its event script replaces the file by one where `Pick` also has `val name: String` and the calculation is `Pick(2, "b")`, then dumps
+- **THEN** stdout is `screen`, `show 1`, `screen`, `show 2` and the dump, and the exit status is 0: the reset value is in new storage, `Show` is given its new address and runs again in the same pass, and the old value is freed at the end of that pass
+
 ### Requirement: A Scope Restarted Alone Finds Its Arguments Alive
 A restart scope recomposed alone MUST be called with the arguments it kept, and each kept reference MUST point at a live value of its type: a change that releases or moves what it points at MUST happen in a pass that runs or removes an enclosing scope first, which passes the composable new arguments or removes it, and releases the old value only at the end of that pass.
 
@@ -126,8 +130,8 @@ A composable returning `Unit` with only keepable parameters MUST be skippable. I
 At the end of a pass, the runtime MUST release what the pass removed, forgot or replaced, in the order it was removed, forgotten or replaced. A removed group's subtree MUST be released children before parents, the last child first. Within a group, its node MUST be released first, then the handler registrations the group owns, then its restart function, then its slots and the values it keeps for its calls together, last to first.
 
 #### Scenario: Release order of a removed subtree
-- **WHEN** a Rust test removes a restart group holding two slots, a handler registration and a restart function, whose child is a node group holding one slot, a handler registration and a node, all with recording drop entries
-- **THEN** they are released in the order: the child's node, the child's registration, the child's slot, the group's registration, its restart function, its second slot, then its first slot
+- **WHEN** a Rust test removes a restart group holding two slots, then a closure it keeps and registers, and a restart function, whose child is a node group holding one slot, then a closure it keeps and registers, and a node, all with recording drop entries
+- **THEN** they are released in the order: the child's node, the child's kept closure (its registration, which owns nothing, before it), the child's slot, the group's restart function, its kept closure, its second slot, then its first slot
 
 ### Requirement: Side Effects Run After Their Pass
 `SideEffect(effect)`, whose `effect` is a function reference (`&() -> Unit`), MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; a closure given as an effect is kept by the group open at the call, as any closure given to a composable. An effect's writes MUST be recomposed by the next pass.
@@ -300,3 +304,20 @@ Retiring a state and taking and ending a flag MUST take amortized constant time 
 ### Requirement: A Part Reached Through a Var Field Has No Identity
 **Reason**: Identities and replaceable groups are removed; a part reached through a `var` field is not durable, so passing it to a composable by reference is `E4037` (references, "Arguments That Do Not Outlive a Composable Are Rejected").
 **Migration**: Pass a copy or a clone (`Show(h.title.clone())`), a temporary moved into the composition, which always reruns its callee; the scenario becomes "A var field and a field of a local rejected".
+
+## MODIFIED Requirements
+
+### Requirement: Composables With Explicit Groups
+A composable annotated `@ExplicitGroupsComposable` MUST start no group of its own, keep no parameter, never skip and be no restart scope: its body runs in its caller's group, at the call's position. Outside closures, its body MUST make no composable call inside a branch, a loop, the right operand of `&&` or `||`, the fallback of `?:`, a safe call or a `when` with composable tests, or after a `return` taken in one of those, and MUST NOT call `remember` or `key` (`E4029`).
+
+#### Scenario: A side effect adds no group
+- **WHEN** `compose fun Log(n: Int) { SideEffect { println("effect $n") } }` and `fun main() { val c = composition { Log(1) }; print(c.dump()) }` run with `--check-allocations`
+- **THEN** stdout is `effect 1`, then the dump, in which `Log`'s `restart` group holds one `slot Int`, the slot `() -> Unit` of the effect closure it keeps for the call (`composable-arguments-outlive`), and no group
+
+#### Scenario: A side effect never skips
+- **WHEN** `compose fun Log(n: Int, tick: Int) { println("log $tick"); SideEffect { println("effect $n") } }`, `fun screen(t: Int): compose () -> Unit = { Log(1, t) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(2)) }` run with `--check-allocations`
+- **THEN** stdout is `log 1`, `effect 1`, `log 2` and `effect 1`: on the second pass the effect, which captures only an equal `Int`, is queued again, since `SideEffect` never skips
+
+#### Scenario: Grouped code in a body with explicit groups rejected
+- **WHEN** a library test module declares `compose fun Leaf() {}`, `@ExplicitGroupsComposable compose fun A(on: Bool) { if (on) { Leaf() } }` and `@ExplicitGroupsComposable compose fun B() { val n = remember { 1 } }`, or `@ExplicitGroupsComposable compose fun C(on: Bool) { if (on) { return }; Leaf() }`
+- **THEN** the type checker emits `E4029` at the call of `Leaf` in `A`, at `remember` in `B` and at the call of `Leaf` in `C`, saying that a composable with explicit groups composes only outside branches and loops, and remembers nothing

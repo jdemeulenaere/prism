@@ -288,6 +288,10 @@ The formatter MUST print a function type's receiver as written, with no space ar
 - **WHEN** formatting `fun f(a: ColumnScope . ()->Unit, b: escaping  compose  mut Builder.(Int)->Unit) {}` and `// Weight.` followed by `context( scope : RowScope ) public fun Modifier.weight(w: Double): Modifier = this`
 - **THEN** the results are `fun f(a: ColumnScope.() -> Unit, b: escaping compose mut Builder.(Int) -> Unit) {}`, and `// Weight.`, `context(scope: RowScope)` and `public fun Modifier.weight(w: Double): Modifier = this` on three lines
 
+#### Scenario: A reference to a function type with a receiver keeps its parentheses
+- **WHEN** formatting `fun g(p: & ( MeasureScope.(Int)->Int ), q: &mut(Builder.()->Unit)) {}`
+- **THEN** the result is `fun g(p: &(MeasureScope.(Int) -> Int), q: &mut (Builder.() -> Unit)) {}`, which parses to the same types: without its parentheses, the reference would read as the function type's receiver
+
 ### Requirement: Intrinsic Structs Are Printed
 `prism fmt` MUST print an intrinsic struct declaration on one line, as its visibility, `intrinsic struct`, its name, its type parameters and its markers, with the spacing of other struct declarations.
 

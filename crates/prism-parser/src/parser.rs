@@ -1850,7 +1850,9 @@ impl Parser {
                     return Err(ParseError::new(RECEIVER_REFERENCE, start_span));
                 }
             }
-            let span = start_span.merge(inner.span);
+            // Through the last token taken, the closing parenthesis of `&(User.() -> Unit)`
+            // included, so that comments after it stay after the type.
+            let span = start_span.merge(self.tokens[self.cursor - 1].span);
             return Ok(if is_mut {
                 Type::reference_mut(inner, span)
             } else {
