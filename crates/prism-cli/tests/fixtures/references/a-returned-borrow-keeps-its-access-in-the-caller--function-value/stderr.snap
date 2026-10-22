@@ -1,0 +1,2 @@
+panic: field accessed while borrowed
+  at main.prism:11:5

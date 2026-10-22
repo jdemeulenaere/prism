@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+enum E { A(String), B(Int) }
+struct Holder { var e: E }
+fun g(b: &Holder): Bool { b.e = E.B(7); return true }
+// The guard would replace the value whose payload `s` borrows.
+fun f(a: &Holder, b: &Holder) {
+    when (&a.e) {
+        E.A(val s) if g(b) -> println(s)
+        E.A(val s) -> println(s)
+        E.B(val n) -> println(n)
+    }
+}
+fun main() { val h = Holder(E.A("x" + "y")); f(h, h) }

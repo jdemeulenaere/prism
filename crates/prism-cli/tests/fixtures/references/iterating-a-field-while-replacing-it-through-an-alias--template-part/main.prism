@@ -1,0 +1,9 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct H { var title: String }
+fun g(b: &H): String { b.title = "new" + "!"; return "g" }
+// A template's parts are borrowed until it is built.
+fun f(a: &H, b: &H) { println("${a.title}-${g(b)}") }
+fun main() { val h = H("old" + "?"); f(h, h) }

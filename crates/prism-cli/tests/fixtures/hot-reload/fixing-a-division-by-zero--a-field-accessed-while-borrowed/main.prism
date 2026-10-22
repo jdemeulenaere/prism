@@ -1,0 +1,11 @@
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<String> }
+val Global: Bag = Bag(listOf("a", "b"))
+fun step(s: &String) { Global.items = listOf(); println(s) }
+// The run that fails leaves its loop's access held: the next run starts with none.
+fun main() { for (s in Global.items) { step(s) } }
+// expect: ok
+// run: 0
+// watch: edits

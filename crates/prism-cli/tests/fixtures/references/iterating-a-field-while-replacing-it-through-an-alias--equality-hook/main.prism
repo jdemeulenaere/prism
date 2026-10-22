@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Item { val s: String }
+operator fun Item.equals(o: &Item): Bool { Global.items = listOf(); return s == o.s }
+struct Bag { var items: List<Item> }
+val Global: Bag = Bag(listOf(Item("a"), Item("b")))
+fun main() {
+    val x = Item("b")
+    println(Global.items.contains(x))
+}

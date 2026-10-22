@@ -1,0 +1,13 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Item { val name: String }
+struct Bag { var items: List<Item> }
+operator fun Bag.iterator(): Int = 0
+operator fun Bag.hasNext(cursor: &Int): Bool = cursor < items.size
+operator fun Bag.next(cursor: &mut Int): &Item { val i: Int = cursor; *cursor = i + 1; return &items[i] }
+// `next` hands its access over for the iteration that binds `item`.
+fun f(a: &Bag, c: &Bag) { for (item in a) { c.items = listOf(); println(item.name) } }
+fun main() { val b = Bag(listOf(Item("x" + "y"), Item("z"))); f(b, b) }

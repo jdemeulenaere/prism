@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+import /prism/collections
+import /prism/core
+
+struct Item : Clone { val s: String }
+// The hook runs while `clone` walks the list, which its receiver's access holds.
+operator fun Item.clone(): Item { Global.items = listOf(); return Item(s.clone()) }
+struct Bag { var items: List<Item> }
+val Global: Bag = Bag(listOf(Item("a"), Item("b")))
+fun main() {
+    val c = Global.items.clone()
+    println(c.size)
+}

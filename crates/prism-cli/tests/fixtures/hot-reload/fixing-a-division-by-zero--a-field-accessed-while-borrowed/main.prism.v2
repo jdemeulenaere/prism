@@ -1,0 +1,7 @@
+import /prism/collections
+import /prism/core
+
+struct Bag { var items: List<String> }
+val Global: Bag = Bag(listOf("a", "b"))
+fun step(s: &String) { println(s) }
+fun main() { for (s in Global.items) { step(s) }; Global.items = listOf("c"); for (s in Global.items) { step(s) } }
