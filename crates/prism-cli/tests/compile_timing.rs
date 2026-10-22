@@ -1353,21 +1353,28 @@ fn vararg_calls(n: usize) -> String {
     source
 }
 
-/// Reads of extension properties (D6 and D14 of `core-library-in-prism`): each of `n`
-/// functions reads a non-generic and a generic extension property of user types, declared once
-/// in the file, and the member `indices` of `/prism/core`, written in Prism. A read costs a
-/// failed field test and a member or extension-table lookup, and calls the getter.
+/// Reads and writes of extension properties (D6 and D14 of `core-library-in-prism`, D6 of
+/// `writable-extension-properties`): each of `n` functions reads a non-generic and a generic
+/// extension property of user types, declared once in the file, and the member `indices` of
+/// `/prism/core`, written in Prism, and assigns and compound-assigns a writable property and a
+/// generic one of reference type lending a guarded field. A read costs a failed field test and
+/// a member or extension-table lookup, and calls the getter; a write one more lookup, and calls
+/// the setter.
 fn extension_properties(n: usize) -> String {
     let mut source = String::from(
         "struct Box : Copy { val w: Int, val h: Int }\n\
          val Box.area: Int get() = w * h\n\
          struct Pair<T> { val a: T, val b: T }\n\
-         val <T> Pair<T>.first: &T get() = &a\n",
+         val <T> Pair<T>.first: &T get() = &a\n\
+         struct Counter { var n: Int }\n\
+         var Counter.count: Int get() = n set(value) { n = value }\n\
+         struct Cell<T> { var stored: T }\n\
+         var <T> Cell<T>.value: &T get() = &stored set(value) { stored = value }\n",
     );
     for i in 0..n {
         writeln!(
             source,
-            "fun f{i}(b: Box, p: &Pair<Int>, xs: &List<Int>): Int = b.area + p.first + xs.indices.end + {i}"
+            "fun f{i}(b: Box, p: &Pair<Int>, xs: &List<Int>, c: &Counter, s: &Cell<String>): Int {{ c.count = {i}; c.count += 1; s.value += \"x\"; return b.area + p.first + xs.indices.end + c.count }}"
         )
         .unwrap();
     }

@@ -558,6 +558,12 @@ Follow-ups of `shared-references`:
 - [ ] A share's count updated inline at its clone and drop sites rather than through the glue calls (1.7 ns per share taken and dropped, release build), and an owning closure's share taken without the borrow temporary and `clone` call (apply measurement of the change).
 - [ ] Destructuring declarations through a box or a share (`val (title, done) = rc` is `E4024`, while `when` patterns and destructuring through a reference look through them; found in the review of the change).
 
+Follow-ups of `writable-extension-properties`:
+- [ ] Setter visibility (`private set`, `package set`), Kotlin's way to expose a property read-only outside its file (non-goal of the change).
+- [ ] Member (non-extension) properties declared in struct bodies, backing fields (`field`) and delegated properties (`by`, C3) (non-goals of the change).
+- [ ] Safe-navigation assignments (`r?.name = v`) for fields and properties alike, a grammar change for every target (dropped while reconciling the change).
+- [ ] A setter writing a guarded field of a receiver itself reached through a guarded `var` field (`h.box.value = x` with `var box: Box<String>`) fails with `field accessed while borrowed`, as any extension with a shared receiver writing its receiver's fields does (`h.box.put(x)`): the receiver's borrow holds a shared access to `box` for the call, which the write inside overlaps. Swift nests such writes in the exclusive access of a `mutating` receiver; with shared receivers, `library-state` should keep states in `val` fields or behind an indirection unless the guard learns to tell a call's own receiver access apart (found while applying the change).
+
 Follow-ups of `comparable-borrowing-lambdas`:
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).

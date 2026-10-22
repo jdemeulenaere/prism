@@ -25,6 +25,6 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 5. Timing and checks
 
-- [ ] 5.1 Add a write and a compound assignment of a property per function to the `extension-properties` shape of `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
-- [ ] 5.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries.
-- [ ] 5.3 Update the `E2001` and `E4003` rows of `openspec/specs/diagnostics/spec.md`; add `private set` and member properties to `ROADMAP.md` as follow-ups; keep `docs/decisions-for-review.md` in step with `design.md`.
+- [x] 5.1 Add a write and a compound assignment of a property per function to the `extension-properties` shape of `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine.
+- [x] 5.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries.
+- [x] 5.3 Update the `E2001` and `E4003` rows of `openspec/specs/diagnostics/spec.md`; add `private set` and member properties to `ROADMAP.md` as follow-ups; keep `docs/decisions-for-review.md` in step with `design.md`.
