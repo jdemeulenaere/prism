@@ -59,7 +59,7 @@ A toolkit composable composed in a composition that `runApp` did not start MUST 
 - **THEN** stderr is exactly `panic: ui misuse: toolkit composables run only inside runApp` and a newline, and the exit status is 101
 
 ### Requirement: Toolkit Composables Take Values and Callbacks
-As Compose hoists state, every public composable of the toolkit modules MUST take what it shows as values, its content as composable lambdas and its events as `attached` callbacks, and MUST NOT take a `State` or a `MutableState` in any parameter, receiver or context type. This is guidance, not a compiler rule: an app's composable that takes a state, to read it late as Compose's deferred reads do, MUST be accepted without a diagnostic.
+As Compose hoists state, every public composable of the toolkit modules MUST take what it shows as values, its content as composable lambdas and its events as function-reference callbacks (`onClick: &() -> Unit`), and MUST NOT take a `State` or a `MutableState` in any parameter, receiver or context type. This is guidance, not a compiler rule: an app's composable that takes a state, to read it late as Compose's deferred reads do, MUST be accepted without a diagnostic.
 
 #### Scenario: Toolkit composables take no state
 - **WHEN** the library's tests read the public composables of `/prism/compose/ui`, `/prism/compose/foundation`, `/prism/compose/layout` and `/prism/compose/material3` from their ABIs
@@ -80,7 +80,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 `Text(text: &String, modifier = Modifier, color = Color.Unspecified, fontSize = TextUnit.Unspecified, style = MaterialTheme.typography.bodyLarge)` MUST show its text in one text node, through `BasicText`. The text MUST be borrowed, so literals, templates and a state's contents in a composable context pass without a clone. A specified `color` or `fontSize` MUST take precedence over the style's, and an unspecified font size MUST be 16.
 
 #### Scenario: Text of a state's string
-- **WHEN** `compose fun Name(name: &State<String>) { Text(name.value); Text("Hello ${name.value}") }` is checked
+- **WHEN** `compose fun Name(name: &State<String>) { Text(name.value.clone()); Text("Hello ${name.value}") }` is checked (a state's value is replaced by a write, so a composable is given a clone of it or a template, which the composition keeps, `composable-arguments-outlive`)
 - **THEN** the file typechecks, without `E4017`
 
 #### Scenario: An explicit colour wins over the style
@@ -102,7 +102,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 - **THEN** stdout is the lines `clear 400x300 #FFFFFFFF`, `rect 0,0 58x40 #FF6750A4 radius 20` and `text 25,10 size 16 #FFFFFFFF "+"`
 
 ### Requirement: Checkboxes
-`Checkbox(checked, onCheckedChange: attached (Bool) -> Unit, modifier = Modifier, enabled = true)` MUST be a box node with the caller's modifier, `toggleable` with the role `Checkbox` and `size(20.dp)`, then a background and a border of 2 in `#FF6750A4` when checked, or a border of 2 in `#FF49454F`, with corners of 2. A click on an enabled checkbox MUST call `onCheckedChange` with the opposite of `checked`, and the box MUST NOT change until the program passes a new `checked`.
+`Checkbox(checked, onCheckedChange: &(Bool) -> Unit, modifier = Modifier, enabled = true)` MUST be a box node with the caller's modifier, `toggleable` with the role `Checkbox` and `size(20.dp)`, then a background and a border of 2 in `#FF6750A4` when checked, or a border of 2 in `#FF49454F`, with corners of 2. A click on an enabled checkbox MUST call `onCheckedChange` with the opposite of `checked`, and the box MUST NOT change until the program passes a new `checked`.
 
 #### Scenario: Toggling a checkbox
 - **WHEN** a headless app of 400 × 300 composes `compose fun Task() { val done = remember { mutableStateOf(false) }; Row { Checkbox(checked = done.value, onCheckedChange = { done.value = it }); Text("milk") } }`, and its script is `click 10 10` then `dump`
@@ -112,7 +112,7 @@ As Compose hoists state, every public composable of the toolkit modules MUST tak
 `TextField(value: &String, onValueChange, modifier = Modifier, enabled = true, textStyle = MaterialTheme.typography.bodyLarge)` MUST be a `BasicTextField` whose modifier is the caller's followed by `defaultMinSize(minWidth = 200.dp)`, a frame of `#FF79747E` and `#FF6750A4`, and `padding(8.dp)`. A text field node MUST show one unwrapped line of `value`, and only `value`: an edit calls `onValueChange` with the new text, and the field changes when the program passes a new `value`.
 
 #### Scenario: Typing into a text field
-- **WHEN** a headless app of 400 × 300 composes `compose fun Form() { val name = remember { mutableStateOf("") }; Column { TextField(value = name.value, onValueChange = { name.value = it }); Text("Hello ${name.value}") } }`, and its script is `click 100 18`, `type "ab"`, `key backspace`, `type "c"` and `dump`
+- **WHEN** a headless app of 400 × 300 composes `compose fun Form() { val name = remember { mutableStateOf("") }; Column { TextField(value = name.value.clone(), onValueChange = { name.value = it }); Text("Hello ${name.value}") } }`, and its script is `click 100 18`, `type "ab"`, `key backspace`, `type "c"` and `dump`
 - **THEN** stdout is the lines `window 400x300`, `  column #1 0,0 200x56`, `    textfield #2 0,0 200x36 "ac" focused defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)` and `    text #3 0,36 64x20 "Hello ac"`
 
 #### Scenario: A field the program does not update
@@ -222,7 +222,7 @@ A composable parameter of type `Modifier` MUST be stable, so a skippable composa
 - **THEN** stdout is `hit` once
 
 #### Scenario: A text field is hit where it is drawn
-- **WHEN** a headless app of 400 × 300 composes `TextField(name.value, { name.value = it }, modifier = Modifier.offset(x = 150.dp))` and its script is `click 50 18`, `dump`, `click 250 18`, `type "a"` and `dump`
+- **WHEN** a headless app of 400 × 300 composes `TextField(name.value.clone(), { name.value = it }, modifier = Modifier.offset(x = 150.dp))` and its script is `click 50 18`, `dump`, `click 250 18`, `type "a"` and `dump`
 - **THEN** the first dump holds `textfield #1 0,0 200x36 offset(150,0) defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)`, unfocused, and the second `textfield #1 0,0 200x36 "a" focused offset(150,0) defaultMinSize(200x-) textFieldFrame(#FF79747E #FF6750A4) padding(8)`
 
 ### Requirement: Weights Share the Remaining Space of a Row or Column
@@ -254,7 +254,7 @@ A child's `align(alignment)` MUST override its parent's alignment for that child
 - **THEN** stdout is the lines `clear 400x300 #FFFFFFFF`, `rect 0,0 24x36 #FFFF0000 radius 4` and `text 8,8 size 16 #FF000000 "a"`, for a window of 400 × 300
 
 ### Requirement: Clickable and Toggleable Modifiers
-`clickable(enabled = true, role = null, onClick)` MUST make the bounds of the rest of the chain at its position a click target that calls `onClick`, and `toggleable(value, enabled = true, role = null, onValueChange)` one that calls `onValueChange(!value)`.
+`clickable(enabled = true, role = null, onClick)` MUST make the bounds of the rest of the chain at its position a click target that calls `onClick`, and `toggleable(value, enabled = true, role = null, onValueChange)` one that calls `onValueChange(!value)`; both are plain functions whose result holds the callback ("Modifiers Hold the Callbacks They Name").
 
 #### Scenario: A clickable box
 - **WHEN** a headless app composes `Box(modifier = Modifier.size(40.dp).clickable { println("box") }) { }` and its script is `click 10 10`
@@ -341,7 +341,7 @@ When a node is measured again with no change to its properties, modifier chain, 
 - **THEN** stdout is the lines `measured 16x16`, once, `window 300x200`, `  column #1 0,0 20x20` and `    layout #2 0,0 20x20 size(20x20) padding(2)`
 
 ### Requirement: The Layout Primitive
-`/prism/compose/ui` MUST declare `Layout(content: compose () -> Unit, modifier: Modifier = Modifier, measurePolicy: attached MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult)`. A call MUST make one node of kind `layout`, whose children are those `content` composes, and whose content is measured by calling `measurePolicy` with the node's children as measurables, in order, and the constraints left by its modifier chain.
+`/prism/compose/ui` MUST declare `Layout(content: compose () -> Unit, modifier: Modifier = Modifier, measurePolicy: &MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult)`. A call MUST make one node of kind `layout`, whose children are those `content` composes, and whose content is measured by calling `measurePolicy` with the node's children as measurables, in order, and the constraints left by its modifier chain.
 
 #### Scenario: A custom layout places its children diagonally
 - **WHEN** a headless app of 400 × 300 composes `Diagonal { Text("a"); Text("bb") }`, where `compose fun Diagonal(content: compose () -> Unit) { Layout(content = content) { measurables, constraints -> val placeables = measurables.map { it.measure(constraints) }; var width = 0; var height = 0; for (p in placeables) { width += p.width; height += p.height }; layout(width, height) { var x = 0; var y = 0; for (p in placeables) { p.place(x, y); x += p.width; y += p.height } } } }`, runs under `--check-allocations`, and its script is `dump`
@@ -471,7 +471,7 @@ Each layout element of a chain (`padding`, `width`, `height`, `size`, `defaultMi
 - **THEN** stdout is the lines `window 400x300`, `  layout #1 0,0 26x38`, `    text #2 0,0 16x28 "a" padding(4)` and `    text #3 16,28 10x10 "b" size(10x10) padding(2)`
 
 ### Requirement: The Layout Modifier
-`/prism/compose/ui` MUST declare `Modifier.layout(measure: attached MeasureScope.(Measurable, Constraints) -> MeasureResult)`, which appends an element whose step is `measure`. The node MUST name the step function by its handle, as it names a handler. Two such elements MUST be equal when they name the same handle. `dump` MUST print the element as `layout`.
+`/prism/compose/ui` MUST declare `Modifier.layout(measure: &MeasureScope.(Measurable, Constraints) -> MeasureResult)`, which appends an element whose step is `measure`. The node MUST name the step function through a registration, as it names a handler. Two such elements MUST be equal when they name the same registration, which a step closure rebuilt equal at the same position keeps. `dump` MUST print the element as `layout`.
 
 #### Scenario: A layout modifier moves its content
 - **WHEN** a headless app of 400 × 300 composes `Text("a", modifier = Modifier.layout { measurable, constraints -> val p = measurable.measure(constraints); layout(p.width + 10, p.height) { p.place(10, 0) } }.background(Color.Red))` and its script is `dump` then `dump draw`
@@ -804,17 +804,6 @@ Without frame statistics, the frame loop MUST do no timing and the `prism` binar
 - **WHEN** a Rust test of `prism-ui` drives an app with a counting allocator through 100 frames with frame statistics on, whose handlers write nothing
 - **THEN** no allocation happens after the first frame, as with frame statistics off
 
-### Requirement: Handler Parameters Are Attached
-The toolkit's handler parameters MUST be `attached`: `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox`, `onValueChange` of `toggleable`, `TextField` and `BasicTextField`, and `runApp`'s `content`, as must the parameters of the externals that register handlers. Composable content parameters of composables MUST stay unmarked.
-
-#### Scenario: A row's checkbox writes its item's own state
-- **WHEN** a headless app composes `compose fun ItemRow(item: &Item) { Row { Checkbox(checked = item.done.value, onCheckedChange = { item.done.value = it }); Text(item.title) } }` and `compose fun Screen() { val items = remember { mutableStateOf(listOf(Item("a", mutableStateOf(false)), Item("b", mutableStateOf(false)))) }; Column { for (item in items.value) { key(item.id) { ItemRow(item) } } } }`, with `struct Item { val id: Int, val title: String, val done: MutableState<Bool> }` built with ids 1 and 2, under `--check-allocations`, and its script is `click checkbox 2` then `dump`
-- **THEN** the dump shows the second checkbox checked and the first one not, and the exit status is 0
-
-#### Scenario: The toolkit's handler parameters in the ABI
-- **WHEN** `prism abi` prints the ABIs of `/prism/compose/material3` and `/prism/compose/foundation`
-- **THEN** `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox` and `onValueChange` of `toggleable`, `TextField` and `BasicTextField` are shown as `attached`
-
 ### Requirement: A Removed Item's Handlers Never Reach Its Freed State
 When a pass removes the groups of an item whose handlers captured the item's states, their nodes and the handlers those groups own MUST be released before the item's states are freed, so no event reaches a handler of a freed state and no stale state is reported.
 
@@ -845,7 +834,7 @@ An event script's `pause <milliseconds>` MUST sleep the program thread for that 
 - **THEN** stderr is `Error: script:1: expected a number of milliseconds after 'pause'`, the exit status is 1, and the program does not run
 
 ### Requirement: Nodes Name Handlers Their Groups Own
-A handler given to `clickable`, `toggleable`, a text field, a `Layout` or `Modifier.layout` MUST be named by its node through its handle, without the node owning it: the group that made the handler releases it (compose, "Handlers Belong to the Group That Made Them"). Any number of nodes MAY name one handler, whatever its captures.
+A callback given to `clickable`, `toggleable`, a text field, a `Layout` or `Modifier.layout` MUST be named by its node through a registration, owned by the group open where the modifier or node is made, that refers to the callback without owning it: the callback outlives that group (references, "Arguments of Composables Outlive Them"), and the group releases the registration. Any number of nodes MAY name one callback, whatever its captures.
 
 #### Scenario: A Copy handler shared by two nodes
 - **WHEN** a headless app composes `compose fun Two() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(10.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Box(modifier = m) { }; Text("${c.value}") } }` and its script is `click 5 5`, `click 5 15` and `dump`
@@ -856,23 +845,41 @@ A handler given to `clickable`, `toggleable`, a text field, a `Layout` or `Modif
 - **THEN** stdout is `xy` twice, one per line, and the exit status is 0
 
 #### Scenario: A remembered clickable modifier keeps its handler
-- **WHEN** a headless app composes `compose fun Screen() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.size(20.dp).clickable { c.value += 1 } }; Column { Box(modifier = m) { }; Text("${c.value}") } }` under `--check-allocations`, and its script is `click 5 5`, `click 5 5` and `dump`
-- **THEN** the dump holds a text node reading `2`, and the exit status is 0: the handler belongs to the `remember` slot whose calculation made it
+- **WHEN** a headless app composes `compose fun Screen() { val c = remember { mutableStateOf(0) }; val m = Modifier.size(20.dp).clickable { c.value += 1 }; Column { Box(modifier = m) { }; Text("${c.value}") } }` under `--check-allocations`, and its script is `click 5 5`, `click 5 5` and `dump`
+- **THEN** the dump holds a text node reading `2`, and the exit status is 0: each pass rebuilds an equal closure, which keeps its storage and its registration, while a `remember` calculation building the modifier would be `E5008`
 
 ### Requirement: Toolkit Handler Misuse
-Making a toolkit handler while no app runs on the thread, and naming a released handler in a node, MUST end the program with `ui misuse: modifier handlers are made only while runApp runs` and `ui misuse: stale modifier handler`.
+Registering a toolkit callback while no app runs a pass on the thread, and naming a released registration in a node, MUST end the program with `ui misuse: modifier handlers are made only while runApp runs` and `ui misuse: stale modifier handler`; a modifier holding a callback can only reach a node while its registration lives (references, "Values Built From Callbacks Hold Them"), so the second remains a safety net.
 
 #### Scenario: Handlers need a running app
 - **WHEN** `fun main() { val m = Modifier.clickable { } }` runs
 - **THEN** stderr is exactly `panic: ui misuse: modifier handlers are made only while runApp runs` and a newline, and the exit status is 101
 
 #### Scenario: A modifier kept past the handler a handler made
-- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") } } }` and its script is `click "make"`
-- **THEN** stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the handler made in the click handler was released at the end of its statement, before the pass that gave the box its modifier
+- **WHEN** a headless app composes `compose fun Screen() { val saved = remember { mutableStateOf(Modifier) }; Column { Box(modifier = saved.value.size(10.dp)) { }; Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") } } }`
+- **THEN** the borrow checker emits `E5007` at `saved.value`: the modifier holds a borrow of the click handler's closure, a temporary of its statement, so it cannot be written into a state
 
 #### Scenario: A remembered modifier kept past its parent's handler
-- **WHEN** a headless app composes `compose fun Card(onClick: attached () -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` from `compose fun Screen() { val c = remember { mutableStateOf(0) }; val n = c.value; Column { Text("${c.value}"); Card(onClick = { println("clicked $n"); c.value = n + 1 }) } }`, and its script is `click 5 25` twice
-- **THEN** stdout is `clicked 0`, stderr is exactly `panic: ui misuse: stale modifier handler` and a newline, and the exit status is 101: the first click's pass gave `Card` a new handler and released the one its remembered modifier names, so the second click reaches a released handler, which is never silently skipped
+- **WHEN** `compose fun Card(onClick: &() -> Unit) { val m = remember { Modifier.size(20.dp).clickable(onClick = onClick) }; Box(modifier = m) { } }` is checked
+- **THEN** the borrow checker emits `E5007`: a remembered modifier cannot hold the callback, so Compose's stale-lambda bug of a remembered modifier is a compile error
+
+### Requirement: Callback Parameters Are Function References
+The toolkit's callback parameters MUST be function references: `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox`, `onValueChange` of `toggleable`, `TextField` and `BasicTextField`, the measure policy of `Layout` and the step of `Modifier.layout`, and the parameters of the externals that register them. Composable content parameters MUST stay by value, as MUST `runApp`'s content.
+
+#### Scenario: A row's checkbox writes its item's own state
+- **WHEN** a headless app composes `compose fun ItemRow(item: &Item) { Row { Checkbox(checked = item.done.value, onCheckedChange = { item.done.value = it }); Text(item.title) } }` and `compose fun Screen() { val items = remember { mutableStateOf(listOf(Rc(Item(1, "a", mutableStateOf(false))), Rc(Item(2, "b", mutableStateOf(false))))) }; Column { for (item in items.value) { key(item.id) { ItemRow(item) } } } }`, with `struct Item { val id: Int, val title: String, val done: MutableState<Bool> }`, under `--check-allocations`, and its script is `click checkbox 2` then `dump`
+- **THEN** the dump shows the second checkbox checked and the first one not, and the exit status is 0
+
+#### Scenario: The toolkit's callback parameters in the ABI
+- **WHEN** `prism abi` prints the ABIs of `/prism/compose/material3` and `/prism/compose/foundation`
+- **THEN** `onClick` of `Button` and `clickable`, `onCheckedChange` of `Checkbox` and `onValueChange` of `toggleable`, `TextField` and `BasicTextField` are shown as function references (`onClick: &() -> Unit`)
+
+### Requirement: Modifiers Hold the Callbacks They Name
+`clickable`, `toggleable` and `Modifier.layout` MUST stay plain functions, as in Compose, and `Modifier` MUST be a keeper (references, "Values Built From Callbacks Hold Them"): a modifier holds the borrows of the callbacks it names, so it reaches nodes only through composable calls, and a closure written in a composable body for one of these factories is kept by the composition (references, "Closures Kept by the Composition Capture What Outlives Them").
+
+#### Scenario: A modifier stored past its callbacks rejected
+- **WHEN** a screen declares `val saved = remember { mutableStateOf(Modifier) }` and composes `Button(onClick = { saved.value = Modifier.clickable { println("x") } }) { Text("make") }`, and `compose fun Keep(saved: &MutableState<Modifier>) { val m = Modifier.clickable { println("x") }; SideEffect { saved.value = m } }` is declared, importing the toolkit and the runtime
+- **THEN** the borrow checker emits `E5007` at each write of `saved.value`, a modifier holding a borrow given to a state
 
 ## Design Rationale
 
@@ -946,7 +953,7 @@ Decisions from `layout-in-prism` (item 11b of the review round, the second half 
 - **The rest of a clean chain is reused** (D18, found in review). When a step of a node with no change measures the rest of its chain under the constraints it gave it last time, the rest keeps its last size without running the later steps or the content: the node-level cache applied at a chain position, so a resize skips the policies behind a `size` or `width`. It goes beyond Compose, observable only through side effects in steps or policies. Rejected: recognizing pass-through steps natively (copying their rules into the runtime), a cache on the step's own constraints.
 - **Costs** (D9, D16). One step call and a few entry calls per layout element per measurement, no allocation, no new compile stage, about 250 lines of library. The full relayout of the 1,000-item app stays within 1.5× of the native-modifier build (1.38× in review's A/B, about 0.73 ms against the 4 ms p99 target), after D18; ending a step in fewer state borrows and a constant-initialized thread state measured no gain. Tier 2 inlining of the entry points is the follow-up for the per-step cost (about 50–70 ns).
 
-Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Nodes name handlers their groups own** (D10, D11). A `HandlerId` is a handle's word, compared as one, so a `Modifier`'s equality glue runs no program code; the `prism_ui_register_*` externals check that an app runs and tag the entry with its kind, and any number of nodes name one handler whatever its captures. A node given its policy or layout step again keeps its measurement. An event reaching a node that names a released handler, through a chain the program kept (a remembered modifier built from a parent's handle), is `ui misuse: stale modifier handler` (at review: it was silently dropped). Rejected: ownership by node (counting to share), environment equality of `HandlerId`s (re-entering the UI runtime).
 - **Steady state and frames** (D12, D18). Equal handlers rebuilt on a pass allocate nothing, whatever their environments (keepable closures are built in the frame and duplicated only for a new entry); the todo app's 2,001 registrations per pass of its 1,000-item screen leave every `app_frame_timing` target met (paced toggle recomposition 0.047 ms, typing 0.50 ms, back-to-back toggle frames unchanged).
@@ -954,3 +961,7 @@ Decisions from `shareable-handlers` (review items C1 and C5, agreed with the use
 Decisions from `hoisted-state` (review item C8's decisions (a), (b) and (d), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`, after the user's direction of 2026-10-20 for Compose's `value` plus `onValueChange` shape while keeping `MutableState`; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **State hoisting is guidance, checked by tests** (D3, user decision (b)). The toolkit already took values and `attached` callbacks; a library test reads the public composables of the four toolkit modules from their ABIs and fails if any parameter, receiver or context type names `State` or `MutableState`, inside function types too, and `example-apps` checks the examples' composables the same way from their parsed declarations. No compiler error or warning: one would forbid Compose's own deferred reads, a composable taking a state to read it as late as possible, which stays accepted and recomposes alone (a fixture pins it). The tests cost nothing at compile time. Rejected: a compiler warning (the compiler has none, and it would be the rule the user declined); a text search of the sources (it reads comments and strings).
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Registrations refer to function references** (D10, D12 Rule C). `clickable`, `toggleable`, `Modifier.layout` and the text field's handler register a function reference with the group open at the call, matched by position and the referent's address; the node names the registration, and `ui misuse: stale modifier handler` stays as a safety net no program code can reach.

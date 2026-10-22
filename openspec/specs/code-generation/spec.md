@@ -465,7 +465,7 @@ The backend MUST check each instance it compiles as it checks every other body, 
 - **THEN** `prism check app/main.prism` passes, and `prism run app/main.prism` reports exactly one `E6001`, at `null` in `lib/run.prism`, naming values of unknown type `Widget`, and runs nothing
 
 ### Requirement: Function Values Are a Descriptor and an Environment
-A value of a function type that is not `attached`, composable or not, MUST be 16 bytes with the alignment of a pointer: the address of its closure's descriptor at offset 0, never null, and at offset 8 its environment word: the address of its environment, null when the closure captures nothing, or the environment itself when it is held inline. It MUST be held, passed and returned in memory like a struct, and a nullable function value MUST be laid out with a tag byte.
+A value of a function type, composable or not, MUST be 16 bytes with the alignment of a pointer: the address of its closure's descriptor at offset 0, never null, and at offset 8 its environment word: the address of its environment, null when the closure captures nothing, or the environment itself when it is held inline. It MUST be held, passed and returned in memory like a struct, and a nullable function value MUST be laid out with a tag byte.
 
 #### Scenario: Layout of a struct holding a function value
 - **WHEN** `prism dump-layout main.prism` runs on a file declaring `struct Task { val run: () -> Unit, val id: Int }` and `fun later(f: (() -> Unit)?) {}`
@@ -480,7 +480,7 @@ A value of a function type that is not `attached`, composable or not, MUST be 16
 - **THEN** `call` takes one machine value, the address of `f`, and returns a 64-bit integer
 
 ### Requirement: Each Closure Has a Descriptor
-Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`, of five words: the address of the slot of the closure's code; the environment's drop entry, `#drop-environment` or null (null for a borrowing closure); the equality and duplicate entries of keepable closures; and the kept-lambda record of comparable closures, or null. Every value the closure builds MUST point at that descriptor.
+Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`, of four words: the address of the slot of the closure's code; the environment's drop entry, `#drop-environment` or null (null for a borrowing closure); and the equality and duplicate entries of keepable closures, or null. Every value the closure builds MUST point at that descriptor.
 
 #### Scenario: Building a closure names its descriptor
 - **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { val a = 1; println(run { a + 1 }) }`
@@ -638,7 +638,7 @@ The backend MUST find each external it calls among the runtime's entry points by
 - **THEN** compiling the program reports `E6005`, saying that the runtime has no entry point `prism_rt_missing`
 
 ### Requirement: Composables Take the Composer and Change Words
-The machine signature of a composable function, and the signature of the code of a composable closure, MUST be that of its declared parameters followed by the composer, its change words and one version word per borrowed parameter, each a 64-bit integer. A call of a composable function value MUST pass the environment, the arguments, the composer, the change words and the version words, in that order.
+The machine signature of a composable function, and the signature of the code of a composable closure, MUST be that of its declared parameters followed by the composer and its change words, each a 64-bit integer. A call of a composable function value MUST pass the environment, the arguments, the composer and the change words, in that order.
 
 #### Scenario: Signature of a composable
 - **WHEN** `compose fun Label(n: Int) {}` is declared and `prism dump-clif main.prism` runs
@@ -650,7 +650,7 @@ The machine signature of a composable function, and the signature of the code of
 
 #### Scenario: Signature of a composable taking a borrow
 - **WHEN** `compose fun Show(s: &String, n: Int) {}` is declared and `prism dump-clif main.prism` runs
-- **THEN** `main::Show` takes five 64-bit integers: the address of `s`, `n`, the composer, one change word and one version word
+- **THEN** `main::Show` takes four 64-bit integers: the address of `s`, `n`, the composer and one change word, and no version word
 
 ### Requirement: Composer Operations Call the Compose Runtime
 Each composer operation of composed MIR MUST be a direct call of the compose runtime entry point that implements it, by symbol, with the machine signature that the runtime's table lists. A value given to a slot MUST be passed by address and moved into the runtime.
@@ -669,17 +669,6 @@ Each code unit MUST define one slot type record per type that its composed MIR k
 #### Scenario: The record of a kept borrow
 - **WHEN** `compose fun Show(s: &String) {}` is declared and `prism dump-clif main.prism` runs
 - **THEN** it defines the data `main#slot-type(&String)` with the size 16, a null drop entry and an equality entry comparing the two words of its values
-
-### Requirement: Kept Values Are Compared by Equality Glue
-Every type with a slot type record, other than a kept borrow's reference type, MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included) that gives the type's `==`. Two values of a function type that is not `attached` MUST be equal exactly when they share a descriptor whose environment equality entry is not null and finds their environments equal; two of an `attached` one, when their handles are. Keeping a borrow MUST call no glue of its referent type.
-
-#### Scenario: A kept value that is never equal to itself
-- **WHEN** `struct D : Copy { val v: Double }`, `compose fun Show(d: D) { println("show") }`, `fun screen(v: Double): compose () -> Unit = { Show(D(v)) }` and `fun main() { val nan = 0.0 / 0.0; val c = composition(screen(nan)); c.setContent(screen(nan)); c.setContent(screen(1.0)); c.setContent(screen(1.0)) }` run
-- **THEN** `show` is printed three times: on both passes with `NaN`, and on the first pass with `1.0`
-
-#### Scenario: A kept attached argument is compared by its handle
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) {}` is declared and `prism dump-clif main.prism` runs
-- **THEN** the unit defines `main#slot-type(attached () -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
 
 ### Requirement: Compositions and Scopes Are Library Structs
 `Composition` and `RecomposeScope` MUST be laid out as the structs `/prism/compose/runtime` declares, one `Int` field each. Dropping a `Composition` MUST run its drop hook, which disposes the composition, through drop glue like any hooked type, with no special case in the backend.
@@ -700,18 +689,11 @@ A closure that captures nothing or owns only `Copy` captures MUST have an enviro
 - **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and neither for `main::main#closure1`
 
 ### Requirement: State Handles Are One Word
-`State<T>`, `MutableState<T>` and `WeakReference<T>` MUST be laid out as one 8-byte, 8-aligned word for every `T`. A state object MUST have drop glue that retires its state, no clone glue, and equality glue that compares the words; a weak reference MUST have no drop glue and compare its words. `prism dump-layout` MUST name them `prism/compose/runtime::State<...>`, `prism/compose/runtime::MutableState<...>` and `prism/compose/runtime::WeakReference<...>`.
+`State<T>` and `MutableState<T>` MUST be laid out as one 8-byte, 8-aligned word for every `T`. A state object MUST have drop glue that retires its state, no clone glue, and equality glue that compares the words. `prism dump-layout` MUST name them `prism/compose/runtime::State<...>` and `prism/compose/runtime::MutableState<...>`.
 
 #### Scenario: Layout of a state handle
-- **WHEN** `prism dump-layout` runs on a file declaring `struct Todo { val title: String }` and `fun f(s: MutableState<List<Todo>>, r: WeakReference<MutableState<Int>>) { }`
-- **THEN** it prints the layouts of `prism/compose/runtime::MutableState<List<Todo>>` and `prism/compose/runtime::WeakReference<prism/compose/runtime::MutableState<Int>>` as size 8 and alignment 8, each holding only the hidden `handle: Int` word that every intrinsic struct has
-
-### Requirement: Intrinsic State Handles Travel as Words
-A value of `State<T>`, `MutableState<T>` or `WeakReference<T>`, the intrinsic structs the catalog lays out as one word, MUST be passed to and returned from functions and externals as a 64-bit word, not by address. Its representation is fixed by the catalog, so no signature depends on a declared type's layout.
-
-#### Scenario: A weak reference passed as a word
-- **WHEN** `prism dump-clif` runs on `fun f(r: WeakReference<MutableState<Int>>): WeakReference<MutableState<Int>> = r`
-- **THEN** `main::f` takes one 64-bit word and returns one, with no address parameter
+- **WHEN** `prism dump-layout` runs on a file declaring `struct Todo { val title: String }` and `fun f(s: MutableState<List<Todo>>, r: State<Int>) { }`
+- **THEN** it prints the layouts of `prism/compose/runtime::MutableState<List<Todo>>` and `prism/compose/runtime::State<Int>` as size 8 and alignment 8, each holding only the hidden `handle: Int` word that every intrinsic struct has
 
 ### Requirement: State Operations Call the Compose Runtime
 Each state operation MUST be a direct call of a compose runtime entry point with the state's word, loaded through the borrow of the state object, the slot type record of the value type, and the value passed by address where it moves. When the entry reports a failure, the generated code MUST raise the error the runtime recorded at the operation's location.
@@ -748,20 +730,6 @@ The drop glue of `State<T>` and `MutableState<T>` MUST call the compose runtime'
 - **WHEN** `prism dump-clif` runs on `struct Todo { val title: String, val done: MutableState<Bool> }` and `fun f(todos: List<Todo>) { }`
 - **THEN** the drop glue of `Todo` calls that of `MutableState<Bool>` for `done`, which calls `prism_compose_state_retire` with the word it loads from the state, and `f` drops `todos` through the list's drop glue, which calls `Todo`'s for each element
 
-### Requirement: Weak Captures Are Copied Words
-A weak capture MUST be held in a closure's environment as one word that owns nothing, so a closure holding only weak handles and `Copy` captures has environment equality and duplicate entries, and one holding a single weak handle keeps it inline in the environment word, allocating nothing.
-
-#### Scenario: A handler with one weak capture allocates nothing
-- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `prism dump-clif` runs on `fun f(count: &MutableState<Int>) { keep { count.value += 1 } }`
-- **THEN** `f` builds the function value with the weak handle's word inline, without calling the allocator, and the unit defines `main::f#closure0#equals-environment`
-
-### Requirement: Reading a State's Version Is One Call
-`state version` MUST be a direct call of `prism_compose_state_version` with the state's handle word and the slot type record of its value type, giving the version as a 64-bit integer. When the entry reports a failure, the generated code MUST raise the error the runtime recorded at the operation's location, as for the other state operations.
-
-#### Scenario: A version read in the IR dump
-- **WHEN** `compose fun Show(s: &String) {}` and `compose fun Screen(items: &State<List<String>>) { Show(items.value[0]) }` are declared and `prism dump-clif main.prism` runs
-- **THEN** `main::Screen` calls `prism_compose_state_version` with the handle and the record of `List<String>`, and passes its result as the last argument of its call of `main::Show`
-
 ### Requirement: Equality Calls a Type's Equality Operator
 Where the equality expansion or an equality glue function compares two values of a struct or enum with an `equals` operator, it MUST call that function, through the function table, with the addresses of the two values, instead of expanding its fields or payloads, counting one comparison toward the inline budget. Glue of nullables, boxes, lists, kept values and state records MUST reach it the same way.
 
@@ -772,48 +740,6 @@ Where the equality expansion or an equality glue function compares two values of
 #### Scenario: List search calling equals
 - **WHEN** `prism dump-clif main.prism` runs on a file declaring that `User` and `fun has(xs: &List<User>, u: &User): Bool = xs.contains(u)`
 - **THEN** the index-of glue of `List<User>` calls the function of `User.equals` for each element compared
-
-### Requirement: Attached Function Values Are One Word
-A value of an `attached` function type MUST be one 8-byte, 8-aligned word naming an entry of the compose runtime's handler table, passed to and returned from functions as a word, with no drop or clone glue; a nullable one MUST be laid out with a tag. `prism dump-layout` MUST name the type as written.
-
-#### Scenario: Layout and signature of attached values
-- **WHEN** `prism dump-layout main.prism` and `prism dump-clif main.prism` run on a file declaring `fun later(f: attached (() -> Unit)?) {}` and `fun call(f: attached () -> Int): Int = f()`
-- **THEN** the layout dump shows `attached () -> Unit` with size 8 and alignment 8, and `(attached () -> Unit)?` with size 16, its tag at offset 0 and its payload at 8, and `call` takes one 64-bit integer and returns one
-
-### Requirement: Attached Values Are Registered Where They Are Made
-Making an attached value MUST call the compose runtime's registration entry with the function value. When its closure owns only `Copy` captures and weak handles, its environment MUST be built in the creating frame, so a registration equal to the one its position held calls no allocator; a new entry MUST copy the environment through the closure's duplicate entry. Any other function value MUST be moved into the registration.
-
-#### Scenario: A handler built in the frame
-- **WHEN** `fun keep(f: attached () -> Unit) {}` and `compose fun Row(id: Int, n: Int) { keep { println(id + n) } }` are declared and `prism dump-clif main.prism` runs
-- **THEN** `main::Row` builds the environment of `main::Row#closure0` in its own stack storage, calls the compose runtime's registration entry and calls no allocation function, and the unit defines `main::Row#closure0#duplicate-environment`
-
-### Requirement: Calls of Attached Values Go Through the Handler Table
-A call of an attached value MUST get its closure's descriptor and environment word from the compose runtime by the handle, raise `stale handler` at the call's location when the entry was released, and then call through the descriptor's slot as a call of any function value does.
-
-#### Scenario: A call of an attached value in the IR dump
-- **WHEN** `fun call(f: attached () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** the body of `call` calls the compose runtime's handler entry with `f`'s word, tests its result and raises the error it recorded on failure, then loads the slot address from the descriptor it gave and calls the code indirectly with the environment word it gave
-
-### Requirement: Attached Values Lent to Plain Parameters Call Their Handler
-Lending an attached value to a plain function parameter MUST build a function value whose descriptor belongs to glue of the plain function type, `<module>#call-handler(<type>)`, whose code calls the attached value, and whose environment word holds the handle, with a null drop entry, calling no allocator.
-
-#### Scenario: A lent handler in the IR dump
-- **WHEN** `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { runNow(onClick) }` are declared and `prism dump-clif main.prism` runs
-- **THEN** the unit defines `main#call-handler(() -> Unit)`, and `main::g` passes `runNow` a function value naming its descriptor with `onClick`'s word as its environment word, calling no allocation function
-
-### Requirement: Comparable Closures Have a Kept-Lambda Record
-A closure composed MIR marks comparable MUST have a record `<closure symbol>#kept-lambda`: its kept form's slot type and three functions, `#identified-environment` (no version capture is `0`), `#equals-kept-environment` (a kept form against an environment, capture by capture) and `#keep-environment` (filling a kept form). A closure capturing nothing MUST use its unit's record without functions, `<unit>#kept-lambda`.
-
-#### Scenario: Entries of a comparable closure
-- **WHEN** `compose fun Count(n: () -> Int) {}`, `fun run(f: () -> Int): Int = f()` and `compose fun Screen(items: &State<List<String>>) { val list = &items.value; Count(n = { list.size }); println(run { list.size }) }` are declared and `prism dump-clif main.prism` runs
-- **THEN** it prints `main::Screen#closure0#identified-environment`, `main::Screen#closure0#equals-kept-environment` and `main::Screen#closure0#keep-environment`, and none of them for `main::Screen#closure1`
-
-### Requirement: A Kept Lambda Is a Block Holding an Environment
-A kept lambda MUST be a slot block holding, in order, the slot type record of the parameter's function type, the closure's descriptor, an environment of the closure's layout and the copies of its value and version captures, so that the descriptor and the block's environment form a function value calling the closure. An address capture's word MUST be the kept address; a value or version capture's word MUST point at its copy in the same block.
-
-#### Scenario: A restarted provider reads its kept captures
-- **WHEN** `compose fun Count(n: () -> Int) { println("count ${n()}") }` and `compose fun Screen(items: &State<List<String>>, k: &State<Int>) { val list = &items.value; val base = 10; Count(n = { list.size + base + k.value }) }` are declared and `fun main() { val items = mutableStateOf(listOf("a")); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; k.value = 5; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `count 11`, `count 16` and `true`, one per line, and the exit status is 0
 
 ### Requirement: Accesses Live on a Per-Thread Stack
 The runtime MUST keep, per thread, a stack of held field accesses, each with its memory's start and size, its kind and its holes (a static table of the guarded fields its value holds through fields and nullables). Beginning an access MUST fail with `field accessed while borrowed`, located at it, when it overlaps a held access, one of them exclusive and outside the other's holes, and push it otherwise. Ending accesses MUST mark them ended and pop ended ones at the top; layouts MUST NOT change.
@@ -853,6 +779,38 @@ Drop glue of an `Rc<T>` MUST decrement the count and, when it reaches zero, run 
 #### Scenario: Equal contents of distinct shares
 - **WHEN** a program prints `Rc("a" + "b") == Rc("ab")` and `Rc(1) != Rc(1)`
 - **THEN** stdout is `true` and `false`
+
+### Requirement: Kept Values Live in Stable Storage of Their Group
+A value the composition keeps for a call (a moved temporary, a closure, a share) MUST be stored by the compose runtime where it does not move while kept, and the call MUST pass its kept address. A kept closure MUST be a function value owning its environment, compared with a new one through its descriptor's equality entry, pointer captures by address. A released kept value MUST be dropped by its type's drop glue.
+
+#### Scenario: Kept values in a Rust test
+- **WHEN** a Rust test of `prism-compose` keeps two values for one group in a pass, runs the group again keeping an equal first value and another second one, and ends the pass
+- **THEN** the first value keeps its address and the new equal one is dropped at once, and the old second value is dropped at the end of the pass
+
+### Requirement: A Function Reference Is a Pointer to a Function Value
+A value of type `&F` for a function type `F` MUST be the address of a function value, and calling it MUST load the descriptor and environment word from that address and call through the descriptor's slot, with no lookup in any table.
+
+#### Scenario: Calling a callback parameter
+- **WHEN** `compose fun Button(onClick: &() -> Unit) { onClick() }` is declared and `prism dump-clif main.prism` runs
+- **THEN** the call of `onClick` in `main::Button` loads the descriptor from `onClick`'s address and calls through its slot, calling no compose runtime entry point
+
+### Requirement: Kept Values and References Are Compared by Equality Glue
+Every type with a slot type record MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included): the type's `==`, except that a reference or a nullable of one compares its address, calling no glue of its referent type. Two function values MUST be equal exactly when they share a descriptor whose environment equality entry finds their environments equal, pointer captures compared by address and shares by allocation.
+
+#### Scenario: A kept value that is never equal to itself
+- **WHEN** `struct D : Copy { val v: Double }`, `compose fun Show(d: D) { println("show") }`, `fun screen(v: Double): compose () -> Unit = { Show(D(v)) }` and `fun main() { val nan = 0.0 / 0.0; val c = composition(screen(nan)); c.setContent(screen(nan)); c.setContent(screen(1.0)); c.setContent(screen(1.0)) }` run
+- **THEN** `show` is printed three times: on both passes with `NaN`, and on the first pass with `1.0`
+
+#### Scenario: A kept callback is compared by its address
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) {}` is declared and `prism dump-clif main.prism` runs
+- **THEN** the unit defines `main#slot-type(&() -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
+
+### Requirement: State Objects Travel as Words
+A value of `State<T>` or `MutableState<T>`, the intrinsic structs the catalog lays out as one word, MUST be passed to and returned from functions and externals as a 64-bit word, not by address. Its representation is fixed by the catalog, so no signature depends on a declared type's layout.
+
+#### Scenario: A state handle passed as a word
+- **WHEN** `prism dump-clif` runs on `fun f(s: MutableState<Int>): MutableState<Int> = s`
+- **THEN** `main::f` takes one 64-bit word and returns one, with no address parameter
 
 ## Design Rationale
 
@@ -998,13 +956,13 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **State objects in the backend** (D1, D7, D10). A state object is one word with drop glue calling `prism_compose_state_retire` and no clone glue; a `WeakReference` is one `Copy` word; a weak capture is an owned word in the environment, so a one-handle environment is inline and interned; slot contracts record each capture's `Weak` mode. `weak()` copies the word and needs no runtime call.
+- **State objects in the backend** (D1, D7, D10; superseded by `composable-arguments-outlive`, below). A state object is one word with drop glue calling `prism_compose_state_retire` and no clone glue; a `WeakReference` is one `Copy` word; a weak capture is an owned word in the environment, so a one-handle environment is inline and interned; slot contracts record each capture's `Weak` mode. `weak()` copies the word and needs no runtime call.
 
 Decisions from `strong-skipping` (review item A1, agreed with the user on 2026-10-19 and 2026-10-20 in `docs/milestone-2-review-notes.md`; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **Version words in machine signatures** (D4, D21). A composable's signature, and a composable closure's, ends with one 64-bit version word per borrow parameter (shared or mutable, whatever its referent) after the composer and change words, and a call of a composable function value passes them after the change words; the backend reads them from the MIR's parameter lists, so a function value and every function type it converts to in place agree.
-- **Identity slot records** (D7). The record of a kept borrow's type `&T` or `(&T)?` has `&T`'s fingerprint, size 16, alignment 8, no drop entry and generated glue `<unit>#identity(<type>)` comparing both words; `Keep` of an identity stores the two words in a 16-byte stack slot for `prism_compose_keep`. A reload that changes `T` changes the fingerprint, so the slot resets. Rejected: an untyped two-word slot, a new runtime entry.
-- **`state version` is one call** (D3). `prism_compose_state_version` takes the handle word and the value's record and returns the version, with the located error test of the other state operations; `prism_compose_remember_slot` stores a lent `remember` value in a new block (D19 of the `compose` rationale).
+- **Version words in machine signatures** (D4, D21; superseded by `composable-arguments-outlive`, below). A composable's signature, and a composable closure's, ends with one 64-bit version word per borrow parameter (shared or mutable, whatever its referent) after the composer and change words, and a call of a composable function value passes them after the change words; the backend reads them from the MIR's parameter lists, so a function value and every function type it converts to in place agree.
+- **Identity slot records** (D7; superseded by `composable-arguments-outlive`, below). The record of a kept borrow's type `&T` or `(&T)?` has `&T`'s fingerprint, size 16, alignment 8, no drop entry and generated glue `<unit>#identity(<type>)` comparing both words; `Keep` of an identity stores the two words in a 16-byte stack slot for `prism_compose_keep`. A reload that changes `T` changes the fingerprint, so the slot resets. Rejected: an untyped two-word slot, a new runtime entry.
+- **`state version` is one call** (D3; superseded by `composable-arguments-outlive`, below). `prism_compose_state_version` takes the handle word and the value's record and returns the version, with the located error test of the other state operations; `prism_compose_remember_slot` stores a lent `remember` value in a new block (D19 of the `compose` rationale).
 
 Decisions from `operator-conventions` (planned autonomously on 2026-10-20 for part L1 of the review's agreed item A4, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the conventions themselves are in `operators`):
 
@@ -1019,11 +977,11 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 - **Library structs instead of one-word intrinsics** (D8, D13). `Composition`, `RecomposeScope`, `NodeId` and `HandlerId` are declared structs, so they are passed by address like every aggregate; only `State`, `MutableState` and `WeakReference` still travel as words, so no signature depends on a declared layout (`code-generation` D10). Measured at the change (D15): a node's extra call, its `NodeId` by address and handler comparisons through `equals` are within run-to-run variance of the frame medians, and frames that change nothing still allocate nothing. Rejected: small structs in registers for every struct (a Tier 2 follow-up).
 - **Drop and equality through declarations** (D6, D8). `Composition`'s drop glue calls its hook through the function table, and `HandlerId`'s `==` calls its `equals` operator, in every equality glue holding one; the backend has no special case for either. (`HandlerId`'s `equals` operator went with `shareable-handlers` D10, below: a handle compares as a word, so a `Modifier`'s equality glue runs no program code.)
 
-Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Attached values are one word** (D12). A 32-bit index and a 32-bit generation, never zero, passed as a word, with no drop or clone glue and equality comparing words (a nullable has a tag; a zero-word niche is a follow-up). A keepable closure registered alone is built in the frame and passed with `framed = 1`, the runtime duplicating it only for a new entry; any other value is moved into the registration. A call goes through `prism_compose_handler`, which validates the handle and copies the descriptor and environment out, then through the descriptor's slot; a plain view is per-type glue `<module>#call-handler(<type>)` with the handle as its environment word. Kept attached arguments have an 8-byte slot record; contracts and fingerprints tell attached types from plain ones. Rejected: environments always heap-allocated (allocations in steady state). Cost: one runtime call per registration and per call, one glue function per lent type.
 
-Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: a composable keeps a borrowing lambda by its descriptor and captures, with no allocation in steady state and no deep comparison; the layout decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the semantics are in the `compose` Design Rationale):
+Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: a composable keeps a borrowing lambda by its descriptor and captures, with no allocation in steady state and no deep comparison; the layout decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the semantics are in the `compose` Design Rationale): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Descriptors have a fifth word: the kept-lambda record** (D7). The address of `<closure symbol>#kept-lambda` for a closure composed MIR marks comparable, of `<unit>#kept-lambda` (no entries) for every closure capturing nothing, and null otherwise, the descriptors the runtime defines in Rust and plain views of attached values included. A record is static data: a slot type (one fingerprint shared by every kept-lambda record, the block's size and alignment, no drop and no equality entry, the name `kept <closure symbol>`) and three entries generated per closure, linear in its captures: `#identified-environment` (no version capture is `0`), `#equals-kept-environment` (addresses and references by word, values with `==` of their type) and `#keep-environment` (copies values and versions into the block and points their words at the copies). The entries are code addresses of the closure's own unit, so a kept block written by an old unit keeps using that unit's entries after a reload. Rejected: reusing the equality and duplicate words (they belong to owning closures), a per-closure fingerprint (a restart cannot name its closure), the parameter's fingerprint in the record (a closure converted in place to the parameter's type would mismatch). Cost: one word per descriptor, one record of 13 words and three functions per comparable closure.
 - **A kept lambda is a block holding an environment** (D4). `[function type record][descriptor][environment][copies]`: the environment has the closure's own frame layout, so the descriptor and `block + 16` call the closure; the function type record is checked, with the shared fingerprint, by every restart read (`no slot to read` otherwise), and the descriptor fixes the environment's layout, since a slot is repointed only to code of the same contract. Blocks of two closures with the same size may overwrite each other in place, which is safe because they hold plain bytes that every keep writes whole. Rejected: duplicating into an owning closure, rebuilding the environment in the restart frame.
@@ -1037,3 +995,8 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 
 - **A share points at its contents** (D5, revised while applying): the count word sits right before them, padded to their alignment, so every read through a share is exactly a box's and the backend's dereference, equality and pattern paths needed no new case. Rejected: a pointer to the count word, with an offset on every read.
 - **One-word environments that need a drop are inline** (apply): a closure owning one share (or one `Heap`) keeps it in its environment word, and its drop entry drops the word in place and frees nothing. Measured (release, idle machine): an owning closure taking one share costs 3.5 ns over one copying an `Int`, 16.6 ns before; a share taken and dropped costs 1.7 ns over a borrow.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **No version words; kept values in slot blocks** (D8, D17). Composable signatures end with the composer and the change words; a function reference is one pointer, called through its descriptor's slot; kept closures with framed environments are duplicated only when stored.
+- **Locals a closure copies or points at live in memory** (D17 (k)). Pointer captures need an address, and reading many SSA locals defined along a chain of blocks made Cranelift's SSA construction quadratic (`lambda-captures` grew x8.8 per x4, x4.1 after).

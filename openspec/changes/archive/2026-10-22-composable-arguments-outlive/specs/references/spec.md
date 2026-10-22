@@ -19,7 +19,7 @@ A place MUST be durable when its root is a value `remember` lends, a top-level v
 - **THEN** the file typechecks: every argument is durable and passed as a pointer
 
 ### Requirement: Captures of a Composition's Content Are Durable
-In the content of a composition (a closure given to `composition`, `setContent` or `runApp`) and in composable lambdas it encloses, a capture of the content MUST be a durable root: what it owns belongs to the composition, and what it borrows stays borrowed while the composition is used (references, "Compositions Hold the Borrows of Their Content").
+In the content of a composition (a closure given to `composition`, `setContent` or `runApp`) and in composable lambdas it encloses, a capture of the content MUST be a durable root, there only (outside the content the captured local keeps its own durability): what it owns belongs to the composition, and what it borrows stays borrowed while the composition is used (references, "Compositions Hold the Borrows of Their Content").
 
 #### Scenario: Root content passes what it captures
 - **WHEN** `struct Item { val id: Int, val title: String }` and `compose fun Show(i: &Item, t: &MutableState<Int>) { println("${i.title} ${t.value}") }` are declared and `fun main() { val item = Item(1, "a" + "b"); val t = mutableStateOf(0); val c = composition { Show(item, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
@@ -74,7 +74,7 @@ A function value given to a function-reference parameter of a composable, and a 
 - **THEN** the file typechecks: the closure given to the plain function `clickable` is kept by `Card`'s group and captures a pointer to `model`
 
 ### Requirement: Values Built From Callbacks Hold Them
-A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. It MUST also hold what a function value it is given by value, or is called through, borrows. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
+A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
 
 #### Scenario: A remembered modifier with a callback rejected
 - **WHEN** `compose fun A() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.clickable { c.value += 1 } } }` and `compose fun B(onClick: &() -> Unit) { val m = remember { Modifier.clickable(onClick = onClick) } }` are checked, importing the toolkit
@@ -84,6 +84,9 @@ A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST h
 - **WHEN** `fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)` and `fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }` are checked, importing the toolkit
 - **THEN** the borrow checker accepts `selectable`, whose result is tied to `onSelect`, and emits `E5008` for `wrapped`, which returns a borrow of its own closure
 
+### Requirement: Keepers Given by Reference or Captured Hold Durable Borrows
+A keeper given to a reference parameter of a composable, or taken by a closure the composition keeps, MUST hold durable borrows only (`E4037` otherwise), as one given by value. A keeper local given by reference MUST be moved into the composition, never lent from the frame.
+
 #### Scenario: A modifier given by reference is moved into the composition
 - **WHEN** `compose fun Card(m: &Modifier, t: &MutableState<Int>) { println("card ${t.value}"); Box(modifier = m) { } }` and `compose fun Screen() { val t = remember { mutableStateOf(0) }; val m = Modifier.size(50.dp).padding(3.dp); Card(m, t); Box(modifier = Modifier.size(20.dp).clickable { t.value += 1 }) { } }` run headless through `runApp { Screen() }` under `--check-allocations`, with the script `click 10 10` and `dump tree`
 - **THEN** stdout is `card 0`, `card 1` and a tree whose first box shows `size(50x50) padding(3)`, and the exit status is 0: the local `m` is moved into the composition, so `Card` restarted alone reads the kept modifier, not the screen's ended frame
@@ -91,6 +94,9 @@ A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST h
 #### Scenario: A modifier holding a local's callback rejected
 - **WHEN** `compose fun Card(m: &Modifier) { Box(modifier = m) { } }` and `compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }` are declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; Card(Modifier.clickable(onClick = cb)) }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; val m = Modifier.clickable(onClick = cb); Show(onShow = { m }) }` are checked, importing the toolkit
 - **THEN** the type checker emits `E4037` in `A` at the modifier given to `Card` and in `B` at the capture of `m`, each labelling the local `cb`, with help to write the callback in the call that makes the modifier or take it as a function reference parameter
+
+### Requirement: Keepers Made Through Function Values Hold What They Borrow
+A keeper returned by a call of a function value, or by a call given a function value by value, MUST hold what that function value borrows; given to a composable, those borrows MUST be durable (`E4037`).
 
 #### Scenario: A modifier made through a function value rejected
 - **WHEN** `fun make(f: () -> Modifier): Modifier = f()` is declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; val f: () -> Modifier = { Modifier.clickable(onClick = cb) }; Box(modifier = f()) { } }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; Box(modifier = make { Modifier.clickable(onClick = cb) }) { } }` are checked, importing the toolkit

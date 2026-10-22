@@ -408,14 +408,14 @@ Under `--check-allocations`, when `main` returns, compositions of the program th
 - **THEN** stdout is `hello ab`, stderr is the line `allocation check: compositions still live at exit: 1` followed by the line of live allocations, which counts the restart function's environment and its string, and the exit status is 102
 
 ### Requirement: Live Runtime Objects Are Reported
-Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, state cells, handlers and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `state cells`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be reported.
+Under `--check-allocations`, when `main` returns with no live composition, the program thread's live groups, slots, state cells, handlers (registrations) and nodes MUST be reported after the composition report and before the live allocations, one line per non-zero count in that order: `allocation check: groups still live at exit: <n>`, then `slots`, `state cells`, `handlers` and `nodes` alike. Any line MUST make the exit status 102. With a live composition, or without the option, none MUST be.
 
 #### Scenario: A leaked group, cell and node are reported
 - **WHEN** a Rust test leaks one group, one state cell and one node through the runtime's test hooks, with no composition live, and runs the program's finish report
 - **THEN** the report is exactly the lines `allocation check: groups still live at exit: 1`, `allocation check: state cells still live at exit: 1` and `allocation check: nodes still live at exit: 1`
 
 #### Scenario: A leaked handler is reported
-- **WHEN** a Rust test registers one handler outside a pass through the runtime's test hooks and never releases it, with no composition live, and runs the program's finish report
+- **WHEN** a Rust test keeps one value for a group through the runtime's test hooks and never releases it, with no composition live, and runs the program's finish report
 - **THEN** the report is exactly the line `allocation check: handlers still live at exit: 1`
 
 #### Scenario: An app that ends cleanly reports nothing
@@ -795,7 +795,7 @@ A closure MUST read and write the captured variables themselves, not copies: it 
 - **THEN** it prints `3`, reports no live allocation and exits with status 0
 
 ### Requirement: Closures Use the Paths They Capture
-A closure that borrows a captured path MUST read and write that place where it lives each time it is called, a closure that copies a captured path MUST read the value the path held when the closure was built, and one that captures a state path weakly MUST reach the state the path held then. None MUST take the path's binding, which its owner frees exactly once.
+A closure that borrows a captured path MUST read and write that place where it lives each time it is called, a closure that copies a captured path MUST read the value the path held when the closure was built, and one that captures a durable place as a pointer MUST reach that place each time it is called. None MUST take the path's binding, which its owner frees exactly once.
 
 #### Scenario: A closure writes one field while another is written
 - **WHEN** `struct P { var x: Int, var y: Int }` is declared and `fun main() { var p = P(1, 2); val bump = { p.x += 10 }; p.y += 1; bump(); bump(); println(p.x); println(p.y) }` runs with `--check-allocations`
@@ -810,8 +810,8 @@ A closure that borrows a captured path MUST read and write that place where it l
 - **THEN** stdout is `14` and then `ab`, no live allocation is reported, and the exit status is 0
 
 #### Scenario: A handler writes a state field of a borrowed item
-- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }`, `fun deliver(v: Bool, f: attached (Bool) -> Unit) { f(v) }` and `fun toggle(todo: &Todo) { deliver(true, { todo.done.value = it }) }` are declared and `fun main() { val t = Todo(1, mutableStateOf(false)); toggle(t); println(t.done.value) }` runs with `--check-allocations`
-- **THEN** stdout is `true`, and the exit status is 0: the handler holds a weak handle of `todo.done`, and `t` frees the state once
+- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }`, `fun deliver(v: Bool, f: &(Bool) -> Unit) { f(v) }` and `fun toggle(todo: &Todo) { deliver(true, { todo.done.value = it }) }` are declared and `fun main() { val t = Todo(1, mutableStateOf(false)); toggle(t); println(t.done.value) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, and the exit status is 0: the closure, a temporary of its statement, borrows `todo`, and `t` frees the state once
 
 ### Requirement: Function Names and Variant Constructors Are Function Values
 A top-level function, of the file or of an import, and a variant constructor used as a value MUST behave as a closure that calls the function, or builds the variant, with its arguments converted to the declared parameter types.
@@ -1063,13 +1063,6 @@ A call of an extension with a context parameter MUST run the extension its conte
 - **WHEN** `struct Modifier : Copy { val fraction: Double }`, `struct ColumnScope : Copy { val factor: Double }`, `struct RowScope : Copy {}`, `context(scope: RowScope) fun Modifier.weight(w: Double): Modifier = Modifier(w)`, `context(scope: ColumnScope) fun Modifier.weight(w: Double): Modifier = Modifier(w * scope.factor)`, `fun Column(content: ColumnScope.() -> Unit) { println("column {"); content(ColumnScope(2.0)); println("}") }`, `fun Row(content: RowScope.() -> Unit) { println("row {"); RowScope().content(); println("}") }` and `fun Text(text: String, modifier: Modifier = Modifier(0.0)) { println(text + " " + modifier.fraction.toString()) }` are declared, and `fun main() { Column { Text("a", Modifier(0.0).weight(1.0)); Row { Text("b", Modifier(0.0).weight(1.0)); Text("c") }; listOf(3.0).forEach { Text("d", Modifier(0.0).weight(it)) } } }` runs with `--check-allocations`
 - **THEN** it prints `column {`, `a 2.0`, `row {`, `b 1.0`, `c 0.0`, `}`, `d 6.0` and `}`, reports no live allocation and exits with status 0
 
-### Requirement: State Errors Are Runtime Errors at the Access
-The runtime errors of state, `stale state handle`, `state accessed while borrowed`, `state written during composition` and `state created during composition outside remember`, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the access, write or creation that failed.
-
-#### Scenario: Location of a stale access
-- **WHEN** `app/main.prism` reads a stale handle with `println(kept.value)` on line 9, `kept.value` starting at column 13
-- **THEN** stderr is exactly `panic: stale state handle` and `  at app/main.prism:9:13`, each followed by a newline, and the exit status is 101
-
 ### Requirement: Headless Runs
 `prism run --headless[=<width>x<height>] [--events <script>] <file.prism>` MUST run the program with no window: `runApp` runs headless, in a window of the given size when one is given and of its own `width` and `height` otherwise. Without `--events`, `runApp` MUST compose and lay out its content and return. The options MUST come before the file, and `--events` without `--headless` MUST be a usage error with status 1.
 
@@ -1202,17 +1195,6 @@ A call MUST pass a vararg the list of its elements, evaluated left to right in t
 - **WHEN** `fun tag(n: Int): Int { println(n); return n }` and `fun f(a: Int, vararg xs: Int, last: Int = 0): Int = a * 100 + xs.size * 10 + last` are declared and `fun main() { println(f(tag(1), tag(2), tag(3), last = tag(4))); println(f(last = tag(5), tag(6), tag(7))) }` runs
 - **THEN** it prints `1`, `2`, `3`, `4`, `124`, `5`, `6`, `7` and `615`, each on its own line
 
-### Requirement: Attached Function Values Run in Any Code
-Plain functions, composables, handlers and side effects MUST be able to make, copy, forward, share, lend and call attached values; each call MUST run the closure it was made from with the captures it was made with, and each registration's environment MUST be freed exactly once.
-
-#### Scenario: Forwarding and sharing handlers in plain code
-- **WHEN** `fun deliver(f: attached (Int) -> Unit) { f(1); val g = f; g(2) }`, `fun runNow(f: () -> Unit) { f() }` and `fun both(f: attached (Int) -> Unit) { deliver(f); deliver { f(it * 10) }; runNow { f(5) } }` are declared and `fun main() { val prefix = "n=" + ""; both { println("$prefix$it") } }` runs with `--check-allocations`
-- **THEN** stdout is `n=1`, `n=2`, `n=10`, `n=20` and `n=5`, one per line, and the exit status is 0
-
-#### Scenario: Lending a handler to a plain parameter
-- **WHEN** `fun twice(f: () -> Unit) { f(); f() }` and `fun run(onClick: attached () -> Unit) { twice(onClick) }` are declared and `fun main() { run { println("click") } }` runs with `--check-allocations`
-- **THEN** stdout is `click` twice, and the exit status is 0
-
 ### Requirement: Field Defaults Run at Each Construction
 A construction omitting fields with defaults MUST run each omitted field's default exactly once, after its given arguments and in field order, and the struct MUST own the values the defaults make, dropped once with it.
 
@@ -1260,6 +1242,13 @@ A program assigning writable extension properties MUST run each assignment as on
 #### Scenario: Setters run in order
 - **WHEN** a program declares `struct Log { var n: Int }` and `var Log.v: Int get() { println("get"); return n } set(value) { println("set $value"); n = value }`, and runs `val l = Log(1); l.v += 2; l.v = 7` with `--check-allocations`
 - **THEN** stdout is `get`, `set 3` and `set 7`, one per line, and the exit status is 0
+
+### Requirement: State Errors End the Program Where They Happen
+The runtime errors of state, `state accessed while borrowed`, `state written during composition` and `state created during composition outside remember`, MUST end the program as every runtime error does (execution, "Runtime Errors End the Program"), with the location of the access, write or creation that failed.
+
+#### Scenario: Location of a write during composition
+- **WHEN** `main.prism` declares `val Count: MutableState<Int> = mutableStateOf(0)`, `fun bump() { Count.value = 1 }` with the write on line 8 at column 5, and `compose fun Screen() { bump() }`, and `fun main() { val c = composition { Screen() } }` runs
+- **THEN** stderr is exactly `panic: state written during composition` and `  at main.prism:8:5`, each followed by a newline, and the exit status is 101
 
 ## Design Rationale
 

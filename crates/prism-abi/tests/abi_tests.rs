@@ -622,7 +622,7 @@ fn a_workspace_file_may_not_declare_library_forms() {
 fn intrinsic_structs_in_the_abi() {
     let source = "package prism.compose\n\
         public intrinsic struct State<T>\n\
-        public intrinsic struct WeakReference<T> : Copy\n";
+        public intrinsic struct Ticket<T> : Copy\n";
     let abi = {
         let file = prism_parser::parse_source(source).expect("the source parses");
         let no_definition = |_: &str, _: &str| None;
@@ -644,7 +644,7 @@ fn intrinsic_structs_in_the_abi() {
         texts,
         [
             "public intrinsic struct State<T>",
-            "public intrinsic struct WeakReference<T> : Copy",
+            "public intrinsic struct Ticket<T> : Copy",
         ]
     );
     let without_marker = {
@@ -663,7 +663,7 @@ fn intrinsic_structs_in_the_abi() {
     // An ordinary struct of the same name and marker hashes differently.
     let ordinary = {
         let file = prism_parser::parse_source(
-            "package prism.compose\npublic struct State<T> {}\npublic struct WeakReference<T> : Copy {}\n",
+            "package prism.compose\npublic struct State<T> {}\npublic struct Ticket<T> : Copy {}\n",
         )
         .unwrap();
         let no_definition = |_: &str, _: &str| None;

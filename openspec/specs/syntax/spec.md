@@ -308,7 +308,7 @@ Two visibility modifiers on one field, a modifier written twice, a modifier not 
 - **THEN** the parser reports `E2001` for each, saying that a field takes one visibility modifier, followed by `val` or `var`, and that enum payloads take none
 
 ### Requirement: Contextual Keyword Identifier Permissibility
-`attached`, `capture`, `compose`, `consuming`, `context`, `escaping`, `external`, `intrinsic` and `vararg` MUST be contextual modifiers. `capture` and `consuming` are ones only directly before `fun`; `context`, `external` and `intrinsic` only at a top-level declaration's start, `context` directly before `(`; `attached` and `escaping` only at a parameter type's start; `vararg` only before a parameter's name. Elsewhere each is a name, `attached`, `escaping` and `vararg` also type names.
+`compose`, `consuming`, `context`, `escaping`, `external`, `intrinsic` and `vararg` MUST be contextual modifiers. `consuming` is one only directly before `fun`; `context`, `external` and `intrinsic` only at a top-level declaration's start, `context` directly before `(`; `escaping` only at a parameter type's start; `vararg` only before a parameter's name. Elsewhere each is a name, `escaping` and `vararg` also type names. `attached` and `capture` MUST be plain names everywhere.
 
 #### Scenario: Member access on compose identifier
 - **WHEN** code accesses a property or method named compose (`pipeline.compose(step)`)
@@ -336,7 +336,7 @@ Two visibility modifiers on one field, a modifier written twice, a modifier not 
 
 #### Scenario: attached and capture as identifiers
 - **WHEN** parsing `fun attached(attached: Int): Int = attached`, `fun f(x: attached, capture: Int) {}`, `fun g() { val capture = 1; h(attached = capture) }` and `x.capture()`
-- **THEN** each `attached` and `capture` parses as a function, parameter, variable, argument, member or type name, not as a modifier
+- **THEN** each `attached` and `capture` parses as a function, parameter, variable, argument, member or type name, and `fun f(g: attached () -> Unit)` and `capture fun g()` are `E2001`, since neither is a modifier any more
 
 #### Scenario: vararg as an identifier
 - **WHEN** parsing `fun vararg(vararg: Int): Int = vararg`, `fun f(vararg vararg: Int) {}`, `fun g(x: vararg) {}`, `fun h() { val vararg = 1; k(vararg = vararg) }` and `x.vararg()`
@@ -865,28 +865,6 @@ A top-level function declaration MAY start with one context parameter, `context(
 - **WHEN** parsing `var Int.twice: Int` or `intrinsic var Int.twice: Int = 2`
 - **THEN** the parser reports `E2001`
 
-### Requirement: Attached Parameter Modifier
-A parameter of a function declaration, or a parameter in a function type's parameter list, MAY be written with `attached` before its type where `escaping` may be written. `attached` before any other type, in any other type position, or together with `escaping`, MUST be rejected with `E2001`, saying that `attached` marks function-typed parameters that the composition keeps.
-
-#### Scenario: Attached parameters
-- **WHEN** parsing `fun Button(onClick: attached () -> Unit, content: compose () -> Unit) {}`, `fun runApp(content: attached compose () -> Unit) {}`, `fun later(f: attached (() -> Unit)? = null) {}` and `fun register(r: (attached (Bool) -> Unit) -> Int) {}`
-- **THEN** `onClick`, `content` of `runApp` and `f` are attached parameters of types `() -> Unit`, `compose () -> Unit` and `(() -> Unit)?`, and the parameter of the type of `r` is attached
-
-#### Scenario: Attached on another type or with escaping rejected
-- **WHEN** parsing `fun f(n: attached Int) {}`, `fun g() { val k: attached () -> Unit = {} }` or `fun h(f: escaping attached () -> Unit) {}`
-- **THEN** the parser reports `E2001` at `attached` for each
-
-### Requirement: Capture Function Modifier
-`capture` MAY appear directly before `fun`, after `intrinsic`, in a declaration with a receiver, to mark the function that closures given to `attached` parameters use to capture a value of the receiver's type. `capture` without `intrinsic`, without a receiver, or together with `compose`, `mut` or `consuming`, MUST be rejected with `E2001`.
-
-#### Scenario: A capture function
-- **WHEN** parsing `public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>`
-- **THEN** it is an intrinsic extension function marked as a capture function, with type parameter `T`, receiver `MutableState<T>` and name `weak`
-
-#### Scenario: Capture outside its form rejected
-- **WHEN** parsing `capture fun Int.weak(): Int = 1`, `public intrinsic capture fun weak(): Int` or `public intrinsic capture mut fun Int.weak(): Int`
-- **THEN** the parser reports `E2001` for each
-
 ### Requirement: The operator Modifier
 A function declaration MAY carry `operator` after its visibility and any `external` or `intrinsic` modifier, and before `compose` and the receiver mode (`public operator mut fun Bag.get(...)`). `operator` twice or in another position MUST be rejected with `E2001`. `operator` MUST be a contextual modifier only there, directly before `compose`, `mut`, `consuming` or `fun`, and a name elsewhere.
 
@@ -933,7 +911,7 @@ An index expression MUST hold one or more comma-separated index expressions, `a[
 - **THEN** the parser reports `E2001` at `]`
 
 ### Requirement: Vararg Parameter Modifier
-A parameter of a `fun` declaration MAY be written with `vararg` before its name (`vararg elements: T`), the written type being the element type. A second `vararg` parameter in one declaration, a default value on one, `escaping` or `attached` in its type, and `vararg` on a struct's constructor field, a closure parameter, a context parameter or a parameter in a function type MUST each be rejected with `E2001`.
+A parameter of a `fun` declaration MAY be written with `vararg` before its name (`vararg elements: T`), the written type being the element type. A second `vararg` parameter in one declaration, a default value on one, `escaping` in its type, and `vararg` on a struct's constructor field, a closure parameter, a context parameter or a parameter in a function type MUST each be rejected with `E2001`.
 
 #### Scenario: Vararg parameters
 - **WHEN** parsing `fun sum(vararg xs: Int): Int = 0`, `public fun <T> listOf(vararg elements: T): List<T> = elements`, `fun Builder.items(vararg names: String, separator: String = ", ") {}` and `compose fun Row(vararg labels: String) {}`
@@ -1093,7 +1071,7 @@ Decisions from `state-handles` (planned autonomously on 2026-10-18, reconciled w
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **`attached` and `capture` are contextual modifiers** (D9, D12). `attached` is parsed where `escaping` is, on function-typed parameters, never both; `capture` directly before `fun`, after `intrinsic`, on an extension; both stay identifiers elsewhere (`E2001` on misuse).
+- **`attached` and `capture` are contextual modifiers** (D9, D12; superseded by `composable-arguments-outlive`, below). `attached` is parsed where `escaping` is, on function-typed parameters, never both; `capture` directly before `fun`, after `intrinsic`, on an extension; both stay identifiers elsewhere (`E2001` on misuse).
 
 Decisions from `operator-conventions` (planned autonomously on 2026-10-20 for part L1 of the review's agreed item A4, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the conventions themselves are in `operators`):
 
@@ -1127,3 +1105,7 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 Decisions from `writable-extension-properties` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `MutableState` as a pure library, whose `value` is read and written as a property; the form decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **`set(value)` after the getter** (D1): on the same line or after newlines, a parameter name with an optional type, then `=` with an expression or a block; `set` is a keyword only there, as `get` is. A `var` property without a setter, a `val` one with one, a setter before the getter, two setters and a `var` property of type `&mut T` (D2: no value of that type could be given meaningfully) are `E2001`. Cost: one optional clause in the property parser.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **`attached` and `capture` are names again** (D14, user direction). Both modifiers are removed, so they parse as ordinary identifiers; `fun f(g: attached () -> Unit)` and `capture fun g()` are `E2001`.

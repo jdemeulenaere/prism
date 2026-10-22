@@ -839,7 +839,7 @@ A function type with a receiver MUST elide by rules 1, 3 and 4 as every function
 - **THEN** the borrow checker accepts `leader` and emits `E5009` at `&s.name` in `scopeName`, because rule 2 ties the result to the receiver only
 
 ### Requirement: Values Written Into a State Escape
-A value written into a state, by `mutableStateOf`, `value =`, the result of `update`'s transform or a compound assignment, MUST be at an owning position: a closure written there owns its captures, without weak handles, and a function value that may hold a borrow is `E5007`, and an `attached` one `E5010`, as for a generic parameter.
+A value written into a state, by `mutableStateOf`, `value =`, the result of `update`'s transform or a compound assignment, MUST be at an owning position: a closure written there owns its captures, and a function value or keeper that may hold a borrow is `E5007`, as for a generic parameter.
 
 #### Scenario: A borrowing closure stored in a state rejected
 - **WHEN** `fun f(s: &MutableState<() -> Int>, r: &String) { s.value = { r.length + 1 } }` is checked
@@ -849,118 +849,12 @@ A value written into a state, by `mutableStateOf`, `value =`, the result of `upd
 - **WHEN** `fun main() { val n = 2; val s = mutableStateOf({ 0 }); s.value = { n * 3 }; val f = &s.value; println(f()) }` runs with `--check-allocations`
 - **THEN** stdout is `6`, and the exit status is 0
 
-### Requirement: Closures Given to Attached Parameters Capture States Through Weak Handles
-A closure that owns its captures because its value reaches an `attached` parameter, and no escaping position, MUST capture each path whose type has a capture function (a state object) through a weak handle made where the closure is built, when the path's binding is a `val`, it dereferences no `&mut` reference and every field it reads after a reference is a `val` field. A weak handle MUST hold no borrow and own nothing.
-
-#### Scenario: A row's handler captures its item's state
-- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }` and `fun keep(f: attached (Bool) -> Unit) {}` are declared and `fun row(todo: &Todo) { keep({ todo.done.value = it }) }` is checked and its typed tree dumped
-- **THEN** the file passes `prism check`, and the closure's only capture is `weak todo.done`
-
-#### Scenario: A state binding captured by root content stays usable
-- **WHEN** `fun main() { val s = mutableStateOf(0); val c = composition { println(s.value) }; s.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `0`, `1` and `true`, one per line, and the exit status is 0: the content captured `s` through a weak handle, so `main` still owns and writes it
-
-#### Scenario: A state behind a var field is not captured weakly
-- **WHEN** `struct Holder { var s: MutableState<Int> }` and `fun keep(f: attached () -> Unit) {}` are declared and `fun row(h: &Holder) { keep({ h.s.value += 1 }) }` is checked
-- **THEN** the borrow checker emits `E5007`, saying that a closure that captures the reference `h` cannot escape, with help suggesting `val sRef = h.s.weak()` before the closure and `sRef.get()` inside it: a closure captures a state read through a reference weakly only when every field on the way is a `val`
-
-### Requirement: Attached Function Values Stay Attached
-An attached value MAY be called, copied into a local, captured by a closure that does not escape or is itself attached, passed to an `attached` or plain parameter and kept by a composable as its argument. Any other escape (returned, stored in a struct, enum, box, list, state or top-level value, passed to an `escaping` or generic parameter, `remember` included, or captured by an escaping closure) MUST be rejected with `AttachedFunctionEscapes` (`E5010`).
-
-#### Scenario: Forwarding an attached handler
-- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun forward(onClick: attached () -> Unit) { keep(onClick) }` and `fun wrap(onClick: attached () -> Unit) { keep { println("x"); onClick() } }` are checked
-- **THEN** the file passes `prism check`
-
-#### Scenario: Keeping an attached handler elsewhere rejected
-- **WHEN** `struct Button { val onClick: () -> Unit }` and `fun store(f: escaping () -> Unit) {}` are declared and `fun a(onClick: attached () -> Unit): Button = Button(onClick)` and `fun b(onClick: attached () -> Unit) { store(onClick) }` are checked
-- **THEN** the borrow checker emits `E5010` at `onClick` in each, saying that an attached function value is kept only by the composition, with help suggesting to declare the receiving parameter `attached`
-
-#### Scenario: Forwarding a handler from inside a content lambda
-- **WHEN** `compose fun Row(content: compose () -> Unit) { content() }` and `compose fun Button(onClick: attached () -> Unit) { }` are declared and `compose fun TodoRow(onRemove: attached () -> Unit) { Row { Button(onClick = onRemove); Button(onClick = { onRemove() }) } }` is checked
-- **THEN** the file passes `prism check`: the content lambda copies the handle `onRemove` each time it runs
-
-#### Scenario: Sharing one callback among handlers
-- **WHEN** `compose fun Button(onClick: attached () -> Unit) { }` is declared and `compose fun Picker(onSelect: attached (Int) -> Unit) { for (n in 1..3) { Button(onClick = { onSelect(n) }) } }` is checked
-- **THEN** the file passes `prism check`: each handler copies `onSelect` into its environment
-
-#### Scenario: Remembering an attached value rejected
-- **WHEN** `compose fun Keeper(onClick: attached () -> Unit) { val kept = remember { onClick } }` is checked with `import /prism/compose/runtime`
-- **THEN** the borrow checker emits `E5010` at `onClick` in the calculation, saying that the attached parameter `onClick` cannot escape
-
-#### Scenario: An escaping closure capturing an attached value rejected
-- **WHEN** `fun later(f: escaping () -> Unit) {}` is declared and `fun f(onClick: attached () -> Unit) { later { onClick() } }` is checked
-- **THEN** the borrow checker emits `E5010`, labelling the capture of `onClick` and the escaping parameter `f` of `later`
-
 ### Requirement: Borrows of Remembered Values Hold No Loan
 A borrow that `remember` gives MUST hold no loan of any local and MUST be valid until the body that took it ends, as a borrow of a top-level `val` is: no write of a local conflicts with it, and a composable MAY return it under any elision rule. The runtime keeps it valid, since no slot is released before its pass ends.
 
 #### Scenario: A composable returns a remembered borrow
 - **WHEN** `compose fun items(): &List<Int> = remember { listOf(1, 2) }` and `compose fun C() { println(items().size) }` are declared and `fun main() { val c = composition { C() } }` runs with `--check-allocations`
 - **THEN** stdout is `2`, and the exit status is 0
-
-### Requirement: An Escaping Closure Using a Borrowed State Suggests a Weak Reference
-When a closure that owns its captures and reaches no `attached` parameter uses a state object through a reference, the `EscapingClosure` (`E5007`) it gets MUST have help suggesting a weak reference made before the closure and resolved inside it.
-
-#### Scenario: A handler kept in a plain function
-- **WHEN** `fun later(f: escaping () -> Unit) {}` is declared and `fun f(count: &MutableState<Int>) { later { count.value += 1 } }` is checked
-- **THEN** the borrow checker emits `E5007`, saying that a closure that captures the reference `count` cannot escape, with help suggesting `val countRef = count.weak()` before the closure and `countRef.get()` inside it
-
-### Requirement: Weak Captures Keep Their States Borrowed
-A weak capture MUST be a shared borrow of the captured path's place, held by the closure value. A call's result whose type contains a keeper (`Composition`) MUST also hold the borrows of the arguments given to its `attached` parameters, and a call MUST write them, and the borrows its other operands hold, through each argument that is a reference to a keeper, shared or mutable, as through a `&mut` argument. No other call MUST keep them past it.
-
-#### Scenario: Moving a state its composition shows rejected
-- **WHEN** `fun consume(s: MutableState<Int>) {}` is declared and `fun main() { val s = mutableStateOf(0); val c = composition { println(s.value) }; consume(s); println(c.recompose()) }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's weak capture of `s` and the later use `c.recompose()`, with a note that the composition keeps `s` borrowed through its content's weak capture
-
-#### Scenario: A state that ends before its composition is used rejected
-- **WHEN** `fun main() { val c = composition { }; if (true) { val s = mutableStateOf(0); c.setContent { println(s.value) } }; println(c.recompose()) }` is checked
-- **THEN** the borrow checker emits `E5006`, saying that `s` does not live long enough, at the content's weak capture of `s`, with the end of the `if` block and the later use `c.recompose()` as related locations
-
-#### Scenario: A composition returned with its state's borrow
-- **WHEN** `fun show(s: &MutableState<Int>): Composition = composition { println(s.value) }` is declared and `fun main() { val s = mutableStateOf(1); val c = show(s); s.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `1`, `2` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A helper setting a composition's content keeps its arguments borrowed
-- **WHEN** `fun show(c: &Composition, s: &MutableState<Int>) { c.setContent { println(s.value) } }` and `fun consume(s: MutableState<Int>) {}` are declared and `fun main() { val c = composition { }; val s = mutableStateOf(0); show(c, s); consume(s); println(c.recompose()) }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the borrow of `s` in `show(c, s)` and the later use `c.recompose()`: `show` may have given `c` content that captures `s`
-
-#### Scenario: An app keeps nothing past its call
-- **WHEN** `fun consume(s: MutableState<Int>) {}` is declared and `fun main() { val s = mutableStateOf(0); runApp { Text("${s.value}") }; consume(s) }` is checked with `import /prism/compose/ui` and `import /prism/compose/material3`
-- **THEN** the file passes `prism check`: `runApp` returns once its app has ended, so its content keeps `s` borrowed only during the call
-
-### Requirement: Compositions Holding Weak Captures Stay Tracked
-A value whose type contains a keeper and holds borrows MUST NOT be stored in a field, a payload, a box, a list, a state or a top-level value, or passed to a generic or `escaping` parameter, and a keeper held in one of those MUST NOT be given content holding weak captures (`app.c.setContent { }`): the borrow checker MUST reject both with `E5010`. A function returning a keeper MUST have its result tied to its `attached` parameters as well as to the inputs its elision rule names.
-
-#### Scenario: Storing a composition that holds a weak capture rejected
-- **WHEN** `struct App { val c: Composition }` is declared and `fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }` is checked
-- **THEN** the borrow checker emits `E5010` at the composition stored in `App`, saying that a composition whose content captures states weakly cannot be stored there
-
-#### Scenario: Setting the content of a stored composition rejected
-- **WHEN** `struct App { val c: Composition }` is declared and `fun main() { val s = mutableStateOf(0); val app = App(composition { }); app.c.setContent { println(s.value) } }` is checked
-- **THEN** the borrow checker emits `E5010` at `app.c`, saying that a composition whose content captures `s` weakly cannot be stored there
-
-#### Scenario: A composition wrapping attached content
-- **WHEN** `fun wrap(content: attached compose () -> Unit): Composition = composition(content)` is declared and `fun main() { val s = mutableStateOf(1); val c = wrap { println(s.value) }; s.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `1`, `2` and `true`, one per line, and the exit status is 0
-
-### Requirement: Handlers Made Outside Composable Code Last Until the End of Their Statement
-Outside composable contexts, an attached value registered for a call MUST be a borrow of a temporary that lives until the end of the call's statement, or as long as the `val` or `var` the call initializes. At an `attached` parameter of a function annotated `@DrivesComposition`, the composition takes it and it borrows no temporary. A keeper holding the borrow longer MUST be rejected with `E5006`, or `E5008` when returned.
-
-#### Scenario: A composition kept past the handler made for its call rejected
-- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { var c = composition { }; c = start { println("done") }; println(c.recompose()) }` is checked
-- **THEN** the borrow checker emits `E5006` at `{ println("done") }`, saying that the handler made for this call is released at the end of its statement, with `c.recompose()` as the later use and help suggesting to bind the call's result with `val`
-
-#### Scenario: A composition returned with the handler made for its call rejected
-- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun f(): Composition = start { println("x") }` is checked
-- **THEN** the borrow checker emits `E5008`, labelling `{ println("x") }` as the handler made for this call, released at the end of its statement, with help suggesting to take the handler as an `attached` parameter
-
-#### Scenario: A composition bound with the handler made for its call
-- **WHEN** `fun start(onDone: attached () -> Unit): Composition = composition { onDone() }` is declared and `fun main() { val c = start { println("done") }; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `done` and then `false`, and the exit status is 0
-
-#### Scenario: A composition returned with the content it was given
-- **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `shown` and then `false`, and the exit status is 0: the composition owns its content, so the content borrows nothing of `show`
 
 ### Requirement: Var Fields Are Writable Through Any Path
 A `var` field MUST be a mutable place wherever it is reached: through a shared `&` or `&mut` reference, an owned `val` or `var` binding, a `val` field, a list element, a box or `this`. It MAY be assigned, compound-assigned, borrowed with `&mut` and be the receiver of a `mut fun` call. A `val` field MUST NOT be assigned or mutably borrowed through any path (`E4003`), and the value a reference points at MUST still be replaced only through `&mut` at every layer (`*r = v`).
@@ -1128,6 +1022,127 @@ Since every share of a value reaches the same memory, a borrow of a guarded fiel
 - **WHEN** `struct Todo { var title: String }`, `struct Holder { var current: Rc<Todo> }` and `fun show(t: &Todo, h: &Holder) { h.current = Rc(Todo("other")); println(t.title) }` are declared and `fun main() { val h = Holder(Rc(Todo("first"))); show(h.current, h) }` runs with `--check-allocations`
 - **THEN** stderr is `panic: field accessed while borrowed` located at `h.current` in `show`, and the exit status is 101
 
+### Requirement: Arguments of Composables Outlive Them
+Every reference argument of a call of a composable or composable function value, receiver and context included, MUST outlive the callee's group: a durable place, a place reached through an `Rc` the composition keeps a share of, or a value moved into the composition. A callee MAY keep its shared-reference parameters, capture them in closures the composition keeps, pass them on and read them in a restart. A `&mut` parameter MUST be used during the call only.
+
+#### Scenario: A row toggles the item it was given
+- **WHEN** `struct Todo { val id: Int, var done: Bool }`, `fun Todo.toggle() { done = !done }`, `compose fun Check(onToggle: &() -> Unit) { onToggle() }` and `compose fun Row(todo: &Todo) { Check(onToggle = { todo.toggle() }) }` are declared and `fun main() { val c = composition { val t = remember { Todo(1, false) }; Row(t); println(t.done) } }` runs with `--check-allocations`
+- **THEN** stdout is `true`, and the exit status is 0: the callback captures a pointer to the row's `todo`
+
+#### Scenario: One callback given to several children
+- **WHEN** `compose fun Button(onClick: &() -> Unit) { onClick() }` and `compose fun Picker(onSelect: &(Int) -> Unit) { for (n in 1..3) { Button(onClick = { onSelect(n) }) }; Button(onClick = { onSelect(0) }) }` are declared and `fun main() { val c = composition { Picker { println("picked $it") } } }` runs with `--check-allocations`
+- **THEN** stdout is `picked 1`, `picked 2`, `picked 3` and `picked 0`, one per line, and the exit status is 0
+
+### Requirement: Durable Places
+A place MUST be durable when its root is a value `remember` lends, a top-level value, a shared-reference parameter of the enclosing composable (or lambda), or a lambda's capture of a durable place, and each step is a `val` field, a dereference, a list element or box contents, also through `val` reference locals and bindings. A `var` field, a state's value, a borrow a call returns, a `var` or owned local and a `&mut` parameter MUST NOT be durable, nor anything reached through them.
+
+#### Scenario: Durable arguments
+- **WHEN** `struct Item { val id: Int, val title: String }`, `struct Catalog { val items: List<Item> }`, `val Default: Item = Item(0, "none")` and `compose fun Show(i: &Item) { }` are declared and `compose fun Screen(c: &Catalog) { val kept = remember { Item(1, "a") }; Show(kept); Show(Default); Show(c.items[0]); for (i in c.items) { Show(i) }; val first = &c.items[0]; Show(first) }` is checked
+- **THEN** the file typechecks: every argument is durable and passed as a pointer
+
+### Requirement: Captures of a Composition's Content Are Durable
+In the content of a composition (a closure given to `composition`, `setContent` or `runApp`) and in composable lambdas it encloses, a capture of the content MUST be a durable root, there only (outside the content the captured local keeps its own durability): what it owns belongs to the composition, and what it borrows stays borrowed while the composition is used (references, "Compositions Hold the Borrows of Their Content").
+
+#### Scenario: Root content passes what it captures
+- **WHEN** `struct Item { val id: Int, val title: String }` and `compose fun Show(i: &Item, t: &MutableState<Int>) { println("${i.title} ${t.value}") }` are declared and `fun main() { val item = Item(1, "a" + "b"); val t = mutableStateOf(0); val c = composition { Show(item, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `ab 0`, `ab 1` and `true`, one per line, and the exit status is 0
+
+#### Scenario: A composable's own local captured by a composition's content is still moved
+- **WHEN** `compose fun Show(s: &String) { }` and `compose fun Hook(onCall: &() -> Unit) { }` are declared and `compose fun A(n: Int) { val s = "number $n"; Show(s); Hook(onCall = { val c = composition { println(s) } }) }` is checked
+- **THEN** the borrow checker emits `E5001` at `s` in the content: `s` is durable inside the content only, so `Show(s)` moves it into the composition
+
+### Requirement: Arguments Reached Through an Rc Keep a Share
+A reference argument that is not durable, but whose path dereferences an `Rc` after its last step that is not durable and is durable from there on, MUST be passed as the contents of a share the composition keeps for the call: the group open at the call MUST keep a share of that `Rc` until the call runs again with another one, released at the end of that pass, and keep the same share when the call runs again with a share of the same allocation.
+
+#### Scenario: Rows given shared items of a state's list
+- **WHEN** `struct Todo { val id: Int, val title: String }`, `compose fun Row(t: &Todo) { println("row ${t.title}") }` and `compose fun Rows(items: &MutableState<List<Rc<Todo>>>) { for (t in items.value) { key(t.id) { Row(t) } } }` are declared and `fun main() { val items = mutableStateOf(listOf(Rc(Todo(1, "a")), Rc(Todo(2, "b")))); val c = composition { Rows(items) }; items.value.add(Rc(Todo(3, "c"))); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `row a`, `row b`, `row c` and `true`, one per line, and the exit status is 0: the first two rows keep their shares and skip, and only the new one runs
+
+### Requirement: Temporaries and Owned Locals Are Moved Into the Composition
+A reference argument of a composable call that is not a place, or that is a whole owned local or by-value parameter of the caller, MUST be moved into the composition at the call (copied when `Copy`) and kept by the group open at the call until the call runs again, the replaced value released at the end of that pass. A later use of a moved local MUST be `E5001`, with a note that a composable keeps what it is given and help suggesting `remember` or `.clone()`.
+
+#### Scenario: A template and a local given to a composable
+- **WHEN** `compose fun Label(s: &String) { println(s) }` is declared and `fun main() { val c = composition { val n = 2; Label("count $n"); val label = "x" + "y"; Label(label) } }` runs with `--check-allocations`
+- **THEN** stdout is `count 2` and `xy`, one per line, and the exit status is 0
+
+#### Scenario: A local used after a composable kept it
+- **WHEN** `compose fun Label(s: &String) { }` is declared and `compose fun Two() { val label = "x" + "y"; Label(label); Label(label) }` is checked
+- **THEN** the borrow checker emits `E5001` at the second `label`, with a note that a composable keeps what it is given and help suggesting `remember { ... }`
+
+### Requirement: Arguments That Do Not Outlive a Composable Are Rejected
+A reference argument of a composable call that is not durable, not reached through an `Rc` after its last step that is not durable, and not moved MUST be rejected with `E4037`, naming the parameter and the composable, labelling the step that is not durable, with help naming the fixes that apply: sharing the value in an `Rc`, passing the containing object, passing a copy or a clone, or remembering the value.
+
+#### Scenario: An element of a state's list rejected
+- **WHEN** `struct Todo { val id: Int, val title: String }` and `compose fun Row(t: &Todo) { }` are declared and `compose fun Rows(items: &MutableState<List<Todo>>) { for (t in items.value) { Row(t) } }` is checked
+- **THEN** the type checker emits `E4037` at `t` in `Row(t)`, saying that the argument for `t` may not outlive `Row`, labelling the value of the state `items`, with help suggesting `List<Rc<Todo>>` or passing `items`, and no clone, since `Todo` is not `Clone`
+
+#### Scenario: A var field and a field of a local rejected
+- **WHEN** `struct Box { var title: String, val name: String }` and `compose fun Label(s: &String) { }` are declared and `compose fun A(b: &Box) { Label(b.title) }` and `compose fun B() { val b = Box("a", "b"); Label(b.name) }` are checked
+- **THEN** the type checker emits `E4037` in `A`, labelling the `var` field `title`, and in `B`, labelling the owned local `b`, each with help suggesting a clone (`b.title.clone()`) or remembering the value
+
+### Requirement: Closures Kept by the Composition Capture What Outlives Them
+A function value given to a function-reference parameter of a composable, and a closure literal in a composable body given to one of any callee, MUST be kept by the composition, capturing each path by the first rule that applies: a `Copy` path of `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last non-durable step by share, an owned local by move; a `var` local MUST be `E4028`, anything else `E4037`.
+
+#### Scenario: What a row's callbacks capture
+- **WHEN** `struct Todo { val id: Int, var done: Bool }`, `struct TodoList { val items: MutableState<List<Rc<Todo>>> }`, `fun TodoList.remove(id: Int) { }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(list: &TodoList) { for (todo in list.items.value) { Button(onClick = { list.remove(todo.id) }); Button(onClick = { todo.done = true }) } }` are checked
+- **THEN** the file typechecks: the first closure captures a pointer to `list` and a copy of `todo.id`, and the second a share of the `Rc` `todo` names
+
+#### Scenario: A closure capturing an element of a state's list rejected
+- **WHEN** `struct Todo { val id: Int, var done: Bool }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(items: &MutableState<List<Todo>>) { for (todo in items.value) { Button(onClick = { todo.done = true }) } }` are checked
+- **THEN** the type checker emits `E4037` at the capture of `todo`, saying that it may not outlive the composition, with help suggesting `List<Rc<Todo>>`
+
+#### Scenario: A modifier's callback in a composable body is kept
+- **WHEN** `struct Model { var n: Int }`, `fun Model.inc() { n += 1 }` and `compose fun Card(model: &Model) { Box(modifier = Modifier.size(20.dp).clickable { model.inc() }) { } }` are checked, importing the toolkit
+- **THEN** the file typechecks: the closure given to the plain function `clickable` is kept by `Card`'s group and captures a pointer to `model`
+
+### Requirement: Values Built From Callbacks Hold Them
+A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
+
+#### Scenario: A remembered modifier with a callback rejected
+- **WHEN** `compose fun A() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.clickable { c.value += 1 } } }` and `compose fun B(onClick: &() -> Unit) { val m = remember { Modifier.clickable(onClick = onClick) } }` are checked, importing the toolkit
+- **THEN** the borrow checker emits `E5008` in `A`, the calculation returning a borrow of its own closure, and `E5007` in `B`, a modifier holding a borrow given to `remember`'s result
+
+#### Scenario: A helper forwarding a callback into a modifier
+- **WHEN** `fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)` and `fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }` are checked, importing the toolkit
+- **THEN** the borrow checker accepts `selectable`, whose result is tied to `onSelect`, and emits `E5008` for `wrapped`, which returns a borrow of its own closure
+
+### Requirement: Keepers Given by Reference or Captured Hold Durable Borrows
+A keeper given to a reference parameter of a composable, or taken by a closure the composition keeps, MUST hold durable borrows only (`E4037` otherwise), as one given by value. A keeper local given by reference MUST be moved into the composition, never lent from the frame.
+
+#### Scenario: A modifier given by reference is moved into the composition
+- **WHEN** `compose fun Card(m: &Modifier, t: &MutableState<Int>) { println("card ${t.value}"); Box(modifier = m) { } }` and `compose fun Screen() { val t = remember { mutableStateOf(0) }; val m = Modifier.size(50.dp).padding(3.dp); Card(m, t); Box(modifier = Modifier.size(20.dp).clickable { t.value += 1 }) { } }` run headless through `runApp { Screen() }` under `--check-allocations`, with the script `click 10 10` and `dump tree`
+- **THEN** stdout is `card 0`, `card 1` and a tree whose first box shows `size(50x50) padding(3)`, and the exit status is 0: the local `m` is moved into the composition, so `Card` restarted alone reads the kept modifier, not the screen's ended frame
+
+#### Scenario: A modifier holding a local's callback rejected
+- **WHEN** `compose fun Card(m: &Modifier) { Box(modifier = m) { } }` and `compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }` are declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; Card(Modifier.clickable(onClick = cb)) }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; val m = Modifier.clickable(onClick = cb); Show(onShow = { m }) }` are checked, importing the toolkit
+- **THEN** the type checker emits `E4037` in `A` at the modifier given to `Card` and in `B` at the capture of `m`, each labelling the local `cb`, with help to write the callback in the call that makes the modifier or take it as a function reference parameter
+
+### Requirement: Keepers Made Through Function Values Hold What They Borrow
+A keeper returned by a call of a function value, or by a call given a function value by value, MUST hold what that function value borrows; given to a composable, those borrows MUST be durable (`E4037`).
+
+#### Scenario: A modifier made through a function value rejected
+- **WHEN** `fun make(f: () -> Modifier): Modifier = f()` is declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; val f: () -> Modifier = { Modifier.clickable(onClick = cb) }; Box(modifier = f()) { } }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; Box(modifier = make { Modifier.clickable(onClick = cb) }) { } }` are checked, importing the toolkit
+- **THEN** the type checker emits `E4037` at the modifier of each `Box`, labelling the local `f` in `A` and the capture of `cb` in `B`, locals of the composable that end with its call
+
+### Requirement: Compositions Hold the Borrows of Their Content
+A closure given to a by-value function parameter of a `@DrivesComposition` function MUST own its environment and MAY hold borrows, which the keeper the call returns or writes through MUST hold, checked as any borrow (`E5003`, `E5005`, `E5006`, `E5008`). A keeper holding borrows stored in a field, payload, box, list, state or top-level value, or passed to a generic or `escaping` parameter, MUST be `E5007`.
+
+#### Scenario: A composition keeps its state borrowed
+- **WHEN** `compose fun Screen(s: &MutableState<Int>) { println(s.value) }` and `fun consume(s: MutableState<Int>) {}` are declared and `fun main() { val s = mutableStateOf(0); val c = composition { Screen(s) }; consume(s); c.recompose() }` is checked
+- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's borrow of `s` and the later use of `c`
+
+#### Scenario: A composition returned with the content it was given
+- **WHEN** `fun show(): Composition = composition { println("shown") }` and `fun watch(s: &MutableState<Int>): Composition = composition { println(s.value) }` are declared and `fun main() { val c = show(); println(c.recompose()); val s = mutableStateOf(1); val w = watch(s); s.value = 2; println(w.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `shown`, `false`, `1`, `2` and `true`, one per line, and the exit status is 0
+
+#### Scenario: New content holding borrows given to a composition in a local
+- **WHEN** `compose fun Show(s: &String) { println(s) }` is declared and `fun main() { val a = "x" + "y"; val b = "z" + "w"; val c = composition { Show(a) }; c.setContent { Show(b) }; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `xy`, `zw` and `false`, one per line, and the exit status is 0: the composition in a local holds the borrows of both contents
+
+#### Scenario: Storing a composition that holds borrows rejected
+- **WHEN** `struct App { val c: Composition }` is declared and `fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }` is checked
+- **THEN** the borrow checker emits `E5007` at the composition stored in `App`, saying that a composition holding borrows of its content cannot be stored there
+
 ## Design Rationale
 Decisions from `reference-access` (agreed with the user in the borrow-checker roadmap exploration and while proposing the change, 2026-10-17):
 
@@ -1234,12 +1249,12 @@ Decisions from `path-captures` (review item A2b, agreed with the user on 2026-10
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **`attached`: function values the composition keeps** (D9, user direction for the kind; the name autonomous). A parameter kind beside `escaping`, part of function types, recorded in the ABI: the callee keeps the value only where the composition keeps it (a node's handler table, kept arguments, side effects, root content). An `escaping` value may be passed to an `attached` parameter; an `attached` one may be called, borrowed, captured by a closure that does not escape or is itself attached, or passed to another `attached` parameter, and anything else is `E5010`. Rejected names: `handler`, `bound`, `composed`, `retained`, `kept`; rejected designs: implicit weak captures for every escaping closure (stale errors anywhere) and inferring which parameters the composition keeps (whole-program). (Since `shareable-handlers`, below, `attached` is part of the function type, and attached values are `Copy` handles that may also be copied into locals and given to several handlers.)
-- **Attached closures capture states through weak handles** (D10, R3). In the existing capture pass, a closure whose owning roots are all `attached` captures each path whose type has a capture function weakly when nothing could re-point it (a `val` binding, no `&mut` on the way, `val` fields after a reference), whole bindings included; the handle is one `Copy` word, so the closure stays keepable and its environment compares by words. A reference binding's copy is rewritten to a weak capture of its referent. Other owning closures keep `path-captures`' rules, and `E5007` for a state through a reference suggests `val ref = s.weak()`. Holder structs of states are not captured weakly (D21: handlers name the states they use). Rejected: moving owned state bindings into attached closures, weak captures for every owning closure, reference-counted handlers.
-- **Weak captures keep their states borrowed while a composition keeps them** (D24, orchestrator, to keep the user's guarantee). A weak capture is a shared loan of its path held by the closure value; `Composition`, the catalog's only keeper, carries loans, a call's keeper result holds what its `attached` arguments hold, and a call writes them, with its other operands' borrows, through every reference to a keeper, as through a `&mut` argument (the second part a review fix: a helper setting `c.setContent` let its caller drop the state). Moving or dropping a state while a composition showing it is used later is `E5005`/`E5006`; a composition holding such loans may move between locals and be returned under the elision rules, never stored where loans are not tracked, nor given such content there (`app.c.setContent`), `E5010`. Rejected: the run-time check alone (stale errors in code that owns a composition), testing the name `Composition`, making every call with an attached argument carry loans.
-- **Explicit weak references outside the UI tree** (D11, user direction for the API). `s.weak()` copies the state's word into a `WeakReference`; `ref.get()` gives `null` once the state is retired, else the reference's own word viewed as the state object, tied to `ref` by elision rule 2. Every access validates the handle, so a borrow from `get()` held across a pass that frees its cell is `stale state handle`, never a dangling read. Rejected: a closure API, two weak types.
+- **`attached`: function values the composition keeps** (D9, user direction for the kind; the name autonomous; superseded by `composable-arguments-outlive`, below). A parameter kind beside `escaping`, part of function types, recorded in the ABI: the callee keeps the value only where the composition keeps it (a node's handler table, kept arguments, side effects, root content). An `escaping` value may be passed to an `attached` parameter; an `attached` one may be called, borrowed, captured by a closure that does not escape or is itself attached, or passed to another `attached` parameter, and anything else is `E5010`. Rejected names: `handler`, `bound`, `composed`, `retained`, `kept`; rejected designs: implicit weak captures for every escaping closure (stale errors anywhere) and inferring which parameters the composition keeps (whole-program). (Since `shareable-handlers`, below, `attached` is part of the function type, and attached values are `Copy` handles that may also be copied into locals and given to several handlers.)
+- **Attached closures capture states through weak handles** (D10, R3; superseded by `composable-arguments-outlive`, below). In the existing capture pass, a closure whose owning roots are all `attached` captures each path whose type has a capture function weakly when nothing could re-point it (a `val` binding, no `&mut` on the way, `val` fields after a reference), whole bindings included; the handle is one `Copy` word, so the closure stays keepable and its environment compares by words. A reference binding's copy is rewritten to a weak capture of its referent. Other owning closures keep `path-captures`' rules, and `E5007` for a state through a reference suggests `val ref = s.weak()`. Holder structs of states are not captured weakly (D21: handlers name the states they use). Rejected: moving owned state bindings into attached closures, weak captures for every owning closure, reference-counted handlers.
+- **Weak captures keep their states borrowed while a composition keeps them** (D24, orchestrator, to keep the user's guarantee; superseded by `composable-arguments-outlive`, below). A weak capture is a shared loan of its path held by the closure value; `Composition`, the catalog's only keeper, carries loans, a call's keeper result holds what its `attached` arguments hold, and a call writes them, with its other operands' borrows, through every reference to a keeper, as through a `&mut` argument (the second part a review fix: a helper setting `c.setContent` let its caller drop the state). Moving or dropping a state while a composition showing it is used later is `E5005`/`E5006`; a composition holding such loans may move between locals and be returned under the elision rules, never stored where loans are not tracked, nor given such content there (`app.c.setContent`), `E5010`. Rejected: the run-time check alone (stale errors in code that owns a composition), testing the name `Composition`, making every call with an attached argument carry loans.
+- **Explicit weak references outside the UI tree** (D11, user direction for the API; superseded by `composable-arguments-outlive`, below). `s.weak()` copies the state's word into a `WeakReference`; `ref.get()` gives `null` once the state is retired, else the reference's own word viewed as the state object, tied to `ref` by elision rule 2. Every access validates the handle, so a borrow from `get()` held across a pass that frees its cell is `stale state handle`, never a dangling read. Rejected: a closure API, two weak types.
 
-Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Where an attached value may go** (D2, D3, D13). Locals, captures by closures that do not escape or are attached, `attached` and plain parameters (as a plain view) and kept arguments; returned, stored, given to an `escaping` or generic parameter (`remember` included) or captured by an escaping closure is `E5010`, which follows a handle through plain views, closures, `attach` and `handle`. Cost: the existing escape positions.
 - **No stale handler in UI code** (D7, user direction for the guarantee). A handle reaches only frames, closures, kept arguments and the nodes and effects of groups started while the body that made it ran, all reached again or removed in the pass that releases it, so no holder survives that pass naming it. What remains is plain data naming a handler (a `HandlerId` in a stored or remembered `Modifier`), checked at run time: `ui misuse: stale modifier handler` for a node given it or an event reaching it (at review), `stale handler` for a call. Attached `remember` keys, which would let a remembered modifier follow its callback, are a follow-up.
@@ -1269,3 +1284,13 @@ Decisions from the review of `writable-extension-properties` (2026-10-22, a plai
 - **Glue holds accesses while it may run Prism code.** Equality and clone glue walked guarded fields without accesses, so an `equals` operator or clone hook replacing the walked field through another reference freed memory under the walk when the field was reached through a box or a share; the holes would have widened that to every field. Types reaching no hook take no access in their glue.
 - **Owned arguments end the accesses of their evaluation before the call**, as an assignment's value does, so `s.rename(s.name + "!")` works.
 - **A `mut fun` receiver past a guarded field keeps its exclusive access without holes**: its writes through `&mut this` take no access, so its reads cannot be told from another reference's, and an alias's borrow could survive one of those writes. A follow-up in `ROADMAP.md` records what lifting it needs.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Whatever is passed to a composable outlives it** (D1, user direction). The caller guarantees it at each reference argument, so the callee may keep, capture and pass on its shared-reference parameters; `&mut` parameters are used during the call only.
+- **Durable places are decided syntactically** (D2). Roots: a value `remember` lends, a top-level value, a shared-reference parameter of the enclosing composable or composable lambda; steps: `val` fields, dereferences, elements and box contents, and single-assignment `val` references and bindings of durable places. A `var` field, a state's value, a borrow a call returns, a `var` or owned local and a `&mut` parameter end durability: any reference may replace a `var` field, and a callee may lend anything. One flag per binding and one walk per argument keep it linear.
+- **Shares, moves, then `E4037`** (D3 to D5). A place reached through an `Rc` after its last non-durable step keeps a share for the call; a temporary or whole owned local is moved into the composition (a later use is `E5001`, help suggesting `remember`); anything else is `E4037` from the type checker, which already walks captures (a borrow-checker code was rejected: MIR would have to rebuild single-assignment provenance).
+- **Callbacks are function references; kept closures capture what outlives them** (D7, D12 Rule A, user direction for the spelling). `onClick: &() -> Unit` is `Copy`, forwarded and shared freely; a closure literal written in a composable body for a function-reference parameter of any callee is a composition temporary, capturing `Copy` `val` paths by copy, durable places by pointer, `Rc` paths by share and owned locals by move. Compose's spelling `() -> Unit` meaning a reference only in composables was rejected (one type, two meanings).
+- **Keepers hold their callbacks' borrows** (D12 Rule B, D13, D17). `Modifier` and `Composition` are `@Keeper`: a call returning one holds the borrows of its reference arguments, so modifier factories stay plain functions, as in Compose, and a modifier cannot be remembered or stored with a callback (`E5008`, `E5007`). Compositions own their content by value and hold what it borrows.
+- **No stale pointer in UI code** (D11). A kept pointer is made at a call in a body whose group is an ancestor of every holder; its referent is released only in a pass that runs that body again (giving holders the new address, so they rerun) or removes the group, and only at the end of that pass.
+- **Found in review.** Content captures are durable inside the content only (marking the outer local durable let a composable starting a composition from a handler lend its own frame); a keeper local's durable borrows do not make the local durable (`Card(m)` for `m: &Modifier` is a move, not a pointer to the frame); keepers made through function values, given by reference or copied by kept closures must hold durable borrows; `setContent` on a composition in a local may take content holding borrows; `E4037` suggests a clone only for an argument whose type has one.

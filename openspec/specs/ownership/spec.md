@@ -29,7 +29,7 @@ A struct or enum MUST be `Copy` only when it declares `: Copy`, and `Clone` only
 - **THEN** the file typechecks successfully
 
 ### Requirement: Built-In Copy Types
-`Int`, `Double`, `Bool`, `Char`, `Unit`, `Nothing`, the built-in `Range`, shared borrows `&T` and `attached` function types MUST be `Copy`, and `T?` MUST be `Copy` exactly when `T` is. A type parameter MUST be `Copy` exactly when it is bounded by `Copy`. `&mut T`, `String`, `Heap<T>`, `Rc<T>`, function types that are not `attached` (composable or not), unbounded or `Clone`-bounded type parameters and type names with no declaration in scope MUST NOT be `Copy`.
+`Int`, `Double`, `Bool`, `Char`, `Unit`, `Nothing`, the built-in `Range` and shared borrows `&T`, function references `&F` included, MUST be `Copy`, and `T?` MUST be `Copy` exactly when `T` is. A type parameter MUST be `Copy` exactly when it is bounded by `Copy`. `&mut T`, `String`, `Heap<T>`, `Rc<T>`, function types (composable or not), unbounded or `Clone`-bounded type parameters and type names with no declaration in scope MUST NOT be `Copy`.
 
 #### Scenario: Copy built-ins as fields of a Copy struct
 - **WHEN** `struct S : Copy { val a: Int, val b: Double, val c: Bool, val d: Char, val e: Unit, val r: Range, val n: Int? }` is declared
@@ -56,8 +56,8 @@ A struct or enum MUST be `Copy` only when it declares `: Copy`, and `Clone` only
 - **THEN** `get` typechecks successfully, copying `x` out of the borrow, and the type checker emits `E4017` for `take`
 
 #### Scenario: Attached function values are copied, plain ones moved
-- **WHEN** `fun keep(f: attached () -> Unit) {}` and `fun hold(f: escaping () -> Unit) {}` are declared and `fun a(onClick: attached () -> Unit) { keep(onClick); keep(onClick) }` and `fun b(h: escaping () -> Unit) { hold(h); hold(h) }` are checked
-- **THEN** the borrow checker accepts `a` and emits `E5001` for the second use of `h` in `b`
+- **WHEN** `fun keep(f: &() -> Unit) {}` and `fun hold(f: escaping () -> Unit) {}` are declared and `fun a(onClick: &() -> Unit) { keep(onClick); keep(onClick) }` and `fun b(h: escaping () -> Unit) { hold(h); hold(h) }` are checked
+- **THEN** the borrow checker accepts `a`, which copies the function reference that replaced the attached value (`composable-arguments-outlive`), and emits `E5001` for the second use of `h` in `b`
 
 ### Requirement: Built-In Clone Types
 Every `Copy` type and `String` MUST be `Clone`, `T?` and `Heap<T>` MUST be `Clone` exactly when `T` is, and `Rc<T>` MUST be `Clone` whatever `T` is, cloning a share rather than its contents. A type parameter MUST be `Clone` exactly when it is bounded by `Copy` or `Clone`. `&mut T`, function types, unbounded type parameters and type names with no declaration in scope MUST NOT be `Clone`.

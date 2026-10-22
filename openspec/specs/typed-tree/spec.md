@@ -412,7 +412,7 @@ A read of a `Copy` `s.value` MUST be a call of the built-in state read with a sh
 - **THEN** the receiver of `add` is a mutable receiver borrow of a state place over a shared receiver borrow of `*s`
 
 ### Requirement: State Built-Ins Are Identified
-Calls of `mutableStateOf`, `update`, `weak` and `get` MUST be calls of their built-ins, with their declared type arguments, the value type first for `mutableStateOf` and `update`. A call of `SideEffect` MUST be a call of its declaration.
+Calls of `mutableStateOf` and `update` MUST be calls of their built-ins, with their declared type arguments, the value type first. A call of `SideEffect` MUST be a call of its declaration.
 
 #### Scenario: An update call
 - **WHEN** `fun f(s: &MutableState<List<Int>>) { s.update { v -> v } }` is checked and its typed tree dumped
@@ -420,7 +420,7 @@ Calls of `mutableStateOf`, `update`, `weak` and `get` MUST be calls of their bui
 
 #### Scenario: A side effect in the tree
 - **WHEN** `compose fun C() { SideEffect { } }` is checked and its typed tree dumped
-- **THEN** the call is a call of the declaration `prism/compose/runtime::SideEffect` with the closure as its argument
+- **THEN** the call is a call of the declaration `prism/compose/runtime::SideEffect` with the closure, kept by the composition, as its argument
 
 ### Requirement: The Current Composer Is a Built-In Call
 A call of `currentComposer()` of `/prism/compose/runtime` MUST be a call of its built-in, of type `Int`, with no argument.
@@ -428,13 +428,6 @@ A call of `currentComposer()` of `/prism/compose/runtime` MUST be a call of its 
 #### Scenario: The current composer in the tree
 - **WHEN** `compose fun C(): Int = currentComposer()` is checked with `import /prism/compose/runtime` and its typed tree dumped
 - **THEN** the body is a call of the built-in `currentComposer` of type `Int`
-
-### Requirement: Weak Captures Are Recorded
-A capture that a closure takes through a weak handle MUST be recorded with the mode weak, and the closure MUST record as its reason the `attached` parameter its value is given to. `prism dump-typed-tree` MUST print such a capture as `weak` followed by its path.
-
-#### Scenario: A handler's weak capture in the tree
-- **WHEN** `struct Todo { val id: Int, val done: MutableState<Bool> }` and `fun keep(f: attached (Bool) -> Unit) {}` are declared and `prism dump-typed-tree` runs on `fun row(todo: &Todo) { keep({ todo.done.value = it }) }`
-- **THEN** the closure's captures print as `weak todo.done`, with the reason "passed to an attached parameter here"
 
 ### Requirement: Operator Uses Are Marked Calls
 An operator use that calls an operator function MUST be a call of that function, normalized as an extension call (its receiver an explicit first argument, borrowed, moved or copied by its mode), marked with the operator it spells, which the dump shows (`call operator + main::Vector2.plus`). An ordering use MUST be the built-in comparison of that call with `0`, `!in` the negation of the `contains` call, and the call MUST record `a` as evaluated before the receiver for `in`.
@@ -489,17 +482,6 @@ A read of an extension property written in Prism MUST be a call of its getter's 
 - **WHEN** `struct Box : Copy { val w: Int, val h: Int }` and `val Box.area: Int get() = w * h` are declared and `prism dump-typed-tree` runs on `fun f(b: &Box): Int = b.area`
 - **THEN** the body of `f` is a call of `main::Box.area` whose receiver is a shared receiver borrow of the dereferenced binding `b`, and the body of the getter `main::Box.area` multiplies the fields `w` and `h` of `this`
 
-### Requirement: Attaching and Lending Handlers Are Coercions
-A function value given to an `attached` parameter MUST be wrapped in an `attach` coercion to the attached type, marked when a composition takes it (`@DrivesComposition`), and an attached value given to a plain function parameter in a `plain view` coercion to the plain type. `prism dump-typed-tree` MUST print both, and a local initialized from an attached value MUST have its type.
-
-#### Scenario: Coercions of handlers in the tree
-- **WHEN** `prism dump-typed-tree` runs on a file declaring `fun keep(f: attached () -> Unit) {}`, `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { keep { println(1) }; runNow(onClick); val again = onClick; keep(again) }`
-- **THEN** the closure argument of the first call of `keep` is an `attach` coercion to `attached () -> Unit`, the argument of `runNow` a `plain view` coercion of a copy of `onClick` to `() -> Unit`, and `again` has the type `attached () -> Unit`, its initializer and the argument of the second `keep` being copies
-
-#### Scenario: Content a composition takes
-- **WHEN** `prism dump-typed-tree` runs on `fun main() { val c = composition { } }` with `import /prism/compose/runtime`
-- **THEN** the argument of `composition` is an `attach` coercion marked as taken by the composition
-
 ### Requirement: Field Defaults in the Typed Tree
 A struct item with field defaults MUST hold them as the defaults of its constructor: one parameter binding per field and one default slot per field, each default typed over the bindings of the earlier fields. A construction leaving out a field MUST hold an explicit default slot for it in its place among the fields, in declaration order, and its evaluation order MUST list only the written fields.
 
@@ -520,6 +502,13 @@ An assignment of a writable extension property MUST be a call of its setter's pa
 #### Scenario: A property write in the typed tree
 - **WHEN** `struct Counter { var n: Int }` and `var Counter.count: Int get() = n set(value) { n = value }` are declared and `prism dump-typed-tree` runs on `fun f(c: &Counter) { c.count = 2; c.count += 1 }`
 - **THEN** the first statement is `call operator = main::Counter.count#set` with a shared receiver borrow of the dereferenced `c` and the literal `2`, the second a block binding a borrow of the dereferenced `c` whose call of `main::Counter.count#set` adds `1` to a call of `main::Counter.count`, and the body of `main::Counter.count#set` assigns the parameter `value` to the field `n` of `this`
+
+### Requirement: Kept Arguments and Captures Are Recorded
+The typed tree MUST record, for each reference argument of a composable call, whether it is durable, passed through a share (with the `Rc` place shared) or moved into the composition, and for each capture of a closure the composition keeps, whether it is copied, a pointer, a share or moved. `prism dump-typed-tree` MUST print them (`durable`, `share`, `moved`; `copy`, `pointer`, `share`, `move`).
+
+#### Scenario: A row's argument and its callback's captures
+- **WHEN** `prism dump-typed-tree` runs on a file declaring `struct Todo { val id: Int, var done: Bool }`, `compose fun Row(t: &Todo, onClick: &() -> Unit) { }` and `compose fun Rows(items: &MutableState<List<Rc<Todo>>>) { for (t in items.value) { Row(t, onClick = { t.done = true; println(t.id) }) } }`
+- **THEN** the first argument of `Row` is printed as `share`, the closure as `moved`, and its capture of `t` as `share`
 
 ## Design Rationale
 Decisions from `typed-tree` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-typed-tree` crate produced by the type checker, with resolved bindings, a type on every node, normalized calls and explicit adjustments; the rest decided while proposing and implementing the change and logged in `docs/decisions-for-review.md`):

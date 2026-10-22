@@ -588,7 +588,7 @@ The lowered MIR of a composable function or closure MUST hold a group start mark
 - **THEN** `prism dump-mir` shows the loop's group start as `loop 0, continued`
 
 ### Requirement: Composed MIR
-After borrow checking, the MIR of every file MUST be composed. A composable body MUST take the composer, its change words and its version arguments as `Int` arguments after its declared ones, start its body group first and end it before every return, and every composable call MUST pass the caller's composer, change words for the callee and the versions of its borrowed arguments. Composed MIR MUST hold no region marker and MUST be well formed.
+After borrow checking, the MIR of every file MUST be composed. A composable body MUST take the composer and its change words as `Int` arguments after its declared ones, start its body group first and end it before every return, and every composable call MUST pass the caller's composer and change words for the callee. Composed MIR MUST hold no region marker and MUST be well formed.
 
 #### Scenario: Composer passed to composable calls
 - **WHEN** `compose fun Label(n: Int) {}` and `compose fun Screen() { Label(1) }` are compiled
@@ -624,7 +624,7 @@ Calls of `composition`, `setContent`, `recompose`, `dump`, `invalidate`, `curren
 - **THEN** the body of `T` calls `prism/compose/ui::LeafNode` with `const 4`, the update closure, its composer and a change word, inside its own body group, and starts no node group itself
 
 ### Requirement: Skippable Bodies Keep, Compare and Skip
-A skippable body MUST take its replaceable path when a version argument is `0`, keep each argument in a slot of its restart group (a borrow as its address and version, in a slot of its reference type), compare it when its bits are uncertain, test whether it may skip, and on skipping drop what it owns and go to its group's end. It MUST end its restart group with its restart closure, `<symbol>#restart`, which captures nothing, reads the kept arguments and calls the composable with the force bit.
+A skippable body MUST keep each argument in a slot of its restart group (a reference as its address, in a slot of its reference type), compare it when its bits are uncertain, test whether it may skip, and on skipping drop what it owns and go to its group's end. It MUST end its restart group with its restart closure, `<symbol>#restart`, which captures nothing, reads the kept arguments and calls the composable with the force bit.
 
 #### Scenario: A skippable body and its restart closure
 - **WHEN** `compose fun Badge(n: Int) { println(n) }` is composed
@@ -632,7 +632,7 @@ A skippable body MUST take its replaceable path when a version argument is `0`, 
 
 #### Scenario: A skippable body keeping a borrow
 - **WHEN** `compose fun Show(s: &String) { println(s) }` is composed
-- **THEN** `prism dump-mir --composed` shows `main::Show` test `$version0` against `0` before its restart group, with a path that starts a replaceable group, keep `s` and `$version0` in a slot of type `&String`, and the body `main::Show#restart` read kept slot 0 as a `&String` and its version and call `main::Show` with both and the force bit
+- **THEN** `prism dump-mir --composed` shows `main::Show` keep `s` in a slot of type `&String` and compare its address when its bits are uncertain, with no version argument and no replaceable path, and the body `main::Show#restart` read kept slot 0 as a `&String` and call `main::Show` with it and the force bit
 
 ### Requirement: Composed MIR Dump
 `prism dump-mir --composed <file.prism>` MUST print the composed MIR of the file as deterministic text, its composable bodies marked composed and the skippable ones marked skippable, each group key as 16 hexadecimal digits followed by its construct. With errors of any stage up to borrow checking it MUST report them and print no MIR.
@@ -649,7 +649,7 @@ A generic composable MUST be composed once, in its polymorphic MIR, and its reco
 - **THEN** it prints `main::Show<Bool>` and `main::Show<Int>`, each keeping its argument in a slot of its own type argument, each with its restart closure
 
 ### Requirement: State Operations Are Calls
-Every state operation MUST lower to `Call` terminators of state operations, each with the value type as its type argument and the state object passed by shared borrow: creating a state; reading it, which gives a shared reference to its value tied to that borrow; reading its version; writing it; taking a shared or exclusive flag and ending it; moving its value out and putting one back; making a weak handle and resolving one. A state place MUST be the dereference of the reference a read gives.
+Every state operation MUST lower to `Call` terminators of state operations, each with the value type as its type argument and the state object passed by shared borrow: creating a state; reading it, which gives a shared reference to its value tied to that borrow; writing it; taking a shared or exclusive flag and ending it; moving its value out and putting one back. A state place MUST be the dereference of the reference a read gives.
 
 #### Scenario: A compound assignment through a handle
 - **WHEN** `prism dump-mir` runs on `fun f(s: &MutableState<Int>) { s.value += 1 }`
@@ -676,31 +676,6 @@ A borrow of a state's value that holds the state's flag (compose, "Borrows of a 
 #### Scenario: A borrow bound to a val ends its flag with its block
 - **WHEN** `prism dump-mir` runs on `fun g(s: &MutableState<List<Int>>): Int { val items = &s.value; println(items.size); return 1 }`
 - **THEN** the body calls `state begin shared<List<Int>>` before `items` is initialized and `state end shared<List<Int>>` once, when the block's locals end, on the path that returns
-
-### Requirement: Weak Captures Are Words of the Closure Value
-A weak capture MUST be a capture local of the weak reference's type. The enclosing body MUST build the closure value from a weak capture of the captured path's place, which makes the word by the capture function's operation and which the borrow checker sees as a shared borrow held by the closure value. A use of the path in the closure's body MUST be a place that views the local as the state object, never moved or dropped.
-
-#### Scenario: A handler's weak capture in MIR
-- **WHEN** `prism dump-mir` runs on a file declaring `struct Todo { val id: Int, val done: MutableState<Bool> }`, `fun keep(f: attached (Bool) -> Unit) {}` and `fun row(todo: &Todo) { keep({ todo.done.value = it }) }`
-- **THEN** `row` builds the closure value from `weak (*_1).done`, a weak capture of the place `(*todo).done`, and the closure's body calls `state write<Bool>` on a borrow of a view of its capture local `todo.done`
-
-### Requirement: Composable Calls Pass the Versions of Their Borrowed Arguments
-A composable body MUST take, after its change words, one `Int` version argument per parameter that is a borrow, shared or mutable, or a nullable of one, whatever its referent, in parameter order, and every composable call MUST pass one per such parameter: `0` for none, `1` for a permanent source, a version argument or capture for a borrow derived from one, or the result of a `state version` call on the state object whose read the borrow derives from.
-
-#### Scenario: Versions passed to a row
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `compose fun Show(s: &String) {}` and `compose fun Screen(items: &State<List<String>>) { for (s in items.value) { Show(s) } }`
-- **THEN** `main::Show` takes `$version0` after its change word, and `main::Screen` calls `state version<List<String>>` with the state object it calls `state read<List<String>>` with, and passes a copy of that version in each call of `main::Show`
-
-#### Scenario: Versions of locals, top-level values and parameters
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `val Title: String = "t"`, `compose fun Show(s: &String) {}` and `compose fun Screen(s: &String) { val local = "a" + "b"; Show(local); Show(Title); Show(s) }`
-- **THEN** the three calls of `main::Show` in `main::Screen` pass `const 0`, `const 1` and a copy of `main::Screen`'s `$version0` as their version arguments
-
-### Requirement: Composable Closures Capture the Versions of Their Borrowed References
-A composable closure that captures a dereference of a reference MUST also capture that reference's version, after its other captures: by a shared borrow of the local holding it when the closure borrows its captures, by a copy when it owns them. Its body MUST use that capture as the version of borrows derived from the captured reference.
-
-#### Scenario: A key lambda captures a version
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `compose fun Show(s: &String) {}` and `compose fun Screen(items: &State<List<String>>) { for (s in items.value) { key(s.length) { Show(s) } } }`
-- **THEN** `main::Screen` builds the closure value of the `key` lambda from a borrow of `s` and then a borrow of the local holding the version it passes for `s`, and the lambda's body passes a copy of its last capture local as the version argument of its call of `main::Show`
 
 ### Requirement: Cursor Loops Call the Protocol
 A cursor loop MUST lower to: a borrow of the iterable for the whole loop, a cursor local assigned the call of `iterator` with that borrow reborrowed shared, a loop header calling `hasNext` with a reborrow and a shared borrow of the cursor and branching on its result, a body block that assigns `next`'s result (called with a reborrow of the loop's mode and a mutable borrow of the cursor) to the variable, and an exit dropping the cursor. `continue` MUST jump to the header.
@@ -734,42 +709,6 @@ A read of an extension property written in Prism MUST lower to a `Call` terminat
 - **WHEN** `prism dump-mir` runs on `fun f(n: Int): Dp = n.dp` with `import /prism/compose/ui`
 - **THEN** the body of `f` calls `prism/compose/ui::Int.dp` with a shared receiver borrow of `n` into the return place, and builds no aggregate `Dp`
 
-### Requirement: Attached Values Are Made by Registration
-A function value attached by a coercion MUST be lowered as an `attach` of the value, moved. In a body that is not composable, the `attach` MUST be held by a registration local whose scope ends with the call's statement, or with the binding the call initializes, and whose end releases it, unless the argument is given to a function annotated `@DrivesComposition`. A composable body MUST hold no registration local.
-
-#### Scenario: A registration in a plain function
-- **WHEN** `prism dump-mir` runs on a file declaring `fun keep(f: attached () -> Unit) {}` and `fun f(n: Int) { keep { println(n) } }`
-- **THEN** `f` builds the closure value, assigns `attach` of it to a registration local, passes `keep` a copy of the handle that local holds, and ends the registration local after the call, before `f` returns
-
-#### Scenario: A registration in a composable
-- **WHEN** `prism dump-mir` runs on a file declaring `fun keep(f: attached () -> Unit) {}` and `compose fun C(n: Int) { keep { println(n) } }`
-- **THEN** `C` passes `keep` the `attach` of the closure value, with no registration local
-
-### Requirement: Lent Attached Values Are Plain Views
-An attached value given to a plain function parameter MUST be lowered as a `plain view` of a copy of its handle, a value of the plain function type that owns nothing and is never dropped.
-
-#### Scenario: A lent handler in MIR
-- **WHEN** `prism dump-mir` runs on a file declaring `fun runNow(f: () -> Unit) { f() }` and `fun g(onClick: attached () -> Unit) { runNow(onClick) }`
-- **THEN** `g` passes `runNow` a temporary assigned `plain view` of a copy of `onClick`, which no `drop` follows
-
-### Requirement: Comparable Lambdas Capture Versions and Identities
-In composed MIR, a closure a composable body gives to a plain non-composable function parameter of a composable call returning `Unit`, which borrows its captures and whose captures all have an identity, MUST capture the version of each reference capture and each capture reached through a reference after its other captures, as a composable closure does, and MUST record one capture identity per capture local: `address`, `value` or `version`. Any other closure MUST record none.
-
-#### Scenario: A provider's captures in composed MIR
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `compose fun Count(n: () -> Int) {}` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>) { val list = &items.value; val k = tick.value; Count(n = { list.size + k }) }`
-- **THEN** `main::Screen` builds the closure value from a borrow of `(*list)`, a borrow of `k` and a borrow of the local holding the version it derives for `list`, and the closure's body has the capture locals `*list`, `k` and `$version(*list)` and is marked `comparable [address, value, version]`
-
-#### Scenario: A closure given to a plain function records no identity
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `fun run(f: () -> Int): Int = f()` and `compose fun Screen(s: &String) { println(run { s.length }) }`
-- **THEN** the closure's body has the single capture local `*s` and is not marked `comparable`
-
-### Requirement: Skippable Bodies Keep Lambdas
-A skippable body MUST test each plain function argument with `keepable_lambda` before its restart group, taking its replaceable path when it is not keepable, and keep it with `keep_lambda` of its function type, which gives its bits as `keep` does. Its restart closure MUST read it with `kept_lambda` of its function type and pass it to the composable moved.
-
-#### Scenario: A skippable body keeping a lambda
-- **WHEN** `compose fun Count(n: () -> Int) { println(n()) }` is composed
-- **THEN** `prism dump-mir --composed` shows `main::Count` call `composer keepable_lambda` with a borrow of `n` and switch on its result to a path that starts a replaceable group, then call `composer keep_lambda<() -> Int>` with its composer, a borrow of `n` and its bits, and the body `main::Count#restart` read `composer kept_lambda<() -> Int>` slot 0 and call `main::Count` with it moved and the force bit
-
 ### Requirement: Field Defaults Are Generator Bodies
 Each field's default value MUST be lowered to its own body in the struct's file, which returns the field's value and takes shared borrows of the earlier field values the default may read. A construction omitting the field MUST evaluate its given arguments in source order into temporaries, then call the generators of the omitted fields in field order with borrows of those values, then build the struct.
 
@@ -798,6 +737,13 @@ A closure value that shares a captured path MUST be built from a move of a tempo
 #### Scenario: A share capture in MIR
 - **WHEN** `struct Counter { var n: Int }` is declared and `prism dump-mir` runs on `fun clicker(c: &Rc<Counter>): () -> Unit = { c.n += 1 }`
 - **THEN** the MIR of `clicker` calls `builtin clone` with a receiver borrow of `*_1` into a temporary and builds the closure value from a move of that temporary, and the closure's body writes the field `n` of the dereference of its capture local
+
+### Requirement: Composable Calls Keep What They Pass
+In composed MIR, a call of a composable MUST be preceded, for each argument moved into the composition, by an operation keeping the value in the group open at the call and giving its kept address, and, for each argument passed through a share, by an operation keeping the share and giving the contents' address; the call MUST pass those addresses, with the caller's bits saying different for a moved value the operation did not keep. A closure given to a composable MUST be kept the same way.
+
+#### Scenario: A template and a closure kept for a call
+- **WHEN** `compose fun Button(label: &String, onClick: &() -> Unit) { }` is declared and `prism dump-mir --composed` runs on `compose fun Screen(n: Int) { Button("count $n") { println(n) } }`
+- **THEN** `main::Screen` builds the template into a temporary and keeps it with `composer keep_value<String>`, builds the closure and keeps it with `composer keep_value<() -> Unit>`, and calls `main::Button` with the two kept addresses, the bits of the template saying different (a `String` is never compared) and those of the closure uncertain (its callee compares the kept address)
 
 ## Design Rationale
 Decisions from `mir-lowering` (the shape agreed with the user in the borrow-checker roadmap exploration, 2026-10-17: a `prism-mir` crate lowering the typed tree to a place-based control-flow graph, with `prism dump-mir` for snapshot tests; the rest decided while proposing, implementing and reviewing the change and logged in `docs/decisions-for-review.md`). The consumers are the borrow checker (`borrowck-moves`, `borrowck-exclusivity`, `borrowck-elision`), drop elaboration, closure conversion, the Cranelift backend, `hot-reload` and `compose-transform`.
@@ -924,14 +870,14 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **Guards and weak captures in MIR** (D3, D10). A guarded state access lowers to `state begin shared|exclusive` with the state object's borrow, lowered straight into the guard's local, and a borrow of that local of origin `state guard`, whose loan every reference the call gives keeps; the guard's scope ends it with `state end` on every path. A weak capture is a capture local of type `WeakReference<S>` built from `Capture::Weak(place)`, and uses of the path read the `View` projection of that local, never moved or dropped.
+- **Guards and weak captures in MIR** (D3, D10; superseded by `composable-arguments-outlive`, below). A guarded state access lowers to `state begin shared|exclusive` with the state object's borrow, lowered straight into the guard's local, and a borrow of that local of origin `state guard`, whose loan every reference the call gives keeps; the guard's scope ends it with `state end` on every path. A weak capture is a capture local of type `WeakReference<S>` built from `Capture::Weak(place)`, and uses of the path read the `View` projection of that local, never moved or dropped.
 
 Decisions from `strong-skipping` (review item A1, agreed with the user on 2026-10-19 and 2026-10-20 in `docs/milestone-2-review-notes.md`; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **Version words after the change words** (D4, D21). The address of a borrowed argument is the argument itself, so only its version is added: one `Int` per parameter that is a borrow, shared or mutable, or a nullable of one, in parameter order, for composable functions and lambdas alike, so a lambda forwards its parameter's identity. Whether a parameter takes one depends on its type's shape alone, never on its referent or mutability, so no in-place conversion of a function value changes a calling convention: a generic body composed once with `&T` and a lambda written for `T = MutableState<Int>` take the same words, and so do a lambda taking `&T` and the `&mut T` function type it is given for (found at review: both mismatches let a callee read a version that belonged to another argument, and a restart read a dead frame). Only a shared borrow of a type other than a state object uses its word as its identity; callers pass `0` for a mutable borrow, and restart functions pass `0` for a borrowed state. The ABI hash is unchanged, since it covers the parameter types. Rejected: a side table keyed by address, fat references, one version per call, versions for functions only.
-- **The classification is syntactic and linear** (D5). In a composable body, one scan indexes the assignments of reference locals; a backward worklist from the borrowed arguments of composable calls and the references hidden captures describe visits each local once. A local whose every assignment gives one constant or one given version uses it directly (`const 0`, `const 1`, `copy $version0`); a local derived from a `state read`, or assigned different versions, gets a version local, assigned beside each of its assignments and `0` in the prologue, so the two agree on every path, loops and branches included; a `state version` call on the same state object follows each classified read. Results of calls and destructurings have no identity, a `remember` result is permanent, and a reference borrowed or captured mutably as a whole, or an argument or capture assigned, has none. Rejected: a data-flow analysis (the same answer at a higher cost), reading the version at the call, a version local per reference, identity through calls returning borrows (a follow-up).
-- **Hidden version captures** (D6). A composable closure built in a composable body gets one hidden `Int` capture, `$version(<path>)`, per capture holding a reference and per borrowed capture of a place reached through one (or through such a capture of its author), so `key(todo.id) { TodoRow(todo) }` and `Column { ... }` keep identities. A borrowing closure borrows the local holding the version (its author's version local, `$version` argument or hidden capture, or a temporary for a constant), so its environment stays in the creating frame and a value built in an earlier iteration reads a reference and its version as they are now; an owning closure copies it. Closures built outside composable bodies get none. Rejected: owned copies always (one environment allocation per row per pass, found by the benchmark), losing identities inside lambdas, inlining `key`'s content.
-- **A kept identity** (D7). `Keep(&T)` of an identity takes the reference, its version and the passed bits, and keeps them in one 16-byte slot of type `&T`; the restart function reads the reference with `KeptParameter` and the version with `KeptVersion`. Rejected: a two-word MIR value (MIR has no pair type), two slots per parameter.
+- **Version words after the change words** (D4, D21; superseded by `composable-arguments-outlive`, below). The address of a borrowed argument is the argument itself, so only its version is added: one `Int` per parameter that is a borrow, shared or mutable, or a nullable of one, in parameter order, for composable functions and lambdas alike, so a lambda forwards its parameter's identity. Whether a parameter takes one depends on its type's shape alone, never on its referent or mutability, so no in-place conversion of a function value changes a calling convention: a generic body composed once with `&T` and a lambda written for `T = MutableState<Int>` take the same words, and so do a lambda taking `&T` and the `&mut T` function type it is given for (found at review: both mismatches let a callee read a version that belonged to another argument, and a restart read a dead frame). Only a shared borrow of a type other than a state object uses its word as its identity; callers pass `0` for a mutable borrow, and restart functions pass `0` for a borrowed state. The ABI hash is unchanged, since it covers the parameter types. Rejected: a side table keyed by address, fat references, one version per call, versions for functions only.
+- **The classification is syntactic and linear** (D5; superseded by `composable-arguments-outlive`, below). In a composable body, one scan indexes the assignments of reference locals; a backward worklist from the borrowed arguments of composable calls and the references hidden captures describe visits each local once. A local whose every assignment gives one constant or one given version uses it directly (`const 0`, `const 1`, `copy $version0`); a local derived from a `state read`, or assigned different versions, gets a version local, assigned beside each of its assignments and `0` in the prologue, so the two agree on every path, loops and branches included; a `state version` call on the same state object follows each classified read. Results of calls and destructurings have no identity, a `remember` result is permanent, and a reference borrowed or captured mutably as a whole, or an argument or capture assigned, has none. Rejected: a data-flow analysis (the same answer at a higher cost), reading the version at the call, a version local per reference, identity through calls returning borrows (a follow-up).
+- **Hidden version captures** (D6; superseded by `composable-arguments-outlive`, below). A composable closure built in a composable body gets one hidden `Int` capture, `$version(<path>)`, per capture holding a reference and per borrowed capture of a place reached through one (or through such a capture of its author), so `key(todo.id) { TodoRow(todo) }` and `Column { ... }` keep identities. A borrowing closure borrows the local holding the version (its author's version local, `$version` argument or hidden capture, or a temporary for a constant), so its environment stays in the creating frame and a value built in an earlier iteration reads a reference and its version as they are now; an owning closure copies it. Closures built outside composable bodies get none. Rejected: owned copies always (one environment allocation per row per pass, found by the benchmark), losing identities inside lambdas, inlining `key`'s content.
+- **A kept identity** (D7; superseded by `composable-arguments-outlive`, below). `Keep(&T)` of an identity takes the reference, its version and the passed bits, and keeps them in one 16-byte slot of type `&T`; the restart function reads the reference with `KeptParameter` and the version with `KeptVersion`. Rejected: a two-word MIR value (MIR has no pair type), two slots per parameter.
 - **Instance requests recorded per body** (found at review while timing `inst`). `Body::requests_instances` records whether a call of the body names a generic with type arguments; the builder, the restart and root-content constructors and the codec's decoder compute it from the body's blocks while they are at hand, every other pass keeps it, and the validator checks it. A file's summary then reads only the bodies that request instances: scanning every 360-byte block of a large composed file outgrew the caches (the `inst` stage of `borrowed-arguments` grew x5.4 and x6.3 per x4).
 
 Decisions from `operator-conventions` (planned autonomously on 2026-10-20 for part L1 of the review's agreed item A4, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the conventions themselves are in `operators`):
@@ -945,7 +891,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 - **Explicit-groups bodies** (D5). The annotation reaches the transform as `Body::explicit_groups` (encoded by the codec, dumped as `compose explicit_groups fun`); such a body gets no body group, keep, skipping test or restart closure, and its calls pass its composer and change words as usual.
 - **Library composables called as declarations** (D13). The `BuiltinFunction` and `ComposerOperation` variants of the moved declarations were removed and their codec tags retired, never reused; every cache entry is keyed by the compiler identity, so the format version stayed. Dumps show calls of `prism/compose/runtime::composition`, `Node` and `LeafNode` instead, and the group key of a composable lambda given to a library function hashes the callee's declaration path.
 
-Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: a composable keeps a borrowing lambda given to a plain function parameter by its descriptor and captures, compared at the receiving site; the MIR shape decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the semantics are in the `compose` Design Rationale):
+Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: a composable keeps a borrowing lambda given to a plain function parameter by its descriptor and captures, compared at the receiving site; the MIR shape decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the semantics are in the `compose` Design Rationale): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Comparability lives only in composed MIR** (D9). The typed tree already records what each capture is and how the closure takes it (`path-captures`), and whether a closure is comparable depends on the call it reaches, known only after lowering. So the compose transform marks a comparable closure with captures by `Body::capture_identities`, one `CaptureIdentity` (`address`, `value`, `version`) per capture local, its hidden version captures last; instances and the codec carry it, `prism dump-mir --composed` prints `comparable [...]` after the closure's header, and the validator checks one identity per capture local or none. A comparable closure that is not composable gets its hidden capture locals and identities and no other rewrite. Rejected: a typed-tree flag on closures.
 - **Three composer operations** (D9). `keepable_lambda(&f) -> Bool` before the restart group, `keep_lambda<F>(composer, &f, bits) -> Int` in the keeping prologue, giving bits as `keep` does, and `kept_lambda<F> slot i (composer) -> F` in restart closures, each naming the parameter's function type so the backend passes its slot type record. Cost: constant per lambda argument; the scan that finds comparable closures is one pass over each composable body's calls and single assignments.
@@ -957,3 +903,7 @@ Decisions from `struct-field-defaults` (item 16a of the review round, the first 
 Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **A share is taken by `clone`** (D4, apply): the enclosing body borrows the `Rc` place shared, calls the built-in `clone` into a temporary and moves it into the closure value, so the borrow's accesses are those of any borrow; since no share is taken past a `var` field, it crosses no guarded field. `Rc(value)` is the built-in `RcAllocate` (`builtin Rc<T>`). Rejected: a dedicated share instruction.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Keep operations from the typed tree's keep kinds** (D6, D10). The type checker records each composable argument's keep kind (`Durable`, `Share`, `Moved`) and each capture's mode, so the compose transform emits `keep_value` and `keep_share` without rebuilding provenance from MIR (`identity.rs` went) and adds no version arguments or hidden captures.

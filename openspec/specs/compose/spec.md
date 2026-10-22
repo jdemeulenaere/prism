@@ -24,7 +24,7 @@ The JIT MUST resolve the compose entry points by symbol, as it resolves the runt
 - **THEN** every external of `/prism/composer` is found among the compose entry points with the same machine signature
 
 ### Requirement: The Runtime Runs Program Code Only Through Function Values
-The runtime MUST run program code only by calling function values through their descriptors' slots, and by calling the drop and equality entries that slot types and descriptors name and the entries of the kept-lambda records that descriptors name. It MUST NOT keep a code address of its own, so a function value it holds always runs the code its slot holds when it is called.
+The runtime MUST run program code only by calling function values through their descriptors' slots, and by calling the drop and equality entries that slot types and descriptors name. It MUST NOT keep a code address of its own, so a function value it holds always runs the code its slot holds when it is called.
 
 #### Scenario: A restart function reaches its closure's current code
 - **WHEN** a Rust test keeps a restart function whose descriptor names a slot, points that slot at other code between two passes, and invalidates the scope
@@ -119,11 +119,11 @@ Removing a group, forgetting a slot, and replacing a restart function or a compo
 - **THEN** the drop is recorded after the mark, once the pass's last body has returned
 
 ### Requirement: Release Order at the End of a Pass
-At the end of a pass, the runtime MUST release what the pass removed, forgot or replaced, in the order it was removed, forgotten or replaced. A removed group's subtree MUST be released children before parents, the last child first. Within a group, its node MUST be released first, then the handlers the group owns, then its restart function, then its slots last to first, each with the handlers it owns.
+At the end of a pass, the runtime MUST release what the pass removed, forgot or replaced, in the order it was removed, forgotten or replaced. A removed group's subtree MUST be released children before parents, the last child first. Within a group, its node MUST be released first, then the handler registrations the group owns, then its restart function, then its slots and the values it keeps for its calls together, last to first.
 
 #### Scenario: Release order of a removed subtree
-- **WHEN** a Rust test removes a restart group holding two slots, a handler and a restart function, whose child is a node group holding one slot, a handler and a node, all with recording drop entries
-- **THEN** they are released in the order: the child's node, the child's handler, the child's slot, the group's handler, its restart function, its second slot, then its first slot
+- **WHEN** a Rust test removes a restart group holding two slots, then a closure it keeps and registers, and a restart function, whose child is a node group holding one slot, then a closure it keeps and registers, and a node, all with recording drop entries
+- **THEN** they are released in the order: the child's node, the child's kept closure (its registration, which owns nothing, before it), the child's slot, the group's restart function, its kept closure, its second slot, then its first slot
 
 ### Requirement: Restart Groups Keep a Restart Function
 A restart group MUST be a restart scope, and so MUST a composition's root group. Ending a restart group MUST take a restart function, an owned function value of type `(Int) -> Unit`, which the group keeps until it next ends, when the new one replaces it. The runtime MUST NOT interpret the change words that composables pass each other.
@@ -201,15 +201,15 @@ A composition started through the entry points MUST use the built-in node tree a
 - **THEN** a dump after the third pass shows the new node as `#2`
 
 ### Requirement: Disposing a Composition Releases Everything
-Disposing a composition MUST remove every group it holds and release them, with the handlers they own, as the end of a pass does. It MUST then release its root content, a function value or a handler it owns, and its applier, and make its handle stale.
+Disposing a composition MUST remove every group it holds and release them, with the values they keep and the handler registrations they own, as the end of a pass does. It MUST then release its root content, a function value it owns, and its applier, and make its handle stale.
 
 #### Scenario: Disposing a composition frees what it holds
 - **WHEN** `fun Greeting(k: Int, name: String) { startRestartGroup(k, 3); println("hello " + name); endRestartGroup(k) { c -> Greeting(c, name.clone()) } }` is declared (a closure never gives away what it captures, so the restart function clones the name it owns), and `fun main() { val c = startComposition { k -> Greeting(k, "a" + "b") }; disposeComposition(c) }` runs with `--check-allocations` and `import /prism/composer`
 - **THEN** stdout is `hello ab`, and the program exits with status 0: the restart function and the string it owns are freed
 
 #### Scenario: Disposing a composition frees the handlers of its groups
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { }` is declared and `fun main() { val c = composition { val label = "a" + "b"; Plus(onClick = { println(label) }) } }` runs with `--check-allocations`
-- **THEN** stdout is empty, and the exit status is 0: dropping `c` released the handler, whose environment owns the string, which the content's group owned, and the content, which `c` owned
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { }` is declared and `fun main() { val c = composition { val label = "a" + "b"; Plus(onClick = { println(label) }) } }` runs with `--check-allocations`
+- **THEN** stdout is empty, and the exit status is 0: dropping `c` released the closure, whose environment owns the string, which the content's group kept, and the content, which `c` owned
 
 ### Requirement: Handles Are Validated
 Every entry point MUST validate the handles it is given in constant time. A composer MUST be valid only during the pass that passed it. Compositions and scopes MUST be 64-bit generational handles of a 32-bit index and a 32-bit generation, and an index whose generation reaches its maximum MUST be retired, never reused.
@@ -395,7 +395,7 @@ Calling a function annotated `@DrivesComposition` (`composition`, `setContent` a
 A `@DrivesComposition` function called during a pass through a function value, which the type checker does not follow, MUST end the program with the misuse `composition operation during a pass`; `runApp` MUST do so before it opens any window.
 
 #### Scenario: A composition function called through a function value
-- **WHEN** `compose fun Screen(start: (attached compose () -> Unit) -> Composition) { println("screen"); val d = start { } }` and `fun main() { val c = composition { Screen(composition) } }` run, or `runApp` is given likewise to a composable that calls it, headless
+- **WHEN** `compose fun Screen(start: (compose () -> Unit) -> Composition) { println("screen"); val d = start { } }` and `fun main() { val c = composition { Screen(composition) } }` run, or `runApp` is given likewise to a composable that calls it, headless
 - **THEN** stdout is `screen`, and the program ends with `panic: composition misuse: composition operation during a pass` and status 101
 
 ### Requirement: A Composable Body Runs in One Group
@@ -410,7 +410,7 @@ A composable annotated `@ExplicitGroupsComposable` MUST start no group of its ow
 
 #### Scenario: A side effect adds no group
 - **WHEN** `compose fun Log(n: Int) { SideEffect { println("effect $n") } }` and `fun main() { val c = composition { Log(1) }; print(c.dump()) }` run with `--check-allocations`
-- **THEN** stdout is `effect 1`, then the dump, in which `Log`'s `restart` group holds one `slot Int` and no group
+- **THEN** stdout is `effect 1`, then the dump, in which `Log`'s `restart` group holds one `slot Int`, the slot `() -> Unit` of the effect closure it keeps for the call (`composable-arguments-outlive`), and no group
 
 #### Scenario: A side effect never skips
 - **WHEN** `compose fun Log(n: Int, tick: Int) { println("log $tick"); SideEffect { println("effect $n") } }`, `fun screen(t: Int): compose () -> Unit = { Log(1, t) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(2)) }` run with `--check-allocations`
@@ -483,22 +483,22 @@ In a loop that a `continue` targets, each composable call and each `remember` ma
 - **THEN** the type checker reports an argument type mismatch (`E4004`)
 
 ### Requirement: Parameters That Can Be Kept
-A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), `&T`, an `escaping` or `attached` non-composable function type, each also nullable, or a plain non-composable, non-nullable function type. An `escaping` value MUST be kept only if its closure owns only `Copy` captures and weak handles; an `attached` one always, as its handle; a plain one if its lambda is comparable.
+A parameter, receiver and context ones included, MUST be keepable when its type is `Copy` without borrows by declared markers (a type parameter only if bounded by `Copy`), or a shared reference `&T` to any type, a function type included, each also nullable. A by-value parameter of any other type (a `String`, an owned function value, composable content) and a `&mut` reference MUST NOT be keepable.
 
 #### Scenario: Which composables are skippable
-- **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: attached () -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)` and `M(r: &mut Int)`
-- **THEN** the headers of `A`, `C`, `F`, `G`, `I`, `J` and `L` are marked `skippable`, and those of the others are not
+- **WHEN** `prism dump-mir --composed` runs on a file declaring `struct Point : Copy { val x: Int }` and the composables `A(n: Int, p: Point)`, `B(s: String)`, `C(r: &Int)`, `D(content: compose () -> Unit)`, `<T> E(x: T)`, `<T : Copy> F(x: T)`, `G(onClick: escaping () -> Unit)`, `H(): Int`, `I(s: &State<Int>, m: &MutableState<String>)`, `J(onClick: &() -> Unit)`, `K(s: MutableState<Int>)`, `L(s: (&String)?, p: &Point)` and `M(r: &mut Int)`
+- **THEN** the headers of `A`, `C`, `F`, `I`, `J` and `L` are marked `skippable`, and those of the others are not
 
 #### Scenario: A handler owning a String kept by its handle
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `plus`, `screen 1`, `plus` and `true`, one per line, and the exit status is 0: the rebuilt handler owns a `String`, so it is never equal to the old one and gets a new handle, which `Plus` keeps
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val s = "a" + "b"; Plus(onClick = { println(s) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1`, `plus` and `true`, one per line, and the exit status is 0: the rebuilt closure owns the moved `String`, so it is never equal to the kept one and replaces it, and `Plus` keeps the new address
 
 #### Scenario: A plain function parameter makes a composable skippable
-- **WHEN** `prism dump-mir --composed` runs on a file declaring the composables `N(f: () -> Int)`, `O(f: (() -> Int)?)`, `P(f: compose () -> Int)` and `Q(n: Int, f: (Int) -> Bool)`
-- **THEN** the headers of `N` and `Q` are marked `skippable`, and those of `O` and `P` are not
+- **WHEN** `prism dump-mir --composed` runs on a file declaring the composables `N(f: &() -> Int)`, `O(f: (&() -> Int)?)`, `P(f: compose () -> Int)`, `Q(n: Int, f: &(Int) -> Bool)` and `R(f: () -> Int)`
+- **THEN** the headers of `N`, `O` and `Q` are marked `skippable`, since a function reference is kept by its address, and those of `P` and `R`, whose function values are owned by the call, are not
 
 ### Requirement: Callers Say What They Know of Each Argument
-A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a value read from a top-level `val`, or a borrow of one or of its `val` fields), that it forwards a parameter of the caller with what the caller knows of it (static, the same or different, as the caller was told or found by comparing), a borrow of a borrowed parameter's whole referent included, or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
+A call of a composable MUST tell the callee, for each argument, that it is static (a constant, a top-level `val`'s value, or a borrow of one or of its `val` fields), that it forwards a caller's parameter (or a borrow of a borrowed parameter's whole referent) with what the caller knows of it, that it is different (a temporary or owned local moved into the composition and not kept), or that it is uncertain. A callee MUST trust static and same arguments without comparing them.
 
 #### Scenario: A forwarded unchanged parameter is not compared again
 - **WHEN** `compose fun Inner(n: Int) { println("inner") }`, `compose fun Outer(n: Int, s: String) { Inner(n) }`, `fun screen(s: String): compose () -> Unit = { Outer(5, s.clone()) }` and `fun main() { val c = composition(screen("a")); c.setContent(screen("b")) }` run
@@ -516,7 +516,7 @@ A local that is borrowed mutably, by a borrow or a closure, or assigned anything
 - **THEN** stdout is `inner 1` and `inner 2`: a local borrowed mutably is no longer known as a copy of `n`, so its argument is uncertain and compared
 
 ### Requirement: Every Restartable Composable Can Skip
-A composable returning `Unit` with only keepable parameters MUST be skippable. It MUST keep its arguments in its group's slots (`Copy` values by copy, `escaping` functions as a keepable copy, plain ones as their kept lambda, borrowed states as weak handles, other borrows as their identity) and skip its body, dropping what it owns, when each is the same as the kept one (by `==`, closure and captures, identity, or its caller's bits) and its scope is valid, cloning and comparing no contents.
+A composable returning `Unit` with only keepable parameters MUST be skippable. It MUST keep its arguments in its group's slots (`Copy` values by copy, references by address) and skip its body when each is the same as the kept one (by `==`, by address, or by its caller's bits) and its scope is valid, cloning and comparing no contents.
 
 #### Scenario: Equal arguments skip the body
 - **WHEN** `compose fun Badge(n: Int) { println("badge") }`, `fun screen(): compose () -> Unit = { Badge(1) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run
@@ -527,15 +527,15 @@ A composable returning `Unit` with only keepable parameters MUST be skippable. I
 - **THEN** stdout is `badge 1` and `badge 2`
 
 #### Scenario: Handler capturing a Copy value is stable
-- **WHEN** `compose fun Plus(onClick: escaping () -> Unit) { println("plus") }`, `fun screen(id: Int): compose () -> Unit = { Plus(onClick = { println(id) }) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(1)); c.setContent(screen(2)) }` run
-- **THEN** `plus` is printed twice: the second pass builds a closure equal to the kept one, and the third one with another capture
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }`, `fun screen(id: Int): compose () -> Unit = { Plus(onClick = { println(id) }) }` and `fun main() { val c = composition(screen(1)); c.setContent(screen(1)); c.setContent(screen(2)) }` run
+- **THEN** `plus` is printed twice: the second pass builds a closure equal to the kept one, which keeps its address, and the third one with another capture
 
 #### Scenario: Handler capturing a state handle is stable
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(count: &MutableState<Int>, tick: &State<Int>) { println("screen ${tick.value}"); Plus(onClick = { count.value += 1 }) }` are declared and `fun main() { val count = mutableStateOf(0); val tick = mutableStateOf(0); val c = composition { Screen(count, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`: the handler rebuilt with a weak handle of the same `count` equals the kept one, so `Plus` skips
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(count: &MutableState<Int>, tick: &State<Int>) { println("screen ${tick.value}"); Plus(onClick = { count.value += 1 }) }` are declared and `fun main() { val count = mutableStateOf(0); val tick = mutableStateOf(0); val c = composition { Screen(count, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`: the closure rebuilt with a pointer to the same `count` equals the kept one, so `Plus` skips
 
 #### Scenario: A handler owning a String is never kept
-- **WHEN** `compose fun Plus(onClick: escaping () -> Unit) { println("plus") }`, `fun screen(): compose () -> Unit = { val s = "a" + "b"; Plus(onClick = { println(s) }) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run with `--check-allocations`
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }`, `fun screen(): compose () -> Unit = { val s = "a" + "b"; Plus(onClick = { println(s) }) }` and `fun main() { val c = composition(screen()); c.setContent(screen()) }` run with `--check-allocations`
 - **THEN** `plus` is printed twice, and the exit status is 0
 
 #### Scenario: String parameters are always changed
@@ -543,16 +543,16 @@ A composable returning `Unit` with only keepable parameters MUST be skippable. I
 - **THEN** `title` is printed twice
 
 #### Scenario: A handler copying a field of a borrowed parameter is stable
-- **WHEN** `struct Item { val id: Int, val title: String }`, `compose fun Plus(onClick: escaping () -> Unit) { println("plus") }` and `compose fun ItemRow(item: &Item, tick: &State<Int>) { println("row ${tick.value}"); Plus(onClick = { println(item.id) }) }` are declared and `fun main() { val item = Item(1, "a" + "b"); val tick = mutableStateOf(0); val c = composition { ItemRow(item, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `row 0`, `plus`, `row 1` and `true`, and the exit status is 0: the handler owns only a copy of `item.id`, so the rebuilt handler equals the kept one and `Plus` skips
+- **WHEN** `struct Item { val id: Int, val title: String }`, `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun ItemRow(item: &Item, tick: &State<Int>) { println("row ${tick.value}"); Plus(onClick = { println(item.id) }) }` are declared and `fun main() { val item = Item(1, "a" + "b"); val tick = mutableStateOf(0); val c = composition { ItemRow(item, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `row 0`, `plus`, `row 1` and `true`, and the exit status is 0: the closure holds only a copy of `item.id`, so the rebuilt closure equals the kept one and `Plus` skips
 
 #### Scenario: A borrowed state is compared by identity
 - **WHEN** `compose fun Label(s: &State<Int>) { println("label ${s.value}") }` and `compose fun Screen(a: &State<Int>, b: &State<Int>, pick: &State<Int>) { println("screen ${pick.value}"); Label(if (pick.value > 1) b else a) }` are declared and `fun main() { val a = mutableStateOf(1); val b = mutableStateOf(2); val pick = mutableStateOf(0); val c = composition { Screen(a, b, pick) }; pick.value = 1; println(c.recompose()); pick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `screen 0`, `label 1`, `screen 1`, `true`, `screen 2`, `label 2` and `true`, one per line: `Label` skips while it is given the same state, and runs when it is given another
 
 #### Scenario: A list's rows skip until the list changes
-- **WHEN** `compose fun Row(s: &String) { println("row $s") }` and `compose fun Rows(items: &State<List<String>>, tick: &State<Int>) { println("rows ${tick.value}"); for (s in items.value) { Row(s) } }` are declared and `fun main() { val items = mutableStateOf(listOf("a", "b")); val tick = mutableStateOf(0); val c = composition { Rows(items, tick) }; tick.value = 1; println(c.recompose()); items.value.add("c"); println(c.recompose()); tick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `rows 0`, `row a`, `row b`, `rows 1`, `true`, `rows 1`, `row a`, `row b`, `row c`, `true`, `rows 2` and `true`, one per line, and the exit status is 0: the rows skip while their list keeps its version, and the append reruns each row once
+- **WHEN** `compose fun Row(s: &String) { println("row $s") }` and `compose fun Rows(items: &State<List<Rc<String>>>, tick: &State<Int>) { println("rows ${tick.value}"); for (s in items.value) { Row(s) } }` are declared and `fun main() { val items = mutableStateOf(listOf(Rc("a"), Rc("b"))); val tick = mutableStateOf(0); val c = composition { Rows(items, tick) }; tick.value = 1; println(c.recompose()); items.value.add(Rc("c")); println(c.recompose()); tick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `rows 0`, `row a`, `row b`, `rows 1`, `true`, `rows 1`, `row c`, `true`, `rows 2` and `true`, one per line, and the exit status is 0: each row keeps a share of its item and skips while it is given the same one, so the append runs only the new row
 
 ### Requirement: Restart Scopes Recompose Alone
 A skippable composable MUST be a restart scope, except in a call that runs it in a replaceable group. When its scope is invalid, a pass MUST recompose it alone, from its kept arguments, without running its callers. A composable that is not skippable, a call run in a replaceable group, and a composable lambda MUST NOT be a restart scope: invalidating the current scope inside one invalidates the nearest restart scope enclosing it.
@@ -588,10 +588,10 @@ A composable closure MUST run its body in a replaceable group keyed by the call 
 - **THEN** stdout is `item 1 at depth 1` and `item 2 at depth 1`: the lambda's receiver is its first parameter, before the composer and its change word
 
 ### Requirement: Kept Values Are Released With Their Group
-The kept arguments of a skippable composable and the values of `remember` MUST be released with the slot that holds them: when their group is removed, when a changed key forgets them, or when the composition is disposed, after the pass ends.
+The kept arguments of a skippable composable, the values its group keeps for its calls and the values of `remember` MUST be released with the slot that holds them: when their group is removed, when a changed key forgets them, or when the composition is disposed, after the pass ends.
 
 #### Scenario: A removed branch releases its kept handler
-- **WHEN** `compose fun Plus(onClick: escaping () -> Unit) { }`, `fun screen(show: Bool): compose () -> Unit = { if (show) { val a = 1; val b = 2; Plus(onClick = { println(a + b) }) } }` and `fun main() { val c = composition(screen(true)); c.setContent(screen(false)); print(c.dump()) }` run with `--check-allocations`
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { }`, `fun screen(show: Bool): compose () -> Unit = { if (show) { val a = 1; val b = 2; Plus(onClick = { println(a + b) }) } }` and `fun main() { val c = composition(screen(true)); c.setContent(screen(false)); print(c.dump()) }` run with `--check-allocations`
 - **THEN** the dump shows the content lambda's group with no group below it, and the program exits with status 0
 
 ### Requirement: Reading the Kept Slots of a Restarted Scope
@@ -733,17 +733,10 @@ A retired state whose cell a flag or `update` holds when its free is due MUST be
 
 #### Scenario: Releasing a cell during an edit
 - **WHEN** a Rust test retires a cell while a shared flag holds it, runs the pass at whose end the cell is due, and then ends the flag
-- **THEN** the cell's value is dropped once, when the flag ends, and a later use of a weak handle of it is the error `stale state handle`
-
-### Requirement: Stale Handles End the Program
-Any use of a weak handle whose cell was freed, by a closure that captured it or through a borrow a weak reference gave, MUST end the program with the runtime error `stale state handle`, at the use. A cell index whose generation reaches its maximum MUST be retired, never reused.
-
-#### Scenario: Stale handle detected
-- **WHEN** `fun consume(s: MutableState<Int>) {}` is declared and `fun main() { val s = mutableStateOf(5); val ref = s.weak(); val c = composition { }; val r = ref.get(); consume(s); c.setContent { }; println(r?.value ?: -1) }` runs
-- **THEN** stdout is empty, stderr is `panic: stale state handle` and the location of `r?.value`, and the exit status is 101: the pass of `setContent` freed the retired cell, which the borrow `r` taken before still named
+- **THEN** the cell's value is dropped once, when the flag ends, and a later use of its handle is the error `stale state handle`
 
 ### Requirement: Side Effects Run After Their Pass
-`SideEffect(effect)`, whose `effect` is an `attached` parameter, MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; an effect belongs to the group that made it, as any handler. An effect's writes MUST be recomposed by the next pass.
+`SideEffect(effect)`, whose `effect` is a function reference (`&() -> Unit`), MUST be a composable that queues `effect` each time a pass runs the call. After the pass ends and has released what it removed, the queued effects MUST run in the order they were queued, outside composition and as handlers of the composition, and the queue MUST then keep nothing; a closure given as an effect is kept by the group open at the call. An effect's writes MUST be recomposed by the next pass.
 
 #### Scenario: Side effects run after composition
 - **WHEN** `compose fun Log(n: Int) { println("compose $n"); SideEffect { println("effect $n") } }` and `fun main() { val c = composition { Log(1); Log(2) }; println("after") }` run with `--check-allocations`
@@ -765,10 +758,10 @@ Creating, reading and writing a state MUST take amortized constant time in the s
 - **THEN** the counting allocator records no allocation and no free during the last 98 passes
 
 ### Requirement: State Rules Cost Linear Compile Time
-Checking and lowering state accesses MUST cost constant work per access, and deciding a weak capture constant work per captured path: a member lookup, a marker or capture-function lookup and a test of the composable context in the type checker, and a constant number of calls in MIR, with no analysis across bodies or files.
+Checking and lowering state accesses MUST cost constant work per access: a member lookup, a marker lookup and a test of the composable context in the type checker, and a constant number of calls in MIR, with no analysis across bodies or files.
 
 #### Scenario: State accesses scale linearly
-- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` runs the `state-accesses`, `guarded-state-accesses` and `weak-captures` shapes at their three sizes
+- **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` runs the `state-accesses` and `guarded-state-accesses` shapes at their three sizes
 - **THEN** the time of each grows roughly linearly with its size
 
 ### Requirement: A Reload Recomposes the Scopes of Affected Composables
@@ -935,17 +928,6 @@ Outside composable contexts, a shared borrow of a non-`Copy` state value MUST ho
 - **WHEN** `fun g(a: &MutableState<List<Int>>, b: &MutableState<List<Int>>) { println(a.value.size); b.value.add(2); println(a.value.size) }` is declared and `fun main() { val s = mutableStateOf(listOf(1)); g(s, s) }` runs with `--check-allocations`
 - **THEN** stdout is `1` and `2`, one per line, and the exit status is 0
 
-### Requirement: Dropping a State Retires It
-Dropping a state object MUST retire its state: invalidate the scopes registered as its readers, forget them, and make every explicit weak reference to it give `null`. Until its cell is freed, a retired state's value MUST stay valid, and reads and writes through weak handles MUST keep working; a write to it MUST invalidate nothing.
-
-#### Scenario: A dropped state recomposes its readers
-- **WHEN** `fun consume(s: MutableState<Int>) {}` is declared and `fun main() { val s = mutableStateOf(5); val ref = s.weak(); val c = composition { println("read ${ref.get()?.value ?: -1}") }; consume(s); println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `read 5`, `read -1` and `true`, one per line, and the exit status is 0: the root content read the state through the weak reference, so dropping the state invalidated it
-
-#### Scenario: A weak reference to a dropped state is null
-- **WHEN** `fun consume(s: MutableState<Int>) {}` is declared and `fun main() { val s = mutableStateOf(1); val ref = s.weak(); println(ref.get()?.value ?: -1); consume(s); println(ref.get()?.value ?: -1) }` runs with `--check-allocations`
-- **THEN** stdout is `1` and `-1`, one per line, and the exit status is 0
-
 ### Requirement: Retired States Are Freed After the Next Pass
 A retired state's cell MUST be freed, its value dropped, at the end of the first pass on the thread that starts after it was retired, after that pass's releases. When no composition is live on the thread, it MUST be freed when it is retired or when the last composition is disposed. Under `--check-allocations`, every retired cell MUST be freed before the allocation check reports.
 
@@ -957,105 +939,15 @@ A retired state's cell MUST be freed, its value dropped, at the end of the first
 - **WHEN** a Rust test retires a cell with a recording drop entry while no composition is live, and records a mark
 - **THEN** the drop is recorded once, before the mark
 
-### Requirement: Explicit Weak References
-`s.weak()` MUST give a `WeakReference` to the state object `s`: one `Copy` word that does not keep the state. `ref.get()` MUST give `null` once the state is retired, and otherwise a shared borrow of a state object that reaches the same state, valid for as long as `ref` is borrowed.
-
-#### Scenario: A stored handler reaches a state through a weak reference
-- **WHEN** `struct Clicker { val onClick: () -> Unit }` and `fun clicker(count: &MutableState<Int>): Clicker { val ref = count.weak(); return Clicker({ ref.get()?.update { it + 1 } }) }` are declared and `fun main() { val count = mutableStateOf(0); val c = clicker(count); c.onClick(); c.onClick(); println(count.value) }` runs with `--check-allocations`
-- **THEN** stdout is `2`, and the exit status is 0
-
-#### Scenario: A weak reference outlives its state
-- **WHEN** the same `Clicker` and `clicker` are declared with `fun consume(s: MutableState<Int>) {}`, and `fun main() { val count = mutableStateOf(0); val c = clicker(count); consume(count); c.onClick(); println("done") }` runs with `--check-allocations`
-- **THEN** stdout is `done`, and the exit status is 0: the handler found no state and did nothing
-
 ### Requirement: Owned State Operations Take Constant Time
-Retiring a state, taking and ending a flag, making a weak handle and resolving one MUST take amortized constant time in the number of cells and the size of the composition, and a pass MUST free the retired cells due at its end in time proportional to their number.
+Retiring a state and taking and ending a flag MUST take amortized constant time in the number of cells and the size of the composition, and a pass MUST free the retired cells due at its end in time proportional to their number.
 
 #### Scenario: Retiring many states
 - **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-compose --test runtime_timing -- --ignored --nocapture` retires 1,000, 10,000 and 100,000 cells between two passes of a composition
 - **THEN** the time to retire them and to free them at the end of the next pass grows roughly linearly with their number
 
-### Requirement: A Borrowed Argument's Identity Is Its Address and Its Source's Version
-A borrowed argument of a composable call MUST carry its address and the version of its source: the current version of the state whose contents it borrows; a permanent version for a remembered value or a top-level `val`; the caller's own for a borrowed parameter of the caller, or a part of its referent; and none for anything else. Two identities MUST be the same exactly when their addresses and their versions are equal and the version is not none.
-
-#### Scenario: A remembered value keeps its identity
-- **WHEN** `compose fun Show(s: &String) { println("show $s") }` and `compose fun Screen(tick: &State<Int>) { val s = remember { "a" + "b" }; println("screen ${tick.value}"); Show(s) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `show ab`, `screen 1` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A top-level value keeps its identity
-- **WHEN** `val Greeting: String = "hello"`, `compose fun Show(s: &String) { println("show $s") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); Show(Greeting) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs
-- **THEN** stdout is `screen 0`, `show hello`, `screen 1` and `true`, one per line
-
-#### Scenario: A part of a borrowed parameter keeps its identity
-- **WHEN** `struct Item { val id: Int, val title: String }`, `compose fun Show(s: &String) { println("show $s") }`, `compose fun ItemView(item: &Item, tick: &State<Int>) { println("item ${tick.value}"); Show(item.title) }` and `compose fun Screen(items: &State<List<Item>>, tick: &State<Int>) { ItemView(items.value[0], tick) }` are declared and `fun main() { val items = mutableStateOf(listOf(Item(1, "a" + "b"))); val tick = mutableStateOf(0); val c = composition { Screen(items, tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `item 0`, `show ab`, `item 1` and `true`, one per line, and the exit status is 0: `ItemView` recomposes alone and passes its item's version down with `item.title`, so `Show` skips
-
-#### Scenario: A composable lambda forwards its parameter's identity
-- **WHEN** `compose fun Show(s: &String) { println("show $s") }`, `compose fun Each(items: &State<List<String>>, item: compose (&String) -> Unit) { for (s in items.value) { item(s) } }` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>) { println("screen ${tick.value}"); Each(items) { s -> Show(s) } }` are declared and `fun main() { val items = mutableStateOf(listOf("a", "b")); val tick = mutableStateOf(0); val c = composition { Screen(items, tick) }; tick.value = 1; println(c.recompose()) }` runs
-- **THEN** stdout is `screen 0`, `show a`, `show b`, `screen 1` and `true`, one per line
-
-#### Scenario: A borrow captured by a key lambda keeps its identity
-- **WHEN** `compose fun Show(s: &String) { println("show $s") }` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>) { println("screen ${tick.value}"); for (s in items.value) { key(s.length) { Show(s) } } }` are declared and `fun main() { val items = mutableStateOf(listOf("a", "bb")); val tick = mutableStateOf(0); val c = composition { Screen(items, tick) }; tick.value = 1; println(c.recompose()) }` runs
-- **THEN** stdout is `screen 0`, `show a`, `show bb`, `screen 1` and `true`, one per line
-
-### Requirement: A Part Reached Through a Var Field Has No Identity
-A borrowed argument reaching a part of a remembered value, a top-level value or a borrowed parameter's referent through a `var` field MUST have no version, so that its callee runs in a replaceable group: a write through any reference may change that part without a version.
-
-#### Scenario: A part reached through a var field has no identity
-- **WHEN** `struct Holder { var title: String }`, `compose fun Show(s: &String) { println("show $s") }` and `compose fun Screen(tick: &State<Int>) { val h = remember { Holder("a") }; if (tick.value == 1) { h.title = "b" }; println("screen ${tick.value}"); Show(h.title) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `show a`, `screen 1`, `show b` and `true`, one per line, and the exit status is 0: `h.title` is reached through a `var` field, so `Show` runs in a replaceable group and shows the write
-
-### Requirement: Every Write Gives a State a New Version
-A state MUST get a version when it is created, and a new one whenever a write stores a value in it, `update` stores its result, an exclusive flag is taken on it, or it is retired. Versions MUST come from one counter per thread, so that no version is given twice on a thread, and MUST never be 0 or 1. A write of an equal value MUST keep the state's version.
-
-#### Scenario: An item changed in place recomposes the rows
-- **WHEN** `compose fun Row(s: &String) { println("row $s") }` and `compose fun Rows(items: &State<List<String>>) { println("rows"); for (s in items.value) { Row(s) } }` are declared and `fun main() { val items = mutableStateOf(listOf("a", "b")); val c = composition { Rows(items) }; items.value[0] = "z"; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `rows`, `row a`, `row b`, `rows`, `row z`, `row b` and `true`, one per line, and the exit status is 0
-
-#### Scenario: Versions are never repeated
-- **WHEN** a Rust test of `prism-compose` creates a cell, writes it, takes and ends an exclusive flag on it, retires it, lets the end of a pass free it, creates a second cell, and reads the cells' versions after each step
-- **THEN** the versions it reads are all different and increasing, and none is 0 or 1
-
-#### Scenario: An equal write keeps the version
-- **WHEN** a Rust test writes a cell's value with an equal value and then with a different one
-- **THEN** the cell's version is unchanged after the first write and changed after the second
-
-### Requirement: A Call Whose Borrow Has No Identity Runs in a Replaceable Group
-A call of a restartable composable one of whose borrowed arguments has no identity MUST run the callee's body in a replaceable group of the same key: never skipped, keeping nothing, and not a restart scope, so that a state it reads registers the nearest restart scope enclosing the call.
-
-#### Scenario: A borrow of a local always recomposes
-- **WHEN** `compose fun Show(s: &String) { println("show $s") }` and `compose fun Screen(tick: &State<Int>) { val s = "a" + "b"; println("screen ${tick.value}"); Show(s) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `show ab`, `screen 1`, `show ab` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A composable given a borrow of a local is not a restart scope
-- **WHEN** `compose fun Show(s: &String, n: &State<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(n: &State<Int>) { val s = "a" + "b"; println("screen"); Show(s, n) }` are declared and `fun main() { val n = mutableStateOf(0); val c = composition { Screen(n) }; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `show ab 0`, `screen`, `show ab 1` and `true`, one per line, and the exit status is 0: `Show`'s read registered `Screen`, which recomposes and calls it again
-
-### Requirement: A Scope Restarted Alone Reads Its Kept Borrows
-A restart scope recomposed alone MUST be called with the addresses and versions it kept. Whenever it is, each kept address MUST still be valid and its data unchanged: a write, move or removal of the borrowed data MUST make an enclosing scope recompose first, in the same pass, which passes the composable new arguments or removes it.
-
-#### Scenario: A composable restarts alone from its kept borrow
-- **WHEN** `compose fun Show(s: &String, n: &State<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(items: &State<List<String>>, n: &State<Int>) { println("screen"); Show(items.value[0], n) }` are declared and `fun main() { val items = mutableStateOf(listOf("a" + "b")); val n = mutableStateOf(0); val c = composition { Screen(items, n) }; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `show ab 0`, `show ab 1` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A borrow whose list grew is passed again by its parent
-- **WHEN** the `Show` above and `compose fun Screen(items: &State<List<String>>, n: &State<Int>) { println("screen ${items.value.size}"); Show(items.value[0], n) }` are declared and `fun main() { val items = mutableStateOf(listOf("a" + "b")); val n = mutableStateOf(0); val c = composition { Screen(items, n) }; items.value.add("c" + "d"); n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 1`, `show ab 0`, `screen 2`, `show ab 1` and `true`, one per line, and the exit status is 0: the list may have moved, and `Screen` recomposed first and passed `Show` its new address
-
-#### Scenario: A borrow whose item was removed is never restarted
-- **WHEN** the `Show` above and `compose fun Screen(items: &State<List<String>>, n: &State<Int>) { println("screen ${items.value.size}"); if (items.value.size > 0) { Show(items.value[0], n) } }` are declared and `fun main() { val items = mutableStateOf(listOf("a" + "b")); val n = mutableStateOf(0); val c = composition { Screen(items, n) }; items.value.removeAt(0); n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 1`, `show ab 0`, `screen 0` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A remembered value replaced by its key is passed again by its parent
-- **WHEN** `struct Pick { val id: Int }`, `compose fun Show(p: &Pick) { println("show ${p.id}") }` and `compose fun Screen(k: &State<Int>) { val key = k.value; val p = remember(key) { Pick(key) }; println("screen"); Show(p) }` are declared and `fun main() { val k = mutableStateOf(1); val c = composition { Screen(k) }; k.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `show 1`, `screen`, `show 2` and `true`, one per line, and the exit status is 0: the new value has a new address while the old one still exists, so `Show`'s kept identity differs
-
-#### Scenario: A borrow of a removed remembered value is never restarted
-- **WHEN** `compose fun Show(s: &String, n: &State<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(on: &State<Bool>, n: &State<Int>) { println("screen"); if (on.value) { val s = remember { "a" + "b" }; Show(s, n) } }` are declared and `fun main() { val on = mutableStateOf(true); val n = mutableStateOf(0); val c = composition { Screen(on, n) }; on.value = false; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `show ab 0`, `screen` and `true`, one per line, and the exit status is 0: `Screen` recomposes first and removes the branch, whose slot is freed after the pass
-
 ### Requirement: The Compose Runtime Module
-The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope` and `invalidate`, and the state declarations `State`, `MutableState`, `mutableStateOf`, `value`, `update`, `WeakReference`, `weak`, `get` and `SideEffect`. A file MUST use them only after importing the module, and a file that does not import it MAY declare any of those names as its own.
+The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope` and `invalidate`, and the state declarations `State`, `MutableState`, `mutableStateOf`, `value` and `update`, and `SideEffect`. A file MUST use them only after importing the module, and a file that does not import it MAY declare any of those names as its own.
 
 #### Scenario: Compose primitives are imported
 - **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val id = remember { 7 }; val s = currentRecomposeScope() }` and `fun main() { val c = composition { Counter() } }`, and the same declarations are checked without the import
@@ -1087,154 +979,75 @@ A hook that runs while a pass runs, for a value dropped in a composable body or 
 - **WHEN** `val Count: MutableState<Int> = mutableStateOf(0)`, `struct Bump { val n: Int }`, `operator mut fun Bump.drop() { Count.value += n }` and `compose fun Content() { val b = Bump(1) }` are declared, and `fun main() { val c = composition { Content() } }` runs
 - **THEN** stderr is `panic: state written during composition` and the location of `Count.value += n` in the hook, and the exit status is 101
 
-### Requirement: Handlers Belong to the Group That Made Them
-During a pass, an attached value registered for a call MUST belong to the innermost group open at the call, or to the `remember` slot whose calculation is running. It MUST stay valid while that group or slot stays in its composition, also while the group is skipped, and MUST be released at the end of the pass that removes the group or forgets the slot, as "Release Order at the End of a Pass" says.
+### Requirement: Kept Arguments Are Compared by Address
+A skippable composable MUST keep each reference argument as its address, with no version, and each `Copy` argument by value, and a call MUST skip when each argument is the same as the kept one: equal by `==` for a `Copy` value, equal by address for a reference unless the caller says it is different, which it MUST say for a temporary or owned local it moved into the composition and did not keep.
 
-#### Scenario: A removed branch releases its handler
-- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(show: &State<Bool>) { if (show.value) { val n = Note("a" + "b"); Plus(onClick = { println(n.text) }) } }` are declared and `fun main() { val show = mutableStateOf(true); val c = composition { Screen(show) }; show.value = false; println(c.recompose()); println("after") }` runs with `--check-allocations`
-- **THEN** stdout is `plus`, `drop ab`, `true` and `after`, one per line, and the exit status is 0: the handler, which owns the note, is released at the end of the pass that removed its branch
+#### Scenario: A forwarded callback skips
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &MutableState<Int>, onClick: &() -> Unit) { println("screen ${tick.value}"); Plus(onClick) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) { println("x") } }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`, one per line, and the exit status is 0
 
-#### Scenario: A scope restarted alone calls a handler its skipped parent made
-- **WHEN** `compose fun Show(t: &State<Int>, onShow: attached () -> Unit) { println("show ${t.value}"); onShow() }` and `compose fun Pair(n: Int, t: &State<Int>) { println("pair"); Show(t) { println("handler $n") } }` are declared and `fun main() { val t = mutableStateOf(0); val c = composition { Pair(1, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `pair`, `show 0`, `handler 1`, `show 1`, `handler 1` and `true`, one per line, and the exit status is 0: `Show` restarts alone from its kept handle, which `Pair`'s group still owns
+#### Scenario: A lambda rebuilt with equal captures skips its callee
+- **WHEN** `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(tick: &MutableState<Int>) { println("screen ${tick.value}"); val n = tick.value / 10; Plus(onClick = { println(n) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()); tick.value = 10; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `plus`, `screen 1`, `true`, `screen 10`, `plus` and `true`, one per line, and the exit status is 0: the equal closure keeps its kept place, and the one with another capture replaces it
 
-#### Scenario: A remember calculated again releases its last calculation's handlers
-- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `fun deliver(f: attached () -> Unit) { }` and `compose fun Screen(k: &State<Int>) { val key = k.value; val x = remember(key) { val n = Note("n$key"); deliver { println(n.text) }; key }; println("x $x") }` are declared and `fun main() { val k = mutableStateOf(0); val c = composition { Screen(k) }; k.value = 1; println(c.recompose()); k.value = 2; println(c.recompose()); println("end") }` runs with `--check-allocations`
-- **THEN** stdout is `x 0`, `x 1`, `drop n0`, `true`, `x 2`, `drop n1`, `true`, `end` and `drop n2`, one per line, and the exit status is 0: each new key forgets the slot's last value, and the handler its calculation made is released at the end of that pass
+#### Scenario: A moved temporary always reruns its callee
+- **WHEN** `compose fun Label(s: &String) { println("label $s") }` and `compose fun Screen(tick: &MutableState<Int>) { println("screen ${tick.value}"); Label("a" + "b") }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 0`, `label ab`, `screen 1`, `label ab` and `true`, one per line, and the exit status is 0
 
-### Requirement: An Equal Handler Keeps Its Handle
-When a group runs again, its registrations MUST be matched in order with those of its previous run. A registration whose match has the same closure code and equal captures, all of them `Copy` or weak handles, MUST give the matched handle and discard the new value; any other MUST give a new handle, and the unmatched or replaced handles MUST be released at the end of the pass.
+### Requirement: The Group of a Call Keeps What the Call Is Given
+What a call moves into the composition, and the shares kept for it, MUST belong to the group open at the call, matched by position with the group's previous run. A matched closure with the same code and equal captures (pointers by address, `Copy` values by `==`, shares by allocation), or a matched `Copy` temporary equal by `==`, MUST stay kept and the new value be dropped. A replaced or unmatched value MUST be released at the end of the pass; a kept value MUST NOT move while kept.
 
-#### Scenario: A handler rebuilt with equal captures keeps its handle
-- **WHEN** `compose fun Plus(onClick: attached () -> Unit) { println("plus") }` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); val n = tick.value / 10; Plus(onClick = { println(n) }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `plus`, `screen 1` and `true`, one per line: the rebuilt handler is the same handle, so `Plus` skips
+#### Scenario: A removed branch releases what it was given
+- **WHEN** `struct Note(val text: String)`, `operator mut fun Note.drop() { println("drop ${text}") }`, `compose fun Plus(onClick: &() -> Unit) { println("plus") }` and `compose fun Screen(show: &MutableState<Bool>) { if (show.value) { val n = Note("a" + "b"); Plus(onClick = { println(n.text) }) } }` are declared and `fun main() { val show = mutableStateOf(true); val c = composition { Screen(show) }; show.value = false; println(c.recompose()); println("after") }` runs with `--check-allocations`
+- **THEN** stdout is `plus`, `drop ab`, `true` and `after`, one per line, and the exit status is 0: the closure, which owns the note, is released at the end of the pass that removed its branch
 
-#### Scenario: A handler rebuilt with other captures gets a new handle
-- **WHEN** the composables of "A handler rebuilt with equal captures keeps its handle" are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 10; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `plus`, `screen 10`, `plus` and `true`, one per line, and the exit status is 0
+#### Scenario: A scope restarted alone calls a callback its skipped parent made
+- **WHEN** `compose fun Show(t: &MutableState<Int>, onShow: &() -> Unit) { println("show ${t.value}"); onShow() }` and `compose fun Pair(n: Int, t: &MutableState<Int>) { println("pair"); Show(t) { println("callback $n") } }` are declared and `fun main() { val t = mutableStateOf(0); val c = composition { Pair(1, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `pair`, `show 0`, `callback 1`, `show 1`, `callback 1` and `true`, one per line, and the exit status is 0: `Show` restarts alone and calls the closure `Pair`'s group still keeps
 
-### Requirement: Handlers Made Outside a Pass End With Their Temporary
-Outside a pass, a registration MUST belong to the temporary that holds it (references, "Handlers Made Outside Composable Code Last Until the End of Their Statement") and MUST be released when that temporary ends, unless a composition took it as its content by then.
+### Requirement: A Remembered Value Computed Again Has New Storage
+A remembered value computed again, because its keys changed or because a reload reset it, MUST be put in new storage, and the old value MUST be released at the end of the pass, so that every reference to it differs by address from the new one.
 
-#### Scenario: A handler made for a plain call is released after it
-- **WHEN** a Rust test of `prism-compose` registers a handler with a recording drop entry outside a pass, calls it twice through its handle and ends its temporary
-- **THEN** the handler runs twice and its drop entry is recorded once, when the temporary ends
+#### Scenario: A remembered value replaced by its key is passed again by its parent
+- **WHEN** `struct Pick { val id: Int }`, `compose fun Show(p: &Pick) { println("show ${p.id}") }` and `compose fun Screen(k: &MutableState<Int>) { val key = k.value; val p = remember(key) { Pick(key) }; println("screen"); Show(p) }` are declared and `fun main() { val k = mutableStateOf(1); val c = composition { Screen(k) }; k.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `show 1`, `screen`, `show 2` and `true`, one per line, and the exit status is 0
 
-### Requirement: Compositions Own Their Content
-Content given to `composition`, `setContent` or `runApp` MUST belong to that composition until it is disposed or its content is replaced, after the pass that replaces it. Giving a composition content that another composition owns MUST be the misuse `content kept by another composition`.
+#### Scenario: A remembered value reset by a reload is passed again by its parent
+- **WHEN** a watch session runs, headless under `--check-allocations`, `struct Pick { val id: Int }`, `compose fun Show(p: &Pick) { println("show ${p.id}") }`, `compose fun Screen() { val p = remember { Pick(1) }; println("screen"); Show(p) }` and `fun main() { runApp(width = 100, height = 100) { Screen() } }`, and its event script replaces the file by one where `Pick` also has `val name: String` and the calculation is `Pick(2, "b")`, then dumps
+- **THEN** stdout is `screen`, `show 1`, `screen`, `show 2` and the dump, and the exit status is 0: the reset value is in new storage, `Show` is given its new address and runs again in the same pass, and the old value is freed at the end of that pass
+
+### Requirement: A Scope Restarted Alone Finds Its Arguments Alive
+A restart scope recomposed alone MUST be called with the arguments it kept, and each kept reference MUST point at a live value of its type: a change that releases or moves what it points at MUST happen in a pass that runs or removes an enclosing scope first, which passes the composable new arguments or removes it, and releases the old value only at the end of that pass.
+
+#### Scenario: A composable restarts alone from a durable argument
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(n: &MutableState<Int>) { val s = remember { "a" + "b" }; println("screen"); Show(s, n) }` are declared and `fun main() { val n = mutableStateOf(0); val c = composition { Screen(n) }; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `show ab 0`, `show ab 1` and `true`, one per line, and the exit status is 0
+
+#### Scenario: A shared item kept while its list changes
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(items: &MutableState<List<Rc<String>>>, n: &MutableState<Int>) { println("screen ${items.value.size}"); if (items.value.size > 0) { Show(items.value[0], n) } }` are declared and `fun main() { val items = mutableStateOf(listOf(Rc("a" + "b"))); val n = mutableStateOf(0); val c = composition { Screen(items, n) }; items.value.add(Rc("c" + "d")); n.value = 1; println(c.recompose()); items.value.removeAt(0); n.value = 2; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen 1`, `show ab 0`, `screen 2`, `show ab 1`, `true`, `screen 1`, `show cd 2` and `true`, one per line, and the exit status is 0: `Show` keeps a share of its item whatever the list becomes, and its parent runs first and passes it another share
+
+#### Scenario: A borrow of a removed remembered value is never restarted
+- **WHEN** `compose fun Show(s: &String, n: &MutableState<Int>) { println("show $s ${n.value}") }` and `compose fun Screen(on: &MutableState<Bool>, n: &MutableState<Int>) { println("screen"); if (on.value) { val s = remember { "a" + "b" }; Show(s, n) } }` are declared and `fun main() { val on = mutableStateOf(true); val n = mutableStateOf(0); val c = composition { Screen(on, n) }; on.value = false; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `screen`, `show ab 0`, `screen` and `true`, one per line, and the exit status is 0
+
+### Requirement: Compositions Own the Content They Are Given
+Content given to `composition`, `setContent` or `runApp` MUST be moved into that composition and belong to it until it is disposed or its content is replaced, after the pass that replaces it. Content is a function value like any other: giving one value to two compositions MUST be a use after move (`E5001`).
 
 #### Scenario: Content outlives the call that made it
 - **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); c.setContent { println("next") }; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `shown`, `next` and `false`, one per line, and the exit status is 0
 
 #### Scenario: One content given to two compositions
-- **WHEN** `fun two(content: attached compose () -> Unit) { val a = composition(content); val b = composition(content) }` is declared and `fun main() { two { println("x") } }` runs
-- **THEN** stdout is `x`, and the program ends with `panic: composition misuse: content kept by another composition` and status 101
+- **WHEN** `fun two(content: compose () -> Unit) { val a = composition(content); val b = composition(content) }` is checked
+- **THEN** the borrow checker emits `E5001` at the second `content`
 
-### Requirement: Calling a Handler
-Calling an attached value MUST run the closure it was made from with the call's arguments and the captures it was made with, in any context: in a handler, a side effect, a measure policy, plain code or a composable during a pass, where what it does follows the pass's rules. Calling a handle whose entry was released MUST end the program with the runtime error `stale handler`, at the call.
+### Requirement: Kept Values Cost Constant Work
+Keeping, comparing and releasing a kept temporary, closure or share MUST take time proportional to its captures or constant time, and calling a kept closure through its reference MUST be one indirect call. Once its buffers have grown, a pass whose groups rebuild closures equal to their previous run's MUST allocate and free nothing for them.
 
-#### Scenario: A handler called during composition
-- **WHEN** `compose fun Notify(n: Int, onShown: attached (Int) -> Unit) { onShown(n) }` is declared and `fun main() { val c = composition { Notify(3) { println("shown $it") } } }` runs with `--check-allocations`
-- **THEN** stdout is `shown 3`, and the exit status is 0
-
-#### Scenario: A handler writing a state during composition
-- **WHEN** `compose fun Notify(onShown: attached () -> Unit) { onShown() }` is declared and `fun main() { val s = mutableStateOf(0); val c = composition { Notify { s.value = 1 } } }` runs
-- **THEN** stderr is `panic: state written during composition` and the location of `s.value = 1`, and the exit status is 101
-
-#### Scenario: A released handler called
-- **WHEN** a Rust test of `prism-compose` registers a handler for a call outside a pass, releases its temporary, and calls the entry point that gives the handler's function for the handle
-- **THEN** the entry point reports the runtime error `stale handler`
-
-### Requirement: Handler Operations Take Constant Time
-Registering a handler MUST take time proportional to its captures, and copying, comparing, calling and releasing one constant time. Once its buffers have grown, a pass whose groups make handlers equal to their previous run's MUST allocate and free nothing for them, whatever the size of their environments.
-
-#### Scenario: Rebuilding equal handlers allocates nothing
-- **WHEN** `crates/prism-compose/tests/allocations.rs` composes 1,000 restart groups that each register a handler whose environment holds two `Copy` words, then runs 100 passes that recompose the root, every handler rebuilt equal
+#### Scenario: Rebuilding equal closures allocates nothing
+- **WHEN** `crates/prism-compose/tests/allocations.rs` composes 1,000 restart groups that each keep a closure whose environment holds two `Copy` words, then runs 100 passes that recompose the root, every closure rebuilt equal
 - **THEN** the counting allocator of the test records no allocation and no free during the last 98 passes
-
-### Requirement: Lambdas Given to Plain Parameters Are Kept by Their Identity
-A closure a composable body gives to a plain function parameter of a composable call MUST be comparable when it borrows its captures and each is a `Copy` value without borrows, a state object, a reference, or a place reached through a reference; one without captures always is. The callee MUST keep it by its closure and captures, values compared with `==`, state objects by identity, references and places by address and version, and MUST find it the same exactly when all are the same.
-
-#### Scenario: A provider of a borrowed list skips until the list changes
-- **WHEN** `compose fun Count(n: () -> Int) { println("count ${n()}") }` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>) { println("screen ${tick.value}"); val list = &items.value; Count(n = { list.size }) }` are declared and `fun main() { val items = mutableStateOf(listOf("a", "b")); val tick = mutableStateOf(0); val c = composition { Screen(items, tick) }; tick.value = 1; println(c.recompose()); items.value.add("c"); println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `count 2`, `screen 1`, `true`, `screen 1`, `count 3` and `true`, one per line, and the exit status is 0: the rebuilt lambda borrows the same list with the same version, so `Count` skips until the append gives the list a new version
-
-#### Scenario: A provider copying a Copy value skips while the value is equal
-- **WHEN** the `Count` above and `compose fun Screen(tick: &State<Int>) { val half = tick.value / 2; println("screen ${tick.value}"); Count(n = { half }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()); tick.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `count 0`, `screen 1`, `true`, `screen 2`, `count 1` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A provider borrowing a field of a remembered item skips
-- **WHEN** `struct Item { val title: String, val count: MutableState<Int> }`, the `Count` above, `compose fun Row(item: &Item, tick: &State<Int>) { println("row ${tick.value}"); Count(n = { item.title.length + item.count.value }) }` and `compose fun Screen(tick: &State<Int>) { val item = remember { Item("a" + "b", mutableStateOf(1)) }; Row(item, tick) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `row 0`, `count 3`, `row 1` and `true`, one per line, and the exit status is 0: the lambda keeps the title's address with the remembered item's version and the count's state by identity
-
-#### Scenario: A function name given to a plain parameter skips
-- **WHEN** the `Count` above, `fun two(): Int = 2` and `compose fun Screen(tick: &State<Int>) { println("screen ${tick.value}"); Count(n = two) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs
-- **THEN** stdout is `screen 0`, `count 2`, `screen 1` and `true`, one per line
-
-#### Scenario: Typing skips a provider of a borrowed list
-- **WHEN** a headless app's screen remembers a draft text and a list state of three items, shows a `TextField` of the draft and calls `compose fun LeftCount(left: () -> Int) { Text("${left()} left") }` with `{ list.count { !it.done.value } }` for `val list = &items.value`, and its event script types two characters and dumps the recompositions before and after
-- **THEN** the second dump counts `LeftCount` as skipped twice and run never since the first, while the screen ran twice
-
-### Requirement: A Lambda Without Identity Runs in a Replaceable Group
-A call of a restartable composable given a plain function value that is not comparable, or whose lambda has a capture reached through a reference without identity (version `0`), MUST run the callee's body in a replaceable group of the same key: never skipped, keeping nothing, and not a restart scope, so that a state it reads registers the nearest restart scope enclosing the call.
-
-#### Scenario: A provider borrowing a local string always recomposes
-- **WHEN** the `Count` above and `compose fun Screen(tick: &State<Int>) { val s = "a" + "b"; println("screen ${tick.value}"); Count(n = { s.length }) }` are declared and `fun main() { val tick = mutableStateOf(0); val c = composition { Screen(tick) }; tick.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 0`, `count 2`, `screen 1`, `count 2` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A provider borrowing through a reference to a local is not a restart scope
-- **WHEN** the `Count` above and `compose fun Screen(n: &State<Int>) { val s = "a" + "b"; val r = &s; println("screen"); Count(n = { r.length + n.value }) }` are declared and `fun main() { val n = mutableStateOf(0); val c = composition { Screen(n) }; n.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `count 2`, `screen`, `count 3` and `true`, one per line, and the exit status is 0: the lambda's capture has no identity, so `Count` runs in a replaceable group, and its read of `n` registered `Screen`, which recomposes and calls it again
-
-#### Scenario: A provider capturing a borrowed state parameter is not a restart scope
-- **WHEN** `struct Todo { val done: MutableState<Int> }`, `fun read(s: &State<Int>): Int = s.value`, the `Count` above, `compose fun Row(s: &State<Int>) { println("row"); Count(n = { read(s) }) }` and `compose fun Screen(items: &State<List<Todo>>) { println("screen"); Row(items.value[0].done) }` are declared and `fun main() { val items = mutableStateOf(listOf(Todo(mutableStateOf(1)))); val c = composition { Screen(items) }; items.value[0].done.value = 7; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `row`, `count 1`, `row`, `count 7` and `true`, one per line, and the exit status is 0: `Row` keeps its state by its cell, so its borrow of the state object forwards no version, the lambda capturing it runs `Count` in a replaceable group, and the read registered `Row`
-
-### Requirement: A Scope Restarted Alone Calls Its Kept Lambda
-A restart scope recomposed alone MUST call the lambda it kept, with the captures it kept, reading neither its caller's frame nor freed memory. Whenever it does, the data each kept capture reaches MUST be unchanged: a write, move or removal of that data MUST make an enclosing scope recompose first, in the same pass, which gives the callee a new lambda or removes it.
-
-#### Scenario: A provider's state read restarts its callee alone
-- **WHEN** `struct Todo { val done: MutableState<Bool> }`, the `Count` above and `compose fun Screen(items: &State<List<Todo>>) { println("screen"); val list = &items.value; Count(n = { list.count { it.done.value } }) }` are declared and `fun main() { val items = mutableStateOf(listOf(Todo(mutableStateOf(false)), Todo(mutableStateOf(false)))); val c = composition { Screen(items) }; items.value[1].done.value = true; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `count 0`, `count 1` and `true`, one per line, and the exit status is 0: the item's state registered `Count`, which restarts alone from the lambda it kept
-
-#### Scenario: A provider reading a borrowed state restarts its callee alone
-- **WHEN** the `Count` above and `compose fun Screen(items: &State<List<String>>) { println("screen"); Count(n = { items.value.size }) }` are declared and `fun main() { val items = mutableStateOf(listOf("a")); val c = composition { Screen(items) }; items.value.add("b"); println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `count 1`, `count 2` and `true`, one per line, and the exit status is 0: the lambda keeps the state by identity, and only `Count` read it
-
-#### Scenario: A provider whose list grew is given again by its parent
-- **WHEN** the `Count` above and `compose fun Screen(items: &State<List<String>>, k: &State<Int>) { println("screen ${items.value.size}"); val list = &items.value; Count(n = { list.size + k.value }) }` are declared and `fun main() { val items = mutableStateOf(listOf("a" + "b")); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; k.value = 1; println(c.recompose()); items.value.add("c" + "d"); k.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 1`, `count 1`, `count 2`, `true`, `screen 2`, `count 4` and `true`, one per line, and the exit status is 0: `Count` restarted alone while the list kept its version, and after the append `Screen` recomposed first and gave it the list's new address
-
-#### Scenario: A provider whose item was removed is never restarted
-- **WHEN** the `Count` above and `compose fun Screen(items: &State<List<String>>, k: &State<Int>) { println("screen ${items.value.size}"); if (items.value.size > 0) { val first = &items.value[0]; Count(n = { first.length + k.value }) } }` are declared and `fun main() { val items = mutableStateOf(listOf("a" + "b")); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; items.value.removeAt(0); k.value = 1; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 1`, `count 2`, `screen 0` and `true`, one per line, and the exit status is 0
-
-#### Scenario: A forwarded provider restarts alone
-- **WHEN** the `Count` above, `compose fun Middle(n: () -> Int, tick: &State<Int>) { println("middle ${tick.value}"); Count(n) }` and `compose fun Screen(items: &State<List<String>>, tick: &State<Int>, k: &State<Int>) { val list = &items.value; Middle(n = { list.size + k.value }, tick = tick) }` are declared and `fun main() { val items = mutableStateOf(listOf("a")); val tick = mutableStateOf(0); val k = mutableStateOf(0); val c = composition { Screen(items, tick, k) }; tick.value = 1; println(c.recompose()); k.value = 5; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `middle 0`, `count 1`, `middle 1`, `true`, `count 6` and `true`, one per line, and the exit status is 0: `Middle` restarted alone from its kept lambda and forwarded it as the same, so `Count` skipped, and the read of `k` restarted `Count` alone from its own
-
-#### Scenario: Providers reordered by their keys restart from their new places
-- **WHEN** `struct Item { val id: Int, val title: String }`, the `Count` above and `compose fun Screen(items: &State<List<Item>>, k: &State<Int>) { println("screen"); for (item in items.value) { key(item.id) { Count(n = { item.id * 100 + item.title.length + k.value }) } } }` are declared and `fun main() { val items = mutableStateOf(listOf(Item(1, "a" + "b"), Item(2, "c" + "de"))); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; val first = items.value.removeAt(0); items.value.add(first); k.value = 1; println(c.recompose()); k.value = 2; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen`, `count 102`, `count 203`, `screen`, `count 204`, `count 103`, `true`, `count 205`, `count 104` and `true`, one per line, and the exit status is 0: the move gave the list a new version, so `Screen` recomposed first and gave each moved `Count` its item's new address before either restarted alone
-
-#### Scenario: A provider built in a content lambda restarts alone
-- **WHEN** `struct Item { val title: String }`, the `Count` above, `compose fun Wrap(content: compose () -> Unit) { content() }`, `compose fun Row(item: &Item, k: &State<Int>) { Wrap { Count(n = { item.title.length + k.value }) } }` and `compose fun Screen(items: &State<List<Item>>, k: &State<Int>) { println("screen ${items.value.size}"); for (item in items.value) { Row(item, k) } }` are declared and `fun main() { val items = mutableStateOf(listOf(Item("a" + "b"))); val k = mutableStateOf(0); val c = composition { Screen(items, k) }; k.value = 1; println(c.recompose()); items.value.removeAt(0); items.value.add(Item("cde" + "f")); k.value = 2; println(c.recompose()); k.value = 3; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `screen 1`, `count 2`, `count 3`, `true`, `screen 1`, `count 6`, `true`, `count 7` and `true`, one per line, and the exit status is 0: the lambda keeps the title's address with the version the content lambda captured for it, and the replaced item reaches `Count` through `Screen` before it restarts alone again
-
-### Requirement: Keeping a Lambda Allocates Nothing in Steady State
-Comparing a lambda with the kept one, and keeping a new lambda of the same closure, MUST NOT allocate: a kept lambda's slot MUST be allocated only when it is created or given a lambda of a closure whose kept form has another size.
-
-#### Scenario: Kept lambdas in steady state
-- **WHEN** `crates/prism-compose/tests/allocations.rs` composes 1,000 restart groups that each keep a lambda, then runs 100 passes that give each the same lambda and 100 that give each a lambda of the same closure with another capture
-- **THEN** the counting allocator records no allocation and no free during the last 98 passes of each series
-
-### Requirement: A Reload Gives Kept Lambdas Again
-After a reload of the unit that builds a lambda, the composable that kept it MUST run its body with the lambda its caller gives in the next pass, whether or not the composable's own file was reloaded.
-
-#### Scenario: An edited provider reaches a composable of another file
-- **WHEN** a watch session runs a headless app whose `Screen` remembers `val n = remember { mutableStateOf(1) }` and calls `LeftCount(left = { n.value })`, `LeftCount` being declared in another file as `compose fun LeftCount(left: () -> Int) { Text("${left()} left") }`, dumps it, edits the lambda to `{ n.value + 1 }` and dumps it again
-- **THEN** the first dump shows `1 left` and the second `2 left`, `LeftCount` having run once after the reload
 
 ## Design Rationale
 
@@ -1310,16 +1123,16 @@ Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed wit
 - **`remember` keeps owned values** (D6, user direction for keeping them). A `Copy` value is returned by copy, any other as a shared borrow of the slot's value that holds no loan and is valid until the body ends (slot blocks never move and are released after the pass); keys stay `Copy`. Rejected: `&T` always (unlike Kotlin for `remember { 7 }`), `&mut T`, a separate `rememberOwned`.
 - **Dropping a state retires it; its cell is freed after the next pass** (D7, R2). Retiring invalidates and forgets the readers and makes weak references `null`; the value stays valid until the end of the first pass that starts after the retirement (at once with no live composition), by which time every composable given the removed data has recomposed or been removed. A cell a guard or `update` holds is freed when they end. Rejected: freeing at once or at the end of the current pass (a node's handler could still name the state), reference counting (hidden ARC).
 - **A removed group releases its node first** (D8, R1). Within a group: the node with the handlers it owns, then the restart function, then the slots last to first; children before parents. With D7, no node or handler entry ever names a freed cell.
-- **Borrowed states are stable, compared by identity** (D13). A `&State<T>` or `&MutableState<T>` parameter is kept as its weak handle and compared by word, so `Label(count)`-style composables stay skippable restart scopes; `strong-skipping` generalizes identity to every borrowed parameter. Equal `value =` writes still invalidate nothing; exclusive guards and `update` always invalidate, a guard when it ends (D14).
+- **Borrowed states are stable, compared by identity** (D13; superseded by `composable-arguments-outlive`, below). A `&State<T>` or `&MutableState<T>` parameter is kept as its weak handle and compared by word, so `Label(count)`-style composables stay skippable restart scopes; `strong-skipping` generalizes identity to every borrowed parameter. Equal `value =` writes still invalidate nothing; exclusive guards and `update` always invalidate, a guard when it ends (D14).
 - **Cells belong to their state objects** (D15, D16). The slot, composition and program owners of `state-handles` go; the `remember` and program windows only permit creation, so `E4032` and the run-time creation check stay (a state created on every pass is always a bug). Dumps list the slot (`slot MutableState<Int>`), not cells. Hot reload needs no new rule (D17): a slot keeps its state while its type fingerprint matches and is reset otherwise, which retires the states it owns.
 - **Costs** (D23, measured at review). Constant work per access in the type checker and MIR (a guard is three locals and two calls), and no new pass. The review cut the borrow check of `guarded-state-accesses` from about 100 µs to 48 µs per item at 4,096 (MIR without redundant temporaries, lazy cursors in the escape and conflict checks, backward chains in the dataflow solver, flat effect tables); it grows as plain borrows of the same weight do.
 
 Decisions from `strong-skipping` (review item A1, agreed with the user on 2026-10-19 and 2026-10-20 in `docs/milestone-2-review-notes.md`: strong skipping with provenance identity, no stability inference, no deep comparison; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **Every restartable composable can skip** (D1, user direction; the parameter kinds autonomous). A composable returning `Unit` is restartable, and so skippable and a restart scope, when every parameter, receiver and context included, can be kept: `Copy` and borrow-free by declared markers, an `escaping` or `attached` non-composable function value, or any shared borrow `&T` or `(&T)?`. There is no other notion of stability, and nothing reads fields, bodies or other files. By-value non-`Copy` parameters, `&mut` borrows and composable content lambdas stay unskippable: a restart could pass them again only by cloning or aliasing. Rejected: stability inference from fields, kept clones compared by `==` and kept hashes (the user ruled out expensive comparisons), Compose's instance identity for moved values.
-- **A borrowed argument's identity is its address and its source's version** (D2, user direction; parts of parameters autonomous). The caller classifies where its reference comes from: a state's contents (`state read` and any field, index or `Heap` dereference below it) carry the state's current version; a remembered value and a top-level `val` are permanent (`1`); a borrowed parameter, receiver, context or lambda parameter, and any part of its referent, passes the caller's own version down; a capture of a composable closure passes the version captured with it; anything else (a local, a temporary, a call's result, a safe navigation) has none (`0`). Equal address and version mean the same, unchanged bytes. Rejected: the address alone (a list edited in place keeps its elements' addresses), the version alone (rows of one list share it), comparing contents when identities differ.
-- **Versions from one counter per thread** (D3, user direction for per-state versions; the counter and the events autonomous). A state takes a fresh 64-bit version when created, on every storing write and `update`, on every exclusive flag (when it is taken, since what its holder writes cannot be compared) and on retirement; an equal write keeps it. One counter per thread, starting at 2, means a version is never given twice, so a new state whose value lands at a freed address cannot match a kept identity. Per-element versions are deferred: a structural change of a list reruns every row once (open for the user).
-- **Calls whose borrow has no identity run in a replaceable group** (D8). A restart reads its kept address in a later pass, so it must never keep one of a caller's frame: a version `0` runs the call in a replaceable group of the same key, never skipped and not a restart scope, as an unkeepable handler does, and `0` passes down to the callee's own calls. A call site alternating between the two recreates its group at each switch. Rejected: a restart group without a restart function, rejecting such calls (`Text("Count: $n")` is the most common call), copying the referent.
+- **A borrowed argument's identity is its address and its source's version** (D2, user direction; parts of parameters autonomous; superseded by `composable-arguments-outlive`, below). The caller classifies where its reference comes from: a state's contents (`state read` and any field, index or `Heap` dereference below it) carry the state's current version; a remembered value and a top-level `val` are permanent (`1`); a borrowed parameter, receiver, context or lambda parameter, and any part of its referent, passes the caller's own version down; a capture of a composable closure passes the version captured with it; anything else (a local, a temporary, a call's result, a safe navigation) has none (`0`). Equal address and version mean the same, unchanged bytes. Rejected: the address alone (a list edited in place keeps its elements' addresses), the version alone (rows of one list share it), comparing contents when identities differ.
+- **Versions from one counter per thread** (D3, user direction for per-state versions; the counter and the events autonomous; superseded by `composable-arguments-outlive`, below). A state takes a fresh 64-bit version when created, on every storing write and `update`, on every exclusive flag (when it is taken, since what its holder writes cannot be compared) and on retirement; an equal write keeps it. One counter per thread, starting at 2, means a version is never given twice, so a new state whose value lands at a freed address cannot match a kept identity. Per-element versions are deferred: a structural change of a list reruns every row once (open for the user).
+- **Calls whose borrow has no identity run in a replaceable group** (D8; superseded by `composable-arguments-outlive`, below). A restart reads its kept address in a later pass, so it must never keep one of a caller's frame: a version `0` runs the call in a replaceable group of the same key, never skipped and not a restart scope, as an unkeepable handler does, and `0` passes down to the callee's own calls. A call site alternating between the two recreates its group at each switch. Rejected: a restart group without a restart function, rejecting such calls (`Text("Count: $n")` is the most common call), copying the referent.
 - **Restarting from a kept borrow is memory-safe** (D9). A scope restarted alone dereferences its kept address. That is safe because, by D2 and D8, a kept address always comes from one of three sources:
   - **A state's contents.** The reference was derived from a `state read` during a pass, which registered the innermost restart scope `R` open at the read as a reader. Everything the reference flows to is called below that point, so every composable that keeps it is `R` or a descendant of `R`. Any write that can move or change the data gives the state a new version and invalidates `R`; a pass recomposes invalid scopes parents first and never recomposes a scope its parent's recomposition has composed or removed ("Invalid Scopes Recompose in Tree Order"). So before any descendant restarts alone, `R` has rerun and either passed it fresh arguments (a new version, so the body runs with them) or stopped calling it (its group is removed). Retirement invalidates readers too, and the cell is freed only after the next pass.
   - **A remembered slot.** It lives as long as the remembering group, whose descendants are the only keepers. A slot is replaced only while the remembering body runs (a changed key, a reset after a reload), which allocates the new value while the old one still exists (removals are deferred), so every keeper called with the new value sees a new address, and every keeper not called is removed. A lent value is therefore always stored in a new block when its calculation reruns, never overwritten in place (D19, found at reconciliation: a drop-less move-only value was overwritten in place, and a keeper would have matched the new value with stale data).
@@ -1327,9 +1140,9 @@ Decisions from `strong-skipping` (review item A1, agreed with the user on 2026-1
 
   The argument rests on tree-order recomposition and deferred removals; a change weakening either must revisit it.
 - **Change bits** (D10). A borrow of a top-level `val`, or of a part of it named by fields, is static; an element chosen by an index is uncertain (found at review: `Show(Items[i])` was static and skipped with the old element when `i` changed). A reborrow or copy of a whole borrowed parameter forwards the caller's bits; every other borrow is uncertain and compared by its two words. The pass after a reload compares every kept identity whatever its bits. Rejected: forwarding bits through projections, which would trust a changed index.
-- **Borrowed state objects keep their cell's identity** (D11). A `&State<T>` or `&MutableState<T>` parameter stays kept as its weak word (`owned-state` D13): a state object moves with its container, but its cell does not. Its version word (D21, `mir`) is not used: such a parameter never takes the replaceable path for it and forwards no identity.
-- **No glue becomes dead** (D12, audit). Kept values compare as `Copy` values, function values (descriptor and environment, whose captures are `Copy` or weak) or identities (two words); no non-`Copy` value is compared through its glue, and no identity record names glue of its referent. Function-value equality stays for handlers, and cells keep their value's glue for equal writes.
-- **Hot reload needs no new rule** (D13). Identities are data: an edited call passes another address, an edited top-level initializer gets new storage at a new address, and a changed referent type changes the composable's contract, whose restart scopes reset, and the identity slot's fingerprint.
+- **Borrowed state objects keep their cell's identity** (D11; superseded by `composable-arguments-outlive`, below). A `&State<T>` or `&MutableState<T>` parameter stays kept as its weak word (`owned-state` D13): a state object moves with its container, but its cell does not. Its version word (D21, `mir`) is not used: such a parameter never takes the replaceable path for it and forwards no identity.
+- **No glue becomes dead** (D12, audit; superseded by `composable-arguments-outlive`, below). Kept values compare as `Copy` values, function values (descriptor and environment, whose captures are `Copy` or weak) or identities (two words); no non-`Copy` value is compared through its glue, and no identity record names glue of its referent. Function-value equality stays for handlers, and cells keep their value's glue for equal writes.
+- **Hot reload needs no new rule** (D13; superseded by `composable-arguments-outlive`, below). Identities are data: an edited call passes another address, an edited top-level initializer gets new storage at a new address, and a changed referent type changes the composable's contract, whose restart scopes reset, and the identity slot's fingerprint.
 - **Costs** (D18). Compile time: a test per parameter type, one scan and backward worklist per composable body over its reference assignments, constant work per classified assignment, argument and closure capture (`borrowed-arguments` in `compile_timing.rs`, near-linear). Run time: per borrowed argument one more word and, when kept, one `keep` of two words; per state read feeding a borrowed argument one `state version` call; per storing write or exclusive flag a counter increment; no allocation. Memory: 8 bytes per state, 16 per kept borrow.
 
 Decisions from `drop-and-clone-hooks` (part L2 of the review's agreed item A4, planned autonomously on 2026-10-20, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the user decided in A4 that there is no `unsafe` layer for now, so hooks serve types wrapping runtime handles, not raw memory):
@@ -1343,7 +1156,7 @@ Decisions from `compose-library-in-prism` (item 10c of the review round, the com
 - **Root content called with the force bit** (D4). The runtime knows bit 0 of a composable's first change word, which `compose-runtime` D1 had kept out of it; only the root call of composable content uses it, and the code-generation spec already fixes that bit for every composable signature. The protocol's word content stays for hand-lowered code, and each root records which kind it holds.
 - **Compose's constant node key** (D9). `Node` and `LeafNode` start their node groups with the key 125, Compose's `nodeKey`, instead of a hash of the region and the call's ordinal. Equal keys match their old siblings in order and conditional code runs in groups of its own, so the n-th node group of a region matches the old n-th, as the ordinal keys did, and a kind change makes a new node (pinned at review with node groups whose kinds change). Rejected: passing the call's key to explicit-groups composables (a hidden parameter for no behaviour difference), a key per kind.
 
-Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **The group that made a handler owns it** (D4, user direction for the owner). During a pass a registration belongs to the innermost group open at the call, decided by the runtime, so plain helpers running in a pass need nothing from the compiler, or to the `remember` slot whose calculation runs; a skipped group keeps its entries. A slot overwritten by a new calculation releases its last calculation's handlers at the end of the pass (at review: they were kept until the slot was forgotten). Rejected: the composable's body group (a removed item's handler would live until the screen left), the node using it (sharing would need counting, the hidden ARC rejected in A2‴), a slot per registration (registrations in helpers and branches would shift remembered state).
 - **Equal handlers keep their handle** (D5). A group's registrations are matched in order with its last run's; the same descriptor with environments its equality entry finds equal gives the old handle and discards the new value (Compose's strong-skipping lambda memoization), else a new entry, and replaced or unmatched entries are released at the end of the pass. Rejected: interning across the table (several owners per entry), comparing kept arguments by environment (a skipped child could keep a handle released at the pass's end), matching by closure code (a follow-up if churn shows). Run-time cost: one call and an environment comparison per registration, 7 ns when equal, no allocation.
@@ -1351,7 +1164,7 @@ Decisions from `shareable-handlers` (review items C1 and C5, agreed with the use
 - **Kept attached arguments are words; calls run anywhere** (D9, D10, D14). A composable keeps an attached argument as its handle, compared by word with no environment comparison or duplicate; `==` compares handles, as Kotlin compares lambdas by reference. Calling an attached value validates the handle and runs its closure in any context, following the pass's rules during one (a state write is `state written during composition`). Rejected: environment equality for `==` (program code, and equal handles with different lifetimes), a static error for calls during composition.
 - **One table, in the compose runtime** (D11, user direction for a composition-owned table; D15, D16). Entries hold a function value, one owner (group, slot, temporary or composition content), the next entry of their owner and a UI tag, reusing their storage, per thread like state cells. Side effects are handles their callers' groups own; root content is a handle its composition owns, or an owned function value for `/prism/composer`'s raw protocol. Hot reload needs no rule of its own: entries follow repointed slots, and closures whose captures changed get new descriptors and so new handles. Rejected: the table in `prism-ui` (compositions without an app have handlers), one table per composition (a call has only the handle).
 
-Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: the callee keeps a borrowing lambda's identity, its descriptor plus each borrowed capture's address and source version as borrowed arguments are kept, and skips when they are the same, Compose's strong-skipping memoization compared at the receiving site, with no allocation and no deep comparison; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: the callee keeps a borrowing lambda's identity, its descriptor plus each borrowed capture's address and source version as borrowed arguments are kept, and skips when they are the same, Compose's strong-skipping memoization compared at the receiving site, with no allocation and no deep comparison; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **Plain function parameters are keepable, compared where they are received** (D1, user direction). A non-nullable, non-composable function parameter declared neither `escaping` nor `attached`, Compose's `() -> T` provider, counts as keepable, so `LeftCount(left: () -> Int)` is skippable and a restart scope, and a state its lambda reads registers `LeftCount` rather than its caller. The callee keeps the lambda and compares the next one with it: the same closure (descriptor) with the same captures is the same argument. Rejected with the user: call-site memoization, Compose's own implementation (a `remember` slot per lambda in the caller and a group per call), and leaving the gap until scrolling needs it.
 - **What identifies a capture** (D2). A comparable lambda borrows its captures, so its environment holds a pointer per capture. Each capture is decided from its type and its place: a *value* (a `Copy` type without borrows, compared with `==`; a state object, by its handle word; a reference, by its address, with a hidden version), an *address* (any other place reached through a reference, with the version of that reference), or a *version* (a hidden capture, compared as an `Int` and required to be non-zero). Any other capture, a mutable or weak one, a non-`Copy` place of the caller's frame, a function value, a place behind a reference held in a value, makes the lambda not comparable. Rejected: addresses for `Copy` captures (a frame local has none, and `{ n + 1 }` is the most common provider), copying non-`Copy` captures or comparing referents (deep work, ruled out). Cost: one marker or capture-function lookup per capture type.
@@ -1365,4 +1178,11 @@ Decisions from `comparable-borrowing-lambdas` (review item C8 (c), agreed with t
 
 Decisions from `mutable-fields-through-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: `var` fields writable through any reference, "just like Kotlin", simple fields freely and memory-owning fields under a run-time exclusivity guard, Swift's precedent; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **Parts reached through `var` fields have no identity** (D10). A kept identity assumes a borrowed part does not change while its source's version does not; a write through any reference breaks that, so such a borrow runs its callee in a replaceable group, and a top-level value's `var` field is not static, until `composable-arguments-outlive` replaces identities by durability. Cost: one `var` test per projection in the identity walk.
+- **Parts reached through `var` fields have no identity** (D10; superseded by `composable-arguments-outlive`, below). A kept identity assumes a borrowed part does not change while its source's version does not; a write through any reference breaks that, so such a borrow runs its callee in a replaceable group, and a top-level value's `var` field is not static, until `composable-arguments-outlive` replaces identities by durability. Cost: one `var` test per projection in the identity walk.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Skipping compares references by address** (D8, user direction). No version words, no state versions: a kept reference is one word, a caller says different for a moved temporary it did not keep, and changes that must redraw go through states, as in Compose.
+- **A remembered value computed again gets new storage** (D9). Changed keys or a reload's reset put the new value in a new block and release the old one at the end of the pass, so every child given it compares different and reruns in that pass.
+- **Kept values live in typed slots of the group open at the call** (D10, D17 (a)). `keep_value` and `keep_share` store at the slot cursor in blocks that never move, compare equal values through the record's equality entry (closures by descriptor and captures, pointers by address, shares by allocation) and are released with the group's slots, last to first, after its node and registrations. The handler table only holds registrations, which refer to a function value without owning it and are matched by referent address. Rejected: the handler table as the store, which needed its own owner lists, matching and release order.
+- **Costs** (D16, review). Calls pass fewer words and read no state version. Each composable given a temporary is a restart scope keeping it, and each layout node keeps its measure policy closure in a slot block, so the 1,000-item todo app holds about 95 live allocations per row (64 before); a toggle recomposes in 0.010 ms back to back (0.009 before). Static storage for capture-free closures and inline small slots are follow-ups.

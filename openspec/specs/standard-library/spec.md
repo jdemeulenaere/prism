@@ -56,7 +56,7 @@ An external's machine signature MUST be the one a Prism function of the same sig
 An external MAY take a parameter of composable function type, passed by address and moved like any function value. `/prism/compose/runtime`'s `composition` and `setContent` and `/prism/compose/ui`'s `runApp` MUST give their content to the runtime this way, and the runtime MUST run such content as a composition's root (compose, "Root Content Is Called With the Force Bit").
 
 #### Scenario: Content given to an external
-- **WHEN** a library test module declares `private external fun prism_compose_start_composable(content: attached compose () -> Unit): Int` and `public fun start(content: attached compose () -> Unit): Int = prism_compose_start_composable(content)`, and its unit is compiled
+- **WHEN** a library test module declares `private external fun prism_compose_start_composable(content: compose () -> Unit): Int` and `public fun start(content: compose () -> Unit): Int = prism_compose_start_composable(content)`, and its unit is compiled
 - **THEN** the external is declared with one address parameter and a 64-bit result, which matches the runtime's entry, and `start` passes it the address of its content, moved
 
 ### Requirement: External Declarations Are Restricted
@@ -121,26 +121,26 @@ A workspace file declaring anything `external` or `intrinsic`, or carrying an an
 - **THEN** `prism check` reports `E3002` at the `@` of each
 
 ### Requirement: Library Annotations
-The library MAY use three annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct, and `@DrivesComposition` on a function that is not composable. A struct annotated `@Keeper` MUST be a keeper (references, "Weak Captures Keep Their States Borrowed"). Calling a `@DrivesComposition` function in a composable context MUST be `E4030`. The compiler MUST find these properties only through the annotations.
+The library MAY use three annotations: `@ExplicitGroupsComposable` on a `compose fun` (compose, "Composables With Explicit Groups"), `@Keeper` on a struct and `@DrivesComposition` on a plain function. A `@Keeper` struct (`Composition`, `Modifier`) MUST hold the borrows of the arguments of the call returning it (references, "Values Built From Callbacks Hold Them"). Calling a `@DrivesComposition` function in composable code MUST be `E4030`. Only the annotations give these properties.
 
 #### Scenario: A keeper declared by its annotation
-- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `public fun hold(content: attached () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`
-- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the weak capture of `s` and the later use of `h`
+- **WHEN** a library test module `/prism/test` declares `@Keeper public struct Holder(private val n: Int)` and `@DrivesComposition public fun hold(content: () -> Unit): Holder = Holder(1)`, and a workspace file importing it and `/prism/compose/runtime` declares `fun consume(s: MutableState<Int>) {}` and `fun main() { val s = mutableStateOf(0); val h = hold { println(s.value) }; consume(s); val k = h }`
+- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's borrow of `s` and the later use of `h`
 
 #### Scenario: A function that drives compositions
 - **WHEN** a library test module `/prism/test` declares `@DrivesComposition public fun drive(): Unit {}`, and a workspace file importing it declares `compose fun Screen() { drive() }` and `fun later() { drive() }`
 - **THEN** the type checker emits `E4030` at `drive` in `Screen`, and accepts `later`
 
 ### Requirement: Annotation Rules in the Library
-In a library module, an annotation of another name, an annotation on a kind of declaration it does not apply to, an annotation written twice on one declaration, `@DrivesComposition` on a composable, and `@DrivesComposition` on a function giving a default value to an `attached` parameter MUST be rejected with `E4029`, naming the rule.
+In a library module, an annotation of another name, an annotation on a kind of declaration it does not apply to, an annotation written twice on one declaration, and `@DrivesComposition` on a composable MUST be rejected with `E4029`, naming the rule.
 
 #### Scenario: Misused annotations in the library
 - **WHEN** a library test module declares `@Stable public fun a(): Int = 1`, `@Keeper public fun b(): Int = 1`, `@ExplicitGroupsComposable public fun c(): Unit {}`, `@Keeper @Keeper public struct D(private val n: Int)` and `@DrivesComposition public compose fun E(): Unit {}`
 - **THEN** the type checker emits `E4029` for each of the five
 
 #### Scenario: A default content of a function driving a composition
-- **WHEN** a library test module declares `@DrivesComposition public fun drive(content: attached compose () -> Unit = { }): Unit {}`
-- **THEN** the type checker emits `E4029`, saying that a function annotated `@DrivesComposition` gives no default value to an `attached` parameter
+- **WHEN** a library test module declares `@DrivesComposition public fun drive(content: compose () -> Unit = { }): Unit {}`
+- **THEN** the declaration typechecks: the default content is an owned function value, moved like an argument
 
 ### Requirement: The Core Module
 `/prism/core` MUST declare `print` and `println` as public intrinsics, and every member of the built-in types:
@@ -196,22 +196,22 @@ Every library module MUST pass `prism check` with no diagnostic and `prism fmt -
 - **THEN** it checks and formats every embedded module, compares every external with the runtime table, and compares the embedded module list with the files of `library/prism/`, failing on any difference
 
 ### Requirement: Intrinsic Structs
-An `intrinsic struct` MUST declare a type whose representation, glue and operations the compiler provides from its catalog, with the catalog's markers. The catalog MUST hold `State`, `MutableState` and `WeakReference` only. A library declaration naming none of them, or with other type parameters or markers, MUST be `E4029`. No program MUST construct, read a field of or take apart a value of an intrinsic struct: only its intrinsic functions make and use its values.
+An `intrinsic struct` MUST declare a type whose representation, glue and operations the compiler provides from its catalog, with the catalog's markers. The catalog MUST hold `State` and `MutableState` only. A library declaration naming none of them, or with other type parameters or markers, MUST be `E4029`. No program MUST construct, read a field of or take apart a value of an intrinsic struct: only its intrinsic functions make and use its values.
 
 #### Scenario: An unknown intrinsic struct is rejected
 - **WHEN** a library test module declares `public intrinsic struct Window` or `public intrinsic struct Composition`
 - **THEN** the type checker emits `E4029` for each, saying that the compiler provides no intrinsic struct of that name
 
 #### Scenario: An intrinsic struct cannot be constructed
-- **WHEN** a workspace file declares `fun f() { val s = MutableState<Int>() }` or `fun g(r: WeakReference<MutableState<Int>>) { val (h) = r }`
-- **THEN** the type checker rejects each, saying that `MutableState` and `WeakReference` have no constructor and no fields
+- **WHEN** a workspace file declares `fun f() { val s = MutableState<Int>() }` or `fun g(r: MutableState<Int>) { val (h) = r }`
+- **THEN** the type checker rejects each, saying that `MutableState` has no constructor and no fields
 
 ### Requirement: The Compose Module
-`/prism/compose/runtime` MUST declare the composables `remember`, `key` and `currentComposer` as intrinsics, and in Prism: `Composition`, a `@Keeper` struct with a private handle and a drop hook disposing it; `composition`, `setContent` and `recompose`, annotated `@DrivesComposition`; `dump`; `RecomposeScope : Copy` over a private word, with `invalidate`; and `currentRecomposeScope`, annotated `@ExplicitGroupsComposable`.
+`/prism/compose/runtime` MUST declare the composables `remember`, `key` and `currentComposer` as intrinsics, and in Prism: `Composition`, a `@Keeper` struct with a private handle and a drop hook disposing it; `composition`, `setContent` and `recompose`, annotated `@DrivesComposition`, the first two taking their content by value; `dump`; `RecomposeScope : Copy` over a private word, with `invalidate`; and `currentRecomposeScope`, annotated `@ExplicitGroupsComposable`.
 
 #### Scenario: Signatures of the compose module
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
-- **THEN** it holds `@Keeper public struct Composition` with the private field `handle: Int`, `@DrivesComposition public fun composition(content: attached compose () -> Unit): Composition`, `@DrivesComposition public fun Composition.setContent(content: attached compose () -> Unit): Unit`, `@DrivesComposition public fun Composition.recompose(): Bool`, `public fun Composition.dump(): String`, `public intrinsic compose fun <T> remember(calculation: () -> T): T`, `public intrinsic compose fun key(value: Int, content: compose () -> Unit)`, `public intrinsic compose fun currentComposer(): Int`, `public struct RecomposeScope : Copy` with the private field `word: Int`, `public compose fun currentRecomposeScope(): RecomposeScope` and `public fun RecomposeScope.invalidate(): Unit`
+- **THEN** it holds `@Keeper public struct Composition` with the private field `handle: Int`, `@DrivesComposition public fun composition(content: compose () -> Unit): Composition`, `@DrivesComposition public fun Composition.setContent(content: compose () -> Unit): Unit`, `@DrivesComposition public fun Composition.recompose(): Bool`, `public fun Composition.dump(): String`, `public intrinsic compose fun <T> remember(calculation: () -> T): T`, `public intrinsic compose fun key(value: Int, content: compose () -> Unit)`, `public intrinsic compose fun currentComposer(): Int`, `public struct RecomposeScope : Copy` with the private field `word: Int`, `public compose fun currentRecomposeScope(): RecomposeScope` and `public fun RecomposeScope.invalidate(): Unit`
 
 #### Scenario: Members of a composition
 - **WHEN** a file declares `import /prism/compose/runtime`, `import /prism/core`, `fun Composition.recompose(): Bool = false` and `fun main() { val c = composition { }; println(c.recompose()) }`, and runs with `--check-allocations`
@@ -250,11 +250,11 @@ The compiler MUST ship `/prism/compose/ui`, `/prism/compose/foundation`, `/prism
 - **THEN** the first lists no file of `prism/compose/`, and the second lists `prism/compose/ui.prism`, `prism/compose/foundation.prism`, `prism/compose/layout.prism`, `prism/compose/material3.prism` and `prism/compose/runtime.prism`, which the UI base module imports for `currentComposer`, and not `prism/composer.prism`
 
 ### Requirement: The UI Handles and Node Functions Are Written in Prism
-`/prism/compose/ui` MUST declare, in Prism and with no intrinsic: `NodeId : Copy`, with `package` visibility, and `HandlerId : Copy`, public, each over a `package` word, a `HandlerId` being the word of a handler's handle and compared by it; the `package` composables `Node` and `LeafNode`, annotated `@ExplicitGroupsComposable`, which start node groups through the protocol; and `runApp`, annotated `@DrivesComposition`.
+`/prism/compose/ui` MUST declare, in Prism and with no intrinsic: `NodeId : Copy`, with `package` visibility, and `HandlerId : Copy`, public, each over a `package` word, a `HandlerId` being the word of a callback's registration and compared by it; the `package` composables `Node` and `LeafNode`, annotated `@ExplicitGroupsComposable`, which start node groups through the protocol; and `runApp`, annotated `@DrivesComposition`.
 
 #### Scenario: The public UI declarations
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/ui`
-- **THEN** it holds `@DrivesComposition public fun runApp` with the parameters `title: &String`, `width: Int` and `height: Int`, each with a default, and `content: attached compose () -> Unit`, and the public struct `HandlerId : Copy` with its `package` field `word`, and no `equals` operator of `HandlerId` and none of `NodeId`, `Node` and `LeafNode`, which are not public
+- **THEN** it holds `@DrivesComposition public fun runApp` with the parameters `title: &String`, `width: Int` and `height: Int`, each with a default, and `content: compose () -> Unit`, and the public struct `HandlerId : Copy` with its `package` field `word`, and no `equals` operator of `HandlerId` and none of `NodeId`, `Node` and `LeafNode`, which are not public
 
 #### Scenario: Calling runApp with its defaults
 - **WHEN** `fun main() { runApp { } }` runs with `import /prism/compose/ui` under `prism run --headless` with the script `dump`
@@ -263,28 +263,6 @@ The compiler MUST ship `/prism/compose/ui`, `/prism/compose/foundation`, `/prism
 #### Scenario: A handler id cannot be made by a program
 - **WHEN** a file importing `/prism/compose/ui` declares `fun forge(): HandlerId = HandlerId(1)` and `fun word(h: HandlerId): Int = h.word`
 - **THEN** the type checker emits `E4007` for the construction and for `word`, each naming the `package` field `word` of `prism/compose/ui`
-
-### Requirement: Intrinsic Struct Markers Are Unconditional
-The markers the catalog gives a generic intrinsic struct MUST hold for every type argument, unlike the conditional markers of declared generic structs: `WeakReference<MutableState<String>>` is `Copy`, and `MutableState<Int>` is not, although `Int` is.
-
-#### Scenario: A weak reference of a String state is Copy
-- **WHEN** `fun f(s: &MutableState<String>): Int { val r = s.weak(); val a = r; val b = r; return 1 }` is checked
-- **THEN** the file typechecks
-
-#### Scenario: A state of an Int is not Copy
-- **WHEN** `fun g(s: MutableState<Int>): Int { val a = s; val b = s; return 1 }` is checked
-- **THEN** the borrow checker emits `E5001` at the second `s`
-
-### Requirement: Capture Functions Are Library Declarations
-A `capture` function MUST be an intrinsic extension that the catalog lists as the capture function of its receiver's type, declared in that type's module, with a shared receiver, no parameters, no type parameters but its receiver's, and the result `WeakReference` of its receiver type. A type MUST have at most one. Any other `capture` declaration MUST be `E4029`. The compiler MUST find a type's capture function through its declarations, never by the type's name.
-
-#### Scenario: A capture function the catalog does not list
-- **WHEN** a library test module declares `public intrinsic capture fun String.weak(): WeakReference<String>`
-- **THEN** the type checker emits `E4029`, saying that the compiler provides no capture function for `String`
-
-#### Scenario: A capture function of the wrong shape
-- **WHEN** a library test module of `/prism/compose/runtime` declares `public intrinsic capture fun <T> MutableState<T>.weak(n: Int): WeakReference<MutableState<T>>`
-- **THEN** the type checker emits `E4029`, saying that a capture function takes no parameters
 
 ### Requirement: Library Names Are Imported
 A file MUST see a public function, extension, struct, enum or value of a library module only through an import of that module, as for a workspace module: no library module is imported implicitly. Without the import, a use MUST be reported as for any unknown name (`E4001`) or member (`E4006`), and an annotation naming such a struct or enum MUST be `E4001`, never an opaque type, each with help naming the import (diagnostics, "Unresolved Library Names Suggest Their Import").
@@ -357,11 +335,11 @@ A scenario of these specifications whose program uses a library function, extens
 - **THEN** `library/prism/collections.prism` declares `public fun <T> listOf(vararg elements: T): List<T> = elements` and passes its checks, the intrinsic catalog has no `listOf`, and the body of `f` is a call of `prism/collections::listOf<Int>` whose argument is a call of `builtin varargList<Int>` with the literals `1` and `2`
 
 ### Requirement: The State Declarations of the Compose Runtime Module
-`/prism/compose/runtime` MUST declare, as intrinsics, the structs `State<T>`, `MutableState<T>` and `WeakReference<T> : Copy`, the function `mutableStateOf`, the property `value` of `State<T>` and the writable property `value` of `MutableState<T>`, the member `update` of `MutableState<T>`, the capture functions `weak` of `State<T>` and of `MutableState<T>`, and the member `get` of `WeakReference<T>`; and, in Prism, the composable `SideEffect`, annotated `@ExplicitGroupsComposable`.
+`/prism/compose/runtime` MUST declare, as intrinsics, the structs `State<T>` and `MutableState<T>`, the function `mutableStateOf`, the property `value` of `State<T>` and the writable property `value` of `MutableState<T>`, and the member `update` of `MutableState<T>`; and, in Prism, the composable `SideEffect`, annotated `@ExplicitGroupsComposable`.
 
 #### Scenario: Signatures of the state declarations
 - **WHEN** `prism abi` prints the ABI of `/prism/compose/runtime`
-- **THEN** it holds `public intrinsic struct State<T>`, `public intrinsic struct MutableState<T>`, `public intrinsic struct WeakReference<T> : Copy`, `public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>`, `public intrinsic val <T> State<T>.value: T`, `public intrinsic var <T> MutableState<T>.value: T`, `public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T)`, `public intrinsic capture fun <T> State<T>.weak(): WeakReference<State<T>>`, `public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>`, `public intrinsic fun <T> WeakReference<T>.get(): (&T)?` and `public compose fun SideEffect(effect: attached () -> Unit): Unit`
+- **THEN** it holds `public intrinsic struct State<T>`, `public intrinsic struct MutableState<T>`, `public intrinsic fun <T> mutableStateOf(value: T): MutableState<T>`, `public intrinsic val <T> State<T>.value: T`, `public intrinsic var <T> MutableState<T>.value: T`, `public intrinsic fun <T> MutableState<T>.update(transform: (T) -> T)` and `public compose fun SideEffect(effect: &() -> Unit): Unit`, and no `WeakReference` or `weak`
 
 #### Scenario: State declarations are imported
 - **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val count = remember { mutableStateOf(0) }; SideEffect { } }` and `public fun counter(): MutableState<Int> = mutableStateOf(0)`
@@ -398,6 +376,13 @@ The members of the built-in types that `/prism/core` writes in Prism MUST behave
 #### Scenario: A file's own unit property shadows the import
 - **WHEN** a file declares `import /prism/compose/ui`, `import /prism/core`, `val Int.dp: Int get() = this * 2` and `fun main() { println(3.dp); println(4.sp.value) }`, and runs with `--check-allocations`
 - **THEN** stdout is `6` then `4`, and the exit status is 0
+
+### Requirement: Intrinsic Structs Have No Conditional Markers
+The markers the catalog gives a generic intrinsic struct MUST hold for every type argument, unlike the conditional markers of declared generic structs: `MutableState<Int>` is not `Copy`, although `Int` is.
+
+#### Scenario: A state of an Int is not Copy
+- **WHEN** `fun g(s: MutableState<Int>): Int { val a = s; val b = s; return 1 }` is checked
+- **THEN** the borrow checker emits `E5001` at the second `s`
 
 ## Design Rationale
 
@@ -438,7 +423,7 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **The library declares how a type is captured: `capture fun`** (D12, L5). `public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>` (and the same for `State<T>`) marks the function attached closures use to capture a value of the receiver's type; the type checker builds a table keyed by the receiver's type constructor from each module's declarations, so the capture pass never tests a type's name. The catalog checks the shape (`E4029`): one per type, a shared receiver, no parameters, no type parameters but the receiver's, a `WeakReference` result, in the type's module. Rejected: testing `IntrinsicStruct::MutableState` (what L5 forbids), a marker on the struct (markers take no arguments), an annotation (no attribute syntax).
+- **The library declares how a type is captured: `capture fun`** (D12, L5; superseded by `composable-arguments-outlive`, below). `public intrinsic capture fun <T> MutableState<T>.weak(): WeakReference<MutableState<T>>` (and the same for `State<T>`) marks the function attached closures use to capture a value of the receiver's type; the type checker builds a table keyed by the receiver's type constructor from each module's declarations, so the capture pass never tests a type's name. The catalog checks the shape (`E4029`): one per type, a shared receiver, no parameters, no type parameters but the receiver's, a `WeakReference` result, in the type's module. Rejected: testing `IntrinsicStruct::MutableState` (what L5 forbids), a marker on the struct (markers take no arguments), an annotation (no attribute syntax).
 
 Decisions from `explicit-library` (review item A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: the library's sources in a visible top-level directory, imported from any workspace as `/prism/...`, explicit imports everywhere and no prelude, to be revisited after seeing the result, built-in types and their members everywhere; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
@@ -489,3 +474,7 @@ Decisions from `layout-primitive` (item 11a of the review round; planned autonom
 Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "an `Rc` should really just be a shared reference, mutable or not depends on the referenced struct fields", and capturing a shared value takes a share automatically; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
 - **`Rc` is a built-in type name** (D1), in scope everywhere without an import like `Heap` and `List`, with no library declaration.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Callbacks as function references; `Modifier` a keeper** (D12, D14). Every `attached` parameter of the library became `&F`; `WeakReference`, `weak()`, `get()` and capture functions were removed; `composition`, `setContent` and `runApp` take content by value; `Modifier` is `@Keeper`, so the modifier factories stay plain functions.

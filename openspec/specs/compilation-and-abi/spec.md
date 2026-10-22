@@ -415,11 +415,11 @@ Phase 1 MUST record whether a function type in an exported signature has a recei
 - **THEN** the ABI records two distinct functions, and the exported ABI hash is the same in both orders
 
 ### Requirement: Intrinsic Structs in the ABI
-An exported intrinsic struct MUST be an ABI entry with its name, type parameters and markers, marked intrinsic, covered by the ABI hash and shown by `prism abi` with its modifier (`public intrinsic struct WeakReference<T> : Copy`). Its layout MUST NOT be part of the ABI: it comes from the compiler, whose version every artifact key holds.
+An exported intrinsic struct MUST be an ABI entry with its name, type parameters and markers, marked intrinsic, covered by the ABI hash and shown by `prism abi` with its modifier (`public intrinsic struct MutableState<T>`). Its layout MUST NOT be part of the ABI: it comes from the compiler, whose version every artifact key holds.
 
 #### Scenario: The ABI of the compose module
 - **WHEN** the ABI of `/prism/compose/runtime` is extracted
-- **THEN** it holds `public intrinsic struct State<T>`, `public intrinsic struct WeakReference<T> : Copy` and `public intrinsic compose fun <T> remember(calculation: () -> T): T`, and removing the `Copy` marker of `WeakReference` changes the module's ABI hash
+- **THEN** it holds `public intrinsic struct State<T>`, `public intrinsic struct MutableState<T>` and `public intrinsic compose fun <T> remember(calculation: () -> T): T`, and removing the struct `State` changes the module's ABI hash
 
 ### Requirement: Companion Values in the ABI
 A public struct and its public companion value MUST both be exported, as two symbols with one name: the struct with its definition and the value with its declared type. Adding, removing or retyping the companion value MUST change the file's ABI hash.
@@ -431,17 +431,6 @@ A public struct and its public companion value MUST both be exported, as two sym
 #### Scenario: Adding a companion value changes the ABI hash
 - **WHEN** `public val Gap: Gaps = Gaps(Gap(0))` is added to a file that declares `public struct Gap` and `public struct Gaps`
 - **THEN** the file's ABI hash changes
-
-### Requirement: Attached Parameters and Capture Functions in the ABI
-Phase 1 MUST record whether each parameter of an exported function, and each parameter of every function type in an exported signature, is `attached`, and whether an exported intrinsic function is a capture function, and the ABI hash MUST cover both, so an importer obtains what the exporter declared and is checked again when one changes.
-
-#### Scenario: Attached parameters round-trip
-- **WHEN** `lib/ui.prism` exports `public fun button(onClick: attached () -> Unit): Int` and `app/main.prism` imports `/lib/ui` and declares `fun f(count: &MutableState<Int>): Int = button { count.value += 1 }`
-- **THEN** `prism abi lib/ui.prism` shows `onClick: attached () -> Unit`, and `prism check app/main.prism` passes, the closure capturing `count` through a weak handle
-
-#### Scenario: Marking a parameter attached changes the hashes
-- **WHEN** an exported `public fun store(f: escaping () -> Unit): Int` becomes `public fun store(f: attached () -> Unit): Int`
-- **THEN** the file's ABI hash changes, and an importing file is checked again
 
 ### Requirement: Member Modules Are Inputs of Every Workspace File
 Phase 2 of a workspace file MUST see the ABIs of its direct imports and, after them, the members of the built-in types that the member module `/prism/core` declares (`standard-library`, "Built-In Types and Their Members Need No Import"), and nothing else of the library. Instances of the generic members it calls MUST be planned for the program as those of an import's generics, whether or not the file imports `/prism/core`. Phase 2 of a library file MUST see only the ABIs of its direct imports.

@@ -998,50 +998,6 @@ Importing a module MUST bring a public struct and its public companion value und
 - **WHEN** `lib/shape.prism` declares `public struct Size : Copy { val w: Int }`, `public struct Sizes : Copy { val Zero: Size }` and `public val Size: Sizes = Sizes(Size(0))`, and `app/main.prism` imports `/lib/shape` and declares `fun main() { val s: Size = Size.Zero; println(s.w + Size(2).w) }`
 - **THEN** `prism run app/main.prism` prints `2`
 
-### Requirement: Attached Parameters Are Part of Function Types
-Whether a function type is `attached` MUST be part of the type, written before a parameter's type and rendered `attached () -> Unit`, also inside another function type (`(attached () -> Unit) -> Unit`). A function type whose parameter is `attached` MUST NOT convert in place to one where it is not, `escaping` included, nor the reverse: their representations differ. A named function or variant constructor MAY still convert, its adapter lending an attached argument to a plain parameter.
-
-#### Scenario: Attached parameters in conversions
-- **WHEN** `fun runNow(f: () -> Unit) { f() }`, `fun keepIt(f: attached () -> Unit) {}`, `fun store(f: escaping () -> Unit) {}`, `fun register(r: (attached () -> Unit) -> Unit) {}` and `fun registerEscaping(r: (escaping () -> Unit) -> Unit) {}` are declared, and `fun f() { register(runNow); register(keepIt) }`, `fun h() { register(store) }`, `fun k() { registerEscaping(keepIt) }` and `fun m() { val g: (() -> Unit) -> Unit = runNow; register(g) }` are checked
-- **THEN** the type checker accepts `f`, emits `E4004` for `h`, saying that `(escaping () -> Unit) -> Unit` is not assignable to `(attached () -> Unit) -> Unit`, and for `k`, saying that `(attached () -> Unit) -> Unit` is not assignable to `(escaping () -> Unit) -> Unit`, and emits `E4004` at `g` in `m`, with help suggesting `{ x -> g(x) }`
-
-#### Scenario: An escaping value given to an attached parameter
-- **WHEN** `fun keepIt(f: attached () -> Unit) {}` is declared and `fun g(h: escaping () -> Unit) { keepIt(h) }` is checked
-- **THEN** the file passes `prism check`
-
-### Requirement: Attached Function Types Are Copy Handles
-A value of an `attached` function type MUST be `Copy`: copying it copies a handle naming the same closure, and a local initialized from one MUST take its type. `==` and `!=` over two attached values MUST compare their handles: two values are equal when one was copied from the other or both come from one registration.
-
-#### Scenario: Copying an attached parameter
-- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun twice(onClick: attached () -> Unit) { val again = onClick; keep(onClick); keep(again); onClick(); again() }` is checked and its typed tree dumped
-- **THEN** the file passes `prism check`, and the local `again` has the type `attached () -> Unit`
-
-#### Scenario: Comparing attached values
-- **WHEN** `fun same(a: attached () -> Unit, b: attached () -> Unit): Bool = a == b` is declared and `fun f(onClick: attached () -> Unit): Bool = same(onClick, onClick)` is checked
-- **THEN** the file passes `prism check`
-
-### Requirement: Function Values Are Attached Where an Attached Parameter Takes Them
-A closure literal, a named function or variant constructor, or an owned function value (an `escaping` parameter, a call's result, a moved local) given to an `attached` parameter MUST be attached there by a coercion that registers it. A function value that may hold a borrow MUST stay `E5007` there. The default value of an `attached` parameter MUST be attached at the call, as an argument is.
-
-#### Scenario: Function values attached at a call
-- **WHEN** `fun keep(f: attached () -> Unit) {}`, `fun hello() { println("hello") }` and `fun make(): () -> Unit = { println("made") }` are declared and `fun f(h: escaping () -> Unit) { keep { println("a") }; keep(hello); keep(make()); keep(h) }` is checked and its typed tree dumped
-- **THEN** the file passes `prism check`, and each argument of `keep` is an `attach` coercion to `attached () -> Unit`
-
-#### Scenario: A borrowing function value is not attached
-- **WHEN** `fun keep(f: attached () -> Unit) {}` is declared and `fun f(g: () -> Unit) { keep(g) }` is checked
-- **THEN** the borrow checker emits `E5007`, saying that the parameter `g` cannot escape
-
-#### Scenario: A default value attached at the call
-- **WHEN** `fun keep(f: attached () -> Unit = { println("default") }) { f() }` is declared and `fun main() { keep(); keep { println("given") } }` runs with `--check-allocations`
-- **THEN** stdout is `default` and then `given`, and the exit status is 0
-
-### Requirement: Attached Values Are Lent to Plain Parameters
-An attached value given to a plain function parameter, neither `escaping` nor `attached`, MUST be lent as a value of the plain function type that calls the attached value's closure. Given to an `escaping` parameter it MUST be rejected with `E5010` (references, "Attached Function Values Stay Attached").
-
-#### Scenario: Lending an attached value
-- **WHEN** `fun runNow(f: () -> Unit) { f() }` is declared and `fun g(onClick: attached () -> Unit) { runNow(onClick); runNow(onClick) }` is checked
-- **THEN** the file passes `prism check`
-
 ### Requirement: Constructions Omit Fields With Defaults
 A struct construction MUST bind its arguments to fields as a call binds arguments to parameters: positional arguments in field order, then named ones, then a trailing lambda to the last field. A field left unset MUST take its default value, and one without a default MUST be reported missing (`E4004`).
 
@@ -1088,6 +1044,17 @@ A call `Rc(value)` MUST construct an `Rc<T>` holding `value`, where `T` is the c
 #### Scenario: Rc types are invariant
 - **WHEN** `fun f(r: Rc<Int>): Rc<Int?> = r` is checked
 - **THEN** the type checker emits `E4005`, with help suggesting that the share be built as an `Rc<Int?>`
+
+### Requirement: Composable Callbacks Are Function References
+A callback parameter of a composable MUST be a shared reference to a function type (`onClick: &() -> Unit`), nullable or not: a `Copy` value called, copied, forwarded and captured like any reference. A closure, function name, variant constructor or owned function value given to one MUST be checked against the referent's function type and kept by the composition. A by-value function parameter MUST be an owned value used during the call.
+
+#### Scenario: A callback forwarded and shared
+- **WHEN** `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Row(onRemove: &() -> Unit, content: compose () -> Unit) { content(); Button(onClick = onRemove) }` are declared and `compose fun Item(onRemove: &() -> Unit) { Row(onRemove) { Button(onClick = onRemove); Button(onClick = { onRemove(); onRemove() }) } }` is checked
+- **THEN** the file typechecks: `onRemove` is copied into each argument and each capture
+
+#### Scenario: A function name given as a callback
+- **WHEN** `fun hello() { println("hello") }` and `compose fun Button(onClick: &() -> Unit) { onClick() }` are declared and `fun main() { val c = composition { Button(onClick = hello) } }` runs with `--check-allocations`
+- **THEN** stdout is `hello`, and the exit status is 0
 
 ## Design Rationale
 Decisions from `type-checker-core` and `resolve-nominal-type-annotations`:
@@ -1211,7 +1178,7 @@ Decisions from `ui-toolkit` (planned on 2026-10-18 and revised on 2026-10-19 by 
 
 Decisions from `owned-state` (review items A2′, A2‴ and L5 of A4, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: `MutableState<T>` an owning state object as in Compose, no stale-state errors in UI code, weak capture declared by the library; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
 
-- **`attached` in function types converts contravariantly** (D9). A function type converts to one where an unmarked parameter is `attached`, or an `attached` one `escaping`, and nothing else converts; `MutableState<T>` converts to `State<T>` by value and behind a shared reference, keeping the representation (D5). `remember`'s result is typed by the catalog's rule: a copy of a `Copy` value, else a shared borrow (D6).
+- **`attached` in function types converts contravariantly** (D9; superseded by `composable-arguments-outlive`, below). A function type converts to one where an unmarked parameter is `attached`, or an `attached` one `escaping`, and nothing else converts; `MutableState<T>` converts to `State<T>` by value and behind a shared reference, keeping the representation (D5). `remember`'s result is typed by the catalog's rule: a copy of a `Copy` value, else a shared borrow (D6).
 
 Decisions from `operator-conventions` (planned autonomously on 2026-10-20 for part L1 of the review's agreed item A4, refined while implementing and reviewing the change, and logged in `docs/decisions-for-review.md`; the conventions themselves are in `operators`):
 
@@ -1226,7 +1193,7 @@ Decisions from `field-visibility` (item 10b of the review round, the language pr
 - **`Unit` for block bodies, never inferred from `return`** (`unit-return-inference` D1, D3, D5). A block body, or a library declaration's missing one, returns `Unit` at every visibility, the same signature as with `: Unit` written; the type checker gives it one branch of the signature match, at no cost. `return x` with a non-`Unit` `x` in such a body is `E4005`, with help naming the type to declare, instead of inferring the type from `return` statements (Kotlin does not either) or a new code. The help is given outside closures only, whose `return` has its own expected type.
 - **`E4011` stays for exported expression bodies** (`unit-return-inference` D4). Phase 1 reports them as `E3001` first, but the type checker also runs without Phase 1 (its tests, a future LSP), where it must not infer a type no ABI could carry. Retiring the code, or one code for both stages, were rejected.
 
-Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`):
+Decisions from `shareable-handlers` (review items C1 and C5, agreed with the user on 2026-10-20 in `docs/milestone-2-review-notes.md`: handler (`attached`) function values as `Copy` handles into a composition-owned handler table, owned by the group that made them, environments freed when it leaves; the rest decided while proposing, implementing and reviewing the change, and logged in `docs/decisions-for-review.md`): Superseded by `composable-arguments-outlive`, below, which made callbacks function references the composition keeps and removed `attached` values and kept lambdas; kept as history.
 
 - **`attached` is part of the function type** (D1). `attached () -> Unit` is a type of its own, `Copy`, one word naming a handler; the flag is written where `attached` was (before a parameter's type) and inferred for locals and captures, and the parameter keeps its `attached` kind for the passes that ask where a value goes. Rejected: a binding mode beside the type (every copy, capture and kept slot would carry it), `Copy` function values with `Copy` environments (a `String` capture could not be shared, and each copy's lifetime would be its holder's), plain function-typed composable parameters attached by default (a later sugar for the user). Cost: a flag compared with the type's other flags.
 - **Attached values are made only at `attached` parameters** (D2). A closure, named function, variant constructor or owned function value given to one is wrapped in an `attach` coercion; a borrowing value stays `E5007`; a default value is generated as a plain value and attached at the call. A local of attached type is always a copy. Rejected: `attached` on local declarations (an owner of its own outside composables; addable later).
@@ -1243,3 +1210,7 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 
 - **`Rc<T>` is a built-in type like `Heap<T>`** (D1). Reserved name (`E4010`, `E4001` without a call), constructed by `Rc(value)` with `Heap`'s checking, invariant, borrow-free type argument. Rust-backed because there is no `unsafe` layer to write it in Prism. Rejected: a library struct; the name `Shared<T>`.
 - **`==` compares contents** (D3), as for `Heap<T>` and Kotlin's `==`; identity comparison (`===`) is a follow-up.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **Function references replace `attached` function types** (D7, D14, user direction). A callback parameter is `&F` for a function type `F`, `Copy` as every shared reference; `attached`, its conversions and plain views are gone, and weak captures with them.

@@ -60,7 +60,7 @@ The todo app MUST hold its items in a remembered state holder `TodoList`: a `Mut
 - **THEN** the dump shows no row and `0 left`
 
 ### Requirement: Rows Toggle and Remove Their Item
-Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, through the holder's `toggle`, and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onToggle, onRemove)`, given its item and two `attached` callbacks that the screen makes and the row forwards to its checkbox and its `Remove` button from inside its row's content.
+Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its title and a `Remove` button. The checkbox MUST write only the item's own done state, through the item's own `toggle` (`onCheckedChange = { todo.toggle() }`), and `Remove` MUST remove the item, keeping the others in order. A row MUST be `TodoRow(todo, onRemove)`, given its shared item and a function-reference callback that the screen makes and the row forwards to its `Remove` button from inside its row's content.
 
 #### Scenario: Toggling an item back
 - **WHEN** the session `toggling-an-item-back` adds `Milk`, runs `click checkbox 1`, `dump`, `click checkbox 1` and `dump`
@@ -71,7 +71,7 @@ Each item MUST be shown in a row of a `Checkbox` showing whether it is done, its
 - **THEN** the dump shows the rows `Milk` and `Bread`, the text field reading `x` and `2 left`, and the session passes the allocation check
 
 ### Requirement: Filtering Items
-The todo app MUST show the buttons `All`, `Active` and `Done`, the selected one disabled. `All` MUST show every item, `Active` the items not done and `Done` the done items, in their order, without changing the items. The buttons MUST be `FilterRow(selected, onSelect)`, which makes them in one loop over the filters, each button's handler calling the one `attached` callback `onSelect` the row was given.
+The todo app MUST show the buttons `All`, `Active` and `Done`, the selected one disabled. `All` MUST show every item, `Active` the items not done and `Done` the done items, in their order, without changing the items. The buttons MUST be `FilterRow(selected, onSelect)`, which makes them in one loop over the filters, each button's handler calling the one function-reference callback `onSelect` the row was given.
 
 #### Scenario: Filtering by state
 - **WHEN** the session `filtering-by-state` adds `Milk`, `Eggs` and `Bread`, checks `Eggs`, and runs `click "Active"`, `dump`, `click "Done"`, `dump`, `click "All"` and `dump`
@@ -89,7 +89,7 @@ Each row MUST be composed in `key(todo.id)`, so that removing or filtering out a
 - **THEN** in the second dump, the rows of `Eggs` and `Bread` and their checkbox, text and button nodes have the numbers they had in the first
 
 ### Requirement: The Examples Hoist Their State
-Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and `attached` callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(todos, onAdd, onToggle, onRemove)`, given the holder's items and callbacks that call the holder's functions, with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(todos)`.
+Every composable under `examples/` MUST take values (`T`, `&T`, or model objects that hold their own states) and function-reference callbacks, never a `State` or a `MutableState`, as Compose hoists state. The todo app's screen MUST be `TodoScreen(list)`, given the remembered holder, whose items are shared (`List<Rc<Todo>>`), with the draft and the selected filter remembered in the screen; the count of items left MUST be `LeftCount(list)`.
 
 #### Scenario: The examples' composables take no state
 - **WHEN** the tests parse every `compose fun` declared in a `.prism` file under `examples/` or in a session's reload copy of one (`<name>.prism.v<n>`), whatever its visibility
@@ -159,8 +159,8 @@ The benchmark MUST report when the todo app's first frame is ready after `prism 
 - **WHEN** the same benchmark runs `prism run --frame-stats --headless examples/apps/todo/main.prism` twenty times without the cache and twenty times with it
 - **THEN** it reports the median `first frame ready ... after start` of each, and, with `PRISM_ASSERT_TIMING=1`, passes only if both are under their targets
 
-### Requirement: Rows Recompose Only When Their Item Changes
-Over the 1,000 items of `large.prism`, toggling an item MUST rerun only that item's row and the count of items left, typing into the text field MUST rerun the screen and skip every row, and adding an item MUST rerun every row once and then skip them again, as `dump recompositions` shows.
+### Requirement: Rows Rerun Only for Their Own Item
+Over the 1,000 items of `large.prism`, toggling an item MUST rerun only that item's row and the count of items left, typing into the text field MUST rerun the screen and skip every row, and adding an item MUST run only the new item's row, the others keeping their shared items and skipping, as `dump recompositions` shows.
 
 #### Scenario: Toggling one of a thousand items recomposes its row
 - **WHEN** the session `toggling-one-of-a-thousand-items-recomposes-its-row` runs `large.prism` with `dump recompositions`, `click checkbox 2` and `dump recompositions`
@@ -170,9 +170,9 @@ Over the 1,000 items of `large.prism`, toggling an item MUST rerun only that ite
 - **WHEN** the session `typing-into-the-field-of-a-thousand-items-skips-every-row` runs `large.prism` with `click textfield`, `dump recompositions`, `type "a"` and `dump recompositions`
 - **THEN** the second section lists `ran 1 skipped 0` for `TodoScreen` and `ran 0 skipped 1000` for `TodoRow`, and no other composable that ran
 
-#### Scenario: Adding an item to a thousand recomposes every row once
-- **WHEN** the session `adding-an-item-to-a-thousand-recomposes-every-row-once` runs `large.prism` with `click textfield`, `type "x"`, `dump recompositions`, `click "Add"`, `dump recompositions`, `click textfield`, `type "y"` and `dump recompositions`
-- **THEN** the second section lists `ran 1001 skipped 0` for `TodoRow`, and the third `ran 0 skipped 1001`
+#### Scenario: Adding an item to a thousand runs only its row
+- **WHEN** the session `adding-an-item-to-a-thousand-runs-only-its-row` runs `large.prism` with `click textfield`, `type "x"`, `dump recompositions`, `click "Add"`, `dump recompositions`, `click textfield`, `type "y"` and `dump recompositions`
+- **THEN** the second section lists `ran 1 skipped 1000` for `TodoRow`, and the third `ran 0 skipped 1001`
 
 ## Design Rationale
 
@@ -210,3 +210,7 @@ Decisions from `hoisted-state` (review item C8's decisions (a), (b) and (d), agr
 - **The root reruns when the list changes** (D5). The roots read `list.items.value`, so an add or a remove also reruns `TodoApp` or `LargeTodoApp` once, as Compose does when a root reads hoisted state; toggles and typing never rerun it, and every count the 1,000-item scenarios name is unchanged. Rejected: the screen taking the holder (D1), a provider lambda for the list.
 - **The reference counter takes a value** (D6). `examples/run/compose/counter.prism` is `Counter(count: Int)` and `CounterLabel(count: Int)`: the composition's content reads the state and passes its value, so two clicks rerun the counter and its label with the new count while the title skips, and the output is unchanged. It takes no `onIncrement`, since the reference program has no input to call it; the click stays the ordinary function `clicker`, whose weak reference shows a handler kept outside a composition. Rejected: an unused `onIncrement`, a `SideEffect` calling it.
 - **Reload copies are example sources** (review). The sessions' reload copies (`<name>.prism.v<n>`) are checked with the `.prism` files, since a hot-reload session swaps them in.
+
+Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
+
+- **The todo app shares its items** (D15). `items: MutableState<List<Rc<Todo>>>`, the screen takes the holder since a state's value is not durable, rows toggle their item in place (`{ todo.toggle() }`), and adding an item runs only its row, the others keeping their shares. `TextField(value = draft.value.clone(), ...)` until `library-state`.
