@@ -491,7 +491,15 @@ impl Escapes<'_> {
                 .holds(state, place.local)
                 .iter()
                 .any(|item| match item {
-                    Item::Loan(loan) => !self.tracks_loans(&self.borrows.loans[*loan].place),
+                    // Only the loans of the keeper itself say where it is held; the loans it
+                    // holds (a borrow its first content took) are tracked with it.
+                    Item::Loan(loan) => {
+                        let place = &self.borrows.loans[*loan].place;
+                        places::contains_keeper(
+                            &place.ty(self.body, &self.file.types),
+                            &self.file.types,
+                        ) && !self.tracks_loans(place)
+                    }
                     Item::Input(_) => false,
                 });
             if !untracked {

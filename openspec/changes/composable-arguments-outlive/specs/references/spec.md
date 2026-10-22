@@ -25,6 +25,10 @@ In the content of a composition (a closure given to `composition`, `setContent` 
 - **WHEN** `struct Item { val id: Int, val title: String }` and `compose fun Show(i: &Item, t: &MutableState<Int>) { println("${i.title} ${t.value}") }` are declared and `fun main() { val item = Item(1, "a" + "b"); val t = mutableStateOf(0); val c = composition { Show(item, t) }; t.value = 1; println(c.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `ab 0`, `ab 1` and `true`, one per line, and the exit status is 0
 
+#### Scenario: A composable's own local captured by a composition's content is still moved
+- **WHEN** `compose fun Show(s: &String) { }` and `compose fun Hook(onCall: &() -> Unit) { }` are declared and `compose fun A(n: Int) { val s = "number $n"; Show(s); Hook(onCall = { val c = composition { println(s) } }) }` is checked
+- **THEN** the borrow checker emits `E5001` at `s` in the content: `s` is durable inside the content only, so `Show(s)` moves it into the composition
+
 ### Requirement: Arguments Reached Through an Rc Keep a Share
 A reference argument that is not durable, but whose path dereferences an `Rc` after its last step that is not durable and is durable from there on, MUST be passed as the contents of a share the composition keeps for the call: the group open at the call MUST keep a share of that `Rc` until the call runs again with another one, released at the end of that pass, and keep the same share when the call runs again with a share of the same allocation.
 
@@ -48,7 +52,7 @@ A reference argument of a composable call that is not durable, not reached throu
 
 #### Scenario: An element of a state's list rejected
 - **WHEN** `struct Todo { val id: Int, val title: String }` and `compose fun Row(t: &Todo) { }` are declared and `compose fun Rows(items: &MutableState<List<Todo>>) { for (t in items.value) { Row(t) } }` is checked
-- **THEN** the type checker emits `E4037` at `t` in `Row(t)`, saying that the argument for `t` may not outlive `Row`, labelling the value of the state `items`, with help suggesting `List<Rc<Todo>>`, passing `items`, or a clone
+- **THEN** the type checker emits `E4037` at `t` in `Row(t)`, saying that the argument for `t` may not outlive `Row`, labelling the value of the state `items`, with help suggesting `List<Rc<Todo>>` or passing `items`, and no clone, since `Todo` is not `Clone`
 
 #### Scenario: A var field and a field of a local rejected
 - **WHEN** `struct Box { var title: String, val name: String }` and `compose fun Label(s: &String) { }` are declared and `compose fun A(b: &Box) { Label(b.title) }` and `compose fun B() { val b = Box("a", "b"); Label(b.name) }` are checked
@@ -70,7 +74,7 @@ A function value given to a function-reference parameter of a composable, and a 
 - **THEN** the file typechecks: the closure given to the plain function `clickable` is kept by `Card`'s group and captures a pointer to `model`
 
 ### Requirement: Values Built From Callbacks Hold Them
-A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
+A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. It MUST also hold what a function value it is given by value, or is called through, borrows. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
 
 #### Scenario: A remembered modifier with a callback rejected
 - **WHEN** `compose fun A() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.clickable { c.value += 1 } } }` and `compose fun B(onClick: &() -> Unit) { val m = remember { Modifier.clickable(onClick = onClick) } }` are checked, importing the toolkit
@@ -79,6 +83,18 @@ A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST h
 #### Scenario: A helper forwarding a callback into a modifier
 - **WHEN** `fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)` and `fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }` are checked, importing the toolkit
 - **THEN** the borrow checker accepts `selectable`, whose result is tied to `onSelect`, and emits `E5008` for `wrapped`, which returns a borrow of its own closure
+
+#### Scenario: A modifier given by reference is moved into the composition
+- **WHEN** `compose fun Card(m: &Modifier, t: &MutableState<Int>) { println("card ${t.value}"); Box(modifier = m) { } }` and `compose fun Screen() { val t = remember { mutableStateOf(0) }; val m = Modifier.size(50.dp).padding(3.dp); Card(m, t); Box(modifier = Modifier.size(20.dp).clickable { t.value += 1 }) { } }` run headless through `runApp { Screen() }` under `--check-allocations`, with the script `click 10 10` and `dump tree`
+- **THEN** stdout is `card 0`, `card 1` and a tree whose first box shows `size(50x50) padding(3)`, and the exit status is 0: the local `m` is moved into the composition, so `Card` restarted alone reads the kept modifier, not the screen's ended frame
+
+#### Scenario: A modifier holding a local's callback rejected
+- **WHEN** `compose fun Card(m: &Modifier) { Box(modifier = m) { } }` and `compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }` are declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; Card(Modifier.clickable(onClick = cb)) }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; val m = Modifier.clickable(onClick = cb); Show(onShow = { m }) }` are checked, importing the toolkit
+- **THEN** the type checker emits `E4037` in `A` at the modifier given to `Card` and in `B` at the capture of `m`, each labelling the local `cb`, with help to write the callback in the call that makes the modifier or take it as a function reference parameter
+
+#### Scenario: A modifier made through a function value rejected
+- **WHEN** `fun make(f: () -> Modifier): Modifier = f()` is declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; val f: () -> Modifier = { Modifier.clickable(onClick = cb) }; Box(modifier = f()) { } }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; Box(modifier = make { Modifier.clickable(onClick = cb) }) { } }` are checked, importing the toolkit
+- **THEN** the type checker emits `E4037` at the modifier of each `Box`, labelling the local `f` in `A` and the capture of `cb` in `B`, locals of the composable that end with its call
 
 ### Requirement: Compositions Hold the Borrows of Their Content
 A closure given to a by-value function parameter of a `@DrivesComposition` function MUST own its environment and MAY hold borrows, which the keeper the call returns or writes through MUST hold, checked as any borrow (`E5003`, `E5005`, `E5006`, `E5008`). A keeper holding borrows stored in a field, payload, box, list, state or top-level value, or passed to a generic or `escaping` parameter, MUST be `E5007`.
@@ -90,6 +106,10 @@ A closure given to a by-value function parameter of a `@DrivesComposition` funct
 #### Scenario: A composition returned with the content it was given
 - **WHEN** `fun show(): Composition = composition { println("shown") }` and `fun watch(s: &MutableState<Int>): Composition = composition { println(s.value) }` are declared and `fun main() { val c = show(); println(c.recompose()); val s = mutableStateOf(1); val w = watch(s); s.value = 2; println(w.recompose()) }` runs with `--check-allocations`
 - **THEN** stdout is `shown`, `false`, `1`, `2` and `true`, one per line, and the exit status is 0
+
+#### Scenario: New content holding borrows given to a composition in a local
+- **WHEN** `compose fun Show(s: &String) { println(s) }` is declared and `fun main() { val a = "x" + "y"; val b = "z" + "w"; val c = composition { Show(a) }; c.setContent { Show(b) }; println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `xy`, `zw` and `false`, one per line, and the exit status is 0: the composition in a local holds the borrows of both contents
 
 #### Scenario: Storing a composition that holds borrows rejected
 - **WHEN** `struct App { val c: Composition }` is declared and `fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }` is checked

@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Show(s: &String) { println(s) }
+fun main() {
+    val a = "x" + "y"
+    val b = "z" + "w"
+    val c = composition { Show(a) }
+    c.setContent { Show(b) }
+    println(c.recompose())
+}
