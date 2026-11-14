@@ -19,6 +19,16 @@ Read this fully before starting. You are one step of a long, owner-led effort to
 - **Disk and machine:** build only in the repository's `target/`; no extra worktrees or target directories. Delete stale files in `target/debug/deps` if disk gets tight. Measure timings only on an idle machine (check `top -l 1 -o cpu | head -15`); another project of the user's may load the CPU, so rerun before believing a regression.
 - **Windows:** use headless runs and the opt-in window tests (`PRISM_WINDOW_TESTS=1`). Short deliberate window runs are fine; close every window you open.
 
+## Working in a worktree
+
+When the orchestrator starts you in your own git worktree (your prompt says so), the shared checkout at `/Users/jdemeulenaere/Development/lang` is only where finished work is merged:
+
+- Commit on the worktree's branch and build in the worktree's own `target/`. Build only what you need (the debug tests, and a release binary when you measure).
+- **Merge after each task group that is green, not only at the end**, so that others meet your changes early: `git rebase main` in the worktree (resolve conflicts, rerun `cargo test --workspace`), then `git -C /Users/jdemeulenaere/Development/lang merge --ff-only <your branch>`.
+- If the merge is refused because `main` moved, rebase and test again. If it is refused because the shared checkout has local changes to the same files (another agent's uncommitted work), wait a few minutes and retry; never stash, restore or discard them.
+- Rebasing your own unmerged branch is not rewriting history. Never rebase or amend what is already on `main`.
+- When your last merge is in, delete your worktree's `target/` directory to free the disk.
+
 ## Decisions
 
 - Record each decision in the change's `design.md`, with rejected alternatives and costs. At archive, promote the ones worth keeping to the spec's `rationale.md` (beside its `spec.md`; read only to research why a decision was made).

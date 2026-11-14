@@ -65,8 +65,8 @@ Prism is production ready when every gate holds and is checked by something that
 | Phase | What | Status |
 |---|---|---|
 | 0 | Foundations for a long run: plan and brief in the repository, CI, parallel tests, smaller documents | done (2026-11-14); CI has not run yet, since nothing is pushed |
-| 1 | The memory model: automatic sharing ([design](design/memory-model.md), D-004), migrated in stages 0 to 7 | stage 0 done 2026-11-14; stage 1 in progress |
-| 2 | Language for apps: classes, interfaces, smart casts, collections, strings, errors | not started |
+| 1 | The memory model: automatic sharing ([design](design/memory-model.md), D-004), migrated in stages 0 to 7 | stages 0 and 1 done (2026-11-15); stage 2 starting |
+| 2 | Language for apps: Kotlin's surface ([design](design/surface.md), D-007), classes, interfaces, smart casts, collections, strings, errors | in progress: `kotlin-format` and `kotlin-spellings` archived; packages and smart casts being implemented |
 | 3 | Toolkit and asynchronous code: scrolling, lazy lists, text, theming, effects, animation, images, accessibility | not started |
 | 4 | Shipping: ahead-of-time builds, packaging, platforms, a GPU renderer if the frame gate needs it | not started |
 | 5 | Tooling: language server, test runner, documentation | not started |
@@ -86,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-15, stage 1 done.** `object-headers` is archived: every share has the 16-byte header and a type descriptor, release is iterative, leak reports name the type, the creation site and cycles, and the runtime table for foreign code exists. A share taken and dropped costs 0.57 ns (1.09 before) and an object constructed and dropped 3.34 ns (3.65 before). The type checker's 15,000-line file is split into 20 modules, with the ownership rules isolated. `packages-and-imports` and `smart-casts` are being implemented; `uniform-words` opens stage 2. New implementers work in their own worktrees and merge when green, because the shared checkout stopped compiling under three concurrent implementers.
 - **2026-11-14, stage 0 done.** The pool allocator is archived (an allocate and free pair 15.3 ns to about 3 ns; cold start to `main` 49 ms to 38 ms; clean under Miri and the address and thread sanitizers). Errors are decided (D-010). The surface packets `kotlin-format` and `kotlin-spellings` are archived, and `prism fmt` matches Android Studio's formatter on the six paired samples but for one rule. `object-headers` (stage 1) is being implemented.
 - **2026-11-14, generics and spikes.** Generic code is compiled once over a uniform word (D-009). The stage 0 spikes on today's compiler: with every model shared, the 1,000 rows still skip and a toggle reruns one row; ordinary app structures do not leak, but callbacks stored in the view model they capture, parent links and a callback in a state do, so the collector must ship in the first release; closures that hold shares must be built in the frame and promoted on store, or a typing frame allocates 1,005 times instead of 4. The paced frame benchmark is too noisy to gate on and needs a new method before stage 4.
 - **2026-11-14, designs accepted.** The surface (D-007: Kotlin's rules, a written type on what other files use, UTF-8 strings with Kotlin's semantics) and Rust interoperability (D-008: native, direct calls, `#[prism::export]`). The generics representation is under study. The `object-headers` packet (stage 1) is proposed.
