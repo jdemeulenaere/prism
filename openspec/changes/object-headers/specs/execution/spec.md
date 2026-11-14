@@ -34,6 +34,27 @@ Under `--check-allocations`, objects still live when `main` returns MUST be list
 - **WHEN** a Rust test of the runtime leaves live, under the allocation check, three objects of the type `A` made at one site and one object of each of 22 other types whose names sort after `A`, and takes the finish report
 - **THEN** the report holds `allocation check: objects still live at exit: 25`, the line of `A` ending in `: 3` first, 19 more lines in order of type name, and then `  ... and 3 more`
 
+### Requirement: Objects Made by Foreign Code Are Reported
+An object allocated through the runtime table MUST be reported like any other, by its descriptor's name and by the site its library gave, which is a place in that library's own source. An object allocated without a site MUST be listed as `  <type>, created by foreign code: <count>`, after the lines of its type that have a site.
+
+#### Scenario: A leak of a foreign object names it
+- **WHEN** a Rust test of the runtime allocates through the runtime table, under the allocation check, one object of a descriptor named `demo::Store` with the site `src/store.rs:3:9` and one without a site, releases neither and takes the finish report
+- **THEN** the report holds `allocation check: objects still live at exit: 2`, `  demo::Store, created at src/store.rs:3:9: 1` and `  demo::Store, created by foreign code: 1`, in this order
+
+### Requirement: References Held by Foreign Code Are Reported
+Under `--check-allocations`, a reference taken through the table's `hold` entry MUST be recorded with its label until `unhold` gives it up. For objects still live when `main` returns, the report MUST add, after the objects and before the cycles, `allocation check: references held by foreign code: <n>` and one line per type, site and label, `  <type>, created at <site>, held by <label>: <count>`, sorted, at most 20, then `  ... and <k> more`.
+
+#### Scenario: A reference foreign code still holds
+- **WHEN** a Rust test of the runtime allocates an object of a descriptor named `main::Model` with the site `main.prism:8:13`, under the allocation check, holds it twice with the label `todo::Store` and once with `todo::Sync`, gives up the latter with `unhold`, releases its own reference and takes the finish report
+- **THEN** the report holds `allocation check: objects still live at exit: 1`, `  main::Model, created at main.prism:8:13: 1`, `allocation check: references held by foreign code: 2` and `  main::Model, created at main.prism:8:13, held by todo::Store: 2`, in this order, and no line naming `todo::Sync`
+
+### Requirement: An Object Is Used Only on the Thread That Made It
+Under `--check-allocations`, the check MUST record the thread that allocated each object, and the runtime table's `retain`, `release`, `hold` and `unhold` entries MUST end the program with `allocation check: an object was used on another thread than its own` and status 102 when another thread calls them for it. Without the option they MUST NOT check.
+
+#### Scenario: A release on another thread is reported
+- **WHEN** a Rust test of the runtime allocates an object through the runtime table, under the allocation check, and calls the table's `release` for it on a thread it spawns
+- **THEN** stderr holds `allocation check: an object was used on another thread than its own`, the object's drop entry never ran, and the exit status is 102
+
 ### Requirement: Reference Cycles Are Reported
 When objects still live hold each other, which the check finds by calling each one's trace entry, it MUST add `allocation check: reference cycles: <c>` and one line per cycle, in order of their first-made objects: a shortest path from that object back to itself, `  <type> (<file>:<line>:<column>) -> ...`, ending with that object again. A path MUST be cut after 8 objects with ` -> ...`, and the list after 10 cycles with `  ... and <k> more`.
 

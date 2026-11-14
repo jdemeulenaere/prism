@@ -4,7 +4,9 @@
 
 See `proposal.md`. Stage 1 of the migration of [D-004](../../../docs/decision-log.md): the target's object header and type descriptor, under today's `Rc<T>`. The sources are [`docs/design/memory-model.md`](../../../docs/design/memory-model.md) ("Objects have a 16-byte header"), [`docs/design/studies/migration.md`](../../../docs/design/studies/migration.md) (section 2, "Objects and descriptors", "Glue and hooks", "Hot reload and the build cache"; section 3, stage 1) and [`docs/design/studies/prior-art.md`](../../../docs/design/studies/prior-art.md) (sections 5 and 8, answers 4, 7 and 10 of (c)). Every decision here is the owner's (D-003); none was taken by the user.
 
-**Baseline.** The main specs and the code as of `a13139bf` (2026-11-14), which added [`docs/design/interop.md`](../../../docs/design/interop.md); its section 9 lists what interoperability asks of this stage, answered in D12. Another agent is replacing the allocator inside `crates/prism-runtime` at the same time (the packet `pool-allocator`, stage 0); `prism_rt_allocate` and `prism_rt_free` keep their signatures, and this design calls nothing else of `allocation.rs` but `finish_tracking`, `start_tracking` and the `CHECKING` flag. Its pool serves requests aligned to at most 16 from 16-byte size classes, and under the allocation check it fills freed memory and keeps it in a quarantine, so a release of an object that was already freed shows as `freed memory was written`. The implementer re-reads that file first (task 1.1).
+**Revision (2026-11-14, same day).** The packet was first committed as `337bd3df`. The orchestrator then folded four of the interop design's requests into it and asked that a uniform word for generic code stay possible. That added the crate `prism-object` (D3), the runtime table, the thread check and held references (D12, D9), the guarantee that a reference is a multiple of 16 (D1), and D15; six requirements and a task group. No earlier decision changed.
+
+**Baseline.** The main specs and the code as of `a1185f8d` (2026-11-14), which accepted [`docs/design/interop.md`](../../../docs/design/interop.md) (D-008). Its section 9 lists six requests to this stage; requests 1, 2, 3 and 5 are folded into this packet, which replaces that design's separate `foreign-object-abi` packet, and requests 4 and 6 are follow-ups (D12). The representation of generic code is under study (D-007, "Open"): the owner is about to decide that generic code is compiled once over a uniform word; D15 shows that nothing here forecloses it. Another agent is replacing the allocator inside `crates/prism-runtime` at the same time (the packet `pool-allocator`, stage 0); `prism_rt_allocate` and `prism_rt_free` keep their signatures, and this design calls nothing else of `allocation.rs` but `finish_tracking`, `start_tracking` and the `CHECKING` flag. Its pool serves requests aligned to at most 16 from 16-byte size classes, and under the allocation check it fills freed memory and keeps it in a quarantine, so a release of an object that was already freed shows as `freed memory was written`. The implementer re-reads that file first (task 1.1).
 
 Current state, read from the code:
 
@@ -23,13 +25,16 @@ Current state, read from the code:
 - Leak reports good enough for gate 2: the type, the place, the cycle.
 - No regression in the cost of a share taken and dropped; a bounded, measured cost per object created and destroyed.
 - Less generated code than today, not more.
+- What Rust interoperability asks of this stage: the layout as a crate of its own, descriptors that any library can define, a runtime table with the object entry points, and foreign holders in the leak report.
+- Nothing that forecloses generic code over a uniform word.
 
 **Non-Goals:**
 - Any change to the language, the type checker, the borrow checker, the MIR or the ABI.
 - Closure environments, strings, lists and boxes as objects (stages 2 and 3). They stay plain allocations, anonymous in the leak report.
 - Tracing through closure environments (D8), the cycle collector, weak references, shared-immutable objects: bits and entries are reserved, nothing is built.
 - Inlining the release fast path, or any removal of counts (stage 5).
-- Foreign bindings (the interop packet); D12 only states what they can rely on.
+- Bindings, the `prism` support crate, loading a library and handing it the table (interop's later packets). This packet builds what they stand on and tests it from Rust tests.
+- The uniform word itself (D15).
 
 ## Decisions
 
@@ -42,7 +47,7 @@ allocation:  [padding] [count word] [descriptor] [contents ...]
 
 The header is two 8-byte words right before the contents: the count word at minus 16, the address of a type descriptor of the contents' type at minus 8. The allocation is aligned to `max(16, alignment of T)` and its size is `max(16, alignment) + size of T`; every type has an alignment of at most 8 today, so there is no padding, the contents are at offset 16 of a 16-aligned allocation and the size is `16 + size`. The descriptor word never changes while the object lives.
 
-The alignment of 16 is what `docs/design/interop.md` asks (a Rust value aligned to 16 can then be an object's contents), and it costs nothing: the pool's size classes are 16 bytes apart and the system allocator aligns to 16 already.
+So a reference is always a non-zero multiple of 16. `docs/design/interop.md` asks for it (a Rust value aligned to 16 can be an object's contents), and so does a uniform word (D15: the low bits of a word tell an object from an immediate). It costs nothing: the pool's size classes are 16 bytes apart and the system allocator aligns to 16 already.
 
 The reference stays the contents' address, as today, so "reads through a share are those of a box" still holds: field offsets, the conversion of an `Rc<T>` to a `&T`, patterns and equality need no new case. That is also what stages 2 to 6 need, since a class is lowered as a share of a struct and judged by the machinery that handles `Rc<struct>`.
 
@@ -89,7 +94,7 @@ Rejected:
 
 ### D3. The type descriptor: one record format for object headers and for slots
 
-`TypeDescriptor` is a `#[repr(C)]` struct of `prism-runtime` (new `object.rs`), 112 bytes aligned to 8:
+`TypeDescriptor` is a `#[repr(C)]` struct of the new crate `prism-object` (below), 112 bytes aligned to 8:
 
 | Offset | Field | |
 |---|---|---|
@@ -111,19 +116,22 @@ It generalizes `SlotType`: the same fields, four more words for entries and a fl
 
 Generated code sets bit 0 of the flags exactly for a type that can hold neither a share nor a function value. It is not the same as a null trace entry: a struct that holds a closure has no trace entry in this stage (D8) and can very well be in a cycle through it. The collector will skip flagged objects, and a foreign library can flag its own types (`interop.md` asks for a "never trace" flag).
 
-`object.rs` also exports `OBJECT_LAYOUT_VERSION`, 1, which changes whenever the header, the count word or an existing field of the descriptor does, and it uses nothing else of the crate, so that the interop packet can lift the header and descriptor types into a crate of their own without editing them.
+**The layout is a crate of its own, `crates/prism-object`** (interop request 1). It depends on nothing and holds only `#[repr(C)]` types, constants and pointer arithmetic: `ObjectHeader` (the count word, then the descriptor's address), the count word's constants (D2), `TypeDescriptor`, `Location` (a creation site: file, line, column; today's `prism_runtime::CallerLocation`, which becomes a re-export), `RuntimeTable` (D12), and two version numbers. `OBJECT_LAYOUT_VERSION`, 1, changes whenever the header, the count word or an existing field of the descriptor changes; `RUNTIME_TABLE_VERSION`, 1, rises with each entry appended to the table. `prism-runtime` depends on it and on nothing else, so it stays linkable into ahead-of-time executables; what allocates, counts and destroys stays in `prism-runtime` (`object.rs`). A foreign library depends on `prism-object` alone, and never links the runtime.
+
+**Every entry that takes a value takes the address of a value of the descriptor's type**: drop, trace and equality today, hash and text when they get their signatures. No entry takes a value in registers, a header or a count. For an object, the address of its contents is its reference, so an entry of the descriptor in an object's header is called with the reference itself. D15 relies on this.
 
 A descriptor describes a *type's values*. The header of an `Rc<T>` object points at the descriptor of `T`; a slot that holds an `Rc<T>` has the descriptor of `Rc<T>` (8 bytes, whose drop entry is `prism_rt_object_release_at`).
 
 The record can grow at its end in later stages (a supertype link, say) without moving a field. Stage 2's environments fit as they are: an environment object's descriptor has the size and alignment of the environment's layout, the name of its closure, a fingerprint over its captures, the captures' drop as its drop entry (today's `#drop-environment` without the free), today's `#equals-environment` as its equality entry (it already takes two addresses for an allocated environment) and the captures' trace.
 
 Rejected:
+- **The layout types inside `prism-runtime`** (this packet's first draft): a Rust crate whose macro emits descriptors would have to link the whole runtime, or copy the struct and hope it matches.
 - **Keeping `SlotType` and adding a second record for objects**: two formats for one thing, and stage 4 (compose keeps objects by sharing) would have to merge them.
 - **The fingerprint first, as in `SlotType`**: it would push the drop entry to the second cache line of every destruction.
 - **A table of offsets instead of a trace function**: D8.
 - **Hash and text entries implemented now**: nothing calls them before stage 3; their signatures are decided there.
 
-**Compile-time cost.** 112 bytes of data and at most four relocations per record, against 80 and three today.
+**Compile-time cost.** 112 bytes of data and at most four relocations per record, against 80 and three today. One more crate in the workspace, of a few hundred lines with no dependency: it builds first and in parallel with the front end.
 
 ### D4. A unit defines one descriptor per type it needs, with the entries its own code needs
 
@@ -146,7 +154,7 @@ Rejected:
 
 Constructing a share evaluates its argument, calls `prism_rt_object_allocate` with the address of the contents' descriptor and of a caller location record, and moves the value into the object it returns. The runtime reads the size and alignment from the descriptor, allocates through `prism_rt_allocate`, writes the count word (65536) and the descriptor word, and, under the allocation check, records the object with its site (D9). Generated code never writes a header; it only adds to and subtracts from count words.
 
-The site is the record `UnitContext::caller_location` already builds for `@TrackCaller` calls (file, line, column; `prism_runtime::CallerLocation`). In a body annotated `@TrackCaller` the construction passes the location the body received, as its run-time errors already do (`BodyLowering::caller_location`), so a state made by `mutableStateOf(0)` is reported at the program's call and not inside `library/prism/compose/runtime.prism`.
+The site is the record `UnitContext::caller_location` already builds for `@TrackCaller` calls (file, line, column; `prism_object::Location`). A foreign library passes a `Location` of its own source, or null. In a body annotated `@TrackCaller` the construction passes the location the body received, as its run-time errors already do (`BodyLowering::caller_location`), so a state made by `mutableStateOf(0)` is reported at the program's call and not inside `library/prism/compose/runtime.prism`.
 
 **Run-time cost.** The call takes two addresses where it took two constants; the runtime does two loads and one more store than today's inline write of the count. Without the check the site is ignored. Measured with the destruction path, below.
 
@@ -220,7 +228,7 @@ Rejected:
 
 ### D9. The leak report: an object table in the allocation check, grouped lines, cycles by strongly connected components
 
-Under `--check-allocations`, `prism_rt_object_allocate` records each object in a table of `object.rs` (the contents' address to its descriptor, its site and its ordinal, the number of objects made before it), and destruction removes it. Without the option nothing is recorded: one relaxed load of the existing `CHECKING` flag per allocation and per destruction.
+Under `--check-allocations`, `prism_rt_object_allocate` records each object in a table of `object.rs` (the contents' address to its descriptor, its site, its ordinal, which is the number of objects made before it, and the thread that made it, for D12), and destruction removes it. Without the option nothing is recorded: one relaxed load of the existing `CHECKING` flag per allocation and per destruction.
 
 `finish_tracking` appends, after the line of live allocations:
 
@@ -239,6 +247,8 @@ allocation check: reference cycles: 1
 - Nothing printed depends on an address, so the lines are the same on every run and can be snapshots.
 
 Allocations that are not objects (string and list buffers, boxes, closure environments) are still only counted by the first line, as today.
+
+Foreign code in the report (interop requests 2 and 5, built in D12): an object of a descriptor that a library defined is listed like any other, by the descriptor's name and the site the library gave, or as `created by foreign code` when it gave none. A reference that foreign code holds through the table's `hold` entry is a root: its object is live because of it, not because of a cycle, and the report says which. Between the objects and the cycles it prints `allocation check: references held by foreign code: <n>` and one line per type, site and label (`  main::Model, created at main.prism:8:13, held by todo::Store: 2`), cut at 20. That is what makes a leak through Rust findable (a Rust object that keeps a Prism lambda capturing that object, `interop.md` section 6): the Prism object names its Rust holder, and the Rust object is listed beside it by its own descriptor's name.
 
 **Run-time cost.** Under the check: one more table entry per object. The report costs time and memory linear in the live objects and their references, when `main` returns and only if an object is live. Outside the check: nothing.
 
@@ -260,27 +270,49 @@ Rejected: **looking the descriptor up by fingerprint at release**: slower, and i
 
 `SlotType` becomes `prism_runtime::TypeDescriptor`; `Composer::keep_share` calls `prism_rt_object_retain` instead of writing the word before the contents. Nothing else of `prism-compose` or `prism-ui` reads a share's layout (searched). The slot table, typed slots and their blocks are unchanged; stage 4 is where a kept object stops needing a block.
 
-### D12. What code outside generated code can rely on (Rust interoperability, D-006)
+### D12. Rust interoperability (D-006, D-008): what this packet builds, and what it leaves
 
-Folded in at the orchestrator's request, and checked against section 9 of [`docs/design/interop.md`](../../../docs/design/interop.md) ("Stage 1, the object header and runtime entry points"). None of it widens what this change builds; the interop design has a packet of its own beside this stage (`foreign-object-abi`: the types as a crate, the runtime table, foreign descriptors in the leak report).
-
-1. **Entry points.** `prism_rt_object_retain(reference)` and `prism_rt_object_release(reference)` exist as functions, not only as inlined code, with `prism_rt_object_release_at(place)` and `prism_rt_object_allocate(descriptor, site)`. They promise: allocate returns a new object counted once, its header written; retain adds one reference to a live object; release gives one up and, if it was the last, the object's drop entry runs exactly once and its memory is freed before the release returns, or, when the release happens during another object's destruction, right after that one; the reference must not be used afterwards. Generated bindings and a Rust support crate need nothing else to hold an object, so they never depend on the header's layout, and the runtime table of `interop.md` can point at these functions as they are. The clone that generated code does in place is the same compiler's knowledge of the same layout, not a second contract.
-2. **Thread confinement.** An object's count word may be read and written only on the thread that allocated the object. Foreign code that ends up with a reference on another thread must hand it back to the owning thread, which releases it; it must not call retain or release there. `interop.md` gets this from `!Send` handles, and from `Send` handles that hold an index into a table on the Prism thread and post their release to its loop. Nothing in the header stands in the way: a hand-back queue lives in the runtime, per owning thread, with nodes of its own (another thread cannot use the count word as a link, since only the owner may write it), and a handle carries which thread owns its object beside the reference or the index, so the header needs no owner field. The reserved shared-immutable bit and the free sign bit are untouched by this change. The check that retain and release are called on the owning thread ("in development builds", `interop.md`) is not built here, since no foreign caller exists yet; the object table of the allocation check (D9) is where the owner is recorded when it is.
-3. **Destructors.** A library class that wraps a foreign value is, in this stage, a struct with a drop hook that calls an external; in the target, a class with a destructor; for `interop.md`, an object whose descriptor a Rust macro emits, with `Drop` as its drop entry. In each case the destructor is the descriptor's drop entry, and the only caller of an object's drop entry is `destroy` (D7). So it runs exactly once: the count reaches zero once, and the being-destroyed bit guards against a second time. It runs inside the release that dropped the last reference, never before that call and never after it returns (or, inside another destruction, right after that one): there is no finalizer path and no destructor left for some later time. "After the triggering write" is then a matter of where the release is placed, which this change does not move: a store into a field reached through a reference, into a guarded field or into a state already stores first and drops after (`references`; compose, "the hook of the replaced value runs after the write"); an assignment to a local drops the old value first (execution, "Moved Values Run No Drop Hook"), where no destructor can reach the place; the count pass of the target stores first everywhere. And it runs under the same rules as every other drop: a release during a pass of the compose runtime is an ordinary release, and what the compose runtime defers to the end of a pass it defers for every value alike.
-4. **Identifying a type across the boundary.** The fingerprint: it is the same in every unit and in every version of a unit that uses the type (hot-reload, "Type Fingerprints Depend on the Type Alone"), and changes when the type's definition does, so a binding generated against a definition can check it. A descriptor's address is not an identity (one record per unit, D4), and a name is for messages.
-
-What `interop.md` asks of stage 1, request by request:
+`docs/design/interop.md`, section 9, asks six things of stage 1. The orchestrator folded requests 1, 2, 3 and 5 into this packet, which replaces that design's `foreign-object-abi` packet; its exit test is the one that design names ("a Rust test allocates an object through the table; a leak names it"). No binding, library loading or support crate is built here: everything below is exercised by Rust tests that play the foreign library.
 
 | Request | Here |
 |---|---|
-| 1. Header and descriptor as `#[repr(C)]` types in a crate with no dependencies, with a version number; count word first, descriptor second, payload at offset 16 and aligned to 16 | Yes (D1, D3). The types are in `prism-runtime`, which has no dependency, in a module that can be lifted out unchanged; `OBJECT_LAYOUT_VERSION` is the number |
-| 2. A descriptor may live in any loaded library; its entries are C function pointers; a flag for "never trace" | Yes: a descriptor is plain data with C entries, matched by fingerprint and never by address; flags bit 0 (D3). A foreign descriptor's trace entry is null |
-| 3. Allocate, retain and release callable from Rust on the owning thread, checked in development builds | The three entries exist; the thread check is left to `foreign-object-abi` (point 2 above) |
-| 4. A function value callable from C; promotion of an environment as a runtime entry | Stage 2; today's function values already take `(result, environment, arguments)` |
-| 5. The leak report treats handles held by foreign code as roots and prints their label | Left to `foreign-object-abi`. The report's graph (D9) is objects and the references trace entries find; a registry of labelled handles adds holders to it without changing its lines |
-| 6. The JIT's symbol lookup accepts other externals than the three runtime tables | Not this change |
+| 1. Header and descriptor as `#[repr(C)]` types in a dependency-free, versioned crate; count word first, descriptor second, payload at offset 16 and aligned to 16 | Built: `prism-object` (D3), the layout of D1 |
+| 2. A descriptor may live in any loaded library; C function-pointer entries; a "never trace" flag | Built: below, and flags bit 0 (D3) |
+| 3. Allocate, retain and release as entries of a versioned runtime table, thread-checked in development builds | Built: below |
+| 4. A function value callable from C; promoting a frame-built environment as a runtime entry | **Follow-up for stage 2.** The first half already holds (closure code takes `(result, environment, arguments)` with the C convention, `prism-runtime/src/function_value.rs`). Promotion does not exist before environments are objects, which is stage 2's subject; the entry is appended to the table there |
+| 5. Handles held by foreign code are roots in the leak report, printed with their label | Built: `hold`, `unhold` and the report's section (D9) |
+| 6. The JIT's symbol lookup accepts externals beyond the three runtime tables | **Follow-up for `rust-packages`** (interop's packet 3), not stage 2: it is `entry_points()` in `crates/prism-codegen/src/externals.rs` and the JIT's symbol table, and its only consumer and only possible test is a loaded library, which that packet brings |
 
-Three things the interop packet decides, which this design leaves open on purpose: whether fingerprints must be stable across compiler versions (today they are a hash whose encoding belongs to one compiler, and `interop.md` checks a binding record's hash at load instead); how a foreign descriptor gets its fingerprint; and what the `methods` word holds for calls from Rust into interface methods.
+**Descriptors from any library (request 2).** The runtime reads a descriptor's fields and calls its entries with the C calling convention, and does nothing else with it: it never asks which module a descriptor belongs to, never registers it, and compares two of them by fingerprint, size and alignment (`matches`), never by address. So a static that a Rust macro emits is as good as one of a compiled unit. A foreign descriptor has a null trace entry and sets flags bit 0 when its values hold no Prism reference; a foreign object that does hold handles leaves the bit clear and reports them through `hold` (request 5), since the collector cannot trace into Rust. How a library computes a fingerprint that no Prism type can share is the binding packet's (a domain of its own in the hash); the runtime only compares them.
+
+**The runtime table (request 3).** `RuntimeTable` (`prism-object`) is a `#[repr(C)]` struct: `version` and `object_layout` (two 32-bit numbers), then C function pointers that are only ever appended, each append raising `version`:
+
+| Entry | Effect |
+|---|---|
+| `allocate(descriptor, site)` | `prism_rt_object_allocate`: a new object counted once |
+| `retain(reference)`, `release(reference)` | `prism_rt_object_retain`, `prism_rt_object_release` |
+| `hold(reference, label, label_length)` | a retain; under the allocation check the reference is recorded with its label, a static UTF-8 name of the holder |
+| `unhold(reference, label, label_length)` | a release; under the check one record of that label is removed |
+
+`prism_rt_runtime_table()` returns the table, a static of `prism-runtime`. A library built against table version `v` and layout `l` accepts a table with `version >= v` and `object_layout == l`. Later packets append to it (strings and collections in stage 3, promotion in stage 2, the post to the loop with coroutines). Handing it to a loaded library is `rust-packages`'.
+
+**The thread check ("in development builds").** Under the allocation check, the object table records the thread that allocated each object, and the table's `retain`, `release`, `hold` and `unhold` end the program with `allocation check: an object was used on another thread than its own` when another thread calls them. "Development builds" is read as "under the allocation check" because that is where an owner can be looked up at all: the header has no owner field (and must not grow one), the pool has no owner per block, and every fixture and the interop fixture crate run under the check. The entries generated code calls (`prism_rt_object_release`) do not check: generated code runs on its program's thread by construction, and a table lookup per release would slow every checked run. Outside the check nothing is looked up.
+
+**What the entry points promise.** Allocate returns a new object counted once, its header written. Retain adds one reference to a live object. Release gives one up and, if it was the last, the object's drop entry runs exactly once and its memory is freed before the release returns, or, when the release happens during another object's destruction, right after that one; the reference must not be used afterwards. Bindings and the support crate never read a header: `prism-object` gives them the types they need to *define* descriptors, and the table everything they need to *use* objects. The clone that generated code does in place is the same compiler's knowledge of the same layout, not a second contract.
+
+**Thread confinement.** An object's count word may be read and written only on the thread that allocated the object. Foreign code that ends up with a reference on another thread must hand it back to the owning thread, which releases it; `interop.md` gets this from `!Send` handles, and from `Send` handles that hold an index into a table on the Prism thread and post their release to its loop. Nothing in the header stands in the way of that queue: it lives in the runtime, per owning thread, with nodes of its own (another thread cannot use the count word as a link, since only the owner may write it), and a handle carries which thread owns its object. The reserved shared-immutable bit and the free sign bit are untouched.
+
+**Destructors.** A library class that wraps a foreign value is an object whose descriptor's drop entry is its destructor: a drop hook calling an external in this stage, a class destructor in the target, Rust's `Drop` for a descriptor a macro emits. The only caller of an object's drop entry is `destroy` (D7). So it runs exactly once: the count reaches zero once, and the being-destroyed bit guards against a second time. It runs inside the release that dropped the last reference, never before that call and never after it returns (or, inside another destruction, right after that one): there is no finalizer path and no destructor left for some later time. "After the triggering write" is then a matter of where the release is placed, which this change does not move: a store into a field reached through a reference, into a guarded field or into a state already stores first and drops after (`references`; compose, "the hook of the replaced value runs after the write"); an assignment to a local drops the old value first (execution, "Moved Values Run No Drop Hook"), where no destructor can reach the place; the count pass of the target stores first everywhere. And it runs under the same rules as every other drop: a release during a pass of the compose runtime is an ordinary release, and what the compose runtime defers to the end of a pass it defers for every value alike.
+
+**Identifying a type across the boundary.** The fingerprint: it is the same in every unit and in every version of a unit that uses the type (hot-reload, "Type Fingerprints Depend on the Type Alone"), and changes when the type's definition does. A descriptor's address is not an identity (one record per unit, D4), and a name is for messages. Left to the binding packets: whether fingerprints must be stable across compiler versions (today their encoding belongs to one compiler, and `interop.md` checks a binding record's hash at load instead), and what the `methods` word holds for calls from Rust into interface methods.
+
+**Run-time cost.** A table entry is one indirect call more than the entry point it stands for. Under the check: a table lookup per table-entry call, and a record per held reference. Outside the check: nothing. **Compile-time cost.** None: no compiler stage sees the table.
+
+Rejected:
+- **The thread check in every `prism run`**: needs an owner per object without a table, so a header field, or a thread-local "this thread runs Prism" flag that cannot tell two isolates apart.
+- **Checking the thread in the entries generated code calls**: a lookup per release in every checked run, to catch what generated code cannot do.
+- **Labels on every retain**: plain `retain` and `release` stay for references that live for a call; `hold` is for the ones that outlive it, which are the ones a leak report must explain.
+- **A handle table in this packet** (the index-based handles of `Send` callbacks): it belongs with posted callbacks (`rust-objects-and-callbacks`); `hold` records are what it will report through.
 
 ### D13. The memory invariant changes with D-004
 
@@ -288,7 +320,7 @@ Three things the interop packet decides, which this design leaves open on purpos
 
 One clause of the compose invariant's scenario "State owned by data" said the state is freed "without a garbage collector or a reference count"; it now says "deterministically, without a tracing garbage collector" (a state's value has been in an `Rc` since `library-state`). That requirement's own text ("owned like any value") is due with stage 4, when the state library is ported.
 
-The one-line summary for `AGENTS.md` §2 item 5, which this packet may not edit (task 9.1):
+The one-line summary for `AGENTS.md` §2 item 5, which this packet may not edit (task 10.1):
 
 > 5. **Memory safety by automatic sharing**: no memory management in app code. Immutable values are copied; objects are shared, counted by the compiler and freed with their last reference, cycles by a collector that runs between frames. Ownership and borrowing are the compiler's analysis for removing counts. No tracing GC, no lifetime annotations (D-004; migrating in stages, [`docs/design/memory-model.md`](docs/design/memory-model.md)).
 
@@ -298,11 +330,24 @@ and for the matching line of `openspec/config.yaml`'s context:
 
 ### D14. What does not change
 
-`Heap<T>`, `String`, `List<T>`, closure environments and closure descriptors (still four words), type fingerprints, slot contracts, the ABI hash, the typed tree, the MIR, `prism dump-layout` (an `Rc<T>` value is still one pointer), `prism_rt_allocate`, `prism_rt_free` and the first line of the leak report.
+`Heap<T>`, `String`, `List<T>`, closure environments and closure descriptors (still four words), type fingerprints, slot contracts, the ABI hash, the typed tree, the MIR, `prism dump-layout` (an `Rc<T>` value is still one pointer), `prism_rt_allocate`, `prism_rt_free`, the first line of the leak report, and `prism-runtime`'s freedom from Cranelift (its one dependency, `prism-object`, has none).
+
+### D15. Nothing here forecloses generic code over a uniform word
+
+The owner is about to decide that generic code is compiled once over a uniform word, as on the JVM: a word is null, an object pointer, or a tagged immediate with its low bit set (a kind or value-class id in the low half, a 32-bit payload such as an `Int`, `Float`, `Char` or `Boolean` in the high half). This packet implements none of it. What it guarantees so that the decision stays free:
+
+- **A word can tell what it is.** A reference is a non-zero multiple of 16 (D1, and a requirement of this packet), null is 0, as `Rc<T>?` already has it, and so the low four bits of every reference are zero: bit 0 can tag immediates. Static objects (stage 3) must be aligned to 16 as well; D2's count word does not depend on where the object is.
+- **Retain and release over words.** The entry points take the reference by value, in a register, not the address of a typed place and not a typed value. A version over words is the same function behind one test of its argument (not null, low bit clear), or the same entry with its contract widened; either way no header bit, no count bit and no signature changes. `prism_rt_object_release_at` reads a word from a place and takes the same test. The clone in place becomes the same three instructions behind that test where a type is not known to be an object.
+- **Equality, hash and text over words.** Every entry that takes a value takes the *address of a value of the descriptor's type* (D3), and for an object that address is the reference. So for a word that is an object pointer, shared code loads the descriptor from the header and calls its entry with the word itself: no boxing, no conversion. For an immediate, the kind's descriptor is found from the id in the word's low half, and its entry is given the address of a temporary holding the payload in the kind's layout; the built-in kinds need no call at all. Which words may be compared is decided before any entry is called (identical words, null, an object against an immediate, two objects whose descriptors do not match), so the entries keep comparing two values of one type. Kotlin's `equals(other: Any?)` (the surface follows Kotlin's classes, D-007) makes the equality entry of a *class* descriptor take its second argument as a word of any kind, which its code tests first: the machine signature (two pointer-sized arguments, a byte back) is the same, and descriptors of values keep comparing two values of their type.
+- **A kind id needs a descriptor per kind.** Descriptors are per unit and matched by fingerprint (D4), which is what a per-program registry from kind id to descriptor needs to unify the records of several units. Nothing here registers descriptors, and nothing prevents it.
+- **Trace skips immediates.** A trace entry is generated code that decides, slot by slot, what to visit (D8), and the visitor is only ever given references. Today it skips a share that is null; for a field or an element that is a uniform word it also skips a word whose low bit is set. An offset table would have needed a kind per slot to do the same. Immediate kinds have no trace entry and carry flags bit 0.
+- **The leak report and the collector** see references only, through visitors, so they are unaffected.
+
+What a uniform word would change that this packet does build: nothing in the header, the count word, the descriptor's existing fields, the table or the report. It would add a kind registry and word-shaped variants of the entry points, and it would make the hash and text entries mandatory for classes, as stage 6 already expects.
 
 ## Costs in one place
 
-**Run time** (measured figures are from the Rust model of D6 and D7; `share_timing.rs` confirms them on generated code, task 8.2).
+**Run time** (measured figures are from the Rust model of D6 and D7; `share_timing.rs` confirms them on generated code, task 9.2).
 
 | | Today | After |
 |---|---|---|
@@ -312,6 +357,7 @@ and for the matching line of `openspec/config.yaml`'s context:
 | The same, four types at random (upper bound) | as above | 27.5 ns; 12.3 ns |
 | A chain of 1,000,000 shares dropped | stack overflow | 4.3 ns per object, constant stack |
 | Allocation check off | one flag load per allocation and free | one more per object made and destroyed |
+| A runtime table entry (foreign callers only) | none exists | one indirect call over the entry point; under the check, a table lookup for the thread |
 
 **Compile time.**
 
@@ -337,7 +383,8 @@ Existing shapes to compare before and after, since they clone, drop or keep shar
 - **Stage 6, shared instances.** `==`, hash and text go through the header's descriptor; that is when a class's descriptor must be complete, and when one descriptor per class per program can replace per-unit records (D4).
 - **The cycle collector.** Trial deletion needs, per object, a colour and a buffered mark (bits 4 to 7), the references it holds (trace entries, with environments from stage 2) and a way to destroy what it finds (the drop entry and the being-destroyed bit). The report's graph walk is its first half; its candidate buffer and pacing are its own.
 - **Weak references.** Bit 1 and a side table; no weak count.
-- **Interop.** D12.
+- **Interop.** D12: later packets append entries to the runtime table and hand it to loaded libraries; the handle table of posted callbacks reports through `hold` records.
+- **Generic code over a uniform word.** D15.
 
 ## Risks / Trade-offs
 
@@ -347,6 +394,8 @@ Existing shapes to compare before and after, since they clone, drop or keep shar
 - **[Two things land in `prism-runtime` at once]** (the allocator and `object.rs`) → `object.rs` is a new file that calls two functions whose signatures are frozen; task 1.1 reconciles.
 - **[The report runs generated code after `main`]** (trace entries) → the same thread and stack as the drops of top-level values that already run there; trace glue checks the stack; the report's own walk is iterative.
 - **[A record read with the wrong layout]** (codegen writes bytes, Rust reads a struct) → a Rust test compares the emitted record with `TypeDescriptor` field by field, as "Externals Match the Runtime" does for signatures.
+- **[A table and a layout crate with no real caller yet]** (no library is loaded before interop's `rust-packages`) → kept to five entries and plain types, each used by a Rust test that plays the library; the object entry points behind them are the ones generated code and `prism-compose` use every day.
+- **[The thread check covers only table entries, only under the check]** → that is where foreign calls arrive and where an owner can be looked up; the rule itself (D12) is unconditional.
 
 ## What a reviewer should attack
 
@@ -360,6 +409,8 @@ Existing shapes to compare before and after, since they clone, drop or keep shar
 8. **The compose runtime (D11).** `keep_share`, `keepForReaders`, kept closures holding shares in inline environments; nothing else writing a count.
 9. **Compile time.** The two new shapes at 4,096; a file that drops shares of many imported types generates less than before.
 10. **D8's deferral** and **D4's local records**: the two places where a cheaper stage 1 was chosen over doing stage 2's or stage 6's work now.
+11. **The foreign side (D12).** A descriptor defined in a test with every field a macro would emit; an object allocated on one thread and used on another through each table entry; `hold` and `unhold` out of balance, with a label that differs, on a dead object; a held object that is also in a cycle; the report's order with all three sections present; whether "development builds" should mean more than the allocation check.
+12. **Uniform words (D15).** Try to define, on paper, `equals`, `hash`, `toString`, trace, retain and release for a `List<T>` instance over words holding a class instance, a data class, an `Int`, a `Float` NaN, a value class and null, using only this packet's header, descriptor and entry points. Any case that needs a new header bit or a changed entry signature is a finding.
 
 ## Migration Plan
 
@@ -367,7 +418,9 @@ No Prism source changes, and nothing for users to migrate but the destruction or
 
 In the repository: one stderr snapshot (`execution/a-cycle-is-reported-as-a-leak`, 16 bytes to 24 and four new lines); two tests of `run_cli_tests.rs` that name share glue (`share_glue_in_the_ir_dump`, `a_handler_sharing_one_value_allocates_nothing`) and its four assertions that name `#slot-type(`; the `SlotType { .. }` literals of `prism-compose`'s tests. The build cache needs nothing: code entries are keyed by the executable's hash.
 
-Each task group leaves `cargo test --workspace` green: the runtime's object functions land unused, then the record format switches in code generation and `prism-compose` together, then shares switch to the header in code generation and `Composer::keep_share` together.
+The workspace gains one crate, `crates/prism-object`, listed in the root `Cargo.toml` (a shared file: one targeted line) and depended on by `prism-runtime`.
+
+Each task group leaves `cargo test --workspace` green: the layout crate and the runtime's object functions land unused, then the record format switches in code generation and `prism-compose` together, then shares switch to the header in code generation and `Composer::keep_share` together; the runtime table and the foreign side of the report come last, on top of the report.
 
 At archive: the new invariant is appended after the compose invariant by the tooling; move it to fifth place by hand so `AGENTS.md`'s numbering still matches.
 

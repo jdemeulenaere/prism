@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Objects Have a Sixteen-Byte Header
-The allocation of a share MUST be an object: its contents preceded by a 16-byte header, the count word at the contents' address minus 16 and the address of a type descriptor of the contents' type at minus 8. The allocation MUST be aligned to the larger of 16 and the contents' alignment and hold nothing else but padding before the header. The descriptor word MUST NOT change while the object lives.
+The allocation of a share MUST be an object: its contents preceded by a 16-byte header, the count word at the contents' address minus 16 and the address of a type descriptor of the contents' type at minus 8. The allocation MUST be aligned to the larger of 16 and the contents' alignment, so that a reference is a non-zero multiple of 16, and hold nothing else but padding before the header. The descriptor word MUST NOT change while the object lives.
 
 #### Scenario: The header of a new object
 - **WHEN** a Rust test compiles `fun make(): Rc<Int> = Rc(7)`, calls it and reads the 16 bytes before the address it returns
-- **THEN** the count word is 65536, and the other word points at a descriptor with the name `Int`, the size 8 and the alignment 8
+- **THEN** the address is a multiple of 16, the count word is 65536, and the other word points at a descriptor with the name `Int`, the size 8 and the alignment 8
 
 ### Requirement: The Count Word Holds a Count and Flags
 An object's count word MUST hold the number of references to it in bits 16 to 62, so that one reference is 65536, and flags in bits 0 to 7. Taking a reference MUST add 65536 and giving one up MUST subtract it, and neither MUST change a flag; the object is destroyed when the count reaches zero. While an object's drop entry runs, its count word MUST hold a count of one and bit 3.
@@ -36,11 +36,18 @@ An object whose count word has bit 0 set MUST be static data, never destroyed an
 - **WHEN** a Rust test of the runtime builds, in memory it owns, an object with the count word 65537 (a count of one and bit 0) and a recording drop entry, and releases it
 - **THEN** the drop entry never ran and nothing was freed
 
+### Requirement: The Object Layout Is a Crate of Its Own
+The object header, the count word's constants, the type descriptor, the creation-site record and the runtime table MUST be `#[repr(C)]` types of one crate, `prism-object`, that depends on nothing and exports the layout's version number, which MUST change whenever one of them changes incompatibly. Generated code, the runtime crates and foreign libraries MUST take the layout from that crate alone.
+
+#### Scenario: The layout crate's types
+- **WHEN** a Rust test of `prism-object` reads the sizes and field offsets of its types, its version constants and its own `Cargo.toml`
+- **THEN** the header is 16 bytes with the count word at 0 and the descriptor's address at 8, the descriptor is 112 bytes with the offsets of "Type Descriptors Describe a Type to the Runtime", the layout version and the table version are 1, and the manifest lists no dependency
+
 ### Requirement: Type Descriptors Describe a Type to the Runtime
-A type descriptor MUST be static read-only data of 112 bytes aligned to 8, laid out as the runtime's `TypeDescriptor`: the type's size at offset 0, its alignment at 8 and a flags word at 12; its drop entry at 16, trace entry at 24 and equality entry at 32, each null when absent; null words reserved for a hash entry, a text entry and method tables at 40, 48 and 56; its name's address and length at 64 and 72; and its 256-bit type fingerprint at 80.
+A type descriptor MUST be static read-only data of 112 bytes aligned to 8, laid out as `prism-object`'s `TypeDescriptor`: the type's size at offset 0, its alignment at 8 and a flags word at 12; its drop entry at 16, trace entry at 24 and equality entry at 32, each null when absent; null words reserved for a hash entry, a text entry and method tables at 40, 48 and 56; its name's address and length at 64 and 72; and its 256-bit type fingerprint at 80.
 
 #### Scenario: The record matches the runtime's
-- **WHEN** a Rust test lowers a file declaring `struct Todo { val title: String }` and `fun make(): Rc<Todo> = Rc(Todo("a"))`, and reads the data `main#type(main::Todo)` as the runtime's `TypeDescriptor`
+- **WHEN** a Rust test lowers a file declaring `struct Todo { val title: String }` and `fun make(): Rc<Todo> = Rc(Todo("a"))`, and reads the data `main#type(main::Todo)` as `prism-object`'s `TypeDescriptor`
 - **THEN** the data is 112 bytes, with the size 32, the alignment 8, the flags 1, the name `main::Todo`, the fingerprint of `main::Todo`, a drop entry that is `main#drop(main::Todo)`, and null trace, equality, hash, text and method-table words
 
 ### Requirement: Descriptors Flag Types That Can Be in No Cycle
@@ -74,6 +81,20 @@ The trace entry of a type that can hold a share MUST be the glue `<unit>#trace(<
 #### Scenario: Tracing visits each share once
 - **WHEN** a Rust test compiles the declarations of "Trace glue in the IR dump" with `fun build(): Rc<Node> = Rc(Node(node(), listOf(leaf(), leaf()), "n"))`, calls `build`, and calls the trace entry of the result's descriptor on the result with a visitor that records its arguments
 - **THEN** the visitor is called three times with the context it was given: with the share in `next`, then with the two elements of `items` in order
+
+### Requirement: Descriptors May Be Defined Outside Generated Code
+The runtime MUST use a descriptor only through its fields and its entries, called with the C calling convention, and MUST compare descriptors by fingerprint, size and alignment, never by where they are. So a loaded library that is not compiled Prism can define descriptors of its own, and an object of such a descriptor MUST be allocated, counted, destroyed and reported like any other.
+
+#### Scenario: An object of a descriptor defined in Rust
+- **WHEN** a Rust test of the runtime defines a descriptor for a Rust struct that owns a `String`, with the struct's size and alignment, the name `demo::Store`, bit 0 of the flags, no trace entry and a drop entry that drops the struct in place, allocates an object of it through the runtime table, writes a value into it and releases it, under the allocation check
+- **THEN** the struct's `Drop` ran once, no allocation is live and no free was invalid
+
+### Requirement: The Runtime Table Gives Foreign Code the Object Entry Points
+`prism_rt_runtime_table` MUST return the runtime table: a `#[repr(C)]` struct that starts with its version and the object layout's version, followed by C function pointers that are only ever appended, each append raising the version: `allocate` (descriptor, site), `retain`, `release`, and `hold` and `unhold` (reference, label). Each MUST have the effect of the object entry point it stands for, `hold` that of a retain and `unhold` that of a release.
+
+#### Scenario: An object made and released through the table
+- **WHEN** a Rust test of the runtime takes the table, allocates an object whose descriptor has a recording drop entry through `allocate` with a null site, calls `retain`, `hold` with the label `demo::Handle`, `release` and `unhold` with the same label, and then `release`
+- **THEN** the table's two versions are 1, the drop entry runs once, during the last call, and under the allocation check no allocation is live
 
 ### Requirement: Retain and Release Are Runtime Entry Points
 The runtime MUST export `prism_rt_object_retain` and `prism_rt_object_release`, taking a reference, and `prism_rt_object_release_at`, taking the address of a place that holds one. They MUST have the effect of generated code taking and dropping a share, so that code that does not know the header's layout can hold objects. They MUST be called on the thread that allocated the object, and no other thread MUST read or write its count word.
