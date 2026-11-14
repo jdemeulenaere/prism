@@ -8,8 +8,9 @@
 //! in `operators`, markers in `ownership`.
 
 use super::extensions::{Extension, ReceiverKey};
+use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operators, TypeChecker, HEAP, LIST, RC};
+use super::{operators, TypeChecker, LIST};
 use crate::error::TypeError;
 use crate::scope::{ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeDef, TypeParameter};

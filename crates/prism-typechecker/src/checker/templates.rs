@@ -4,7 +4,8 @@
 
 use super::extensions::{ExtensionLookup, ReceiverKey};
 use super::method_calls::MethodCall;
-use super::{peel_indirection, InferenceKey, Origin, TypeChecker};
+use super::ownership::peel_indirection;
+use super::{InferenceKey, Origin, TypeChecker};
 use crate::error::{NoTextFormReason, TypeError};
 use crate::scope::SymbolKind;
 use crate::types::Type;

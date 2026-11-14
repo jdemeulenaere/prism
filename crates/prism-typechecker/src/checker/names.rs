@@ -8,9 +8,8 @@
 //! import (`E4014`), with their help; and it binds the locals of the body being checked.
 
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
-use super::{
-    peel_indirection, peel_references, TypeChecker, HEAP, IMPLICIT_PARAMETER, LIST, RC, THIS,
-};
+use super::ownership::{peel_indirection, peel_references, HEAP, RC};
+use super::{TypeChecker, IMPLICIT_PARAMETER, LIST, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeParameter, BUILTIN_MODULE};

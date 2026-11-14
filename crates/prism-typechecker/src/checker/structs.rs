@@ -4,7 +4,8 @@
 use super::arguments::{ArgumentChecker, CheckedArguments, GenericSignature};
 use super::declarations::parameter_types;
 use super::names::is_built_in_type;
-use super::{peel_indirection, peel_references, Origin, Site, TypeChecker, THIS};
+use super::ownership::{peel_indirection, peel_references, Site};
+use super::{Origin, TypeChecker, THIS};
 use crate::error::{HiddenFieldUse, TypeError};
 use crate::inference::Unknowns;
 use crate::scope::{Symbol, SymbolKind};

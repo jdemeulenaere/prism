@@ -4,7 +4,8 @@
 use super::expressions::{arithmetic_result, binary_operator, type_parameter_operator_help};
 use super::extensions::ExtensionLookup;
 use super::names::binding_name;
-use super::{operators, peel_indirection, Coercion, Origin, Site, TypeChecker, THIS};
+use super::ownership::{peel_indirection, Coercion, Site};
+use super::{operators, Origin, TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::scope::{Mutability, SymbolKind};
 use crate::types::Type;

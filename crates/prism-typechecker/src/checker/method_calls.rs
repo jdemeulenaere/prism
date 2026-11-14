@@ -7,10 +7,11 @@
 
 use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
-use super::{
-    clone_target, contents_writable, operators, peel_indirection, peel_references, InferenceKey,
-    Layer, Origin, ReceiverSite, TypeChecker, UnboxCall, THIS, UNBOX,
+use super::ownership::{
+    clone_target, contents_writable, peel_indirection, peel_references, Layer, ReceiverSite,
+    UnboxCall, UNBOX,
 };
+use super::{operators, InferenceKey, Origin, TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
 use crate::scope::SymbolKind;

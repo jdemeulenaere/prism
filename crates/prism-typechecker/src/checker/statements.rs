@@ -1,7 +1,8 @@
 //! Statements and control flow: blocks, local declarations, loops, `when`, and the
 //! expressions whose value is discarded.
 
-use super::{contents_writable, patterns, Adjustment, Origin, TypeChecker};
+use super::ownership::{contents_writable, Adjustment};
+use super::{patterns, Origin, TypeChecker};
 use crate::error::TypeError;
 use crate::exhaustiveness;
 use crate::scope::Mutability;

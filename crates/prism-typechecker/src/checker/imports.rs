@@ -8,8 +8,9 @@
 use super::declarations::parameter_types;
 use super::extensions::{Extension, ReceiverKey};
 use super::names::is_built_in_type;
+use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operators, properties, TypeChecker, HEAP, LIST, RC};
+use super::{operators, properties, TypeChecker, LIST};
 use crate::scope::{Mutability, Symbol};
 use crate::types::{type_from_abi, type_parameters_from_abi, NominalId, Type, TypeDef};
 use prism_abi::{AbiType, ExportedSymbol, FileAbi, FunctionKind};

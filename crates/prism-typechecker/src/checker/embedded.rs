@@ -9,7 +9,8 @@
 //! ordinary field borrow. Each test costs one map lookup of the struct's embedded field and a
 //! type comparison; only one level is followed.
 
-use super::{Adjustment, Site, TypeChecker};
+use super::ownership::{Adjustment, Site};
+use super::TypeChecker;
 use crate::types::{Type, TypeRelations};
 use prism_typed_tree::{BorrowOrigin, ExpressionId, ExpressionKind};
 

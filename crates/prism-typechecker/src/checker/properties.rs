@@ -9,7 +9,8 @@
 
 use super::extensions::ExtensionLookup;
 use super::method_calls::MethodCall;
-use super::{peel_indirection, TypeChecker};
+use super::ownership::peel_indirection;
+use super::TypeChecker;
 use crate::error::TypeError;
 use crate::scope::Mutability;
 use crate::types::Type;

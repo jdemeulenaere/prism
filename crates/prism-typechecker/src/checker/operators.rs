@@ -765,8 +765,8 @@ impl TypeChecker {
     ) -> bool {
         // A built-in operator reads its operands through their `&`, `&mut` and `Heap<T>`
         // layers, so it shadows functions on and for such layers too.
-        let operand = |ty: &Type| super::peel_indirection(ty).clone();
-        let receiver_ty = super::peel_indirection(receiver_ty);
+        let operand = |ty: &Type| super::ownership::peel_indirection(ty).clone();
+        let receiver_ty = super::ownership::peel_indirection(receiver_ty);
         let range = matches!(receiver_ty, Type::Struct { id, .. } if *id == prism_typed_tree::NominalId::builtin_range());
         let clash = match (f.name.as_str(), receiver_ty) {
             (
@@ -972,7 +972,7 @@ impl TypeChecker {
         use_: OperatorUse,
     ) -> Result<ExpressionId, OperatorMiss> {
         let receiver_ty = self.ty(use_.receiver);
-        if let Type::Nullable(payload) = super::peel_references(&receiver_ty) {
+        if let Type::Nullable(payload) = super::ownership::peel_references(&receiver_ty) {
             let mut layers = Vec::new();
             let (lookup, _) = self.find_extension_through_indirection(
                 payload.as_ref().clone(),
@@ -1056,7 +1056,7 @@ impl TypeChecker {
         safe_call: String,
         span: Span,
     ) {
-        let reached = super::peel_indirection(receiver).clone();
+        let reached = super::ownership::peel_indirection(receiver).clone();
         let help = match miss {
             OperatorMiss::Missing => match self.unimported_module_help(&reached) {
                 // The function may well exist where the type does (D3): say so first.
@@ -1109,7 +1109,7 @@ impl TypeChecker {
         span: Span,
     ) -> ExpressionId {
         let (left_raw, left_in_place) = self.infer_operator_operand(left);
-        let left_ty = super::peel_indirection(&self.ty(left_raw)).clone();
+        let left_ty = super::ownership::peel_indirection(&self.ty(left_raw)).clone();
         // The unit of an increment through `get` and `set` or through a setter, added to the
         // element or the property read (D10 of `kotlin-spellings`): typed by it, and never an
         // argument of an operator function.
@@ -1143,7 +1143,7 @@ impl TypeChecker {
         let args = std::slice::from_ref(&argument);
         if has_builtin_operators(&left_ty) {
             let (right_raw, right_in_place) = self.infer_operator_operand(right);
-            let right_ty = super::peel_indirection(&self.ty(right_raw)).clone();
+            let right_ty = super::ownership::peel_indirection(&self.ty(right_raw)).clone();
             let builtin = left_ty == Type::Error
                 || right_ty == Type::Error
                 || if ordering {
@@ -1275,7 +1275,7 @@ impl TypeChecker {
             SpelledOperator::NotIn
         };
         let (right_raw, right_in_place) = self.infer_operator_operand(right);
-        let right_ty = super::peel_indirection(&self.ty(right_raw)).clone();
+        let right_ty = super::ownership::peel_indirection(&self.ty(right_raw)).clone();
         let test = if right_ty == Type::Error {
             let left_id = self.infer_operand(left);
             let right_id = self.peel_indirection_nodes(right_raw);
@@ -1380,7 +1380,7 @@ impl TypeChecker {
         span: Span,
     ) -> ExpressionId {
         let (raw, in_place) = self.infer_operator_operand(operand);
-        let ty = super::peel_indirection(&self.ty(raw)).clone();
+        let ty = super::ownership::peel_indirection(&self.ty(raw)).clone();
         let negate = op == UnaryOp::Neg;
         let builtin = match ty {
             Type::Error | Type::Nothing => true,
@@ -1689,9 +1689,9 @@ impl TypeChecker {
 /// all for another reason (an error, `Nothing`, a scalar or `String`, which have no `invoke`).
 pub(super) fn calls_invoke(ty: &Type) -> bool {
     !matches!(
-        super::peel_indirection(ty),
+        super::ownership::peel_indirection(ty),
         Type::Fn { .. } | Type::Error | Type::Nothing
-    ) && !has_builtin_operators(super::peel_indirection(ty))
+    ) && !has_builtin_operators(super::ownership::peel_indirection(ty))
 }
 
 impl TypeChecker {
@@ -1800,7 +1800,7 @@ impl TypeChecker {
                     index_types.push(self.ty(node).to_string());
                     children.push(node);
                 }
-                let indexed = super::peel_indirection(&target_ty).clone();
+                let indexed = super::ownership::peel_indirection(&target_ty).clone();
                 if indexed != Type::Error {
                     let parameters: Vec<String> = match &index_types[..] {
                         [only] => vec![format!("index: {}", only)],
@@ -1848,7 +1848,8 @@ impl TypeChecker {
             return (place, true);
         }
         let (mutable, needed) = self.mutable_accessor(call, &target_ty, &element);
-        let writable = mutable.is_some() && super::contents_writable(&target_ty, target_writable);
+        let writable =
+            mutable.is_some() && super::ownership::contents_writable(&target_ty, target_writable);
         self.builder.accessor_places.insert(
             place,
             crate::builder::AccessorPlace {
@@ -2117,7 +2118,7 @@ impl TypeChecker {
         let (receiver, is_place, writable) = self.infer_index_target(indexed);
         let receiver_ty = self.ty(receiver);
         let has_set = !matches!(
-            super::peel_indirection(&receiver_ty),
+            super::ownership::peel_indirection(&receiver_ty),
             Type::List(_) | Type::String | Type::Error
         ) && {
             let mut layers = Vec::new();
@@ -2323,7 +2324,7 @@ impl TypeChecker {
         match called {
             Ok(call) => call,
             Err(miss) => {
-                let ty = super::peel_indirection(&self.ty(node)).clone();
+                let ty = super::ownership::peel_indirection(&self.ty(node)).clone();
                 self.report_missing_operator(
                     miss,
                     format!("'{}' cannot be assigned by index", ty),
@@ -2467,7 +2468,7 @@ impl TypeChecker {
             Err(_) => return None,
         };
         let mut mutable = matches!(iterable_ty, Type::Reference { mutable: true, .. })
-            && super::contents_writable(iterable_ty, false);
+            && super::ownership::contents_writable(iterable_ty, false);
         // A `&mut` value iterates shared when the type has no `mut` `next`, unless the loop
         // asks for mutable iteration with a written `&mut`.
         let written_mutable = matches!(

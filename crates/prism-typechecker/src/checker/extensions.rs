@@ -5,7 +5,8 @@
 //! lookup also chooses among extensions that differ by context parameter, from the context
 //! candidates of the position (D7 and D8 of `receiver-lambdas`).
 
-use super::{operators, peel_references, Layer, TypeChecker};
+use super::ownership::{peel_references, Layer};
+use super::{operators, TypeChecker};
 use crate::error::TypeError;
 use crate::scope::{Symbol, SymbolKind};
 use crate::types::{NominalId, Type};

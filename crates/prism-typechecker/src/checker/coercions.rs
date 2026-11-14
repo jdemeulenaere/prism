@@ -6,9 +6,10 @@
 //! ([`TypeChecker::coerce_to`]), keeps function values in their representation, and builds
 //! the chains of safe navigation that nullable values are read through.
 
-use super::{
-    borrow_help, invariant_box_help, temporary_referent, Adjustment, Coercion, Site, TypeChecker,
+use super::ownership::{
+    borrow_help, invariant_box_help, temporary_referent, Adjustment, Coercion, Site,
 };
+use super::TypeChecker;
 use crate::error::TypeError;
 use crate::types::{Type, TypeRelations};
 use prism_ast::expr::Expr;
