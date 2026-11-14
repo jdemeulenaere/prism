@@ -4,7 +4,10 @@
 //! A [`Document`] describes every layout the printer allows: a [`Document::Group`] is printed
 //! flat (each [`Document::Line`] a space, each [`Document::SoftLine`] nothing) when it fits in
 //! the rest of the line, and broken (each line a newline) otherwise. A group that contains a
-//! hard line or a comment that ends its line is always broken.
+//! hard line or a comment that ends its line is always broken, unless it is a loose group
+//! ([`loose_group`]), which is laid out without breaking its own lines when its text up to
+//! that first forced line break fits: this is how a line that fits is never broken around a
+//! closure written over lines or a line break the author wrote (D4 of `kotlin-format`).
 
 /// Spaces per indentation level.
 pub const INDENT_WIDTH: usize = 4;
@@ -28,11 +31,17 @@ pub enum Document {
     HardLine,
     /// The contents, one indentation level deeper after each newline.
     Indent(Box<Document>),
+    /// The contents, one indentation level deeper after each newline when the enclosing group
+    /// is broken, and not otherwise: what a loose group holds stays at its indentation.
+    IndentIfBreak(Box<Document>),
     /// Laid out flat when it fits, otherwise broken. `broken` is set when the contents force a
-    /// break (a hard line, a comment ending its line, a broken group).
+    /// break (a hard line, a comment ending its line, a broken group) or the printer asks for
+    /// it ([`broken_group`]). `loose` is set instead when the contents force a break and the
+    /// group still keeps its own lines unbroken when its text up to that break fits.
     Group {
         contents: Box<Document>,
         broken: bool,
+        loose: bool,
     },
     /// `broken` in a broken group, `flat` in a flat one.
     IfBreak {
@@ -77,11 +86,36 @@ pub fn indent(contents: Document) -> Document {
     Document::Indent(Box::new(contents))
 }
 
+pub fn indent_if_break(contents: Document) -> Document {
+    Document::IndentIfBreak(Box::new(contents))
+}
+
 pub fn group(contents: Document) -> Document {
     let broken = contents.forces_break();
     Document::Group {
         contents: Box::new(contents),
         broken,
+        loose: false,
+    }
+}
+
+/// A group that its contents do not break: when they force a line break, it is laid out
+/// without breaking its own lines if its text up to that break fits, and broken otherwise.
+pub fn loose_group(contents: Document) -> Document {
+    let loose = contents.forces_break();
+    Document::Group {
+        contents: Box::new(contents),
+        broken: false,
+        loose,
+    }
+}
+
+/// A group that is broken whatever its width (a list with a trailing comma).
+pub fn broken_group(contents: Document) -> Document {
+    Document::Group {
+        contents: Box::new(contents),
+        broken: true,
+        loose: false,
     }
 }
 
@@ -129,9 +163,11 @@ impl Document {
         match self {
             Document::Empty | Document::Text(_) | Document::Line | Document::SoftLine => false,
             Document::HardLine => true,
-            Document::Indent(contents) | Document::Flat(contents) => contents.forces_break(),
+            Document::Indent(contents)
+            | Document::IndentIfBreak(contents)
+            | Document::Flat(contents) => contents.forces_break(),
             Document::Verbatim(value) => value.contains('\n'),
-            Document::Group { broken, .. } => *broken,
+            Document::Group { broken, loose, .. } => *broken || *loose,
             Document::IfBreak { broken, flat } => broken.forces_break() || flat.forces_break(),
             Document::Concat(parts) => parts.iter().any(Document::forces_break),
             Document::Comment {
@@ -145,8 +181,13 @@ impl Document {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
+    /// Every line of the group is a space or nothing, and so are its nested groups' lines.
     Flat,
+    /// Every line of the group is a newline.
     Break,
+    /// A loose group whose first line fits: its own lines are spaces or nothing, and each
+    /// nested group measures itself, since only the first line was measured.
+    Loose,
 }
 
 /// One pending piece of work for the renderer: a document at an indentation, in the mode of
@@ -192,7 +233,16 @@ pub fn render(document: &Document) -> String {
                 document: contents,
                 ..command
             }),
-            Document::Group { contents, broken } => {
+            Document::IndentIfBreak(contents) => commands.push(Command {
+                indent: command.indent + usize::from(command.mode == Mode::Break),
+                document: contents,
+                ..command
+            }),
+            Document::Group {
+                contents,
+                broken,
+                loose,
+            } => {
                 let flat = Command {
                     mode: Mode::Flat,
                     document: contents,
@@ -205,11 +255,16 @@ pub fn render(document: &Document) -> String {
                 } else {
                     output.column
                 };
-                // Inside a flat group, a group that is not forced to break is flat too.
+                // Inside a flat group, a group that is not forced to break is flat too. A
+                // loose group is measured up to its first forced line break.
                 let is_flat = !broken
-                    && (command.mode == Mode::Flat
+                    && (command.mode == Mode::Flat && !loose
                         || fits(flat, &commands, LINE_WIDTH.saturating_sub(column)));
-                let mode = if is_flat { Mode::Flat } else { Mode::Break };
+                let mode = match (is_flat, loose) {
+                    (true, false) => Mode::Flat,
+                    (true, true) => Mode::Loose,
+                    (false, _) => Mode::Break,
+                };
                 commands.push(Command { mode, ..flat });
             }
             Document::IfBreak { broken, flat } => commands.push(Command {
@@ -306,12 +361,20 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
                     }
                 }
             }
-            Document::Indent(contents) => stack.push(Command {
+            Document::Indent(contents) | Document::IndentIfBreak(contents) => stack.push(Command {
                 document: contents,
                 ..command
             }),
-            Document::Group { contents, broken } => stack.push(Command {
-                mode: if *broken { Mode::Break } else { command.mode },
+            // A group inside a flat one is flat up to its first forced line break; inside a
+            // broken or loose one it may break, so its first line ends the measure.
+            Document::Group {
+                contents, broken, ..
+            } => stack.push(Command {
+                mode: if !*broken && command.mode == Mode::Flat {
+                    Mode::Flat
+                } else {
+                    Mode::Break
+                },
                 document: contents,
                 ..command
             }),
@@ -508,6 +571,91 @@ mod tests {
         assert_eq!(render(&document), format!("\n    val s =\n    {}", source));
         assert!(verbatim(source).forces_break());
         assert!(!verbatim("\"one line\"").forces_break());
+    }
+
+    /// `{`, the statements on their own lines, `}`: a closure written over lines.
+    fn block(statements: &[&str]) -> Document {
+        let mut items = Vec::new();
+        for statement in statements {
+            items.push(hard_line());
+            items.push(text(*statement));
+        }
+        concat(vec![
+            text("{"),
+            indent(concat(items)),
+            hard_line(),
+            text("}"),
+        ])
+    }
+
+    #[test]
+    fn a_loose_group_keeps_its_lines_when_its_first_line_fits() {
+        // `a.b {` fits, so the line before `.c()` does not break although the block does.
+        let chain = |receiver: &str| {
+            loose_group(concat(vec![
+                text(receiver),
+                indent_if_break(concat(vec![
+                    soft_line(),
+                    text(".b "),
+                    block(&["x"]),
+                    soft_line(),
+                    text(".c()"),
+                ])),
+            ]))
+        };
+        assert_eq!(render(&chain("a")), "a.b {\n    x\n}.c()");
+        assert!(chain("a").forces_break());
+        // A first line that does not fit breaks the group's own lines, indented.
+        let long = "a".repeat(98);
+        assert_eq!(
+            render(&chain(&long)),
+            format!("{}\n    .b {{\n        x\n    }}\n    .c()", long)
+        );
+    }
+
+    #[test]
+    fn a_loose_group_without_a_forced_break_is_an_ordinary_group() {
+        assert_eq!(loose_group(text("a")), group(text("a")));
+        let long = "x".repeat(60);
+        let document = loose_group(concat(vec![text(long.clone()), line(), text(long.clone())]));
+        assert_eq!(render(&document), format!("{}\n{}", long, long));
+    }
+
+    #[test]
+    fn a_group_after_the_first_line_of_a_loose_group_breaks_on_its_own() {
+        // The second argument list was not measured with the first line: it still breaks.
+        let long = "x".repeat(60);
+        let document = loose_group(concat(vec![
+            text("f("),
+            indent_if_break(concat(vec![
+                soft_line(),
+                block(&["y"]),
+                text(","),
+                line(),
+                call(&[&long, &long]),
+            ])),
+            soft_line(),
+            text(")"),
+        ]));
+        assert_eq!(
+            render(&document),
+            format!("f({{\n    y\n}}, f(\n    {},\n    {},\n))", long, long)
+        );
+    }
+
+    #[test]
+    fn a_broken_group_breaks_whatever_its_width() {
+        let document = broken_group(concat(vec![
+            text("f("),
+            indent_if_break(concat(vec![
+                soft_line(),
+                text("a"),
+                if_break(text(","), Document::Empty),
+            ])),
+            soft_line(),
+            text(")"),
+        ]));
+        assert_eq!(render(&document), "f(\n    a,\n)");
     }
 
     #[test]

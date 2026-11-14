@@ -4,7 +4,7 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 
 ## 1. The document algebra (D4)
 
-- [ ] 1.1 In `crates/prism-formatter/src/document.rs`, add loose groups (`Group` gains `loose`; `loose_group`, `broken_group`), `Document::IndentIfBreak` with `indent_if_break`, and the renderer's `Mode::Loose` in `render` and `fits`: a loose group is laid out without breaking its own lines when the text up to its first forced break fits, and its nested groups then measure themselves. `forces_break` answers for both. Verify with unit tests in `document.rs`: a loose group around a hard line stays on its first line when it fits and breaks when it does not; `indent_if_break` indents only in a broken group; a group nested in a loose one after its first line still breaks on its own.
+- [x] 1.1 In `crates/prism-formatter/src/document.rs`, add loose groups (`Group` gains `loose`; `loose_group`, `broken_group`), `Document::IndentIfBreak` with `indent_if_break`, and the renderer's `Mode::Loose` in `render` and `fits`: a loose group is laid out without breaking its own lines when the text up to its first forced break fits, and its nested groups then measure themselves. `forces_break` answers for both. Verify with unit tests in `document.rs`: a loose group around a hard line stays on its first line when it fits and breaks when it does not; `indent_if_break` indents only in a broken group; a group nested in a loose one after its first line still breaks on its own.
 
 ## 2. Lists (D3, D6)
 
