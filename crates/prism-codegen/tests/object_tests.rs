@@ -206,3 +206,44 @@ fn tracing_visits_each_share_once() {
     assert_eq!(allocation_statistics().live_allocations, 0);
     assert_eq!(prism_runtime::finish(), 0);
 }
+
+/// A value with more lists of shares than one trace function loops over in place: the lists
+/// beyond are traced through the list type's own trace glue, and every share is still visited
+/// once, in the order of the fields and of the elements (D8 of `object-headers`).
+#[test]
+fn tracing_a_value_with_many_lists() {
+    let _lock = prism_runtime::test_lock();
+    let fields: Vec<String> = (0..11)
+        .map(|i| format!("val l{i}: List<Rc<Leaf>>"))
+        .collect();
+    let values: Vec<String> = (0..11)
+        .map(|i| format!("listOf(Rc(Leaf({i})), Rc(Leaf({})))", 100 + i))
+        .collect();
+    let program = compile_with_collections(&format!(
+        "import /prism/collections\n\
+         struct Leaf {{ val id: Int }}\n\
+         struct Wide {{ {} }}\n\
+         fun build(): Rc<Wide> = Rc(Wide({}))\n",
+        fields.join(", "),
+        values.join(", ")
+    ));
+    prism_runtime::start(Vec::new(), true);
+    VISITS.lock().unwrap().clear();
+    let build: extern "C" fn() -> *mut u8 = function(&program, "main::build");
+    let object = build();
+    // SAFETY: `build` returned a reference to a live `Wide`, eleven lists of two leaves.
+    unsafe {
+        let trace = (*header(object).descriptor).trace.expect("a trace entry");
+        trace(object, record_visit, std::ptr::null_mut());
+        let visits = VISITS.lock().unwrap().clone();
+        let ids: Vec<i64> = visits
+            .iter()
+            .map(|(_, leaf)| *(*leaf as *const i64))
+            .collect();
+        let expected: Vec<i64> = (0..11).flat_map(|i| [i, 100 + i]).collect();
+        assert_eq!(ids, expected);
+        prism_rt_object_release(object);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+}

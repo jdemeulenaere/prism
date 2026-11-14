@@ -39,7 +39,8 @@
 //! the `borrow` stage of a shape of [`LINEAR_BORROW`] grows on average faster than x4.6 per x4
 //! (`n^1.1`), or one of [`LINEAR_BORROW_HEAVY`] faster than x4.8 per x4, or when a stage of at
 //! least 5 ms of a shape of [`LINEAR_DEPTH`] grows on average faster than x2.5 per doubling of
-//! the depth (`n^1.3`), only when `PRISM_ASSERT_TIMING=1` is set.
+//! the depth (`n^1.3`), or when the `lower` or `clif` stage of a shape of [`LINEAR_BACKEND`]
+//! grows on average faster than x4.6 per x4, only when `PRISM_ASSERT_TIMING=1` is set.
 //!
 //! `instances_are_collected_in_linear_time` times the `inst` stage alone, warm, on the shapes of
 //! [`LINEAR_INSTANCES`], and fails when one grows on average faster than x4.6 per x4 under
@@ -113,6 +114,12 @@ const LINEAR_DEPTH: [&str; 7] = [
     "nested-compose-ui",
 ];
 const DEPTH_GROWTH: f64 = 2.5;
+/// The shapes whose backend stages are held to near-linear growth (`object-headers`): type
+/// descriptors, drop glue and trace glue per constructed type, and one trace function over many
+/// fields. Their `lower` and `clif` times may each grow at most `BACKEND_GROWTH` per x4 on
+/// average from the smallest size to the largest.
+const LINEAR_BACKEND: [&str; 2] = ["object-descriptors", "traced-fields"];
+const BACKEND_GROWTH: f64 = 4.6;
 const DEPTHS: &[usize] = &[30, 60, 120];
 /// The depths of the shapes nesting calls through their trailing lambdas, as a compose UI does
 /// (`Column { Row { Button(onClick = { ... }) { Text("...") } } }`): each doubles the one
@@ -1448,6 +1455,61 @@ fn generic_hook_instances(n: usize) -> String {
     source
 }
 
+/// `n` struct types, each holding a `String` and a share of the one before, each constructed in
+/// an `Rc`, cloned and dropped (D4 and D8 of `object-headers`): `n` type descriptors, `n` drop
+/// functions and `n` trace functions, and no glue per share type. The chain starts again from
+/// `Base` every [`CHAIN`] types: the backend's support check gives up on a type that reaches
+/// more than 127 others through shares or boxes (a `ROADMAP.md` follow-up).
+fn object_descriptors(n: usize) -> String {
+    const CHAIN: usize = 32;
+    let mut source = String::from("import /prism/core\nstruct Base { val id: Int }\n");
+    for i in 0..n {
+        let previous = match i % CHAIN {
+            0 => "Base".to_string(),
+            _ => format!("S{}", i - 1),
+        };
+        writeln!(
+            source,
+            "struct S{i} {{ val name: String, val previous: Rc<{previous}> }}\n\
+             fun f{i}(p: &Rc<{previous}>): Int {{\n\
+             \x20   val a = Rc(S{i}(\"x\", p.clone()))\n\
+             \x20   val b = a.clone()\n\
+             \x20   return b.name.length\n\
+             }}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() { println(f0(Rc(Base(1)))) }\n");
+    source
+}
+
+/// One struct with `n` fields that are in turn a share, a nullable share and a list of shares,
+/// constructed once in an `Rc` (D8 of `object-headers`): one trace function, linear in the
+/// fields, with a null test per nullable and a loop per list.
+fn traced_fields(n: usize) -> String {
+    let mut source =
+        String::from("import /prism/collections\nimport /prism/core\nstruct T { val id: Int }\n");
+    let field = |i: usize| match i % 3 {
+        0 => format!("val f{i}: Rc<T>"),
+        1 => format!("val f{i}: Rc<T>?"),
+        _ => format!("val f{i}: List<Rc<T>>"),
+    };
+    let value = |i: usize| match i % 3 {
+        0 => "t.clone()".to_string(),
+        1 => "null".to_string(),
+        _ => "listOf(t.clone())".to_string(),
+    };
+    writeln!(source, "struct Wide {{ {} }}", join(n, ", ", field)).unwrap();
+    writeln!(
+        source,
+        "fun make(t: &Rc<T>): Rc<Wide> = Rc(Wide({}))",
+        join(n, ", ", value)
+    )
+    .unwrap();
+    source.push_str("fun main() { val t = Rc(T(1)); val w = make(t); println(t.id) }\n");
+    source
+}
+
 fn shapes() -> Vec<Shape> {
     let shape = |name, compiled, sizes, generate| Shape {
         name,
@@ -1592,6 +1654,8 @@ fn shapes() -> Vec<Shape> {
             guarded_field_accesses,
         ),
         shape("shared-captures", true, SIZES, shared_captures),
+        shape("object-descriptors", true, SIZES, object_descriptors),
+        shape("traced-fields", true, SIZES, traced_fields),
         shape("kotlin-spellings", true, SIZES, kotlin_spellings),
     ]
 }
@@ -1852,7 +1916,8 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
         };
         let asserted = LINEAR_BORROW.contains(&shape.name)
             || LINEAR_BORROW_HEAVY.contains(&shape.name)
-            || LINEAR_DEPTH.contains(&shape.name);
+            || LINEAR_DEPTH.contains(&shape.name)
+            || LINEAR_BACKEND.contains(&shape.name);
         let min_runs = if asserted { ASSERTED_RUNS } else { MIN_RUNS };
         let times = best_of(&program, shape.compiled, min_runs);
         let mut line = format!("  {:<28}", format!("{}-{}", shape.name, size));
@@ -1909,6 +1974,28 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
         );
         if growth > bound && milliseconds(*last) >= 5.0 {
             too_fast_growth.push(format!("{} (borrow x{:.2} per x4)", shape.name, growth));
+        }
+    }
+    if let (true, [(first_size, first), .., (last_size, last)]) =
+        (LINEAR_BACKEND.contains(&shape.name), &all_times[..])
+    {
+        // The average growth per x4 of the size of the backend's two stages.
+        let steps = (*last_size as f64 / *first_size as f64).log(4.0);
+        for index in [8, 9] {
+            let (Some(first), Some(last)) = (first[index], last[index]) else {
+                continue;
+            };
+            let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
+            println!(
+                "  {:<28} {} x{:.2} per x4 on average",
+                shape.name, STAGES[index], growth
+            );
+            if growth > BACKEND_GROWTH && milliseconds(last) >= 5.0 {
+                too_fast_growth.push(format!(
+                    "{} ({} x{:.2} per x4)",
+                    shape.name, STAGES[index], growth
+                ));
+            }
         }
     }
     if let (true, [(first_size, first), .., (last_size, last)]) =

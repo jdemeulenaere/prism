@@ -577,6 +577,9 @@ impl<M: Module> UnitContext<'_, M> {
 struct GlueLowering<'a, 'c, 'm, M: Module> {
     context: &'c mut UnitContext<'m, M>,
     builder: FunctionBuilder<'a>,
+    /// How many loops over a list's elements this function's trace has written in place
+    /// ([`TRACE_INLINE_LOOPS`]).
+    trace_loops: usize,
 }
 
 impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
@@ -588,7 +591,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
-        let mut lowering = GlueLowering { context, builder };
+        let mut lowering = GlueLowering {
+            context,
+            builder,
+            trace_loops: 0,
+        };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -744,7 +751,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(function, builder_context);
-        let mut lowering = GlueLowering { context, builder };
+        let mut lowering = GlueLowering {
+            context,
+            builder,
+            trace_loops: 0,
+        };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -866,7 +877,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
         let builder = FunctionBuilder::new(ir_function, builder_context);
-        let mut lowering = GlueLowering { context, builder };
+        let mut lowering = GlueLowering {
+            context,
+            builder,
+            trace_loops: 0,
+        };
         let entry = lowering.builder.create_block();
         lowering
             .builder
@@ -1474,11 +1489,12 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
 
     /// Traces the value of type `ty` at `address`, which can hold a share: a share is given to
     /// the visitor; a nullable pointer is traced when it is not `null`; a list's elements are
-    /// traced in index order, up to its size; a box's contents and a struct, an enum or a
-    /// tagged nullable are traced by their own trace glue, called with the same visitor, so
-    /// that a type that reaches itself through boxes recurses through calls, which check the
-    /// stack. The object a share refers to is never entered, nor a function value's
-    /// environment.
+    /// traced in index order, up to its size, by a loop in place for the first
+    /// [`TRACE_INLINE_LOOPS`] lists of a function and by the list type's own trace glue
+    /// beyond; a box's contents and a struct, an enum or a tagged nullable are traced by their
+    /// own trace glue, called with the same visitor, so that a type that reaches itself
+    /// through boxes recurses through calls, which check the stack. The object a share refers
+    /// to is never entered, nor a function value's environment.
     fn trace_value(
         &mut self,
         ty: &Type,
@@ -1515,6 +1531,17 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 if !needs_trace(element, &self.context.file.types) {
                     return Ok(());
                 }
+                // A loop in place, up to a few per function: Cranelift's time is quadratic in
+                // the loops one function holds in sequence, so a value with many lists traces
+                // the others through their own trace glue.
+                if self.trace_loops >= TRACE_INLINE_LOOPS {
+                    return self.call_glue(
+                        GlueKind::Trace,
+                        ty,
+                        &[address, visitor.visit, visitor.context],
+                    );
+                }
+                self.trace_loops += 1;
                 let layout = self.layout(element)?;
                 let each = begin_element_loop(&mut self.builder, pointer, address, layout.size);
                 self.trace_value(element, each.address, visitor)?;
@@ -1606,6 +1633,11 @@ pub fn hook_symbol(id: &prism_typed_tree::NominalId, arguments: &[Type], name: &
     let path = prism_typed_tree::DeclarationPath::extension(id.module.clone(), receiver, name);
     crate::symbols::instance_symbol(&path, arguments)
 }
+
+/// How many loops over a list's elements one trace glue function writes in place; the lists
+/// beyond are traced by a call of their own trace glue. A struct of 4,096 lists of shares
+/// traced by 4,096 loops in one function took Cranelift 313 ms, 13 times the time of 1,024.
+const TRACE_INLINE_LOOPS: usize = 8;
 
 /// What trace glue was given to call: the visitor, a function taking the context word and a
 /// share, and that context word.
