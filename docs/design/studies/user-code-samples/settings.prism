@@ -1,0 +1,221 @@
+// A settings form: two validated text fields, switches, a confirmation dialog and a theme
+// toggle. The ViewModel holds one immutable state object and replaces it with `copy`.
+//
+// A design, not a compiled program: the port of the `.kt` file beside it under the hypothesis
+// of docs/design/memory-model.md, in today's spellings where Prism already has one.
+package samples.settings
+
+import /prism/compose/foundation
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+import /prism/lifecycle
+import /prism/text
+
+private val MaxNameLength = 30
+private val EmailPattern = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
+
+data class SettingsUiState(
+    val displayName: String = "",
+    val email: String = "",
+    val notifications: Bool = true,
+    val weeklyDigest: Bool = false,
+    val darkTheme: Bool = false,
+) {
+    val displayNameError: String?
+        get() = when {
+            displayName.isBlank() -> "Enter a name"
+            displayName.length > MaxNameLength -> "Use at most $MaxNameLength characters"
+            else -> null
+        }
+
+    val emailError: String?
+        get() = if (email.isEmpty() || EmailPattern.matches(email)) null else "Enter a valid email"
+
+    val isValid: Bool get() = displayNameError == null && emailError == null
+}
+
+class SettingsViewModel : ViewModel() {
+    var uiState by mutableStateOf(SettingsUiState())
+        private set
+
+    private var saved by mutableStateOf(SettingsUiState())
+
+    val canSave: Bool get() = uiState.isValid && uiState != saved
+
+    fun onDisplayNameChange(name: String) {
+        uiState = uiState.copy(displayName = name)
+    }
+
+    fun onEmailChange(email: String) {
+        uiState = uiState.copy(email = email.trim())
+    }
+
+    fun onNotificationsChange(enabled: Bool) {
+        uiState = uiState.copy(
+            notifications = enabled,
+            weeklyDigest = enabled && uiState.weeklyDigest,
+        )
+    }
+
+    fun onWeeklyDigestChange(enabled: Bool) {
+        uiState = uiState.copy(weeklyDigest = enabled)
+    }
+
+    fun onDarkThemeChange(enabled: Bool) {
+        uiState = uiState.copy(darkTheme = enabled)
+    }
+
+    fun save() {
+        if (uiState.isValid) saved = uiState
+    }
+
+    fun reset() {
+        uiState = SettingsUiState(darkTheme = uiState.darkTheme)
+        saved = uiState
+    }
+}
+
+compose fun SettingsApp(viewModel: SettingsViewModel = viewModel { SettingsViewModel() }) {
+    val state = viewModel.uiState
+    MaterialTheme(colorScheme = if (state.darkTheme) darkColorScheme() else lightColorScheme()) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            SettingsScreen(
+                state = state,
+                canSave = viewModel.canSave,
+                onDisplayNameChange = viewModel::onDisplayNameChange,
+                onEmailChange = viewModel::onEmailChange,
+                onNotificationsChange = viewModel::onNotificationsChange,
+                onWeeklyDigestChange = viewModel::onWeeklyDigestChange,
+                onDarkThemeChange = viewModel::onDarkThemeChange,
+                onSave = viewModel::save,
+                onReset = viewModel::reset,
+            )
+        }
+    }
+}
+
+compose fun SettingsScreen(
+    state: SettingsUiState,
+    canSave: Bool,
+    onDisplayNameChange: (String) -> Unit,
+    onEmailChange: (String) -> Unit,
+    onNotificationsChange: (Bool) -> Unit,
+    onWeeklyDigestChange: (Bool) -> Unit,
+    onDarkThemeChange: (Bool) -> Unit,
+    onSave: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Profile", style = MaterialTheme.typography.titleMedium)
+        ValidatedTextField(
+            value = state.displayName,
+            onValueChange = onDisplayNameChange,
+            label = "Display name",
+            error = state.displayNameError,
+        )
+        ValidatedTextField(
+            value = state.email,
+            onValueChange = onEmailChange,
+            label = "Email",
+            error = state.emailError,
+        )
+        HorizontalDivider()
+        Text("Preferences", style = MaterialTheme.typography.titleMedium)
+        SwitchRow("Notifications", state.notifications, onNotificationsChange)
+        SwitchRow(
+            title = "Weekly digest",
+            checked = state.weeklyDigest,
+            onCheckedChange = onWeeklyDigestChange,
+            enabled = state.notifications,
+        )
+        SwitchRow("Dark theme", state.darkTheme, onDarkThemeChange)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSave, enabled = canSave) {
+                Text("Save")
+            }
+            OutlinedButton(onClick = { showResetDialog = true }) {
+                Text("Reset")
+            }
+        }
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Reset settings?") },
+            text = { Text("Your name, email and preferences will be cleared.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetDialog = false
+                        onReset()
+                    },
+                ) {
+                    Text("Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+compose fun ValidatedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    error: String?,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        label = { Text(label) },
+        isError = error != null,
+        supportingText = { if (error != null) Text(error) },
+        singleLine = true,
+    )
+}
+
+compose fun SwitchRow(
+    title: String,
+    checked: Bool,
+    onCheckedChange: (Bool) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Bool = true,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, modifier = Modifier.weight(1.0))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+fun main() {
+    runApp(title = "Settings") {
+        SettingsApp()
+    }
+}

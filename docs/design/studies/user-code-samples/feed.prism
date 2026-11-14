@@ -1,0 +1,246 @@
+// A feed: posts loaded asynchronously with loading and error states, pull to refresh, an
+// image per post, and navigation to a detail screen. The ViewModel exposes a StateFlow of a
+// sealed UI state and loads through a repository interface.
+//
+// A design, not a compiled program: the port of the `.kt` file beside it under the hypothesis
+// of docs/design/memory-model.md, in today's spellings where Prism already has one.
+package samples.feed
+
+import /prism/collections
+import /prism/compose/foundation
+import /prism/compose/image
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+import /prism/coroutines
+import /prism/io
+import /prism/lifecycle
+import /prism/navigation
+
+data class Post(
+    val id: Int,
+    val author: String,
+    val title: String,
+    val body: String,
+    val imageUrl: String,
+    val likes: Int,
+)
+
+interface PostsRepository {
+    suspend fun loadPosts(): List<Post>
+}
+
+private val Authors = listOf("Ada", "Grace", "Linus", "Barbara")
+
+// Stands in for the network: slow, and failing on every third request.
+class FakePostsRepository : PostsRepository {
+    private var requests = 0
+
+    override suspend fun loadPosts(): List<Post> {
+        delay(800)
+        requests += 1
+        if (requests % 3 == 0) throw IOException("Network unavailable")
+        return List(30) { index ->
+            val id = index + 1
+            Post(
+                id = id,
+                author = Authors[index % Authors.size],
+                title = "Post #$id",
+                body = "Everything worth knowing about topic $id. ".repeat(6).trim(),
+                imageUrl = "https://picsum.photos/seed/$id/600/400",
+                likes = id * 37 % 500,
+            )
+        }
+    }
+}
+
+sealed interface FeedUiState {
+    data object Loading : FeedUiState
+    data class Success(val posts: List<Post>, val isRefreshing: Bool = false) : FeedUiState
+    data class Error(val message: String) : FeedUiState
+}
+
+class FeedViewModel(private val repository: PostsRepository) : ViewModel() {
+    private val _uiState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
+    val uiState: StateFlow<FeedUiState> = _uiState.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _uiState.update { state ->
+                when (state) {
+                    is FeedUiState.Success -> state.copy(isRefreshing = true)
+                    else -> FeedUiState.Loading
+                }
+            }
+            _uiState.value = try {
+                FeedUiState.Success(repository.loadPosts())
+            } catch (e: IOException) {
+                FeedUiState.Error(e.message ?: "Something went wrong")
+            }
+        }
+    }
+
+    fun findPost(id: Int): Post? =
+        (uiState.value as? FeedUiState.Success)?.posts?.firstOrNull { it.id == id }
+}
+
+compose fun FeedApp(viewModel: FeedViewModel = viewModel { FeedViewModel(FakePostsRepository()) }) {
+    val navController = rememberNavController()
+    NavHost(navController = navController, startDestination = "feed") {
+        composable("feed") {
+            FeedScreen(
+                viewModel = viewModel,
+                onPostClick = { post -> navController.navigate("post/${post.id}") },
+            )
+        }
+        composable(
+            route = "post/{postId}",
+            arguments = listOf(navArgument("postId") { type = NavType.IntType }),
+        ) { backStackEntry ->
+            val postId = backStackEntry.arguments?.getInt("postId")
+            PostDetailScreen(
+                post = postId?.let { viewModel.findPost(it) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+}
+
+compose fun FeedScreen(
+    viewModel: FeedViewModel,
+    onPostClick: (Post) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    Scaffold(
+        modifier = modifier,
+        topBar = { TopAppBar(title = { Text("Feed") }) },
+    ) { padding ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (val state = uiState) {
+                FeedUiState.Loading -> CircularProgressIndicator()
+                is FeedUiState.Error -> ErrorMessage(state.message, onRetry = viewModel::refresh)
+                is FeedUiState.Success -> PullToRefreshBox(
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = viewModel::refresh,
+                ) {
+                    PostList(posts = state.posts, onPostClick = onPostClick)
+                }
+            }
+        }
+    }
+}
+
+compose fun PostList(
+    posts: List<Post>,
+    onPostClick: (Post) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(posts, key = { it.id }) { post ->
+            PostCard(post = post, onClick = { onPostClick(post) })
+        }
+    }
+}
+
+compose fun PostCard(post: Post, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Card(onClick = onClick, modifier = modifier.fillMaxWidth()) {
+        AsyncImage(
+            model = post.imageUrl,
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth().height(180.dp),
+            contentScale = ContentScale.Crop,
+        )
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(post.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "${post.author} · ${post.likes} likes",
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                text = post.body,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+compose fun ErrorMessage(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(message, color = MaterialTheme.colorScheme.error)
+        Button(onClick = onRetry) {
+            Text("Retry")
+        }
+    }
+}
+
+compose fun PostDetailScreen(post: Post?, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text(post?.title ?: "Post") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (post == null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("This post is no longer available")
+            }
+        } else {
+            Column(modifier = Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+                AsyncImage(
+                    model = post.imageUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxWidth().height(240.dp),
+                    contentScale = ContentScale.Crop,
+                )
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("By ${post.author}", style = MaterialTheme.typography.labelLarge)
+                    Text(post.body, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Feed") {
+        MaterialTheme {
+            FeedApp()
+        }
+    }
+}

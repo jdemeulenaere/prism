@@ -1,0 +1,170 @@
+// A todo list: add, toggle, remove and filter items, with a count of the items left. The
+// state lives in a ViewModel, as in the "State in Jetpack Compose" codelab: an observable
+// list of items, each holding its own `done` state.
+//
+// A design, not a compiled program: the port of the `.kt` file beside it under the hypothesis
+// of docs/design/memory-model.md, in today's spellings where Prism already has one.
+package samples.todo
+
+import /prism/collections
+import /prism/compose/foundation
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+import /prism/lifecycle
+
+class TodoItem(val id: Int, val title: String, initialDone: Bool = false) {
+    var done by mutableStateOf(initialDone)
+}
+
+enum class TodoFilter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Done("Done");
+
+    fun shows(item: TodoItem): Bool = when (this) {
+        All -> true
+        Active -> !item.done
+        Done -> item.done
+    }
+}
+
+class TodoViewModel : ViewModel() {
+    private val _todos = mutableStateListOf<TodoItem>()
+    val todos: List<TodoItem> get() = _todos
+
+    var filter by mutableStateOf(TodoFilter.All)
+        private set
+
+    val visibleTodos: List<TodoItem> get() = _todos.filter { filter.shows(it) }
+    val itemsLeft: Int get() = _todos.count { !it.done }
+
+    private var nextId = 1
+
+    fun add(title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        _todos.add(TodoItem(nextId, trimmed))
+        nextId += 1
+    }
+
+    fun toggle(item: TodoItem) {
+        item.done = !item.done
+    }
+
+    fun remove(item: TodoItem) {
+        _todos.remove(item)
+    }
+
+    fun clearCompleted() {
+        _todos.removeAll { it.done }
+    }
+
+    fun select(filter: TodoFilter) {
+        this.filter = filter
+    }
+}
+
+compose fun TodoScreen(viewModel: TodoViewModel = viewModel { TodoViewModel() }) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TodoInput(onAdd = viewModel::add)
+        FilterRow(selected = viewModel.filter, onSelect = viewModel::select)
+        LazyColumn(modifier = Modifier.weight(1.0)) {
+            items(viewModel.visibleTodos, key = { it.id }) { todo ->
+                TodoRow(
+                    todo = todo,
+                    onToggle = { viewModel.toggle(todo) },
+                    onRemove = { viewModel.remove(todo) },
+                )
+            }
+        }
+        TodoFooter(itemsLeft = viewModel.itemsLeft, onClearCompleted = viewModel::clearCompleted)
+    }
+}
+
+compose fun TodoInput(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
+    var text by remember { mutableStateOf("") }
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.weight(1.0),
+            placeholder = { Text("What needs to be done?") },
+            singleLine = true,
+        )
+        Spacer(Modifier.width(8.dp))
+        Button(
+            onClick = {
+                onAdd(text)
+                text = ""
+            },
+            enabled = text.isNotBlank(),
+        ) {
+            Text("Add")
+        }
+    }
+}
+
+compose fun FilterRow(
+    selected: TodoFilter,
+    onSelect: (TodoFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TodoFilter.entries.forEach { filter ->
+            FilterChip(
+                selected = filter == selected,
+                onClick = { onSelect(filter) },
+                label = { Text(filter.label) },
+            )
+        }
+    }
+}
+
+compose fun TodoRow(
+    todo: TodoItem,
+    onToggle: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = todo.done, onCheckedChange = { onToggle() })
+        Text(
+            text = todo.title,
+            modifier = Modifier.weight(1.0),
+            textDecoration = if (todo.done) TextDecoration.LineThrough else null,
+        )
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Default.Delete, contentDescription = "Remove")
+        }
+    }
+}
+
+compose fun TodoFooter(
+    itemsLeft: Int,
+    onClearCompleted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = if (itemsLeft == 1) "1 item left" else "$itemsLeft items left",
+            modifier = Modifier.weight(1.0),
+        )
+        TextButton(onClick = onClearCompleted) {
+            Text("Clear completed")
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Todo") {
+        MaterialTheme {
+            TodoScreen()
+        }
+    }
+}
