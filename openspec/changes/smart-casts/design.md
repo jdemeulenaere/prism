@@ -1,0 +1,315 @@
+# Design: smart-casts
+
+## Context
+
+See `proposal.md` for the motivation. What the code does today:
+
+- **A nullable is opened by syntax only.** `?.` builds a chain whose `NonNullPayload` node leaves it with `null` (`open_chain`, `close_chain` in `checker/coercions.rs`), `?:` joins two operands (`infer_binary_op` in `checker/expressions.rs`), and a `when` matches `null` and patterns of the payload (`checker/patterns.rs`, `Pattern::NonNull`). A member read with `.` on a `T?` is `E4006` (`member_type` in `checker/structs.rs`), and so is a `.` call of an extension (`method_call_on` in `checker/method_calls.rs`, with help suggesting `?.`).
+- **The checker is one forward pass over each body** (`check_function_body_in_scope` in `checker/bodies.rs`). `if`, `when`, loops, closures and the short-circuit operators are checked where they are met (`infer_expr_kind`, `infer_when_expr`, `check_statement`, `check_closure`), with nothing recorded between a condition and its branches.
+- **Places are nodes.** A read of a local is `Local`, of a field `Field { base, .. }` through explicit `Deref` nodes, of a top-level value `TopLevelValue` (`symbol_node` in `checker/names.rs`, `build_member_access` in `checker/structs.rs`). A consumed place is wrapped in `Move` or `Copy` (`consume`), a lent one in `Borrow` (`borrow` in `checker/ownership.rs`).
+- **MIR already has the projection.** `Projection::Payload` is "the payload of a nullable that is not `null`", and the borrow checker folds it into the nullable: a move of `(u as payload)` moves `u` (`move_paths.rs`).
+- **Jumps have type `Nothing`**, but a block that ends with one has type `Unit` (`check_block`), so "this branch exits" cannot be read from a branch's type.
+- **Library facts travel as flags.** `@Keeper`, `@DrivesComposition`, `@TrackCaller` and `@ObservableRead` are argument-free annotations, library-only (`E3002`), recorded on ABI entries and hashed (`prism_abi::ExportedSymbol`).
+
+Constraints: the memory model is being replaced ([`memory-model.md`](../../../docs/design/memory-model.md)), so nothing here extends the borrow checker, the field guard, keepers or durability; the new node is given to them as a step they already know. `throw`, `!!`, `is`, classes and nullable receivers do not exist yet.
+
+Baselines assumed: `kotlin-spellings` and `kotlin-format` have landed; `object-headers` is landing; `numeric-tower`, `packages-and-imports` and `uniform-words` are proposed. None changes what this design relies on. `uniform-words` takes `E4039`, so this change takes `E4040`; the first task reconciles.
+
+## Goals / Non-Goals
+
+**Goals:** Kotlin's smart casts for null facts, by the rules of `surface.md` §2; a fact representation and a pass that `is` facts enter without change; a cost linear in the body; no change to the borrow checker or the backend; no change to a body that tests nothing.
+
+**Non-Goals:** `is` and `as` facts; `!!`; `try`; contracts written by users; definite assignment; facts about properties with getters or `var` properties, in any form; inferring from equality with a non-null value (`x == y`); keeping facts across a `do`/`while` body that always runs once.
+
+## Decisions
+
+### D1. Stable paths, and which exist today
+
+A **path** is a root and a list of fields. Kotlin's three rules (`surface.md` §2) read on today's language:
+
+| Rule | Today |
+|---|---|
+| 1. `this`, a parameter, a `val` local, the subject a `when` declares | The same bindings, and a top-level `val`, which is rule 3's stored final property with no receiver: it is immutable and initialized once. |
+| 2. A `var` local that no lambda assigns, from the test to its next assignment | The same (D5, D6, D7). |
+| 3. `a.p`, `a` stable, `p` a stored final `val` property | `p` is a `val` field of a struct, in any file: the ABI records each field's `var` flag. The field is reached through the references, boxes and shares around `a`, as a field read is. |
+
+Never stable: a `var` field, an extension property (it has a getter), a list element, a call's result, a safe navigation, and a binding whose *own* type is a reference to, or a box or share of, a nullable (`r: &String?`, `h: Heap<String?>`): its payload is behind the pointer, where "the whole local" is not what a consuming use would move. Such a binding keeps reading as `(&T)?` (`references`, the borrowed-nullable view), which `?:` and a `val` open. A nullable reference (`(&T)?`) and a nullable box (`Heap<T>?`) are ordinary nullables and are narrowed.
+
+Kotlin restricts rule 3 to the property's module; Prism does not (`surface.md` §2).
+
+**Identity.** A path gets a `PathId` the first time a condition tests it or an assignment gives it a fact: a root's id by its `LocalId` (or its declaration path, for a top-level value), a field's by `(parent id, field index)` in one hash map. A place node that is read looks its id up only when its base has one, so a body that tests nothing never hashes: each `Local` read compares one array slot.
+
+- *Compile time:* one array read per place node; one hash lookup per field read whose base has an id; one insertion per tested path, proportional to the text of the test.
+- *Rejected:* paths as strings or as vectors of steps compared at each read (cost proportional to the path at every read); interning every place the body reads (a hash insertion per member access in bodies that test nothing).
+
+### D2. Facts, and what gives them
+
+```rust
+struct Fact {
+    not_null: bool,
+    /// Types the value is known to have, none of them implied by another: `is` facts.
+    /// Empty until `interfaces-and-inheritance`.
+    types: SmallVec<[Type; 1]>,
+}
+```
+
+The narrowed type of a path of declared type `D` is `D` without its `?` when `not_null`, then the most specific of `D` and `types`. Two facts **meet** (at a join) by keeping what both hold: `not_null` if both, and the types present in both; `interfaces-and-inheritance` decides whether a type one side has and a supertype the other has meet as the supertype. `x != null` is the fact Kotlin writes `x is Any`, which is why one record serves both.
+
+A condition gives a pair of fact lists, what holds when it is **true** and when it is **false**:
+
+| Condition | When true | When false |
+|---|---|---|
+| `p != null`, `null != p` | `p` not null | nothing |
+| `p == null`, `null == p` | nothing | `p` not null |
+| `!c` | what `c` gives when false | what `c` gives when true |
+| `a && b` | both lists; `b` is checked under `a`'s true list | the facts in both false lists |
+| `a \|\| b` | the facts in both true lists | both lists; `b` is checked under `a`'s false list |
+| a call of a `@TrueForNull` function (D11) | nothing | its first argument, or receiver, not null |
+| later: `p is T`, `p !is T` | `p` is `T` | nothing (swapped for `!is`) |
+
+Where `p` is `a?.b?.c` or `a?.f()`, "not null" is given to every stable receiver of the chain and to the whole path when it is stable: `a?.b != null` proves `a` and `a.b`.
+
+Other sources:
+
+- `p ?: e`, `c || e` and `c && e` where `e` exits: after the expression, `p` is not null, or `c`'s true list (false list for `&&`) holds (D8).
+- A branch of a `when` (D9).
+- An assignment `x = v`, or a declaration `val x: T? = v`, whose value has a non-null type: `x` is not null. The value's type is read after narrowing, so `val y: String? = x` under a fact about `x` gives one about `y`.
+- A call of an `@Asserts` function (D11).
+- later: `p!!`, and `p as T`, give their fact to the code after them.
+
+The lists are linked through one arena, so `&&` and `||` concatenate in constant time; an intersection marks one list's paths and walks the other, and both lists are consumed by it.
+
+- *Compile time:* constant per operator; an intersection costs the two lists it consumes, each element of which was produced by one test.
+- *Rejected:* facts about "is null" (Kotlin narrows to `Nothing?`, which no port relies on); facts from `x == y` with `y` non-null (Kotlin's rule depends on `equals` being the built-in one; revisit with classes).
+
+### D3. A narrowed read is one node, a place
+
+`ExpressionKind::SmartCast { place }` is the place `place` read at the type its facts prove. For a null fact, `place` has type `T?` and the node type `T`. It is a place when its operand is, and it is the only new node.
+
+- **Where it is built.** Where a place node is built for a read: `symbol_node` (a `Local`, a `TopLevelValue`), the `This` arm of `infer_expr_kind`, and the `Field` arm of `build_member_access`. If the node's path has an id and a fact holds for it, the node is wrapped. Everything downstream sees the narrowed type with no other change: member lookup, extension lookup, argument fitting, `when` subjects, operators.
+- **Where it is not.** The place an assignment replaces (`x = v`) and the operand of `&mut` keep the declared type: `assignment_target`'s binding arm and `infer_unary_op`'s `BorrowMut` arm build their top place with narrowing off. Their bases are read as usual, so `u.count = 1` works under a fact about `u`.
+- **MIR** lowers it to `place.project(Projection::Payload)` (`build/place.rs`), with no test: the chain machinery of `lower_payload` is not involved.
+- **Dump:** `smart cast` over its operand, with the node's type.
+- **Validation** (`prism_typed_tree::validate`): the operand is a place, its type is a nullable of the node's type, and it is not inside the chain of its own nullable.
+
+`is` facts reuse the node: an operand of a supertype, lowered as a pointer of the narrower type.
+
+- *Compile time:* one node per narrowed read.
+- *Rejected:*
+  - *`NonNullPayload` outside a chain.* Its meaning is "leave the chain when null", every consumer relies on a chain being open, and a smart cast that is not a null fact could not use it.
+  - *A hidden local holding the payload* (`val x' = x!!` at the test). Two places for one value: a move of `x'` would not move `x`, a borrow of `x` would not conflict with one of `x'`, and a `Copy` payload would be read stale after a write the pass missed.
+  - *Changing the local's type in the scope.* Assignments must still see the declared type, and the tree would not say where a payload is read without a test.
+
+### D4. Facts live in the scope that learned them
+
+The pass keeps, for each path, what is known where the checker stands. It must give each branch the facts of its start, hide one branch's facts from the next, and meet them at the join. Copying a map per branch costs the live facts at every branch, and a journal undone at each branch end rewrites, at every level, each fact that outlives its `if` because the other branch exits (`if (a != null) { … } else return`, nested). So nothing is copied and nothing is undone: **a fact belongs to the scope that learned it, and a scope is hidden, kept or ended in one step.**
+
+**Scopes.** A scope is opened for each stretch of code that may not run, or may not reach what follows: each branch of an `if` or a `when`, the rest of a `when` after a branch, the right operand of `&&`, `||` and `?:`, the arguments of a `?.` call, a loop body, a lambda body. The body is the outermost scope. A scope is `Open` (the checker is inside it), `Aside` (it ended, and the statement it belongs to is still being checked), `Dead`, or merged into its parent. Merging is a union-find link, so "is this entry's scope open?" is one `find`.
+
+**Entries.** `top[path]` is the newest entry written for a path. An entry holds its fact, the scope it was written in, `seen` (the entry a read of the path returned when this one was written) and `below` (the entry it was written over).
+
+- **Read.** While the top entry's scope is `Dead`, unlink it. If it is `Open`, it is the answer. If it is `Aside`, the answer is its `seen`, skipping (and unlinking from the `seen` chain) entries of the same hidden scope; what is reached was readable from an enclosing scope when the hidden branch ran, and enclosing scopes are still open.
+- **Write.** If the entry a read returns was written in the current scope, it is updated in place. Otherwise a new entry is pushed, with `seen` and `below` set, and appended to the current scope's list.
+- **A branch ends**: `Dead` if it exits (D8), else `Aside`. One assignment.
+- **A join** of the branches of one statement, in the scope `P` around them:
+  - no branch reaches the join: `P` is marked as exited;
+  - one branch reaches it: its scope is merged into `P`, and its list appended to `P`'s. Its facts hold after the statement, with no step per fact: this is the guard clause, `else return`, and `x ?: return`;
+  - several reach it: for each entry of the branch with the shortest list, the other branches' entries of that path are found on the path's stack; if every branch has one, their meet is written in `P`, whose `below` skips the branches' entries. Then the branches' scopes are `Dead`.
+
+**Why it is linear.** Let `N` be the number of nodes of the body.
+
+1. Each test, assignment, declaration and operator writes a bounded number of entries and list cells, and each branch opens a bounded number of scopes: `O(N)` entries and scopes.
+2. A read unlinks dead entries, each once in the pass, takes one step, and shortens a `seen` chain by each entry it skips, each once per chain. Scope tests are `find`s: `O(α(N))` amortized.
+3. A join of several branches costs the sum of its branches' lists (the walk of a path's stack meets one entry per branch that has the path, and `k` times the shortest list is at most the sum). It writes at most the shortest list, so at most half of what it reads. Give each entry two credits when it is written: a join spends one credit per entry it reads and leaves two on each entry it writes, which the entries it read paid for. So all joins together cost at most twice the entries written outside joins.
+4. A join that one branch reaches, and the end of any branch, cost `O(α(N))`.
+
+So the pass costs `O(N α(N))` for facts that no assignment ends, which is every fact about `this`, parameters, `val`s and their `val` fields. D5 adds the one term that is not of this form.
+
+- *Compile time:* as proved; no allocation per branch beyond two scope records.
+- *Rejected:*
+  - *A persistent map per program point* (Kotlin's and TypeScript's shape): `O(log n)` per operation and a merge proportional to the smaller map at best, with allocation per update.
+  - *A journaled map, undone at each branch end.* Simple, and enough for most code, but a fact that outlives `k` nested `if`s through exits is rewritten `k` times, and an assignment in a branch is re-applied at every enclosing join: both are steps proportional to nesting depth, which `compile_timing` holds to linear growth. It is kept as the reference the differential test compares with (D13).
+  - *Deferring all narrowing to a pass over the typed tree.* Types must be known when each expression is checked.
+
+### D5. Assignments: a local's facts end where the assignment can be seen
+
+A path's facts are about the value its root holds. Each root that has an id has an **epoch**; an entry records its root's epoch when written and is valid while that is still the root's epoch. An assignment writes a fresh epoch.
+
+The epoch is kept like a fact, in entries of scopes, with one difference: **the scope of a branch's writes is merged into the parent at every join the branch reaches**, where its facts scope dies. So:
+
+- inside the branch, the root has the new epoch, and the facts from before are not valid;
+- in a sibling branch, the writing branch is `Aside`, a read of the epoch answers its `seen`, and the facts from before are valid: `if (c) { x = null } else { x.length }` is accepted, as in Kotlin;
+- after the join the write is visible and the facts from before are gone, without a step per fact, per local or per enclosing join.
+
+A fact written in a branch about a root that the branch has assigned (`name = name.trim()`) goes to a second list of its scope. At a join that several branches reach, each such fact is examined: it holds after the join when every branch ends with a valid fact for the path, its own or, in a branch that did not assign the root, the one from before. If so the meet is written in `P` under the root's epoch after the join. This is the one place where the pass takes a step per surviving fact per join: it is the φ-function of SSA form, for the facts that live through it.
+
+**What counts as an assignment.** Under the target language: an assignment, compound assignment, `++` or `--` of a `var` local. While references exist, a path's root can also be replaced through it, so the following end the facts of every path starting at a local, exactly as an assignment does: a write through it (`*r = v`), a mutable borrow of it or of what it refers to through references and boxes (`&mut x`, the receiver of a `mut fun`, a `&mut` binding passed on, which is reborrowed). A shared borrow, a read and a call that takes the local by shared reference end nothing. A write to a `var` field ends nothing either: no stable path goes through a `var` field. All of these are places the checker already builds (`check_assignment`, `write_through`, `borrow` with `mutable`, `pass_receiver`, `Adjustment::Reborrow`), which call one function, `FlowFacts::assigned(local, span)`; it does nothing for a local that has no path id.
+
+A move needs no rule: a moved local cannot be read until it is assigned.
+
+- *Compile time:* constant per assignment of a tested local, nothing for any other; a join costs one step per fact about an assigned local that the join examines, `Φ` in total. `Φ` is zero for a body that assigns no tested local inside a branch, and at most (such facts) × (nesting depth).
+- *Rejected:*
+  - *Ending the facts by walking them* at each assignment and re-ending them at each join: (facts) × (depth).
+  - *The textual rule* (a fact ends at the next assignment in source order, wherever it is): one counter, no scopes for writes, but it rejects `if (c) { x = null } else { x.length }` and a use after `if (bad) { x = null; return }`, which Kotlin accepts.
+  - *Dropping, at a join, every fact about a local that one branch assigned* (no φ): removes `Φ`, but rejects `if (trim) { name = name.trim() }` followed by `name.length`.
+
+### D6. Loops
+
+A loop body may run again, so a fact from before the loop about a local the loop assigns is not valid inside it, even before the assignment in source order. Kotlin clears those facts on entry, which needs the loop's assignments before its body is checked. Instead:
+
+- **A read inside a loop that a fact from before the loop narrows is provisional** when the fact's root is a local. Each entry records the loop depth it was written at; the read is added to the list of the outermost loop entered since. At that loop's end, the read stands if the local's last write is older than the loop's start (one comparison), and is `E4040` otherwise, labelled at the write.
+- A `while` condition is checked in the loop's scope, and its true list holds in the body. After a `while` that no `break` leaves, its false list holds: `while (x == null) { x = next() }` proves `x`. A `do`/`while` condition is checked in the body's scope when no `continue` targets the loop, else in a scope of its own; the same rule applies after it.
+- Facts written in the body die with its scope. The body's writes are merged into the parent, since the body may have run.
+- A branch that exits inside a loop may be a `break` or a `continue`, whose writes reach the code after the loop: its writes scope is merged into the loop's, not dropped. The loop's writes are hidden from the rest of the body and merged into the parent at the loop's end.
+
+- *Compile time:* constant per provisional read and per loop; no scan of a loop body before it is checked.
+- *Rejected:* a syntactic scan of each loop body for assigned names before checking it (each statement scanned once per enclosing loop, or a pre-pass over every body of every file to avoid that); refusing every fact about a `var` local inside loops (rejects `while (node != null) { use(node.value); node = node.next }`'s sibling forms where the test is before the loop).
+
+### D7. Lambdas
+
+`surface.md` §2: a `var` local that a lambda assigns is never stable, wherever the lambda is. The pass cannot know, at a read, whether a later lambda assigns the local, so it narrows and remembers:
+
+- every narrowed read of a path rooted at a local is recorded (local, span, narrowed type);
+- an assignment (D5) inside a lambda to a local declared outside it marks the local, with the assignment's span;
+- when the body ends, each recorded read of a marked local is `E4040`, labelled at the lambda's assignment.
+
+Inside a lambda body, which may run later and more than once:
+
+- a fact established outside holds when its path starts at a `val` that is not a mutable reference: nothing can change it;
+- any other fact from outside is not used (the read is simply not narrowed); a test inside the lambda gives facts as anywhere else, valid until the lambda's own next assignment of the local, since no other code runs between;
+- the body is a scope: its facts are `Dead` at its end, and its writes are those marks.
+
+`E4040` reports once per read, with the read's narrowed type, so no error follows from it.
+
+- *Compile time:* one record per narrowed read of a local, one comparison per record at the body's end.
+- *Rejected:* the pre-pass Kotlin's front end runs to find captured writes (a walk of every body before checking it); Kotlin's finer rule, which accepts a read before the lambda is created (`surface.md` decided against looking at where the lambda is).
+
+### D8. Exits
+
+A scope **exits** when its end cannot be reached. Since a block ending in `return` has type `Unit`, the pass keeps a flag per scope: it is set when an expression of type `Nothing` has been checked in the scope (`return`, `break`, `continue`, a call returning `Nothing`), and by a join that no branch reaches. One comparison per expression in `infer_expr_expecting` and `check_expr`.
+
+For `a ?: e`, `a || e` and `a && e`, the right operand is a scope; when it exits, the expression's facts are written in the enclosing scope: `a` not null for `?:` (for each stable receiver of a chain), `a`'s true list for `||`, its false list for `&&`. When it does not exit, its facts die and its writes are merged.
+
+`throw` (packet 14) is one more expression of type `Nothing`. A `try` is a branch whose facts die and whose writes are merged; `exceptions-surface` states it.
+
+### D9. `when`
+
+A `when` is checked as the chain of `if`s it means: `when (s) { p1 -> b1; p2 -> b2; else -> b3 }` opens, after each branch, a scope for the rest. A branch's scope gets what its patterns give when they match; the rest's scope gets what they give when they do not. At the end the chain is joined from the inside out, each join a two-branch join of D4. So `k` branches cost `k` scopes and the facts of the smaller side at each join.
+
+What a pattern gives, for a subject that is a stable path of type `T?`:
+
+| Branch | When it matches | When it does not |
+|---|---|---|
+| `null` | nothing | subject not null |
+| a constructor or variant pattern, a literal other than `null`, a range | subject not null | nothing |
+| `_`, a binding, `else` | nothing | nothing |
+| several patterns | the facts every pattern gives | the facts any pattern gives |
+| a guard | the guard's true list, added to the patterns' | nothing: a guarded branch that fails says nothing |
+
+A `when` without a subject takes each branch condition's lists, as an `if` chain.
+
+**`when (val x = e)`.** `ExprKind::When` gains a subject declaration (name and optional type). The checker binds a `val` local in a scope around the `when`, initialized by `e` (a consuming position, as a local's initializer is), and the subject is that local. It is rule 1's subject, so the branches narrow it. The local is not visible after the `when`.
+
+**A binding after `null`.** `when (f()) { null -> a; val v -> v.length }` cannot use a fact, because the subject is not a path. So a top-level binding of a branch that follows an unguarded branch whose only pattern is `null` binds the payload: `Pattern::NonNull(Binding)`, which the tree, the exhaustiveness check and MIR already have. One flag while the branches are walked. A nested binding (`Slot.Of(val n)`) keeps binding the part as it is: deciding it would need the usefulness matrix per binding, and patterns leave in stage 7 (`surface.md` §3).
+
+- *Compile time:* constant per branch.
+- *Rejected:* giving later branches the earlier branches' false lists by copying them into each branch (`k²` for `k` branches).
+
+### D10. With today's ownership rules
+
+A narrowed `String?` is a view of the same value. Each rule sees one place because the node is a projection of the place, and the borrow checker already folds a payload into its nullable.
+
+| Use of a narrowed path | What happens | Why nothing new is needed |
+|---|---|---|
+| Consumed (returned, passed by value, initializing a local) | `check_move_source` judges the written expression: a whole local or parameter moves, a field path is `E4017` with its usual help. The node is `Move(SmartCast(Local))`. | MIR moves `(x as payload)`; `move_paths.rs` records a move of `x`. A later use of `x` is `E5001` naming `x`. |
+| `Copy` payload | `Copy(SmartCast(place))` | A read. |
+| Borrowed (`&x`, an argument for `&T`, a receiver) | A shared borrow of the payload place. | Loans on a projection conflict with writes to its base, as for a field. |
+| `&mut x` | Not narrowed: the borrow is of the declared `T?`, and it ends `x`'s facts (D5). | A `&mut String` into the payload would let a view outlive its fact. |
+| Assigned | The target is the declared place; the assignment ends the facts, then gives its own. | |
+| A `when` subject | The patterns see the narrowed type; a pattern that moves a part takes the local apart. | `Projection::Payload` is folded. |
+| Captured by a lambda | The capture is the path below the cast (`captures.rs` stops a captured path at a `SmartCast` as at any step that is not a field or a dereference); the body applies the cast to its capture. A borrowing lambda borrows the nullable, an owning one moves or copies it. | A `var` is not narrowed inside a lambda by a fact from outside (D7), and an owning lambda cannot capture a `var` (`E4028`). |
+| Given to a composable | `durability.rs` walks through the cast as through a payload step. | |
+| The field guard | Never involved: a guarded field is a `var` field, and no stable path goes through one. A value lent out of a guarded field and read through a `val` or a reference is protected by the access the guard holds, at run time. | |
+
+The typed tree's consumers that enumerate place nodes get one arm each: `captures.rs`, `durability.rs`, `validate.rs`, `dump.rs`, `prism-mir`'s `build/place.rs`, `build/access.rs` and `build/call.rs`, `checker/operators.rs` (the two walks that look through payloads).
+
+When stage 3 removes references, the second half of D5's list (writes through, mutable borrows) and the reference clause of D7 are deleted with them; nothing else here depends on ownership.
+
+### D11. The library's annotations
+
+Two argument-free annotations, library-only (`E3002` in a workspace file), on functions and extensions:
+
+- **`@Asserts`**: a call that returns has proved its first argument. If the first parameter is a `Boolean`, the argument's true list holds after the call (`require(x != null)`); if it is a nullable or a reference to one, the argument is not null after the call, for each stable receiver of its chain (`requireNotNull(x)`). Any other first parameter is `E4029`.
+- **`@TrueForNull`**: the function returns `true` whenever its first argument (its receiver, for an extension, once receivers may be nullable) is `null`, so a call gives, when false, that argument not null (`isNullOrEmpty`, `isNullOrBlank`). The function must return `Boolean` and that parameter must be a nullable or a reference to one, or `E4029`.
+
+`ExportedSymbol::Function` gains `asserts` and `true_for_null`, in the hash and in `prism abi`'s text, as `drives_composition` is. The checker reads them where a call node is built (`build_call_with_context`, `call_extension`): the argument's lists are those D2 left for its node.
+
+The functions themselves need `throw` and nullable receivers, so this change tests the mechanism with library test modules (`run_library_tests.rs`), as "Library Annotations" is tested; `exceptions-surface` and `stdlib-core` annotate the real ones. Kotlin's `contract { }` stays unsupported for users (`surface.md` §7): a body-level fact would enter the ABI.
+
+- *Compile time:* two flag tests per call of an annotated function.
+- *Rejected:* one annotation with arguments (`@Contract("returns(false) implies this != null")`): annotation arguments are kept as text today, and a parser for a contract language is not worth six functions; trusting names (`require`) in the checker (the compiler would know library names).
+
+### D12. Diagnostics
+
+- **`E4040` `SmartCastImpossible`**, new: a read that a fact narrowed, of a local that a lambda assigns (D7) or that the enclosing loop assigns (D6). The message is Kotlin's: `smart cast to 'String' is impossible: 'x' is assigned in a lambda` (or `by this loop`), with the assignment as a related location and help suggesting a `val` copy (`val current = x`).
+- **Help where a nullable is not narrowed.** When a `T?` is used where a `T` is needed (`E4006` for a member or a `.` call, `E4002`, `E4004`, `E4005`, `E4026`), the diagnostic gains one help line, computed on the error path from the expression's node:
+  - a stable path: `'u' may be null here: test it ('if (u != null)') or use '?.'`;
+  - a `var` field or an extension property: `'u.profile' is not smart cast because 'profile' is a 'var' property; read it into a 'val' first`;
+  - a call or another expression: `bind the value to a 'val' and test it`.
+  The existing help of the `.` call on a nullable receiver (`u?.greet()`) stays first.
+- **`E4029`** covers the two annotations' misuse.
+- No error mentions a payload, a view, a move or a borrow.
+
+### D13. Timing shapes and the differential test
+
+Three shapes in `crates/prism-cli/tests/compile_timing.rs`:
+
+- `smart-cast-paths` (256, 1,024, 4,096): one function with `n` nullable parameters and a struct with `n` nullable `val` fields; `n` guard clauses, `n` conjunctions of two tests, and a read of every path afterwards. Measures ids, entries and reads with many live facts.
+- `smart-cast-nesting` (depths 30, 60, 120; in `LINEAR_DEPTH`): `d` nested `if (p_i != null) { … } else { return }` alternating with `if`/`else` that both continue and `when` chains, each level reading the paths of the levels around it and of the outermost, with all `d` paths read at the bottom and again after the nest. This is "deep nesting and many paths": every fact outlives every `if`, which a journal would rewrite at each level.
+- `smart-cast-assignments` (256, 1,024, 4,096 at a fixed depth of 8): `n` `var` locals tested, reassigned in one branch and read after the join, in loops and beside lambdas. Measures epochs and `Φ`.
+
+The `type` column must grow near-linearly on all three; the first task of the timing group records the figures in this document.
+
+**Differential test.** `flow.rs` gets a reference implementation in its test module: the same interface over whole maps copied at every branch. A seeded generator builds bodies from the constructs of D2 to D9, and the test compares, read by read, which reads are narrowed and which are `E4040`. A soundness error here is a read of a payload that is not there, so the test runs in `cargo test`, not only under timing.
+
+### D14. Order
+
+Each group is one commit with `cargo test --workspace` green.
+
+1. **Reconcile.**
+2. **The node**: `SmartCast` in the typed tree, its dump, validation, MIR lowering, and the arms of every consumer, tested with hand-built trees and no checker support. No behaviour changes.
+3. **The pass, for `val` paths**: `flow.rs` (paths, scopes, entries, joins, exits), conditions' lists, `if`, `&&`, `||`, `!`, `?:`, `?.`, narrowed reads, the help lines. `var` locals are not narrowed yet.
+4. **`var` locals, loops and lambdas**: epochs, what assigns, provisional reads, `E4040`.
+5. **`when`**: branch facts, `when (val x = e)` (parser, formatter, checker), the binding after `null`.
+6. **Annotations**: `@Asserts`, `@TrueForNull`, the ABI flags.
+7. **Timing and the differential test's full run.**
+8. **Documents and final checks.**
+
+## Where this differs from Kotlin
+
+1. A `val` field of a struct of another file is narrowed (`surface.md` §2).
+2. A local that a lambda assigns is never narrowed, even before the lambda is created (`surface.md` §2).
+3. A read that a loop invalidates is an error at the read (`E4040`), where Kotlin silently does not narrow and reports the use; the program is rejected by both.
+4. Facts established in a `do`/`while` body do not hold after the loop.
+5. `x == y` with a non-null `y` proves nothing about `x`.
+6. A `null` pattern on a subject already narrowed is the error it is for any non-null subject (`E4002`), where Kotlin warns.
+
+## Risks / Trade-offs
+
+- [The pass is unsound somewhere, and a payload is read from `null`] → the differential test against copied maps; validation of the node; every executable fixture runs under `--check-allocations`; the reviewer's brief lists the constructs to attack (assignments in sibling branches, exits inside loops, lambdas that run later, `&mut` through a parameter).
+- [The scope machinery is more than a journal would be] → it is one file with a reference implementation beside it; the journal's cost was the alternative, and D4 says where it shows.
+- [`Φ` grows with depth for facts about reassigned locals] → inherent to keeping them (D5); `smart-cast-assignments` measures it, and the textual rule remains available if a real program ever shows it.
+- [A snapshot of a passing fixture changes] → none should: a fixture that reads a nullable after testing it could not compile. The apply step checks with an unfiltered `fixture_tests` run before blessing anything.
+- [`overloads` edits the same call paths] → the two are applied one after the other; the second reconciles.
+- [The ownership-era rules of D5 and D7 are forgotten at stage 3] → they are listed in D10's last paragraph and in `ROADMAP.md`.
+
+## Migration Plan
+
+D14 is the plan. Groups 2 to 6 only accept programs that were errors, except the binding after a `null` branch (group 5), whose type changes from `T?` to `T`: no fixture binds one. A group reverts as one commit.
+
+Entries worth adding to `docs/decision-log.md`, for the orchestrator: a read invalidated by a loop or a lambda is its own error at the read; facts follow assignments by control flow, not by source order (both change what users may write).
+
+## Open Questions
+
+- Whether two `is` facts of different types meet as their common supertype: for `interfaces-and-inheritance`, which has the subtype relation.
+- Whether `do`/`while` should keep its body's facts: decided by the first port that needs it.
