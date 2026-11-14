@@ -1,0 +1,50 @@
+# The timing benchmarks, which `cargo test` ignores: they need a release build and a quiet
+# machine, and fail on their targets only with PRISM_ASSERT_TIMING=1. They run every night
+# rather than on each push.
+#
+# compile_timing and runtime_timing assert growth ratios, which do not depend on the machine's
+# speed; a busy machine can still push one over its bound (two shapes of compile_timing failed
+# beside a running test suite and passed alone). app_frame_timing asserts absolute frame
+# budgets set on the reference machine (docs/north-star.md, gate 3): a hosted runner is slower
+# and shared, so a red step here is a number to compare with a local run on a quiet machine,
+# not proof of a regression.
+name: Nightly timing
+
+on:
+  schedule:
+    # 03:17 UTC, off the hour, when scheduled runs start late.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The toolchain of ci.yml.
+  RUST_TOOLCHAIN: "1.99.0"
+
+jobs:
+  timing:
+    name: Timing benchmarks (macOS, release)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Compile time of every compiler stage
+        run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture
+
+      # `if: always()` so that one benchmark over its target does not hide the others.
+      - name: Frames of the example apps
+        if: always()
+        run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture
+
+      - name: Composition runtime
+        if: always()
+        run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-compose --test runtime_timing -- --ignored --nocapture
