@@ -335,6 +335,10 @@ impl Central {
 
     /// A new chunk from the system, as a region; `None` when the system has no memory.
     fn new_chunk(&self) -> Option<(*mut u8, *mut u8)> {
+        #[cfg(test)]
+        if tests::SYSTEM_HAS_NO_MEMORY.get() {
+            return None;
+        }
         // SAFETY: the layout has a non-zero size and a power-of-two alignment.
         let chunk = unsafe {
             System.alloc(Layout::from_size_align_unchecked(
@@ -760,6 +764,11 @@ unsafe impl GlobalAlloc for PoolAllocator {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// Makes [`Central::new_chunk`] fail on this thread, as when the system has no memory.
+        pub(super) static SYSTEM_HAS_NO_MEMORY: Cell<bool> = const { Cell::new(false) };
+    }
+
     /// Memory for blocks, aligned to [`BLOCK_ALIGNMENT`].
     fn buffer(bytes: usize) -> (Vec<u128>, *mut u8) {
         let mut buffer = vec![0u128; bytes / 16];
@@ -884,5 +893,234 @@ mod tests {
             );
             assert!(central.take_region(large).is_none());
         }
+    }
+
+    /// A sequence of numbers that differs per seed.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % bound as u64) as usize
+        }
+    }
+
+    /// The lock is released when what holds it unwinds, so a panic never leaves the shared
+    /// pool locked for the other threads.
+    #[test]
+    fn a_panic_releases_the_lock() {
+        let central = Central::new();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _lock = central.lock();
+            panic!("while the lock is held");
+        }));
+        assert!(unwound.is_err());
+        assert!(!central.locked.load(Ordering::Relaxed));
+        let class = size_class(32);
+        let (_buffer, start) = buffer(64);
+        // SAFETY: the blocks are in the buffer, which outlives the pool of this test.
+        unsafe { central.give_chain(class, link(start, class, 2), 2) };
+        assert_eq!(central.take_chain(class), Some((start, 2)));
+    }
+
+    /// The lock under contention: threads give and take chains, single blocks and regions of
+    /// one pool all at once, and every block and every region comes out exactly once, each
+    /// chain with the length it says.
+    #[test]
+    fn the_shared_pool_loses_nothing_under_contention() {
+        const THREADS: usize = if cfg!(miri) { 3 } else { 8 };
+        const BLOCKS: usize = if cfg!(miri) { 24 } else { 400 };
+        const STEPS: usize = if cfg!(miri) { 150 } else { 20_000 };
+        const REGIONS: usize = 8;
+        let central = Central::new();
+        let (class, region_class) = (size_class(64), size_class(1024));
+        // Single blocks are carved from this region when no chain is left, never from a chunk
+        // of the system: it holds more blocks than every step of every thread could take.
+        let carved_blocks = THREADS * STEPS + 1;
+        let (_carving, carving_start) = buffer(64 * carved_blocks);
+        // SAFETY: the region is in its buffer, which outlives the pool of this test.
+        unsafe { central.give_region(class, carving_start, carving_start.add(64 * carved_blocks)) };
+        let buffers: Vec<(Vec<u128>, usize)> = (0..THREADS)
+            .map(|_| {
+                let (buffer, start) = buffer(64 * BLOCKS + 2048 * REGIONS);
+                (buffer, start as usize)
+            })
+            .collect();
+        type Regions = Vec<(usize, usize)>;
+        let (blocks, regions): (Vec<Vec<usize>>, Vec<Regions>) = std::thread::scope(|scope| {
+            let threads: Vec<_> = buffers
+                .iter()
+                .enumerate()
+                .map(|(thread, (_, start))| {
+                    let (central, start) = (&central, *start);
+                    scope.spawn(move || {
+                        let mut random = Random(0x2545_f491_4f6c_dd1d + thread as u64);
+                        let mut blocks: Vec<usize> =
+                            (0..BLOCKS).map(|index| start + 64 * index).collect();
+                        let region = |index: usize| start + 64 * BLOCKS + 2048 * index;
+                        let mut regions: Vec<(usize, usize)> = (0..REGIONS)
+                            .map(|index| (region(index), region(index) + 2048))
+                            .collect();
+                        // SAFETY: a block or a region is given by the one thread that
+                        // holds it, and is this thread's once taken.
+                        for _ in 0..STEPS {
+                            unsafe {
+                                match random.below(6) {
+                                    0 if !blocks.is_empty() => {
+                                        let count = 1 + random.below(blocks.len().min(9));
+                                        let given = blocks.split_off(blocks.len() - count);
+                                        for pair in given.windows(2) {
+                                            word(pair[0] as *mut u8, 0).write(pair[1] as *mut u8);
+                                        }
+                                        word(given[count - 1] as *mut u8, 0)
+                                            .write(std::ptr::null_mut());
+                                        central.give_chain(class, given[0] as *mut u8, count);
+                                    }
+                                    1 if !blocks.is_empty() => {
+                                        central.give_block(class, blocks.pop().unwrap() as *mut u8)
+                                    }
+                                    2 => {
+                                        if let Some((first, count)) = central.take_chain(class) {
+                                            let chain = walk(first);
+                                            assert_eq!(chain.len(), count);
+                                            blocks.extend(chain.into_iter().map(|b| b as usize));
+                                        }
+                                    }
+                                    3 => {
+                                        let block = central.take_block(class);
+                                        assert!(!block.is_null());
+                                        blocks.push(block as usize);
+                                    }
+                                    4 if !regions.is_empty() => {
+                                        let (from, to) = regions.pop().unwrap();
+                                        central.give_region(
+                                            region_class,
+                                            from as *mut u8,
+                                            to as *mut u8,
+                                        );
+                                    }
+                                    _ => {
+                                        if let Some((from, to)) = central.take_region(region_class)
+                                        {
+                                            regions.push((from as usize, to as usize));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        (blocks, regions)
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .unzip()
+        });
+        let mut blocks: Vec<usize> = blocks.into_iter().flatten().collect();
+        while let Some((first, count)) = central.take_chain(class) {
+            // SAFETY: the chain is this thread's now.
+            let chain = unsafe { walk(first) };
+            assert_eq!(chain.len(), count);
+            blocks.extend(chain.into_iter().map(|block| block as usize));
+        }
+        let mut regions: Vec<(usize, usize)> = regions.into_iter().flatten().collect();
+        while let Some((from, to)) = central.take_region(region_class) {
+            regions.push((from as usize, to as usize));
+        }
+        // What is left of the carving region says how many blocks were carved from it. When
+        // two threads found no chain at once, one of them found the region taken too and
+        // carved a chunk of the system instead, whose rest is a region of the class as well.
+        let carving_end = carving_start as usize + 64 * carved_blocks;
+        let mut left = None;
+        while let Some((from, to)) = central.take_region(class) {
+            if to as usize == carving_end {
+                left = Some(from);
+            } else {
+                assert!(central.chunk_bytes.load(Ordering::Relaxed) > 0);
+            }
+        }
+        let left = left.expect("the carving region is not used up");
+        let carved = (left as usize - carving_start as usize) / 64;
+        let from_buffers = THREADS * BLOCKS;
+        let own = |block: &usize| {
+            buffers
+                .iter()
+                .any(|(_, start)| (*start..*start + 64 * BLOCKS).contains(block))
+                || (carving_start as usize..left as usize).contains(block)
+        };
+        blocks.sort_unstable();
+        assert!(
+            blocks.windows(2).all(|pair| pair[0] != pair[1]),
+            "a block came out twice"
+        );
+        assert_eq!(
+            blocks.iter().filter(|block| own(block)).count(),
+            from_buffers + carved
+        );
+        regions.sort_unstable();
+        let mut expected: Vec<(usize, usize)> = buffers
+            .iter()
+            .flat_map(|(_, start)| {
+                (0..REGIONS).map(move |index| {
+                    let from = start + 64 * BLOCKS + 2048 * index;
+                    (from, from + 2048)
+                })
+            })
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(regions, expected);
+    }
+
+    /// When the system has no memory, an allocation that needs a chunk gives null, a
+    /// reallocation leaves its block as it was, and the pool serves the blocks it holds and,
+    /// once the system has memory again, new ones.
+    #[test]
+    fn a_system_without_memory_gives_null() {
+        // The pool is the process's: the tests that count its chunks run apart.
+        let _lock = crate::allocation::test_lock();
+        std::thread::spawn(|| {
+            // SAFETY: positive sizes and a valid alignment; each block is freed once.
+            unsafe {
+                let small = allocate(100, 8);
+                small.write_bytes(3, 100);
+                SYSTEM_HAS_NO_MEMORY.set(true);
+                // What the thread and the shared pool hold of the class is given, then null.
+                let mut blocks = Vec::new();
+                loop {
+                    let block = allocate(440, 8);
+                    if block.is_null() {
+                        break;
+                    }
+                    block.write_bytes(blocks.len() as u8, 440);
+                    blocks.push(block);
+                    assert!(blocks.len() < 100_000, "the pool never ran out");
+                }
+                assert!(reallocate(small, 100, 440, 8).is_null());
+                assert!(std::slice::from_raw_parts(small, 100)
+                    .iter()
+                    .all(|byte| *byte == 3));
+                for (index, block) in blocks.iter().enumerate() {
+                    assert!(std::slice::from_raw_parts(*block, 440)
+                        .iter()
+                        .all(|byte| *byte == index as u8));
+                }
+                // A thread without a cache gets null from an empty shared pool too.
+                assert!(Central::new().take_block(size_class(440)).is_null());
+                SYSTEM_HAS_NO_MEMORY.set(false);
+                let fresh = allocate(440, 8);
+                assert!(!fresh.is_null());
+                assert!(!blocks.contains(&fresh));
+                free(fresh, 440, 8);
+                for block in blocks {
+                    free(block, 440, 8);
+                }
+                free(small, 100, 8);
+            }
+        })
+        .join()
+        .unwrap();
     }
 }

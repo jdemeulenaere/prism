@@ -73,6 +73,73 @@ fn a_free_of_another_size_is_reported() {
 }
 
 #[test]
+fn a_double_free_long_after_the_first_is_reported() {
+    // The quarantine let the allocation go, and its block waits in the pool for the next
+    // allocation of its class: the map still knows it is not allocated.
+    let name = "a_double_free_long_after_the_first_is_reported";
+    if is_child(name) {
+        prism_runtime::start(Vec::new(), true);
+        let pointer = prism_rt_allocate(32, 8);
+        // SAFETY: the frees are valid but the last, which the check catches before it
+        // reaches the allocator.
+        unsafe {
+            prism_rt_free(pointer, 32, 8);
+            // More frees than the quarantine holds, of another size class.
+            for _ in 0..2 * prism_runtime::QUARANTINE_ALLOCATIONS {
+                let other = prism_rt_allocate(200, 8);
+                prism_rt_free(other, 200, 8);
+            }
+            prism_rt_free(pointer, 32, 8);
+        }
+        unreachable!("the second free ends the process");
+    }
+    let (_, stderr, status) = run_child(name);
+    assert!(
+        stderr.contains(&format!("{}\n", INVALID_FREE_MESSAGE)),
+        "stderr: {}",
+        stderr
+    );
+    assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
+}
+
+#[test]
+fn a_reallocation_of_another_size_is_reported() {
+    // A reallocation frees its old allocation: one the map does not hold with that size is
+    // an invalid free, whether the sizes have one class (16 and 12 bytes) or not.
+    for (case, claimed) in [("same_class", 12usize), ("other_class", 64)] {
+        let name = "a_reallocation_of_another_size_is_reported";
+        if std::env::var(CHILD).as_deref() == Ok(case) {
+            prism_runtime::start(Vec::new(), true);
+            let pointer = prism_rt_allocate(16, 8);
+            // SAFETY: the check catches the wrong size before the allocator sees it.
+            unsafe { prism_runtime::prism_rt_reallocate(pointer, claimed, 128, 8) };
+            unreachable!("the reallocation ends the process");
+        }
+        if std::env::var(CHILD).is_ok() {
+            continue;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture", "--test-threads", "1"])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(INVALID_FREE_MESSAGE),
+            "{}: {}",
+            case,
+            stderr
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(ALLOCATION_CHECK_EXIT_STATUS),
+            "{}",
+            case
+        );
+    }
+}
+
+#[test]
 fn a_write_to_freed_memory_is_reported_when_main_returns() {
     // The scenario of the `execution` spec: the freed allocation is still in the quarantine
     // when the run ends, and its fill was changed.
