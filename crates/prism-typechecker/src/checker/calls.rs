@@ -5,7 +5,8 @@
 
 use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
 use super::method_calls::MethodCall;
-use super::{operators, peel_indirection, Origin, Site, TextFormUse, TypeChecker, HEAP, RC};
+use super::templates::TextFormUse;
+use super::{operators, peel_indirection, Origin, Site, TypeChecker, HEAP, RC};
 use crate::error::TypeError;
 use crate::scope::{Mutability, SymbolKind};
 use crate::types::{Type, TypeParameter};

@@ -5,9 +5,10 @@
 //! type arguments are inferred while its arguments are checked ([`GenericArguments`], D8 of
 //! `generics`): in one pass, with closures deferred until the other arguments are known.
 
+use super::closures::ClosureReturn;
 use super::{
     describe_parameter, is_move_leaf, is_reference_parameter, referent_of_reference_parameter,
-    ClosureReturn, Origin, Site, TypeChecker,
+    Origin, Site, TypeChecker,
 };
 use crate::error::TypeError;
 use crate::inference::Unknowns;

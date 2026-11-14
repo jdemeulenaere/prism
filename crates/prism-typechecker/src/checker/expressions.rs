@@ -1,0 +1,1105 @@
+//! Expressions: the two entry points of bidirectional checking, [`TypeChecker::check_expr`]
+//! and [`TypeChecker::infer_expr`], and their dispatch on the kind of expression.
+//!
+//! The built-in binary and unary operators, indexing and places are here; calls, member
+//! accesses, closures, templates, `when` and operator functions are in their own modules.
+
+use super::closures::ClosureReturn;
+use super::{
+    contents_writable, is_move_leaf, nullable_view, peel_indirection, Origin, Site, TypeChecker,
+    WhenUse, THIS,
+};
+use crate::error::{MissingImplicitParameter, TypeError};
+use crate::scope::{Mutability, SymbolKind};
+use crate::types::{NominalId, Type, TypeRelations};
+use prism_ast::expr::{BinaryOp, Expr, ExprKind, Literal, UnaryOp};
+use prism_ast::Span;
+use prism_typed_tree::{
+    BinaryOperator, BuiltinFunction, ExpressionId, ExpressionKind, LocalKind, LogicalOperator,
+    UnaryOperator,
+};
+
+impl TypeChecker {
+    /// Runs `f` with the expectation origin set to `origin`, restoring it afterwards.
+    pub(super) fn with_origin<T>(&mut self, origin: Origin, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = std::mem::replace(&mut self.origin, origin);
+        let result = f(self);
+        self.origin = prev;
+        result
+    }
+
+    /// Checks `expr` against `expected` with the expectation origin `origin`.
+    /// Checks the operand of a `return` in a block body without a return type, which returns
+    /// `Unit`: a value of another type is `E4005` as in any `Unit` function, with help naming the
+    /// type to declare, since no return type is written (D3 of `unit-return-inference`).
+    fn check_return_from_unit_body(&mut self, expr: &Expr) -> ExpressionId {
+        let first_new_error = self.errors.len();
+        let value = self.check_expr_at(expr, &Type::Unit, Origin::Return);
+        for error in &mut self.errors[first_new_error..] {
+            if let TypeError::ReturnTypeMismatch {
+                expected: Type::Unit,
+                found,
+                help: help @ None,
+                ..
+            } = error
+            {
+                // `null` alone has no type worth suggesting (`Nothing?`).
+                let suggestion = match found {
+                    Type::Nothing | Type::Error => String::new(),
+                    Type::Nullable(inner) if **inner == Type::Nothing => String::new(),
+                    found => format!(", as in ': {}'", found),
+                };
+                *help = Some(format!(
+                    "a block body without a return type returns 'Unit'; declare the type it returns{}",
+                    suggestion
+                ));
+            }
+        }
+        value
+    }
+
+    // Also ownership: a returned value and an argument are consumed.
+    pub(super) fn check_expr_at(
+        &mut self,
+        expr: &Expr,
+        expected: &Type,
+        origin: Origin,
+    ) -> ExpressionId {
+        // A returned value and an argument are consumed.
+        let consuming = origin != Origin::Value || self.consuming;
+        self.with_origin(origin, |checker| {
+            checker.consuming = consuming;
+            checker.check_expr(expr, expected)
+        })
+    }
+
+    /// Whether `expr` is a place, which a borrow refers to where it lives: a variable (local,
+    /// parameter or top-level `val`) or a `.` field access from any root. Anything else (a
+    /// literal, call, safe navigation, branch, block, `?:` or a string's character `s[i]`, which
+    /// is computed) is a temporary (D2 of `reference-access`, D5 of
+    /// `runtime-strings-and-drops`).
+    pub(super) fn is_place(&self, expr: &Expr) -> bool {
+        if let Some(field) = self.implicit_this_field(expr) {
+            return self.is_place(&field);
+        }
+        match &expr.kind {
+            ExprKind::This => self.env.lookup(THIS).is_some(),
+            ExprKind::Ident(name) => {
+                matches!(
+                    self.env.lookup(name).map(|sym| &sym.kind),
+                    Some(SymbolKind::Variable { .. })
+                ) && !self.variant_owners.contains_key(name)
+            }
+            ExprKind::MemberAccess {
+                target,
+                is_safe_nav: false,
+                ..
+            } => self.type_name_symbol(target).is_none(),
+            // An element of a list, from any root, as a field path is (D7 of `collections`); a
+            // string's character is a value, which reading in place makes a temporary.
+            ExprKind::Index { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Infers a value that is read where it is rather than consumed: an operand, a `when`
+    /// subject or the target of a member access. A place or a field access, `?.` included, is
+    /// read in place (a field's own target is read the same way); anything else is a temporary,
+    /// so its branches, block tail and `?:` operands are consuming (the `ownership` spec,
+    /// "Consuming Positions"), as for a borrowed argument that is not a place.
+    pub(super) fn infer_read(&mut self, expr: &Expr) -> ExpressionId {
+        let read_in_place = self.is_place(expr)
+            || self.implicit_this_field(expr).is_some()
+            || matches!(&expr.kind, ExprKind::MemberAccess { target, .. }
+                if self.type_name_symbol(target).is_none());
+        self.with_consuming(!read_in_place, |c| c.infer_expr(expr))
+    }
+
+    /// Infers an operator operand or a condition. Operators read through references (D1 of
+    /// `typechecker-soundness`) and boxes (D4 of `heap-boxes`), so every `&`, `&mut` and
+    /// `Heap<T>` layer is peeled: with `a: &Int` or `a: Heap<Int>`, `a + 1` is an `Int`. Each
+    /// peeled layer is an explicit dereference, and the operand is read in place (D5 of
+    /// `typed-tree`).
+    pub(super) fn infer_operand(&mut self, expr: &Expr) -> ExpressionId {
+        let id = self.with_origin(Origin::Value, |c| c.infer_read(expr));
+        self.peel_indirection_nodes(id)
+    }
+
+    /// Checks an operator operand or a condition against `expected`, reading through references
+    /// like [`Self::infer_operand`]. A mismatch is a plain `E4002`.
+    pub(super) fn check_operand(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
+        let id = self.infer_operand(expr);
+        let ty = self.ty(id);
+        if ty.is_assignable_to(expected) {
+            return self.coerce_to(id, expected);
+        }
+        if ty != Type::Error {
+            self.with_origin(Origin::Value, |c| {
+                c.report_mismatch(expected, ty, expr.span)
+            });
+        }
+        self.wrap_error(id)
+    }
+
+    // Also ownership: takes the consuming mode set for this expression.
+    /// Checks an expression against an expected type in bidirectional checking mode, returning
+    /// its node.
+    pub fn check_expr(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
+        if let Some(field) = self.implicit_this_field(expr) {
+            return self.check_expr(&field, expected);
+        }
+        let consuming = std::mem::replace(&mut self.consuming, false);
+        let saved = std::mem::replace(&mut self.parent_consuming, consuming);
+        let id = self.check_expr_kind(expr, expected);
+        self.parent_consuming = saved;
+        id
+    }
+
+    // Also ownership: branches take the consuming mode, and values fit through `fit`.
+    fn check_expr_kind(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
+        if expected == &Type::Error {
+            // Nothing is checked against the error type; the node keeps no child.
+            return self.error_node(Vec::new(), expr.span);
+        }
+
+        // Special handling for null literal
+        if let ExprKind::Literal(Literal::Null) = &expr.kind {
+            let null = self.add(
+                ExpressionKind::Literal(Literal::Null),
+                Type::Nullable(Box::new(Type::Nothing)),
+                expr.span,
+            );
+            if let Type::Nullable(_) = expected {
+                return self.coerce_to(null, expected);
+            } else {
+                self.report_mismatch(expected, Type::Nullable(Box::new(Type::Nothing)), expr.span);
+                return self.wrap_error(null);
+            }
+        }
+
+        // Special handling for closures checked against expected function type, also inside a
+        // nullable one (`val f: ((Int) -> Int)? = { it + 1 }`), where the closure is checked
+        // against the function type and then made nullable.
+        if let ExprKind::Closure {
+            params,
+            arrow,
+            body,
+        } = &expr.kind
+        {
+            let (function_type, nullable) = match expected {
+                Type::Nullable(inner) => (inner.as_ref(), true),
+                other => (other, false),
+            };
+            if let Type::Fn {
+                is_compose,
+                receiver: expected_receiver,
+                params: exp_params,
+                kinds: exp_kinds,
+                ret: exp_ret,
+            } = function_type
+            {
+                // A lambda marked `@Composable` is composable whatever is expected of it, so
+                // against a plain function type it is the mismatch a composable function
+                // value is (D6 of `kotlin-spellings`). Its body is still checked, as the
+                // composable lambda it is.
+                if expr.is_composable_lambda() && !*is_compose {
+                    let closure = self.check_closure(
+                        params,
+                        arrow.is_some(),
+                        body,
+                        true,
+                        *expected_receiver,
+                        exp_params,
+                        exp_kinds,
+                        ClosureReturn::Expected(exp_ret),
+                        expr.span,
+                    );
+                    let found = self.ty(closure);
+                    self.report_mismatch(expected, found, expr.span);
+                    return self.wrap_error(closure);
+                }
+                let closure = self.check_closure(
+                    params,
+                    arrow.is_some(),
+                    body,
+                    *is_compose,
+                    *expected_receiver,
+                    exp_params,
+                    exp_kinds,
+                    ClosureReturn::Expected(exp_ret),
+                    expr.span,
+                );
+                return if nullable {
+                    self.coerce_to(closure, expected)
+                } else {
+                    closure
+                };
+            }
+        }
+
+        // Special handling for if/else in check mode: each branch produces the checked value.
+        if let ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } = &expr.kind
+        {
+            let condition = self.check_operand(cond, &Type::Bool);
+            let consuming = self.parent_consuming;
+            let mut then_id =
+                self.with_consuming(consuming, |c| c.check_expr(then_branch, expected));
+            if else_branch.is_none() {
+                then_id = self.discard_branch(then_id);
+            }
+            let else_id = else_branch
+                .as_ref()
+                .map(|else_b| self.with_consuming(consuming, |c| c.check_expr(else_b, expected)));
+            let kind = ExpressionKind::If {
+                condition,
+                then_branch: then_id,
+                else_branch: else_id,
+            };
+            if else_id.is_some() || expected == &Type::Unit {
+                // Each branch fits the expected type, or reported why not.
+                let ty = if else_id.is_some() {
+                    expected.clone()
+                } else {
+                    Type::Unit
+                };
+                return self.add(kind, ty, expr.span);
+            }
+            // Without `else`, the `if` is a `Unit`, which must fit the expected type. Its
+            // branch is checked once, above (D1 of `typed-tree`).
+            let if_id = self.add(kind, Type::Unit, expr.span);
+            return self.fit(expr, if_id, expected, Site::Value, false);
+        }
+
+        // Special handling for when in check mode: each branch produces the checked value
+        if let ExprKind::When { target, branches } = &expr.kind {
+            return self.infer_when_expr(
+                target.as_deref(),
+                branches,
+                WhenUse::Check(expected),
+                expr.span,
+            );
+        }
+
+        // A payload-free variant of a generic enum takes its type arguments from the expected
+        // type (D8 of `generics`).
+        if let Some((id, member)) = self.generic_unit_variant(expr) {
+            return self.check_generic_unit_variant(expr, &id, &member, expected);
+        }
+
+        // A call is inferred knowing its expected type, from which a generic callee infers
+        // type arguments (D8 of `generics`), then fitted like any other value. So is `?:`,
+        // whose fallback may be such a call.
+        if let ExprKind::Call { .. }
+        | ExprKind::Binary {
+            op: BinaryOp::Elvis,
+            ..
+        } = &expr.kind
+        {
+            let consuming = self.parent_consuming;
+            let inferred = self.with_origin(Origin::Value, |c| {
+                c.with_consuming(consuming, |c| c.infer_expr_expecting(expr, Some(expected)))
+            });
+            return self.fit(expr, inferred, expected, Site::Value, false);
+        }
+
+        // Default: infer, then fit the value to the expected type (copying out of a borrow if
+        // needed). Expectations nested inside the inferred expression have their own origin. A
+        // leaf's move check waits for the fit, which decides whether anything moves.
+        let consuming = self.parent_consuming;
+        let deferred_move = consuming && is_move_leaf(expr);
+        let inferred = self.with_origin(Origin::Value, |c| {
+            c.with_consuming(consuming && !deferred_move, |c| c.infer_expr(expr))
+        });
+        self.fit(expr, inferred, expected, Site::Value, deferred_move)
+    }
+
+    /// Infers the type of an expression in inference mode, returning its node. A consumed place
+    /// is wrapped in a move or a copy (D5 of `typed-tree`).
+    pub fn infer_expr(&mut self, expr: &Expr) -> ExpressionId {
+        self.infer_expr_expecting(expr, None)
+    }
+
+    // Also ownership: a consumed place is checked as a move source and moved or copied.
+    /// Infers `expr` as [`Self::infer_expr`] does. A call uses `expected`, the type it is checked
+    /// against, to infer the type arguments of a generic callee (D8 of `generics`); any other
+    /// expression ignores it.
+    pub(super) fn infer_expr_expecting(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Type>,
+    ) -> ExpressionId {
+        if let Some(field) = self.implicit_this_field(expr) {
+            return self.infer_expr(&field);
+        }
+        let consuming = std::mem::replace(&mut self.consuming, false);
+        let saved = std::mem::replace(&mut self.parent_consuming, consuming);
+        let id = self.infer_expr_kind(expr, expected);
+        self.parent_consuming = saved;
+        if consuming {
+            let ty = self.ty(id);
+            self.check_move_source(expr, &ty);
+            return self.consume(id);
+        }
+        id
+    }
+
+    // Also ownership: blocks, branches and returned values take the consuming mode.
+    fn infer_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ExpressionId {
+        match &expr.kind {
+            ExprKind::Literal(lit) => {
+                let ty = match lit {
+                    Literal::Int(_) => Type::Int,
+                    Literal::Float(_) => Type::Float,
+                    Literal::String(_) => Type::String,
+                    Literal::Char(_) => Type::Char,
+                    Literal::Bool(_) => Type::Bool,
+                    Literal::Null => Type::Nullable(Box::new(Type::Nothing)),
+                };
+                self.add(ExpressionKind::Literal(lit.clone()), ty, expr.span)
+            }
+
+            ExprKind::Ident(name) => {
+                self.ensure_inferred(name, expr.span);
+                self.infer_ident(name, expr.span)
+            }
+
+            ExprKind::This => match self.env.lookup(THIS).cloned() {
+                Some(sym) => self.symbol_node(&sym, THIS, expr.span),
+                None => {
+                    self.errors
+                        .push(TypeError::ThisOutsideExtension { span: expr.span });
+                    self.error_node(Vec::new(), expr.span)
+                }
+            },
+
+            ExprKind::Binary { op, left, right } => {
+                self.infer_binary_op(*op, left, right, expr.span, expected)
+            }
+
+            ExprKind::Unary { op, expr: inner } => self.infer_unary_op(*op, inner, expr.span),
+
+            ExprKind::Block(block) => {
+                let consuming = self.parent_consuming;
+                self.with_consuming(consuming, |c| c.check_block(block, None))
+            }
+
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let condition = self.check_operand(cond, &Type::Bool);
+                let consuming = self.parent_consuming;
+                let then_id = self.with_consuming(consuming, |c| c.infer_expr(then_branch));
+                let Some(else_b) = else_branch else {
+                    let then_id = self.discard_branch(then_id);
+                    let kind = ExpressionKind::If {
+                        condition,
+                        then_branch: then_id,
+                        else_branch: None,
+                    };
+                    return self.add(kind, Type::Unit, expr.span);
+                };
+                let else_id = self.with_consuming(consuming, |c| c.infer_expr(else_b));
+                let (then_ty, else_ty) = (self.ty(then_id), self.ty(else_id));
+                let (then_id, else_id, ty) = if let Some(joined) = then_ty.join(&else_ty) {
+                    // Each branch is coerced to the join (D6 of `typed-tree`).
+                    let then_id = self.coerce_to(then_id, &joined);
+                    let else_id = self.coerce_to(else_id, &joined);
+                    (then_id, else_id, joined)
+                } else {
+                    self.errors.push(TypeError::TypeMismatch {
+                        expected: then_ty,
+                        found: else_ty,
+                        span: expr.span,
+                        help: None,
+                    });
+                    (then_id, else_id, Type::Error)
+                };
+                let kind = ExpressionKind::If {
+                    condition,
+                    then_branch: then_id,
+                    else_branch: Some(else_id),
+                };
+                self.add(kind, ty, expr.span)
+            }
+
+            ExprKind::When { target, branches } => {
+                self.infer_when_expr(target.as_deref(), branches, WhenUse::Infer, expr.span)
+            }
+
+            ExprKind::Call {
+                callee,
+                type_arguments,
+                args,
+            } => self.infer_call_expr(callee, type_arguments, args, expr.span, expected.cloned()),
+
+            ExprKind::MemberAccess {
+                target,
+                member,
+                is_safe_nav,
+            } => self.infer_member_access(target, member, *is_safe_nav, expr.span),
+
+            ExprKind::Index { target, indices } => self.infer_index(target, indices, expr.span).0,
+
+            ExprKind::Return(opt_expr) => {
+                if !self.in_function {
+                    self.errors.push(TypeError::ReturnTypeMismatch {
+                        expected: Type::Unit,
+                        found: Type::Error,
+                        span: expr.span,
+                        help: None,
+                    });
+                    return self.error_node(Vec::new(), expr.span);
+                }
+                let expected = self.current_expected_return.clone();
+                let value = if let Some(e) = opt_expr {
+                    Some(if let Some(exp) = &expected {
+                        if self.unit_without_return_type && !self.builder.in_closure() {
+                            self.check_return_from_unit_body(e)
+                        } else {
+                            self.check_expr_at(e, exp, Origin::Return)
+                        }
+                    } else {
+                        self.with_consuming(true, |c| c.infer_expr(e))
+                    })
+                } else {
+                    if let Some(exp) = &expected {
+                        if exp != &Type::Unit && exp != &Type::Error {
+                            self.errors.push(TypeError::ReturnTypeMismatch {
+                                expected: exp.clone(),
+                                found: Type::Unit,
+                                span: expr.span,
+                                help: None,
+                            });
+                        }
+                    }
+                    None
+                };
+                self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span)
+            }
+
+            ExprKind::Break | ExprKind::Continue => {
+                // A jump names the innermost loop around it (D9 of `typed-tree`).
+                let target = self.builder.loops.last().copied();
+                if target.is_none() {
+                    let keyword = match expr.kind {
+                        ExprKind::Break => "break",
+                        _ => "continue",
+                    };
+                    self.errors.push(TypeError::BreakOutsideLoop {
+                        keyword,
+                        span: expr.span,
+                    });
+                }
+                let kind = match expr.kind {
+                    ExprKind::Break => ExpressionKind::Break { target },
+                    _ => ExpressionKind::Continue { target },
+                };
+                self.add(kind, Type::Nothing, expr.span)
+            }
+
+            ExprKind::Template(parts) => self.infer_template(parts, expr.span),
+
+            ExprKind::Increment {
+                target,
+                decrement,
+                prefix,
+            } => self.infer_increment_value(target, *decrement, *prefix, expr.span),
+
+            ExprKind::Closure {
+                params,
+                arrow,
+                body,
+            } => {
+                let missing = if arrow.is_some() {
+                    MissingImplicitParameter::DeclaredParameters(
+                        params.iter().map(|p| p.name.clone()).collect(),
+                    )
+                } else {
+                    MissingImplicitParameter::NoExpectedType
+                };
+                // A lambda is composable by its expected type, and without one only when it is
+                // marked `@Composable` (D6 of `kotlin-spellings`).
+                let is_compose = expr.is_composable_lambda();
+                let prev = self.enter_closure(is_compose, None, Some(missing));
+
+                // Without an expected function type, nothing gives the parameters a type (D6 of
+                // `typechecker-soundness`). They are bound to the error type so the body is still
+                // checked for other errors.
+                let mut param_types = Vec::new();
+                let mut parameters = Vec::new();
+                for parameter in params {
+                    let name = &parameter.name;
+                    let sym = self.bind_local(
+                        name,
+                        Type::Error,
+                        Mutability::Val,
+                        LocalKind::ClosureParameter,
+                        parameter.span,
+                    );
+                    parameters.push(Self::local_of(&sym).expect("a bound local"));
+                    match self.env.define(sym) {
+                        Ok(()) => self.errors.push(TypeError::CannotInferType {
+                            help: None,
+                            message: format!(
+                                "cannot infer the type of closure parameter '{}'; pass the closure where a function type is expected",
+                                name
+                            ),
+                            span: expr.span,
+                        }),
+                        Err(err) => self.errors.push(err),
+                    }
+                    param_types.push(Type::Error);
+                }
+                // The body's value is what the closure returns.
+                let body_id = self.with_consuming(true, |c| c.check_block(body, None));
+                let captures = self.exit_closure(prev);
+
+                let ty = Type::function(is_compose, param_types, self.ty(body_id));
+                let kind = ExpressionKind::Closure {
+                    parameters,
+                    body: body_id,
+                    is_compose,
+                    captures,
+                    ownership_reason: None,
+                };
+                self.add(kind, ty, expr.span)
+            }
+        }
+    }
+
+    // Also ownership: `?:` passes the consuming mode on and reads a borrowed nullable.
+    /// Infers the binary operation `left op right`. `expected`, the type the operation is checked
+    /// against, if any, is the expected type of the fallback of `?:`, which a generic call there
+    /// infers its type arguments from (D8 of `generics`).
+    fn infer_binary_op(
+        &mut self,
+        op: BinaryOp,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+        expected: Option<&Type>,
+    ) -> ExpressionId {
+        let binary = |checker: &mut Self, l: ExpressionId, r: ExpressionId, ty: Type| {
+            let kind = ExpressionKind::Binary {
+                operator: binary_operator(op),
+                left: l,
+                right: r,
+            };
+            checker.add(kind, ty, span)
+        };
+        match op {
+            BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Mod
+            | BinaryOp::Lt
+            | BinaryOp::LtEq
+            | BinaryOp::Gt
+            | BinaryOp::GtEq => self.infer_operator_binary(op, left, right, span),
+
+            BinaryOp::Eq | BinaryOp::NotEq => {
+                let left_id = self.infer_operand(left);
+                let right_id = self.infer_operand(right);
+                let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
+
+                if left_ty == Type::Error || right_ty == Type::Error {
+                    return binary(self, left_id, right_id, Type::Bool);
+                }
+
+                // A type parameter has no equality until traits exist (D5 of `generics`); only
+                // a comparison with `null` reads a `T?`.
+                let null = Type::Nothing.nullable();
+                let compares_parameters = left_ty.mentions_parameter_outside_functions()
+                    || right_ty.mentions_parameter_outside_functions();
+                if compares_parameters && left_ty != null && right_ty != null {
+                    let help = type_parameter_operator_help(op, &left_ty, &right_ty);
+                    self.errors.push(TypeError::OperatorMismatch {
+                        operator: operator_text(op).to_string(),
+                        left: left_ty,
+                        right: right_ty,
+                        span,
+                        help,
+                    });
+                    return binary(self, left_id, right_id, Type::Error);
+                }
+
+                if right_ty.is_assignable_to(&left_ty) {
+                    // Both operands are compared at one type (D6 of `typed-tree`).
+                    let right_id = self.coerce_to(right_id, &left_ty);
+                    binary(self, left_id, right_id, Type::Bool)
+                } else if left_ty.is_assignable_to(&right_ty) {
+                    let left_id = self.coerce_to(left_id, &right_ty);
+                    binary(self, left_id, right_id, Type::Bool)
+                } else {
+                    self.errors.push(TypeError::TypeMismatch {
+                        expected: left_ty,
+                        found: right_ty,
+                        span,
+                        help: None,
+                    });
+                    binary(self, left_id, right_id, Type::Error)
+                }
+            }
+
+            BinaryOp::And | BinaryOp::Or => {
+                let left_id = self.check_operand(left, &Type::Bool);
+                let right_id = self.check_operand(right, &Type::Bool);
+                let operator = if op == BinaryOp::And {
+                    LogicalOperator::And
+                } else {
+                    LogicalOperator::Or
+                };
+                let kind = ExpressionKind::Logical {
+                    operator,
+                    left: left_id,
+                    right: right_id,
+                };
+                self.add(kind, Type::Bool, span)
+            }
+
+            BinaryOp::Elvis => {
+                // Both sides produce the result, so both are consumed when it is.
+                let consuming = self.parent_consuming;
+                let left_id = self.with_consuming(consuming, |c| c.infer_expr(left));
+                // The right side is checked even when the left side cannot be null. A borrowed
+                // nullable `&(T?)` is read as `(&T)?` (D8 of `reference-access`).
+                let left_ty = self.ty(left_id);
+                let (left_id, left_ty) = match nullable_view(&left_ty) {
+                    Some(view) => (self.nullable_view_chain(left_id), view),
+                    None => (left_id, left_ty),
+                };
+                let left_is_nullable = matches!(left_ty, Type::Nullable(_));
+                let inner = match left_ty {
+                    Type::Nullable(inner) => *inner,
+                    other => other,
+                };
+                let right_id =
+                    self.with_consuming(consuming, |c| c.infer_expr_expecting(right, expected));
+                let right_ty = self.ty(right_id);
+                let mut fits = true;
+                let ty = if inner == Type::Error || right_ty == Type::Error {
+                    Type::Error
+                } else if right_ty == Type::Nothing {
+                    inner
+                } else if inner == Type::Nothing {
+                    right_ty
+                } else if right_ty.is_assignable_to(&inner) {
+                    inner
+                } else if inner.is_assignable_to(&right_ty) {
+                    right_ty
+                } else {
+                    self.errors.push(TypeError::TypeMismatch {
+                        expected: inner.clone(),
+                        found: right_ty,
+                        span,
+                        help: None,
+                    });
+                    fits = false;
+                    inner
+                };
+                // Both sides are coerced to the result (D6 of `typed-tree`).
+                let (left_id, right_id) = if fits {
+                    let left_slot = if left_is_nullable {
+                        ty.clone().nullable()
+                    } else {
+                        ty.clone()
+                    };
+                    (
+                        self.coerce_to(left_id, &left_slot),
+                        self.coerce_to(right_id, &ty),
+                    )
+                } else {
+                    (left_id, right_id)
+                };
+                let kind = ExpressionKind::Elvis {
+                    nullable: left_id,
+                    fallback: right_id,
+                };
+                self.add(kind, ty, span)
+            }
+
+            BinaryOp::In | BinaryOp::NotIn => self.infer_membership(op, left, right, span),
+
+            // A half-open range has the same type; whether it excludes its end is a property
+            // of the runtime value.
+            BinaryOp::Range | BinaryOp::HalfOpenRange => {
+                let start = self.check_operand(left, &Type::Int);
+                let end = self.check_operand(right, &Type::Int);
+                let kind = ExpressionKind::Range {
+                    start,
+                    end,
+                    end_inclusive: op == BinaryOp::Range,
+                };
+                self.add(kind, Type::plain_struct(NominalId::builtin_range()), span)
+            }
+        }
+    }
+
+    /// The built-in arithmetic or ordering operation `op` of the operands `left_id` and
+    /// `right_id`, read through their layers, reporting operand types it does not accept.
+    pub(super) fn builtin_binary(
+        &mut self,
+        op: BinaryOp,
+        left_id: ExpressionId,
+        right_id: ExpressionId,
+        span: Span,
+    ) -> ExpressionId {
+        let binary = |checker: &mut Self, l: ExpressionId, r: ExpressionId, ty: Type| {
+            let kind = ExpressionKind::Binary {
+                operator: binary_operator(op),
+                left: l,
+                right: r,
+            };
+            checker.add(kind, ty, span)
+        };
+        let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
+        if matches!(
+            op,
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+        ) {
+            let ty = if left_ty == Type::Error || right_ty == Type::Error {
+                Type::Error
+            } else if let Some(ty) = arithmetic_result(op, &left_ty, &right_ty) {
+                ty
+            } else if let Some(help) = type_parameter_operator_help(op, &left_ty, &right_ty) {
+                // The operator, not an operand, does not apply (D5 of `generics`).
+                self.errors.push(TypeError::OperatorMismatch {
+                    operator: operator_text(op).to_string(),
+                    left: left_ty,
+                    right: right_ty,
+                    span,
+                    help: Some(help),
+                });
+                Type::Error
+            } else {
+                // Strict typing: no implicit widening (e.g. Int + Float rejected)
+                self.errors.push(TypeError::TypeMismatch {
+                    expected: left_ty,
+                    found: right_ty,
+                    span,
+                    help: None,
+                });
+                Type::Error
+            };
+            binary(self, left_id, right_id, ty)
+        } else {
+            let comparable = left_ty == Type::Error
+                || right_ty == Type::Error
+                || (left_ty == Type::Int && right_ty == Type::Int)
+                || (left_ty == Type::Float && right_ty == Type::Float)
+                || (left_ty == Type::Char && right_ty == Type::Char);
+            let ty = if comparable {
+                Type::Bool
+            } else {
+                // Two `Bool`s or two `String`s must not read "expected 'Bool', found
+                // 'Bool'": the operator, not an operand, does not apply.
+                let help = type_parameter_operator_help(op, &left_ty, &right_ty).or_else(|| {
+                    Some(format!(
+                        "'{}' needs two operands that are both 'Int', both 'Double' or both 'Char'",
+                        operator_text(op)
+                    ))
+                });
+                self.errors.push(TypeError::OperatorMismatch {
+                    operator: operator_text(op).to_string(),
+                    left: left_ty,
+                    right: right_ty,
+                    span,
+                    help,
+                });
+                Type::Error
+            };
+            binary(self, left_id, right_id, ty)
+        }
+    }
+
+    /// The built-in `-` of an `Int` or `Double`, or `!` of a `Bool`, of `operand`, read through
+    /// its layers, reporting another operand type.
+    pub(super) fn builtin_unary(
+        &mut self,
+        op: UnaryOp,
+        operand: ExpressionId,
+        span: Span,
+    ) -> ExpressionId {
+        let ty = self.ty(operand);
+        if op == UnaryOp::Not {
+            let operand = if ty.is_assignable_to(&Type::Bool) {
+                self.coerce_to(operand, &Type::Bool)
+            } else {
+                if ty != Type::Error {
+                    let span = self.builder.span_of(operand);
+                    self.with_origin(Origin::Value, |c| c.report_mismatch(&Type::Bool, ty, span));
+                }
+                self.wrap_error(operand)
+            };
+            let kind = ExpressionKind::Unary {
+                operator: UnaryOperator::Not,
+                operand,
+            };
+            return self.add(kind, Type::Bool, span);
+        }
+        let ty = if ty == Type::Int || ty == Type::Float || ty == Type::Error {
+            ty
+        } else {
+            self.errors.push(TypeError::TypeMismatch {
+                expected: Type::Int,
+                found: ty,
+                span,
+                help: None,
+            });
+            Type::Error
+        };
+        let kind = ExpressionKind::Unary {
+            operator: UnaryOperator::Negate,
+            operand,
+        };
+        self.add(kind, ty, span)
+    }
+
+    /// Whether `expr` is an optional place: a chain of `?.` (or `.`) field accesses which has at
+    /// least one `?.` (`t?.lead` in `t?.lead?.greet()`), from any root, as a `.` field path is a
+    /// place from any root: a root that is not a place is evaluated into a temporary first
+    /// (`u()?.name`). As the receiver of a call it is borrowed where it lives when every link is
+    /// present (D10 of `extension-methods`).
+    pub(super) fn is_optional_place(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::MemberAccess {
+                target,
+                is_safe_nav,
+                ..
+            } => {
+                self.type_name_symbol(target).is_none()
+                    && (*is_safe_nav || self.is_optional_place(target))
+            }
+            _ => false,
+        }
+    }
+
+    /// Infers `target[index]` (D7 of `collections`), returning its node and whether the element
+    /// may be written. The target is read in place when it is a place and consumed into a
+    /// temporary otherwise, then read through its `&`, `&mut` and `Heap<T>` layers; the index
+    /// is an `Int`. An element of a list is the place `Index { base, index }`, writable when
+    /// every layer above it is. A string's character is computed, not stored: `s[i]` is a call
+    /// of the built-in `get` with a shared receiver borrow of the string (D5 of
+    /// `runtime-strings-and-drops`), never writable. Any other target is `E4002`.
+    fn infer_index(&mut self, target: &Expr, indices: &[Expr], span: Span) -> (ExpressionId, bool) {
+        let (target_id, is_place, target_writable) = self.infer_index_target(target);
+        let target_ty = self.ty(target_id);
+        // Any other type is indexed through its `get` operator (D9 of `operator-conventions`).
+        if !matches!(
+            peel_indirection(&target_ty),
+            Type::List(_) | Type::String | Type::Error
+        ) {
+            self.builder.accessor_index_spans.insert(span);
+            return self.infer_accessor_index(
+                target,
+                (target_id, is_place, target_writable),
+                indices,
+                span,
+            );
+        }
+        let base = self.peel_indirection_nodes(target_id);
+        let indexed = self.ty(base);
+        // A list and a string take exactly one index (D9 of `operator-conventions`).
+        if matches!(indexed, Type::List(_) | Type::String) && indices.len() != 1 {
+            let mut children = vec![base];
+            for index in indices {
+                children.push(self.with_origin(Origin::Value, |c| c.check_expr(index, &Type::Int)));
+            }
+            self.errors.push(TypeError::CallSignatureMismatch {
+                message: format!(
+                    "a '{}' takes exactly one index, found {}",
+                    if indexed == Type::String {
+                        "String"
+                    } else {
+                        "List"
+                    },
+                    indices.len()
+                ),
+                span,
+            });
+            return (self.error_node(children, span), false);
+        }
+        let index = &indices[0];
+        let index_id = self.with_origin(Origin::Value, |c| c.check_expr(index, &Type::Int));
+        match self.ty(base) {
+            Type::List(element) => {
+                let base = self.as_place(base);
+                let writable = contents_writable(&target_ty, target_writable);
+                let kind = ExpressionKind::Index {
+                    base,
+                    index: index_id,
+                };
+                (self.add(kind, *element, span), writable)
+            }
+            Type::String => {
+                let call = self.builtin_member_call(
+                    BuiltinFunction::StringCharacter,
+                    base,
+                    vec![index_id],
+                    span,
+                );
+                (call, false)
+            }
+            Type::Error => (self.error_node(vec![base, index_id], span), false),
+            other => {
+                self.errors.push(TypeError::TypeMismatch {
+                    expected: Type::String,
+                    found: other,
+                    span,
+                    help: Some("only a 'List' or a 'String' can be indexed".to_string()),
+                });
+                (self.error_node(vec![base, index_id], span), false)
+            }
+        }
+    }
+
+    /// Infers a place expression (a binding or a field path such as `o.user.name`), returning
+    /// its node together with whether the place itself may be written.
+    ///
+    /// A binding is writable when it is `var`. A field is writable when it is `var`, whatever the
+    /// path that reaches it, through a `val` binding, a `val` field or a shared `&` borrow
+    /// included (D1 of `mutable-fields-through-references`): a reference cannot be re-pointed by
+    /// its holder, but the fields its referent declares `var` can be written. Any other
+    /// expression is a temporary, which is writable unless it is reached through a shared
+    /// reference.
+    pub(super) fn infer_place(&mut self, expr: &Expr) -> (ExpressionId, bool) {
+        if let Some(field) = self.implicit_this_field(expr) {
+            return self.infer_place(&field);
+        }
+        match &expr.kind {
+            // `this` is a `val`: a `mut fun` writes through it, never to it.
+            ExprKind::This => (self.infer_expr(expr), false),
+            ExprKind::Ident(name) => {
+                let id = self.infer_expr(expr);
+                let writable = matches!(
+                    self.env.lookup(name).map(|sym| &sym.kind),
+                    Some(SymbolKind::Variable {
+                        mutability: Mutability::Var,
+                        ..
+                    })
+                );
+                (id, writable)
+            }
+            ExprKind::MemberAccess {
+                target,
+                member,
+                is_safe_nav,
+            } => {
+                if let Some((node, _)) = self.type_name_member(target, member, expr.span) {
+                    return (node, true);
+                }
+                let (base, _) = self.infer_place(target);
+                let (node, is_var) =
+                    self.build_member_access(base, member, *is_safe_nav, expr.span);
+                // An enum variant is a fresh temporary rather than a field.
+                let writable = match is_var {
+                    // A property read is a temporary, writable unless reached through a shared
+                    // borrow (D6 of `core-library-in-prism`).
+                    _ if self.builder.property_read_spans.contains(&expr.span) => true,
+                    // A `var` field is a mutable place whatever its path (D1 of
+                    // `mutable-fields-through-references`).
+                    Some(is_var) => is_var,
+                    None => true,
+                };
+                (node, writable)
+            }
+            ExprKind::Index { target, indices } => self.infer_index(target, indices, expr.span),
+            // Any other root is a temporary, so what its branches and `?:` operands give is
+            // consumed (the `ownership` spec, "Consuming Positions").
+            _ => (self.infer_read(expr), true),
+        }
+    }
+}
+
+/// The type of `left op right` for the arithmetic operator `op`, when it applies: `Int` with
+/// `Int`, `Float` with `Float`, and `String` with `String` for `+`. There is no implicit
+/// widening.
+pub(super) fn arithmetic_result(op: BinaryOp, left: &Type, right: &Type) -> Option<Type> {
+    match (left, right) {
+        (Type::Int, Type::Int) => Some(Type::Int),
+        (Type::Float, Type::Float) => Some(Type::Float),
+        (Type::String, Type::String) if op == BinaryOp::Add => Some(Type::String),
+        _ => None,
+    }
+}
+
+/// An ordering operator as written in the source.
+fn operator_text(op: BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Lt => "<",
+        BinaryOp::LtEq => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::GtEq => ">=",
+        BinaryOp::Eq => "==",
+        BinaryOp::NotEq => "!=",
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Mod => "%",
+        BinaryOp::In => "in",
+        BinaryOp::NotIn => "!in",
+        _ => unreachable!(
+            "only arithmetic, equality and ordering operators are reported by their text"
+        ),
+    }
+}
+
+/// The typed-tree operator of an arithmetic or comparison operator.
+pub(super) fn binary_operator(op: BinaryOp) -> BinaryOperator {
+    match op {
+        BinaryOp::Add => BinaryOperator::Add,
+        BinaryOp::Sub => BinaryOperator::Subtract,
+        BinaryOp::Mul => BinaryOperator::Multiply,
+        BinaryOp::Div => BinaryOperator::Divide,
+        BinaryOp::Mod => BinaryOperator::Remainder,
+        BinaryOp::Eq => BinaryOperator::Equal,
+        BinaryOp::NotEq => BinaryOperator::NotEqual,
+        BinaryOp::Lt => BinaryOperator::Less,
+        BinaryOp::LtEq => BinaryOperator::LessOrEqual,
+        BinaryOp::Gt => BinaryOperator::Greater,
+        BinaryOp::GtEq => BinaryOperator::GreaterOrEqual,
+        BinaryOp::And
+        | BinaryOp::Or
+        | BinaryOp::Elvis
+        | BinaryOp::Range
+        | BinaryOp::HalfOpenRange
+        | BinaryOp::In
+        | BinaryOp::NotIn => {
+            unreachable!(
+                "'{}' is not an arithmetic or comparison operator",
+                op.as_str()
+            )
+        }
+    }
+}
+
+/// The help of the operator `op` applied to a value of a type parameter (D5 of `generics`):
+/// no bound gives a type parameter equality, orderings or arithmetic until traits exist.
+pub(super) fn type_parameter_operator_help(
+    op: BinaryOp,
+    left: &Type,
+    right: &Type,
+) -> Option<String> {
+    if !(left.mentions_parameter_outside_functions()
+        || right.mentions_parameter_outside_functions())
+    {
+        return None;
+    }
+    let what = match op {
+        BinaryOp::Eq | BinaryOp::NotEq => "equality, neither '==' nor '!='",
+        BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq => "orderings",
+        _ => "arithmetic operators",
+    };
+    Some(format!(
+        "type parameters have no {}, with or without a bound, until traits exist",
+        what
+    ))
+}

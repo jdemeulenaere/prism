@@ -781,7 +781,8 @@ impl TypeChecker {
                         "div" => prism_ast::BinaryOp::Div,
                         _ => prism_ast::BinaryOp::Mod,
                     };
-                    super::arithmetic_result(op, receiver_ty, &operand(&parameters[0])).is_some()
+                    super::expressions::arithmetic_result(op, receiver_ty, &operand(&parameters[0]))
+                        .is_some()
                 }
             }
             ("unaryMinus", Type::Int | Type::Float) | ("not", Type::Bool) => parameters.is_empty(),
@@ -1148,7 +1149,7 @@ impl TypeChecker {
                 || if ordering {
                     left_ty == right_ty && matches!(left_ty, Type::Int | Type::Float | Type::Char)
                 } else {
-                    super::arithmetic_result(op, &left_ty, &right_ty).is_some()
+                    super::expressions::arithmetic_result(op, &left_ty, &right_ty).is_some()
                 };
             if !builtin {
                 // An operator function of a built-in type for other operand types
@@ -1251,7 +1252,7 @@ impl TypeChecker {
         }
         let zero = self.add(ExpressionKind::Literal(Literal::Int(0)), Type::Int, span);
         let kind = ExpressionKind::Binary {
-            operator: super::binary_operator(op),
+            operator: super::expressions::binary_operator(op),
             left: call,
             right: zero,
         };
