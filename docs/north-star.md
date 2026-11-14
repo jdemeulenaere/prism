@@ -65,7 +65,7 @@ Prism is production ready when every gate holds and is checked by something that
 | Phase | What | Status |
 |---|---|---|
 | 0 | Foundations for a long run: plan and brief in the repository, CI, parallel tests, smaller documents | done (2026-11-14); CI has not run yet, since nothing is pushed |
-| 1 | The memory model: automatic sharing ([design](design/memory-model.md), D-004), migrated in stages 0 to 7 | decided 2026-11-14; stage 0 next |
+| 1 | The memory model: automatic sharing ([design](design/memory-model.md), D-004), migrated in stages 0 to 7 | stage 0 done 2026-11-14; stage 1 in progress |
 | 2 | Language for apps: classes, interfaces, smart casts, collections, strings, errors | not started |
 | 3 | Toolkit and asynchronous code: scrolling, lazy lists, text, theming, effects, animation, images, accessibility | not started |
 | 4 | Shipping: ahead-of-time builds, packaging, platforms, a GPU renderer if the frame gate needs it | not started |
@@ -86,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-14, stage 0 done.** The pool allocator is archived (an allocate and free pair 15.3 ns to about 3 ns; cold start to `main` 49 ms to 38 ms; clean under Miri and the address and thread sanitizers). Errors are decided (D-010). The surface packets `kotlin-format` and `kotlin-spellings` are archived, and `prism fmt` matches Android Studio's formatter on the six paired samples but for one rule. `object-headers` (stage 1) is being implemented.
 - **2026-11-14, generics and spikes.** Generic code is compiled once over a uniform word (D-009). The stage 0 spikes on today's compiler: with every model shared, the 1,000 rows still skip and a toggle reruns one row; ordinary app structures do not leak, but callbacks stored in the view model they capture, parent links and a callback in a state do, so the collector must ship in the first release; closures that hold shares must be built in the frame and promoted on store, or a typing frame allocates 1,005 times instead of 4. The paced frame benchmark is too noisy to gate on and needs a new method before stage 4.
 - **2026-11-14, designs accepted.** The surface (D-007: Kotlin's rules, a written type on what other files use, UTF-8 strings with Kotlin's semantics) and Rust interoperability (D-008: native, direct calls, `#[prism::export]`). The generics representation is under study. The `object-headers` packet (stage 1) is proposed.
 - **2026-11-14, new requirement.** The user asked for interoperability with Rust in both directions (business logic in Rust), and optionally with Kotlin without bending the design. Added as gate 7 and phase I (D-006). An interop study started; its constraints were passed to the agents designing object headers and the surface.
