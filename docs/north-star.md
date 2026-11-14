@@ -8,6 +8,10 @@ On 2026-11-14 the user made Claude the owner and long-term maintainer of Prism:
 
 > I'm making you the owner and long term maintainer of this codebase. You are free to completely change the implementation of the compiler or even the design of the language, as long as you reach our end goal: UI code that is easy to write, performant at runtime, fast to build, and close to Kotlin/Compose in syntax. You should figure out the best ownership and borrowing model that allows user code to be very simple. Please iterate on this with subagents until you think Prism is production ready.
 
+Added by the user the same day:
+
+> interoperability with Rust, somehow. I'd like Prism code to be able to call into/from Rust, so that business logic can be written in Rust. Optional: if not impossible, interoperability with Kotlin would also be nice. Not a strong requirement in the sense that adding support for that should not mean a big redesign of Prism itself.
+
 So design decisions are the owner's to take. They are recorded, with their reasons and what would reverse them, in `decision-log.md`. The user is told at phase boundaries, and may redirect at any time.
 
 ## End goal
@@ -51,6 +55,11 @@ Prism is production ready when every gate holds and is checked by something that
    - A guide for Kotlin developers, a reference, and API documentation exist and are tested.
    - CI is green on every commit, releases are versioned, and the documents an agent must read to work stay small.
 
+7. **Interoperates with Rust** (required), and with Kotlin where it is cheap (optional).
+   - A reference app keeps its business logic in a Rust crate: Prism calls Rust functions and methods on Rust objects, Rust calls Prism callbacks, data, errors and asynchronous results cross with generated, type-checked bindings, and no hand-written unsafe code on either side.
+   - It works under `prism run` (with hot reload of the Prism side) and in `prism build` output, with no Prism build file.
+   - Kotlin: whatever the Rust boundary and Kotlin's spellings give for little cost (for example a pure-logic file in the supported subset compiling unchanged, or a Kotlin/Native library reached through the same foreign boundary). Nothing in Prism's design is bent for it.
+
 ## Phases
 
 | Phase | What | Status |
@@ -61,6 +70,7 @@ Prism is production ready when every gate holds and is checked by something that
 | 3 | Toolkit and asynchronous code: scrolling, lazy lists, text, theming, effects, animation, images, accessibility | not started |
 | 4 | Shipping: ahead-of-time builds, packaging, platforms, a GPU renderer if the frame gate needs it | not started |
 | 5 | Tooling: language server, test runner, documentation | not started |
+| I | Interoperability with Rust (gate 7): design now, because it constrains object layout, strings, errors and threads; the binding generator after stage 3; asynchronous calls with phase 3 | study started (2026-11-14) |
 | 6 | Hardening: fuzzing, soak tests, the gate audit, a first release | not started |
 
 Phases overlap where their work is disjoint. Self-hosting the compiler in Prism (the former Milestone 3) is not a goal in itself and is on no gate; the Rust compiler stays.
@@ -76,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-14, new requirement.** The user asked for interoperability with Rust in both directions (business logic in Rust), and optionally with Kotlin without bending the design. Added as gate 7 and phase I (D-006). An interop study started; its constraints were passed to the agents designing object headers and the surface.
 - **2026-11-14, phase 0 done.** `cargo test --workspace` runs in about 27 s instead of 105 s (one test per fixture, 4,400 tests); CI workflows exist but have never run. `app_frame_timing` missed three targets under load and needs a check on a quiet machine.
 - **2026-11-14, later.** The three studies confirmed the hypothesis with changes; the memory model is decided (D-004: automatic sharing, with a cycle collector, fixed calling conventions and no mutable value types) and so are Kotlin's spellings (D-005). Documents were slimmed (`AGENTS.md` 37 KB to 13 KB, spec rationale moved to `rationale.md`). Next: stage 0 (pool allocator and three spikes), the surface design, and the guide for Kotlin developers.
 - **2026-11-14.** Mandate received. Probes on the C9 language (archived 2026-10-22) show the remaining friction is structural: run-time guard panics on accepted code, plain `var` fields that silently never redraw, ordinary locals rejected when shared by children (`E5001`, `E4037`), state misuse and every handler error ending the app. Phase 0 started. Phase 1 started with a hypothesis, [`design/memory-model.md`](design/memory-model.md), and three studies of it (prior art, compiler migration, user code).

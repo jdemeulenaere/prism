@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-006 (2026-11-14): Rust interoperability is a gate; Kotlin's is opportunistic
+
+The user asked that Prism call into and be called from Rust, so that business logic can live in Rust, and, optionally, that it interoperate with Kotlin as long as that needs no big redesign. Rust interoperability becomes gate 7 of `north-star.md`. Its design is studied now rather than after the migration, because it constrains things being decided: the object header and release as a runtime interface foreign code can use, a string layout Rust can borrow as `&str`, how Rust's `Result` and panics meet Prism's errors, and how callbacks from Rust threads reach thread-confined objects.
+
+It does not change D-004. Deterministic release is an advantage here: a Prism object that wraps a Rust value drops it when its last reference goes, with no finalizer.
+
+Kotlin gets what is cheap: Kotlin's spellings (D-005) keep a pure-logic subset close to source-compatible, and a Kotlin/Native library can sit behind the same foreign boundary as a Rust one. No design choice is made for Kotlin alone.
+
+The design, with what was rejected, will be `docs/design/interop.md`.
+
 ## D-005 (2026-11-14): The surface follows Kotlin's spellings
 
 Where Prism spells the same thing differently from Kotlin for no gain, it adopts Kotlin's spelling: `@Composable fun` (not `compose fun`), `Boolean`, Kotlin's numeric types (`Int` 32-bit, `Long`, `Float`, `Double`), `++` and `--`, `const val`. Class, data class, enum class, sealed and interface declarations use Kotlin's syntax.
