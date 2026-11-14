@@ -1,0 +1,19 @@
+fun f() {
+    val x = (point(
+        1,
+        2,
+    ))
+    val y = (point(
+        1,
+        2,
+    )).x
+    val z = (point(
+        1,
+        2,
+    ))
+    val i = (grid[
+        1,
+        2,
+    ])
+    val joined = (point(1, 2))
+}

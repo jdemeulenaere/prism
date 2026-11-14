@@ -163,6 +163,35 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// The start of the last token of `expression` itself: the `)`, `]` or `}` that closes a
+    /// call, an index or a `when`, before the `)` of each pair of parentheses the expression
+    /// was written in, which its span includes.
+    fn closing_token_start(&self, expression: &Expr) -> usize {
+        let leftmost = match &expression.kind {
+            ExprKind::Binary { left, .. } => Some(left),
+            ExprKind::Call { callee, .. } => Some(callee),
+            ExprKind::MemberAccess { target, .. } | ExprKind::Index { target, .. } => Some(target),
+            _ => None,
+        };
+        // The `(`s before the expression's own first token.
+        let own_start = leftmost.map_or(usize::MAX, |child| child.span.start);
+        let wrapping = self.tokens[self.token_index_at(expression.span.start)..]
+            .iter()
+            .take_while(|token| {
+                token.span.start < own_start
+                    && matches!(token.kind, TokenKind::LParen | TokenKind::Annotation { .. })
+            })
+            .filter(|token| token.kind == TokenKind::LParen)
+            .count();
+        let after = self
+            .tokens
+            .partition_point(|token| token.span.end <= expression.span.end);
+        match after.checked_sub(1 + wrapping) {
+            Some(index) => self.tokens[index].span.start,
+            None => expression.span.end.saturating_sub(1),
+        }
+    }
+
     fn expression_kind(&mut self, expression: &Expr) -> Document {
         match &expression.kind {
             ExprKind::Literal(_) => text(self.literal_text(expression)),
@@ -190,7 +219,8 @@ impl<'a> Printer<'a> {
                 else_branch,
             } => self.if_expression(cond, then_branch, else_branch.as_deref()),
             ExprKind::When { target, branches } => {
-                self.when(target.as_deref(), branches, expression.span)
+                let close_offset = self.closing_token_start(expression);
+                self.when(target.as_deref(), branches, close_offset)
             }
             ExprKind::Return(value) => match value {
                 Some(value) => concat(vec![text("return "), self.expression(value)]),
@@ -667,7 +697,7 @@ impl<'a> Printer<'a> {
                     let start = self.annotated_start(lambda.value.span.start);
                     self.token_before(start).map_or(start, |t| t.span.start)
                 }
-                None => call.span.end.saturating_sub(1),
+                None => self.closing_token_start(call),
             };
             parts.push(self.comma_list(
                 regular,
@@ -699,7 +729,7 @@ impl<'a> Printer<'a> {
             // put a newline before whatever follows the index, such as the `=` of an
             // assignment, which would end the statement there.
             let index = self.expression(index);
-            let close_offset = index_expression.span.end.saturating_sub(1);
+            let close_offset = self.closing_token_start(index_expression);
             let comments = self.comments_dangling(close_offset, true);
             return concat(vec![text("["), index, comments, text("]")]);
         }
@@ -710,7 +740,7 @@ impl<'a> Printer<'a> {
             CommaList {
                 open: "[",
                 close: "]",
-                close_offset: index_expression.span.end.saturating_sub(1),
+                close_offset: self.closing_token_start(index_expression),
                 trailing_comma: true,
             },
         )
@@ -818,14 +848,18 @@ impl<'a> Printer<'a> {
     }
 
     /// `when (subject) { ... }` with one branch per line (D6).
-    fn when(&mut self, subject: Option<&Expr>, branches: &[WhenBranch], span: Span) -> Document {
+    fn when(
+        &mut self,
+        subject: Option<&Expr>,
+        branches: &[WhenBranch],
+        close_offset: usize,
+    ) -> Document {
         let mut parts = vec![text("when ")];
         if let Some(subject) = subject {
             parts.push(text("("));
             parts.push(self.expression(subject));
             parts.push(text(") "));
         }
-        let close_offset = span.end.saturating_sub(1);
         let list = self.vertical_list(
             branches,
             |branch| branch.span,

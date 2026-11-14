@@ -11,6 +11,10 @@ A list of "Breaking Lists" written with a comma after its last item MUST be prin
 - **WHEN** formatting `fun f(a: Int, b: Int,) {}` and, inside a function, `val p = Point(1, 2,)`
 - **THEN** the results are `fun f(\n    a: Int,\n    b: Int,\n) {}` and `val p = Point(\n    1,\n    2,\n)`
 
+#### Scenario: A trailing comma inside parentheses keeps its list broken
+- **WHEN** formatting `val x = (point(1, 2,))` and `val i = (grid[1, 2,])` inside a function
+- **THEN** the results are `val x = (point(\n    1,\n    2,\n))` and `val i = (grid[\n    1,\n    2,\n])`: the list of a call or an index written in parentheses is read up to its own closing delimiter
+
 ### Requirement: Lists Holding an Item Over Lines
 A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter, its closing delimiter after its last item, when its first item was written on that line and the text up to the first line break fits. Otherwise, and when a comment ends its first line or a line between two of its items, it MUST be broken one item per line, with a trailing comma.
 

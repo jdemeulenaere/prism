@@ -231,3 +231,7 @@ Cost: one scan of the comments not printed yet before the place, per place; they
 ### Review notes: annotated values
 
 `kotlin-spellings` added annotations before expressions (`@Composable { ... }`) after D1 was written, and the tree's span of an annotated expression starts after its annotations. A place of D2 read the newline flag of the expression's own first token, so `val content =⏎    @Composable { Item() }` was joined, and `val content = @Composable⏎    { Item() }` moved its break before the annotation on one run and joined it on the next. `Printer::annotated_start` gives the first of the annotation tokens written directly before an offset, and `breaks_before` reads the flag there: the break before an annotated value is the one before its first annotation.
+
+### Review notes: lists of parenthesized calls
+
+D3 reads a list's trailing comma from the token before its closing delimiter, and the printer took that delimiter to be the last character of the call's or index's span. The span of an expression written in parentheses includes them, so for `(point(1, 2,))` the token before "the closing delimiter" was the call's own `)`: the trailing comma was not seen, the list was joined and the comma removed, against "The formatter MUST NOT remove a trailing comma". `Printer::closing_token_start` skips one closing token for each `(` written before the expression's own first token; a `when` in parentheses reads its `}` the same way.
