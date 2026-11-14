@@ -46,6 +46,9 @@ pub(crate) fn stop_program(status: i32, exited: bool) -> ! {
         Some(on_stop) => {
             crate::stack::clear_stack_limit();
             on_stop(status, exited);
+            // This thread never runs again: the free memory of its cache serves the next run
+            // (D4 of `pool-allocator`).
+            crate::pool::release_thread_cache();
             loop {
                 std::thread::park();
             }

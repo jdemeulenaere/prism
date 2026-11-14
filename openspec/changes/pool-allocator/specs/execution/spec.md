@@ -10,12 +10,12 @@ Under `--check-allocations`, the runtime MUST fill an allocation with the byte `
 - **THEN** every byte reads `0xAA` at first and `0xDD` after the free
 
 #### Scenario: A reallocation under the check moves
-- **WHEN** a Rust test of `prism-runtime` allocates 16 bytes under the check, writes them and reallocates them to 24 bytes
-- **THEN** the new address differs, its first 16 bytes are those written and the other 8 read `0xAA`, and the 16 bytes at the old address read `0xDD`
+- **WHEN** a Rust test of `prism-runtime` allocates 17 bytes under the check, writes them and reallocates them to 24 bytes, a size of the same class
+- **THEN** the new address differs, its first 17 bytes are those written and the other 7 read `0xAA`, and the 17 bytes at the old address read `0xDD`
 
 #### Scenario: A program reads only what it wrote
-- **WHEN** `struct Pair { val a: Int, val label: String }` is declared and `fun main() { var xs = listOf<Pair>(); for (i in 0..<100) { xs.add(Pair(i, "p" + i.toString())) }; xs.removeAt(0); val h = Heap(xs[0].a); val r = Rc(xs[1].label.clone()); var sum = 0; for (x in xs) sum += x.a + x.label.length; println(sum); println(*h); println(r.length) }` runs with `--check-allocations` and the imports of `/prism/collections` and `/prism/core`
-- **THEN** it prints `5238`, `1` and `2`, reports no live allocation and exits with status 0
+- **WHEN** `struct Pair { val a: Int, val label: String }` is declared and `fun main() { var xs = listOf<Pair>(); for (i in 0..<100) { xs.add(Pair(i, "p" + i.toString())) }; xs.removeAt(0); val h = Heap(Pair(xs[0].a, xs[0].label.clone())); val r = Rc(xs[1].label.clone()); var sum = 0; for (x in xs) sum += x.a + x.label.length; println(sum); println(h.a + h.label.length); println(r.length) }` runs with `--check-allocations` and the imports of `/prism/collections` and `/prism/core`
+- **THEN** it prints `5238`, `3` and `2`, reports no live allocation and exits with status 0
 
 ### Requirement: Freed Memory Waits in a Quarantine Under the Check
 Under `--check-allocations`, a freed allocation of at most 1 MiB MUST NOT be given to a later allocation while it is among the 1,024 allocations freed last and the memory freed since, itself included, is at most 1 MiB; a larger one is filled and freed at once. The quarantine MUST be emptied when the run ends, and its memory given back to the allocator.

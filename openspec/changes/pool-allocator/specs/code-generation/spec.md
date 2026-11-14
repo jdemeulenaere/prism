@@ -10,7 +10,7 @@ The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes alig
 - **THEN** each size gets the smallest class that holds it: 1 and 16 the 16-byte class, 17 the 32-byte class, 256 the 256-byte class, 257 the 320-byte class and 1,024 the 1,024-byte class; and a request of 1,025 bytes, or of 64 bytes aligned to 32, is not pooled
 
 #### Scenario: Blocks have no header
-- **WHEN** a Rust test of `prism-runtime` allocates 64 blocks of 16 bytes aligned to 8 in a row on a thread that allocated nothing before, and writes all 16 bytes of each
+- **WHEN** a Rust test of `prism-runtime` runs a child process that allocates 64 blocks of 16 bytes aligned to 8 in a row, before anything else uses the pool, and writes all 16 bytes of each
 - **THEN** every address is a multiple of 16, each block is 16 bytes after the previous one, and every block still holds what was written
 
 #### Scenario: Allocations of every size class
@@ -36,8 +36,12 @@ A freed pooled block MUST go to the free list of its class on the thread that fr
 A pooled block MUST be freeable on a thread other than the one that allocated it, and MUST then serve that thread's allocations. A thread MUST keep at most a bounded list per class (256 KiB of blocks, between 64 and 4,096 blocks): a list at its limit gives half of its blocks to a pool all threads share, from which a thread whose list is empty takes before it obtains a chunk.
 
 #### Scenario: A block freed on another thread is reused
-- **WHEN** a Rust test of `prism-runtime` allocates 100,000 blocks of 48 bytes on one thread, frees them all on a second thread, and then allocates 100,000 blocks of 48 bytes on the first thread again
+- **WHEN** a Rust test of `prism-runtime` allocates 100,000 blocks of 48 bytes on one thread, frees them all on a second thread, which then ends, and allocates 100,000 blocks of 48 bytes on the first thread again
 - **THEN** every block holds what its thread wrote until it is freed, and the pool obtains no chunk for the second round
+
+#### Scenario: A thread that only frees keeps a bounded list
+- **WHEN** a Rust test of `prism-runtime` allocates 100,000 blocks of 48 bytes on one thread, frees them all on a second thread, which stays alive, and allocates 100,000 blocks of 48 bytes on the first thread again
+- **THEN** the pool obtains at most 256 KiB of chunks for the second round
 
 ### Requirement: A Thread That Ends Gives Its Free Memory to the Others
 When a thread ends, its free blocks and the unused end of its chunk MUST go to the shared pool. A thread that still allocates or frees after that, as the destructors of its other thread-local values may, MUST work from the shared pool. The program's thread, parked after a runtime error or an exit under `--watch`, MUST give its free memory the same way.
@@ -48,7 +52,7 @@ When a thread ends, its free blocks and the unused end of its chunk MUST go to t
 
 #### Scenario: A destructor allocates after the pool's own
 - **WHEN** a Rust test of `prism-runtime` runs a thread whose thread-local value, registered before the thread's first allocation, frees a pooled block and allocates another in its destructor
-- **THEN** the thread ends without error, and a block of that size allocated afterwards on another thread obtains no chunk
+- **THEN** the destructor's free and allocation work from the shared pool, and a block of that size allocated afterwards on another thread obtains no chunk
 
 ### Requirement: The Pool Keeps Its Memory
 The pool MUST NOT return a chunk to the system, and a free block MUST stay in its size class: the memory a program frees serves its later allocations of that class. Memory obtained from the system allocator for a request the pool does not serve MUST be returned to it when freed, as before.

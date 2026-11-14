@@ -1,0 +1,793 @@
+//! The pool allocator (`pool-allocator`): per-thread free lists by size class over chunks
+//! obtained from the system, behind [`crate::prism_rt_allocate`] and [`crate::prism_rt_free`]
+//! and, in the `prism` binary, behind Rust's global allocator ([`PoolAllocator`]).
+//!
+//! # What is pooled
+//!
+//! A request of at most [`SMALL_LIMIT`] bytes aligned to at most [`BLOCK_ALIGNMENT`] is served
+//! from the pool, by one of [`CLASSES`] size classes: every 16 bytes up to 256, then four
+//! classes per doubling (320, 384, 448, 512, 640, 768, 896, 1,024). Any other request goes to
+//! the system allocator. Both the allocation and the free are given the size and the
+//! alignment, so a block has no header: the free finds the class, or the system allocator,
+//! from the same two numbers (D2 of `pool-allocator`).
+//!
+//! # A thread's cache
+//!
+//! Each thread has a cache ([`ThreadCache`], a `const` thread-local without destructor): per
+//! class, a list of free blocks linked through their first word, and its length. Allocating
+//! pops the list's head and freeing pushes it, so the block freed last is the next one given.
+//! When a list is empty, the thread takes a chain of blocks from the shared pool, or else
+//! carves a few blocks of that class from its region, the unused end of a chunk of
+//! [`CHUNK_SIZE`] bytes; a region too small is split into blocks of smaller classes and
+//! replaced by a new chunk.
+//!
+//! # Threads
+//!
+//! A block may be freed by any thread, whichever allocated it: it joins the freeing thread's
+//! list, since a block of a class is the same anywhere. A list that reaches its limit
+//! ([`list_limit`]) gives its older half to the shared pool ([`Central`]), from which any
+//! thread refills; a thread that ends gives every list and its region (D4). So memory freed on
+//! one thread serves the others, and a thread's cache is bounded. A thread whose cache was
+//! given away and that still allocates, as destructors of other thread-locals may, works
+//! straight from the shared pool.
+//!
+//! # Memory is kept
+//!
+//! A chunk is never returned to the system, and a free block stays in its class (D5): the
+//! pool's footprint is the sum over the classes of each class's peak. Requests above
+//! [`SMALL_LIMIT`] are freed to the system as before.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, UnsafeCell};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+
+/// The largest request the pool serves, in bytes.
+pub const SMALL_LIMIT: usize = 1024;
+
+/// The alignment of every block of the pool, and the largest alignment it serves.
+pub const BLOCK_ALIGNMENT: usize = 16;
+
+/// The size of the chunks obtained from the system, in bytes.
+pub const CHUNK_SIZE: usize = 64 * 1024;
+
+/// How many size classes there are.
+pub const CLASSES: usize = 24;
+
+/// The classes of 16-byte steps: 16, 32, ... 256.
+const LINEAR_CLASSES: usize = 16;
+
+/// The block size of each class.
+const CLASS_SIZES: [usize; CLASSES] = {
+    let mut sizes = [0; CLASSES];
+    let mut class = 0;
+    while class < CLASSES {
+        sizes[class] = if class < LINEAR_CLASSES {
+            (class + 1) * 16
+        } else {
+            // Four classes per doubling above 256.
+            let octave = (class - LINEAR_CLASSES) / 4;
+            (256 << octave) + ((class - LINEAR_CLASSES) % 4 + 1) * (64 << octave)
+        };
+        class += 1;
+    }
+    sizes
+};
+
+/// The class of a request, by its size in 16-byte units rounded up: the smallest class that
+/// holds it.
+const CLASS_OF_UNITS: [u8; SMALL_LIMIT / 16 + 1] = {
+    let mut table = [0u8; SMALL_LIMIT / 16 + 1];
+    let mut units = 1;
+    while units < table.len() {
+        let mut class = 0;
+        while CLASS_SIZES[class] < units * 16 {
+            class += 1;
+        }
+        table[units] = class as u8;
+        units += 1;
+    }
+    table
+};
+
+/// The bytes of free blocks a thread keeps per class before it gives half to the shared pool.
+const LIST_BYTES: usize = 256 * 1024;
+
+/// How many free blocks of `class` a thread keeps before it gives the older half to the shared
+/// pool: [`LIST_BYTES`] of them, and between 64 and 4,096.
+pub const fn list_limit(class: usize) -> u32 {
+    let blocks = LIST_BYTES / CLASS_SIZES[class];
+    if blocks > 4096 {
+        4096
+    } else if blocks < 64 {
+        64
+    } else {
+        blocks as u32
+    }
+}
+
+/// How many blocks of `class` a thread carves from its region at a time: about 1 KiB of them,
+/// and between 4 and 64.
+const fn carve_count(class: usize) -> usize {
+    let blocks = 1024 / CLASS_SIZES[class];
+    if blocks < 4 {
+        4
+    } else {
+        blocks
+    }
+}
+
+/// The size class of a request of `size` bytes, at most [`SMALL_LIMIT`].
+#[inline]
+pub fn size_class(size: usize) -> usize {
+    CLASS_OF_UNITS[(size + 15) >> 4] as usize
+}
+
+/// The block size of `class`.
+pub fn class_size(class: usize) -> usize {
+    CLASS_SIZES[class]
+}
+
+/// Whether a request of `size` bytes aligned to `alignment` is served from the pool rather
+/// than by the system allocator.
+#[inline]
+pub fn is_pooled(size: usize, alignment: usize) -> bool {
+    size <= SMALL_LIMIT && alignment <= BLOCK_ALIGNMENT
+}
+
+/// The word at `index` of the free block `block`.
+///
+/// # Safety
+///
+/// `block` must be a free block of the pool, which is at least two words long and aligned.
+#[inline]
+unsafe fn word(block: *mut u8, index: usize) -> *mut *mut u8 {
+    block.cast::<*mut u8>().add(index)
+}
+
+/// A thread's list of free blocks of one class. A free block holds the next block of its list
+/// in its first word.
+struct FreeList {
+    head: Cell<*mut u8>,
+    count: Cell<u32>,
+    /// The length at which the list gives half of its blocks away: [`list_limit`] while the
+    /// cache is live, and zero before its first use and once it is released, so that the first
+    /// free of a thread and every free after its release take the slow path.
+    limit: Cell<u32>,
+}
+
+/// A thread's cache of free blocks.
+struct ThreadCache {
+    lists: [FreeList; CLASSES],
+    /// The region blocks are carved from: the unused end of a chunk.
+    bump: Cell<*mut u8>,
+    end: Cell<*mut u8>,
+    state: Cell<CacheState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheState {
+    /// Never used, or released: the next use registers the thread's exit guard.
+    Idle,
+    Live,
+    /// The thread's exit guard already ran: the thread works from the shared pool.
+    Ended,
+}
+
+thread_local! {
+    static CACHE: ThreadCache = const {
+        ThreadCache {
+            lists: [const {
+                FreeList {
+                    head: Cell::new(std::ptr::null_mut()),
+                    count: Cell::new(0),
+                    limit: Cell::new(0),
+                }
+            }; CLASSES],
+            bump: Cell::new(std::ptr::null_mut()),
+            end: Cell::new(std::ptr::null_mut()),
+            state: Cell::new(CacheState::Idle),
+        }
+    };
+    /// Gives the thread's cache to the shared pool when the thread ends. It is apart from
+    /// [`CACHE`] so that the cache itself needs no destructor and no lazy initialization: its
+    /// accesses compile to a thread-local address.
+    static EXIT: ExitGuard = const { ExitGuard };
+}
+
+struct ExitGuard;
+
+impl Drop for ExitGuard {
+    fn drop(&mut self) {
+        release_thread_cache();
+    }
+}
+
+impl ThreadCache {
+    /// Makes an idle cache live: sets the lists' limits and registers the exit guard. A thread
+    /// whose guard already ran works from the shared pool instead.
+    fn start(&self) {
+        // Live, with its limits, before the registration, which may allocate.
+        self.state.set(CacheState::Live);
+        for (class, list) in self.lists.iter().enumerate() {
+            list.limit.set(list_limit(class));
+        }
+        if EXIT.try_with(|_| ()).is_err() {
+            self.give_everything();
+            self.state.set(CacheState::Ended);
+        }
+    }
+
+    /// Gives every list and the region to the shared pool, and makes every free take the slow
+    /// path.
+    fn give_everything(&self) {
+        for (class, list) in self.lists.iter().enumerate() {
+            list.limit.set(0);
+            let head = list.head.replace(std::ptr::null_mut());
+            let count = list.count.replace(0);
+            if !head.is_null() {
+                // SAFETY: the list is `count` free blocks of `class`, ended by null.
+                unsafe { CENTRAL.give_chain(class, head, count as usize) };
+            }
+        }
+        let region = (
+            self.bump.replace(std::ptr::null_mut()),
+            self.end.replace(std::ptr::null_mut()),
+        );
+        // SAFETY: the region is the unused end of a chunk.
+        unsafe { CENTRAL.give_region(region) };
+    }
+
+    /// Pushes the free block `block` on the list of `class`.
+    ///
+    /// # Safety
+    ///
+    /// `block` must be a block of `class` that nothing else uses.
+    #[inline]
+    unsafe fn push(&self, class: usize, block: *mut u8) {
+        let list = &self.lists[class];
+        word(block, 0).write(list.head.get());
+        list.head.set(block);
+        list.count.set(list.count.get() + 1);
+    }
+
+    /// Carves blocks of `class` from the region, replacing it by a new one when it is too
+    /// small, gives the first and keeps the others on the class's list, in address order.
+    /// Null when the system has no memory.
+    fn carve(&self, class: usize) -> *mut u8 {
+        let size = CLASS_SIZES[class];
+        let mut bump = self.bump.get();
+        let mut end = self.end.get();
+        while (end as usize) - (bump as usize) < size {
+            // SAFETY: the region is this thread's, and its blocks become free blocks.
+            unsafe { split_region(bump, end, |class, block| self.push(class, block)) };
+            // The shared region may be too small as well: the next turn splits it too.
+            let Some(region) = CENTRAL.take_region().or_else(new_chunk) else {
+                self.bump.set(std::ptr::null_mut());
+                self.end.set(std::ptr::null_mut());
+                return std::ptr::null_mut();
+            };
+            (bump, end) = region;
+            self.end.set(end);
+        }
+        let blocks = carve_count(class).min(((end as usize) - (bump as usize)) / size);
+        // SAFETY: the region holds `blocks` blocks of `size` bytes from `bump`, which nothing
+        // else uses.
+        unsafe {
+            if blocks > 1 {
+                let first = bump.add(size);
+                let mut block = first;
+                for _ in 2..blocks {
+                    let next = block.add(size);
+                    word(block, 0).write(next);
+                    block = next;
+                }
+                let list = &self.lists[class];
+                word(block, 0).write(list.head.get());
+                list.head.set(first);
+                list.count.set(list.count.get() + blocks as u32 - 1);
+            }
+            self.bump.set(bump.add(blocks * size));
+        }
+        bump
+    }
+}
+
+/// Splits the region from `bump` to `end` into blocks, the largest classes first, and gives
+/// each to `push` with its class. What is left is under 16 bytes.
+///
+/// # Safety
+///
+/// The region must be unused memory of the pool, aligned to [`BLOCK_ALIGNMENT`], or empty.
+unsafe fn split_region(mut bump: *mut u8, end: *mut u8, mut push: impl FnMut(usize, *mut u8)) {
+    for class in (0..CLASSES).rev() {
+        let size = CLASS_SIZES[class];
+        while (end as usize) - (bump as usize) >= size {
+            push(class, bump);
+            bump = bump.add(size);
+        }
+    }
+}
+
+/// A new chunk from the system, as a region; `None` when the system has no memory.
+fn new_chunk() -> Option<(*mut u8, *mut u8)> {
+    // SAFETY: the layout has a non-zero size and a power-of-two alignment.
+    let chunk = unsafe {
+        System.alloc(Layout::from_size_align_unchecked(
+            CHUNK_SIZE,
+            BLOCK_ALIGNMENT,
+        ))
+    };
+    if chunk.is_null() {
+        return None;
+    }
+    CENTRAL.chunk_bytes.fetch_add(CHUNK_SIZE, Ordering::Relaxed);
+    // SAFETY: the chunk is `CHUNK_SIZE` bytes long.
+    Some((chunk, unsafe { chunk.add(CHUNK_SIZE) }))
+}
+
+/// The pool every thread shares: per class, a stack of chains of free blocks, and one region.
+///
+/// A chain is a list of blocks linked through their first word. The second word of its first
+/// block holds the next chain of the stack, and the second word of its second block, when it
+/// has one, how many blocks the chain has; so giving and taking a chain of any length is a
+/// constant number of steps under the lock.
+struct Central {
+    locked: AtomicBool,
+    /// Written under the lock; read without it only to skip the lock when a class has no
+    /// chain, which a thread may miss without harm (it carves fresh blocks instead).
+    chains: [AtomicPtr<u8>; CLASSES],
+    /// The region a thread left when it ended, under the lock.
+    region: UnsafeCell<(*mut u8, *mut u8)>,
+    /// The bytes of the chunks obtained from the system.
+    chunk_bytes: AtomicUsize,
+}
+
+// SAFETY: the region is only read and written under the lock, and the blocks the chains link
+// belong to the pool.
+unsafe impl Sync for Central {}
+
+static CENTRAL: Central = Central {
+    locked: AtomicBool::new(false),
+    chains: [const { AtomicPtr::new(std::ptr::null_mut()) }; CLASSES],
+    region: UnsafeCell::new((std::ptr::null_mut(), std::ptr::null_mut())),
+    chunk_bytes: AtomicUsize::new(0),
+};
+
+/// The shared pool's lock, held for a few pointer writes and never while allocating: a spin
+/// lock, since the allocator behind `std::sync::Mutex` may be this one.
+struct CentralLock;
+
+impl Drop for CentralLock {
+    fn drop(&mut self) {
+        CENTRAL.locked.store(false, Ordering::Release);
+    }
+}
+
+impl Central {
+    fn lock(&self) -> CentralLock {
+        let mut spins = 0u32;
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spins += 1;
+            if spins < 64 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+        }
+        CentralLock
+    }
+
+    /// Pushes the chain of `count` blocks from `first` on the stack of `class`.
+    ///
+    /// # Safety
+    ///
+    /// The lock must be held, and the chain must be `count` free blocks of `class` linked
+    /// through their first word and ended by null, with its length in its second block.
+    unsafe fn push_chain(&self, class: usize, first: *mut u8) {
+        word(first, 1).write(self.chains[class].load(Ordering::Relaxed));
+        self.chains[class].store(first, Ordering::Relaxed);
+    }
+
+    /// Gives the chain of `count` blocks from `first` to the shared pool.
+    ///
+    /// # Safety
+    ///
+    /// The chain must be `count` free blocks of `class`, at least one, linked through their
+    /// first word and ended by null.
+    unsafe fn give_chain(&self, class: usize, first: *mut u8, count: usize) {
+        let second = word(first, 0).read();
+        if !second.is_null() {
+            word(second, 1).write(std::ptr::without_provenance_mut(count));
+        }
+        let _lock = self.lock();
+        self.push_chain(class, first);
+    }
+
+    /// Takes a chain of `class` from the shared pool: its first block and its length.
+    fn take_chain(&self, class: usize) -> Option<(*mut u8, usize)> {
+        if self.chains[class].load(Ordering::Relaxed).is_null() {
+            return None;
+        }
+        let first = {
+            let _lock = self.lock();
+            let first = self.chains[class].load(Ordering::Relaxed);
+            if first.is_null() {
+                return None;
+            }
+            // SAFETY: a chain's first block holds the next chain in its second word.
+            self.chains[class].store(unsafe { word(first, 1).read() }, Ordering::Relaxed);
+            first
+        };
+        // SAFETY: the chain is this thread's now; its second block holds its length.
+        let count = unsafe {
+            let second = word(first, 0).read();
+            if second.is_null() {
+                1
+            } else {
+                word(second, 1).read() as usize
+            }
+        };
+        Some((first, count))
+    }
+
+    /// Takes one block of `class` from the shared pool, for a thread without a cache: from a
+    /// chain, or else carved from the shared region. Null when the system has no memory.
+    fn take_block(&self, class: usize) -> *mut u8 {
+        let size = CLASS_SIZES[class];
+        let mut chunk = None;
+        loop {
+            {
+                let _lock = self.lock();
+                let first = self.chains[class].load(Ordering::Relaxed);
+                // SAFETY: the lock is held; the words read and written are those of chains'
+                // first and second blocks, and the region is unused memory of the pool.
+                unsafe {
+                    if !first.is_null() {
+                        // The chain loses its first block: its second block becomes the first,
+                        // and its third holds the length.
+                        let next_chain = word(first, 1).read();
+                        let second = word(first, 0).read();
+                        if second.is_null() {
+                            self.chains[class].store(next_chain, Ordering::Relaxed);
+                        } else {
+                            let count = word(second, 1).read() as usize;
+                            let third = word(second, 0).read();
+                            if !third.is_null() {
+                                word(third, 1).write(std::ptr::without_provenance_mut(count - 1));
+                            }
+                            word(second, 1).write(next_chain);
+                            self.chains[class].store(second, Ordering::Relaxed);
+                        }
+                        if let Some(region) = chunk {
+                            self.keep_region(region);
+                        }
+                        return first;
+                    }
+                    if let Some(region) = chunk.take() {
+                        self.keep_region(region);
+                    }
+                    let region = &mut *self.region.get();
+                    if (region.1 as usize) - (region.0 as usize) >= size {
+                        let block = region.0;
+                        region.0 = block.add(size);
+                        return block;
+                    }
+                }
+            }
+            // A new chunk, obtained outside the lock.
+            match new_chunk() {
+                Some(region) => chunk = Some(region),
+                None => return std::ptr::null_mut(),
+            }
+        }
+    }
+
+    /// Gives one free block of `class` to the shared pool, as a chain of its own.
+    ///
+    /// # Safety
+    ///
+    /// `block` must be a block of `class` that nothing else uses.
+    unsafe fn give_block(&self, class: usize, block: *mut u8) {
+        word(block, 0).write(std::ptr::null_mut());
+        let _lock = self.lock();
+        self.push_chain(class, block);
+    }
+
+    /// Takes the shared region, if there is one.
+    fn take_region(&self) -> Option<(*mut u8, *mut u8)> {
+        let _lock = self.lock();
+        // SAFETY: the lock is held.
+        let region = unsafe { &mut *self.region.get() };
+        let taken = std::mem::replace(region, (std::ptr::null_mut(), std::ptr::null_mut()));
+        (taken.0 != taken.1).then_some(taken)
+    }
+
+    /// Keeps `region` as the shared region, or the shared one when it is larger; the smaller
+    /// of the two is split into blocks, each a chain of its own.
+    ///
+    /// # Safety
+    ///
+    /// The lock must be held, and `region` must be unused memory of the pool, aligned to
+    /// [`BLOCK_ALIGNMENT`].
+    unsafe fn keep_region(&self, region: (*mut u8, *mut u8)) {
+        let shared = &mut *self.region.get();
+        let length = |region: (*mut u8, *mut u8)| (region.1 as usize) - (region.0 as usize);
+        let smaller = if length(region) > length(*shared) {
+            std::mem::replace(shared, region)
+        } else {
+            region
+        };
+        split_region(smaller.0, smaller.1, |class, block| {
+            word(block, 0).write(std::ptr::null_mut());
+            self.push_chain(class, block);
+        });
+    }
+
+    /// Gives a thread's region to the shared pool.
+    ///
+    /// # Safety
+    ///
+    /// `region` must be unused memory of the pool, aligned to [`BLOCK_ALIGNMENT`], or empty.
+    unsafe fn give_region(&self, region: (*mut u8, *mut u8)) {
+        if region.0 == region.1 {
+            return;
+        }
+        let _lock = self.lock();
+        self.keep_region(region);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn allocate_slow(class: usize) -> *mut u8 {
+    CACHE.with(|cache| {
+        if cache.state.get() == CacheState::Idle {
+            cache.start();
+        }
+        if cache.state.get() == CacheState::Ended {
+            return CENTRAL.take_block(class);
+        }
+        let list = &cache.lists[class];
+        // The registration of the exit guard may have allocated and left blocks.
+        let head = list.head.get();
+        if !head.is_null() {
+            // SAFETY: a free block holds the next block of its list in its first word.
+            list.head.set(unsafe { word(head, 0).read() });
+            list.count.set(list.count.get() - 1);
+            return head;
+        }
+        if let Some((first, count)) = CENTRAL.take_chain(class) {
+            // SAFETY: the chain's blocks are free blocks of `class`, this thread's now.
+            list.head.set(unsafe { word(first, 0).read() });
+            list.count.set(count as u32 - 1);
+            return first;
+        }
+        cache.carve(class)
+    })
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn free_slow(class: usize, block: *mut u8) {
+    CACHE.with(|cache| {
+        if cache.state.get() == CacheState::Idle {
+            cache.start();
+        }
+        if cache.state.get() == CacheState::Ended {
+            return CENTRAL.give_block(class, block);
+        }
+        let list = &cache.lists[class];
+        let count = list.count.get();
+        if count >= list.limit.get() {
+            // The list keeps its newer half, which the thread touched last, and gives the
+            // rest.
+            debug_assert!(count >= 2, "a live list's limit is at least 64");
+            let kept = count / 2;
+            let mut last = list.head.get();
+            for _ in 1..kept {
+                last = word(last, 0).read();
+            }
+            let given = word(last, 0).read();
+            word(last, 0).write(std::ptr::null_mut());
+            list.count.set(kept);
+            CENTRAL.give_chain(class, given, (count - kept) as usize);
+        }
+        cache.push(class, block);
+    })
+}
+
+/// Pops a block for `size` bytes, between 1 and [`SMALL_LIMIT`], from the calling thread's
+/// cache: the fast path of an allocation. Null when the thread's list of that class is empty.
+#[inline(always)]
+pub(crate) fn pop_block(size: usize) -> *mut u8 {
+    let class = size_class(size);
+    CACHE.with(|cache| {
+        let list = &cache.lists[class];
+        let head = list.head.get();
+        if !head.is_null() {
+            // SAFETY: a free block holds the next block of its list in its first word.
+            list.head.set(unsafe { word(head, 0).read() });
+            list.count.set(list.count.get() - 1);
+        }
+        head
+    })
+}
+
+/// Pushes the block at `pointer`, allocated for `size` bytes, on the calling thread's cache:
+/// the fast path of a free. False, with nothing done, when the thread's list of that class is
+/// at its limit.
+///
+/// # Safety
+///
+/// `pointer` must be a live block of the pool allocated for a size of the same class as
+/// `size`.
+#[inline(always)]
+pub(crate) unsafe fn push_block(pointer: *mut u8, size: usize) -> bool {
+    let class = size_class(size);
+    CACHE.with(|cache| {
+        let list = &cache.lists[class];
+        let count = list.count.get();
+        if count >= list.limit.get() {
+            return false;
+        }
+        word(pointer, 0).write(list.head.get());
+        list.head.set(pointer);
+        list.count.set(count + 1);
+        true
+    })
+}
+
+/// Allocates a block for `size` bytes, between 1 and [`SMALL_LIMIT`], from the calling
+/// thread's cache. Null when the system has no memory.
+#[inline]
+fn allocate_small(size: usize) -> *mut u8 {
+    let block = pop_block(size);
+    if block.is_null() {
+        return allocate_slow(size_class(size));
+    }
+    block
+}
+
+/// Frees the block at `pointer`, allocated for `size` bytes, to the calling thread's cache.
+///
+/// # Safety
+///
+/// `pointer` must be a live block of the pool allocated for a size of the same class as
+/// `size`.
+#[inline]
+unsafe fn free_small(pointer: *mut u8, size: usize) {
+    if !push_block(pointer, size) {
+        free_slow(size_class(size), pointer)
+    }
+}
+
+/// Allocates `size` bytes aligned to `alignment`: from the calling thread's pool when the
+/// request is pooled ([`is_pooled`]), from the system allocator otherwise. Null when the
+/// system has no memory. The memory is not initialized.
+///
+/// # Safety
+///
+/// `size` must be positive and, rounded up to `alignment`, a power of two, at most
+/// `isize::MAX`.
+#[inline]
+pub unsafe fn allocate(size: usize, alignment: usize) -> *mut u8 {
+    if is_pooled(size, alignment) {
+        allocate_small(size)
+    } else {
+        System.alloc(Layout::from_size_align_unchecked(size, alignment))
+    }
+}
+
+/// Frees the `size` bytes aligned to `alignment` at `pointer`, on any thread.
+///
+/// # Safety
+///
+/// `pointer` must be live memory that [`allocate`] or [`reallocate`] gave for `size` and
+/// `alignment`.
+#[inline]
+pub unsafe fn free(pointer: *mut u8, size: usize, alignment: usize) {
+    if is_pooled(size, alignment) {
+        free_small(pointer, size)
+    } else {
+        System.dealloc(pointer, Layout::from_size_align_unchecked(size, alignment))
+    }
+}
+
+/// Reallocates the `old_size` bytes aligned to `alignment` at `pointer` to `new_size` bytes,
+/// keeping the bytes both sizes hold, and gives the new address: the old one when both sizes
+/// have the same class. Null, with the old memory untouched, when the system has no memory.
+///
+/// # Safety
+///
+/// `pointer` must be live memory that [`allocate`] or this function gave for `old_size` and
+/// `alignment`, and `new_size` must be a size [`allocate`] accepts with `alignment`.
+pub unsafe fn reallocate(
+    pointer: *mut u8,
+    old_size: usize,
+    new_size: usize,
+    alignment: usize,
+) -> *mut u8 {
+    match (
+        is_pooled(old_size, alignment),
+        is_pooled(new_size, alignment),
+    ) {
+        (false, false) => {
+            let old = Layout::from_size_align_unchecked(old_size, alignment);
+            return System.realloc(pointer, old, new_size);
+        }
+        (true, true) if size_class(old_size) == size_class(new_size) => return pointer,
+        _ => {}
+    }
+    let moved = allocate(new_size, alignment);
+    if !moved.is_null() {
+        std::ptr::copy_nonoverlapping(pointer, moved, old_size.min(new_size));
+        free(pointer, old_size, alignment);
+    }
+    moved
+}
+
+/// Gives the calling thread's cache, its lists and its region, to the shared pool, where the
+/// other threads find them. The thread's exit guard calls it when the thread ends; a thread
+/// that will never run again, as the program's thread parked after a runtime error under a
+/// watch session, calls it itself. The thread may allocate again: its cache starts anew.
+pub fn release_thread_cache() {
+    CACHE.with(|cache| {
+        cache.give_everything();
+        cache.state.set(CacheState::Idle);
+    })
+}
+
+/// Whether the calling thread's exit guard already ran, so that the thread works straight from
+/// the shared pool: for the tests of that path.
+#[doc(hidden)]
+pub fn thread_cache_ended() -> bool {
+    CACHE.with(|cache| cache.state.get() == CacheState::Ended)
+}
+
+/// The bytes of the chunks the pool obtained from the system since the process started. It
+/// never decreases: chunks are not returned.
+pub fn chunk_bytes() -> usize {
+    CENTRAL.chunk_bytes.load(Ordering::Relaxed)
+}
+
+/// The pool as a global allocator: what [`allocate`], [`free`] and [`reallocate`] do, for
+/// Rust's own allocations. The `prism` binary declares it, under its counter
+/// ([`crate::allocation_counter::CountingAllocator`]), so that the compose and UI runtimes and
+/// the compiler allocate from the pool too (D3 of `pool-allocator`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PoolAllocator;
+
+// SAFETY: blocks are valid for their layout (the pool's are aligned to `BLOCK_ALIGNMENT` and
+// at least as long as the request), stay valid until freed, and nothing here unwinds.
+unsafe impl GlobalAlloc for PoolAllocator {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        allocate(layout.size(), layout.align())
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !is_pooled(layout.size(), layout.align()) {
+            return System.alloc_zeroed(layout);
+        }
+        let pointer = allocate_small(layout.size());
+        if !pointer.is_null() {
+            pointer.write_bytes(0, layout.size());
+        }
+        pointer
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        free(pointer, layout.size(), layout.align())
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        reallocate(pointer, layout.size(), new_size, layout.align())
+    }
+}

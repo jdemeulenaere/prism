@@ -9,7 +9,7 @@
 //! A run is bracketed by [`start`], which records the program's arguments, whether stdout is a
 //! terminal and whether allocations are checked, and [`finish`], which flushes the program's
 //! output and reports the allocations still live under the check. Every allocation goes through
-//! [`prism_rt_allocate`] and [`prism_rt_free`]; strings are [`PrismString`] values built and
+//! [`prism_rt_allocate`] and [`prism_rt_free`], over the pool allocator ([`pool`]); strings are [`PrismString`] values built and
 //! freed by the runtime's string functions (D2 to D8 of `runtime-strings-and-drops`). A runtime
 //! error
 //! ([`prism_rt_panic`]) flushes the output, reports the error and ends the process with status
@@ -32,6 +32,7 @@ mod functions;
 mod list;
 mod output;
 mod panic;
+pub mod pool;
 mod process;
 pub mod reload;
 mod stack;
@@ -44,7 +45,8 @@ pub use allocation::{
     allocation_layout, allocation_statistics, prism_rt_allocate, prism_rt_free,
     prism_rt_reallocate, prism_rt_register_top_level_value, set_finish_report, test_lock,
     AllocationMap, AllocationStatistics, DropFunction, FinishReport, InvalidFree,
-    ALLOCATION_CHECK_EXIT_STATUS, INVALID_FREE_MESSAGE, TOP_LEVEL_VALUE_DROPPED,
+    ALLOCATION_CHECK_EXIT_STATUS, FREED_BYTE, FREED_MEMORY_WRITTEN_MESSAGE, FRESH_BYTE,
+    INVALID_FREE_MESSAGE, QUARANTINE_ALLOCATIONS, QUARANTINE_BYTES, TOP_LEVEL_VALUE_DROPPED,
 };
 pub use double::format_double;
 pub use function_value::{prism_rt_empty_environments_equal, Descriptor, FunctionValue};

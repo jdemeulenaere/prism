@@ -1,21 +1,30 @@
-//! The allocator and allocation checking (D8, D12 and D13 of `runtime-strings-and-drops`).
+//! The runtime's allocation functions and allocation checking (D8, D12 and D13 of
+//! `runtime-strings-and-drops`; `pool-allocator`).
 //!
 //! Every allocation of a running program goes through [`prism_rt_allocate`] and
 //! [`prism_rt_free`], which take the size and alignment of the memory both when allocating and
-//! when freeing, over Rust's global allocator. Freeing with the size lets a size-class allocator
-//! replace the global one without changing any caller, and lets the allocation check verify
-//! each free. An allocation that fails, or a size no allocation can have, is the runtime error
-//! "out of memory".
+//! when freeing, over the pool allocator ([`crate::pool`]): small requests come from the
+//! calling thread's free lists by size class, which need no header since the free is told the
+//! size, and the others from the system allocator. An allocation that fails, or a size no
+//! allocation can have, is the runtime error "out of memory".
 //!
 //! Under `prism run --check-allocations` ([`crate::start`] with checking on), the runtime keeps
 //! a map from the address of every live allocation to its size and alignment. A free the map
 //! does not match ends the program with [`ALLOCATION_CHECK_EXIT_STATUS`]; when `main` returns,
 //! [`crate::finish`] releases the memory of initialized top-level values, which are never
 //! dropped otherwise, and reports the allocations still live. Without the option, the two
-//! functions test one relaxed atomic flag and track nothing.
+//! functions test two relaxed atomic flags and track nothing.
+//!
+//! The check also makes a use of freed memory show (D6 of `pool-allocator`): every allocation
+//! is filled with [`FRESH_BYTE`] before the program gets it, every free fills the memory with
+//! [`FREED_BYTE`], and the freed memory waits in a quarantine ([`Quarantine`]) instead of being
+//! given again at once, so that a stale read finds the fill and a stale write is found when the
+//! memory leaves the quarantine or `main` returns ([`FREED_MEMORY_WRITTEN_MESSAGE`]).
 
+use crate::allocation_counter::{count_allocation, count_free};
 use crate::output::flush;
 use crate::panic::{panic_without_location, PanicKind};
+use crate::pool;
 use std::alloc::Layout;
 use std::collections::HashMap;
 use std::io::Write;
@@ -31,8 +40,46 @@ pub const ALLOCATION_CHECK_EXIT_STATUS: i32 = 102;
 /// The message of a free that matches no live allocation.
 pub const INVALID_FREE_MESSAGE: &str = "allocation check: freed memory that is not allocated";
 
-/// Whether allocations are tracked, read by every allocation and free.
+/// The message of a write found in freed memory.
+pub const FREED_MEMORY_WRITTEN_MESSAGE: &str = "allocation check: freed memory was written";
+
+/// The byte the check fills an allocation with before the program gets it, so that a read of
+/// memory the program never wrote does not find the zeros of a fresh page: as a pointer,
+/// `0xAAAA_AAAA_AAAA_AAAA` is no address.
+pub const FRESH_BYTE: u8 = 0xAA;
+
+/// The byte the check fills freed memory with: as a pointer, `0xDDDD_DDDD_DDDD_DDDD` is no
+/// address, and as a size or a count it is no plausible one.
+pub const FREED_BYTE: u8 = 0xDD;
+
+/// How many freed allocations the quarantine holds at most.
+pub const QUARANTINE_ALLOCATIONS: usize = 1024;
+
+/// How many bytes of freed allocations the quarantine holds at most. A larger allocation is
+/// filled and freed at once.
+pub const QUARANTINE_BYTES: usize = 1024 * 1024;
+
+/// Whether allocations are tracked.
 static CHECKING: AtomicBool = AtomicBool::new(false);
+
+/// Whether an allocation or a free has more to do than reach the pool: allocations are tracked
+/// or counted (`--check-allocations`, `--frame-stats`). Read by every allocation and free.
+static INSTRUMENTED: AtomicBool = AtomicBool::new(false);
+
+/// Records that allocations are counted from now on (`allocation_counter::enable`).
+pub(crate) fn counting_enabled() {
+    INSTRUMENTED.store(true, Ordering::Relaxed);
+}
+
+/// Whether a request is one the pool serves with nothing to track or count: the fast paths of
+/// [`prism_rt_allocate`] and [`prism_rt_free`].
+#[inline(always)]
+fn is_plain_pooled(size: usize, alignment: usize) -> bool {
+    size.wrapping_sub(1) < pool::SMALL_LIMIT
+        && alignment <= pool::BLOCK_ALIGNMENT
+        && alignment.is_power_of_two()
+        && !INSTRUMENTED.load(Ordering::Relaxed)
+}
 
 /// The function that drops a top-level value in place, its drop glue.
 pub type DropFunction = extern "C" fn(*mut u8);
@@ -49,6 +96,7 @@ struct Tracking {
     /// The storage of each initialized top-level value that owns memory or reaches a drop hook,
     /// its drop glue and its state byte, in order of initialization.
     top_level_values: Vec<(usize, DropFunction, usize)>,
+    quarantine: Quarantine,
 }
 
 static TRACKING: Mutex<Tracking> = Mutex::new(Tracking {
@@ -58,7 +106,118 @@ static TRACKING: Mutex<Tracking> = Mutex::new(Tracking {
         live_bytes: 0,
     },
     top_level_values: Vec::new(),
+    quarantine: Quarantine::new(),
 });
+
+/// A freed allocation the quarantine holds: its address, size and alignment.
+type Freed = (usize, usize, usize);
+
+/// The freed allocations of a checked run that are not given again yet, oldest first: at most
+/// [`QUARANTINE_ALLOCATIONS`] of them and [`QUARANTINE_BYTES`] bytes. It is a ring in the
+/// tracking state itself, so that holding an allocation back allocates nothing.
+struct Quarantine {
+    entries: [Freed; QUARANTINE_ALLOCATIONS],
+    /// The index of the oldest entry.
+    first: usize,
+    length: usize,
+    bytes: usize,
+}
+
+impl Quarantine {
+    const fn new() -> Self {
+        Quarantine {
+            entries: [(0, 0, 0); QUARANTINE_ALLOCATIONS],
+            first: 0,
+            length: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Adds a freed allocation, which must be at most [`QUARANTINE_BYTES`] long and come after
+    /// [`Quarantine::pop_excess`] made room.
+    fn push(&mut self, freed: Freed) {
+        let last = (self.first + self.length) % QUARANTINE_ALLOCATIONS;
+        self.entries[last] = freed;
+        self.length += 1;
+        self.bytes += freed.1;
+    }
+
+    /// Removes the oldest allocation, if any.
+    fn pop(&mut self) -> Option<Freed> {
+        if self.length == 0 {
+            return None;
+        }
+        let freed = self.entries[self.first];
+        self.first = (self.first + 1) % QUARANTINE_ALLOCATIONS;
+        self.length -= 1;
+        self.bytes -= freed.1;
+        Some(freed)
+    }
+
+    /// Removes the oldest allocation when the quarantine has no room for `size` more bytes in
+    /// one more allocation.
+    fn pop_excess(&mut self, size: usize) -> Option<Freed> {
+        if self.length == QUARANTINE_ALLOCATIONS || self.bytes + size > QUARANTINE_BYTES {
+            self.pop()
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether the `size` bytes at `address`, freed under the check, still hold the fill.
+///
+/// # Safety
+///
+/// The memory must be a freed allocation the quarantine still holds.
+unsafe fn holds_freed_fill(address: usize, size: usize) -> bool {
+    std::slice::from_raw_parts(address as *const u8, size)
+        .iter()
+        .all(|byte| *byte == FREED_BYTE)
+}
+
+/// Gives every allocation of the quarantine back to the allocator, and says whether all of
+/// them still held the fill.
+fn empty_quarantine() -> bool {
+    let mut intact = true;
+    while let Some((address, size, alignment)) = with_tracking(|tracking| tracking.quarantine.pop())
+    {
+        // SAFETY: the quarantine held the allocation, which the program freed.
+        unsafe {
+            intact &= holds_freed_fill(address, size);
+            pool::free(address as *mut u8, size, alignment);
+        }
+    }
+    intact
+}
+
+/// Frees an allocation of a checked run, which the map held: fills it and puts it in the
+/// quarantine, whose oldest allocations are freed for good to make room, after a check that
+/// they still hold the fill.
+///
+/// # Safety
+///
+/// The memory must be an allocation of the pool allocator for `size` and `alignment` that the
+/// program just freed.
+unsafe fn quarantine(pointer: *mut u8, size: usize, alignment: usize) {
+    pointer.write_bytes(FREED_BYTE, size);
+    if size > QUARANTINE_BYTES {
+        return pool::free(pointer, size, alignment);
+    }
+    while let Some((oldest, oldest_size, oldest_alignment)) =
+        with_tracking(|tracking| tracking.quarantine.pop_excess(size))
+    {
+        if !holds_freed_fill(oldest, oldest_size) {
+            report_check_failure(FREED_MEMORY_WRITTEN_MESSAGE)
+        }
+        pool::free(oldest as *mut u8, oldest_size, oldest_alignment);
+    }
+    with_tracking(|tracking| {
+        tracking
+            .quarantine
+            .push((pointer as usize, size, alignment))
+    });
+}
 
 fn with_tracking<T>(f: impl FnOnce(&mut Tracking) -> T) -> T {
     // A poisoned lock only means an earlier panic of the host; the map is still usable.
@@ -167,13 +326,20 @@ pub fn allocation_layout(size: usize, alignment: usize) -> Option<Layout> {
     Layout::from_size_align(size, alignment).ok()
 }
 
-/// Starts a run with the allocation check on or off, forgetting what an earlier run tracked.
+/// Starts a run with the allocation check on or off, forgetting what an earlier run tracked:
+/// the allocations an earlier run freed and the quarantine still holds are given back to the
+/// allocator.
 pub(crate) fn start_tracking(check_allocations: bool) {
     with_tracking(|tracking| {
         tracking.allocations.clear();
         tracking.top_level_values.clear();
     });
+    empty_quarantine();
     CHECKING.store(check_allocations, Ordering::Relaxed);
+    INSTRUMENTED.store(
+        check_allocations || crate::allocation_counter::is_enabled(),
+        Ordering::Relaxed,
+    );
 }
 
 /// A report of something else still live when `main` returns, which the check writes before
@@ -193,8 +359,9 @@ pub fn set_finish_report(report: Option<FinishReport>) {
 }
 
 /// Ends a checked run whose `main` returned: drops the registered top-level values in reverse
-/// order of initialization, then gives the finish report's line and the report of the
-/// allocations still live, if any, one per line. Without the check, gives nothing.
+/// order of initialization, then gives the finish report's line, the report of the
+/// allocations still live and the report of a write to freed memory, if any, one per line.
+/// Without the check, gives nothing.
 ///
 /// A drop runs the value's hooks (D13 of `drop-and-clone-hooks`), which may read other top-level
 /// values: each value is marked dropped in its state byte before its drop, so that reading it
@@ -231,10 +398,10 @@ pub(crate) fn finish_tracking() -> Option<String> {
         });
     }
     let leaks = with_tracking(|tracking| tracking.allocations.leak_report());
-    match (first, leaks) {
-        (Some(first), Some(leaks)) => Some(format!("{}\n{}", first, leaks)),
-        (first, leaks) => first.or(leaks),
-    }
+    // The run is over: what it freed last is checked for writes and given back.
+    let written = (!empty_quarantine()).then(|| FREED_MEMORY_WRITTEN_MESSAGE.to_string());
+    let lines: Vec<String> = [first, leaks, written].into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The totals of the current run's allocation check; all zero when it is off.
@@ -259,18 +426,34 @@ fn report_check_failure(message: &str) -> ! {
 /// aligned to `alignment`, which [`prism_rt_free`] accepts with the same size.
 #[no_mangle]
 pub extern "C" fn prism_rt_allocate(size: usize, alignment: usize) -> *mut u8 {
-    let Some(layout) = allocation_layout(size, alignment) else {
+    if is_plain_pooled(size, alignment) {
+        let block = pool::pop_block(size);
+        if !block.is_null() {
+            return block;
+        }
+    }
+    allocate(size, alignment)
+}
+
+/// [`prism_rt_allocate`] without its fast path.
+#[cold]
+#[inline(never)]
+fn allocate(size: usize, alignment: usize) -> *mut u8 {
+    if allocation_layout(size, alignment).is_none() {
         panic_without_location(PanicKind::OutOfMemory, "")
-    };
+    }
     if size == 0 {
         return std::ptr::without_provenance_mut(alignment);
     }
-    // SAFETY: the layout has a non-zero size.
-    let pointer = unsafe { std::alloc::alloc(layout) };
+    // SAFETY: the layout is valid and has a non-zero size.
+    let pointer = unsafe { pool::allocate(size, alignment) };
     if pointer.is_null() {
         panic_without_location(PanicKind::OutOfMemory, "")
     }
+    count_allocation();
     if CHECKING.load(Ordering::Relaxed) {
+        // SAFETY: the allocation is `size` bytes long.
+        unsafe { pointer.write_bytes(FRESH_BYTE, size) };
         with_tracking(|tracking| {
             tracking
                 .allocations
@@ -283,7 +466,8 @@ pub extern "C" fn prism_rt_allocate(size: usize, alignment: usize) -> *mut u8 {
 /// Reallocates the `old_size` bytes aligned to `alignment` at `pointer`, which
 /// [`prism_rt_allocate`] or this function gave, to `new_size` bytes, keeping the first
 /// `old_size` bytes, and returns the new address, which may be the old one (D14 of
-/// `collections`). Under the allocation check, the map entry moves to the new address, and a
+/// `collections`). Under the allocation check, the memory always moves, so that a pointer into
+/// the old memory finds the fill of freed memory; the map entry moves to the new address, and a
 /// pointer the map does not hold with that size ends the program with
 /// [`ALLOCATION_CHECK_EXIT_STATUS`] as an invalid free. A failure is "out of memory". Both sizes
 /// must be positive.
@@ -299,39 +483,49 @@ pub unsafe extern "C" fn prism_rt_reallocate(
     new_size: usize,
     alignment: usize,
 ) -> *mut u8 {
-    let (Some(old), Some(_)) = (
-        allocation_layout(old_size, alignment),
-        allocation_layout(new_size, alignment),
-    ) else {
+    if allocation_layout(old_size, alignment).is_none()
+        || allocation_layout(new_size, alignment).is_none()
+    {
         panic_without_location(PanicKind::OutOfMemory, "")
-    };
-    if CHECKING.load(Ordering::Relaxed) {
-        let verdict = with_tracking(|tracking| {
-            tracking
-                .allocations
-                .record_free(pointer as usize, old_size, alignment)
-        });
-        if verdict.is_err() {
-            report_check_failure(INVALID_FREE_MESSAGE)
-        }
     }
-    let moved = std::alloc::realloc(pointer, old, new_size);
+    // A reallocation counts as an allocation and a free.
+    count_allocation();
+    count_free();
+    if !CHECKING.load(Ordering::Relaxed) {
+        let moved = pool::reallocate(pointer, old_size, new_size, alignment);
+        if moved.is_null() {
+            panic_without_location(PanicKind::OutOfMemory, "")
+        }
+        return moved;
+    }
+    let verdict = with_tracking(|tracking| {
+        tracking
+            .allocations
+            .record_free(pointer as usize, old_size, alignment)
+    });
+    if verdict.is_err() {
+        report_check_failure(INVALID_FREE_MESSAGE)
+    }
+    let moved = pool::allocate(new_size, alignment);
     if moved.is_null() {
         panic_without_location(PanicKind::OutOfMemory, "")
     }
-    if CHECKING.load(Ordering::Relaxed) {
-        with_tracking(|tracking| {
-            tracking
-                .allocations
-                .record_allocation(moved as usize, new_size, alignment)
-        });
-    }
+    let kept = old_size.min(new_size);
+    std::ptr::copy_nonoverlapping(pointer, moved, kept);
+    moved.add(kept).write_bytes(FRESH_BYTE, new_size - kept);
+    with_tracking(|tracking| {
+        tracking
+            .allocations
+            .record_allocation(moved as usize, new_size, alignment)
+    });
+    quarantine(pointer, old_size, alignment);
     moved
 }
 
 /// Frees the `size` bytes aligned to `alignment` at `pointer`, which [`prism_rt_allocate`] gave
-/// for that size and alignment. Under the allocation check, a free that matches no live
-/// allocation ends the program with [`ALLOCATION_CHECK_EXIT_STATUS`] instead.
+/// for that size and alignment, on any thread. Under the allocation check, a free that matches
+/// no live allocation ends the program with [`ALLOCATION_CHECK_EXIT_STATUS`] instead, and the
+/// memory is filled with [`FREED_BYTE`] and waits in the quarantine.
 ///
 /// # Safety
 ///
@@ -339,6 +533,16 @@ pub unsafe extern "C" fn prism_rt_reallocate(
 /// `alignment`.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_free(pointer: *mut u8, size: usize, alignment: usize) {
+    if is_plain_pooled(size, alignment) && pool::push_block(pointer, size) {
+        return;
+    }
+    free(pointer, size, alignment)
+}
+
+/// [`prism_rt_free`] without its fast path.
+#[cold]
+#[inline(never)]
+unsafe fn free(pointer: *mut u8, size: usize, alignment: usize) {
     // A zero-sized allocation is a dangling pointer that was never allocated or tracked.
     if size == 0 {
         return;
@@ -352,11 +556,14 @@ pub unsafe extern "C" fn prism_rt_free(pointer: *mut u8, size: usize, alignment:
         if verdict.is_err() {
             report_check_failure(INVALID_FREE_MESSAGE)
         }
+        count_free();
+        return quarantine(pointer, size, alignment);
     }
-    let Some(layout) = allocation_layout(size, alignment) else {
+    if allocation_layout(size, alignment).is_none() {
         report_check_failure(INVALID_FREE_MESSAGE)
-    };
-    std::alloc::dealloc(pointer, layout);
+    }
+    count_free();
+    pool::free(pointer, size, alignment);
 }
 
 /// Records that the top-level value whose storage is at `storage` was initialized and owns
@@ -544,6 +751,190 @@ mod tests {
         }
         assert_eq!(finish_tracking(), None);
         start_tracking(false);
+    }
+
+    fn all(pointer: *mut u8, size: usize, byte: u8) -> bool {
+        // SAFETY: the tests give memory that is `size` bytes long and still mapped.
+        unsafe { std::slice::from_raw_parts(pointer, size) }
+            .iter()
+            .all(|found| *found == byte)
+    }
+
+    /// execution: "Fresh and freed memory read as their fills".
+    #[test]
+    fn fresh_and_freed_memory_read_as_their_fills() {
+        let _lock = test_lock();
+        start_tracking(true);
+        // A pooled size and one the system allocator serves.
+        for size in [40usize, 4000] {
+            let pointer = prism_rt_allocate(size, 8);
+            assert!(all(pointer, size, FRESH_BYTE));
+            // SAFETY: allocated above with this size and alignment; the quarantine keeps the
+            // freed memory mapped.
+            unsafe {
+                pointer.write_bytes(1, size);
+                prism_rt_free(pointer, size, 8);
+            }
+            assert!(all(pointer, size, FREED_BYTE));
+        }
+        assert_eq!(finish_tracking(), None);
+        // Without the check nothing is filled: the block comes back with what it held, but
+        // for the first word, which linked it in its free list.
+        start_tracking(false);
+        let pointer = prism_rt_allocate(40, 8);
+        // SAFETY: allocated above with this size and alignment.
+        unsafe {
+            pointer.write_bytes(1, 40);
+            prism_rt_free(pointer, 40, 8);
+        }
+        let again = prism_rt_allocate(40, 8);
+        assert_eq!(again, pointer);
+        // SAFETY: the block is 40 bytes long, and freed with its size and alignment.
+        unsafe {
+            assert!(all(again.add(8), 32, 1));
+            prism_rt_free(again, 40, 8);
+        }
+    }
+
+    /// execution: "A reallocation under the check moves".
+    #[test]
+    fn a_reallocation_under_the_check_moves() {
+        let _lock = test_lock();
+        start_tracking(true);
+        let pointer = prism_rt_allocate(17, 8);
+        // SAFETY: allocated above, 17 bytes aligned to 8; 17 and 24 bytes have one class.
+        unsafe {
+            pointer.write_bytes(1, 17);
+            let moved = prism_rt_reallocate(pointer, 17, 24, 8);
+            assert_ne!(moved, pointer);
+            assert!(all(moved, 17, 1));
+            assert!(all(moved.add(17), 7, FRESH_BYTE));
+            assert!(all(pointer, 17, FREED_BYTE));
+            prism_rt_free(moved, 24, 8);
+        }
+        assert_eq!(finish_tracking(), None);
+        // Without the check, the same reallocation keeps the address.
+        start_tracking(false);
+        let pointer = prism_rt_allocate(17, 8);
+        // SAFETY: allocated above, 17 bytes aligned to 8.
+        unsafe {
+            let same = prism_rt_reallocate(pointer, 17, 24, 8);
+            assert_eq!(same, pointer);
+            prism_rt_free(same, 24, 8);
+        }
+    }
+
+    /// execution: "A freed block is not given again at once".
+    #[test]
+    fn a_freed_block_is_not_given_again_at_once() {
+        let _lock = test_lock();
+        for (checked, same) in [(true, false), (false, true)] {
+            start_tracking(checked);
+            let first = prism_rt_allocate(32, 8);
+            // SAFETY: allocated above with this size and alignment.
+            unsafe { prism_rt_free(first, 32, 8) };
+            let second = prism_rt_allocate(32, 8);
+            assert_eq!(second == first, same, "checked: {}", checked);
+            // SAFETY: allocated above with this size and alignment.
+            unsafe { prism_rt_free(second, 32, 8) };
+            assert_eq!(finish_tracking(), None);
+        }
+        start_tracking(false);
+    }
+
+    /// execution: "The quarantine is bounded".
+    #[test]
+    fn the_quarantine_is_bounded() {
+        let _lock = test_lock();
+        start_tracking(true);
+        let chunks = pool::chunk_bytes();
+        for _ in 0..5000 {
+            let pointer = prism_rt_allocate(64, 8);
+            // SAFETY: allocated above with this size and alignment.
+            unsafe { prism_rt_free(pointer, 64, 8) };
+        }
+        let obtained = pool::chunk_bytes() - chunks;
+        assert!(obtained <= 128 * 1024, "{} bytes of chunks", obtained);
+        assert_eq!(allocation_statistics().allocations_made, 5000);
+        assert_eq!(allocation_statistics().live_allocations, 0);
+        assert_eq!(finish_tracking(), None);
+        // An allocation larger than the quarantine is freed at once, and one that fills it
+        // pushes the older ones out.
+        start_tracking(true);
+        for size in [QUARANTINE_BYTES + 1, QUARANTINE_BYTES, QUARANTINE_BYTES / 2] {
+            let pointer = prism_rt_allocate(size, 8);
+            // SAFETY: allocated above with this size and alignment.
+            unsafe { prism_rt_free(pointer, size, 8) };
+        }
+        with_tracking(|tracking| {
+            assert_eq!(tracking.quarantine.length, 1);
+            assert_eq!(tracking.quarantine.bytes, QUARANTINE_BYTES / 2);
+        });
+        assert_eq!(finish_tracking(), None);
+        with_tracking(|tracking| assert_eq!(tracking.quarantine.length, 0));
+        start_tracking(false);
+    }
+
+    /// A write to freed memory is the last line of the report (execution: "A write to freed
+    /// memory is reported when main returns"), and a run that starts forgets the quarantine of
+    /// the one before.
+    #[test]
+    fn a_write_to_freed_memory_is_the_last_report_line() {
+        let _lock = test_lock();
+        start_tracking(true);
+        let leaked = prism_rt_allocate(5, 1);
+        let pointer = prism_rt_allocate(32, 8);
+        // SAFETY: allocated above; the quarantine keeps the freed memory mapped.
+        unsafe {
+            prism_rt_free(pointer, 32, 8);
+            pointer.add(31).write(0);
+        }
+        assert_eq!(
+            finish_tracking().as_deref(),
+            Some(
+                "allocation check: allocations still live at exit: 1 (5 bytes)\n\
+                 allocation check: freed memory was written"
+            )
+        );
+        // SAFETY: allocated above with this size and alignment.
+        unsafe { prism_rt_free(leaked, 5, 1) };
+        // A stopped run leaves its quarantine, written or not: the next run starts without it.
+        start_tracking(true);
+        let pointer = prism_rt_allocate(32, 8);
+        // SAFETY: as above.
+        unsafe {
+            prism_rt_free(pointer, 32, 8);
+            pointer.add(31).write(0);
+        }
+        start_tracking(true);
+        assert_eq!(finish_tracking(), None);
+        start_tracking(false);
+    }
+
+    #[test]
+    fn the_quarantine_is_a_ring() {
+        let mut quarantine = Quarantine::new();
+        assert_eq!(quarantine.pop(), None);
+        for round in 0..3 {
+            for index in 0..QUARANTINE_ALLOCATIONS {
+                assert_eq!(quarantine.pop_excess(8), None);
+                quarantine.push((round * 10_000 + index, 8, 8));
+            }
+            // Full: one more makes the oldest leave, whatever its size.
+            assert_eq!(quarantine.pop_excess(8), Some((round * 10_000, 8, 8)));
+            quarantine.push((1, 8, 8));
+            for index in 1..QUARANTINE_ALLOCATIONS {
+                assert_eq!(quarantine.pop(), Some((round * 10_000 + index, 8, 8)));
+            }
+            assert_eq!(quarantine.pop(), Some((1, 8, 8)));
+            assert_eq!((quarantine.length, quarantine.bytes), (0, 0));
+        }
+        // The byte budget makes the oldest leave too.
+        quarantine.push((1, QUARANTINE_BYTES - 8, 8));
+        assert_eq!(quarantine.pop_excess(8), None);
+        quarantine.push((2, 8, 8));
+        assert_eq!(quarantine.pop_excess(1), Some((1, QUARANTINE_BYTES - 8, 8)));
+        assert_eq!(quarantine.pop_excess(1), None);
     }
 
     #[test]

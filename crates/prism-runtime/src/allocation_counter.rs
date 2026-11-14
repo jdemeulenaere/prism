@@ -1,19 +1,25 @@
 //! The counting allocator of `prism run --frame-stats` (D7 of `reactive-app-verification`).
 //!
-//! [`CountingAllocator`] is a `GlobalAlloc` over [`System`] that, once [`enable`] has been
-//! called, adds one to the current thread's allocation or free count; a reallocation counts as
-//! one of each. Only the `prism` binary declares it as its `#[global_allocator]`, so library
-//! tests and other embedders are unaffected, and only `--frame-stats` enables it, before the
-//! program thread starts. The frame loop reads [`thread_counts`] at frame boundaries: a frame's
-//! allocations are the program thread's count at its end minus its count at its start, and its
-//! live allocations are allocations minus frees since the thread started.
+//! [`CountingAllocator`] is a `GlobalAlloc` over the pool allocator ([`PoolAllocator`], D3 of
+//! `pool-allocator`) that, once [`enable`] has been called, adds one to the current thread's
+//! allocation or free count; a reallocation counts as one of each. Only the `prism` binary
+//! declares it as its `#[global_allocator]`, so library tests and other embedders are
+//! unaffected, and only `--frame-stats` enables it, before the program thread starts. The
+//! runtime's allocation functions ([`crate::prism_rt_allocate`], [`crate::prism_rt_free`]),
+//! which reach the pool without going through the global allocator, count the same way
+//! ([`count_allocation`], [`count_free`]). The frame loop reads [`thread_counts`] at frame
+//! boundaries: a frame's allocations are the program thread's count at its end minus its count
+//! at its start, and its live allocations are allocations minus frees since the thread
+//! started. The chunks the pool obtains from the system are not allocations of the program and
+//! are not counted.
 //!
 //! While disabled, an allocation costs one relaxed atomic load. The counts are `const`
 //! thread-locals of `Cell<u64>`, which need no lazy initialization and no destructor, so
 //! counting never allocates and never recurses into the allocator, even on a thread that never
 //! touched them before.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use crate::pool::PoolAllocator;
+use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -24,10 +30,11 @@ thread_local! {
     static FREES: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The system allocator, counting each thread's allocations and frees once enabled.
+/// The pool allocator, counting each thread's allocations and frees once enabled.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CountingAllocator;
 
+#[inline]
 fn count(counter: &'static std::thread::LocalKey<Cell<u64>>) {
     if ENABLED.load(Ordering::Relaxed) {
         // A thread being torn down may no longer reach its counts; nothing is counted then.
@@ -35,34 +42,49 @@ fn count(counter: &'static std::thread::LocalKey<Cell<u64>>) {
     }
 }
 
-// SAFETY: every call is forwarded to `System` unchanged; counting only touches thread-local
-// cells, which neither allocate nor unwind.
+/// Counts an allocation of the current thread that did not go through the global allocator,
+/// once counting is enabled.
+#[inline]
+pub(crate) fn count_allocation() {
+    count(&ALLOCATIONS);
+}
+
+/// Counts a free of the current thread that did not go through the global allocator, once
+/// counting is enabled.
+#[inline]
+pub(crate) fn count_free() {
+    count(&FREES);
+}
+
+// SAFETY: every call is forwarded to the pool allocator unchanged; counting only touches
+// thread-local cells, which neither allocate nor unwind.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(&ALLOCATIONS);
-        System.alloc(layout)
+        PoolAllocator.alloc(layout)
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count(&ALLOCATIONS);
-        System.alloc_zeroed(layout)
+        PoolAllocator.alloc_zeroed(layout)
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         count(&FREES);
-        System.dealloc(pointer, layout)
+        PoolAllocator.dealloc(pointer, layout)
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         count(&ALLOCATIONS);
         count(&FREES);
-        System.realloc(pointer, layout, new_size)
+        PoolAllocator.realloc(pointer, layout, new_size)
     }
 }
 
 /// Starts counting, on every thread, for the rest of the process.
 pub fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
+    crate::allocation::counting_enabled();
 }
 
 /// Whether counting is on.

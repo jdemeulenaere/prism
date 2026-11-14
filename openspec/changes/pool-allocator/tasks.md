@@ -4,23 +4,23 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. The pool (D1, D2, D4, D5)
 
-- [ ] 1.1 Add `crates/prism-runtime/src/pool.rs`: size classes and their table, the thread cache (lists, limits, region), carving from 64 KiB chunks of `std::alloc::System`, the shared pool of chains under a spin lock, the exit guard, `release_thread_cache`, `allocate`, `free`, `reallocate`, `chunk_bytes`, and `PoolAllocator` as a `GlobalAlloc`.
-- [ ] 1.2 Rust tests in `crates/prism-runtime/tests/pool.rs`, serialized: "Requests map to size classes", "Blocks have no header", "A loop reuses one block", "A reallocation within a class keeps the address", "A block freed on another thread is reused", "A thread's memory serves the next thread", "A destructor allocates after the pool's own", "Freed memory serves the next allocations".
+- [x] 1.1 Add `crates/prism-runtime/src/pool.rs`: size classes and their table, the thread cache (lists, limits, region), carving from 64 KiB chunks of `std::alloc::System`, the shared pool of chains under a spin lock, the exit guard, `release_thread_cache`, `allocate`, `free`, `reallocate`, `chunk_bytes`, and `PoolAllocator` as a `GlobalAlloc`.
+- [x] 1.2 Rust tests in `crates/prism-runtime/tests/pool.rs`, serialized: "Requests map to size classes", "Blocks have no header", "A loop reuses one block", "A reallocation within a class keeps the address", "A block freed on another thread is reused", "A thread that only frees keeps a bounded list", "A thread's memory serves the next thread", "A destructor allocates after the pool's own", "Freed memory serves the next allocations".
 
 ## 2. The runtime's entry points and the counter (D1, D3, D7)
 
-- [ ] 2.1 In `crates/prism-runtime/src/allocation.rs`, make `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free` call the pool, with the inline fast paths behind `INSTRUMENTED` and the rest out of line; keep zero-sized requests, invalid layouts and "out of memory" as they are.
-- [ ] 2.2 In `allocation_counter.rs`, forward `CountingAllocator` to `PoolAllocator` and add `count_allocation` and `count_free`, called by the entry points. Update the documentation of the global allocator in `crates/prism-cli/src/main.rs`.
-- [ ] 2.3 Rust test "Runtime allocations are counted once" in `crates/prism-runtime/tests/allocation_counter.rs`.
+- [x] 2.1 In `crates/prism-runtime/src/allocation.rs`, make `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free` call the pool, with the inline fast paths behind `INSTRUMENTED` and the rest out of line; keep zero-sized requests, invalid layouts and "out of memory" as they are.
+- [x] 2.2 In `allocation_counter.rs`, forward `CountingAllocator` to `PoolAllocator` and add `count_allocation` and `count_free`, called by the entry points. Update the documentation of the global allocator in `crates/prism-cli/src/main.rs`.
+- [x] 2.3 Rust test "Runtime allocations are counted once" in `crates/prism-runtime/tests/allocation_counter.rs`.
 
 ## 3. The allocation check (D6)
 
-- [ ] 3.1 Fill fresh and freed memory, add the quarantine to the check's state, move on every checked reallocation, compare on leaving the quarantine and at `finish_tracking`, empty it in `start_tracking`; add `FREED_MEMORY_WRITTEN_MESSAGE`.
-- [ ] 3.2 Rust tests: "Fresh and freed memory read as their fills", "A reallocation under the check moves", "A freed block is not given again at once", "The quarantine is bounded" (unit tests of `allocation.rs` or `tests/pool.rs`), and the child-process tests "A write to freed memory is reported when main returns" and "... when it leaves the quarantine" in `tests/allocation_check_tests.rs`.
+- [x] 3.1 Fill fresh and freed memory, add the quarantine to the check's state, move on every checked reallocation, compare on leaving the quarantine and at `finish_tracking`, empty it in `start_tracking`; add `FREED_MEMORY_WRITTEN_MESSAGE`.
+- [x] 3.2 Rust tests: "Fresh and freed memory read as their fills", "A reallocation under the check moves", "A freed block is not given again at once", "The quarantine is bounded" (unit tests of `allocation.rs`), and the child-process tests "A write to freed memory is reported when main returns" and "... when it leaves the quarantine" in `tests/allocation_check_tests.rs`.
 
 ## 4. Threads and stopped runs (D4)
 
-- [ ] 4.1 In `crates/prism-runtime/src/panic.rs`, release the thread's cache before the program's thread parks under watch mode.
+- [x] 4.1 In `crates/prism-runtime/src/panic.rs`, release the thread's cache before the program's thread parks under watch mode.
 - [ ] 4.2 Watch fixture "A run after a runtime error passes the allocation check" (`execution`).
 
 ## 5. Programs

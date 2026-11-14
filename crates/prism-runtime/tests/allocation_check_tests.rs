@@ -4,7 +4,7 @@
 
 use prism_runtime::{
     prism_rt_allocate, prism_rt_free, prism_rt_print_int, prism_rt_print_newline,
-    ALLOCATION_CHECK_EXIT_STATUS, INVALID_FREE_MESSAGE,
+    ALLOCATION_CHECK_EXIT_STATUS, FREED_MEMORY_WRITTEN_MESSAGE, INVALID_FREE_MESSAGE,
 };
 use std::process::Command;
 
@@ -69,6 +69,62 @@ fn a_free_of_another_size_is_reported() {
     }
     let (_, stderr, status) = run_child("a_free_of_another_size_is_reported");
     assert!(stderr.contains(INVALID_FREE_MESSAGE), "stderr: {}", stderr);
+    assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
+}
+
+#[test]
+fn a_write_to_freed_memory_is_reported_when_main_returns() {
+    // The scenario of the `execution` spec: the freed allocation is still in the quarantine
+    // when the run ends, and its fill was changed.
+    let name = "a_write_to_freed_memory_is_reported_when_main_returns";
+    if is_child(name) {
+        prism_runtime::start(Vec::new(), true);
+        let pointer = prism_rt_allocate(32, 8);
+        // SAFETY: the free is valid, and the quarantine keeps the freed memory mapped.
+        unsafe {
+            prism_rt_free(pointer, 32, 8);
+            pointer.add(8).write(1);
+        }
+        std::process::exit(prism_runtime::finish());
+    }
+    let (_, stderr, status) = run_child(name);
+    assert!(
+        stderr.contains(&format!("{}\n", FREED_MEMORY_WRITTEN_MESSAGE)),
+        "stderr: {}",
+        stderr
+    );
+    assert!(!stderr.contains("still live"), "stderr: {}", stderr);
+    assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
+}
+
+#[test]
+fn a_write_to_freed_memory_is_reported_when_it_leaves_the_quarantine() {
+    // The scenario of the `execution` spec: later frees push the written allocation out of
+    // the quarantine, which ends the program there, after its output is flushed.
+    let name = "a_write_to_freed_memory_is_reported_when_it_leaves_the_quarantine";
+    if is_child(name) {
+        prism_runtime::start(Vec::new(), true);
+        prism_rt_print_int(7);
+        prism_rt_print_newline();
+        let pointer = prism_rt_allocate(32, 8);
+        // SAFETY: the frees are valid, and the quarantine keeps the freed memory mapped.
+        unsafe {
+            prism_rt_free(pointer, 32, 8);
+            pointer.write(0);
+            for _ in 0..2000 {
+                let other = prism_rt_allocate(64, 8);
+                prism_rt_free(other, 64, 8);
+            }
+        }
+        unreachable!("the write is found when the allocation leaves the quarantine");
+    }
+    let (stdout, stderr, status) = run_child(name);
+    assert!(stdout.contains("7\n"), "stdout: {}", stdout);
+    assert!(
+        stderr.contains(&format!("{}\n", FREED_MEMORY_WRITTEN_MESSAGE)),
+        "stderr: {}",
+        stderr
+    );
     assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
 }
 

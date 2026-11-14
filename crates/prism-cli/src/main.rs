@@ -11,9 +11,11 @@ use std::process;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The `prism` binary's allocator: the system's, counting each thread's allocations once
-/// `--frame-stats` enables it, and costing one relaxed atomic load per allocation otherwise
-/// (D7 of `reactive-app-verification`). Library tests and other embedders keep their own.
+/// The `prism` binary's allocator: the runtime's pool (D3 of `pool-allocator`), so that the
+/// compiler and the compose and UI runtimes allocate as generated code does, counting each
+/// thread's allocations once `--frame-stats` enables it, and costing one relaxed atomic load
+/// per allocation otherwise (D7 of `reactive-app-verification`). Library tests and other
+/// embedders keep their own.
 #[global_allocator]
 static ALLOCATOR: prism_runtime::allocation_counter::CountingAllocator =
     prism_runtime::allocation_counter::CountingAllocator;
