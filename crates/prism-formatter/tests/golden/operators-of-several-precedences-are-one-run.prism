@@ -1,0 +1,34 @@
+fun f(a: Boolean, b: Boolean, c: Boolean, first: Int, second: Int, third: Int, name: String?) {
+val deeper = first +
+second *
+third +
+first
+val p = a && b ||
+c && a ||
+b
+val q = a &&
+b || c &&
+a
+val s = first + second *
+third
+val w = first * second +
+third
+val v = first <
+second && second <
+third
+val r1 = first..second +
+third
+val r7 = first !in
+second..third
+val nested = first + (second *
+third)
+val nested2 = (first +
+second) * third
+val e3 = first == second
+?: third
+val e4 = a && name
+?: b
+val e5 = a &&
+name
+?: b
+}

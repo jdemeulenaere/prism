@@ -1,7 +1,7 @@
 //! Expressions: operators, calls and chains, control flow, closures and literals.
 
 use super::annotations::inline_annotations;
-use super::{BlankLine, CommaList, Printer, Row};
+use super::{BlankLine, CommaList, Printer, Row, RowIndent};
 use crate::document::*;
 use prism_ast::*;
 use prism_lexer::TokenKind;
@@ -385,7 +385,14 @@ impl<'a> Printer<'a> {
     /// A binary expression and the operators of its precedence chained to its left, in rows
     /// (D5 of `kotlin-format`): a row breaks after each of its operators, or before `?:`, when
     /// it does not fit (D6 of `prism-fmt`). Ranges never break.
+    ///
+    /// Operators written with no parentheses between them are one run, whatever their
+    /// precedences, and its outermost operator decides the indentation of every continuation
+    /// line in it, as in Android Studio's formatter: two levels from the line the run starts
+    /// on; one level in the condition of an `if` or a `while`; and for `?:`, one level before
+    /// each `?:` and none for the operators under it.
     fn binary(&mut self, expression: &Expr) -> Document {
+        let inherited = self.run_indent.take();
         let ExprKind::Binary { op, .. } = &expression.kind else {
             unreachable!("binary is only called on binary expressions");
         };
@@ -405,15 +412,23 @@ impl<'a> Printer<'a> {
         if std::ptr::eq(first, expression) {
             unreachable!("a binary expression has a left operand");
         }
-        let first_document = self.operand(first, level, Side::Left);
         if matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange) {
-            let mut parts = vec![first_document];
+            // A range has no line of its own: a run in one of its operands is laid out as
+            // the range would be.
+            let mut parts = vec![self.operand(first, level, Side::Left, inherited)];
             for (operator, right) in rest {
                 parts.push(text(operator.as_str()));
-                parts.push(self.operand(right, level, Side::Right));
+                parts.push(self.operand(right, level, Side::Right, inherited));
             }
             return concat(parts);
         }
+        // This run's rows, and the runs that are its operands.
+        let (indentation, nested) = match inherited {
+            Some(inherited) => (inherited, inherited),
+            None if *op == BinaryOp::Elvis => (RowIndent::Level, RowIndent::None),
+            None => (RowIndent::Continuation, RowIndent::Continuation),
+        };
+        let first_document = self.operand(first, level, Side::Left, Some(nested));
         // Each operand is a cell, with the operator that follows it, or after the `?:` that
         // precedes it. A line break written on either side of an operator starts a row.
         let mut rows = vec![Row::default()];
@@ -470,19 +485,34 @@ impl<'a> Printer<'a> {
             if operator == BinaryOp::Elvis {
                 cell.push(text("?: "));
             }
-            cell.push(self.operand(right, level, Side::Right));
+            cell.push(self.operand(right, level, Side::Right, Some(nested)));
             previous_end = right.span.end;
         }
         rows.last_mut()
             .expect("there is always a row")
             .cells
             .push(concat(cell));
-        Self::rows(rows, line)
+        let printed = Self::rows(rows, line, indentation);
+        if inherited.is_none() && indentation == RowIndent::Continuation {
+            // The outermost run: its continuation lines, and those of the runs in its
+            // operands, are indented from here.
+            anchor(printed)
+        } else {
+            printed
+        }
     }
 
     /// An operand of a binary operator of precedence `level`, in parentheses where the
-    /// grammar needs them.
-    fn operand(&mut self, operand: &Expr, level: u8, side: Side) -> Document {
+    /// grammar needs them. An operand that is itself a run of operators, with no parentheses
+    /// around it, belongs to the run it is an operand of and indents its lines as `nested`
+    /// says; `None` when nothing holds it (the bounds of a range pattern).
+    fn operand(
+        &mut self,
+        operand: &Expr,
+        level: u8,
+        side: Side,
+        nested: Option<RowIndent>,
+    ) -> Document {
         let needed = match &operand.kind {
             ExprKind::Binary { op, .. } => {
                 let inner = precedence(*op);
@@ -492,6 +522,12 @@ impl<'a> Printer<'a> {
             }
             _ => side == Side::Left && is_open_ended(operand),
         };
+        if !needed
+            && matches!(operand.kind, ExprKind::Binary { .. })
+            && !self.is_parenthesized(operand)
+        {
+            self.run_indent = nested;
+        }
         self.expression_in_parentheses_if(operand, needed)
     }
 
@@ -664,7 +700,7 @@ impl<'a> Printer<'a> {
             .expect("there is always a row")
             .cells
             .push(concat(cell.parts));
-        Self::rows(rows, soft_line)
+        Self::rows(rows, soft_line, RowIndent::Level)
     }
 
     /// A call's type arguments, argument list and trailing lambda. An empty argument list
@@ -861,6 +897,9 @@ impl<'a> Printer<'a> {
                 ExprKind::Binary { op, .. }
                     if !matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange)
             );
+        if keyword != "when" {
+            self.run_indent = self.condition_run(condition);
+        }
         let printed = self.expression(condition);
         let closes_a_line = self.breaks_before(close_offset);
         let comments = self.comments_dangling(close_offset, true);
@@ -878,6 +917,14 @@ impl<'a> Printer<'a> {
             before_close,
             text(")"),
         ]))
+    }
+
+    /// How a run of operators that is the condition of an `if`, a `while` or a `do`/`while`
+    /// indents its continuation lines: one level, where Android Studio's formatter indents
+    /// the lines of a condition. `None` when `condition` is not such a run.
+    pub(crate) fn condition_run(&self, condition: &Expr) -> Option<RowIndent> {
+        (matches!(condition.kind, ExprKind::Binary { .. }) && !self.is_parenthesized(condition))
+            .then_some(RowIndent::Level)
     }
 
     /// `when (subject) { ... }` with one branch per line (D6).
@@ -954,9 +1001,9 @@ impl<'a> Printer<'a> {
                 let level = precedence(BinaryOp::Range);
                 concat(vec![
                     text("in "),
-                    self.operand(start, level, Side::Left),
+                    self.operand(start, level, Side::Left, None),
                     text(if *end_inclusive { ".." } else { "..<" }),
-                    self.operand(end, level, Side::Right),
+                    self.operand(end, level, Side::Right, None),
                 ])
             }
             PatternKind::Constructor { callee, arguments } => {

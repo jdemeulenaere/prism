@@ -9,7 +9,8 @@
 //! Line breaks the author wrote are kept where the conventions allow one (`kotlin-format`). The
 //! printer asks [`Printer::breaks_before`] at each such place: the lexer's newline flag of the
 //! token after it (D1). A kept break is a hard line; the pieces between two kept breaks of a
-//! chain or of a run of operators are a row, laid out on its own ([`Printer::rows`], D5). What
+//! chain or of a run of operators are a row, laid out on its own ([`Printer::rows`], D5), and
+//! indented as Android Studio indents it ([`RowIndent`]). What
 //! holds several lines is a loose group, which breaks only when its first line does not fit
 //! (D4), and a comma list reads its layout from its trailing comma ([`Printer::comma_list`],
 //! D3).
@@ -40,6 +41,7 @@ pub(crate) fn print(
         comments,
         next_comment: 0,
         consumed_end: 0,
+        run_indent: None,
     };
     let document = printer.source_file(file);
     let rendered = render(&document);
@@ -60,6 +62,24 @@ pub(crate) struct Printer<'a> {
     next_comment: usize,
     /// The end of the last comment printed, for counting blank lines after it.
     consumed_end: usize,
+    /// How the run of operators printed next indents its continuation lines, when what holds
+    /// it decides: the run it is an operand of, or the condition it is. Taken by
+    /// [`Printer::binary`], which is called next.
+    run_indent: Option<RowIndent>,
+}
+
+/// How the lines of [`Printer::rows`] after the first are indented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowIndent {
+    /// One level deeper than the first line: a chain, and a run of operators whose outermost
+    /// operator is `?:`.
+    Level,
+    /// Two levels deeper than the line the outermost run of operators starts on, which a
+    /// [`document::anchor`] marks, whatever operand of the run holds the rows; what follows a
+    /// row's first operand on its line is laid out from that line.
+    Continuation,
+    /// At the indentation around the rows: a run under a `?:`.
+    None,
 }
 
 /// The blank line between an item of a vertical list and what follows it.
@@ -578,12 +598,16 @@ impl<'a> Printer<'a> {
     /// the line breaks the author wrote are kept. The cells of a row are joined by `separator`
     /// (a `line` or a `soft_line`) in a loose group, so a row breaks at each of its own places
     /// when its first line does not fit and stays on its line otherwise; rows are joined by
-    /// the written line breaks. Every line after the first is one level deeper than the first.
+    /// the written line breaks. Every line after the first is indented as `indentation` says.
     ///
     /// The comments before a row's first cell are its `leading`: they are printed before the
     /// row's group, so that the row is measured from its own first cell, whether the comments
     /// were written on the row's line or on lines of their own.
-    pub(crate) fn rows(rows: Vec<Row>, separator: fn() -> Document) -> Document {
+    pub(crate) fn rows(
+        rows: Vec<Row>,
+        separator: fn() -> Document,
+        indentation: RowIndent,
+    ) -> Document {
         let mut parts = Vec::new();
         let mut later = Vec::new();
         for (row_index, row) in rows.into_iter().enumerate() {
@@ -596,24 +620,32 @@ impl<'a> Printer<'a> {
                 rest.push(separator());
                 rest.push(cell);
             }
+            // The cells after a row's first, which the row's own breaks put on lines.
+            let rest = match indentation {
+                _ if rest.is_empty() => Document::Empty,
+                RowIndent::Level if row_index == 0 => indent_if_break(concat(rest)),
+                RowIndent::Continuation => continuation_if_break(concat(rest)),
+                RowIndent::Level | RowIndent::None => concat(rest),
+            };
+            let row_group = if rest.is_empty() {
+                first
+            } else {
+                loose_group(concat(vec![first, rest]))
+            };
             if row_index == 0 {
-                parts.push(if rest.is_empty() {
-                    first
-                } else {
-                    loose_group(concat(vec![first, indent_if_break(concat(rest))]))
-                });
+                parts.push(row_group);
             } else {
                 later.push(hard_line());
                 later.push(row.leading);
-                later.push(if rest.is_empty() {
-                    first
-                } else {
-                    loose_group(concat(vec![first, concat(rest)]))
-                });
+                later.push(row_group);
             }
         }
         if !later.is_empty() {
-            parts.push(indent(concat(later)));
+            parts.push(match indentation {
+                RowIndent::Level => indent(concat(later)),
+                RowIndent::Continuation => continuation(concat(later)),
+                RowIndent::None => concat(later),
+            });
         }
         concat(parts)
     }

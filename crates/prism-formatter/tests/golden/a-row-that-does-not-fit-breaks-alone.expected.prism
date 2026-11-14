@@ -6,7 +6,7 @@ fun f() {
         .toList()
     val valid =
         displayName.isNotBlank() &&
-            displayName.length <= maximumNameLength &&
-            emailPattern.matches(email) &&
-            accepted
+                displayName.length <= maximumNameLength &&
+                emailPattern.matches(email) &&
+                accepted
 }

@@ -12,5 +12,5 @@ fun Screen(ready: Boolean) {
     else
         @Suppress("unused") stop()
     val both = first &&
-        @Suppress("unused") second
+            @Suppress("unused") second
 }

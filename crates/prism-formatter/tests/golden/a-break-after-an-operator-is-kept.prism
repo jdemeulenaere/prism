@@ -1,6 +1,6 @@
 fun f() {
     val ok = name.isNotBlank() &&
-        email.contains("@") && age > 0
+            email.contains("@") && age > 0
     val value = text.toDoubleOrNull()
         ?: fail("Invalid number")
     val both = first
@@ -11,8 +11,8 @@ fun f() {
     val fallback = primary ?:
         secondary
     val sum = width +
-        height * 2 +
-        depth
+            height * 2 +
+            depth
     if (name.isBlank() ||
         email.isBlank()
     ) {

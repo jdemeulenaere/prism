@@ -71,7 +71,7 @@ Formatting the output of the formatter MUST return it unchanged.
 - **THEN** the result is identical to its input
 
 ### Requirement: Indentation and Line Width
-The formatter MUST indent with four spaces per level, never with tabs, and MUST keep lines within 100 characters (Unicode scalar values, so a wide character counts as one) wherever the layout rules of this spec provide a break; a line they cannot break MAY exceed it, such as a long string literal or name, or a chain of field accesses, which breaks only before a call ("Breaking Chains and Operators"). A continuation line MUST be one level deeper than the line it continues.
+The formatter MUST indent with four spaces per level, never with tabs, and MUST keep lines within 100 characters (Unicode scalar values, so a wide character counts as one) wherever the layout rules of this spec provide a break; a line they cannot break MAY exceed it, such as a long string literal or name, or a chain of field accesses, which breaks only before a call ("Breaking Chains and Operators"). A continuation line MUST be one level deeper than the line it continues, except after an operator of a run, which "Operator Runs Are Indented From Their First Line" indents.
 
 #### Scenario: Short call stays on one line
 - **WHEN** formatting `foo(\n  a,\n  b\n)` as a statement
@@ -89,7 +89,7 @@ A parameter, argument, struct shorthand field, enum payload, pattern, destructur
 - **THEN** the result is `Row(modifier = modifier, spacing = 8) {\n    Text("a")\n}`
 
 ### Requirement: Breaking Chains and Operators
-A chain of two or more calls that does not fit MUST break before each `.` or `?.` that starts a call, indented one level, keeping its receiver on the first line. A binary expression that does not fit MUST break after its operator, except `?:`, which starts the continuation line; continuation lines are indented one level.
+A chain of two or more calls that does not fit MUST break before each `.` or `?.` that starts a call, indented one level, keeping its receiver on the first line. A binary expression that does not fit MUST break after its operator, except `?:`, which starts the continuation line. The continuation lines of a chain are indented one level, and those of a binary expression as "Operator Runs Are Indented From Their First Line" says.
 
 #### Scenario: Long call chain breaks before each call
 - **WHEN** formatting `val result = items.filter { x -> x > threshold }.map { x -> x * factor }.fold(0) { a, b -> a + b }` inside a function
@@ -97,7 +97,7 @@ A chain of two or more calls that does not fit MUST break before each `.` or `?.
 
 #### Scenario: Long binary expression breaks after the operator
 - **WHEN** formatting a `val` whose initializer is a sum `a + b + c` of names too long for one line, even after moving it below the `=`
-- **THEN** each line of the sum but the last ends with `+`, and the continuation lines are indented one level deeper than the first operand
+- **THEN** each line of the sum but the last ends with `+`, and the continuation lines are indented two levels deeper than the first operand
 
 #### Scenario: Elvis continuation starts the line
 - **WHEN** formatting a `?:` expression too long for one line
@@ -156,15 +156,15 @@ The `)` of an `if`, `while` or `when` condition that is a run of operators and d
 - **THEN** each result is identical to its input
 
 ### Requirement: Written Line Breaks Are Kept
-A line break the author wrote MUST be kept at each of these places, and at no other place inside an expression or a declaration's header: before a `.` or `?.` of a chain; after a binary operator, or before `?:`; after `=` and after a `when` branch's `->`; before the body of an unbraced branch or loop; before an `else` that follows an unbraced branch; before a property's `get`. What follows a kept break is indented one level deeper than the line it continues, an `else` excepted.
+A line break the author wrote MUST be kept at each of these places, and at no other place inside an expression or a declaration's header: before a `.` or `?.` of a chain; after a binary operator, or before `?:`; after `=` and after a `when` branch's `->`; before the body of an unbraced branch or loop; before an `else` that follows an unbraced branch; before a property's `get`. What follows a kept break is indented one level deeper than the line it continues, except an `else`, and an operand after an operator of a run ("Operator Runs Are Indented From Their First Line").
 
 #### Scenario: Breaks before some calls of a chain are kept
 - **WHEN** formatting `val counts = messages.groupingBy { it.author }.eachCount()\n    .toList()\n    .sortedByDescending { it.second }` and `val modifier = Modifier\n    .widthIn(max = 280.dp)\n    .padding(horizontal = 12.dp, vertical = 8.dp)` inside a function
 - **THEN** each result is identical to its input: the written breaks are kept, although each chain would fit on one line, and no break is added before `.groupingBy` or `.eachCount`
 
 #### Scenario: A break after an operator is kept
-- **WHEN** formatting `val ok = name.isNotBlank() &&\n    email.contains("@") && age > 0`, `val value = text.toDoubleOrNull()\n    ?: fail("Invalid number")` and `val both = first\n    && second` inside a function
-- **THEN** the first two results are identical to their inputs, and the third is `val both = first &&\n    second`: the break is kept and the operator ends the line
+- **WHEN** formatting `val ok = name.isNotBlank() &&\n        email.contains("@") && age > 0`, `val value = text.toDoubleOrNull()\n    ?: fail("Invalid number")` and `val both = first\n    && second` inside a function
+- **THEN** the first two results are identical to their inputs, and the third is `val both = first &&\n        second`: the break is kept and the operator ends the line
 
 #### Scenario: A break after an equals sign or an arrow is kept
 - **WHEN** formatting `fun findPost(id: Int): Post? =\n    posts.firstOrNull { it.id == id }`, and inside a function `val title =\n    post?.title ?: "Post"`, `Text(\n    text =\n        post.title,\n)` and a `when` with the branch `0 ->\n    "zero"`
@@ -186,11 +186,30 @@ A line break the author wrote MUST be kept at each of these places, and at no ot
 The author wrote a break at a place of "Written Line Breaks Are Kept" when a newline lies between the two tokens around it, whether or not comments lie between them too. A break written on the other side of an operator MUST be kept at the operator's place: after a binary operator and before `?:`. The formatter MUST NOT read the columns or the spaces of the input: of its layout, only line breaks and trailing commas matter, where this spec says so.
 
 #### Scenario: A comment at a kept break stays beside it
-- **WHEN** formatting `val total = first + // the base\n    second` and `val name = user\n    // the display name\n    .profile\n    .name` inside a function
+- **WHEN** formatting `val total = first + // the base\n        second` and `val name = user\n    // the display name\n    .profile\n    .name` inside a function
 - **THEN** each result is identical to its input
 
+### Requirement: Operator Runs Are Indented From Their First Line
+Binary operators written with no parentheses between them are one run, whatever their precedences. A line of a run that follows one of its operators MUST be indented two levels deeper than the line the run starts on, as Android Studio's formatter indents it, whichever operand of the run it continues and however the run came to be over lines; a line that starts with a `?:` of the run likewise. Two kinds of run are indented otherwise. In the condition of an `if`, a `while` or a `do`/`while`, such a line is one level deeper than the keyword. In a run whose outermost operator is `?:`, a line that starts with `?:` is one level deeper than the line the run starts on, and a line after another operator of the run is not indented further: it is at the indentation of the `?:` line it follows, or of the line the run starts on. What an operand opens on a line it does not start (an argument list, a closure) MUST be continued and closed from the indentation of the line the run starts on.
+
+#### Scenario: An operator run continues two levels deeper
+- **WHEN** formatting, inside a function, `val ok = a &&\nb`, `total += first +\nsecond`, `if (a) return first +\nsecond`, `check(\nvalue = a &&\nb,\n)`, `val text = "one" +\n"two" +\n"three"` and `val below =\nfirst +\nsecond`, each continuation line written without indentation
+- **THEN** the results are `val ok = a &&\n        b`, `total += first +\n        second`, `if (a) return first +\n        second`, `check(\n    value = a &&\n            b,\n)`, `val text = "one" +\n        "two" +\n        "three"` and `val below =\n    first +\n            second`: eight columns from the line the run starts on, in an initializer, an assignment, a `return`, an argument and a concatenation
+
+#### Scenario: Operators of several precedences are one run
+- **WHEN** formatting `val q = a &&\nb || c &&\na`, `val deeper = first +\nsecond *\nthird +\nfirst`, `val e3 = first == second\n?: third` and `val nested2 = (first +\nsecond) * third` inside a function
+- **THEN** the results are `val q = a &&\n        b || c &&\n        a`, `val deeper = first +\n        second *\n        third +\n        first`, `val e3 = first == second\n        ?: third` and `val nested2 = (first +\n        second) * third`: no line is indented further for the operator it follows, a `?:` under another operator is indented as that operator's lines are, and a run in parentheses is a run of its own
+
+#### Scenario: An elvis run continues one level deeper
+- **WHEN** formatting `val value3 = name\n?: name\n?: "none"`, `val e2 = name\n?: first +\nsecond` and `val e1 = name ?: first +\nsecond` inside a function
+- **THEN** the results are `val value3 = name\n    ?: name\n    ?: "none"`, `val e2 = name\n    ?: first +\n    second` and `val e1 = name ?: first +\nsecond`, `second` at the indentation of its `val`: a line after an operator under `?:` is not indented for that operator, which is how Android Studio's formatter prints it
+
+#### Scenario: What an operand opens on its line is laid out from the first line of the run
+- **WHEN** formatting `val c3 = first +\nsecond + compute(\nthird,\n)`, `val c2 = first +\ncompute(\nsecond,\n)` and `val h2 = items\n.map { it }\n.size +\nfirst` inside a function
+- **THEN** the results are `val c3 = first +\n        second + compute(\n    third,\n)`, `val c2 = first +\n        compute(\n            second,\n        )` and `val h2 = items\n    .map { it }\n    .size +\n        first`: the argument list of an operand that does not start its line is indented from the line of the `val`, and one that starts its line from that line
+
 ### Requirement: Rows Between Written Breaks
-The kept breaks of a chain, or of a run of operators of one precedence, divide it into rows. Each row MUST be laid out on its own by "Breaking Chains and Operators": a row that fits stays on one line, and a row that does not is broken at each of its own places, the other rows staying as written. Every line after the first is indented one level deeper than the first.
+The kept breaks of a chain, or of a run of operators of one precedence, divide it into rows. Each row MUST be laid out on its own by "Breaking Chains and Operators": a row that fits stays on one line, and a row that does not is broken at each of its own places, the other rows staying as written. Every line of a chain after the first is indented one level deeper than the first, and every line of a run of operators as "Operator Runs Are Indented From Their First Line" says.
 
 #### Scenario: A row that does not fit breaks alone
 - **WHEN** formatting, inside a function, a `val` whose initializer is a chain written on two lines, the first holding three calls and not fitting in 100 columns and the second being `.toList()`
@@ -325,8 +344,8 @@ A comment that starts or ends a line and is printed at a place of "Written Line 
 - **THEN** the results are `fun total(items: List<Item>): Int =\n    // the sum\n    items.sumOf { it.price }`, `val size = items // after the dot\n    .size` and `limit // the field\n    .value = 1`, and formatting each result again changes nothing
 
 #### Scenario: Comments around an operator stay on its row
-- **WHEN** formatting `val both = first // one\n    && second // two` and `val sum = width + // base\n    // the margin\n    margin` inside a function
-- **THEN** the first becomes `val both = first && // one\n    second // two`, the operator before the comment that ends its row, and the second is identical to its input
+- **WHEN** formatting `val both = first // one\n    && second // two` and `val sum = width + // base\n        // the margin\n        margin` inside a function
+- **THEN** the first becomes `val both = first && // one\n        second // two`, the operator before the comment that ends its row, and the second is identical to its input
 
 ### Requirement: Comments Before Closing Parentheses
 A comment before the `)` of a parenthesized expression, or between the empty parentheses of a call with a trailing lambda, MUST stay before that `)`, the empty parentheses kept. A comment before the type of an `escaping` parameter MUST stay before `escaping`. A comment that starts a line before the `{` of a block MUST move into the block, as one that ends a line does. Printed elsewhere, each would end a line where the grammar ends the expression, the call or the type.
@@ -499,7 +518,7 @@ The formatter MUST print a writable property as `var` with its header and getter
 - **THEN** the result is `var Counter.count: Int`, then `    get() {`, `        return n`, `    }`, `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
 
 ### Requirement: Kotlin Layouts Are Fixed Points
-Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, with a trailing comma on each list it breaks and its operator runs continued one level deeper, MUST format to itself. The repository MUST keep this checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
+Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, with a trailing comma on each list it breaks and the operator of each line break of a run at the end of its line, MUST format to itself. The repository MUST keep this checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
 
 #### Scenario: The layouts of the Kotlin samples are fixed points
 - **WHEN** formatting each file of `crates/prism-formatter/tests/kotlin-layouts/`, which write the constructs of `counter.kt`, `todo.kt`, `feed.kt`, `chat.kt`, `settings.kt` and `calc.kt` in today's syntax with the layout of the original

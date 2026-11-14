@@ -3,11 +3,11 @@ fun f(): Int {
         computeTheFirstPartOfTheValue(argument) - computeTheSecondPartOfTheValue(argument) - third
     val ok =
         isTheFirstConditionTrueForThisParticularUser(user) &&
-            isTheSecondConditionTrueForThisUser(user)
+                isTheSecondConditionTrueForThisUser(user)
     if (someCondition && anotherCondition)
         someValueWithALongNameHereAndThere
     else
         otherValueWithAVeryLongName
     return computeTheFirstPartOfTheValue(argumentNumberOne) +
-        computeTheSecondPartOfTheValue(argumentTwo)
+            computeTheSecondPartOfTheValue(argumentTwo)
 }

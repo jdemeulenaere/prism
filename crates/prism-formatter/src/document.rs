@@ -8,12 +8,21 @@
 //! ([`loose_group`]), which is laid out without breaking its own lines when its text up to
 //! that first forced line break fits: this is how a line that fits is never broken around a
 //! closure written over lines or a line break the author wrote (D4 of `kotlin-format`).
+//!
+//! The continuation lines of a run of operators are indented as Android Studio's formatter
+//! indents them, from the line the run starts on, however deep in the run they are written:
+//! an [`Document::Anchor`] marks that indentation and each [`Document::Continuation`] inside
+//! is [`CONTINUATION_LEVELS`] deeper than it.
 
 /// Spaces per indentation level.
 pub const INDENT_WIDTH: usize = 4;
 
 /// The line width the renderer fills, in characters.
 pub const LINE_WIDTH: usize = 100;
+
+/// Indentation levels between the line a run of operators starts on and its continuation
+/// lines: eight columns, as Android Studio indents them.
+pub const CONTINUATION_LEVELS: usize = 2;
 
 /// A layout description. Build it with the helper functions of this module, which keep the
 /// broken flag of each group up to date.
@@ -35,6 +44,17 @@ pub enum Document {
     /// The contents, one indentation level deeper after each newline when the enclosing group
     /// is broken, and not otherwise: what a loose group holds stays at its indentation.
     IndentIfBreak(Box<Document>),
+    /// The contents, with the indentation at this point as the anchor of the continuations
+    /// inside them.
+    Anchor(Box<Document>),
+    /// The contents, [`CONTINUATION_LEVELS`] deeper than the enclosing anchor after each
+    /// newline, whatever the indentation around them. With `if_break`, only when the enclosing
+    /// group is broken; otherwise the contents are at the anchor's indentation, as what
+    /// follows on the line of a run's operand is laid out from the line the run starts on.
+    Continuation {
+        contents: Box<Document>,
+        if_break: bool,
+    },
     /// Laid out flat when it fits, otherwise broken. `broken` is set when the contents force a
     /// break (a hard line, a comment ending its line, a broken group) or the printer asks for
     /// it ([`broken_group`]). `loose` is set instead when the contents force a break and the
@@ -89,6 +109,24 @@ pub fn indent(contents: Document) -> Document {
 
 pub fn indent_if_break(contents: Document) -> Document {
     Document::IndentIfBreak(Box::new(contents))
+}
+
+pub fn anchor(contents: Document) -> Document {
+    Document::Anchor(Box::new(contents))
+}
+
+pub fn continuation(contents: Document) -> Document {
+    Document::Continuation {
+        contents: Box::new(contents),
+        if_break: false,
+    }
+}
+
+pub fn continuation_if_break(contents: Document) -> Document {
+    Document::Continuation {
+        contents: Box::new(contents),
+        if_break: true,
+    }
 }
 
 pub fn group(contents: Document) -> Document {
@@ -170,6 +208,8 @@ impl Document {
             Document::HardLine => true,
             Document::Indent(contents)
             | Document::IndentIfBreak(contents)
+            | Document::Anchor(contents)
+            | Document::Continuation { contents, .. }
             | Document::Flat(contents) => contents.forces_break(),
             Document::Verbatim(value) => value.contains('\n'),
             Document::Group { broken, loose, .. } => *broken || *loose,
@@ -214,7 +254,10 @@ impl Document {
             }
             Document::Line | Document::SoftLine => in_broken_group.then(|| line(*after_comment)),
             Document::HardLine => Some(line(*after_comment)),
-            Document::Indent(contents) | Document::IndentIfBreak(contents) => {
+            Document::Indent(contents)
+            | Document::IndentIfBreak(contents)
+            | Document::Anchor(contents)
+            | Document::Continuation { contents, .. } => {
                 contents.first_break(in_broken_group, after_comment)
             }
             Document::Flat(contents) => contents.first_break(false, after_comment),
@@ -276,6 +319,8 @@ enum Mode {
 #[derive(Clone, Copy)]
 struct Command<'a> {
     indent: usize,
+    /// The indentation of the enclosing [`Document::Anchor`].
+    anchor: usize,
     mode: Mode,
     document: &'a Document,
 }
@@ -285,6 +330,7 @@ pub fn render(document: &Document) -> String {
     let mut output = Output::default();
     let mut commands = vec![Command {
         indent: 0,
+        anchor: 0,
         mode: Mode::Break,
         document,
     }];
@@ -317,6 +363,20 @@ pub fn render(document: &Document) -> String {
             }),
             Document::IndentIfBreak(contents) => commands.push(Command {
                 indent: command.indent + usize::from(command.mode == Mode::Break),
+                document: contents,
+                ..command
+            }),
+            Document::Anchor(contents) => commands.push(Command {
+                anchor: command.indent,
+                document: contents,
+                ..command
+            }),
+            Document::Continuation { contents, if_break } => commands.push(Command {
+                indent: if !*if_break || command.mode == Mode::Break {
+                    command.anchor + CONTINUATION_LEVELS
+                } else {
+                    command.anchor
+                },
                 document: contents,
                 ..command
             }),
@@ -447,7 +507,10 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
                     }
                 }
             }
-            Document::Indent(contents) | Document::IndentIfBreak(contents) => stack.push(Command {
+            Document::Indent(contents)
+            | Document::IndentIfBreak(contents)
+            | Document::Anchor(contents)
+            | Document::Continuation { contents, .. } => stack.push(Command {
                 document: contents,
                 ..command
             }),
@@ -747,6 +810,68 @@ mod tests {
             text(")"),
         ]));
         assert_eq!(render(&document), "f(\n    a,\n)");
+    }
+
+    #[test]
+    fn a_continuation_is_two_levels_from_its_anchor_however_deep_it_is() {
+        // `a +⏎ b * (⏎ c)`: the inner continuation does not add to the outer one.
+        let inner = concat(vec![
+            text("b *"),
+            continuation(concat(vec![hard_line(), text("c")])),
+        ]);
+        let run = |inner: Document| {
+            indent(concat(vec![
+                hard_line(),
+                text("val x = "),
+                anchor(concat(vec![
+                    text("a +"),
+                    continuation(concat(vec![hard_line(), inner])),
+                ])),
+            ]))
+        };
+        assert_eq!(
+            render(&run(inner)),
+            "\n    val x = a +\n            b *\n            c"
+        );
+        // An indentation inside a continuation counts from it.
+        let list = concat(vec![
+            text("f("),
+            indent(concat(vec![hard_line(), text("c")])),
+            hard_line(),
+            text(")"),
+        ]);
+        assert_eq!(
+            render(&run(list)),
+            "\n    val x = a +\n            f(\n                c\n            )"
+        );
+    }
+
+    #[test]
+    fn a_continuation_if_break_is_at_the_anchor_in_a_group_that_stays_on_its_line() {
+        let row = |first: &str| {
+            anchor(concat(vec![
+                text("a +"),
+                continuation(concat(vec![
+                    hard_line(),
+                    loose_group(concat(vec![
+                        text(first),
+                        continuation_if_break(concat(vec![line(), text("f "), block(&["x"])])),
+                    ])),
+                ])),
+            ]))
+        };
+        // The row fits up to the block: what follows its first cell is laid out from the
+        // anchor, as Android Studio lays out what does not start a line.
+        assert_eq!(render(&row("b +")), "a +\n        b + f {\n    x\n}");
+        // The row does not fit: its cells are continuation lines.
+        let long = "b".repeat(96);
+        assert_eq!(
+            render(&row(&long)),
+            format!(
+                "a +\n        {}\n        f {{\n            x\n        }}",
+                long
+            )
+        );
     }
 
     #[test]

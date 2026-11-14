@@ -1,6 +1,6 @@
 fun f() {
     val total = first + // the base
-        second
+            second
     val name = user
         // the display name
         .profile

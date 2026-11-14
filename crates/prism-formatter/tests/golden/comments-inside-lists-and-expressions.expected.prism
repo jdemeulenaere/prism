@@ -5,7 +5,7 @@ fun f() {
     )
     val x = a + /* c */ b
     val y = 1 + // plus
-        2
+            2
     val z = a // trailing
         .b()
 }

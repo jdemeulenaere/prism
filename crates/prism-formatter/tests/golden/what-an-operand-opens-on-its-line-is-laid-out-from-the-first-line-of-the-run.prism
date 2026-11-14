@@ -1,0 +1,48 @@
+fun f(first: Int, second: Int, third: Int, items: List<Int>) {
+val c1 = first + compute(
+second,
+)
+val c2 = first +
+compute(
+second,
+)
+val c3 = first +
+second + compute(
+third,
+)
+val c4 = compute(
+second,
+) + first
+val c5 = compute(
+second,
+) +
+first
+val c6 = first + items.map {
+    it
+}.size
+val c7 = first +
+items.map {
+    it
+}.size
+val c8 = first +
+second + items.map {
+    it
+}.size
+val h1 = first +
+items
+.map { it }
+.size
+val h2 = items
+.map { it }
+.size +
+first
+val h3 = (first +
+second)
+.toString()
+val h4 = items.map { it }.size + items
+.size
+val h5 = first + items
+.map { it }
+.size +
+second
+}

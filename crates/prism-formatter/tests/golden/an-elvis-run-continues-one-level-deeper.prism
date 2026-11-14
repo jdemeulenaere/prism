@@ -1,0 +1,50 @@
+fun f(a: Boolean, first: Int, second: Int, third: Int, name: String?, items: List<Int>) {
+val value = name
+?: "none"
+val value3 = name
+?: name
+?: "none"
+println(
+name
+?: "none",
+)
+when (name
+?: "none") {
+    "a" -> println()
+    else -> println()
+}
+val mixed = first +
+second ?: third
+val e1 = name ?: first +
+second
+val e2 = name
+?: first +
+second
+val e8 = first + second ?: third +
+first
+val e6 = (name
+?: "none") + "x"
+val e7 = first + (name
+?: "none").length
+val e9 = name
+?: name ?: compute(
+first,
+)
+val e10 = name ?: compute(
+first,
+)
+val e11 = name
+?: compute(
+first,
+)
+val e12 = name
+?: items
+.map { it }
+.size
+val e13 = name?.length
+?: items.map {
+    it
+}.size
+val k5 = name // nullable
+?: "none"
+}

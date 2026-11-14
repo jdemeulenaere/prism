@@ -145,13 +145,17 @@ impl<'a> Printer<'a> {
                 self.condition("while", condition),
                 self.loop_body(body),
             ]),
-            StatementKind::DoWhile { body, condition } => concat(vec![
-                text("do "),
-                self.block(body),
-                text(" while ("),
-                self.expression(condition),
-                text(")"),
-            ]),
+            StatementKind::DoWhile { body, condition } => {
+                let body = self.block(body);
+                self.run_indent = self.condition_run(condition);
+                concat(vec![
+                    text("do "),
+                    body,
+                    text(" while ("),
+                    self.expression(condition),
+                    text(")"),
+                ])
+            }
             StatementKind::For {
                 variable,
                 iterable,

@@ -8,7 +8,7 @@ fun f() {
     )
     combine(
         first + // the first line ends with this comment
-            second,
+                second,
         {
             work()
             done()

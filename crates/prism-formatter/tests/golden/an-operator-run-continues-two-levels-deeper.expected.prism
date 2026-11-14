@@ -1,0 +1,126 @@
+fun f(a: Boolean, b: Boolean, c: Boolean, first: Int, second: Int, third: Int, name: String?) {
+    val ok = a &&
+            b
+    val ok2 = a &&
+            b ||
+            c
+    var total = first +
+            second
+    total = first +
+            second *
+            third
+    total += first +
+            second
+    val text = "one" +
+            "two" +
+            "three"
+    val cmp = first <
+            second
+    val eq = first ==
+            second
+    val rng = first in
+            second..third
+    val mul = first *
+            second
+    val below =
+        first +
+                second
+    val belowElvis =
+        name
+            ?: "none"
+    if (a) return first +
+            second
+    println(
+        a &&
+                b,
+        first +
+                second,
+    )
+    check(
+        value = a &&
+                b,
+    )
+    listOf(1).map {
+        first +
+                second
+    }
+    listOf(1).map {
+        name
+            ?: "none"
+    }
+    for (i in first..first +
+            second) {
+        println()
+    }
+    val x = if (a) first +
+            second else second
+    val y = if (a) {
+        first +
+                second
+    } else {
+        name
+            ?: "none"
+    }
+    val z = if (a)
+        first +
+                second
+    else
+        first -
+                second
+    val i1 = items[first +
+            second]
+    val u1 = !a &&
+            !b
+    val u2 = -first +
+            second
+    val u3 = !(a &&
+            b)
+    x =
+        first
+    x =
+        first +
+                second
+    x +=
+        first
+    x = name?.length
+        ?: 0
+    val l = listOf(
+        first +
+                second,
+        name
+            ?: "none",
+        if (a) first +
+                second else third,
+    )
+    val g = if (a) first else second +
+            third
+    if (a) x = first +
+            second
+    if (a)
+        x = first +
+                second
+    for (i in items) x += first +
+            second
+    for (i in items)
+        x += first +
+                second
+    when {
+        a &&
+                b -> println()
+
+        a ||
+                b ->
+            println()
+
+        else -> println()
+    }
+    val r = when (first) {
+        0 -> first +
+                second
+
+        else -> name
+            ?: "none"
+    }
+    val k1 = first + // the base
+            second
+}

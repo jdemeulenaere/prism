@@ -1,9 +1,9 @@
 fun f() {
     val both = first && // one
-        second // two
+            second // two
     val sum = width + // base
-        // the margin
-        margin
+            // the margin
+            margin
     val fallback = primary // preferred
         ?: secondary
     val either = first /* a */ || /* b */ second
