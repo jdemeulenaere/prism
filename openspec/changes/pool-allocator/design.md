@@ -80,7 +80,7 @@ A chunk is never returned to the system, and a free block stays in its size clas
 
 **The trade-off.** The pool's footprint is the sum, over the classes, of each class's peak. An app that builds a large screen and leaves it keeps that memory for its next screens, which is what an interactive app wants, but it never gives it back to the system, and memory freed as 48-byte blocks cannot serve a later peak of 64-byte blocks. In exchange a free is a push with no bookkeeping per chunk, no frame ever pauses to trim, and a block's address stays valid memory for ever, which is what lets D4 ignore owners. The system allocator behaves much the same for small blocks (it returns pages only when a whole region empties).
 
-Measured on the 1,000-item app, peak resident memory is lower with the pool than with `malloc` (see Measurements), because blocks have no header and the compiler's freed memory is reused by the app.
+Measured on the 1,000-item app, peak resident memory is lower with the pool than with `malloc` (see Measurements).
 
 *Rejected for now:*
 - *Trimming between frames or at a threshold.* Since a chunk holds one class, a trim is a pass over the shared pool's chains that counts the free blocks of each chunk (chunks aligned to their size, so that a block's address gives its chunk) and releases, or hands to another class, the chunks that are entirely free. It costs nothing on the fast path, but it is a pass whose pacing belongs with the cycle collector's (run between frames with a time budget), and no measurement asks for it yet. `ROADMAP.md` gets the line.
@@ -98,7 +98,7 @@ Under `--check-allocations` (and only there):
 
 Both bytes make a pointer no address can equal (`0xAAAA…`, `0xDDDD…` are not canonical addresses), and a length or a count that is absurd. A stale read therefore faults, raises "out of memory", or prints garbage that a snapshot rejects; a stale write, such as a count decremented in a freed share, is found by the comparison.
 
-- *Cost:* the check already takes a lock and a hash-map operation per allocation and per free. The fills add a `memset` each and one comparison per freed block. The fixture suite (2,812 tests, nearly all under the check) takes the same time (see Measurements).
+- *Cost:* the check already takes a lock and a hash-map operation per allocation and per free. The fills add a `memset` each and one comparison per freed block: 6 ns more per allocation and free on a program that does nothing else (59 against 53 ns), and nothing measurable on the apps (see Measurements).
 - *Why under the check and not always:* outside the check the fills would double the cost of a pair; and every executable fixture and every example session already runs under the check, so the fixtures are where generated code's mistakes are caught.
 - *Rejected:* linking the quarantine through the blocks themselves (the first two words would not hold the fill, and they are where count words and pointers live); a guard page per allocation (a system call per allocation, across 880 programs); reporting stale reads directly (it needs a sanitizer's shadow memory: gate 2's sanitizer build).
 
@@ -108,7 +108,41 @@ Both bytes make a pointer no address can equal (`0xAAAA…`, `0xDDDD…` are not
 
 ## Measurements
 
-Filled in by task 6.2 on an idle machine; the numbers above the line in Context were taken before the change.
+Release builds on the reference machine, the executable before the change against the one after, run in turn so that drift hits both; medians. Other agents were building at times: the load average went from 7.9 to 0.9 during the main run, and the paced sessions were repeated on the idle machine (see below).
+
+| What | Before | After |
+|---|---|---|
+| An allocation and its free at the runtime's entry points (a Rust loop) | 15.5 ns | 2.9 ns |
+| The same, bursts of 1,000 | 14.8 ns | 3.4 ns |
+| In a Prism program, a 32-byte box (`allocation_timing`) | 15.3 ns | 3.2 ns |
+| ... a 128-byte box, copy of the value included | 16.5 ns | 4.4 to 5.1 ns |
+| ... bursts of 1,000 boxes of 32 bytes | 15.7 ns | 3.5 ns |
+| 1,000-item app, first frame: recomposition | 6.19 ms | 5.45 ms |
+| ... frame | 7.10 ms | 6.35 ms |
+| ... first frame after `prism`'s start, warm cache | 12.7 ms | 11.0 ms |
+| ... allocations of that frame, live after it | 97,344, 95,270 | 97,344, 95,270 |
+| ... with `--check-allocations` too | 97,357, 95,272 | 97,357, 95,272 |
+| Toggle frames back to back: frame median | 0.194 ms | 0.198 ms |
+| Start to `main`, `examples/run/main.prism`: cold, warm | 14.8 ms, 2.81 ms | 11.9 ms, 2.39 ms |
+| Start to `main`, the 1,000-item app: cold, warm | 49.2 ms, 5.30 ms | 37.9 ms, 4.43 ms |
+| Peak resident memory of the 1,000-item app: cold, warm | 51.6 MiB, 41.4 MiB | 48.3 MiB, 38.8 MiB |
+| ... after 100 typed characters and 100 toggles, warm | 41.5 MiB | 38.9 MiB |
+| Peak memory footprint: cold, warm | 40.9 MiB, 33.3 MiB | 37.7 MiB, 30.8 MiB |
+
+**Paced frames** (an input every 100 ms, as `app_frame_timing` drives them) depend on what the machine does between two inputs more than on the allocator, in two regimes that the same executable shows minutes apart:
+
+| Session, regime | Before: frame median, p99 | After: frame median, p99 |
+|---|---|---|
+| Toggle, cores kept awake by other work | 0.48 ms, 2.6 ms | 0.50 ms, 2.6 ms |
+| Typing, the same | 0.86 ms, 2.0 ms | 0.85 ms, 1.8 ms |
+| Toggle, idle machine | 3.4 ms, 5.3 to 5.9 ms | 3.6 ms, 5.0 to 5.3 ms |
+| Typing, idle machine | 4.2 ms, 6.5 ms | 4.2 ms, 5.3 ms |
+
+Recomposition and event handling are equal in both regimes. The display list of a paced toggle frame is about a tenth slower after the change (0.12 against 0.14 ms awake, 0.85 to 0.93 against 1.06 ms idle); finer size classes (every 16 bytes up to 1,024) and never reusing another thread's freed blocks were tried and did not change it, and the cause is not found. With one region for every class (D2) it was 0.20 and 1.16 ms.
+
+On the idle machine the 99th percentile of paced frames is over the 4 ms target before and after the change: the misses `docs/north-star.md` puts down to load come from an idle machine instead, whose cores slow down between inputs.
+
+**The check's fills and quarantine** (D6), on checked runs: the 1,000-item app 22.2 ms before and 20.5 ms after; a million adds to a list 8.5 and 9.6 ms; ten million boxes in bursts 531 and 587 ms.
 
 ## Risks / Trade-offs
 

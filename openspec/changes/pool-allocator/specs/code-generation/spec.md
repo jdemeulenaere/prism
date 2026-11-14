@@ -81,8 +81,8 @@ The `prism` executable's global allocator MUST be the pool, by the same rules, s
 - **THEN** both report the same `allocations per frame` and `live allocations after each frame` numbers
 
 ### Requirement: Allocation Cost Target
-On a release build, a pooled allocation and its free made by a Prism program SHOULD take under 6 ns together, whether each allocation is freed before the next or a thousand are made and then freed. The allocation benchmark MUST measure and report it.
+On a release build, a pooled allocation and its free made by a Prism program SHOULD take under 6 ns together for a 32-byte box, whether each allocation is freed before the next or a thousand are made and then freed, and under 8 ns for a 128-byte box, whose value is also copied into it. The allocation benchmark MUST measure and report it.
 
 #### Scenario: Allocation benchmark
 - **WHEN** `crates/prism-cli/tests/allocation_timing.rs` runs on a release build
-- **THEN** it reports the cost of an allocation and its free for boxes of 32 and of 128 bytes, and for bursts of 1,000 boxes of 32 bytes, each as the difference with the same loop without the box, and passes only if each is under 6 ns
+- **THEN** it reports the cost of an allocation and its free for boxes of 32 and of 128 bytes, and for bursts of 1,000 boxes of 32 bytes, each as the difference with the same loop without the box, and passes only if the 32-byte ones are under 6 ns and the 128-byte one under 8 ns

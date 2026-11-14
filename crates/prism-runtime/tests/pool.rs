@@ -177,6 +177,59 @@ fn blocks_of_a_class_are_next_to_one_another() {
     );
 }
 
+/// The runtime's entry points are the pool: nothing in this process tracks or counts
+/// allocations, so they take their inline fast paths, and what one frees the other gives.
+#[test]
+fn the_entry_points_reach_the_pool() {
+    use prism_runtime::{prism_rt_allocate, prism_rt_free, prism_rt_reallocate};
+    let _lock = lock();
+    // SAFETY: every free and reallocation gives the size and alignment of its allocation.
+    unsafe {
+        let first = prism_rt_allocate(48, 8);
+        prism_rt_free(first, 48, 8);
+        assert_eq!(prism_rt_allocate(40, 8), first, "the block freed last");
+        free(first, 40, 8);
+        assert_eq!(allocate(48, 8), first);
+        prism_rt_free(first, 48, 8);
+        // More blocks than a list keeps: the frees give half of the list to the shared pool,
+        // several times, and the allocations of the next round take the chains back.
+        let mut after_first_round = None;
+        for _ in 0..3 {
+            let blocks: Vec<*mut u8> = (0..20_000usize)
+                .map(|index| {
+                    let block = prism_rt_allocate(48, 8);
+                    block.cast::<usize>().write(index);
+                    block
+                })
+                .collect();
+            for (index, block) in blocks.into_iter().enumerate() {
+                assert_eq!(block.cast::<usize>().read(), index);
+                prism_rt_free(block, 48, 8);
+            }
+            // Only the first round obtains chunks.
+            let chunks = *after_first_round.get_or_insert(chunk_bytes());
+            assert_eq!(chunk_bytes(), chunks);
+        }
+        // A list buffer growing through the classes and out of the pool keeps its elements.
+        let mut size = 32;
+        let mut buffer = prism_rt_allocate(size, 8);
+        buffer.write_bytes(9, size);
+        while size < 100_000 {
+            buffer = prism_rt_reallocate(buffer, size, size * 2, 8);
+            assert!(std::slice::from_raw_parts(buffer, size)
+                .iter()
+                .all(|byte| *byte == 9));
+            buffer.add(size).write_bytes(9, size);
+            size *= 2;
+        }
+        prism_rt_free(buffer, size, 8);
+        // A zero-sized request allocates nothing.
+        let empty = prism_rt_allocate(0, 8);
+        assert_eq!(empty as usize, 8);
+        prism_rt_free(empty, 0, 8);
+    }
+}
+
 /// code-generation: "A loop reuses one block".
 #[test]
 fn a_loop_reuses_one_block() {

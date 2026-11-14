@@ -3,7 +3,8 @@
 //! per iteration of a loop, against the same loop with the value on the stack, for boxes of 32
 //! and of 128 bytes; and on 10,000 bursts of 1,000 boxes of 32 bytes held in a list and then
 //! freed together, against the same loops holding the values in the list itself. It reports the
-//! cost of one allocation and its free, against the 6 ns target.
+//! cost of one allocation and its free, against a target of 6 ns for the 32-byte boxes and of
+//! 8 ns for the 128-byte one, whose number also holds the copy of the value into the box.
 //!
 //! It is ignored by default, since a debug build or a busy machine says nothing about the cost.
 //! Run it on a release build with
@@ -21,7 +22,6 @@ use std::time::Instant;
 
 const RUNS: usize = 10;
 const ALLOCATIONS: f64 = 10_000_000.0;
-const TARGET_NANOSECONDS: f64 = 6.0;
 
 /// The wall time of one `prism run` of `program`, in milliseconds.
 fn run_once(root: &Path, program: &str) -> f64 {
@@ -57,21 +57,24 @@ fn allocations_and_their_frees() {
     };
     println!("{} build, median of {} runs:", build, RUNS);
     let mut missed = Vec::new();
-    for (title, program, baseline) in [
+    for (title, program, baseline, target) in [
         (
             "a box of 32 bytes",
             "box_allocations",
             "box_allocations_baseline",
+            6.0,
         ),
         (
             "a box of 128 bytes",
             "large_box_allocations",
             "large_box_allocations_baseline",
+            8.0,
         ),
         (
             "bursts of 1,000 boxes of 32 bytes",
             "allocation_bursts",
             "allocation_bursts_baseline",
+            6.0,
         ),
     ] {
         let allocating = median(root, &format!("tests/benchmarks/{}.prism", program));
@@ -79,9 +82,9 @@ fn allocations_and_their_frees() {
         let pair = (allocating - without) * 1_000_000.0 / ALLOCATIONS;
         println!(
             "  {}: {:.1} ms against {:.1} ms without: {:.2} ns for an allocation and its free (target {} ns)",
-            title, allocating, without, pair, TARGET_NANOSECONDS
+            title, allocating, without, pair, target
         );
-        if pair >= TARGET_NANOSECONDS {
+        if pair >= target {
             missed.push(title);
         }
     }
