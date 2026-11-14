@@ -499,7 +499,7 @@ The formatter MUST print a writable property as `var` with its header and getter
 - **THEN** the result is `var Counter.count: Int`, then `    get() {`, `        return n`, `    }`, `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
 
 ### Requirement: Kotlin Layouts Are Fixed Points
-Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, MUST format to itself. The repository MUST keep this checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
+Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, with a trailing comma on each list it breaks and its operator runs continued one level deeper, MUST format to itself. The repository MUST keep this checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
 
 #### Scenario: The layouts of the Kotlin samples are fixed points
 - **WHEN** formatting each file of `crates/prism-formatter/tests/kotlin-layouts/`, which write the constructs of `counter.kt`, `todo.kt`, `feed.kt`, `chat.kt`, `settings.kt` and `calc.kt` in today's syntax with the layout of the original
