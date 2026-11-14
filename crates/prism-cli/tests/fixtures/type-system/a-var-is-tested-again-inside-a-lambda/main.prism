@@ -1,0 +1,20 @@
+// expect: E4006
+// run: 1
+fun run(f: () -> Unit) {
+    f()
+}
+
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    var n = 0
+    run { n = s.length }
+    run {
+        if (s != null) {
+            n = s.length
+        }
+    }
+    return n
+}
+
+fun main() {}

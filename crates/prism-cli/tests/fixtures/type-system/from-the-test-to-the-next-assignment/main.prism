@@ -1,0 +1,13 @@
+// expect: E4006
+// run: 1
+fun next(): String? = null
+
+fun f(): Int {
+    var s = next()
+    if (s == null) return 0
+    val n = s.length
+    s = next()
+    return n + s.length
+}
+
+fun main() {}

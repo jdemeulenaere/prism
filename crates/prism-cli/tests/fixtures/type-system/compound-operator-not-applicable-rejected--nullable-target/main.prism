@@ -1,5 +1,5 @@
 // expect: E4002
-fun f() {
-    var m: Int? = 1
+fun f(a: Int?) {
+    var m = a
     m += 1
 }

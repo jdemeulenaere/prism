@@ -1,0 +1,11 @@
+// expect: ok
+fun f(c: Boolean): Int {
+    var s: String? = null
+    if (c) {
+        s = "a"
+    } else {
+        s = "b"
+    }
+    val t: String? = "c"
+    return s.length + t.length
+}

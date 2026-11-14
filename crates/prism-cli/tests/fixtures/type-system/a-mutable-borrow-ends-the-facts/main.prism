@@ -1,0 +1,13 @@
+// expect: E4006
+// run: 1
+struct User { val nick: String? }
+
+fun reset(u: &mut User) {}
+
+fun f(u: &mut User): Int {
+    if (u.nick == null) return 0
+    reset(u)
+    return u.nick.length
+}
+
+fun main() {}

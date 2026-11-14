@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'length' on type 'String?'
+  --> main.prism:10:12
+   10 |     return u.nick.length
+      |            ^
+   = help: 'u.nick' may be null here: test it ('if (u.nick != null)') or use '?.'

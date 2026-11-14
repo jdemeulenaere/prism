@@ -1,5 +1,49 @@
 # Spec Delta: type-system
 
+## MODIFIED Requirements
+
+### Requirement: Compound Assignment Typing
+`t op= v` MUST typecheck as `t = t op v` with `t` written once. The target MUST be writable under the rules for `=` (`E4003` otherwise). The operator MUST apply to the target's type and the value's type: built in for `Int` with `Int` and `Double` with `Double` for every compound operator and `String` with `String` for `+=` only, else through an operator function (`operators`). Otherwise the type checker MUST report `E4002`, with help naming the operand types the operator accepts.
+
+#### Scenario: Compound assignment of numbers and strings
+- **WHEN** a body runs `var n = 1; n += 2; n -= 1; n *= 3; n /= 2; n %= 2`, `var d = 1.5; d += 0.5; d %= 1.0` and `var s = "a"; s += "b"`
+- **THEN** the body typechecks successfully
+
+#### Scenario: Compound assignment through fields and references
+- **WHEN** `struct Counter { var count: Int }` and `mut fun Counter.bump() { count += 1; this.count *= 2 }` are declared, and `fun f(r: &mut Int, c: &mut Counter, k: &Int) { *r += k; c.count -= 1 }` is checked
+- **THEN** the file typechecks successfully, and the value `k` is read through its reference
+
+#### Scenario: Compound assignment to an immutable target rejected
+- **WHEN** `struct P { val x: Int; var y: Int }` is declared and a body of `fun f(r: &Int, q: P)` runs `val n = 1; n += 1`, `var p = P(1, 2); p.x += 1`, `q.y += 1` or `*r += 1`
+- **THEN** the type checker emits `E4003` for each but `q.y += 1`, as it does for `=`: `y` is a `var` field, writable through any path, the `val` parameter `q` included (references, "Var Fields Are Writable Through Any Path")
+
+#### Scenario: Compound operator not applicable rejected
+- **WHEN** a body of `fun f(a: Int?)` runs `var n = 1; n += "a"`, `var s = "a"; s -= "b"`, `var m = a; m += 1`, `var x = 1; x += 1.0` or `var b = true; b += true`
+- **THEN** the type checker emits `E4002` for each, with help saying which operand types the operator accepts; `var m: Int? = 1; m += 1` typechecks, `m` being narrowed by its initializer ("Facts About Var Locals")
+
+#### Scenario: Compound assignment does not consume its value
+- **WHEN** `fun take(s: String) {}` is declared and `fun f(t: String) { var s = "a"; s += t; take(t) }` is checked
+- **THEN** the file passes `prism check`, because `+=` reads `t` in place
+
+### Requirement: Increment and Decrement Typing
+`x++`, `++x`, `x--` and `--x` MUST change their target by one, as `x += 1` and `x -= 1` do and under every rule of compound assignment (a writable target, evaluated once, written through a setter or a `set` operator where it has one), for a target of type `Int`, and by `1.0` for `Double`. Any other target type MUST be `E4002`, with help naming the two types. The expression MUST have the target's type: a postfix one is the target's value before the change, a prefix one its value after.
+
+#### Scenario: Increments typecheck
+- **WHEN** `struct Counter { var count: Int }` is declared and a body of `fun f(c: &Counter, xs: &mut List<Int>, i: Int)` runs `var n = 0; n++; ++n; n--; --n`, `var d = 1.5; d++; --d`, `c.count++` and `xs[i]--`
+- **THEN** the body typechecks without errors
+
+#### Scenario: An increment has its target's type
+- **WHEN** `struct Counter { var count: Int }`, `fun next(c: &Counter): Int = c.count++`, `fun f(): Double { var d = 0.5; return ++d }` and `fun g(xs: &mut List<Int>, i: Int): Int = --xs[i]` are checked
+- **THEN** the file typechecks without errors
+
+#### Scenario: Increment of an immutable target rejected
+- **WHEN** `struct P { val x: Int }` is declared and a body of `fun f(p: P)` runs `val n = 1; n++` or `p.x--`
+- **THEN** the type checker emits `E4003` for each, as it does for `n += 1` and `p.x -= 1`
+
+#### Scenario: Increment of another type rejected
+- **WHEN** `struct V : Copy { val x: Int }` and `operator fun V.plus(k: Int): V = V(x + k)` are declared and a body of `fun f(a: Int?)` runs `var s = "a"; s++`, `var b = true; b--`, `var m = a; m++` or `var v = V(1); v++`
+- **THEN** the type checker emits `E4002` for each, saying that `++` and `--` apply to `Int` and `Double`; `plus` is not called
+
 ## ADDED Requirements
 
 ### Requirement: Stable Paths

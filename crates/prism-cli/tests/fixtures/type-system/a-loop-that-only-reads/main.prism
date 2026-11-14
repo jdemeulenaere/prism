@@ -1,0 +1,10 @@
+// expect: ok
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    var n = 0
+    while (n < 3) {
+        n += s.length
+    }
+    return n
+}

@@ -1,0 +1,8 @@
+error[E4040]: smart cast to 'String' is impossible: 's' is assigned by this loop
+  --> main.prism:10:14
+   10 |         n += s.length
+      |              ^
+  --> main.prism:11:9
+   11 |         s = next()
+      |         ^^^^^^^^^^ 's' is assigned here
+   = help: read it into a 'val' and test that, as in 'val current = s'

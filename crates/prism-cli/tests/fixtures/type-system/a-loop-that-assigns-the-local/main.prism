@@ -1,0 +1,16 @@
+// expect: E4040
+// run: 1
+fun next(): String? = null
+
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    var n = 0
+    while (n < 3) {
+        n += s.length
+        s = next()
+    }
+    return n
+}
+
+fun main() {}

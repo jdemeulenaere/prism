@@ -41,11 +41,6 @@ impl TypeChecker {
                     return self.builder.flow.local_path(local);
                 }
                 let binding = &self.builder.body().locals[local];
-                // A `var` local is not narrowed yet: the next task group follows its
-                // assignments (D14).
-                if binding.mutable {
-                    return None;
-                }
                 // Nothing assigns a `val`, and what a `val` refers to changes only through a
                 // mutable reference.
                 let fixed = !binding.mutable && !holds_mutable_reference(&binding.ty);
@@ -337,9 +332,6 @@ impl TypeChecker {
             return;
         }
         let binding = &self.builder.body().locals[local];
-        if binding.mutable {
-            return;
-        }
         let fixed = !binding.mutable && !holds_mutable_reference(&binding.ty);
         let path = self.builder.flow.intern_local(local, fixed);
         let fact = self.builder.flow.list_of(path, Fact::not_null());

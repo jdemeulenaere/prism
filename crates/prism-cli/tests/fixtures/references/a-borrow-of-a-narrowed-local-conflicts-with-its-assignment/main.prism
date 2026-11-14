@@ -1,0 +1,13 @@
+// expect: E5004
+// run: 1
+fun len(s: &String): Int = s.length
+
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    val r = &s
+    s = null
+    return len(r)
+}
+
+fun main() {}

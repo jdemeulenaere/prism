@@ -1,0 +1,10 @@
+error[E5004]: cannot assign to 's' because it is borrowed
+  --> main.prism:9:5
+    9 |     s = null
+      |     ^ 's' is assigned here while borrowed
+  --> main.prism:8:13
+    8 |     val r = &s
+      |             ^^ 's' is borrowed here
+  --> main.prism:10:16
+   10 |     return len(r)
+      |                ^ borrow later used here

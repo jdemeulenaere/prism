@@ -1,0 +1,10 @@
+// expect: ok
+fun next(): String? = "a"
+
+fun f(): Int {
+    var s: String? = null
+    while (s == null) {
+        s = next()
+    }
+    return s.length
+}

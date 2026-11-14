@@ -1,0 +1,8 @@
+// expect: E4006
+struct User { val nick: String? }
+
+fun f(u: &mut User, v: User): Int {
+    if (u.nick == null) return 0
+    *u = v
+    return u.nick.length
+}

@@ -1,0 +1,9 @@
+// expect: E4006
+fun f(a: String?, c: Boolean): Int {
+    var s = a
+    if (s == null) return 0
+    if (c) {
+        s = null
+    }
+    return s.length
+}

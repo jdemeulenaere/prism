@@ -1,0 +1,11 @@
+// expect: E4006
+fun next(): String? = "a"
+
+fun f(): Int {
+    var s: String? = null
+    while (s == null) {
+        if (false) break
+        s = next()
+    }
+    return s.length
+}

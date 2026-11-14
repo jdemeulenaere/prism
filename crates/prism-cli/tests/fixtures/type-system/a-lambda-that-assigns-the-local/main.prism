@@ -1,0 +1,15 @@
+// expect: E4040
+// run: 1
+fun run(f: () -> Unit) {
+    f()
+}
+
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    val n = s.length
+    run { s = null }
+    return n
+}
+
+fun main() {}

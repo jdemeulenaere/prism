@@ -1,0 +1,11 @@
+// expect: ok
+fun f(a: String?, c: Boolean): Int {
+    var s = a
+    if (s == null) return 0
+    if (c) {
+        s = null
+    } else {
+        return s.length
+    }
+    return 0
+}

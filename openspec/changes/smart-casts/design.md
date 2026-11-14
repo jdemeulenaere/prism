@@ -355,6 +355,13 @@ Found while writing the pass against its reference and against an interpreter of
 
 The capture pass follows function values from bindings to the places that keep them (`tops`, `unwrapped`), and the durability pass follows references and keepers (`held`, `held_function`, `lent_step`). Each matched a binding under a move or a borrow, and treated anything else as a value that needs no care, so `val k: (() -> Int)? = h; Button(k ?: { 0 })`, where the read of `k` is now a smart cast, stopped marking `h` as escaping: a closure stored in a field without owning its captures. Each of these walks now looks through the node. A consumer of the typed tree that matches place shapes and defaults to "nothing to do" must be given the arm.
 
+### D22. A local initialized or assigned a value that is not `null` changes two scenarios (added at apply)
+
+D2 gives a local the fact that it is not `null` when its declaration writes a nullable type and its initializer is not nullable. Two scenarios of `type-system` used exactly that to get a nullable: "Compound operator not applicable rejected" (`var m: Int? = 1; m += 1`) and "Increment of another type rejected" (`var m: Int? = 1; m++`), both expecting `E4002`. Both now typecheck, as they do in Kotlin, so the two requirements are MODIFIED: their forms take the nullable from a parameter (`var m = a`). The proposal counted no such fixture because it searched for comparisons with `null`.
+
+- *Compile time:* none.
+- *Rejected:* no fact from a declaration (it is the idiom `var x: T? = null` … `x = make()` in reverse, and Kotlin narrows it; ports write `val x: T? = compute()` only when the value may be `null`).
+
 ## Where this differs from Kotlin
 
 1. A `val` field of a struct of another file is narrowed (`surface.md` §2).

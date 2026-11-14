@@ -1,0 +1,11 @@
+// expect: ok
+fun cut(s: &String): String = "x"
+
+fun f(a: String?, c: Boolean): Int {
+    var s = a
+    if (s == null) return 0
+    if (c) {
+        s = cut(s)
+    }
+    return s.length
+}

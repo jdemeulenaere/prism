@@ -1,0 +1,12 @@
+// expect: ok
+fun next(s: &String): String? = null
+
+fun f(a: String?): Int {
+    var s = a
+    var n = 0
+    while (s != null) {
+        n += s.length
+        s = next(s)
+    }
+    return n
+}

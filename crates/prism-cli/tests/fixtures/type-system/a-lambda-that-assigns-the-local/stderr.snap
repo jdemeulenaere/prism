@@ -1,0 +1,8 @@
+error[E4040]: smart cast to 'String' is impossible: 's' is assigned in a lambda
+  --> main.prism:10:13
+   10 |     val n = s.length
+      |             ^
+  --> main.prism:11:11
+   11 |     run { s = null }
+      |           ^^^^^^^^ 's' is assigned here
+   = help: read it into a 'val' and test that, as in 'val current = s'

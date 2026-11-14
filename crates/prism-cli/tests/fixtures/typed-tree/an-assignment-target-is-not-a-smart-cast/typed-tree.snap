@@ -1,0 +1,19 @@
+module main
+fun main::f(a: String?): Unit @2:1
+  local %0 a: String? (parameter)
+  local %1 s: String? (var)
+  block: Unit @2:19
+    let %1 s @3:5
+      move: String? @3:13
+        local %0 a: String? @3:13
+    expression @4:5
+      if: Unit @4:5
+        condition: binary !=: Boolean @4:9
+          local %1 s: String? @4:9
+          coerce subtype: String? @4:14
+            literal null: Nothing? @4:14
+        then: block: Unit @4:20
+          assign @5:9
+            target: local %1 s: String? @5:9
+            value: coerce subtype: String? @5:13
+              literal null: Nothing? @5:13

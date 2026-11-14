@@ -1,0 +1,9 @@
+// expect: ok
+fun f(a: String?): Int {
+    var s = a
+    if (s != null) {
+        s = null
+        return 1
+    }
+    return 0
+}

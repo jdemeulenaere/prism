@@ -1,0 +1,14 @@
+// expect: E4006
+// run: 1
+fun clear(s: &mut String?) {
+    *s = null
+}
+
+fun f(a: String?): Int {
+    var s = a
+    if (s == null) return 0
+    clear(&mut s)
+    return s.length
+}
+
+fun main() {}
