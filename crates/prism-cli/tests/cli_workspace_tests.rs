@@ -723,6 +723,56 @@ fn test_cli_binary_syntax_error_location_and_lexer_message() {
     fs::remove_dir_all(&temp).ok();
 }
 
+/// Scenario "Annotations nested in arguments to any depth" (`syntax`): 100,000 annotations
+/// nested in one another's arguments are one token, read in a loop. The lexer once read each
+/// nested list by calling itself, and `prism check` aborted with a stack overflow.
+#[test]
+fn test_cli_binary_annotations_nested_to_any_depth_are_one_annotation() {
+    let temp = create_temp_dir("nested_annotations");
+    let depth = 100_000;
+    let nested = temp.join("nested.prism");
+    fs::write(
+        &nested,
+        format!(
+            "{}\"x\"{}\nfun f(): Int = 1\n",
+            "@Suppress(".repeat(depth),
+            ")".repeat(depth)
+        ),
+    )
+    .unwrap();
+    let open = temp.join("open.prism");
+    fs::write(
+        &open,
+        format!("{}\nfun f(): Int = 1\n", "@Suppress(".repeat(depth)),
+    )
+    .unwrap();
+
+    let output = prism()
+        .arg("check")
+        .arg(&nested)
+        .output()
+        .expect("failed to execute prism CLI");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{}", stderr);
+
+    let output = prism()
+        .arg("check")
+        .arg(&open)
+        .output()
+        .expect("failed to execute prism CLI");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[E2001]: syntax error"), "{}", stderr);
+    assert!(stderr.contains("open.prism:1:1"), "{}", stderr);
+    assert!(
+        stderr.contains("Expected ')' to close the arguments of '@Suppress'"),
+        "{}",
+        stderr
+    );
+
+    fs::remove_dir_all(&temp).ok();
+}
+
 #[test]
 fn test_cli_binary_imported_signatures_keep_their_declared_types() {
     let temp = create_temp_dir("imported_signature_types");

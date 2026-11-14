@@ -34,6 +34,9 @@ pub struct Lexer<'a> {
     comments: Option<Vec<Comment>>,
     /// The templates and expression parts open at the cursor, innermost last.
     modes: Vec<Mode>,
+    /// Whether the cursor is inside an annotation's argument list, where an annotation is its
+    /// name alone ([`Self::lex_annotation`]).
+    in_annotation_arguments: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -57,6 +60,7 @@ impl<'a> Lexer<'a> {
             unclosed_comment_span: None,
             comments: None,
             modes: Vec::new(),
+            in_annotation_arguments: false,
         }
     }
 
@@ -321,7 +325,13 @@ impl<'a> Lexer<'a> {
             }
             b'@' => {
                 self.bump();
-                self.lex_annotation()
+                match self.lex_annotation() {
+                    Ok(kind) => kind,
+                    // An error inside the argument list is reported where it is.
+                    Err(error) => {
+                        return Token::with_newline(error.kind, error.span, saw_newline);
+                    }
+                }
             }
             b'"' => self.lex_string(),
             b'\'' => self.lex_char(),
@@ -359,11 +369,17 @@ impl<'a> Lexer<'a> {
     /// Kotlin's use-site targets directly followed by `:` and a name, then the argument list
     /// when `(` directly follows the name. A space before the `(` ends the annotation, which is
     /// what makes `@Composable () -> Unit` an annotation before a function type.
-    fn lex_annotation(&mut self) -> TokenKind {
+    ///
+    /// Inside another annotation's argument list an annotation is its name alone: the list
+    /// that follows it is counted with the other brackets of the outer list, so annotations
+    /// nested to any depth take no stack and their text is copied once.
+    ///
+    /// `Err` is an error token met inside the argument list, to report where it is.
+    fn lex_annotation(&mut self) -> Result<TokenKind, Token> {
         if !self.name_starts_at(self.cursor) {
-            return TokenKind::Error(
+            return Ok(TokenKind::Error(
                 "Expected an annotation name directly after '@', as in '@Composable'".to_string(),
-            );
+            ));
         }
         let mut name = self.take_name();
         let mut target = None;
@@ -375,48 +391,63 @@ impl<'a> Lexer<'a> {
             target = Some(std::mem::take(&mut name));
             name = self.take_name();
         }
-        let arguments = if self.bytes.get(self.cursor) == Some(&b'(') {
-            match self.lex_annotation_arguments(&name) {
-                Ok(arguments) => Some(arguments),
-                Err(error) => return error,
-            }
-        } else {
-            None
-        };
-        TokenKind::Annotation {
+        let arguments =
+            if self.bytes.get(self.cursor) == Some(&b'(') && !self.in_annotation_arguments {
+                match self.lex_annotation_arguments()? {
+                    Some(arguments) => Some(arguments),
+                    None => {
+                        return Ok(TokenKind::Error(format!(
+                            "Expected ')' to close the arguments of '@{}'",
+                            name
+                        )));
+                    }
+                }
+            } else {
+                None
+            };
+        Ok(TokenKind::Annotation {
             target,
             name,
             arguments,
-        }
+        })
     }
 
-    /// The argument list of the annotation `name`, from its `(` at the cursor to the matching
-    /// `)`: the text between the two, exactly as written. The end is found by lexing what is in
-    /// between, so a `)` in a string, a template or a comment does not close the list, and
-    /// `(`, `[` and `{` nest. Comments inside stay part of the text and are not collected. An
-    /// error token inside, or a list left open, is the error returned.
-    fn lex_annotation_arguments(&mut self, name: &str) -> Result<String, TokenKind> {
+    /// The argument list of an annotation, from its `(` at the cursor to the matching `)`: the
+    /// text between the two, exactly as written, or `None` for a list left open. Comments
+    /// inside stay part of the text and are not collected. `Err` is an error token inside.
+    fn lex_annotation_arguments(&mut self) -> Result<Option<String>, Token> {
         self.bump(); // '('
         let start = self.cursor;
         let collected = self.comments.as_ref().map(Vec::len);
+        self.in_annotation_arguments = true;
+        let closed = self.skip_annotation_arguments();
+        self.in_annotation_arguments = false;
+        if !closed? {
+            return Ok(None);
+        }
+        if let (Some(comments), Some(collected)) = (&mut self.comments, collected) {
+            comments.truncate(collected);
+        }
+        Ok(Some(self.input[start..self.cursor - 1].to_string()))
+    }
+
+    /// Moves the cursor from inside an annotation's argument list past its closing `)`, and
+    /// says whether there is one. The end is found by lexing what is in between, so a `)` in a
+    /// string, a template or a comment does not close the list, and `(`, `[` and `{` nest: a
+    /// loop over the tokens, whatever the depth. `Err` is an error token met on the way.
+    fn skip_annotation_arguments(&mut self) -> Result<bool, Token> {
         let modes = self.modes.len();
-        let unclosed = || {
-            TokenKind::Error(format!(
-                "Expected ')' to close the arguments of '@{}'",
-                name
-            ))
-        };
         let mut open = 1usize;
         loop {
             let token = self.next_token();
             match token.kind {
-                TokenKind::Eof => return Err(unclosed()),
-                TokenKind::Error(message) => return Err(TokenKind::Error(message)),
+                TokenKind::Eof => return Ok(false),
+                TokenKind::Error(_) => return Err(token),
                 TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => open += 1,
-                TokenKind::RParen if open == 1 => break,
+                TokenKind::RParen if open == 1 => return Ok(true),
                 TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
                     if open == 1 {
-                        return Err(unclosed());
+                        return Ok(false);
                     }
                     open -= 1;
                 }
@@ -424,13 +455,9 @@ impl<'a> Lexer<'a> {
             }
             // A `}` that closed a template's expression part around the annotation.
             if self.modes.len() < modes {
-                return Err(unclosed());
+                return Ok(false);
             }
         }
-        if let (Some(comments), Some(collected)) = (&mut self.comments, collected) {
-            comments.truncate(collected);
-        }
-        Ok(self.input[start..self.cursor - 1].to_string())
     }
 
     fn lex_ident_or_keyword(&mut self) -> TokenKind {

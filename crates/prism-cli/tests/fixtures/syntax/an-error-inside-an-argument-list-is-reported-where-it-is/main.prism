@@ -1,0 +1,7 @@
+// expect: E2001
+// run: 1
+@Suppress(
+    "unused",
+    "open
+)
+fun f() { }

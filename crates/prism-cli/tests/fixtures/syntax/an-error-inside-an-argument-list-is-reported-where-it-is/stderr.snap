@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:5:5
+    5 |     "open
+      |     ^
+   = note: Unterminated string literal: raw unescaped newline

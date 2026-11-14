@@ -753,6 +753,87 @@ fn unclosed_annotation_arguments_are_an_error() {
     assert!(is_error(&kinds("@1")[0]));
 }
 
+/// Scenario "Annotations nested in arguments to any depth": an annotation inside an argument
+/// list is part of the list's text, and 100,000 of them nested are one token, lexed in a loop
+/// (the lexer once read each nested list by calling itself, and overflowed its stack).
+#[test]
+fn annotations_nest_in_arguments_to_any_depth() {
+    let depth = 100_000;
+    let arguments = format!(
+        "{}\"x\"{}",
+        "@Suppress(".repeat(depth - 1),
+        ")".repeat(depth - 1)
+    );
+    let source = format!("@Suppress({}) fun", arguments);
+    assert_eq!(
+        kinds(&source),
+        vec![
+            annotation(None, "Suppress", Some(&arguments)),
+            TokenKind::Fun,
+            TokenKind::Eof
+        ]
+    );
+    // Left open at every level, the list is one error, and the lexer still ends.
+    let open = kinds(&"@Suppress(".repeat(depth));
+    assert!(
+        matches!(&open[0], TokenKind::Error(message) if message.contains("Expected ')' to close the arguments")),
+        "{:?}",
+        open[0]
+    );
+    assert_eq!(open[1..], [TokenKind::Eof]);
+    // An annotation after the list takes its own arguments again.
+    assert_eq!(
+        kinds("@A(@B(1)) @C(2)")[..2],
+        [
+            annotation(None, "A", Some("@B(1)")),
+            annotation(None, "C", Some("2"))
+        ]
+    );
+    assert_eq!(
+        kinds("@A(@B(1) @C(2)")[..1],
+        [TokenKind::Error(
+            "Expected ')' to close the arguments of '@A'".to_string()
+        )]
+    );
+    // Also after a list that ends in an error.
+    assert_eq!(
+        kinds("@A(]) @C(2)")[1..3],
+        [TokenKind::RParen, annotation(None, "C", Some("2"))]
+    );
+}
+
+/// Scenario "An error inside an argument list is reported where it is": the error token of a
+/// string or a comment left open inside the list spans that string or comment, not the
+/// annotation, and its message is the string's or the comment's own.
+#[test]
+fn an_error_inside_annotation_arguments_is_located_where_it_is() {
+    let source = "@Suppress(\n    \"x\",\n    \"open\n)\nfun f() { }";
+    let lexed = tokens(source);
+    let TokenKind::Error(message) = &lexed[0].kind else {
+        panic!("expected an error token: {:?}", lexed[0]);
+    };
+    assert!(message.contains("Unterminated string"), "{}", message);
+    assert_eq!((lexed[0].span.line, lexed[0].span.column), (3, 5));
+    assert!(source[lexed[0].span.start..].starts_with("\"open"));
+
+    let source = "@Suppress(\"x\", /* open )\nfun f() { }";
+    let lexed = tokens(source);
+    assert_eq!(
+        lexed[0].kind,
+        TokenKind::Error("Unterminated block comment".to_string())
+    );
+    assert_eq!((lexed[0].span.line, lexed[0].span.column), (1, 16));
+
+    // A list left open has no place of its own: the error is the annotation's.
+    let source = "fun f() { }\n@Suppress(\"x\"\nfun g() { }";
+    let lexed = tokens(source);
+    let error = lexed
+        .iter()
+        .find(|token| is_error(&token.kind))
+        .expect("an error token");
+    assert_eq!((error.span.line, error.span.column), (2, 1));
+}
+
 /// Comments inside an annotation's arguments are part of its text, not comments of the file.
 #[test]
 fn comments_inside_annotation_arguments_stay_in_the_token() {

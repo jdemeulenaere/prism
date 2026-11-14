@@ -71,6 +71,10 @@ An annotation MUST be one token: `@` directly followed by a name, or by a use-si
 - **WHEN** parsing a file that starts with `@file:Suppress("unused")\n@file:JvmName("Utils")\npackage demo` and then declares `fun f() { }`
 - **THEN** the file carries the two annotations, in order, and the function none
 
+#### Scenario: Annotations nested in arguments to any depth
+- **WHEN** lexing `@A(@B(1), 2) x`, and checking a file whose first declaration carries `@Suppress(@Suppress(... "x" ...))`, 100,000 annotations nested in one another's arguments
+- **THEN** the first is the annotation `@A` with the arguments `@B(1), 2` and then `x`, and the second is one annotation that the file checks with: an annotation inside an argument list is part of the list's text, read without a level of the stack per annotation
+
 ### Requirement: Malformed Annotations Are Rejected
 These MUST be rejected with `E2001`: an `@` not directly followed by a name; an argument list left open; a `@file:` annotation anywhere but at the start of the file; an annotation where none may stand. For one of the library's annotations (`standard-library`), so MUST arguments, a use-site target, and any place but before a top-level declaration or a struct field. For `@Composable`, so MUST arguments, a use-site target, and any place where it marks nothing ("Composable Annotation Placement").
 
@@ -81,6 +85,10 @@ These MUST be rejected with `E2001`: an `@` not directly followed by a name; an 
 #### Scenario: Malformed arguments and file annotations rejected
 - **WHEN** parsing `@Suppress("x" fun f() { }`, a file `package demo\n@file:Suppress("x")\nfun g() { }`, and `fun h() { val x = 1 @Suppress("x") }`
 - **THEN** the parser reports `E2001` for each: the argument list is not closed, a `@file:` annotation comes first in its file, and an annotation annotates what follows it, here nothing
+
+#### Scenario: An error inside an argument list is reported where it is
+- **WHEN** parsing `@Suppress(\n    "unused",\n    "open\n)\nfun f() { }`, whose second string is not closed
+- **THEN** the parser reports `E2001` at the opening quote of that string, with the message of an unterminated string, and not at the annotation two lines above
 
 ## REMOVED Requirements
 
