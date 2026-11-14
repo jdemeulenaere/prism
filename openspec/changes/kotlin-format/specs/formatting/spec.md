@@ -46,7 +46,7 @@ A line break the author wrote MUST be kept at each of these places, and at no ot
 - **THEN** the results are `val total = items.size` and `x[0] = 1`
 
 ### Requirement: What Counts as a Written Break
-The author wrote a break at a place of "Written Line Breaks Are Kept" when a newline lies between the two tokens around it, whether or not comments lie between them too. A break written on the other side of an operator MUST be kept at the operator's place: after a binary operator and before `?:`. Formatting MUST NOT depend on any other whitespace of the input inside an expression.
+The author wrote a break at a place of "Written Line Breaks Are Kept" when a newline lies between the two tokens around it, whether or not comments lie between them too. A break written on the other side of an operator MUST be kept at the operator's place: after a binary operator and before `?:`. The formatter MUST NOT read the columns or the spaces of the input: of its layout, only line breaks and trailing commas matter, where this spec says so.
 
 #### Scenario: A comment at a kept break stays beside it
 - **WHEN** formatting `val total = first + // the base\n    second` and `val name = user\n    // the display name\n    .profile\n    .name` inside a function
