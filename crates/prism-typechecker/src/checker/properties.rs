@@ -229,7 +229,7 @@ impl TypeChecker {
             return;
         };
         let expected = p.setter_parameter_type();
-        let parameters = super::type_parameters_of(&p.type_parameters);
+        let parameters = super::declarations::type_parameters_of(&p.type_parameters);
         let (written_ty, expected_ty) = self.with_type_parameters(parameters, |c| {
             c.check_annotation_names(written);
             (c.lower_type(written), c.lower_type(&expected))
