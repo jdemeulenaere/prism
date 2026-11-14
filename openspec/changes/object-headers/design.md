@@ -16,6 +16,7 @@ See `proposal.md`. Stage 1 of the migration of [D-004](../../../docs/decision-lo
 - **The allocation check.** It now fills fresh memory with `0xAA` and freed memory with `0xDD`, and keeps freed blocks in a quarantine; `finish_tracking` gives up to three lines (the finish report and held accesses, the live allocations, `freed memory was written`). The object report goes after the line of live allocations and before the line of a write to freed memory, and runs before the quarantine is emptied, since it calls trace entries of live objects only. A queued object (D7) is not freed yet, so threading the queue through its count word does not write freed memory; a release of an object that was already freed does, and is reported. `allocation.rs` also has a second flag, `INSTRUMENTED` (allocations tracked or counted); the object table reads `CHECKING` through an accessor, as planned.
 - **Order of work.** `pool-allocator`'s reviewer is still in `crates/prism-runtime` (`pool.rs`, the quarantine). Until its archive commit, this apply creates `object.rs` and the entries of `functions.rs` and `lib.rs`, and edits nothing of `pool.rs` or `allocation.rs`; the groups that touch the check (6, 7.2, 7.3, and the clearing of the object table in `start_tracking`) come after it, so groups 3, 4 and 5 land before group 6 as planned and the fixtures of 4.5 that need the report's lines are blessed in group 6.
 - **Functions the tasks name.** All exist under the names given: `slot_type`, `kept_type`, `slot_type_record`, `caller_location`, `lower_named`, `lower_glue` (`unit.rs`); `allocate_share`, `clone_share_inline`, `drop_share`, `clone_share`, `free_share`, `share_allocation`, `needs_glue`, `parts`, `begin_element_loop` (`glue.rs`); `BuiltinFunction::RcAllocate`, `BodyLowering::caller_location`, the `TerminatorKind::Drop` arm (`lower.rs`); `Composer::keep_share`; `finish_tracking`, `start_tracking`, `report_check_failure`, `test_lock`; `clear_accesses` in `start` (`output.rs`); the five tests of `run_cli_tests.rs`; `entry_points` (`externals.rs`); the six `compile_timing` shapes.
+- **Checked again after the two archives.** `kotlin-spellings` was archived during this apply (`419830c7`) and `pool-allocator` after it (`28daf003`); the comparison by script was run again after each: every MODIFIED block still differs from the main text only where this packet means it to, the block of the compose invariant now matches main's first sentence, and no ADDED requirement exists in main. The groups that touch the allocation check (6, 7.2 and 7.3) were committed after the second archive.
 - **`uniform-words`** (proposed at `e88fe45c`) takes this packet as given and names `UnitContext::type_descriptor`, `OBJECT_LAYOUT_VERSION`, `RUNTIME_TABLE_VERSION`, the `object-descriptors` and `traced-fields` shapes and the flag load in `prism_rt_object_allocate`; those names are kept.
 
 Current state, read from the code:
@@ -436,6 +437,76 @@ What the implementation settled that the decisions above left open, and where it
 - **The report's details that D9 left open.** `... and <k> more` counts the lines that were cut (groups of a type and a site, or cycles), not objects. An object without a site is named `<type> (foreign code)` on a cycle's path, and `created by foreign code, held by <label>` among held references. The records of what foreign code holds of an object go with the object when it is destroyed, so that an `unhold` too few cannot attach a label to a later object at the same address; an `unhold` of a label that holds nothing is a plain release. The check's table records objects from `prism_runtime::start` on: an object made before the run is unknown to it, is never reported and passes the thread check. The graph is two arrays (where each object's references begin, and the references), so a million leaked objects cost two allocations beside the table's snapshot; the test of a million objects in a chain runs the report on a 64 KiB stack.
 - **`prism_runtime::object_report()`** is public: it gives the report's object lines as `finish` appends them, so that Rust tests read them in their own process. The whole of stderr, with the order of the lines of live allocations, objects and a write to freed memory, is pinned by a child-process test (`leaked_objects_and_their_cycle_follow_the_leak_line`).
 - **D7's prediction held.** With shares switched to objects, the whole suite ran with three expected failures and no other: the stderr snapshot of `execution/a-cycle-is-reported-as-a-leak` (16 bytes to 24) and the two tests of `run_cli_tests.rs` that named `#drop(Rc<`. No other fixture's output changed, hooks' orders included.
+
+## Measurements (apply, 2026-11-14)
+
+On the 14-core machine the suite runs on, release builds. Other agents were building and testing in the same checkout all day, so no run had an idle machine in the strict sense: every figure below was taken when `top` showed 67% to 82% of the CPU idle (load average between 6 and 13, falling), with the binary of before (built at `881038c2`, the commit before group 2, and kept aside) and the binary of after run in turn, program by program, so that a disturbance hits both. Runs taken while the machine was busy (under 5% idle) were thrown away; they moved medians by 30% and more.
+
+**Run time, on generated code** (`share_timing`'s programs, 10 million iterations each, median of 21 runs of `prism run`, in ms):
+
+| Program | Before | After |
+|---|---|---|
+| `shares.prism` | 21.65 | 16.05 |
+| `share_borrows.prism` (the baseline of the two below) | 10.42 | 10.26 |
+| `share_lifetimes.prism` | 46.69 | 68.09 |
+
+| | Before | After | The design's bound |
+|---|---|---|---|
+| A share taken and dropped | 1.12 ns | 0.58 ns | within 0.2 ns of before (the model: 1.03 to 0.76 ns): **met**, 0.54 ns better |
+| An object constructed and dropped (one type, 8 bytes, no drop entry) | 3.63 ns | 5.78 ns | at most 3 ns over before (the model: 1.5 ns over): **met**, 2.15 ns over |
+| A closure's share (`share_captures` against `copy_captures`) | 2.59 ns | 1.99 ns | none |
+| A chain of 1,000,000 shares built and dropped, ten times | stack overflow | 8.1 ns per object, construction included | the model: 4.3 ns per object for the release alone |
+| The same objects dropped one at a time | | 7.1 ns per object | |
+
+- The first implementation of group 4 cost 7.7 ns per object, 4.1 ns over before and past the bound. Nothing in the design was wrong; the entry points were: `prism_rt_object_allocate` saved eight registers on entry for the allocation check's record, which was inlined into it, `prism_rt_object_release` kept a frame, and destruction went through two calls before it reached its thread-local state. With the record out of line, `destroy` in the C convention (the release entry is seven instructions and jumps to it) and one thread-local access by address, the cost is the 5.78 ns above. What is left over the model is the entry points' own shape: the model had the allocation and the free in place, and the pool's entry points cost 2.9 ns a pair with their two thread-local accesses (`pool-allocator`'s figure).
+- The chain's objects have a drop entry (their contents hold the next share), which is the 1.3 ns between 5.78 and 7.1; the queue and a million live objects out of the caches are the 1.0 ns between 7.1 and 8.1.
+- **What this says to stage 2.** A 64-bit box of `uniform-words` is an object of 8 bytes without a drop entry: made and released through these entry points it costs about 5.8 ns today, against that packet's target of 2.4 ns and its threshold of 3.2 ns. Its first fix (freeing an object without a drop entry at once) saves the thread-local access of the destruction state, about 0.7 ns, and is left to it since it changes a sentence of `execution`; the rest is the allocation's and the free's fast paths in place, which `ROADMAP.md` already lists under `pool-allocator`. A "Baseline update" note in that packet's `design.md` says so.
+
+**The example apps** (`prism run --frame-stats --headless`, five runs of each session per binary, interleaved; the median of the runs' medians and the largest 99th percentile, in ms):
+
+| Session | Before | After |
+|---|---|---|
+| Counter, 200 clicks: frame median, p99 | 0.003, 0.005 | 0.003, 0.005 |
+| 1,000 items, 100 paced toggles: frame median, p99 | 1.597, 4.112 | 1.516, 3.883 |
+| the same: recomposition median | 0.191 | 0.191 |
+| 1,000 items, 100 paced keys: frame median, p99 | 2.056, 4.817 | 2.089, 5.145 |
+| the same: recomposition median | 1.335 | 1.368 |
+| 1,000 items, 100 resizes: layout median, p99 | 0.758, 0.864 | 0.758, 0.823 |
+| 1,000 items: live allocations after each frame | 95,280 | 95,281 |
+| 1,000 items: peak resident memory of the process | 41.2 MB | 41.4 MB |
+| Todo app, first frame after start: cold, warm | 38.49, 4.81 | 38.30, 4.79 |
+| `examples/run/main.prism`, total to `main`: cold, warm (25 runs) | 12.25, 2.60 | 12.11, 2.57 |
+
+Nothing moved beyond the noise of the paced sessions, whose 99th percentiles spread from 1.6 to 5.1 ms between runs of one binary (the north star already calls that benchmark too noisy to gate on). The 0.2 MB of resident memory are the 16-byte blocks that one-word objects grew by (D1, the reconciliation) and the larger records.
+
+**Compile time.** The two new shapes, `lower` and `clif` in ms at 256, 1,024 and 4,096:
+
+| Shape | `lower` | `clif` | Growth per x4, on average |
+|---|---|---|---|
+| `object-descriptors` | 13.3, 56.3, 233.1 | 17.8, 70.9, 289.7 | x4.18 and x4.03 |
+| `traced-fields` | 1.3, 4.9, 19.6 | 2.0, 4.4, 18.5 | x3.91 and x3.06 |
+
+Both under the x4.6 that `compile_timing` now asserts for them (`LINEAR_BACKEND`). `traced-fields` is what found the quadratic loops of the implementation notes; `object-descriptors` restarts its chain every 32 types because of a limit of the backend's support check that is older than this change (`ROADMAP.md`).
+
+The existing shapes that clone, drop or keep shares, at 4,096, before (the `compile_timing` binary built before group 3) and after, in ms:
+
+| Shape | `lower` before | after | `clif` before | after |
+|---|---|---|---|---|
+| `shared-captures` | 298.8 | 275.2 | 792.3 | 741.1 |
+| `library-state-uses` | 118.6 | 117.5 | 176.5 | 170.1 |
+| `kept-callbacks` | 543.7 | 526.1 | 1325.3 | 1313.0 |
+| `drop-hooks` | 280.6 | 257.6 | 776.0 | 731.2 |
+| `generic-hook-instances` | 155.4 | 155.1 | 287.6 | 282.0 |
+| `contract-fingerprints` | 1555.4 | 1531.5 | 90.5 | 89.4 |
+
+Flat or slightly down, as expected: the per-type share drop functions are gone, and units that only drop shares generate no glue for their contents.
+
+**The whole suite under `PRISM_ASSERT_TIMING=1`** was run twice and failed twice, for reasons outside the stages this change touches, which is not a pass and is reported as such:
+
+- The first run failed on `generic-closures-4096 (clif)` (2,157 ms where the shape alone, run right after, took 381 ms, and 420 ms with the binary of before) and on `object-descriptors (lower x4.67 per x4)`; the second on four `parse` and `abi` steps (`kept-callbacks-1024` parsed in 38.8 ms and `-4096` in 19.5 ms). Each is one size of one shape taking several times its usual time while another agent's build ran: the load average rose to 47 during the second run. Five runs of the two new shapes alone gave `lower` x4.15 to x4.23 and `clif` x4.00 to x4.09 for `object-descriptors`, and x3.84 to x3.96 and x2.98 to x3.06 for `traced-fields`.
+- `library_imports_cost_per_file` failed both times: 41.6 to 41.9 us per file at 256 files and 50.4 to 54.4 us at 4,096, against a bound of x1.2. It measures Phase 2 of the type checker, with another agent's uncommitted refactoring of `crates/prism-typechecker` compiled in; the `compile_timing` binary built before this change gives 38.0, 39.6 and 38.7 us and passes. It is not this change's, and the orchestrator is told.
+
+So the suite still has to be run on a quiet machine before the archive; what this change adds to it passed every time it was not disturbed.
 
 ## Migration Plan
 

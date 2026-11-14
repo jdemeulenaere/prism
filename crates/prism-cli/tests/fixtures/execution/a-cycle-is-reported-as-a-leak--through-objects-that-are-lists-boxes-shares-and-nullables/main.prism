@@ -1,0 +1,32 @@
+// expect: ok
+// run: 102
+import /prism/collections
+import /prism/core
+
+// Objects whose contents are not structs: a list of shares, a box, a share and a nullable
+// share. Each is on a cycle with the node that holds it, found by the trace glue of its own
+// type; the node whose nullable holds nothing is freed.
+struct Holder { val node: Rc<Node> }
+struct Node {
+    val name: String,
+    var inner: Rc<List<Rc<Node>>>?,
+    var boxed: Rc<Heap<Holder>>?,
+    var twice: Rc<Rc<Node>>?,
+    var maybe: Rc<Rc<Node>?>?
+}
+
+fun node(name: String): Rc<Node> = Rc(Node(name, null, null, null, null))
+
+fun main() {
+    val a = node("a")
+    a.inner = Rc(listOf(a.clone()))
+    val b = node("b")
+    b.boxed = Rc(Heap(Holder(b.clone())))
+    val c = node("c")
+    c.twice = Rc(c.clone())
+    val d = node("d")
+    d.maybe = Rc(d.clone())
+    val e = node("e")
+    e.maybe = Rc(null)
+    println("end")
+}

@@ -51,8 +51,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 9. Timing
 
-- [ ] 9.1 Add the shapes `object-descriptors` and `traced-fields` of `design.md` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first). Record in `design.md` the growth of the two shapes and the `lower` and `clif` times at 4,096 of `shared-captures`, `library-state-uses`, `kept-callbacks`, `drop-hooks`, `generic-hook-instances` and `contract-fingerprints` before (at the commit before group 3) and after.
-- [ ] 9.2 Add `crates/prism-cli/tests/benchmarks/share_lifetimes.prism` (10 million shares constructed and dropped, one per iteration) and report it from `crates/prism-cli/tests/share_timing.rs` beside the existing pair. Run `cargo test --release -p prism-cli --test share_timing -- --ignored --nocapture` before and after and record both in `design.md`: a share taken and dropped within 0.2 ns of before, a share constructed and dropped at most 3 ns over before. If either is missed, measure again on an idle machine, then report it rather than tune it away.
+- [x] 9.1 Add the shapes `object-descriptors` and `traced-fields` of `design.md` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first). Record in `design.md` the growth of the two shapes and the `lower` and `clif` times at 4,096 of `shared-captures`, `library-state-uses`, `kept-callbacks`, `drop-hooks`, `generic-hook-instances` and `contract-fingerprints` before (at the commit before group 3) and after.
+- [x] 9.2 Add `crates/prism-cli/tests/benchmarks/share_lifetimes.prism` (10 million shares constructed and dropped, one per iteration) and report it from `crates/prism-cli/tests/share_timing.rs` beside the existing pair. Run `cargo test --release -p prism-cli --test share_timing -- --ignored --nocapture` before and after and record both in `design.md`: a share taken and dropped within 0.2 ns of before, a share constructed and dropped at most 3 ns over before. If either is missed, measure again on an idle machine, then report it rather than tune it away.
 
 ## 10. Documents
 
@@ -62,7 +62,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 11. Final checks
 
-- [ ] 11.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh` (every file under `examples/` checks, is formatted and runs as `openspec/config.yaml` says, the UI entries with `--check-allocations --headless`), and read the `test result:` lines.
+- [x] 11.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh` (every file under `examples/` checks, is formatted and runs as `openspec/config.yaml` says, the UI entries with `--check-allocations --headless`), and read the `test result:` lines.
 
 ## Workflow follow-up
 

@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Leaf { val name: String }
+operator mut fun Leaf.drop() { println("drop $name") }
+struct Empty {}
+enum Choice { None, One(Rc<Leaf>), Two(Rc<Leaf>, Rc<Leaf>) }
+
+fun main() {
+    val nested = Rc(Rc(Leaf("nested")))
+    val list = Rc(listOf(Rc(Leaf("l0")), Rc(Leaf("l1"))))
+    val boxed = Rc(Heap(Leaf("boxed")))
+    val text = Rc("te" + "xt")
+    val unit = Rc(Empty())
+    val f = Rc({ println("called") })
+    val maybe: Rc<Rc<Leaf>?> = Rc(Rc(Leaf("maybe")))
+    val none: Rc<Rc<Leaf>?> = Rc(null)
+    val choice = Rc(Choice.Two(Rc(Leaf("c0")), Rc(Leaf("c1"))))
+    val copies = listOf(nested.clone(), nested.clone())
+    val g = { println(text.length + list.size) }
+    g()
+    println("end")
+}

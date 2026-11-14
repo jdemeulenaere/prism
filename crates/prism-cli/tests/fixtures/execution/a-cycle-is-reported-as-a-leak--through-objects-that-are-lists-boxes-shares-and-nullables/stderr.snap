@@ -1,0 +1,12 @@
+allocation check: allocations still live at exit: 10 (448 bytes)
+allocation check: objects still live at exit: 8
+  Heap<main::Holder>, created at main.prism:24:15: 1
+  List<Rc<main::Node>>, created at main.prism:22:15: 1
+  Rc<main::Node>, created at main.prism:26:15: 1
+  Rc<main::Node>?, created at main.prism:28:15: 1
+  main::Node, created at main.prism:18:36: 4
+allocation check: reference cycles: 4
+  main::Node (main.prism:18:36) -> List<Rc<main::Node>> (main.prism:22:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) -> Heap<main::Holder> (main.prism:24:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) -> Rc<main::Node> (main.prism:26:15) -> main::Node (main.prism:18:36)
+  main::Node (main.prism:18:36) -> Rc<main::Node>? (main.prism:28:15) -> main::Node (main.prism:18:36)

@@ -32,13 +32,25 @@
 //! Every entry point must be called on the thread that allocated the object: count words are
 //! plain, not atomic.
 //!
+//! # The allocation check
+//!
+//! Under `--check-allocations` each object is recorded when it is made (its descriptor, where
+//! it was created, how many were made before it, the thread that made it) and forgotten when
+//! it is destroyed. When `main` returns, [`object_report`] gives the lines the check appends to
+//! its line of live allocations (D9): the objects still live by type and creation site, the
+//! references foreign code holds of them, and the reference cycles among them, found by calling
+//! each live object's trace entry. Outside the check nothing is recorded: one flag is loaded
+//! per object made and per object destroyed.
+//!
 //! # Foreign code
 //!
 //! Code that is not compiled Prism takes the entry points from the runtime table
 //! ([`prism_rt_runtime_table`], D12): `allocate`, `retain`, `release`, and `hold` and `unhold`,
 //! a retain and a release of a reference that outlives a call, named by a label. It defines the
 //! descriptors of its own types with `prism-object` alone; the runtime reads a descriptor's
-//! fields and calls its entries, and never asks where it lives.
+//! fields and calls its entries, and never asks where it lives. Under the allocation check
+//! the table's counting entries end the program when another thread than the object's own
+//! calls them, and a held reference is recorded with its label for the report.
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
