@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Objects Are Destroyed One at a Time
-Destruction of shared values MUST NOT nest. A shared value whose last share is dropped while another one is being destroyed (during its drop hook or the drop of its parts) MUST be destroyed right after it, in the order in which their last shares were dropped, and all of them before the drop that began the first returns. So dropping shares that hold each other in a chain of any length MUST NOT overflow the stack.
+Destruction of shared values MUST NOT nest. A shared value that has something to drop, whose last share is dropped while another one is being destroyed (during its drop hook or the drop of its parts), MUST be destroyed right after it, in the order in which their last shares were dropped, and all of them before the drop that began the first returns. So dropping shares that hold each other in a chain of any length MUST NOT overflow the stack.
 
 #### Scenario: Dropping a long chain of shares
 - **WHEN** `struct Node { val next: Rc<Node>? }` is declared and `fun main() { var list: Rc<Node>? = null; var i = 0; while (i < 1000000) { list = Rc(Node(list)); i += 1 }; println(i) }` runs with `--check-allocations`

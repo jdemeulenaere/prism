@@ -150,3 +150,7 @@ Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 o
 
 - **One flag whichever the spelling** (D1): the checker, the ABI, the compose transform and code generation cannot tell `@Composable` from `compose`, so a file compiles to the same code and group keys in either, and a reload from one to the other keeps its state.
 - **Composable getters are composable extension functions** (D7). `@Composable get()` sets a flag the getter's function copies; a read is the composable call an extension call already was, with a group of its own. Only a `val` property may have one, as in Compose, and the new form has Kotlin's spelling only (no `compose get()`).
+
+Decisions from `object-headers` (stage 1 of the memory-model migration, D-004 of `docs/decision-log.md`; decided by the owner on 2026-11-14 and refined while implementing and reviewing the change):
+
+- **A slot's type is the runtime's type descriptor, and kept shares are counted through the runtime's entry points** (D11). `SlotType` is `prism_runtime::TypeDescriptor`, so a slot's type and an object's type are one concept with one matching rule, and `keep_share` calls `prism_rt_object_retain` instead of writing the word before the contents: the layout of objects is known to generated code and to `prism-runtime` alone.

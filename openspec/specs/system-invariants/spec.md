@@ -41,12 +41,20 @@ Prism syntax MUST provide Kotlin-like ergonomics while maintaining unambiguous, 
 - **WHEN** writing Prism code using `fun`, `val`, `var`, `struct`, `enum`, `when`, `if`, and `T?`
 - **THEN** the syntax parses deterministically without grammatical ambiguities
 
-### Requirement: Pure Zero-Cost Memory Safety
-The language MUST guarantee memory safety through single-owner value semantics and deterministic destruction without a runtime GC, without hidden ARC, and without explicit lifetime annotations (`'a`).
+### Requirement: Memory Safety by Automatic Sharing
+The language MUST guarantee memory safety with no memory management in app code. A value is either immutable and copied, or an object that is shared: the compiler counts the references to each object and frees it when the last one goes away, and a collector that runs between frames frees cycles. Ownership and borrowing MUST stay inside the compiler, as the analysis that removes counting. There MUST be no tracing garbage collector and no lifetime annotations (`'a`).
 
-#### Scenario: Deterministic cleanup with zero runtime overhead
-- **WHEN** an owned resource leaves lexical scope
-- **THEN** it is freed deterministically with zero GC pauses and zero reference-counter increments or decrements
+#### Scenario: Deterministic release of the last reference
+- **WHEN** the last reference to an object goes away, because its scope ends or the property that held it is overwritten
+- **THEN** the object is freed there, or right after the destruction it happened in, with no pause of a tracing collector
+
+#### Scenario: No memory syntax in app code
+- **WHEN** app code shares one object between a list, a composable and a callback
+- **THEN** it writes no ownership, borrowing, cloning or lifetime syntax to do so
+
+#### Scenario: While the migration runs
+- **WHEN** a stage of the migration to this model (`docs/design/memory-model.md`, decision D-004) is not implemented yet
+- **THEN** the `ownership` and `references` specs still describe what the compiler accepts, and a change MUST move the implementation toward this invariant and MUST NOT extend the single-owner rules
 
 ### Requirement: First-Class Compose Primitives and Native Hot Reload
 The language and runtime MUST provide native support for declarative UI via composable functions, declared `@Composable fun` as in Kotlin (`compose fun`, the earlier spelling, means the same until it is removed), and state objects (`MutableState<T>`), ordinary library values owned like any value, whose observation the compose runtime keeps through ordinary entry points; the compiler MUST know nothing of state.
@@ -57,4 +65,4 @@ The language and runtime MUST provide native support for declarative UI via comp
 
 #### Scenario: State owned by data
 - **WHEN** a struct holds a `MutableState<Bool>` field, a list of such structs is kept in a remembered state, and an event handler removes one element
-- **THEN** the removed element's state is freed without a garbage collector or a reference count, after the pass that removes the nodes showing it, and no handler of the app reports a stale state
+- **THEN** the removed element's state is freed deterministically, without a tracing garbage collector, after the pass that removes the nodes showing it, and no handler of the app reports a stale state
