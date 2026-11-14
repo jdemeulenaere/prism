@@ -1397,6 +1397,36 @@ fn field_visibility(n: usize) -> String {
     source
 }
 
+/// `n` groups of declarations in Kotlin's spellings (`kotlin-spellings`): a constant; a
+/// composable with annotations with arguments, an annotated parameter, `Boolean` and a
+/// `@Composable` function type; and a function that increments a local, a field and an element,
+/// as statements and for their values. The lexer keeps each annotation's arguments, the checker
+/// resolves each annotation's name from the file's list, walks each constant's initializer and
+/// lowers each increment to a compound assignment: all linear in the file.
+fn kotlin_spellings(n: usize) -> String {
+    let mut source =
+        String::from("@file:Suppress(\"unused\")\nstruct Counter { var count: Int }\n");
+    for i in 0..n {
+        writeln!(
+            source,
+            "private const val K{i} = {i} * 2 + 1\n\
+             @OptIn(Experimental{i}::class)\n\
+             @Suppress(\"UNUSED_PARAMETER\", \"unused\")\n\
+             @Composable fun C{i}(on: Boolean, @Suppress(\"x\") content: @Composable () -> Unit) {{ if (on) {{ content() }} }}\n\
+             fun f{i}(xs: &mut List<Int>, c: &Counter): Int {{\n    var n = K{i}\n    n++\n    --n\n    \
+             c.count++\n    xs[0]--\n    val a = n++\n    return a + ++n + xs[n - n]++\n}}"
+        )
+        .unwrap();
+    }
+    writeln!(
+        source,
+        "fun main() {{ var xs = listOf(1); val c = Counter(0); println(f{}(&mut xs, c)) }}",
+        n - 1
+    )
+    .unwrap();
+    source
+}
+
 /// One generic struct with a drop and a clone hook, instantiated through a generic function at
 /// `n` struct types (D11 and D17 of `drop-and-clone-hooks`): `n` instances of the function and
 /// `2n` hook instances, requested from the file's summary.
@@ -1562,6 +1592,7 @@ fn shapes() -> Vec<Shape> {
             guarded_field_accesses,
         ),
         shape("shared-captures", true, SIZES, shared_captures),
+        shape("kotlin-spellings", true, SIZES, kotlin_spellings),
     ]
 }
 

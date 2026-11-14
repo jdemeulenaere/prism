@@ -909,21 +909,23 @@ fn prism_output_on(test_name: &str, arguments: &[&str], source: &str) -> String 
 }
 
 /// compose: "The two spellings compile alike" (D1 of `kotlin-spellings`). The second source
-/// is the first with `compose` for `@Composable`, padded so that every token keeps its line
-/// and column, since the dumps print positions.
+/// is the first with `compose` for `@Composable` and `Bool` for `Boolean`, padded so that every
+/// token keeps its line and column, since the dumps print positions.
 #[test]
 fn test_cli_binary_the_two_spellings_compile_alike() {
     let kotlin = "import /prism/compose/runtime\n\
         import /prism/core\n\
         public struct RowScope : Copy {}\n\
         @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { val scope = RowScope(); if (on > 0) { scope.content() } }\n\
-        @Composable public fun Label(text: &String, extra: (@Composable () -> Unit)?) { println(text) }\n\
-        @Composable public fun Screen(on: &State<Int>) { Row(on.value) { Label(\"on\", null) } }\n\
+        @Composable public fun Label(text: &String, bold: Boolean, extra: (@Composable () -> Unit)?) { if (bold) { println(text) } }\n\
+        @Composable public fun Screen(on: &State<Int>) { Row(on.value) { Label(\"on\", true, null) } }\n\
         fun main() { val on = mutableStateOf(1); val c = composition { Screen(on) }; on.value = 0; println(c.recompose()) }\n";
     let prism_spelling = kotlin
         .replace("@Composable public fun", "public compose     fun")
-        .replace("@Composable", "compose    ");
-    assert!(!prism_spelling.contains('@') && prism_spelling.len() == kotlin.len());
+        .replace("@Composable", "compose    ")
+        .replace("Boolean", "Bool   ");
+    assert!(!prism_spelling.contains('@') && !prism_spelling.contains("Boolean"));
+    assert_eq!(prism_spelling.len(), kotlin.len());
     for (name, arguments) in [
         ("check", &["check"][..]),
         ("typed_tree", &["dump-typed-tree"]),

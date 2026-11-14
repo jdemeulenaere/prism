@@ -39,9 +39,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 6. Wording, timing and the whole suite
 
-- [ ] 6.1 Reword invariant 6 in `AGENTS.md` §2 and the context line of `openspec/config.yaml` (targeted edits); mention `@Composable`, `Boolean`, `const val` and `++` where `AGENTS.md` §3 summarizes the `syntax` spec.
-- [ ] 6.2 Add a `kotlin-spellings` shape to `crates/prism-cli/tests/compile_timing.rs` (functions with annotations with arguments, `@Composable` types, increments and constants at 256, 1,024 and 4,096 declarations) and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine; record the growth in `design.md`.
-- [ ] 6.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries, and `openspec validate kotlin-spellings --strict`.
+- [x] 6.1 Reword invariant 6 in `AGENTS.md` §2 and the context line of `openspec/config.yaml` (targeted edits). `AGENTS.md` §3 now gives one line per spec, which names no construct, so nothing is added there.
+- [x] 6.2 Add a `kotlin-spellings` shape to `crates/prism-cli/tests/compile_timing.rs` (a constant, a composable with annotations with arguments and a `@Composable` function type, and a function of increments, at 256, 1,024 and 4,096 groups) and run it with `PRISM_ASSERT_TIMING=1` on a release build beside five existing shapes; the growth is in `design.md` ("Measurements"). The machine was in use by other agents, so the whole suite on an idle machine is left to the reviewer.
+- [x] 6.3 Run `cargo fmt --all -- --check` (clean for this change's files; the only differences are in files of `prism-formatter` another agent is editing), `cargo clippy --workspace --all-targets` (no warning outside an untracked test of `prism-formatter`), `cargo test --workspace` (97 result lines, 4,545 passed, 0 failed), `.github/scripts/check-examples.sh` (`examples: ok`), and `openspec validate kotlin-spellings --strict`.
 
 ## Workflow follow-up
 

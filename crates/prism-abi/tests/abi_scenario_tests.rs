@@ -1347,11 +1347,11 @@ fn only_the_library_s_annotations_are_library_only() {
 #[test]
 fn two_spellings_one_abi_hash() {
     let kotlin = "public struct RowScope : Copy {}\n\
-        @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { }\n\
+        @Composable public fun Row(on: Boolean, content: @Composable RowScope.() -> Unit) { }\n\
         @Composable public fun Field(label: @Composable (() -> Unit)? = null) { }\n\
         public fun later(f: escaping @Composable () -> Unit) { }\n";
     let prism = "public struct RowScope : Copy {}\n\
-        public compose fun Row(on: Int, content: compose RowScope.() -> Unit) { }\n\
+        public compose fun Row(on: Bool, content: compose RowScope.() -> Unit) { }\n\
         public compose fun Field(label: (compose () -> Unit)? = null) { }\n\
         public fun later(f: escaping compose () -> Unit) { }\n";
     assert_hash_equal(kotlin, prism, "the spelling of composables");

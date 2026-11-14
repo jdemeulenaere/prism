@@ -141,6 +141,18 @@ The unit is `1` for an `Int` target and `1.0` for a `Double`. The checker only l
 
 `AGENTS.md` §2, invariant 6: "`compose fun` is a native modifier" becomes "composable functions are native, declared `@Composable fun` (`compose fun` until the old surface is removed)". `openspec/config.yaml`'s context line and the `system-invariants` requirement change the same way. The substance, composables known to the compiler with no plugin, stands. No other invariant names a form this packet touches.
 
+## Measurements
+
+`compile_timing` has a `kotlin-spellings` shape: per unit, a constant, a composable with two annotations with arguments, an annotated parameter, `Boolean` and a `@Composable` function type, and a function with seven increments (statements and values, on a local, a field and elements). Release build, the best of at least five runs, on a machine other agents were using (2026-11-14):
+
+| Declarations | lex | parse | type | mir | borrow | compose | lower | clif (ms) |
+|---|---|---|---|---|---|---|---|---|
+| 256 | 0.5 | 1.1 | 4.0 | 2.4 | 8.4 | 1.2 | 10.7 | 53.7 |
+| 1,024 | 2.2 | 4.7 | 18.6 | 11.2 | 35.6 | 5.2 | 44.6 | 217.8 |
+| 4,096 | 9.3 | 22.2 | 90.0 | 53.6 | 152.4 | 25.3 | 192.3 | 888.8 |
+
+Every stage grows x4.1 to x4.8 per x4, as the shapes beside it do (`struct-field-defaults`, `extension-properties`), and the benchmark's bound is x8. A third run, taken while another build was running, doubled every time of the largest size and failed the bound on `clif`; the whole suite was not run on an idle machine, which the reviewer should do.
+
 ## Decisions for the log
 
 One line for the orchestrator, since it changes what users read: **the compiler prints Kotlin's spellings from this packet on** (D2). Everything else here is internal or already decided by D-005 and D-007.

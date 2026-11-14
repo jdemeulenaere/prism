@@ -10,11 +10,11 @@
 - **THEN** stdout is `0 1 3 3`, `1.5 0.5 -0.5` and `210`
 
 #### Scenario: Increments of fields, elements and properties
-- **WHEN** `struct Counter { var count: Int }`, `var Counter.twice: Int get() = count * 2 set(value) { count = value / 2 }`, `struct Row { var cells: List<Int> }` with `get` and `set` operators over `cells`, and `fun main()` runs `val c = Counter(1); c.count++; ++c.count; c.twice++; val xs = listOf(1, 2); xs[0]++; val old = xs[1]--; val row = Row(listOf(5)); row[0]++; val seen = row[0]++` and prints `c.count`, `xs`'s elements, `old`, `row[0]` and `seen`
+- **WHEN** `struct Counter { var count: Int }`, `var Counter.twice: Int get() = count * 2 set(value) { count = value / 2 }`, `struct Row { var cells: List<Int> }` with `get` and `set` operators over `cells`, and `fun main()` runs `val c = Counter(1); c.count++; ++c.count; c.twice++; var xs = listOf(1, 2); xs[0]++; val old = xs[1]--; val row = Row(listOf(5)); row[0]++; val seen = row[0]++` and prints `c.count`, `xs`'s elements, `old`, `row[0]` and `seen`
 - **THEN** stdout shows `c.count` as `3` (`c.twice++` writes `7`, which the setter halves), the list as `2 1`, `old` as `2`, `row[0]` as `7` and `seen` as `6`, and the exit status is 0 under `--check-allocations`
 
 #### Scenario: An index is evaluated once
-- **WHEN** `fun next(): Int { println("next"); return 0 }` is declared and `fun main() { val xs = listOf(10); xs[next()]++; val old = xs[next()]++; println("$old ${xs[0]}") }` runs
+- **WHEN** `fun next(): Int { println("next"); return 0 }` is declared and `fun main() { var xs = listOf(10); xs[next()]++; val old = xs[next()]++; println("$old ${xs[0]}") }` runs
 - **THEN** stdout is `next`, `next` and `11 12`: each increment calls `next` once
 
 ### Requirement: Constants Run as Top-Level Values
