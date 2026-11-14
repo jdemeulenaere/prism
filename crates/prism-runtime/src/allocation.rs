@@ -133,13 +133,18 @@ impl Quarantine {
         }
     }
 
-    /// Adds a freed allocation, which must be at most [`QUARANTINE_BYTES`] long and come after
-    /// [`Quarantine::pop_excess`] made room.
-    fn push(&mut self, freed: Freed) {
+    /// Adds a freed allocation, which must be at most [`QUARANTINE_BYTES`] long, if there is
+    /// room for it; otherwise removes the oldest allocation and gives it, for the caller to
+    /// free before it tries again.
+    fn push_or_pop(&mut self, freed: Freed) -> Option<Freed> {
+        if self.length == QUARANTINE_ALLOCATIONS || self.bytes + freed.1 > QUARANTINE_BYTES {
+            return self.pop();
+        }
         let last = (self.first + self.length) % QUARANTINE_ALLOCATIONS;
         self.entries[last] = freed;
         self.length += 1;
         self.bytes += freed.1;
+        None
     }
 
     /// Removes the oldest allocation, if any.
@@ -152,16 +157,6 @@ impl Quarantine {
         self.length -= 1;
         self.bytes -= freed.1;
         Some(freed)
-    }
-
-    /// Removes the oldest allocation when the quarantine has no room for `size` more bytes in
-    /// one more allocation.
-    fn pop_excess(&mut self, size: usize) -> Option<Freed> {
-        if self.length == QUARANTINE_ALLOCATIONS || self.bytes + size > QUARANTINE_BYTES {
-            self.pop()
-        } else {
-            None
-        }
     }
 }
 
@@ -204,19 +199,17 @@ unsafe fn quarantine(pointer: *mut u8, size: usize, alignment: usize) {
     if size > QUARANTINE_BYTES {
         return pool::free(pointer, size, alignment);
     }
+    // Each step is one critical section, so that frees on several threads never overfill the
+    // ring.
+    let freed = (pointer as usize, size, alignment);
     while let Some((oldest, oldest_size, oldest_alignment)) =
-        with_tracking(|tracking| tracking.quarantine.pop_excess(size))
+        with_tracking(|tracking| tracking.quarantine.push_or_pop(freed))
     {
         if !holds_freed_fill(oldest, oldest_size) {
             report_check_failure(FREED_MEMORY_WRITTEN_MESSAGE)
         }
         pool::free(oldest as *mut u8, oldest_size, oldest_alignment);
     }
-    with_tracking(|tracking| {
-        tracking
-            .quarantine
-            .push((pointer as usize, size, alignment))
-    });
 }
 
 fn with_tracking<T>(f: impl FnOnce(&mut Tracking) -> T) -> T {
@@ -917,12 +910,14 @@ mod tests {
         assert_eq!(quarantine.pop(), None);
         for round in 0..3 {
             for index in 0..QUARANTINE_ALLOCATIONS {
-                assert_eq!(quarantine.pop_excess(8), None);
-                quarantine.push((round * 10_000 + index, 8, 8));
+                assert_eq!(quarantine.push_or_pop((round * 10_000 + index, 8, 8)), None);
             }
-            // Full: one more makes the oldest leave, whatever its size.
-            assert_eq!(quarantine.pop_excess(8), Some((round * 10_000, 8, 8)));
-            quarantine.push((1, 8, 8));
+            // Full: one more makes the oldest leave, whatever its size, and then fits.
+            assert_eq!(
+                quarantine.push_or_pop((1, 8, 8)),
+                Some((round * 10_000, 8, 8))
+            );
+            assert_eq!(quarantine.push_or_pop((1, 8, 8)), None);
             for index in 1..QUARANTINE_ALLOCATIONS {
                 assert_eq!(quarantine.pop(), Some((round * 10_000 + index, 8, 8)));
             }
@@ -930,11 +925,47 @@ mod tests {
             assert_eq!((quarantine.length, quarantine.bytes), (0, 0));
         }
         // The byte budget makes the oldest leave too.
-        quarantine.push((1, QUARANTINE_BYTES - 8, 8));
-        assert_eq!(quarantine.pop_excess(8), None);
-        quarantine.push((2, 8, 8));
-        assert_eq!(quarantine.pop_excess(1), Some((1, QUARANTINE_BYTES - 8, 8)));
-        assert_eq!(quarantine.pop_excess(1), None);
+        assert_eq!(quarantine.push_or_pop((1, QUARANTINE_BYTES - 8, 8)), None);
+        assert_eq!(quarantine.push_or_pop((2, 8, 8)), None);
+        assert_eq!(
+            quarantine.push_or_pop((3, 1, 1)),
+            Some((1, QUARANTINE_BYTES - 8, 8))
+        );
+        assert_eq!(quarantine.push_or_pop((3, 1, 1)), None);
+        assert_eq!((quarantine.length, quarantine.bytes), (2, 9));
+    }
+
+    /// Frees on several threads under the check fill the quarantine together and never
+    /// overfill it: everything is freed once, and nothing is reported.
+    #[test]
+    fn threads_share_the_quarantine() {
+        let _lock = test_lock();
+        start_tracking(true);
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for round in 0..5000usize {
+                        let size = 16 + round % 200;
+                        let pointer = prism_rt_allocate(size, 8);
+                        // SAFETY: allocated above with this size and alignment.
+                        unsafe {
+                            pointer.write_bytes(3, size);
+                            prism_rt_free(pointer, size, 8);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        with_tracking(|tracking| {
+            assert_eq!(tracking.quarantine.length, QUARANTINE_ALLOCATIONS);
+            assert!(tracking.quarantine.bytes <= QUARANTINE_BYTES);
+        });
+        assert_eq!(allocation_statistics().allocations_made, 20_000);
+        assert_eq!(finish_tracking(), None);
+        start_tracking(false);
     }
 
     #[test]

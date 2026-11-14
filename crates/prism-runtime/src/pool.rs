@@ -14,19 +14,21 @@
 //! # A thread's cache
 //!
 //! Each thread has a cache ([`ThreadCache`], a `const` thread-local without destructor): per
-//! class, a list of free blocks linked through their first word, and its length. Allocating
-//! pops the list's head and freeing pushes it, so the block freed last is the next one given.
-//! When a list is empty, the thread takes a chain of blocks from the shared pool, or else
-//! carves a few blocks of that class from its region, the unused end of a chunk of
-//! [`CHUNK_SIZE`] bytes; a region too small is split into blocks of smaller classes and
-//! replaced by a new chunk.
+//! class, a list of free blocks linked through their first word, its length, and a region.
+//! Allocating pops the list's head and freeing pushes it, so the block freed last is the next
+//! one given. When a list is empty, the thread takes a chain of blocks from the shared pool, or
+//! else carves a few blocks from the class's region, the unused end of a chunk of
+//! [`CHUNK_SIZE`] bytes. A chunk holds blocks of one class only, so the blocks of a class are
+//! next to one another in the order they were first given, whatever else was allocated in
+//! between: the runtimes walk objects of one type in sequence, and with chunks shared between
+//! classes the 1,000-item app's frames after a pause were a quarter slower (D2).
 //!
 //! # Threads
 //!
 //! A block may be freed by any thread, whichever allocated it: it joins the freeing thread's
 //! list, since a block of a class is the same anywhere. A list that reaches its limit
 //! ([`list_limit`]) gives its older half to the shared pool ([`Central`]), from which any
-//! thread refills; a thread that ends gives every list and its region (D4). So memory freed on
+//! thread refills; a thread that ends gives every list and every region (D4). So memory freed on
 //! one thread serves the others, and a thread's cache is bounded. A thread whose cache was
 //! given away and that still allocates, as destructors of other thread-locals may, works
 //! straight from the shared pool.
@@ -144,8 +146,8 @@ unsafe fn word(block: *mut u8, index: usize) -> *mut *mut u8 {
     block.cast::<*mut u8>().add(index)
 }
 
-/// A thread's list of free blocks of one class. A free block holds the next block of its list
-/// in its first word.
+/// A thread's free blocks of one class: a list, and the region it carves new blocks from. A
+/// free block holds the next block of its list in its first word.
 struct FreeList {
     head: Cell<*mut u8>,
     count: Cell<u32>,
@@ -153,14 +155,14 @@ struct FreeList {
     /// cache is live, and zero before its first use and once it is released, so that the first
     /// free of a thread and every free after its release take the slow path.
     limit: Cell<u32>,
+    /// The region: the unused end of a chunk of this class, empty or at least a block long.
+    bump: Cell<*mut u8>,
+    end: Cell<*mut u8>,
 }
 
 /// A thread's cache of free blocks.
 struct ThreadCache {
     lists: [FreeList; CLASSES],
-    /// The region blocks are carved from: the unused end of a chunk.
-    bump: Cell<*mut u8>,
-    end: Cell<*mut u8>,
     state: Cell<CacheState>,
 }
 
@@ -181,10 +183,10 @@ thread_local! {
                     head: Cell::new(std::ptr::null_mut()),
                     count: Cell::new(0),
                     limit: Cell::new(0),
+                    bump: Cell::new(std::ptr::null_mut()),
+                    end: Cell::new(std::ptr::null_mut()),
                 }
             }; CLASSES],
-            bump: Cell::new(std::ptr::null_mut()),
-            end: Cell::new(std::ptr::null_mut()),
             state: Cell::new(CacheState::Idle),
         }
     };
@@ -217,8 +219,8 @@ impl ThreadCache {
         }
     }
 
-    /// Gives every list and the region to the shared pool, and makes every free take the slow
-    /// path.
+    /// Gives every list and every region to the shared pool, and makes every free take the
+    /// slow path.
     fn give_everything(&self) {
         for (class, list) in self.lists.iter().enumerate() {
             list.limit.set(0);
@@ -228,13 +230,11 @@ impl ThreadCache {
                 // SAFETY: the list is `count` free blocks of `class`, ended by null.
                 unsafe { CENTRAL.give_chain(class, head, count as usize) };
             }
+            let bump = list.bump.replace(std::ptr::null_mut());
+            let end = list.end.replace(std::ptr::null_mut());
+            // SAFETY: the region is the unused end of a chunk of `class`.
+            unsafe { CENTRAL.give_region(class, bump, end) };
         }
-        let region = (
-            self.bump.replace(std::ptr::null_mut()),
-            self.end.replace(std::ptr::null_mut()),
-        );
-        // SAFETY: the region is the unused end of a chunk.
-        unsafe { CENTRAL.give_region(region) };
     }
 
     /// Pushes the free block `block` on the list of `class`.
@@ -250,24 +250,21 @@ impl ThreadCache {
         list.count.set(list.count.get() + 1);
     }
 
-    /// Carves blocks of `class` from the region, replacing it by a new one when it is too
-    /// small, gives the first and keeps the others on the class's list, in address order.
-    /// Null when the system has no memory.
+    /// Carves blocks of `class` from its region, replacing the region when it is used up by
+    /// one the shared pool holds or by a new chunk, gives the first block and keeps the others
+    /// on the class's list, in address order. Null when the system has no memory.
     fn carve(&self, class: usize) -> *mut u8 {
         let size = CLASS_SIZES[class];
-        let mut bump = self.bump.get();
-        let mut end = self.end.get();
-        while (end as usize) - (bump as usize) < size {
-            // SAFETY: the region is this thread's, and its blocks become free blocks.
-            unsafe { split_region(bump, end, |class, block| self.push(class, block)) };
-            // The shared region may be too small as well: the next turn splits it too.
-            let Some(region) = CENTRAL.take_region().or_else(|| CENTRAL.new_chunk()) else {
-                self.bump.set(std::ptr::null_mut());
-                self.end.set(std::ptr::null_mut());
+        let list = &self.lists[class];
+        let mut bump = list.bump.get();
+        let mut end = list.end.get();
+        if (end as usize) - (bump as usize) < size {
+            // What is left of a chunk after its last block is under a block long.
+            let Some(region) = CENTRAL.take_region(class).or_else(|| CENTRAL.new_chunk()) else {
                 return std::ptr::null_mut();
             };
             (bump, end) = region;
-            self.end.set(end);
+            list.end.set(end);
         }
         let blocks = carve_count(class).min(((end as usize) - (bump as usize)) / size);
         // SAFETY: the region holds `blocks` blocks of `size` bytes from `bump`, which nothing
@@ -281,51 +278,36 @@ impl ThreadCache {
                     word(block, 0).write(next);
                     block = next;
                 }
-                let list = &self.lists[class];
                 word(block, 0).write(list.head.get());
                 list.head.set(first);
                 list.count.set(list.count.get() + blocks as u32 - 1);
             }
-            self.bump.set(bump.add(blocks * size));
+            list.bump.set(bump.add(blocks * size));
         }
         bump
     }
 }
 
-/// Splits the region from `bump` to `end` into blocks, the largest classes first, and gives
-/// each to `push` with its class. What is left is under 16 bytes.
-///
-/// # Safety
-///
-/// The region must be unused memory of the pool, aligned to [`BLOCK_ALIGNMENT`], or empty.
-unsafe fn split_region(mut bump: *mut u8, end: *mut u8, mut push: impl FnMut(usize, *mut u8)) {
-    for class in (0..CLASSES).rev() {
-        let size = CLASS_SIZES[class];
-        while (end as usize) - (bump as usize) >= size {
-            push(class, bump);
-            bump = bump.add(size);
-        }
-    }
-}
-
-/// The pool every thread shares: per class, a stack of chains of free blocks, and one region.
+/// The pool every thread shares: per class, a stack of chains of free blocks and a stack of
+/// regions.
 ///
 /// A chain is a list of blocks linked through their first word. The second word of its first
 /// block holds the next chain of the stack, and the second word of its second block, when it
 /// has one, how many blocks the chain has; so giving and taking a chain of any length is a
-/// constant number of steps under the lock.
+/// constant number of steps under the lock. A region is the unused end of a chunk, at least a
+/// block long: its first word holds the next region of the stack and its second word its end.
 struct Central {
     locked: AtomicBool,
     /// Written under the lock; read without it only to skip the lock when a class has no
     /// chain, which a thread may miss without harm (it carves fresh blocks instead).
     chains: [AtomicPtr<u8>; CLASSES],
-    /// The region a thread left when it ended, under the lock.
-    region: UnsafeCell<(*mut u8, *mut u8)>,
+    /// The regions threads left when they ended, under the lock.
+    regions: [UnsafeCell<*mut u8>; CLASSES],
     /// The bytes of the chunks obtained from the system.
     chunk_bytes: AtomicUsize,
 }
 
-// SAFETY: the region is only read and written under the lock, and the blocks the chains link
+// SAFETY: the regions are only read and written under the lock, and the blocks the chains link
 // belong to the pool.
 unsafe impl Sync for Central {}
 
@@ -346,7 +328,7 @@ impl Central {
         Central {
             locked: AtomicBool::new(false),
             chains: [const { AtomicPtr::new(std::ptr::null_mut()) }; CLASSES],
-            region: UnsafeCell::new((std::ptr::null_mut(), std::ptr::null_mut())),
+            regions: [const { UnsafeCell::new(std::ptr::null_mut()) }; CLASSES],
             chunk_bytes: AtomicUsize::new(0),
         }
     }
@@ -439,55 +421,43 @@ impl Central {
     }
 
     /// Takes one block of `class` from the shared pool, for a thread without a cache: from a
-    /// chain, or else carved from the shared region. Null when the system has no memory.
+    /// chain, or else carved from a shared region or a new chunk. Null when the system has no
+    /// memory.
     fn take_block(&self, class: usize) -> *mut u8 {
         let size = CLASS_SIZES[class];
-        let mut chunk = None;
-        loop {
-            {
-                let _lock = self.lock();
-                let first = self.chains[class].load(Ordering::Relaxed);
-                // SAFETY: the lock is held; the words read and written are those of chains'
-                // first and second blocks, and the region is unused memory of the pool.
-                unsafe {
-                    if !first.is_null() {
-                        // The chain loses its first block: its second block becomes the first,
-                        // and its third holds the length.
-                        let next_chain = word(first, 1).read();
-                        let second = word(first, 0).read();
-                        if second.is_null() {
-                            self.chains[class].store(next_chain, Ordering::Relaxed);
-                        } else {
-                            let count = word(second, 1).read() as usize;
-                            let third = word(second, 0).read();
-                            if !third.is_null() {
-                                word(third, 1).write(std::ptr::without_provenance_mut(count - 1));
-                            }
-                            word(second, 1).write(next_chain);
-                            self.chains[class].store(second, Ordering::Relaxed);
+        {
+            let _lock = self.lock();
+            let first = self.chains[class].load(Ordering::Relaxed);
+            // SAFETY: the lock is held; the words read and written are those of a chain's
+            // first blocks.
+            unsafe {
+                if !first.is_null() {
+                    // The chain loses its first block: its second block becomes the first,
+                    // and its third holds the length.
+                    let next_chain = word(first, 1).read();
+                    let second = word(first, 0).read();
+                    if second.is_null() {
+                        self.chains[class].store(next_chain, Ordering::Relaxed);
+                    } else {
+                        let count = word(second, 1).read() as usize;
+                        let third = word(second, 0).read();
+                        if !third.is_null() {
+                            word(third, 1).write(std::ptr::without_provenance_mut(count - 1));
                         }
-                        if let Some(region) = chunk {
-                            self.keep_region(region);
-                        }
-                        return first;
+                        word(second, 1).write(next_chain);
+                        self.chains[class].store(second, Ordering::Relaxed);
                     }
-                    if let Some(region) = chunk.take() {
-                        self.keep_region(region);
-                    }
-                    let region = &mut *self.region.get();
-                    if (region.1 as usize) - (region.0 as usize) >= size {
-                        let block = region.0;
-                        region.0 = block.add(size);
-                        return block;
-                    }
+                    return first;
                 }
             }
-            // A new chunk, obtained outside the lock.
-            match self.new_chunk() {
-                Some(region) => chunk = Some(region),
-                None => return std::ptr::null_mut(),
-            }
         }
+        // No chain: the first block of a region, whose rest goes back to the shared pool.
+        let Some((bump, end)) = self.take_region(class).or_else(|| self.new_chunk()) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: the region is at least a block long, and this thread's until it is given.
+        unsafe { self.give_region(class, bump.add(size), end) };
+        bump
     }
 
     /// Gives one free block of `class` to the shared pool, as a chain of its own.
@@ -501,47 +471,37 @@ impl Central {
         self.push_chain(class, block);
     }
 
-    /// Takes the shared region, if there is one.
-    fn take_region(&self) -> Option<(*mut u8, *mut u8)> {
+    /// Takes a region of `class` from the shared pool, if it holds one: its start and its end.
+    fn take_region(&self, class: usize) -> Option<(*mut u8, *mut u8)> {
         let _lock = self.lock();
-        // SAFETY: the lock is held.
-        let region = unsafe { &mut *self.region.get() };
-        let taken = std::mem::replace(region, (std::ptr::null_mut(), std::ptr::null_mut()));
-        (taken.0 != taken.1).then_some(taken)
+        // SAFETY: the lock is held, and a region's first two words hold the next region and
+        // its end.
+        unsafe {
+            let regions = &mut *self.regions[class].get();
+            let region = *regions;
+            if region.is_null() {
+                return None;
+            }
+            *regions = word(region, 0).read();
+            Some((region, word(region, 1).read()))
+        }
     }
 
-    /// Keeps `region` as the shared region, or the shared one when it is larger; the smaller
-    /// of the two is split into blocks, each a chain of its own.
+    /// Gives the region from `bump` to `end` to the shared pool, unless it is under a block of
+    /// `class` long.
     ///
     /// # Safety
     ///
-    /// The lock must be held, and `region` must be unused memory of the pool, aligned to
-    /// [`BLOCK_ALIGNMENT`].
-    unsafe fn keep_region(&self, region: (*mut u8, *mut u8)) {
-        let shared = &mut *self.region.get();
-        let length = |region: (*mut u8, *mut u8)| (region.1 as usize) - (region.0 as usize);
-        let smaller = if length(region) > length(*shared) {
-            std::mem::replace(shared, region)
-        } else {
-            region
-        };
-        split_region(smaller.0, smaller.1, |class, block| {
-            word(block, 0).write(std::ptr::null_mut());
-            self.push_chain(class, block);
-        });
-    }
-
-    /// Gives a thread's region to the shared pool.
-    ///
-    /// # Safety
-    ///
-    /// `region` must be unused memory of the pool, aligned to [`BLOCK_ALIGNMENT`], or empty.
-    unsafe fn give_region(&self, region: (*mut u8, *mut u8)) {
-        if region.0 == region.1 {
+    /// The region must be the unused end of a chunk of `class`, or empty.
+    unsafe fn give_region(&self, class: usize, bump: *mut u8, end: *mut u8) {
+        if (end as usize) - (bump as usize) < CLASS_SIZES[class] {
             return;
         }
+        word(bump, 1).write(end);
         let _lock = self.lock();
-        self.keep_region(region);
+        let regions = &mut *self.regions[class].get();
+        word(bump, 0).write(*regions);
+        *regions = bump;
     }
 }
 
@@ -857,7 +817,7 @@ mod tests {
     }
 
     /// A thread without a cache takes a chain's blocks one at a time, and the chain that is
-    /// left keeps its length; then it carves from the shared region, and from a new chunk.
+    /// left keeps its length; then it carves from a shared region, and from a new chunk.
     #[test]
     fn single_blocks_leave_whole_chains() {
         let central = Central::new();
@@ -883,8 +843,8 @@ mod tests {
             assert_eq!(central.take_block(class), start);
             assert_eq!(central.take_chain(class), Some((start.add(64), 1)));
             assert!(central.take_chain(class).is_none());
-            // No chain: the shared region, then a chunk of the system.
-            central.give_region((start.add(6 * 64), start.add(8 * 64)));
+            // No chain: a shared region, block by block, then a chunk of the system.
+            central.give_region(class, start.add(6 * 64), start.add(8 * 64));
             assert_eq!(central.take_block(class), start.add(6 * 64));
             assert_eq!(central.take_block(class), start.add(7 * 64));
             assert_eq!(central.chunk_bytes.load(Ordering::Relaxed), 0);
@@ -892,68 +852,37 @@ mod tests {
             assert!(!fresh.is_null());
             assert_eq!(central.chunk_bytes.load(Ordering::Relaxed), CHUNK_SIZE);
             assert_eq!(central.take_block(class), fresh.add(64));
+            assert_eq!(central.chunk_bytes.load(Ordering::Relaxed), CHUNK_SIZE);
         }
     }
 
-    /// Of two regions the larger stays the shared region and the smaller becomes blocks, so
-    /// that no byte of either is lost.
+    /// Regions are kept per class, the one given last first, and one under a block long is
+    /// not kept.
     #[test]
-    fn regions_are_kept_or_split() {
+    fn regions_are_kept_by_class() {
         let central = Central::new();
         let (_buffer, start) = buffer(8192);
+        let (small, large) = (size_class(64), size_class(1024));
         // SAFETY: the regions are in the buffer, which outlives the pool of this test.
         unsafe {
-            central.give_region((start, start));
-            assert!(central.take_region().is_none());
-            // 1,008 bytes, then 4,096 bytes: the second stays, the first is split.
-            central.give_region((start, start.add(1008)));
-            central.give_region((start.add(1024), start.add(1024 + 4096)));
-            let mut split = 0;
-            for (class, size) in CLASS_SIZES.iter().enumerate() {
-                while let Some((first, length)) = central.take_chain(class) {
-                    assert_eq!(length, 1);
-                    assert!(first >= start && first < start.add(1008));
-                    split += size;
-                }
-            }
-            assert_eq!(split, 1008);
+            central.give_region(small, start, start);
+            central.give_region(small, start, start.add(48));
+            assert!(central.take_region(small).is_none());
+            central.give_region(small, start, start.add(64));
+            central.give_region(small, start.add(1024), start.add(2048));
+            central.give_region(large, start.add(4096), start.add(4096 + 2048));
+            central.give_region(large, start.add(2048), start.add(2048 + 1023));
             assert_eq!(
-                central.take_region(),
-                Some((start.add(1024), start.add(1024 + 4096)))
+                central.take_region(small),
+                Some((start.add(1024), start.add(2048)))
             );
-            // A smaller region given second is the one split.
-            central.give_region((start.add(1024), start.add(1024 + 4096)));
-            central.give_region((start, start.add(32)));
-            assert_eq!(central.take_chain(size_class(32)), Some((start, 1)));
-            assert!(central.take_region().is_some());
-        }
-    }
-
-    /// A region is split into the largest blocks that fit, down to its last 16 bytes.
-    #[test]
-    fn a_region_splits_into_blocks_of_every_fitting_class() {
-        let (_buffer, start) = buffer(4096);
-        for length in (0..=2048usize).step_by(16) {
-            let mut blocks = Vec::new();
-            // SAFETY: the region is in the buffer; the blocks are only listed.
-            unsafe {
-                split_region(start, start.add(length), |class, block| {
-                    blocks.push((block, CLASS_SIZES[class]))
-                });
-            }
-            let mut next = start;
-            for (block, size) in &blocks {
-                assert_eq!(*block, next);
-                // SAFETY: within the buffer.
-                next = unsafe { next.add(*size) };
-            }
-            assert_eq!(next as usize - start as usize, length);
-            // At most one block per smaller class after the largest ones.
-            assert!(
-                blocks.len() <= length / SMALL_LIMIT + 6,
-                "length {}",
-                length
+            assert_eq!(central.take_region(small), Some((start, start.add(64))));
+            assert!(central.take_region(small).is_none());
+            assert_eq!(
+                central.take_region(large),
+                Some((start.add(4096), start.add(4096 + 2048)))
             );
+            assert!(central.take_region(large).is_none());
         }
     }
 }

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Small Allocations Come from a Per-Thread Pool
-The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes aligned to at most 16 from the calling thread's pool: free lists of blocks by size class, every 16 bytes up to 256 and four classes per doubling above (320 to 1,024), carved from 64 KiB chunks obtained from the system. A block MUST be aligned to 16 and have no header: its free finds its class from the size it is given. Any other request MUST go to the system allocator.
+The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes aligned to at most 16 from the calling thread's pool: free lists of blocks by size class, every 16 bytes up to 256 and four classes per doubling above (320 to 1,024), carved from 64 KiB chunks obtained from the system, each holding blocks of one class. A block MUST be aligned to 16 and have no header: its free finds its class from the size it is given. Any other request MUST go to the system allocator.
 
 #### Scenario: Requests map to size classes
 - **WHEN** a Rust test of `prism-runtime` asks the pool for the class of every size from 1 to 1,024
@@ -12,6 +12,10 @@ The runtime's allocation functions MUST serve a request of 1 to 1,024 bytes alig
 #### Scenario: Blocks have no header
 - **WHEN** a Rust test of `prism-runtime` runs a child process that allocates 64 blocks of 16 bytes aligned to 8 in a row, before anything else uses the pool, and writes all 16 bytes of each
 - **THEN** every address is a multiple of 16, each block is 16 bytes after the previous one, and every block still holds what was written
+
+#### Scenario: Blocks of a class are next to one another
+- **WHEN** a Rust test of `prism-runtime` runs a child process that allocates, sixty times in turn and before anything else uses the pool, a block of 24 bytes, one of 200 and one of 1,000
+- **THEN** each block of a size is next to the previous block of that size, at the distance of its class (32, 208 and 1,024 bytes), and the pool obtained three chunks
 
 #### Scenario: Allocations of every size class
 - **WHEN** `fun main() { var kept = listOf<String>(); var s = ""; for (i in 0..<1100) { s = s + "x"; kept.add(s.clone()) }; var total = 0; for (k in kept) total += k.length; println(total); println(kept[15].length + kept[16].length + kept[1023].length + kept[1024].length) }` runs with `--check-allocations` and the imports of `/prism/collections` and `/prism/core`
@@ -44,7 +48,7 @@ A pooled block MUST be freeable on a thread other than the one that allocated it
 - **THEN** the pool obtains at most 256 KiB of chunks for the second round
 
 ### Requirement: A Thread That Ends Gives Its Free Memory to the Others
-When a thread ends, its free blocks and the unused end of its chunk MUST go to the shared pool. A thread that still allocates or frees after that, as the destructors of its other thread-local values may, MUST work from the shared pool. The program's thread, parked after a runtime error or an exit under `--watch`, MUST give its free memory the same way.
+When a thread ends, its free blocks and the unused ends of its chunks MUST go to the shared pool. A thread that still allocates or frees after that, as the destructors of its other thread-local values may, MUST work from the shared pool. The program's thread, parked after a runtime error or an exit under `--watch`, MUST give its free memory the same way.
 
 #### Scenario: A thread's memory serves the next thread
 - **WHEN** a Rust test of `prism-runtime` runs, one after another, ten threads that each allocate 10,000 blocks of 64 bytes, free them and end

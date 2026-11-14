@@ -591,6 +591,11 @@ Follow-ups of `examples-with-model-objects`:
 - [ ] Model objects closer to Kotlin's classes, for the user (D6): field types inferred from their defaults (`val count = mutableStateOf(0)` is `E2001`), methods declared in the struct body (`fun inc()` there is `E2001`), and `++`/`--` (reserved and rejected since `compound-assignment`); delegated properties are the C3 item above.
 - [ ] New example apps (non-goal of the change).
 
+Follow-ups of `pool-allocator`:
+- [ ] A trim of the pool between frames, paced with the cycle collector: chunks are never returned to the system and a free block stays in its size class (D5). A chunk holds one class, so the pass counts each chunk's free blocks in the shared pool and releases, or hands to another class, the chunks that are entirely free; it needs chunks aligned to their size.
+- [ ] The allocation fast path inlined in generated code, with the thread's cache at hand: an allocation and its free cost 2.9 ns at the runtime's entry points, of which the two calls and the two thread-local accesses are most, against the 1.5 ns of a pool with neither (`docs/design/memory-model.md`).
+- [ ] Arenas for the compose and UI runtimes' own structures: 91,000 of the 97,000 allocations of the 1,000-item app's first frame are theirs (groups' slot vectors, slot blocks, nodes), about 95 per row, each a block of the pool today (D3).
+
 Follow-ups of `comparable-borrowing-lambdas` (superseded by `composable-arguments-outlive`, which replaced kept lambdas by function references):
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).

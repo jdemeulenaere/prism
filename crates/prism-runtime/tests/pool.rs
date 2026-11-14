@@ -134,6 +134,49 @@ fn blocks_have_no_header() {
     );
 }
 
+/// code-generation: "Blocks of a class are next to one another". The child process is the
+/// first user of its pool, so each class carves its blocks from a new chunk of its own.
+#[test]
+fn blocks_of_a_class_are_next_to_one_another() {
+    let name = "blocks_of_a_class_are_next_to_one_another";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        let sizes = [24usize, 200, 1000];
+        let mut previous = [std::ptr::null_mut::<u8>(); 3];
+        for round in 0..60 {
+            for (index, size) in sizes.iter().enumerate() {
+                // SAFETY: a positive size and a valid alignment; the block is `size` bytes
+                // long.
+                let block = unsafe {
+                    let block = allocate(*size, 8);
+                    block.write_bytes(round as u8, *size);
+                    block
+                };
+                if round > 0 {
+                    let class = class_size(size_class(*size));
+                    assert_eq!(block as usize, previous[index] as usize + class);
+                }
+                previous[index] = block;
+            }
+        }
+        assert_eq!(class_size(size_class(24)), 32);
+        assert_eq!(class_size(size_class(200)), 208);
+        assert_eq!(class_size(size_class(1000)), 1024);
+        assert_eq!(chunk_bytes(), 3 * CHUNK_SIZE);
+        return;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads", "1"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// code-generation: "A loop reuses one block".
 #[test]
 fn a_loop_reuses_one_block() {
