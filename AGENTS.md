@@ -36,7 +36,7 @@ Every code, grammar, or compiler change must uphold these. The normative text, w
 2. **Zero build files, zero marker files**: the workspace root comes from matching the file's path to its `package` declaration. Root-anchored imports use a leading slash (`import /core/fmt`), sibling imports a plain name (`import doo`).
 3. **Deterministic hermetic builds and compilation avoidance**: a file's artifact depends only on its content, its direct imports' ABI hashes, the compiler version and the target. Phase 1 extracts ABI hashes, Phase 2 checks bodies; editing a non-generic body causes zero downstream recompilation.
 4. **Kotlin-like syntax without ambiguity**: `fun`, `val`/`var`, `struct`, `enum`, `when`, `if` and `T?`, parsed deterministically.
-5. **Zero-cost memory safety**: zero GC, zero hidden ARC, no lifetime annotations. Single-owner values, `Heap<T>` for recursion, stack-scoped borrows with elision, typed handles for graphs.
+5. **Memory safety without a memory model for the user** (target, decided 2026-11-14, D-004; migration in progress): classes, strings, collections and stored lambdas are shared objects whose references the compiler counts and whose cycles a collector frees between frames; immutable data are values; no tracing garbage collector, no user-visible references, moves or lifetimes. The design is [`docs/design/memory-model.md`](docs/design/memory-model.md). Until each stage lands, the specs still describe the single-owner model (`Heap<T>`, borrows, the field guard).
 6. **First-class compose and hot reload**: `compose fun` is a native modifier; state objects (`MutableState<T>`) are ordinary library values owned like any value, whose observation the compose runtime keeps, and the compiler knows nothing of state (user, 2026-10-21); `NodeId` is a `Copy` ID; the Tier 1 JIT swaps composable bodies while keeping UI state.
 
 In code comments and diagnostics, cite an invariant by name ("the zero-marker invariant"), not by number.
@@ -85,7 +85,7 @@ What is implemented and what is planned live in different places. Never treat a 
 - **Milestone 1** (complete): Minimal Viable Bootstrap Compiler in Rust (`prismc` / `prism` CLI).
 - **Milestone 2** (complete, 2026-10-19): First-class Jetpack Compose UI engine, reactive tree runtime, and native hot-reload framework. Its decision table, [`docs/decisions-for-review.md`](docs/decisions-for-review.md), is frozen history.
 - **Current focus (owner mandate, 2026-11-14): production readiness.** The plan, its gates and its status are in [`docs/north-star.md`](docs/north-star.md); read it first. Major decisions are in [`docs/decision-log.md`](docs/decision-log.md). Self-hosting (the former Milestone 3) is no longer a goal; the language server and ahead-of-time builds stay.
-- **The memory model is being redesigned** ([`docs/design/memory-model.md`](docs/design/memory-model.md)): the single-owner rule of invariant 5 is under review. Until the decision lands, do not extend the ownership, borrowing, field-guard, keeper or outlives machinery unless that is your task.
+- **The memory model is being migrated** to automatic sharing ([`docs/design/memory-model.md`](docs/design/memory-model.md), stages 0 to 7). Do not extend the ownership, borrowing, field-guard, keeper or outlives machinery unless that is your task; new features target the model of the design.
 
 When writing or reviewing code, always ensure existing tests pass and new language features include executable test fixtures.
 

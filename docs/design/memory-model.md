@@ -1,73 +1,66 @@
 # The Memory Model
 
-**Status: hypothesis under study (2026-11-14).** Three studies test it: prior art, the compiler migration, and user code. Their reports go in [`studies/`](studies). The decision, with what the studies changed, will be recorded in [`../decision-log.md`](../decision-log.md) and this file will become the design.
+**Status: decided on 2026-11-14** ([D-004](../decision-log.md)). This is the target the compiler migrates to; `openspec/specs/` describes what is implemented at any moment. Three studies tested the hypothesis and shaped it: [prior art](studies/prior-art.md) (83 sources), [the compiler migration](studies/migration.md) (inventory, measurements, staging) and [user code](studies/user-code.md) (six programs paired with their Kotlin originals).
 
-## The problem
+## The model: automatic sharing
 
-Compose's design assumes shared ownership. The composition keeps arguments and lambdas between passes, callbacks run long after the function that made them returned, models are shared by many composables, and items outlive the lists they were in. On the JVM the garbage collector makes all of that free to write.
+**The user never manages memory.** A value is either an immutable value that is copied, or an object that is shared. The compiler counts the references to each object and frees it when the last one goes away. Ownership and borrowing stay inside the compiler, as the analysis that removes counting; they do not appear in app code.
 
-Prism so far gave every value one owner and proved, per reference, that it does not outlive its owner. Three designs in a row (state handles, owned state with weak captures, C9's "arguments outlive their composable") each moved the proof somewhere else, and each left rules for the user to learn. Measured on today's binary (2026-11-14):
-
-- everyday patterns are rejected (`E5001` and `E4037` on a local shared by two children, `E4017` on `val n = user.name`, `E4028` on a captured `var`);
-- some mistakes moved to run time (`field accessed while borrowed`, state errors), and one is silent (a plain `var` field never redraws);
-- the run-time machinery is not free either: a guarded field access costs about 4 ns and every call returning a reference about 2 ns, where a non-atomic count update costs about 1 ns.
-
-So the "zero hidden reference counting" rule no longer buys zero cost, and it costs the user most of the simplicity.
-
-## Candidates
-
-1. **Keep single ownership and keep fixing** (the seven proposals of 2026-11-14). Removes some pitfalls. The user still writes `&`, `Rc`, `.clone()` and meets moves.
-2. **Automatic sharing** (this hypothesis): Kotlin's semantics, implemented with reference counts that the compiler removes wherever ownership analysis shows they are not needed. The family of Swift, Nim (ARC/ORC), Koka (Perceus) and Lobster.
-3. **Checked references** (Vale's generational references): one owner frees, every other reference is checked on use. No counts, but a stale reference is a run-time error where Kotlin code would simply work.
-4. **A tracing garbage collector.** Simplest for the user, no cycle problem. Needs stack maps and safepoints in the JIT, and gives up deterministic destruction and pause-free frames.
-5. **State passed to callbacks** (Elm, Xilem): callbacks receive the app state instead of capturing it, so single ownership fits. Not Compose's API.
-
-## Hypothesis: automatic sharing
-
-**The user never manages memory.** A value is either an inline value that is copied, or an object that is shared. The compiler counts the references to each object and frees it, deterministically, when the last one goes away. Ownership and borrowing remain, inside the compiler, as the analysis that removes counting; they do not appear in app code.
+Why: Compose's design assumes shared ownership (the composition keeps arguments and lambdas between passes, callbacks outlive the functions that made them). Three single-owner designs each left rules for the user and moved checks to run time. Measured on the reference machine, the run-time checks cost more than counting: 3.9 ns for a guarded field access and 3.1 ns for a returned borrow, against 0.3 to 1.1 ns for a count pair. In the user-code study the model costs 3 of 940 lines against the Kotlin originals, and no memory syntax.
 
 ### What the user sees
 
-1. **Classes are shared objects**, with Kotlin's syntax: constructor parameters, `val` and `var` properties, methods in the body. Assigning or passing one shares the same object. Anyone holding it can change its `var` properties.
-2. **Immutable data are values.** A `data class` with only `val` properties, like the toolkit's `Dp`, `Color` or `Offset`, is stored inline and copied. Since it cannot change, nobody can tell a copy from a share; the representation is the compiler's choice.
-3. **Strings are immutable. Collections follow Kotlin:** `List<T>`, `Map<K, V>` and `Set<T>` are read-only views; `MutableList<T>` and the others are shared objects.
-4. **Lambdas capture by sharing.** A captured `var` local is shared between the lambda and its scope, as in Kotlin.
-5. **No `&`, `&mut`, `Rc`, `Heap`, `.clone()`, moves, `escaping`, or lifetime errors** in app code. Toolkit signatures become Compose's: `todo: Todo`, `onClick: () -> Unit`.
-6. **Deterministic destruction stays.** A class may declare what happens when its last reference goes away (closing a file, unsubscribing).
-7. **Cycles.** Two objects that hold each other are not freed by counting alone. First answer: a `weak` reference for back-pointers, and a development-mode report naming each leaked object's type and creation site. A cycle collector that runs between frames is the fallback if real apps leak in practice.
-8. **Threads.** Objects belong to one thread (so counts are not atomic). Background work runs in separate isolates that exchange messages, as in Dart and Flutter; asynchronous code on the UI thread uses coroutines.
+1. **Classes are shared objects**, with Kotlin's syntax. Anyone holding one can change its `var` properties.
+2. **There are no mutable value types.** A data class with only `val` properties is a value: the compiler may store it inline or box it, and nobody can tell. A data class with a `var` is an object, as in Kotlin.
+3. **Strings are immutable. Collections are Kotlin's:** `List`, `Map` and `Set` are read-only views of shared objects; `MutableList` and the others change in place. Changing a collection while iterating over it raises Kotlin's `ConcurrentModificationException`.
+4. **Lambdas capture by sharing.** A captured `var` is shared between the lambda and its scope. `inline fun`, as in Kotlin, says a lambda parameter is called but not stored.
+5. **Equality is Kotlin's:** `==` calls `equals` (generated for data classes, identity by default for classes), `===` is identity.
+6. **Integers wrap on overflow**, as in Kotlin. Checked operations are in the library.
+7. **No destructors in app code.** Resources are closed with `use` or in `onDispose`, as in Kotlin and Compose. The library has destructor hooks.
+8. **Cycles are collected.** Counting alone does not free two objects that hold each other, and Kotlin code makes such cycles without thinking (a callback stored in the object it captures, a parent link). A collector that runs between frames frees them; in development it also reports them. `WeakReference` exists as a library class, as on the JVM, for caches and observers, not as memory hygiene.
+9. **Objects belong to one thread.** Asynchronous code uses coroutines on the UI thread; Kotlin's dispatchers run as one loop. Background work runs in isolates that copy or transfer their inputs and results, checked at compile time.
+10. **Gone from the language:** `&T`, `&mut T`, moves, `Copy` and `Clone` markers, `.clone()`, `Heap`, `Rc`, `escaping`, function references, `mut fun`, `consuming fun`, structs with `var` fields, the field guard, the outlives rule, keepers, and the errors `E4017`, `E4022`, `E4028`, `E4037`, `E5001`, `E5003` to `E5009`.
 
 ### What the compiler does
 
-- **Counting is inserted in the MIR**, where drops are elaborated today. Parameters are borrowed (no count change at calls), results are owned, and fields, captures and collection elements own. The last use of a local moves instead of counting. This is local, linear analysis; there is no whole-program optimizer.
-- **No interior pointers escape a statement.** Reading a property of a shared object copies a value or shares an object. That is what removes the field guard: nothing can be left pointing into memory that a write frees.
-- **Objects have a header:** a count and a type descriptor (drop glue, size, name for leak reports).
-- **Generic code** is instantiated per value layout and shared across all object types, which cuts instances and compile time.
-- **The compose runtime keeps what it is given** by sharing or copying. Skipping compares objects by identity and values and strings by `==`, as Compose's strong skipping does. The durability rules, kept temporaries, keepers and `E4037` go away.
-- **The borrow checker stops being a judge and becomes an optimizer.** Its liveness analysis decides where counts can be skipped; it reports no errors in app code.
+- **Fixed conventions, nothing inferred across functions.** Parameters and receivers are borrowed; results and constructor arguments are owned. So the ABI hash still covers no body.
+- **Lifetimes are fixed by the language.** A local lives to the end of its scope unless it is moved out (returned, stored, passed as an owned argument), in every build mode.
+- **The count pass replaces drop elaboration in the MIR.** An owning copy of an object retains; a scope end releases. Removals, all local and linear: borrowed reads of locals, parameters and `val` paths from them; last-use moves; fusion of adjacent pairs. An argument read from a `var` property, an element or a captured cell is retained for the call. Naive insertion is the reference; every removal is checked against it by differential runs.
+- **No interior pointer outlives a statement.** Reading a property copies a value or shares an object. Writes store the new value before releasing the old one. Release is iterative.
+- **Objects have a 16-byte header:** a count word (with bits reserved for weak references and for sharing immutable data across threads later) and a pointer to a static type descriptor (fingerprint, size, drop, equality, hash, text, trace, and method tables for interfaces).
+- **Function values stay two words** (code descriptor and environment). An environment is built in the frame and promoted to a counted object when the function value is stored.
+- **Generic code** is instantiated once per representation class: one instance for all object types, one per inline value type.
+- **The compose runtime keeps what it is given by sharing.** Skipping compares objects by identity and values and strings by `==`, as Compose's strong skipping does.
+- **The allocator** is a per-thread size-class pool (1.5 ns per allocate and free pair against 14.5 ns for the system allocator).
+- **The cycle collector** is trial deletion over candidate roots of types that can be cyclic, run between frames with a time budget. Its tracer is built first, as the leak report.
 
-### What goes away
+## The migration
 
-`&T` and `&mut T` in user code, moves and `E5001`, `Copy`/`Clone` markers, `Heap<T>`, `Rc<T>` as a written type, `escaping`, function references (`&() -> Unit`), the run-time field guard, the outlives rule and `E4037`, keepers, `E4017`, `E4028`, `E5006` to `E5008`.
+One pipeline, additive stages first, the deletion last ([study](studies/migration.md), section 3). During stages 2 to 6 a class is lowered as today's share of a struct, so programs mixing objects with references are judged by machinery that already exists.
 
-## What the studies must settle
+| Stage | Delivers |
+|---|---|
+| 0 | The pool allocator; spikes that retire the cycle, skipping and error-convention risks |
+| 1 | Object headers and type descriptors under today's `Rc`; leak reports that name the type |
+| 2 | `class`; function values that can be shared; the fixture codemod |
+| 3 | Strings and collections as objects; maps and sets |
+| 4 | Compose keeps by sharing; the state library, toolkit signatures and apps ported, so gate 1 can be measured |
+| 5 | The count optimizer |
+| 6 | Shared generic instances |
+| 7 | The deletion, in five steps: about 12,000 lines of Rust, two specs, twelve error codes |
 
-1. **Mutable value types.** Today's `struct` can have `var` fields with value semantics. Keep it for library authors, restrict it, or drop it from the app-facing language?
-2. **Collections.** Kotlin's shared mutable collections, or Swift's copy-on-write values? What happens when a list changes during iteration?
-3. **Captured `var` locals.** Boxing rules and their cost.
-4. **Cycles in practice.** How often do Compose-style apps create them? Is `weak` plus a leak report enough, or is a collector needed from the start?
-5. **Threads and asynchronous code.** Isolates and coroutines over non-atomic counts.
-6. **Integer overflow.** Kotlin wraps, Prism traps today.
-7. **Destruction.** Order, re-entrancy and resurrection when a destructor runs.
-8. **How much analysis.** Which count removals pay for themselves at compile time (borrowed parameters, last-use moves, loop hoisting, uniqueness)?
-9. **Equality.** Structural for data classes, identity by default for classes, as in Kotlin.
-10. **Interfaces and dynamic dispatch**, which Kotlin-like code needs.
-11. **Errors.** Kotlin's exceptions, compiled as error returns, would make run-time errors recoverable (gate 2). Unchecked exceptions mean any call may throw; what does that cost in code size and compile time, and how does it stay out of the ABI hash?
-12. **The migration.** The stages that keep the test suite green, what is deleted, and what the 3,000 fixtures become.
+The cycle collector follows the tracer of stage 1 and must be in place before gate 2 is claimed. Kotlin's spellings and the rest of the surface are a separate design, [`surface.md`](surface.md).
 
-## Evidence required before deciding
+## Still open
 
-- The reference apps and a non-UI program written in the model, beside their Kotlin originals, with every divergence listed and attacked by a reviewer.
-- Run-time cost estimated from measurements on this runtime (count updates, allocations per frame, the 1,000-item screen) against the frame gates.
-- A staged migration plan from the code as it is, with what each stage deletes and its risks.
-- For each hazard above, an answer that adds no rule a Kotlin developer would have to learn.
+- **Errors.** Kotlin's exceptions, compiled as one error-return convention for every function with shared cleanup paths, would make every run-time error recoverable and keep "may throw" out of the ABI. Its code-size and compile-time cost is measured in stage 0 before it is adopted.
+- **The collector in release builds:** on by default is the plan; the ported apps of stage 4 decide its pacing.
+- **Isolates:** the API and the compile-time rule for what may cross.
+
+## Rejected
+
+- **Single ownership with more fixes:** the user still writes `&`, `Rc` and `.clone()`, and the judge is 48% of checking time on UI code.
+- **Checked (generational) references:** a stale reference halts a program that Kotlin would run.
+- **A tracing garbage collector:** needs stack maps and safepoints in a JIT with hot reload, and gives up deterministic frames.
+- **State passed to callbacks** (Elm, Xilem): not Compose's API.
+- **Copy-on-write collections and mutable value types** (Swift): they bring back long accesses into objects, and with them the guard.
