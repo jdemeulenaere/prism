@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read `code-generation`, `execution`, `hot-reload`, `compose` and `system-invariants` in `openspec/specs/`, section 9 of `docs/design/interop.md`, what was decided about generic code over a uniform word (`docs/decision-log.md`; D15 must still hold), and the landed code of the allocator change in `crates/prism-runtime/src/allocation.rs` (`prism_rt_allocate`, `prism_rt_free`, `finish_tracking`, `start_tracking`, the `CHECKING` flag, `AllocationMap`). Re-base each MODIFIED block on the current main text, check every function this file names, record what moved in a "Reconciliation" paragraph of `design.md`, and verify that `openspec validate object-headers --strict` prints no error and no INFO line.
+- [x] 1.1 Re-read `code-generation`, `execution`, `hot-reload`, `compose` and `system-invariants` in `openspec/specs/`, section 9 of `docs/design/interop.md`, what was decided about generic code over a uniform word (`docs/decision-log.md`; D15 must still hold), and the landed code of the allocator change in `crates/prism-runtime/src/allocation.rs` (`prism_rt_allocate`, `prism_rt_free`, `finish_tracking`, `start_tracking`, the `CHECKING` flag, `AllocationMap`). Re-base each MODIFIED block on the current main text, check every function this file names, record what moved in a "Reconciliation" paragraph of `design.md`, and verify that `openspec validate object-headers --strict` prints no error and no INFO line.
 
 ## 2. The layout crate and the runtime's objects (D1, D2, D3, D5, D6, D7)
 
