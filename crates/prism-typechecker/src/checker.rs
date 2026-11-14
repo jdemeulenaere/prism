@@ -3,6 +3,34 @@
 //! Pass 2 builds the file's typed tree while it checks (D1 of `typed-tree`): every `infer_*` and
 //! `check_*` function builds the node of the expression it checks and returns its id, and the
 //! point that decides something (a coercion, a move, a borrow, a receiver pass) records it.
+//!
+//! This file holds [`TypeChecker`] itself: its state, its constructors and the few helpers
+//! every part uses. Its methods are split by concern over the modules below, each adding an
+//! `impl TypeChecker`; what one module uses of another is `pub(super)`.
+//!
+//! - `imports`: ABI ingestion, what the file's direct imports bring into it;
+//! - `declarations`: Pass 1, the registration of the file's own declarations;
+//! - `bodies`: Pass 2's driver, and the on-demand inference of unannotated declarations;
+//! - `names`: identifiers, written types, the members of the built-in types, import help;
+//! - `coercions`: fitting a value to its expected type, function values, safe navigation;
+//! - `calls` and `arguments`: calls, and the binding of their arguments (defaults, `vararg`,
+//!   trailing lambdas, the inference of type arguments);
+//! - `extensions` and `method_calls`: extension tables and lookup, and calls on a receiver;
+//! - `expressions`, `closures` and `templates`: the dispatch on expressions, lambdas, string
+//!   templates;
+//! - `statements` and `assignments`: blocks, loops, `when`, and writes;
+//! - `operator_declarations` and `operators`: the conventions and the checks of `operator`
+//!   declarations, and the uses of operators that call them;
+//! - `patterns`, `properties` and `embedded`: `when` patterns, extension properties,
+//!   `@Embedded` fields;
+//! - `structs`: constructions, fields, variants and field visibility;
+//! - `compose`: composable contexts;
+//! - `ownership`: moves, borrows, references, markers, boxes and shares, which the migration
+//!   to automatic sharing deletes last;
+//! - `diagnostics`: helpers shared by the modules' reports.
+//!
+//! The mode fields of [`TypeChecker`], state set around a nested check instead of passed to
+//! it, are listed in the crate's `README.md`, with what should become of each.
 
 use crate::builder::{BodyBuilder, FileBuilder};
 use crate::error::{MissingImplicitParameter, TypeError};
