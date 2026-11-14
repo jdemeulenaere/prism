@@ -1,0 +1,10 @@
+# entry: ../state_callback.prism
+# The first load fails, the user retries, the state becomes the posts, and the screen is
+# closed: the error and its callback are gone before the view-model is let go. Two visits.
+click "Open"
+click "Retry"
+dump tree
+click "Close"
+click "Open"
+click "Retry"
+click "Close"

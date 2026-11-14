@@ -1,0 +1,17 @@
+// The 1,000-item entry of `examples/apps/todo` over the hoisted screen.
+package skipping.hoisted
+
+import /prism/compose/runtime
+import /prism/compose/ui
+import model
+import screen
+
+// The screen over a remembered list of 1,000 items, as `TodoApp` does.
+compose fun LargeTodoApp() {
+    val list = remember { todoListOf(sampleTodos(1000)) }
+    TodoScreen(list)
+}
+
+fun main() {
+    runApp(title = "Todo: 1,000 items", width = 800, height = 600) { LargeTodoApp() }
+}

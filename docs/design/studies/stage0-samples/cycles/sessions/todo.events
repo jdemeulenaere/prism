@@ -1,0 +1,26 @@
+# entry: ../todo.prism
+# Opens the screen, adds three items, checks one off, filters, removes one, clears the
+# completed ones, and closes the screen; then a second visit that leaves items behind.
+click "Open"
+click textfield
+type "milk"
+click "Add"
+click textfield
+type "eggs"
+click "Add"
+click textfield
+type "tea"
+click "Add"
+click checkbox 1
+click "Active"
+click "All"
+click "Remove" 2
+click "Clear completed"
+dump tree
+click "Close"
+click "Open"
+click textfield
+type "bread"
+click "Add"
+click checkbox 1
+click "Close"

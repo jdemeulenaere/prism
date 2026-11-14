@@ -1,0 +1,281 @@
+// The chat program of the user-code study (`../../user-code-samples/chat.kt`) in today's
+// Prism, written as if every class were shared. Its view-model starts a coroutine in `init`
+// that collects the repository's messages for as long as the view-model lives: the cycle
+// view-model -> scope -> job -> lambda -> view-model.
+//
+// Today's Prism has no coroutines, so the first part of the file stands for them: a job is a
+// closure that the dispatcher resumes, the shell's `Tick` button stands for time passing, and
+// a view-model store, cleared when its destination goes, cancels the scopes of its models as
+// androidx's does. `Open` enters the chat as `viewModel { }` does, through a store; `Open
+// unscoped` enters it with a scope nobody cancels, as a hand-made `CoroutineScope(Main)`.
+//
+// Lost against the Kotlin original: `Flow` and `delay` (the repository hands out the next
+// message at each tick), `LaunchedEffect` with `animateScrollToItem`, `LazyColumn`,
+// `Scaffold` and its bars, `groupingBy().eachCount()` (two counters), `Long`, the clock.
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+// ---- What stands for kotlinx.coroutines and androidx.lifecycle ----
+
+// A launched coroutine suspended in a loop: `step` runs its body once, and holds what the
+// coroutine's frame captured.
+struct Job {
+    val id: Int
+    val step: () -> Unit
+}
+
+// Dispatchers.Main: the suspended coroutines the event loop will resume.
+struct Dispatcher {
+    var queue: List<Rc<Job>> = listOf()
+    var nextJob: Int = 1
+}
+
+val Main: Dispatcher = Dispatcher()
+
+// Resumes every suspended coroutine once: time passing.
+fun Dispatcher.tick() {
+    var index = 0
+    while (index < queue.size) {
+        val job = queue[index].clone()
+        job.step()
+        index += 1
+    }
+}
+
+fun Dispatcher.remove(id: Int) {
+    val index = queue.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        queue.removeAt(index)
+    }
+}
+
+// A CoroutineScope on the main dispatcher: it holds its jobs so that it can cancel them.
+struct CoroutineScope {
+    var jobs: List<Rc<Job>> = listOf()
+}
+
+fun CoroutineScope.launch(block: escaping () -> Unit) {
+    val job = Rc(Job(Main.nextJob, block))
+    Main.nextJob += 1
+    jobs.add(job.clone())
+    Main.queue.add(job)
+}
+
+// Cancellation destroys the suspended frames: the dispatcher and the scope let go of the jobs.
+fun CoroutineScope.cancel() {
+    for (job in jobs) {
+        Main.remove(job.id)
+    }
+    jobs.clear()
+}
+
+// The ViewModelStore of a destination: `viewModel { }` registers the model's `clear`, and the
+// store runs it when the destination goes. Library code, with the library's own destructor.
+struct ViewModelStore {
+    var clears: List<() -> Unit> = listOf()
+}
+
+operator mut fun ViewModelStore.drop() {
+    for (clear in clears) {
+        clear()
+    }
+}
+
+// ---- The app ----
+
+val Me: String = "You"
+val Contact: String = "Ada"
+val Replies: List<String> = listOf(
+    "Sounds good!",
+    "Tell me more.",
+    "On my way.",
+    "Can we talk tomorrow?",
+)
+
+// data class Message(val id: Long, val author: String, val text: String, val sentAt: Long)
+struct Message {
+    val id: Int
+    val author: String
+    val text: String
+    val sentAt: Int
+}
+
+// The background source: a contact who writes every few seconds.
+struct ChatRepository {
+    var nextId: Int = 1000
+    var now: Int = 32400000
+}
+
+operator mut fun ChatRepository.drop() {
+    println("freed ChatRepository")
+}
+
+fun ChatRepository.currentTimeMillis(): Int {
+    now += 61000
+    return now
+}
+
+// One turn of `flow { while (true) { delay(...); emit(Message(...)) } }`.
+fun ChatRepository.nextIncoming(): Message {
+    val id = nextId
+    nextId += 1
+    return Message(id, Contact.clone(), Replies[id % Replies.size].clone(), currentTimeMillis())
+}
+
+// class ChatViewModel(private val repository: ChatRepository) : ViewModel()
+struct ChatViewModel {
+    val repository: Rc<ChatRepository>
+    val messages: SnapshotStateList<Rc<Message>> = mutableStateListOf()
+    val draft: MutableState<String> = mutableStateOf("")
+    var nextId: Int = 1
+    val viewModelScope: Rc<CoroutineScope> = Rc(CoroutineScope())
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun ChatViewModel.drop() {
+    println("freed ChatViewModel")
+}
+
+// The constructor with its `init` block:
+// init { viewModelScope.launch { repository.incomingMessages().collect { _messages.add(it) } } }
+fun chatViewModel(repository: Rc<ChatRepository>): Rc<ChatViewModel> {
+    val viewModel = Rc(ChatViewModel(repository))
+    viewModel.viewModelScope.launch {
+        val message = viewModel.repository.nextIncoming()
+        println("collected message ${message.id}")
+        viewModel.messages.add(Rc(message))
+    }
+    return viewModel
+}
+
+fun ChatViewModel.onDraftChange(text: String) {
+    draft.value = text
+}
+
+fun ChatViewModel.send() {
+    if (draft.value.length == 0) {
+        return
+    }
+    val text = draft.value.clone()
+    messages.add(Rc(Message(nextId, Me.clone(), text, repository.currentTimeMillis())))
+    nextId += 1
+    draft.value = ""
+}
+
+fun ChatViewModel.countOf(author: &String): Int = messages.count { it.author == author }
+
+// `viewModel { ChatViewModel(ChatRepository()) }`, in a store when `scoped`.
+compose fun ChatApp(scoped: Bool) {
+    val store = remember { ViewModelStore() }
+    val viewModel = remember {
+        val created = chatViewModel(Rc(ChatRepository()))
+        if (scoped) {
+            store.clears.add({ created.viewModelScope.cancel() })
+        }
+        created
+    }.clone()
+    val showInfo = remember { mutableStateOf(false) }
+    if (showInfo.value) {
+        ChatInfoScreen(viewModel, onBack = { showInfo.value = false })
+    } else {
+        ConversationScreen(viewModel, onShowInfo = { showInfo.value = true })
+    }
+}
+
+compose fun ConversationScreen(viewModel: &ChatViewModel, onShowInfo: &() -> Unit) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(Contact, modifier = Modifier.weight(1.0))
+            Button(onClick = onShowInfo) {
+                Text("Info")
+            }
+        }
+        for (message in viewModel.messages) {
+            key(message.id) {
+                MessageBubble(message, isMine = message.author == Me)
+            }
+        }
+        MessageInput(
+            draft = viewModel.draft.value,
+            onDraftChange = { viewModel.onDraftChange(it) },
+            onSend = { viewModel.send() },
+        )
+    }
+}
+
+compose fun MessageBubble(message: &Message, isMine: Bool) {
+    Row(horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(message.text)
+            Text(formatTime(message.sentAt))
+        }
+    }
+}
+
+compose fun MessageInput(draft: &String, onDraftChange: &(String) -> Unit, onSend: &() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1.0))
+        Button(onClick = onSend, enabled = draft.length > 0) {
+            Text("Send")
+        }
+    }
+}
+
+compose fun ChatInfoScreen(viewModel: &ChatViewModel, onBack: &() -> Unit) {
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onBack) {
+            Text("Back")
+        }
+        Text("${viewModel.messages.size} messages")
+        Text("$Me: ${viewModel.countOf(Me)}")
+        Text("$Contact: ${viewModel.countOf(Contact)}")
+        if (viewModel.messages.size > 0) {
+            val latest = viewModel.messages[viewModel.messages.size - 1].clone()
+            Text("Last message at ${formatTime(latest.sentAt)}")
+        }
+    }
+}
+
+fun twoDigits(n: Int): String = if (n < 10) "0$n" else "$n"
+
+// `sentAt` as hours and minutes of the day, such as 09:05.
+fun formatTime(sentAt: Int): String {
+    val minutes = sentAt / 60000 % (24 * 60)
+    return "${twoDigits(minutes / 60)}:${twoDigits(minutes % 60)}"
+}
+
+// The shell: a window whose screen is opened and closed, and a button that lets time pass.
+compose fun App() {
+    val destination = remember { mutableStateOf(0) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { destination.value = 1 }) {
+                Text("Open")
+            }
+            Button(onClick = { destination.value = 2 }) {
+                Text("Open unscoped")
+            }
+            Button(onClick = { destination.value = 0 }) {
+                Text("Close")
+            }
+            Button(onClick = { Main.tick() }) {
+                Text("Tick")
+            }
+        }
+        if (destination.value == 1) {
+            ChatApp(scoped = true)
+        } else if (destination.value == 2) {
+            ChatApp(scoped = false)
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Chat", width = 640, height = 640) { App() }
+}

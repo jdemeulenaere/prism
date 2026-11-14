@@ -1,0 +1,17 @@
+// The 1,000-item todo screen with every object shared: the entry of the skipping spike.
+// `prism run --frame-stats --headless --events <script> skipping/shared/large.prism`.
+package skipping.shared
+
+import /prism/compose/runtime
+import /prism/compose/ui
+import model
+import screen
+
+compose fun LargeTodoApp() {
+    val list = remember { todoListOf(sampleTodos(1000)) }
+    TodoScreen(list)
+}
+
+fun main() {
+    runApp(title = "Todo: 1,000 items", width = 800, height = 600) { LargeTodoApp() }
+}

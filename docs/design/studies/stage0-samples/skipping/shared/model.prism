@@ -1,0 +1,78 @@
+// The todo app's model as the target would lower it with no count optimization: every class
+// an object (`Rc<struct>`), every property that holds an object or a string a share of it,
+// the state holders (`MutableState`, `SnapshotStateList`) objects too. Compare with
+// `examples/apps/todo/model.prism`.
+package skipping.shared
+
+import /prism/collections
+import /prism/compose/runtime
+
+// `class Todo(val id: Int, val title: String) { var done by mutableStateOf(false) }`.
+public struct Todo {
+    val id: Int
+    val title: Rc<String>
+    val done: Rc<MutableState<Bool>>
+}
+
+public fun Todo.toggle() {
+    done.value = !done.value
+}
+
+// `class TodoList { val items = mutableStateListOf<Todo>(); private var nextId = 1 }`.
+public struct TodoList {
+    val items: Rc<SnapshotStateList<Rc<Todo>>>
+    var nextId: Int = 1
+}
+
+public fun todoListOf(todos: List<Rc<Todo>>): Rc<TodoList> {
+    val nextId = todos.size + 1
+    return Rc(TodoList(Rc(mutableStateListOf(*todos)), nextId))
+}
+
+// The title arrives as a share of the caller's string.
+public fun TodoList.add(title: Rc<String>) {
+    if (title.length == 0) {
+        return
+    }
+    items.add(Rc(Todo(nextId, title, Rc(mutableStateOf(false)))))
+    nextId += 1
+}
+
+// Kotlin's `remove(item)`: the item is found by identity, here by its identifier.
+public fun TodoList.remove(todo: &Todo) {
+    val id = todo.id
+    val index = items.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        items.removeAt(index)
+    }
+}
+
+public enum Filter : Copy {
+    All
+    Active
+    Done
+}
+
+public val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)
+
+public fun Filter.label(): String = when (this) {
+    Filter.All -> "All"
+    Filter.Active -> "Active"
+    Filter.Done -> "Done"
+}
+
+public fun Filter.shows(todo: &Todo): Bool = when (this) {
+    Filter.All -> true
+    Filter.Active -> !todo.done.value
+    Filter.Done -> todo.done.value
+}
+
+public fun activeCount(todos: &SnapshotStateList<Rc<Todo>>): Int = todos.count { !it.done.value }
+
+public fun sampleTodos(count: Int): List<Rc<Todo>> {
+    var todos: List<Rc<Todo>> = listOf()
+    for (n in 1..count) {
+        todos.add(Rc(Todo(n, Rc("Item $n"), Rc(mutableStateOf(n % 3 == 0)))))
+    }
+    return todos
+}

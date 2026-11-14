@@ -1,0 +1,95 @@
+// The model of `examples/apps/todo`, unchanged but for `TodoList.toggle`, which the hoisted
+// toggle callback of `screen.prism` calls.
+package skipping.hoisted
+
+import /prism/collections
+import /prism/compose/runtime
+
+// One item: its identifier, which keys its row, its title and whether it is done, a state of
+// its own, so that checking it off writes only this item's state.
+package struct Todo {
+    val id: Int
+    val title: String
+    val done: MutableState<Bool> = mutableStateOf(false)
+}
+
+// Checks this item off, or back: writes only its own state.
+package fun Todo.toggle() {
+    done.value = !done.value
+}
+
+// The app's list, as Compose's state holder classes: the items, a state list whose elements
+// are shared so that a row keeps its item while the list changes, and the next item's
+// identifier, a plain field since nothing shows it. Only the methods below write them.
+package struct TodoList {
+    val items: SnapshotStateList<Rc<Todo>> = mutableStateListOf()
+    var nextId: Int = 1
+}
+
+// A list of `todos`, numbering new items after them.
+package fun todoListOf(todos: List<Rc<Todo>>): TodoList {
+    val nextId = todos.size + 1
+    return TodoList(mutableStateListOf(*todos), nextId)
+}
+
+// Adds an item, not done, titled `title` and numbered by `nextId`; an empty title adds
+// nothing.
+package fun TodoList.add(title: String) {
+    if (title.length == 0) {
+        return
+    }
+    items.add(Rc(Todo(nextId, title)))
+    nextId += 1
+}
+
+// Checks the item `id` off, or back.
+package fun TodoList.toggle(id: Int) {
+    val index = items.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        items[index].toggle()
+    }
+}
+
+// Removes the item `id`, keeping the others in order; its state goes with its last share.
+package fun TodoList.remove(id: Int) {
+    val index = items.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        items.removeAt(index)
+    }
+}
+
+// Which items the list shows.
+package enum Filter : Copy {
+    All
+    Active
+    Done
+}
+
+// Every filter, in the order the filter row shows them.
+package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)
+
+// The label of this filter's button.
+package fun Filter.label(): String = when (this) {
+    Filter.All -> "All"
+    Filter.Active -> "Active"
+    Filter.Done -> "Done"
+}
+
+// Whether this filter shows `todo`.
+package fun Filter.shows(todo: &Todo): Bool = when (this) {
+    Filter.All -> true
+    Filter.Active -> !todo.done.value
+    Filter.Done -> todo.done.value
+}
+
+// How many of `todos` are not done.
+package fun activeCount(todos: &SnapshotStateList<Rc<Todo>>): Int = todos.count { !it.done.value }
+
+// `count` items titled `Item 1` to `Item <count>`, every third one done.
+package fun sampleTodos(count: Int): List<Rc<Todo>> {
+    var todos: List<Rc<Todo>> = listOf()
+    for (n in 1..count) {
+        todos.add(Rc(Todo(n, "Item $n", mutableStateOf(n % 3 == 0))))
+    }
+    return todos
+}

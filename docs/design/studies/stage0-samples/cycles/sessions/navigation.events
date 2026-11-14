@@ -1,0 +1,10 @@
+# entry: ../navigation.prism
+# Opens the navigation host, goes to the post and back, and closes it. Two visits.
+click "Open"
+click "Show post"
+dump tree
+click "Back"
+click "Close"
+click "Open"
+click "Show post"
+click "Close"

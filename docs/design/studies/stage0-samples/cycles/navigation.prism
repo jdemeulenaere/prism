@@ -1,0 +1,129 @@
+// Navigation, as every Navigation Compose app writes it: the destinations of the graph are
+// lambdas that capture the controller holding the graph.
+//
+//     val navController = rememberNavController()
+//     NavHost(navController, startDestination = "feed") {
+//         composable("feed") { FeedScreen(onPostClick = { navController.navigate("post") }) }
+//         composable("post") { PostScreen(onBack = { navController.popBackStack() }) }
+//     }
+//
+// controller -> graph -> destination -> content lambda -> controller.
+//
+// What stands for androidx.navigation is the first part of the file. `Open` shows the host as
+// a library that does nothing about the cycle would leave it; `Open clearing` shows a host
+// that empties the graph when it leaves the composition, with the same app code. Lost against
+// Kotlin: the builder lambda with a receiver (the graph is filled where the controller is
+// remembered), route arguments, the back stack (a current route).
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+// ---- What stands for androidx.navigation ----
+
+struct Destination {
+    val route: String
+    val content: compose () -> Unit
+}
+
+struct NavController {
+    val currentRoute: MutableState<String>
+    var graph: List<Rc<Destination>> = listOf()
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun NavController.drop() {
+    println("freed NavController")
+}
+
+fun NavController.navigate(route: String) {
+    currentRoute.value = route
+}
+
+// NavGraphBuilder.composable(route) { content }
+fun NavController.composable(route: String, content: escaping compose () -> Unit) {
+    graph.add(Rc(Destination(route, content)))
+}
+
+// What a host remembers so that leaving the composition empties its controller's graph:
+// library code, with the library's own destructor.
+struct GraphOwner {
+    val navController: Rc<NavController>
+}
+
+operator mut fun GraphOwner.drop() {
+    navController.graph.clear()
+}
+
+compose fun NavHost(navController: &Rc<NavController>, clearing: Bool) {
+    if (clearing) {
+        remember { GraphOwner(navController.clone()) }
+    }
+    for (destination in navController.graph) {
+        if (destination.route == navController.currentRoute.value) {
+            destination.content()
+        }
+    }
+}
+
+// ---- The app ----
+
+compose fun FeedScreen(onPostClick: &() -> Unit) {
+    Column {
+        Text("Feed")
+        Button(onClick = onPostClick) {
+            Text("Show post")
+        }
+    }
+}
+
+compose fun PostScreen(onBack: &() -> Unit) {
+    Column {
+        Text("Post")
+        Button(onClick = onBack) {
+            Text("Back")
+        }
+    }
+}
+
+compose fun FeedApp(clearing: Bool) {
+    // rememberNavController() and NavHost's graph, built once.
+    val navController = remember {
+        val created = Rc(NavController(mutableStateOf("feed")))
+        created.composable("feed") { FeedScreen(onPostClick = { created.navigate("post") }) }
+        created.composable("post") { PostScreen(onBack = { created.navigate("feed") }) }
+        created
+    }.clone()
+    NavHost(navController, clearing)
+}
+
+// The shell: a window whose content is opened and closed.
+compose fun App() {
+    val destination = remember { mutableStateOf(0) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { destination.value = 1 }) {
+                Text("Open")
+            }
+            Button(onClick = { destination.value = 2 }) {
+                Text("Open clearing")
+            }
+            Button(onClick = { destination.value = 0 }) {
+                Text("Close")
+            }
+        }
+        if (destination.value == 1) {
+            FeedApp(clearing = false)
+        } else if (destination.value == 2) {
+            FeedApp(clearing = true)
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Navigation", width = 480, height = 640) { App() }
+}

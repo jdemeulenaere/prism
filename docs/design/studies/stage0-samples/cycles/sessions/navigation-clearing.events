@@ -1,0 +1,9 @@
+# entry: ../navigation.prism
+# The same app under a host that empties its graph when it leaves the composition. Two visits.
+click "Open clearing"
+click "Show post"
+click "Back"
+click "Close"
+click "Open clearing"
+click "Show post"
+click "Close"

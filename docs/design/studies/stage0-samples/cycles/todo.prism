@@ -1,0 +1,194 @@
+// The todo program of the user-code study (`../../user-code-samples/todo.kt`) in today's
+// Prism, written as if every class were shared: `Rc<struct>` for `TodoItem` and
+// `TodoViewModel`, closures taking shares. The shell opens and closes the screen, which
+// remembers its view-model as Kotlin's `viewModel { }` scopes it.
+//
+// Lost against the Kotlin original: `LazyColumn` (a keyed `for`), `visibleTodos` as a filtered
+// list (the filter is tested in the loop), `trim` and `isNotBlank` (a length test),
+// `removeAll { }` (a loop), bound references (`viewModel::add` is `{ viewModel.add(it) }`),
+// `by` delegates (`.value`), icons and `FilterChip` (buttons).
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+// class TodoItem(val id: Int, val title: String, initialDone: Boolean = false) {
+//     var done by mutableStateOf(initialDone)
+// }
+struct TodoItem {
+    val id: Int
+    val title: String
+    val done: MutableState<Bool> = mutableStateOf(false)
+}
+
+// Instrumentation, not app code: says when an object is freed.
+operator mut fun TodoItem.drop() {
+    println("freed TodoItem $id")
+}
+
+enum TodoFilter : Copy {
+    All
+    Active
+    Done
+}
+
+val TodoFilters: List<TodoFilter> = listOf(TodoFilter.All, TodoFilter.Active, TodoFilter.Done)
+
+fun TodoFilter.label(): String = when (this) {
+    TodoFilter.All -> "All"
+    TodoFilter.Active -> "Active"
+    TodoFilter.Done -> "Done"
+}
+
+fun TodoFilter.shows(item: &TodoItem): Bool = when (this) {
+    TodoFilter.All -> true
+    TodoFilter.Active -> !item.done.value
+    TodoFilter.Done -> item.done.value
+}
+
+// class TodoViewModel : ViewModel()
+struct TodoViewModel {
+    val todos: SnapshotStateList<Rc<TodoItem>> = mutableStateListOf()
+    val filter: MutableState<TodoFilter> = mutableStateOf(TodoFilter.All)
+    var nextId: Int = 1
+}
+
+operator mut fun TodoViewModel.drop() {
+    println("freed TodoViewModel")
+}
+
+fun TodoViewModel.itemsLeft(): Int = todos.count { !it.done.value }
+
+fun TodoViewModel.add(title: String) {
+    if (title.length == 0) {
+        return
+    }
+    todos.add(Rc(TodoItem(nextId, title)))
+    nextId += 1
+}
+
+fun TodoViewModel.toggle(item: &TodoItem) {
+    item.done.value = !item.done.value
+}
+
+fun TodoViewModel.remove(item: &TodoItem) {
+    val id = item.id
+    val index = todos.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        todos.removeAt(index)
+    }
+}
+
+fun TodoViewModel.clearCompleted() {
+    var index = todos.size - 1
+    while (index >= 0) {
+        if (todos[index].done.value) {
+            todos.removeAt(index)
+        }
+        index -= 1
+    }
+}
+
+fun TodoViewModel.select(selected: TodoFilter) {
+    filter.value = selected
+}
+
+compose fun TodoScreen() {
+    // viewModel { TodoViewModel() }: made when the screen opens, let go when it closes.
+    val viewModel = remember { Rc(TodoViewModel()) }.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TodoInput(onAdd = { viewModel.add(it) })
+        FilterRow(selected = viewModel.filter.value, onSelect = { viewModel.select(it) })
+        for (element in viewModel.todos) {
+            val todo = element.clone()
+            key(todo.id) {
+                if (viewModel.filter.value.shows(todo)) {
+                    TodoRow(
+                        todo = todo,
+                        onToggle = { viewModel.toggle(todo) },
+                        onRemove = { viewModel.remove(todo) },
+                    )
+                }
+            }
+        }
+        TodoFooter(
+            itemsLeft = viewModel.itemsLeft(),
+            onClearCompleted = { viewModel.clearCompleted() },
+        )
+    }
+}
+
+compose fun TodoInput(onAdd: &(String) -> Unit) {
+    val text = remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextField(
+            value = text.value,
+            onValueChange = { text.value = it },
+            modifier = Modifier.weight(1.0),
+        )
+        Spacer(Modifier.width(8.dp))
+        Button(
+            onClick = {
+                onAdd(text.value.clone())
+                text.value = ""
+            },
+            enabled = text.value.length > 0,
+        ) {
+            Text("Add")
+        }
+    }
+}
+
+compose fun FilterRow(selected: TodoFilter, onSelect: &(TodoFilter) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (filter in TodoFilters) {
+            Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
+                Text(filter.label())
+            }
+        }
+    }
+}
+
+compose fun TodoRow(todo: &TodoItem, onToggle: &() -> Unit, onRemove: &() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = todo.done.value, onCheckedChange = { onToggle() })
+        Spacer(Modifier.width(8.dp))
+        Text(todo.title, modifier = Modifier.weight(1.0))
+        Button(onClick = onRemove) {
+            Text("Remove")
+        }
+    }
+}
+
+compose fun TodoFooter(itemsLeft: Int, onClearCompleted: &() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (itemsLeft == 1) "1 item left" else "$itemsLeft items left",
+            modifier = Modifier.weight(1.0),
+        )
+        Button(onClick = onClearCompleted) {
+            Text("Clear completed")
+        }
+    }
+}
+
+// The shell: a window whose screen is opened and closed, as a destination is entered and left.
+compose fun App() {
+    val open = remember { mutableStateOf(false) }
+    Column {
+        Button(onClick = { open.value = !open.value }) {
+            Text(if (open.value) "Close" else "Open")
+        }
+        if (open.value) {
+            TodoScreen()
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Todo", width = 480, height = 640) { App() }
+}

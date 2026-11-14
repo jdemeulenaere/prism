@@ -1,0 +1,120 @@
+// A parent and its children that point at each other: a comment thread whose replies know
+// the comment they answer, so that the screen can walk up from the selected one.
+//
+//     class Comment(val id: Int, val text: String, val parent: Comment?) {
+//         val replies = mutableStateListOf<Comment>()
+//     }
+//
+//     class ThreadViewModel : ViewModel() {
+//         val root = Comment(0, "Post", null)
+//         var selected by mutableStateOf(root)
+//             private set
+//         private var nextId = 1
+//         fun select(comment: Comment) { selected = comment }
+//         fun reply() { selected.replies.add(Comment(nextId, "Reply $nextId", selected)); nextId++ }
+//         fun selectParent() { selected.parent?.let { selected = it } }
+//     }
+//
+// parent -> replies -> child and child -> parent. Lost against Kotlin: `?.let` (an elvis
+// with `return`).
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+struct Comment {
+    val id: Int
+    val text: String
+    val parent: Rc<Comment>?
+    val replies: SnapshotStateList<Rc<Comment>> = mutableStateListOf()
+}
+
+// Instrumentation, not app code: says when an object is freed.
+operator mut fun Comment.drop() {
+    println("freed Comment $id")
+}
+
+struct ThreadViewModel {
+    val root: Rc<Comment>
+    val selected: MutableState<Rc<Comment>>
+    var nextId: Int = 1
+}
+
+operator mut fun ThreadViewModel.drop() {
+    println("freed ThreadViewModel")
+}
+
+fun threadViewModel(): Rc<ThreadViewModel> {
+    val root = Rc(Comment(0, "Post", null))
+    return Rc(ThreadViewModel(root.clone(), mutableStateOf(root)))
+}
+
+fun ThreadViewModel.select(comment: Rc<Comment>) {
+    selected.value = comment
+}
+
+fun ThreadViewModel.reply() {
+    val parent = selected.value.clone()
+    parent.replies.add(Rc(Comment(nextId, "Reply $nextId", parent.clone())))
+    nextId += 1
+}
+
+fun ThreadViewModel.selectParent() {
+    val current = selected.value.clone()
+    val parent = current.parent?.clone() ?: return
+    selected.value = parent
+}
+
+compose fun ThreadScreen() {
+    // viewModel { ThreadViewModel() }
+    val viewModel = remember { threadViewModel() }.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { viewModel.reply() }) {
+                Text("Reply")
+            }
+            Button(onClick = { viewModel.selectParent() }) {
+                Text("Up")
+            }
+        }
+        Text("Selected: ${viewModel.selected.value.text}")
+        val root = viewModel.root.clone()
+        CommentTree(root, depth = 0, onSelect = { viewModel.select(it) })
+    }
+}
+
+compose fun CommentTree(comment: &Comment, depth: Int, onSelect: &(Rc<Comment>) -> Unit) {
+    Column(modifier = Modifier.padding(start = (depth * 16).dp)) {
+        Text(comment.text)
+        for (element in comment.replies) {
+            val reply = element.clone()
+            key(reply.id) {
+                Button(onClick = { onSelect(reply.clone()) }) {
+                    Text("Select ${reply.text}")
+                }
+                CommentTree(reply, depth + 1, onSelect)
+            }
+        }
+    }
+}
+
+// The shell: a window whose screen is opened and closed.
+compose fun App() {
+    val open = remember { mutableStateOf(false) }
+    Column {
+        Button(onClick = { open.value = !open.value }) {
+            Text(if (open.value) "Close" else "Open")
+        }
+        if (open.value) {
+            ThreadScreen()
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Thread", width = 480, height = 640) { App() }
+}

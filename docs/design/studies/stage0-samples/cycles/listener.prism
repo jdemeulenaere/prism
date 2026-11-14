@@ -1,0 +1,170 @@
+// A listener registered on a longer-lived object: the app keeps one event bus for its whole
+// life, and each visit of the inbox screen makes a view-model that listens to it.
+//
+//     class EventBus {
+//         private val listeners = mutableListOf<(String) -> Unit>()
+//         fun addListener(listener: (String) -> Unit) { listeners += listener }
+//         fun removeListener(listener: (String) -> Unit) { listeners -= listener }
+//         fun post(event: String) { listeners.forEach { it(event) } }
+//     }
+//
+//     class InboxViewModel(private val bus: EventBus) : ViewModel() {
+//         val received = mutableStateListOf<String>()
+//         private val listener: (String) -> Unit = { received.add(it) }
+//         init { bus.addListener(listener) }
+//         override fun onCleared() { bus.removeListener(listener) }     // the careful version
+//     }
+//
+// bus -> listener -> view-model, and view-model -> bus. `Open` enters the screen without the
+// `onCleared` line, `Open disposing` with it (through a store, as in `chat.prism`).
+//
+// Lost against Kotlin: lambdas have no identity to remove them by, so `addListener` gives a
+// number; `onCleared` is a callback the store runs, since there is no base class.
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+struct Listener {
+    val id: Int
+    val call: (&String) -> Unit
+}
+
+struct EventBus {
+    var listeners: List<Rc<Listener>> = listOf()
+    var nextId: Int = 1
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun EventBus.drop() {
+    println("freed EventBus")
+}
+
+fun EventBus.addListener(listener: escaping (&String) -> Unit): Int {
+    val id = nextId
+    nextId += 1
+    listeners.add(Rc(Listener(id, listener)))
+    return id
+}
+
+fun EventBus.removeListener(id: Int) {
+    val index = listeners.indexOfFirst { it.id == id }
+    if (index >= 0) {
+        listeners.removeAt(index)
+    }
+}
+
+fun EventBus.post(event: &String) {
+    var index = 0
+    while (index < listeners.size) {
+        val listener = listeners[index].clone()
+        listener.call(event)
+        index += 1
+    }
+}
+
+// The ViewModelStore of a destination, as in `chat.prism`: library code.
+struct ViewModelStore {
+    var clears: List<() -> Unit> = listOf()
+}
+
+operator mut fun ViewModelStore.drop() {
+    for (clear in clears) {
+        clear()
+    }
+}
+
+struct InboxViewModel {
+    val number: Int
+    val bus: Rc<EventBus>
+    val received: SnapshotStateList<Rc<String>> = mutableStateListOf()
+    var listener: Int = 0
+}
+
+operator mut fun InboxViewModel.drop() {
+    println("freed InboxViewModel $number")
+}
+
+// The constructor with its `init` block.
+fun inboxViewModel(number: Int, bus: Rc<EventBus>): Rc<InboxViewModel> {
+    val viewModel = Rc(InboxViewModel(number, bus))
+    viewModel.listener = viewModel.bus.addListener {
+        println("InboxViewModel ${viewModel.number} received $it")
+        viewModel.received.add(Rc(it.clone()))
+    }
+    return viewModel
+}
+
+fun InboxViewModel.onCleared() {
+    bus.removeListener(listener)
+}
+
+compose fun InboxScreen(number: Int, bus: &Rc<EventBus>, disposing: Bool) {
+    val store = remember { ViewModelStore() }
+    // viewModel { InboxViewModel(bus) }
+    val viewModel = remember {
+        val created = inboxViewModel(number, bus.clone())
+        if (disposing) {
+            store.clears.add({ created.onCleared() })
+        }
+        created
+    }.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("${viewModel.received.size} received")
+        for (event in viewModel.received) {
+            Text(event)
+        }
+    }
+}
+
+// The shell: it owns the bus, posts events, and opens and closes the screen.
+compose fun App() {
+    val bus = remember { Rc(EventBus()) }
+    val destination = remember { mutableStateOf(0) }
+    val visits = remember { mutableStateOf(0) }
+    val posted = remember { mutableStateOf(0) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    visits.value += 1
+                    destination.value = 1
+                },
+            ) {
+                Text("Open")
+            }
+            Button(
+                onClick = {
+                    visits.value += 1
+                    destination.value = 2
+                },
+            ) {
+                Text("Open disposing")
+            }
+            Button(onClick = { destination.value = 0 }) {
+                Text("Close")
+            }
+            Button(
+                onClick = {
+                    posted.value += 1
+                    bus.post("event ${posted.value}")
+                },
+            ) {
+                Text("Post")
+            }
+        }
+        if (destination.value == 1) {
+            InboxScreen(visits.value, bus, disposing = false)
+        } else if (destination.value == 2) {
+            InboxScreen(visits.value, bus, disposing = true)
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Inbox", width = 640, height = 640) { App() }
+}

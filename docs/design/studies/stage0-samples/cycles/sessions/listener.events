@@ -1,0 +1,11 @@
+# entry: ../listener.prism
+# The inbox without `onCleared`: after the screen is closed, an event still reaches its
+# view-model, and the second visit's event reaches both.
+click "Open"
+click "Post"
+dump tree
+click "Close"
+click "Post"
+click "Open"
+click "Post"
+click "Close"

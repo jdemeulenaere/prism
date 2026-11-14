@@ -1,0 +1,87 @@
+// The shared todo screen (`../shared/screen.prism`) with one change: the environment of each
+// of a row's two closures is also allocated as a counted object when the closure is written,
+// and freed when its scope ends, as a design without "built in the frame, promoted when
+// stored" would do on every pass. The closures themselves are still compared by their
+// captures, so the rows still skip: the variant measures the allocations alone.
+package skipping.eager
+
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /skipping/shared/model
+
+// What a row's closures capture, as the objects an eager design would allocate.
+struct ToggleEnvironment { val todo: Rc<Todo> }
+
+struct RemoveEnvironment { val list: Rc<TodoList>, val todo: Rc<Todo> }
+
+package compose fun TodoScreen(list: &Rc<TodoList>) {
+    // The remembered states are objects; the locals are shares of them.
+    val draft = remember { Rc(mutableStateOf("")) }.clone()
+    val filter = remember { Rc(mutableStateOf(Filter.All)) }.clone()
+    val shared = list.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = draft.value,
+                onValueChange = { draft.value = it },
+                modifier = Modifier.weight(1.0),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    // The target shares the draft's string; today it is copied into a new one.
+                    shared.add(Rc(draft.value.clone()))
+                    draft.value = ""
+                },
+            ) {
+                Text("Add")
+            }
+        }
+        FilterRow(selected = filter.value, onSelect = { filter.value = it })
+        val items = shared.items.clone()
+        for (element in items) {
+            // The loop variable is a share of the element.
+            val todo = element.clone()
+            val toggleEnvironment = Rc(ToggleEnvironment(todo.clone()))
+            val removeEnvironment = Rc(RemoveEnvironment(shared.clone(), todo.clone()))
+            key(todo.id) {
+                if (filter.value.shows(todo)) {
+                    TodoRow(todo, onToggle = { todo.toggle() }, onRemove = { shared.remove(todo) })
+                }
+            }
+        }
+        LeftCount(shared)
+    }
+}
+
+package compose fun LeftCount(list: &TodoList) {
+    val items = list.items.clone()
+    Text("${activeCount(items)} left")
+}
+
+package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (filter in Filters) {
+            Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
+                Text(filter.label())
+            }
+        }
+    }
+}
+
+// The row is given its item, kept by a share and compared by allocation, and its callbacks,
+// built by the screen, where the item's share is at hand.
+package compose fun TodoRow(todo: &Todo, onToggle: &(Bool) -> Unit, onRemove: &() -> Unit) {
+    val done = todo.done.clone()
+    val title = todo.title.clone()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = done.value, onCheckedChange = onToggle)
+        Spacer(Modifier.width(8.dp))
+        Text(title, modifier = Modifier.weight(1.0))
+        Button(onClick = onRemove) {
+            Text("Remove")
+        }
+    }
+}

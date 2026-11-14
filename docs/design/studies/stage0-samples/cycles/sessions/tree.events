@@ -1,0 +1,13 @@
+# entry: ../tree.prism
+# Opens the thread, answers the post twice, answers the first reply, walks back up, and
+# closes the screen; then a visit that adds nothing.
+click "Open"
+click "Reply"
+click "Reply"
+click "Select Reply 1"
+click "Reply"
+click "Up"
+dump tree
+click "Close"
+click "Open"
+click "Close"

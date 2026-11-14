@@ -1,0 +1,8 @@
+# entry: ../state_callback.prism
+# The first load fails and the screen is closed while it shows the error, whose state holds
+# the retry callback. Two visits.
+click "Open"
+dump tree
+click "Close"
+click "Open"
+click "Close"

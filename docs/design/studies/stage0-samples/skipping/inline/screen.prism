@@ -1,0 +1,77 @@
+// The shared todo screen (`../shared/screen.prism`) with the add and remove callbacks cut down
+// to one captured share each, so that every environment fits the one word today's compiler
+// keeps inline, without an allocation. The two buttons no longer do their job: the variant
+// only measures what a typing pass costs when every closure owns shares and none is allocated.
+package skipping.inline
+
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /skipping/shared/model
+
+package compose fun TodoScreen(list: &Rc<TodoList>) {
+    // The remembered states are objects; the locals are shares of them.
+    val draft = remember { Rc(mutableStateOf("")) }.clone()
+    val filter = remember { Rc(mutableStateOf(Filter.All)) }.clone()
+    val shared = list.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = draft.value,
+                onValueChange = { draft.value = it },
+                modifier = Modifier.weight(1.0),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    draft.value = ""
+                },
+            ) {
+                Text("Add")
+            }
+        }
+        FilterRow(selected = filter.value, onSelect = { filter.value = it })
+        val items = shared.items.clone()
+        for (element in items) {
+            // The loop variable is a share of the element.
+            val todo = element.clone()
+            key(todo.id) {
+                if (filter.value.shows(todo)) {
+                    TodoRow(todo, onToggle = { todo.toggle() }, onRemove = { todo.toggle() })
+                }
+            }
+        }
+        LeftCount(shared)
+    }
+}
+
+package compose fun LeftCount(list: &TodoList) {
+    val items = list.items.clone()
+    Text("${activeCount(items)} left")
+}
+
+package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (filter in Filters) {
+            Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
+                Text(filter.label())
+            }
+        }
+    }
+}
+
+// The row is given its item, kept by a share and compared by allocation, and its callbacks,
+// built by the screen, where the item's share is at hand.
+package compose fun TodoRow(todo: &Todo, onToggle: &(Bool) -> Unit, onRemove: &() -> Unit) {
+    val done = todo.done.clone()
+    val title = todo.title.clone()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = done.value, onCheckedChange = onToggle)
+        Spacer(Modifier.width(8.dp))
+        Text(title, modifier = Modifier.weight(1.0))
+        Button(onClick = onRemove) {
+            Text("Remove")
+        }
+    }
+}

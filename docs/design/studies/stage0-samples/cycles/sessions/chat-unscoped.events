@@ -1,0 +1,13 @@
+# entry: ../chat.prism
+# The chat with a scope nobody cancels: after the screen is closed, a tick still delivers a
+# message to its view-model. Two visits.
+click "Open unscoped"
+click "Tick"
+click textfield
+type "hello"
+click "Send"
+click "Close"
+click "Tick"
+click "Open unscoped"
+click "Tick"
+click "Close"

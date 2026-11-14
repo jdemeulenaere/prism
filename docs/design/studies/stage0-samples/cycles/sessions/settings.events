@@ -1,0 +1,20 @@
+# entry: ../settings.prism
+# Opens the form, fills both fields, flips the switches, saves, resets through the dialog,
+# and closes the screen; then a second visit closed with unsaved changes.
+click "Open"
+click textfield 1
+type "Ada"
+click textfield 2
+type "ada@example.org"
+click checkbox 2
+click checkbox 3
+click "Save"
+click "Reset"
+click "Confirm reset"
+dump tree
+click "Close"
+click "Open"
+click textfield 1
+type "Lin"
+click "Reset"
+click "Close"

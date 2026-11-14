@@ -1,0 +1,106 @@
+// A view-model that stores callbacks which capture the view-model, as Kotlin developers write
+// to hand the UI stable lambdas or a list of actions:
+//
+//     class Action(val label: String, val run: () -> Unit)
+//
+//     class NotesViewModel : ViewModel() {
+//         val notes = mutableStateListOf<String>()
+//         var draft by mutableStateOf("")
+//             private set
+//         val onDraftChange: (String) -> Unit = { draft = it }
+//         val actions = listOf(
+//             Action("Add") { add() },
+//             Action("Clear") { notes.clear() },
+//         )
+//         private fun add() { if (draft.isNotBlank()) { notes.add(draft); draft = "" } }
+//     }
+//
+// Each stored lambda captures `this`: view-model -> lambda -> view-model, and view-model ->
+// list -> action -> lambda -> view-model.
+//
+// Lost against Kotlin: a property initializer cannot name the object being built, so the
+// callbacks are `var` fields assigned by the constructor function; a function value in a
+// `var` field cannot be given to a composable, so the screen wraps each in a lambda.
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+struct Action {
+    val label: String
+    val run: () -> Unit
+}
+
+operator mut fun Action.drop() {
+    println("freed Action $label")
+}
+
+struct NotesViewModel {
+    val notes: SnapshotStateList<Rc<String>> = mutableStateListOf()
+    val draft: MutableState<String> = mutableStateOf("")
+    var onDraftChange: (String) -> Unit = {}
+    var actions: List<Rc<Action>> = listOf()
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun NotesViewModel.drop() {
+    println("freed NotesViewModel")
+}
+
+fun NotesViewModel.add() {
+    if (draft.value.length > 0) {
+        notes.add(Rc(draft.value.clone()))
+        draft.value = ""
+    }
+}
+
+// The constructor, with the property initializers that capture `this`.
+fun notesViewModel(): Rc<NotesViewModel> {
+    val viewModel = Rc(NotesViewModel())
+    viewModel.onDraftChange = { viewModel.draft.value = it }
+    viewModel.actions = listOf(
+        Rc(Action("Add", { viewModel.add() })),
+        Rc(Action("Clear", { viewModel.notes.clear() })),
+    )
+    return viewModel
+}
+
+compose fun NotesScreen() {
+    // viewModel { NotesViewModel() }
+    val viewModel = remember { notesViewModel() }.clone()
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextField(value = viewModel.draft.value, onValueChange = { viewModel.onDraftChange(it) })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (element in viewModel.actions) {
+                val action = element.clone()
+                Button(onClick = { action.run() }) {
+                    Text(action.label.clone())
+                }
+            }
+        }
+        for (note in viewModel.notes) {
+            Text(note)
+        }
+    }
+}
+
+// The shell: a window whose screen is opened and closed.
+compose fun App() {
+    val open = remember { mutableStateOf(false) }
+    Column {
+        Button(onClick = { open.value = !open.value }) {
+            Text(if (open.value) "Close" else "Open")
+        }
+        if (open.value) {
+            NotesScreen()
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Notes", width = 480, height = 640) { App() }
+}

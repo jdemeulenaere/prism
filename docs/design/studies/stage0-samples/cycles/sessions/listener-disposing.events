@@ -1,0 +1,10 @@
+# entry: ../listener.prism
+# The inbox whose view-model removes its listener when cleared: a closed screen's view-model
+# is freed at once and hears nothing more.
+click "Open disposing"
+click "Post"
+click "Close"
+click "Post"
+click "Open disposing"
+click "Post"
+click "Close"

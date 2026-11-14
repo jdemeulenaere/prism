@@ -1,0 +1,201 @@
+// The settings program of the user-code study (`../../user-code-samples/settings.kt`) in
+// today's Prism, written as if every class were shared. The view-model holds one immutable
+// state and replaces it; the screen is given the state and seven callbacks that capture the
+// view-model.
+//
+// Lost against the Kotlin original: `copy` (a constructor call with clones), `Regex` (a test
+// for an `@`), `AlertDialog` (a column shown in place), `Switch` and `toggleable` rows (a
+// checkbox), themes, bound references and `by` delegates.
+package cycles
+
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+val MaxNameLength: Int = 30
+
+// data class SettingsUiState(val displayName: String = "", ...): all `val`, so a value.
+struct SettingsUiState : Clone {
+    val displayName: String = ""
+    val email: String = ""
+    val notifications: Bool = true
+    val weeklyDigest: Bool = false
+    val darkTheme: Bool = false
+}
+
+fun SettingsUiState.displayNameError(): String = if (displayName.length == 0) {
+    "Enter a name"
+} else if (displayName.length > MaxNameLength) {
+    "Use at most $MaxNameLength characters"
+} else {
+    ""
+}
+
+fun hasAt(text: &String): Bool {
+    for (index in 0..<text.length) {
+        if (text[index] == '@') {
+            return true
+        }
+    }
+    return false
+}
+
+fun SettingsUiState.emailError(): String =
+    if (email.length == 0 || hasAt(email)) "" else "Enter a valid email"
+
+fun SettingsUiState.isValid(): Bool = displayNameError().length == 0 && emailError().length == 0
+
+// class SettingsViewModel : ViewModel()
+struct SettingsViewModel {
+    val uiState: MutableState<SettingsUiState> = mutableStateOf(SettingsUiState())
+    val saved: MutableState<SettingsUiState> = mutableStateOf(SettingsUiState())
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun SettingsViewModel.drop() {
+    println("freed SettingsViewModel")
+}
+
+fun SettingsViewModel.canSave(): Bool = uiState.value.isValid() && uiState.value != saved.value
+
+fun SettingsViewModel.onDisplayNameChange(name: String) {
+    val (email, notifications, weeklyDigest, darkTheme) = uiState.value.clone()
+    uiState.value = SettingsUiState(name, email, notifications, weeklyDigest, darkTheme)
+}
+
+fun SettingsViewModel.onEmailChange(email: String) {
+    val (displayName, notifications, weeklyDigest, darkTheme) = uiState.value.clone()
+    uiState.value = SettingsUiState(displayName, email, notifications, weeklyDigest, darkTheme)
+}
+
+fun SettingsViewModel.onNotificationsChange(enabled: Bool) {
+    val (displayName, email, weeklyDigest, darkTheme) = uiState.value.clone()
+    uiState.value = SettingsUiState(displayName, email, enabled, enabled && weeklyDigest, darkTheme)
+}
+
+fun SettingsViewModel.onWeeklyDigestChange(enabled: Bool) {
+    val (displayName, email, notifications, darkTheme) = uiState.value.clone()
+    uiState.value = SettingsUiState(displayName, email, notifications, enabled, darkTheme)
+}
+
+fun SettingsViewModel.onDarkThemeChange(enabled: Bool) {
+    val (displayName, email, notifications, weeklyDigest) = uiState.value.clone()
+    uiState.value = SettingsUiState(displayName, email, notifications, weeklyDigest, enabled)
+}
+
+fun SettingsViewModel.save() {
+    if (uiState.value.isValid()) {
+        saved.value = uiState.value.clone()
+    }
+}
+
+fun SettingsViewModel.reset() {
+    uiState.value = SettingsUiState(darkTheme = uiState.value.darkTheme)
+    saved.value = uiState.value.clone()
+}
+
+compose fun SettingsApp() {
+    // viewModel { SettingsViewModel() }
+    val viewModel = remember { Rc(SettingsViewModel()) }.clone()
+    SettingsScreen(
+        state = viewModel.uiState.value,
+        canSave = viewModel.canSave(),
+        onDisplayNameChange = { viewModel.onDisplayNameChange(it) },
+        onEmailChange = { viewModel.onEmailChange(it) },
+        onNotificationsChange = { viewModel.onNotificationsChange(it) },
+        onWeeklyDigestChange = { viewModel.onWeeklyDigestChange(it) },
+        onDarkThemeChange = { viewModel.onDarkThemeChange(it) },
+        onSave = { viewModel.save() },
+        onReset = { viewModel.reset() },
+    )
+}
+
+compose fun SettingsScreen(
+    state: &SettingsUiState,
+    canSave: Bool,
+    onDisplayNameChange: &(String) -> Unit,
+    onEmailChange: &(String) -> Unit,
+    onNotificationsChange: &(Bool) -> Unit,
+    onWeeklyDigestChange: &(Bool) -> Unit,
+    onDarkThemeChange: &(Bool) -> Unit,
+    onSave: &() -> Unit,
+    onReset: &() -> Unit,
+) {
+    val showResetDialog = remember { mutableStateOf(false) }
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Profile")
+        ValidatedTextField(state.displayName, onDisplayNameChange, state.displayNameError())
+        ValidatedTextField(state.email, onEmailChange, state.emailError())
+        Text("Preferences")
+        SwitchRow("Notifications", state.notifications, onNotificationsChange)
+        SwitchRow("Weekly digest", state.weeklyDigest, onWeeklyDigestChange, state.notifications)
+        SwitchRow("Dark theme", state.darkTheme, onDarkThemeChange)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSave, enabled = canSave) {
+                Text("Save")
+            }
+            Button(onClick = { showResetDialog.value = true }) {
+                Text("Reset")
+            }
+        }
+        if (showResetDialog.value) {
+            // AlertDialog(onDismissRequest, title, text, confirmButton, dismissButton)
+            Column {
+                Text("Reset settings?")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            showResetDialog.value = false
+                            onReset()
+                        },
+                    ) {
+                        Text("Confirm reset")
+                    }
+                    Button(onClick = { showResetDialog.value = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        }
+    }
+}
+
+compose fun ValidatedTextField(value: &String, onValueChange: &(String) -> Unit, error: &String) {
+    Column {
+        TextField(value = value, onValueChange = onValueChange)
+        if (error.length > 0) {
+            Text(error)
+        }
+    }
+}
+
+compose fun SwitchRow(
+    title: &String,
+    checked: Bool,
+    onCheckedChange: &(Bool) -> Unit,
+    enabled: Bool = true,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1.0))
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
+
+// The shell: a window whose screen is opened and closed.
+compose fun App() {
+    val open = remember { mutableStateOf(false) }
+    Column {
+        Button(onClick = { open.value = !open.value }) {
+            Text(if (open.value) "Close" else "Open")
+        }
+        if (open.value) {
+            SettingsApp()
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Settings", width = 480, height = 640) { App() }
+}

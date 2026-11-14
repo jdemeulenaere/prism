@@ -1,0 +1,151 @@
+// A callback stored in a state: the view-model's UI state carries the action its screen
+// offers, as MVI code does.
+//
+//     sealed interface FeedUiState {
+//         data object Loading : FeedUiState
+//         data class Success(val posts: List<String>) : FeedUiState
+//         data class Error(val message: String, val onRetry: () -> Unit) : FeedUiState
+//     }
+//
+//     class FeedViewModel(private val repository: PostsRepository) : ViewModel() {
+//         var uiState by mutableStateOf<FeedUiState>(FeedUiState.Loading)
+//             private set
+//         init { refresh() }
+//         fun refresh() {
+//             uiState = try {
+//                 FeedUiState.Success(repository.loadPosts())
+//             } catch (e: IOException) {
+//                 FeedUiState.Error(e.message ?: "Failed", onRetry = { refresh() })
+//             }
+//         }
+//     }
+//
+// While the state is an `Error`: view-model -> state -> error -> lambda -> view-model.
+//
+// Lost against Kotlin: exceptions (the repository returns a result), `suspend` (the load runs
+// in a side effect after the first composition, since today a state written while its screen
+// is composed ends the program), sealed interfaces (an enum with payloads). The stored callback is an
+// `Rc<() -> Unit>`, the target's shared function value, so that the button can take a share
+// of it before calling it: called in place, it would replace the state that holds it.
+package cycles
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import /prism/core
+
+enum LoadResult {
+    Loaded(List<Rc<String>>)
+    Failed(String)
+}
+
+// The fake repository: its first request fails, as a network without a connection.
+struct PostsRepository {
+    var requests: Int = 0
+}
+
+fun PostsRepository.loadPosts(): LoadResult {
+    requests += 1
+    if (requests == 1) {
+        return LoadResult.Failed("No connection")
+    }
+    return LoadResult.Loaded(listOf(Rc("First post"), Rc("Second post")))
+}
+
+enum FeedUiState {
+    Loading
+    Success(List<Rc<String>>)
+    Error(String, Rc<() -> Unit>)
+}
+
+struct FeedViewModel {
+    val number: Int
+    val repository: Rc<PostsRepository>
+    val uiState: MutableState<FeedUiState> = mutableStateOf(FeedUiState.Loading)
+    var started: Bool = false
+}
+
+// Instrumentation, not app code: says when the object is freed.
+operator mut fun FeedViewModel.drop() {
+    println("freed FeedViewModel $number")
+}
+
+fun refresh(viewModel: &Rc<FeedViewModel>) {
+    val result = viewModel.repository.loadPosts()
+    when (result) {
+        LoadResult.Loaded(val posts) -> viewModel.uiState.value = FeedUiState.Success(posts)
+        LoadResult.Failed(val message) -> {
+            val self = viewModel.clone()
+            viewModel.uiState.value = FeedUiState.Error(message, Rc({ refresh(self) }))
+        }
+    }
+}
+
+// `init { refresh() }`: in Kotlin the load is a coroutine that ends after the composition, so
+// here the screen starts it in a side effect, once.
+fun start(viewModel: &Rc<FeedViewModel>) {
+    if (!viewModel.started) {
+        viewModel.started = true
+        refresh(viewModel)
+    }
+}
+
+// The retry callback of the current state, shared, or one that does nothing.
+fun FeedViewModel.retryAction(): Rc<() -> Unit> = when (uiState.value) {
+    FeedUiState.Error(_, val onRetry) -> onRetry.clone()
+    else -> Rc({})
+}
+
+compose fun FeedScreen(number: Int) {
+    // viewModel { FeedViewModel(repository) }
+    val viewModel = remember { Rc(FeedViewModel(number, Rc(PostsRepository()))) }.clone()
+    SideEffect { start(viewModel) }
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (viewModel.uiState.value) {
+            FeedUiState.Loading -> Text("Loading")
+            FeedUiState.Success(val posts) -> {
+                for (post in posts) {
+                    Text(post.clone())
+                }
+            }
+            FeedUiState.Error(val message, _) -> {
+                Text(message.clone())
+                Button(
+                    onClick = {
+                        val onRetry = viewModel.retryAction()
+                        onRetry()
+                    },
+                ) {
+                    Text("Retry")
+                }
+            }
+        }
+    }
+}
+
+// The shell: a window whose screen is opened and closed.
+compose fun App() {
+    val open = remember { mutableStateOf(false) }
+    val visits = remember { mutableStateOf(0) }
+    Column {
+        Button(
+            onClick = {
+                if (!open.value) {
+                    visits.value += 1
+                }
+                open.value = !open.value
+            },
+        ) {
+            Text(if (open.value) "Close" else "Open")
+        }
+        if (open.value) {
+            FeedScreen(visits.value)
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Feed", width = 480, height = 640) { App() }
+}

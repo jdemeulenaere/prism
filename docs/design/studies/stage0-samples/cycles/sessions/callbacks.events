@@ -1,0 +1,21 @@
+# entry: ../callbacks.prism
+# Opens the screen, adds two notes through the stored callbacks, clears them, adds one, and
+# closes the screen; then a second visit.
+click "Open"
+click textfield
+type "one"
+click "Add"
+click textfield
+type "two"
+click "Add"
+dump tree
+click "Clear"
+click textfield
+type "three"
+click "Add"
+click "Close"
+click "Open"
+click textfield
+type "four"
+click "Add"
+click "Close"

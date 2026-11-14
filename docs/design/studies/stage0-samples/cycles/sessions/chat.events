@@ -1,0 +1,18 @@
+# entry: ../chat.prism
+# The chat as `viewModel { }` scopes it: two messages arrive, one is sent, the info screen
+# is shown, and the screen is closed, which clears its store. A tick after that reaches
+# nobody. Then a second visit.
+click "Open"
+click "Tick"
+click "Tick"
+click textfield
+type "hello"
+click "Send"
+click "Info"
+dump tree
+click "Back"
+click "Close"
+click "Tick"
+click "Open"
+click "Tick"
+click "Close"
