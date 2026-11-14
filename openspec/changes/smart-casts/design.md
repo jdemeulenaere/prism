@@ -11,6 +11,8 @@ See `proposal.md` for the motivation. What the code does today:
 - **Jumps have type `Nothing`**, but a block that ends with one has type `Unit` (`check_block`), so "this branch exits" cannot be read from a branch's type.
 - **Library facts travel as flags.** `@Keeper`, `@DrivesComposition`, `@TrackCaller` and `@ObservableRead` are argument-free annotations, library-only (`E3002`), recorded on ABI entries and hashed (`prism_abi::ExportedSymbol`).
 
+File names: the checker is being split from `checker.rs` into files under `checker/` while this is written; the names above are those of the split, and the function names are the reference.
+
 Constraints: the memory model is being replaced ([`memory-model.md`](../../../docs/design/memory-model.md)), so nothing here extends the borrow checker, the field guard, keepers or durability; the new node is given to them as a step they already know. `throw`, `!!`, `is`, classes and nullable receivers do not exist yet.
 
 Baselines assumed: `kotlin-spellings` and `kotlin-format` have landed; `object-headers` is landing; `numeric-tower`, `packages-and-imports` and `uniform-words` are proposed. None changes what this design relies on. `uniform-words` takes `E4039`, so this change takes `E4040`; the first task reconciles.
@@ -90,7 +92,7 @@ The lists are linked through one arena, so `&&` and `||` concatenate in constant
 - **Where it is not.** The place an assignment replaces (`x = v`) and the operand of `&mut` keep the declared type: `assignment_target`'s binding arm and `infer_unary_op`'s `BorrowMut` arm build their top place with narrowing off. Their bases are read as usual, so `u.count = 1` works under a fact about `u`.
 - **MIR** lowers it to `place.project(Projection::Payload)` (`build/place.rs`), with no test: the chain machinery of `lower_payload` is not involved.
 - **Dump:** `smart cast` over its operand, with the node's type.
-- **Validation** (`prism_typed_tree::validate`): the operand is a place, its type is a nullable of the node's type, and it is not inside the chain of its own nullable.
+- **Validation** (`prism_typed_tree::validate`): the operand is a place and its type is the nullable of the node's type. No chain is needed around it, and it may stand inside one (`s?.at(s.length)`).
 
 `is` facts reuse the node: an operand of a supertype, lowered as a pointer of the narrower type.
 
@@ -160,7 +162,7 @@ A loop body may run again, so a fact from before the loop about a local the loop
 - **A read inside a loop that a fact from before the loop narrows is provisional** when the fact's root is a local. Each entry records the loop depth it was written at; the read is added to the list of the outermost loop entered since. At that loop's end, the read stands if the local's last write is older than the loop's start (one comparison), and is `E4040` otherwise, labelled at the write.
 - A `while` condition is checked in the loop's scope, and its true list holds in the body. After a `while` that no `break` leaves, its false list holds: `while (x == null) { x = next() }` proves `x`. A `do`/`while` condition is checked in the body's scope when no `continue` targets the loop, else in a scope of its own; the same rule applies after it.
 - Facts written in the body die with its scope. The body's writes are merged into the parent, since the body may have run.
-- A branch that exits inside a loop may be a `break` or a `continue`, whose writes reach the code after the loop: its writes scope is merged into the loop's, not dropped. The loop's writes are hidden from the rest of the body and merged into the parent at the loop's end.
+- A branch that exits inside a loop may be a `break` or a `continue`, whose writes reach the code after the loop. Its writes are not dropped: they are merged into a scope the loop keeps for them, which stays hidden from the rest of the body (the path that continues did not run them) and is merged into the parent at the loop's end.
 
 - *Compile time:* constant per provisional read and per loop; no scan of a loop body before it is checked.
 - *Rejected:* a syntactic scan of each loop body for assigned names before checking it (each statement scanned once per enclosing loop, or a pre-pass over every body of every file to avoid that); refusing every fact about a `var` local inside loops (rejects `while (node != null) { use(node.value); node = node.next }`'s sibling forms where the test is before the loop).
