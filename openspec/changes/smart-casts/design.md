@@ -130,7 +130,7 @@ So the pass costs `O(N α(N))` for facts that no assignment ends, which is every
 - *Compile time:* as proved; no allocation per branch beyond two scope records.
 - *Rejected:*
   - *A persistent map per program point* (Kotlin's and TypeScript's shape): `O(log n)` per operation and a merge proportional to the smaller map at best, with allocation per update.
-  - *A journaled map, undone at each branch end.* Simple, and enough for most code, but a fact that outlives `k` nested `if`s through exits is rewritten `k` times, and an assignment in a branch is re-applied at every enclosing join: both are steps proportional to nesting depth, which `compile_timing` holds to linear growth. It is kept as the reference the differential test compares with (D13).
+  - *A journaled map, undone at each branch end.* Simple, and enough for most code, but a fact that outlives `k` nested `if`s through exits is rewritten `k` times, and an assignment in a branch is re-applied at every enclosing join: both are steps proportional to nesting depth, which `compile_timing` holds to linear growth.
   - *Deferring all narrowing to a pass over the typed tree.* Types must be known when each expression is checked.
 
 ### D5. Assignments: a local's facts end where the assignment can be seen

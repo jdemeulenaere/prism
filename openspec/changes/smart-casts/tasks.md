@@ -42,7 +42,7 @@ No behaviour changes: nothing builds the node yet.
 
 ## 7. Timing (D13)
 
-- [ ] 7.1 Add the shapes `smart-cast-paths`, `smart-cast-nesting` (with `DEPTHS`, in `LINEAR_DEPTH`) and `smart-cast-assignments` to `crates/prism-cli/tests/compile_timing.rs`. Run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first), record the three shapes' `type` times and growth in `design.md`, and the `type` time of `many-statements`, `sequential-ifs` and `nested-blocks` before (at the commit before group 3) and after, which must not differ by more than the run-to-run noise.
+- [ ] 7.1 Add the shapes `smart-cast-paths`, `smart-cast-nesting` (with `DEPTHS`, in `LINEAR_DEPTH`) and `smart-cast-assignments` to `crates/prism-cli/tests/compile_timing.rs`. They are the tests of the scenarios "Many paths", "Deep nesting" and "Assigned locals". Run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first), record the three shapes' `type` times and growth in `design.md`, and the `type` time of `many-statements`, `sequential-ifs` and `nested-blocks` before (at the commit before group 3) and after, which must not differ by more than the run-to-run noise.
 - [ ] 7.2 Run the differential test of 3.1 with its full generator (assignments, loops, lambdas, `when`, exits) at 10,000 seeds once, record the count in `design.md`, and leave 500 seeds in `cargo test`.
 
 ## 8. Documents and final checks
