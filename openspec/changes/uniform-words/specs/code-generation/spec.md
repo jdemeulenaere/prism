@@ -134,6 +134,8 @@ Checking, lowering and compiling conversions to `Any`, type tests, casts and com
 - **WHEN** `compile_timing`'s `word-coercions` shape generates files of 256, 1,024 and 4,096 functions, each boxing a `Boolean`, a `Char` and a `Double`, testing and casting an `Any` parameter to each of them, comparing two words and cloning one, and runs under `PRISM_ASSERT_TIMING=1`
 - **THEN** each stage of at least 5 ms grows at most x4.6 per x4
 
+## MODIFIED Requirements
+
 ### Requirement: The Object Layout Is a Crate of Its Own
 The object header, the count word's constants, the type descriptor, the creation-site record, the runtime table and the word's constants and type ids MUST be `#[repr(C)]` types and constants of one crate, `prism-object`, that depends on nothing and exports the layout's version number, which MUST change whenever one of them changes incompatibly. Generated code, the runtime crates and foreign libraries MUST take the layout from that crate alone.
 
