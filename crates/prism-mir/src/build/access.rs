@@ -354,6 +354,7 @@ impl Builder<'_> {
                 }
                 ExpressionKind::Deref { pointer } => pending.push(*pointer),
                 ExpressionKind::NonNullPayload { nullable } => pending.push(*nullable),
+                ExpressionKind::SmartCast { place } => pending.push(*place),
                 ExpressionKind::Call(call) => {
                     self.extended_accesses.insert(id, scope);
                     // A borrowed receiver's accesses last as long as the result that may
@@ -405,6 +406,7 @@ impl Builder<'_> {
                     id = *base
                 }
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
+                ExpressionKind::SmartCast { place } => id = *place,
                 ExpressionKind::Deref { pointer } => {
                     if matches!(
                         self.expression(*pointer).ty,

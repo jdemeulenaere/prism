@@ -4,7 +4,8 @@
 //!
 //! - **Places** (D5 of `typed-tree`). [`ExpressionKind::Local`], [`ExpressionKind::TopLevelValue`],
 //!   [`ExpressionKind::Field`], [`ExpressionKind::Deref`], [`ExpressionKind::Index`],
-//!   [`ExpressionKind::NonNullPayload`] and [`ExpressionKind::Temporary`] are places. A place
+//!   [`ExpressionKind::NonNullPayload`], [`ExpressionKind::SmartCast`] and
+//!   [`ExpressionKind::Temporary`] are places. A place
 //!   whose value is consumed is wrapped in [`ExpressionKind::Move`] or [`ExpressionKind::Copy`];
 //!   a place anywhere else is read in place. The operand of a move, copy, borrow, field or index,
 //!   and an assignment's target, is always a place.
@@ -372,6 +373,11 @@ pub enum ExpressionKind {
     /// The payload of `nullable`, which leaves the innermost enclosing chain with `null` when
     /// `nullable` is `null` (D7). A place when `nullable` is one.
     NonNullPayload { nullable: ExpressionId },
+    /// The place `place` read at the type the checker's facts prove for it (D3 of
+    /// `smart-casts`): for a null fact, a place of type `T?` read as `T`, with no test. A place,
+    /// since its operand is one: a move, a copy or a borrow of it is one of the value it
+    /// narrows.
+    SmartCast { place: ExpressionId },
     /// `value` evaluated into storage that lives until the end of the enclosing statement.
     Temporary { value: ExpressionId },
 
@@ -508,6 +514,7 @@ impl ExpressionKind {
                 | ExpressionKind::Deref { .. }
                 | ExpressionKind::Index { .. }
                 | ExpressionKind::NonNullPayload { .. }
+                | ExpressionKind::SmartCast { .. }
                 | ExpressionKind::Temporary { .. }
                 | ExpressionKind::Error { .. }
         )
@@ -528,6 +535,7 @@ impl ExpressionKind {
             ExpressionKind::Deref { pointer } => vec![*pointer],
             ExpressionKind::Index { base, index } => vec![*base, *index],
             ExpressionKind::NonNullPayload { nullable } => vec![*nullable],
+            ExpressionKind::SmartCast { place } => vec![*place],
             ExpressionKind::Temporary { value }
             | ExpressionKind::Coerce { value, .. }
             | ExpressionKind::Move { place: value }

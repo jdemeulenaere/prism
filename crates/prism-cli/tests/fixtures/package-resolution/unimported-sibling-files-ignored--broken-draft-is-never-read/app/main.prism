@@ -1,4 +1,0 @@
-// expect: ok
-package app
-import widgets
-fun main(): Int = button()

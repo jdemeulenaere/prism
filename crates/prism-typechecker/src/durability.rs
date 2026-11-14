@@ -407,6 +407,7 @@ impl Walk<'_> {
                 loop {
                     match &body.expressions[value].kind {
                         ExpressionKind::Coerce { value: inner, .. }
+                        | ExpressionKind::SmartCast { place: inner }
                         | ExpressionKind::Move { place: inner } => value = *inner,
                         ExpressionKind::Closure { captures, .. } => {
                             self.content_captures.insert(
@@ -502,6 +503,8 @@ impl Walk<'_> {
             ExpressionKind::Copy { place } | ExpressionKind::Move { place } => {
                 self.value_origin(*place)
             }
+            // A narrowed optional reference points where the nullable holding it does.
+            ExpressionKind::SmartCast { place } => self.value_origin(*place),
             ExpressionKind::Literal(prism_ast::Literal::Null)
             | ExpressionKind::TopLevelValue(_) => Ok(()),
             ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
@@ -628,6 +631,12 @@ impl Walk<'_> {
                     steps.push((None, None));
                     current = *nullable;
                 }
+                // A narrowed place is the payload of its nullable, a step like a payload's
+                // (D10 of `smart-casts`).
+                ExpressionKind::SmartCast { place } => {
+                    steps.push((None, None));
+                    current = *place;
+                }
                 ExpressionKind::Deref { pointer } => match self.ty(*pointer) {
                     Type::Heap(_) => {
                         steps.push((None, None));
@@ -687,7 +696,9 @@ impl Walk<'_> {
             ExpressionKind::Coerce { value, .. } | ExpressionKind::Temporary { value } => {
                 self.held(*value)
             }
-            ExpressionKind::Copy { place } | ExpressionKind::Move { place } => self.held(*place),
+            ExpressionKind::Copy { place }
+            | ExpressionKind::Move { place }
+            | ExpressionKind::SmartCast { place } => self.held(*place),
             ExpressionKind::Local(local) => match &self.origins[local.0 as usize] {
                 Origin::Durable | Origin::HoldsDurable => Ok(()),
                 Origin::NotDurable(step) => Err(step.clone()),
@@ -773,7 +784,9 @@ impl Walk<'_> {
         loop {
             match self.kind(current) {
                 ExpressionKind::Coerce { value, .. } => current = *value,
-                ExpressionKind::Borrow { place, .. } => current = *place,
+                ExpressionKind::Borrow { place, .. } | ExpressionKind::SmartCast { place } => {
+                    current = *place
+                }
                 ExpressionKind::Local(local) => {
                     return Step::new(
                         self.span(current),
@@ -792,9 +805,9 @@ impl Walk<'_> {
             ExpressionKind::Coerce { value, .. } | ExpressionKind::Temporary { value } => {
                 self.held_function(*value)
             }
-            ExpressionKind::Copy { place } | ExpressionKind::Move { place } => {
-                self.held_function(*place)
-            }
+            ExpressionKind::Copy { place }
+            | ExpressionKind::Move { place }
+            | ExpressionKind::SmartCast { place } => self.held_function(*place),
             ExpressionKind::Closure { captures, .. } => {
                 for capture in captures {
                     if let Origin::NotDurable(_) = &self.origins[capture.local.0 as usize] {
@@ -877,6 +890,7 @@ impl Walk<'_> {
             | ExpressionKind::Borrow { place: value, .. }
             | ExpressionKind::Copy { place: value }
             | ExpressionKind::Move { place: value }
+            | ExpressionKind::SmartCast { place: value }
             | ExpressionKind::Deref { pointer: value } => self.text(*value),
             ExpressionKind::Local(local) => Some(self.local_name(*local)),
             ExpressionKind::Field { base, name, .. } => {

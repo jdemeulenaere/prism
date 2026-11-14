@@ -235,6 +235,7 @@ impl Builder<'_> {
             | ExpressionKind::Deref { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::NonNullPayload { .. }
+            | ExpressionKind::SmartCast { .. }
             | ExpressionKind::Temporary { .. } => unreachable!("places are handled above"),
         }
     }
@@ -277,7 +278,9 @@ impl Builder<'_> {
                 );
                 Self::deref(Place::local(pointer))
             }
-            ExpressionKind::Field { .. } | ExpressionKind::Deref { .. } => self.chain_place(id),
+            ExpressionKind::Field { .. }
+            | ExpressionKind::Deref { .. }
+            | ExpressionKind::SmartCast { .. } => self.chain_place(id),
             ExpressionKind::Index { base, index } => {
                 let index = *index;
                 let base = self.place(*base);
@@ -328,6 +331,12 @@ impl Builder<'_> {
                 ExpressionKind::Deref { pointer } => {
                     projections.push(Projection::Deref);
                     current = *pointer;
+                }
+                // The payload of the nullable place, with no test: the checker proved it is
+                // there (D3 of `smart-casts`).
+                ExpressionKind::SmartCast { place } => {
+                    projections.push(Projection::Payload);
+                    current = *place;
                 }
                 _ => break,
             }
@@ -459,6 +468,7 @@ impl Builder<'_> {
             ExpressionKind::Field { base: value, .. }
             | ExpressionKind::Deref { pointer: value }
             | ExpressionKind::NonNullPayload { nullable: value }
+            | ExpressionKind::SmartCast { place: value }
             | ExpressionKind::Temporary { value }
             | ExpressionKind::Move { place: value }
             | ExpressionKind::Copy { place: value }
@@ -518,6 +528,7 @@ impl Builder<'_> {
         loop {
             match &self.expression(current).kind {
                 ExpressionKind::Field { base, .. } => current = *base,
+                ExpressionKind::SmartCast { place } => current = *place,
                 ExpressionKind::Deref { pointer } => {
                     pointers.extend(self.place_path(*pointer));
                     current = *pointer;
@@ -551,6 +562,11 @@ impl Builder<'_> {
             ExpressionKind::Deref { pointer } => {
                 let (local, mut steps) = self.place_path(*pointer)?;
                 steps.push(Projection::Deref);
+                Some((local, steps))
+            }
+            ExpressionKind::SmartCast { place } => {
+                let (local, mut steps) = self.place_path(*place)?;
+                steps.push(Projection::Payload);
                 Some((local, steps))
             }
             _ => None,
@@ -1040,6 +1056,7 @@ impl Builder<'_> {
             ExpressionKind::Field { base, .. } => self.indexes(*base),
             ExpressionKind::Deref { pointer } => self.indexes(*pointer),
             ExpressionKind::NonNullPayload { nullable } => self.indexes(*nullable),
+            ExpressionKind::SmartCast { place } => self.indexes(*place),
             _ => false,
         }
     }

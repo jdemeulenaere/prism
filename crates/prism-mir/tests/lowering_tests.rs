@@ -305,3 +305,162 @@ fn a_destructuring_that_misses_a_part_or_mistypes_a_target_is_reported() {
         mistyped
     );
 }
+
+/// A file `main` with one function `f(s: <ty>?): <ret>` whose body is built by `value` from the
+/// read of `s`, a node of type `<ty>?`: a hand-built tree, since no source builds a smart cast
+/// before the checker's flow pass does (D3 and D14 of `smart-casts`).
+fn narrowed_file(
+    ty: prism_typed_tree::Type,
+    ret: prism_typed_tree::Type,
+    value: impl FnOnce(
+        &mut prism_typed_tree::Body,
+        prism_typed_tree::ExpressionId,
+    ) -> prism_typed_tree::ExpressionId,
+) -> prism_typed_tree::TypedFile {
+    use prism_ast::{Span, Visibility};
+    use prism_typed_tree::*;
+    let path = DeclarationPath::new("main", "f");
+    let mut body = Body::new(path.clone());
+    let s = body.locals.alloc(Local {
+        name: "s".to_string(),
+        ty: ty.clone().nullable(),
+        mutable: false,
+        kind: LocalKind::Parameter,
+        parameter_kind: ParameterKind::Plain,
+        span: Span::dummy(),
+    });
+    body.parameters.push(s);
+    body.defaults.push(None);
+    let read = body.expressions.alloc(Expression {
+        kind: ExpressionKind::Local(s),
+        ty: ty.clone().nullable(),
+        span: Span::dummy(),
+    });
+    let cast = body.expressions.alloc(Expression {
+        kind: ExpressionKind::SmartCast { place: read },
+        ty: ty.clone(),
+        span: Span::dummy(),
+    });
+    let value = value(&mut body, cast);
+    body.value = Some(value);
+    let mut bodies = Arena::new();
+    let body = bodies.alloc(body);
+    TypedFile {
+        module: "main".to_string(),
+        package: None,
+        items: vec![Item::Function(FunctionItem {
+            path,
+            visibility: Visibility::Private,
+            is_compose: false,
+            explicit_groups: false,
+            type_parameters: Vec::new(),
+            receiver: None,
+            context: None,
+            parameters: vec![("s".to_string(), ty.nullable())],
+            default_inputs: vec![prism_ast::DefaultInputs::ALL],
+            return_type: ret,
+            body,
+            span: Span::dummy(),
+        })],
+        bodies,
+        types: TypeTable::with_builtins(),
+        externals: Vec::new(),
+        tracked: Default::default(),
+    }
+}
+
+/// The dump of the hand-built `tree`, which must be a valid tree and lower to valid MIR.
+fn narrowed_mir(tree: &prism_typed_tree::TypedFile) -> String {
+    assert_eq!(tree.validate(true), Vec::<String>::new());
+    let mir = prism_mir::lower_file(tree);
+    let violations = mir.validate();
+    assert!(
+        violations.is_empty(),
+        "{}\n{}",
+        violations.join("\n"),
+        mir.dump()
+    );
+    mir.dump()
+}
+
+#[test]
+fn a_narrowed_read_borrows_the_payload_without_a_switch() {
+    use prism_ast::Span;
+    use prism_typed_tree::*;
+    let shared = Type::Reference {
+        mutable: false,
+        inner: Box::new(Type::String),
+    };
+    // `val r: &String = &s; 0`, where `s` is read through a smart cast.
+    let tree = narrowed_file(Type::String, Type::Int, |body, cast| {
+        let borrow = body.expressions.alloc(Expression {
+            kind: ExpressionKind::Borrow {
+                mutable: false,
+                origin: BorrowOrigin::Written,
+                place: cast,
+            },
+            ty: shared.clone(),
+            span: Span::dummy(),
+        });
+        let r = body.locals.alloc(Local {
+            name: "r".to_string(),
+            ty: shared.clone(),
+            mutable: false,
+            kind: LocalKind::Let,
+            parameter_kind: ParameterKind::Plain,
+            span: Span::dummy(),
+        });
+        let statement = body.statements.alloc(Statement {
+            kind: StatementKind::Let {
+                local: r,
+                initializer: borrow,
+            },
+            span: Span::dummy(),
+        });
+        let zero = body.expressions.alloc(Expression {
+            kind: ExpressionKind::Literal(prism_ast::Literal::Int(0)),
+            ty: Type::Int,
+            span: Span::dummy(),
+        });
+        body.expressions.alloc(Expression {
+            kind: ExpressionKind::Block {
+                statements: vec![statement],
+                tail: Some(zero),
+                close_brace: Span::dummy(),
+            },
+            ty: Type::Int,
+            span: Span::dummy(),
+        })
+    });
+    let dump = narrowed_mir(&tree);
+    assert!(dump.contains("= &(_1 as payload)"), "{}", dump);
+    // The checker proved the fact: nothing tests the nullable.
+    assert!(!dump.contains("switch"), "{}", dump);
+}
+
+#[test]
+fn a_narrowed_move_moves_the_payload() {
+    use prism_ast::Span;
+    use prism_typed_tree::*;
+    let tree = narrowed_file(Type::String, Type::String, |body, cast| {
+        body.expressions.alloc(Expression {
+            kind: ExpressionKind::Move { place: cast },
+            ty: Type::String,
+            span: Span::dummy(),
+        })
+    });
+    let dump = narrowed_mir(&tree);
+    assert!(dump.contains("_0 = move (_1 as payload)"), "{}", dump);
+    assert!(!dump.contains("switch"), "{}", dump);
+
+    // A `Copy` payload is copied.
+    let tree = narrowed_file(Type::Int, Type::Int, |body, cast| {
+        body.expressions.alloc(Expression {
+            kind: ExpressionKind::Copy { place: cast },
+            ty: Type::Int,
+            span: Span::dummy(),
+        })
+    });
+    let dump = narrowed_mir(&tree);
+    assert!(dump.contains("_0 = copy (_1 as payload)"), "{}", dump);
+}

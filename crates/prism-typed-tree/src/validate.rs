@@ -293,13 +293,17 @@ impl Validator<'_> {
     }
 
     /// Reports `id` when it is not a place. The payload of a nullable is a place only when the
-    /// nullable is one.
+    /// nullable is one, and a smart cast only when its operand is.
     fn expect_place(&mut self, id: ExpressionId, role: &str) {
         if let Some(expression) = self.body.expressions.get(id) {
             match &expression.kind {
                 ExpressionKind::NonNullPayload { nullable } => {
                     let nullable = *nullable;
                     self.expect_place(nullable, role);
+                }
+                ExpressionKind::SmartCast { place } => {
+                    let place = *place;
+                    self.expect_place(place, role);
                 }
                 kind if !kind.is_place() => {
                     let message = format!("{} (node {}) is not a place", role, id.0);
@@ -607,6 +611,20 @@ impl Validator<'_> {
                     self.report(format!("payload {} outside a chain", id.0));
                 }
                 self.expression(*nullable);
+            }
+            ExpressionKind::SmartCast { place } => {
+                // A smart cast needs no chain around it: the checker proved its fact (D3 of
+                // `smart-casts`). Its operand is the nullable place it reads the payload of.
+                self.expression(*place);
+                self.expect_place(*place, "smart cast operand");
+                // A temporary holds a value, not a place a fact was proved about.
+                if matches!(self.kind(*place), Some(ExpressionKind::Temporary { .. })) {
+                    self.report(format!("smart cast {} of a temporary", id.0));
+                }
+                if matches!(ty, Type::Nullable(_)) {
+                    self.report(format!("smart cast {} to a nullable type", id.0));
+                }
+                self.expect_type(*place, &ty.clone().nullable(), "smart cast operand");
             }
             ExpressionKind::Temporary { value } => {
                 self.expression(*value);
@@ -1777,6 +1795,147 @@ mod tests {
         let found = violations(&file);
         assert!(
             found.iter().any(|v| v.contains("is not a place")),
+            "{:?}",
+            found
+        );
+    }
+
+    /// The body of `addition_file` with a nullable parameter `s: Int?`, returning the binding
+    /// and a read of it.
+    fn nullable_parameter(body: &mut Body) -> (LocalId, ExpressionId) {
+        let local = body.locals.alloc(Local {
+            name: "s".to_string(),
+            ty: Type::Int.nullable(),
+            mutable: false,
+            kind: LocalKind::Let,
+            parameter_kind: ParameterKind::Plain,
+            span: Span::dummy(),
+        });
+        let read = add(body, ExpressionKind::Local(local), Type::Int.nullable());
+        (local, read)
+    }
+
+    /// Replaces the body's value by a block declaring `s` and having `value` as its tail.
+    fn block_with_local(body: &mut Body, local: LocalId, value: ExpressionId) {
+        let initializer = add(
+            body,
+            ExpressionKind::Literal(Literal::Null),
+            Type::Int.nullable(),
+        );
+        let statement = body.statements.alloc(Statement {
+            kind: StatementKind::Let { local, initializer },
+            span: Span::dummy(),
+        });
+        let discarded = body.value.unwrap();
+        let old = body.statements.alloc(Statement {
+            kind: StatementKind::Expression { value: discarded },
+            span: Span::dummy(),
+        });
+        let block = add(
+            body,
+            ExpressionKind::Block {
+                statements: vec![statement, old],
+                tail: Some(value),
+                close_brace: Span::dummy(),
+            },
+            Type::Int,
+        );
+        body.value = Some(block);
+    }
+
+    #[test]
+    fn a_well_formed_smart_cast_has_no_violation() {
+        let mut file = file();
+        let body = body(&mut file);
+        let (local, read) = nullable_parameter(body);
+        // No chain is open around it.
+        let cast = add(body, ExpressionKind::SmartCast { place: read }, Type::Int);
+        let copy = add(body, ExpressionKind::Copy { place: cast }, Type::Int);
+        block_with_local(body, local, copy);
+        assert_eq!(violations(&file), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_smart_cast_of_a_value_is_reported() {
+        let mut file = file();
+        let body = body(&mut file);
+        let (local, _unused) = nullable_parameter(body);
+        let null = add(
+            body,
+            ExpressionKind::Literal(Literal::Null),
+            Type::Int.nullable(),
+        );
+        let cast = add(body, ExpressionKind::SmartCast { place: null }, Type::Int);
+        let copy = add(body, ExpressionKind::Copy { place: cast }, Type::Int);
+        block_with_local(body, local, copy);
+        let found = violations(&file);
+        assert!(
+            found
+                .iter()
+                .any(|v| v.contains("smart cast operand") && v.contains("is not a place")),
+            "{:?}",
+            found
+        );
+    }
+
+    #[test]
+    fn a_smart_cast_whose_types_do_not_relate_is_reported() {
+        let mut file = file();
+        let body = body(&mut file);
+        let (local, read) = nullable_parameter(body);
+        // An `Int?` read as a `String`.
+        let cast = add(body, ExpressionKind::SmartCast { place: read }, Type::String);
+        let zero = add(body, ExpressionKind::Literal(Literal::Int(0)), Type::Int);
+        let statement = body.statements.alloc(Statement {
+            kind: StatementKind::Expression { value: cast },
+            span: Span::dummy(),
+        });
+        let block = add(
+            body,
+            ExpressionKind::Block {
+                statements: vec![statement],
+                tail: Some(zero),
+                close_brace: Span::dummy(),
+            },
+            Type::Int,
+        );
+        block_with_local(body, local, block);
+        let found = violations(&file);
+        assert!(
+            found
+                .iter()
+                .any(|v| v.contains("smart cast operand") && v.contains("slot expects String?")),
+            "{:?}",
+            found
+        );
+
+        // And one that does not narrow at all.
+        let mut file = self::file();
+        let body = self::body(&mut file);
+        let (local, read) = nullable_parameter(body);
+        let cast = add(
+            body,
+            ExpressionKind::SmartCast { place: read },
+            Type::Int.nullable(),
+        );
+        let statement = body.statements.alloc(Statement {
+            kind: StatementKind::Expression { value: cast },
+            span: Span::dummy(),
+        });
+        let zero = add(body, ExpressionKind::Literal(Literal::Int(0)), Type::Int);
+        let block = add(
+            body,
+            ExpressionKind::Block {
+                statements: vec![statement],
+                tail: Some(zero),
+                close_brace: Span::dummy(),
+            },
+            Type::Int,
+        );
+        block_with_local(body, local, block);
+        let found = violations(&file);
+        assert!(
+            found.iter().any(|v| v.contains("to a nullable type")),
             "{:?}",
             found
         );

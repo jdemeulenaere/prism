@@ -283,6 +283,7 @@ impl Printer<'_> {
             ExpressionKind::Deref { .. } => "deref".to_string(),
             ExpressionKind::Index { .. } => "index".to_string(),
             ExpressionKind::NonNullPayload { .. } => "payload".to_string(),
+            ExpressionKind::SmartCast { .. } => "smart cast".to_string(),
             ExpressionKind::Temporary { .. } => "temporary".to_string(),
             ExpressionKind::Move { .. } => "move".to_string(),
             ExpressionKind::Copy { .. } => "copy".to_string(),
@@ -480,6 +481,7 @@ impl Printer<'_> {
                 self.expression(*index, depth, "index");
             }
             ExpressionKind::NonNullPayload { nullable } => self.expression(*nullable, depth, ""),
+            ExpressionKind::SmartCast { place } => self.expression(*place, depth, ""),
             ExpressionKind::Temporary { value } => self.expression(*value, depth, ""),
             ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
                 self.expression(*place, depth, "")

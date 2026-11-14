@@ -455,6 +455,7 @@ impl Builder<'_> {
                             | ExpressionKind::Index { base, .. } => *base,
                             ExpressionKind::Deref { pointer } => *pointer,
                             ExpressionKind::NonNullPayload { nullable } => *nullable,
+                            ExpressionKind::SmartCast { place } => *place,
                             _ => break,
                         };
                         count += 1;
@@ -833,6 +834,7 @@ impl Builder<'_> {
                     id = base
                 }
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
+                ExpressionKind::SmartCast { place } => id = place,
                 ExpressionKind::Temporary { .. } => return Some(id),
                 _ => return None,
             }

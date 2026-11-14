@@ -403,6 +403,8 @@ impl<'a> Graph<'a> {
             match &self.body.expressions[place].kind {
                 ExpressionKind::Local(local) => break *local,
                 ExpressionKind::Field { base, .. } => place = *base,
+                // A compound assignment of a narrowed binding writes the binding.
+                ExpressionKind::SmartCast { place: narrowed } => place = *narrowed,
                 _ => return,
             }
         };
@@ -488,11 +490,22 @@ impl<'a> Graph<'a> {
                 }
             }
             ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
-                if let ExpressionKind::Local(local) = self.body.expressions[*place].kind {
+                // A narrowed binding holds the function value its nullable holds.
+                let mut place = *place;
+                while let ExpressionKind::SmartCast { place: narrowed } =
+                    &self.body.expressions[place].kind
+                {
+                    place = *narrowed;
+                }
+                if let ExpressionKind::Local(local) = self.body.expressions[place].kind {
                     if self.holds_function(local) {
                         out.push((local.0 as usize, expression.span));
                     }
                 }
+            }
+            ExpressionKind::SmartCast { place } => {
+                let place = *place;
+                self.tops(place, out)
             }
             ExpressionKind::Coerce { value, .. } | ExpressionKind::Temporary { value } => {
                 let value = *value;
@@ -535,9 +548,9 @@ impl<'a> Graph<'a> {
     fn unwrapped(&self, mut id: ExpressionId) -> ExpressionId {
         loop {
             match &self.body.expressions[id].kind {
-                ExpressionKind::Coerce { value, .. } | ExpressionKind::Move { place: value } => {
-                    id = *value
-                }
+                ExpressionKind::Coerce { value, .. }
+                | ExpressionKind::Move { place: value }
+                | ExpressionKind::SmartCast { place: value } => id = *value,
                 _ => return id,
             }
         }
@@ -753,6 +766,10 @@ impl<'a> Graph<'a> {
             ExpressionKind::Field { base: child, .. }
             | ExpressionKind::Deref { pointer: child }
             | ExpressionKind::NonNullPayload { nullable: child }
+            // A captured path stops below a smart cast, as at any step that is neither a field
+            // nor a dereference: the closure captures the nullable place and its body applies
+            // the cast to its capture (D10 of `smart-casts`).
+            | ExpressionKind::SmartCast { place: child }
             | ExpressionKind::Temporary { value: child }
             | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::Move { place: child }
@@ -875,6 +892,7 @@ impl<'a> Graph<'a> {
                 }
             }
             ExpressionKind::Deref { .. } => AssignTarget::ThroughReference,
+            ExpressionKind::SmartCast { place } => self.assigned_binding(*place),
             ExpressionKind::Field { base, .. } => {
                 // A field reached through a reference is written through it.
                 let mut base = *base;

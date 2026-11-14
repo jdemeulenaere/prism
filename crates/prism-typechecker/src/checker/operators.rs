@@ -1087,6 +1087,7 @@ impl TypeChecker {
                 }
                 ExpressionKind::Index { base, .. } => id = base,
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
+                ExpressionKind::SmartCast { place } => id = place,
                 ExpressionKind::Deref { .. } => {
                     if optional
                         && !self
@@ -1155,6 +1156,7 @@ impl TypeChecker {
                 }
                 ExpressionKind::Index { base, .. } => id = *base,
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
+                ExpressionKind::SmartCast { place } => id = *place,
                 ExpressionKind::Deref { .. } => {
                     let place = self.builder.accessor_places.get(&id)?;
                     if place.mutable.is_none() {
