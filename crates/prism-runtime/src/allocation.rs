@@ -336,11 +336,16 @@ pub(crate) fn start_tracking(check_allocations: bool) {
     });
     crate::object::clear_objects();
     empty_quarantine();
-    CHECKING.store(check_allocations, Ordering::Relaxed);
-    INSTRUMENTED.store(
-        check_allocations || crate::allocation_counter::is_enabled(),
-        Ordering::Relaxed,
-    );
+    // The check is never on without the instrumented flag, in either order of the two stores:
+    // what takes a plain pooled path knows by that one flag that nothing is recorded
+    // ([`allocate_plain`], [`free_plain`]).
+    if check_allocations {
+        INSTRUMENTED.store(true, Ordering::Relaxed);
+        CHECKING.store(true, Ordering::Relaxed);
+    } else {
+        CHECKING.store(false, Ordering::Relaxed);
+        INSTRUMENTED.store(crate::allocation_counter::is_enabled(), Ordering::Relaxed);
+    }
 }
 
 /// A report of something else still live when `main` returns, which the check writes before
@@ -434,13 +439,37 @@ pub(crate) fn report_check_failure(message: &str) -> ! {
 /// aligned to `alignment`, which [`prism_rt_free`] accepts with the same size.
 #[no_mangle]
 pub extern "C" fn prism_rt_allocate(size: usize, alignment: usize) -> *mut u8 {
-    if is_plain_pooled(size, alignment) {
-        let block = pool::pop_block(size);
-        if !block.is_null() {
-            return block;
-        }
+    let block = allocate_plain(size, alignment);
+    if !block.is_null() {
+        return block;
     }
     allocate(size, alignment)
+}
+
+/// The fast path of [`prism_rt_allocate`] alone: a block of the calling thread's pool for a
+/// request the pool serves with nothing to track or count, or null, with nothing done, for
+/// any other request or when the thread's list is empty. So a block it gives was allocated
+/// with the allocation check off.
+#[inline(always)]
+pub(crate) fn allocate_plain(size: usize, alignment: usize) -> *mut u8 {
+    if is_plain_pooled(size, alignment) {
+        pool::pop_block(size)
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+/// The fast path of [`prism_rt_free`] alone: whether the block went back to the calling
+/// thread's pool with nothing to track or count. False, with nothing done, for any other
+/// request or when the thread's list is full: the caller then frees through
+/// [`prism_rt_free`].
+///
+/// # Safety
+///
+/// As [`prism_rt_free`].
+#[inline(always)]
+pub(crate) unsafe fn free_plain(pointer: *mut u8, size: usize, alignment: usize) -> bool {
+    is_plain_pooled(size, alignment) && pool::push_block(pointer, size)
 }
 
 /// [`prism_rt_allocate`] without its fast path.
@@ -541,7 +570,7 @@ pub unsafe extern "C" fn prism_rt_reallocate(
 /// `alignment`.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_free(pointer: *mut u8, size: usize, alignment: usize) {
-    if is_plain_pooled(size, alignment) && pool::push_block(pointer, size) {
+    if free_plain(pointer, size, alignment) {
         return;
     }
     free(pointer, size, alignment)

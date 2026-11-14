@@ -19,6 +19,13 @@ Destruction of shared values MUST NOT nest. A shared value whose last share is d
 - **WHEN** the declarations of "A share dropped inside a hook waits for the hook's object" are used with `fun main() { val o = Outer(Rc(Noisy("inner"))); println("end") }`, run with `--check-allocations`
 - **THEN** it prints `end`, `drop temp`, `hook` and `drop inner`, and exits with status 0: `o` is not a shared value, so nothing is being destroyed when `make` drops its share
 
+### Requirement: Objects That Need No Drop Are Freed at Once
+An object whose type descriptor has no drop entry runs no code when its last share is dropped: it holds nothing to release and has no hook, so nothing can observe when it goes. The runtime MUST free it before the release that dropped the last share returns, even while another object is being destroyed, and MUST NOT make it wait for that destruction.
+
+#### Scenario: An object without a drop entry is freed at once
+- **WHEN** a Rust test of the runtime releases, under the allocation check, the only reference to an object whose drop entry releases the only reference to an object without a drop entry, and then the only reference to an object with a recording drop entry
+- **THEN** the first of the two is no longer a live allocation when its release returns, inside the holder's drop entry, the second is still live when that entry returns, its own drop entry runs once afterwards, and no allocation is live at the end
+
 ### Requirement: Leaked Objects Are Reported With Their Type and Creation Site
 Under `--check-allocations`, objects still live when `main` returns MUST be listed after the line of live allocations: `allocation check: objects still live at exit: <n>`, then one line per type and creation site, `  <type>, created at <file>:<line>:<column>: <count>`, sorted by type name and then site, at most 20, then `  ... and <k> more`. The site MUST be where the share was constructed, or the call of the `@TrackCaller` function that constructed it.
 

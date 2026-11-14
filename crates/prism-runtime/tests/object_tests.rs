@@ -357,6 +357,150 @@ fn a_reference_taken_during_destruction_does_not_destroy_twice() {
     assert_eq!(prism_runtime::finish(), 0);
 }
 
+/// `execution`, "An object without a drop entry is freed at once": it runs no code when it
+/// dies, so it is freed at once, even inside another object's destruction; one with a drop
+/// entry waits its turn.
+#[test]
+fn an_object_without_a_drop_entry_is_freed_at_once() {
+    /// What was live right after each of the holder's two releases.
+    static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    /// The contents: a reference to an object without a drop entry, then one with.
+    unsafe extern "C" fn drop_holder(value: *mut u8) {
+        let held = value as *const *mut u8;
+        prism_rt_object_release(*held);
+        LIVE.lock()
+            .unwrap()
+            .push(allocation_statistics().live_allocations);
+        prism_rt_object_release(*held.add(1));
+        LIVE.lock()
+            .unwrap()
+            .push(allocation_statistics().live_allocations);
+    }
+    static HOLDER: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_holder),
+        ..TypeDescriptor::new("Holder", 16, 8, [11; 32])
+    };
+    static PLAIN: TypeDescriptor = TypeDescriptor::new("Plain", 8, 8, [12; 32]);
+    static RECORD: TypeDescriptor = recorded("Recorded", 8, 13);
+    let _lock = prism_runtime::test_lock();
+    // With the check and without it: the two take different paths to the allocator.
+    for checked in [true, false] {
+        prism_runtime::start(Vec::new(), checked);
+        DROPS.lock().unwrap().clear();
+        LIVE.lock().unwrap().clear();
+        // SAFETY: the holder holds the only reference to the two others.
+        unsafe {
+            let plain = prism_rt_object_allocate(&PLAIN, std::ptr::null());
+            let recorded = prism_rt_object_allocate(&RECORD, std::ptr::null());
+            let holder = prism_rt_object_allocate(&HOLDER, std::ptr::null());
+            *(holder as *mut *mut u8) = plain;
+            *(holder as *mut *mut u8).add(1) = recorded;
+            // Shared twice, then released: only the last release frees it.
+            prism_rt_object_retain(plain);
+            prism_rt_object_release(plain);
+            assert_eq!(count_word(plain), NEW_COUNT_WORD);
+            prism_rt_object_release(holder);
+        }
+        assert_eq!(drops().len(), 1, "the recorded object's entry ran once");
+        if checked {
+            // The plain object was freed inside the holder's entry; the recorded one, queued,
+            // was still live when the entry returned.
+            assert_eq!(*LIVE.lock().unwrap(), [2, 2]);
+            assert_eq!(allocation_statistics().live_allocations, 0);
+            assert_eq!(prism_runtime::finish(), 0);
+        }
+    }
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// The count field is 47 bits wide. A count that passes it lands in the reserved sign bit,
+/// touches no flag and destroys nothing, and comes back with the releases that balance it:
+/// counting is plain wrapping arithmetic on the word (D2 of `object-headers`). No program can
+/// get there: 2 to the power 47 references need 2 to the power 50 bytes to be held in.
+#[test]
+fn a_count_that_passes_its_field_destroys_nothing() {
+    static RECORD: TypeDescriptor = recorded("Counted", 8, 14);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    let full = ((1u64 << 47) - 1) << 16;
+    let mut object = OwnedObject::new(full | prism_runtime::WEAK_BIT, &RECORD);
+    let reference = object.reference();
+    // SAFETY: the object is the test's own memory, and is never destroyed: its count stays
+    // far above zero.
+    unsafe {
+        prism_rt_object_retain(reference);
+        assert_eq!(count_word(reference), (1 << 63) | prism_runtime::WEAK_BIT);
+        prism_rt_object_retain(reference);
+        prism_rt_object_release(reference);
+        prism_rt_object_release(reference);
+        assert_eq!(count_word(reference), full | prism_runtime::WEAK_BIT);
+        assert_eq!(
+            prism_runtime::reference_count(count_word(reference)),
+            (1 << 47) - 1
+        );
+    }
+    assert!(drops().is_empty());
+    assert_eq!(allocation_statistics().allocations_made, 0);
+}
+
+/// What a holder took with `hold` and never gave back with `unhold` goes with the object when
+/// its other holders release it down to zero: the records are the object's, never those of a
+/// later object, and an `unhold` of a label that holds nothing is a plain release.
+#[test]
+fn held_references_go_with_their_object() {
+    static RECORD: TypeDescriptor = recorded("main::Model", 8, 36);
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("main.prism", 8, 13);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    // SAFETY: the table is a static of the runtime.
+    let table = unsafe { &*prism_runtime::prism_rt_runtime_table() };
+    // A library built for a later table, or for another layout, refuses this one.
+    assert!(table.is_compatible(table.version, table.object_layout));
+    assert!(!table.is_compatible(table.version + 1, table.object_layout));
+    assert!(!table.is_compatible(table.version, table.object_layout + 1));
+    let (store, store_length) = label("todo::Store");
+    let (sync, sync_length) = label("todo::Sync");
+    // SAFETY: each reference taken is given up once, on this thread.
+    unsafe {
+        // Held twice and released with plain releases: out of balance, but counted right.
+        let object = (table.allocate)(&RECORD, &SITE);
+        (table.hold)(object, store, store_length);
+        (table.hold)(object, store, store_length);
+        (table.release)(object);
+        assert!(drops().is_empty(), "the holder keeps it live");
+        assert_eq!(
+            report_lines(),
+            [
+                "allocation check: objects still live at exit: 1",
+                "  main::Model, created at main.prism:8:13: 1",
+                "allocation check: references held by foreign code: 2",
+                "  main::Model, created at main.prism:8:13, held by todo::Store: 2",
+            ]
+        );
+        (table.release)(object);
+        (table.release)(object);
+        assert_eq!(drops().len(), 1, "destroyed with its last reference");
+        assert!(report_lines().is_empty(), "its records went with it");
+
+        // An `unhold` of a label that holds nothing is a release, and removes no other
+        // label's record.
+        let other = (table.allocate)(&RECORD, &SITE);
+        (table.hold)(other, store, store_length);
+        (table.retain)(other);
+        (table.unhold)(other, sync, sync_length);
+        assert_eq!(count_word(other), 2 * ONE_REFERENCE);
+        assert_eq!(
+            report_lines()[3],
+            "  main::Model, created at main.prism:8:13, held by todo::Store: 1"
+        );
+        (table.unhold)(other, store, store_length);
+        (table.release)(other);
+    }
+    assert_eq!(drops().len(), 2);
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
 /// The label of a holder, as a library passes it: the address and length of static text.
 fn label(text: &'static str) -> (*const u8, usize) {
     (text.as_ptr(), text.len())

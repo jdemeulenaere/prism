@@ -573,16 +573,24 @@ unsafe fn free_slow(class: usize, block: *mut u8) {
 #[inline(always)]
 pub(crate) fn pop_block(size: usize) -> *mut u8 {
     let class = size_class(size);
-    CACHE.with(|cache| {
-        let list = &cache.lists[class];
-        let head = list.head.get();
-        if !head.is_null() {
-            // SAFETY: a free block holds the next block of its list in its first word.
-            list.head.set(unsafe { word(head, 0).read() });
-            list.count.set(list.count.get() - 1);
-        }
-        head
-    })
+    // SAFETY: the calling thread's cache, used by this thread alone.
+    let list = unsafe { &(*thread_cache()).lists[class] };
+    let head = list.head.get();
+    if !head.is_null() {
+        // SAFETY: a free block holds the next block of its list in its first word.
+        list.head.set(unsafe { word(head, 0).read() });
+        list.count.set(list.count.get() - 1);
+    }
+    head
+}
+
+/// The calling thread's cache, for the two fast paths. The cache has no destructor and no lazy
+/// initialization, so its address is good for as long as the thread runs, and taking it is a
+/// thread-local address and nothing else: the fast paths work on it in their callers' own
+/// code, whatever the compiler decides about a closure given to `with`.
+#[inline(always)]
+fn thread_cache() -> *const ThreadCache {
+    CACHE.with(|cache| cache as *const ThreadCache)
 }
 
 /// Pushes the block at `pointer`, allocated for `size` bytes, on the calling thread's cache:
@@ -596,17 +604,15 @@ pub(crate) fn pop_block(size: usize) -> *mut u8 {
 #[inline(always)]
 pub(crate) unsafe fn push_block(pointer: *mut u8, size: usize) -> bool {
     let class = size_class(size);
-    CACHE.with(|cache| {
-        let list = &cache.lists[class];
-        let count = list.count.get();
-        if count >= list.limit.get() {
-            return false;
-        }
-        word(pointer, 0).write(list.head.get());
-        list.head.set(pointer);
-        list.count.set(count + 1);
-        true
-    })
+    let list = &(*thread_cache()).lists[class];
+    let count = list.count.get();
+    if count >= list.limit.get() {
+        return false;
+    }
+    word(pointer, 0).write(list.head.get());
+    list.head.set(pointer);
+    list.count.set(count + 1);
+    true
 }
 
 /// Allocates a block for `size` bytes, between 1 and [`SMALL_LIMIT`], from the calling

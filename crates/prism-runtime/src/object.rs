@@ -29,6 +29,12 @@
 //! ([`DESTROYING_COUNT_WORD`]), so that a reference taken and given up meanwhile does not
 //! destroy it a second time. A static object ([`STATIC_BIT`]) is never destroyed.
 //!
+//! An object whose descriptor has no drop entry runs no code when it dies: it holds nothing
+//! and has no hook, so nothing can observe when it goes. It is freed at once, by the release
+//! that gave up its last reference, whatever else is being destroyed: it never waits in the
+//! queue, and its release never touches the thread's destruction state. That is the whole cost
+//! of a small value boxed in an object: a block popped and pushed back.
+//!
 //! Every entry point must be called on the thread that allocated the object: count words are
 //! plain, not atomic.
 //!
@@ -54,8 +60,9 @@
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
-    Location, ObjectHeader, RuntimeTable, TypeDescriptor, DESTROYING_COUNT_WORD, NEW_COUNT_WORD,
-    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, STATIC_BIT,
+    Location, ObjectHeader, RuntimeTable, TypeDescriptor, DESTROYING_COUNT_WORD, HEADER_SIZE,
+    NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION,
+    STATIC_BIT,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -108,15 +115,52 @@ pub unsafe extern "C" fn prism_rt_object_allocate(
     site: *const Location,
 ) -> *mut u8 {
     let record = &*descriptor;
+    // The path of every run without the allocation check: a block of the thread's pool, which
+    // nothing records, and the header.
+    if is_small(record) {
+        let allocation =
+            crate::allocation::allocate_plain(HEADER_SIZE + record.size, OBJECT_ALIGNMENT);
+        if !allocation.is_null() {
+            return write_header(allocation.add(HEADER_SIZE), descriptor);
+        }
+    }
+    allocate_slowly(descriptor, site)
+}
+
+/// Whether an object of `record` is one the pool can serve: aligned to 16, so that its header
+/// is the first 16 bytes of its allocation, and small. The sizes are compared before they are
+/// added, so that no size a descriptor gives can wrap.
+#[inline(always)]
+fn is_small(record: &TypeDescriptor) -> bool {
+    record.alignment as usize <= OBJECT_ALIGNMENT
+        && record.size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
+}
+
+/// [`prism_rt_object_allocate`] without its fast path: the allocation goes through
+/// [`prism_rt_allocate`], and under the allocation check the object is recorded. Out of line,
+/// so that the entry point keeps its registers for the path every run takes.
+#[cold]
+#[inline(never)]
+unsafe fn allocate_slowly(descriptor: *const TypeDescriptor, site: *const Location) -> *mut u8 {
+    let record = &*descriptor;
     let alignment = record.object_alignment();
-    let allocation = prism_rt_allocate(alignment + record.size, alignment);
-    let reference = allocation.add(alignment);
-    let header = ObjectHeader::of(reference);
-    (*header).count = NEW_COUNT_WORD;
-    (*header).descriptor = descriptor;
+    // A size that cannot be added to is one no allocation can have: "out of memory".
+    let size = alignment.checked_add(record.size).unwrap_or(usize::MAX);
+    let allocation = prism_rt_allocate(size, alignment);
+    let reference = write_header(allocation.add(alignment), descriptor);
     if checking() {
         record_object(reference, descriptor, site);
     }
+    reference
+}
+
+/// Writes the header of a new object of `descriptor` before its contents at `reference`: one
+/// reference and no flag. The one place a header is written.
+#[inline(always)]
+unsafe fn write_header(reference: *mut u8, descriptor: *const TypeDescriptor) -> *mut u8 {
+    let header = ObjectHeader::of(reference);
+    (*header).count = NEW_COUNT_WORD;
+    (*header).descriptor = descriptor;
     reference
 }
 
@@ -134,7 +178,8 @@ pub unsafe extern "C" fn prism_rt_object_retain(reference: *mut u8) {
 
 /// Gives up one reference to the object `reference` refers to. If it was the last, the object
 /// is destroyed: before this returns, or, when another object is being destroyed on the
-/// thread, right after it. The reference must not be used afterwards.
+/// thread and this one has a drop entry to run, right after it. The reference must not be
+/// used afterwards.
 ///
 /// # Safety
 ///
@@ -162,7 +207,8 @@ pub unsafe extern "C" fn prism_rt_object_release_at(place: *mut u8) {
     prism_rt_object_release(*(place as *const *mut u8))
 }
 
-/// Destroys the object `reference` refers to, whose count reached zero, or queues it when an
+/// Destroys the object `reference` refers to, whose count reached zero: frees it at once when
+/// it has no drop entry, and otherwise runs its drop entry and frees it, or queues it when an
 /// object is already being destroyed on this thread.
 ///
 /// # Safety
@@ -178,12 +224,52 @@ unsafe extern "C" fn destroy(reference: *mut u8) {
     if (*header).count & STATIC_BIT != 0 {
         return;
     }
+    let descriptor = &*(*header).descriptor;
+    if descriptor.drop.is_some() {
+        return destroy_in_turn(reference);
+    }
+    // An object without a drop entry runs no code when it dies: it holds nothing, and nothing
+    // can observe when it goes. It is freed at once, whatever is being destroyed, without the
+    // thread's destruction state.
+    free_object(reference, descriptor)
+}
+
+/// Frees the allocation of the object `reference` refers to, of `descriptor`, whose contents
+/// are dropped: back to the thread's pool on the path every run without the allocation check
+/// takes, and through [`free_slowly`] otherwise.
+///
+/// # Safety
+///
+/// `reference` must refer to an object of `descriptor` to which no reference is left, its
+/// drop entry done.
+#[inline(always)]
+unsafe fn free_object(reference: *mut u8, descriptor: &TypeDescriptor) {
+    if !(is_small(descriptor)
+        && crate::allocation::free_plain(
+            reference.sub(HEADER_SIZE),
+            HEADER_SIZE + descriptor.size,
+            OBJECT_ALIGNMENT,
+        ))
+    {
+        free_slowly(reference)
+    }
+}
+
+/// Destroys the object `reference` refers to, which has a drop entry, or queues it when an
+/// object is already being destroyed on this thread; then destroys the objects queued
+/// meanwhile, in order.
+///
+/// # Safety
+///
+/// As [`destroy`].
+#[inline(never)]
+unsafe fn destroy_in_turn(reference: *mut u8) {
     // One thread-local access for the whole destruction: the state has no destructor, so its
     // address is good for as long as the thread runs.
     let destruction = &*DESTRUCTION.with(|destruction| destruction as *const Destruction);
     if destruction.active.get() {
         // The object is dead: its count word becomes the link to the next queued object.
-        (*header).count = 0;
+        (*ObjectHeader::of(reference)).count = 0;
         let last = destruction.last.replace(reference);
         if last.is_null() {
             destruction.first.set(reference);
@@ -235,6 +321,20 @@ unsafe fn destroy_now(reference: *mut u8) {
             descriptor.name()
         );
     }
+    free_object(reference, descriptor)
+}
+
+/// [`free_object`] without its fast path: the allocation is freed through [`prism_rt_free`]
+/// with the size and alignment the descriptor in the object's header gives, and under the
+/// allocation check the object is forgotten first.
+///
+/// # Safety
+///
+/// As [`free_object`].
+#[cold]
+#[inline(never)]
+unsafe fn free_slowly(reference: *mut u8) {
+    let descriptor = &*(*ObjectHeader::of(reference)).descriptor;
     if checking() {
         forget_object(reference);
     }
