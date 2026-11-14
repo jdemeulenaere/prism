@@ -1634,6 +1634,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-object"
+version = "0.1.0"
+
+[[package]]
 name = "prism-parser"
 version = "0.1.0"
 dependencies = [
@@ -1653,6 +1657,9 @@ dependencies = [
 [[package]]
 name = "prism-runtime"
 version = "0.1.0"
+dependencies = [
+ "prism-object",
+]
 
 [[package]]
 name = "prism-typechecker"

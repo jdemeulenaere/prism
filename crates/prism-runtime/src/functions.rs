@@ -12,6 +12,10 @@ use crate::list::{
     prism_rt_list_index_out_of_range, prism_rt_list_open_gap, prism_rt_list_reverse,
     prism_rt_list_with_capacity,
 };
+use crate::object::{
+    prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
+    prism_rt_object_retain,
+};
 use crate::output::{
     prism_rt_print_bool, prism_rt_print_char, prism_rt_print_double, prism_rt_print_int,
     prism_rt_print_newline,
@@ -341,6 +345,36 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
     },
+    // The object entry points (D5 and D6 of `object-headers`): a new object of a descriptor,
+    // created at a location; one more reference; one less, by reference or by its place.
+    RuntimeFunction {
+        name: "prism_rt_object_allocate",
+        address: RuntimeAddress(prism_rt_object_allocate as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_object_retain",
+        address: RuntimeAddress(prism_rt_object_retain as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_object_release",
+        address: RuntimeAddress(prism_rt_object_release as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_object_release_at",
+        address: RuntimeAddress(prism_rt_object_release_at as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: false,
+    },
     // The external of `/prism/system`'s `exitProcess` (D10 of `standard-library`).
     RuntimeFunction {
         name: "prism_rt_exit",
@@ -377,6 +411,7 @@ mod tests {
             include_str!("stack.rs"),
             include_str!("process.rs"),
             include_str!("function_value.rs"),
+            include_str!("object.rs"),
         ];
         let mut names = HashSet::new();
         for source in sources {

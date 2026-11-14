@@ -1,0 +1,11 @@
+[package]
+name = "prism-object"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# No dependencies, and none may be added: this crate is the layout of Prism objects alone, the
+# one thing a foreign library needs to define type descriptors and hold a runtime table without
+# linking the runtime (D3 and D12 of `object-headers`). A test reads this manifest.
+[dependencies]

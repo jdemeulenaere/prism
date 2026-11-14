@@ -20,8 +20,13 @@
 //! reload a watch session prepared ([`reload`], D3 of `hot-reload`): the session interrupts the
 //! limit, and the check's cold path, [`prism_rt_stack_check_failed`], applies the reload.
 //!
-//! This crate depends on nothing, so Tier 2 can link it into native executables without
-//! Cranelift (D1).
+//! Shares are objects ([`object`]): contents preceded by a 16-byte header, a count word and the
+//! address of a type descriptor, allocated by [`prism_rt_object_allocate`] and destroyed
+//! through their descriptor when [`prism_rt_object_release`] gives up the last reference (D5 to
+//! D7 of `object-headers`). The layout's types are `prism-object`'s, re-exported here.
+//!
+//! This crate depends only on `prism-object`, the layout of objects, which depends on nothing,
+//! so Tier 2 can link it into native executables without Cranelift (D1).
 
 mod access;
 mod allocation;
@@ -30,6 +35,7 @@ mod double;
 mod function_value;
 mod functions;
 mod list;
+mod object;
 mod output;
 mod panic;
 pub mod pool;
@@ -58,6 +64,10 @@ pub use list::{
     prism_rt_list_index_out_of_range, prism_rt_list_open_gap, prism_rt_list_reverse,
     prism_rt_list_with_capacity, PrismList, FIRST_CAPACITY, ZERO_SIZED_CAPACITY,
 };
+pub use object::{
+    prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
+    prism_rt_object_retain,
+};
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,
     prism_rt_print_char, prism_rt_print_double, prism_rt_print_int, prism_rt_print_newline,
@@ -68,6 +78,13 @@ pub use panic::{
     prism_rt_double_remainder, prism_rt_panic, prism_rt_panic_without_location,
     prism_rt_unlinked_function, set_watch_mode, CallerLocation, PanicKind, StopHandler,
     PANIC_EXIT_STATUS,
+};
+pub use prism_object::{
+    reference_count, DropEntry, EqualsEntry, Location, ObjectHeader, RuntimeTable, TraceEntry,
+    TypeDescriptor, VisitFunction, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT,
+    DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
+    OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT,
+    STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use process::{exit_status, prism_rt_exit};
 pub use stack::{

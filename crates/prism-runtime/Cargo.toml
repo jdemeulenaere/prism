@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-# No dependencies: Tier 2 will link this crate into native executables without Cranelift (D1 of
-# `codegen-core`).
+# One dependency, the layout of objects, which has none itself (D3 of `object-headers`): Tier 2
+# will link this crate into native executables without Cranelift (D1 of `codegen-core`).
 [dependencies]
+prism-object = { path = "../prism-object" }

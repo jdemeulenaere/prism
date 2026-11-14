@@ -234,16 +234,9 @@ pub fn panic_at_location(kind: PanicKind, detail: &str, file: &str, line: u32, c
 
 /// The location of a call of a function annotated `@TrackCaller` (D6 of `library-state`): a
 /// static record of the calling unit, whose address generated code passes as the call's
-/// hidden last argument.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct CallerLocation {
-    /// The file name, UTF-8, and its length in bytes.
-    pub file: *const u8,
-    pub file_length: usize,
-    pub line: u32,
-    pub column: u32,
-}
+/// hidden last argument. It is the layout crate's location record, which also says where an
+/// object was created (D3 and D5 of `object-headers`).
+pub use prism_object::Location as CallerLocation;
 
 /// Reports the runtime error `kind` with `detail` at the call `location` and ends the program:
 /// what an external annotated `@TrackCaller` raises (D6 of `library-state`).
