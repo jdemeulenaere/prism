@@ -4,6 +4,18 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-010 (2026-11-14): Errors are Kotlin's exceptions over one error-return convention
+
+Every function returns an error word in a second return register, which its caller tests after the call; a body's cleanup paths are shared. `throw`, `try`/`catch`/`finally` and Kotlin's exception classes are built on it; run-time errors (index out of range, a failed cast, division by zero) are thrown the same way; an exception escaping an event handler or a composable is caught by the runtime at that boundary, so it does not end the app. Since every function has the error word, "may throw" is in no signature and no ABI hash. The measurements are in [`design/studies/errors.md`](design/studies/errors.md); the throwaway prototype is on the branch `worktree-agent-ad0570b146aa1ff8c`.
+
+Why: gate 2 requires recoverable errors, ports expect `try`/`catch`, and Rust's `Result` and panics need something to become (D-008). Measured with the prototype on arm64: run time within about 1% on call-heavy code (9.5% on a tight loop around a function value) and unchanged frames; code size +5.5% for the todo app; pipeline compile time +4% to +8% on ordinary shapes; a raised error about 190 ns plus 3.5 ns per frame unwound.
+
+Known costs to work on: the todo app's cold first frame moves from about 49.5 ms to 51.1 ms, past the 50 ms target, so the cold-start work (compiling only the library code a program reaches) must come with it; a block per call made two timing shapes quadratic until long-lived scalars were kept in the frame.
+
+Rejected: Cranelift's `try_call` with an unwinder (no run-time test, but the same compile cost, every register spilled around calls and an unwinder to keep working through hot reload and ahead-of-time builds); a thread-local flag (13% on `fib`); checked errors with `throws` in signatures (not Kotlin, and it would enter binding records); keeping errors fatal behind an error boundary that discards the composition (loses the app's state on any bug).
+
+Would reverse it: the per-call test costing more than 3% on real app frames under the decided memory model, or x86-64 behaving much worse than arm64 (not measured yet).
+
 ## D-009 (2026-11-14): Generic code is compiled once, over a uniform word
 
 Type arguments are erased, as on the JVM. Every generic function, class and interface has one compiled body. A value in a generic position is a 64-bit word: null, a pointer to an object, or a tagged immediate that carries a 32-bit value (`Int`, `Float`, `Char`, `Boolean`, `Byte`, `Short`, or a value class over one) together with its type. `Long`, `Double` and value classes over them are boxed there. Typed code keeps primitives raw, `inline` functions are expanded at their calls, and the library provides Kotlin's primitive arrays and Compose's primitive state holders. Data classes are objects for now. The design is [`design/generics.md`](design/generics.md).

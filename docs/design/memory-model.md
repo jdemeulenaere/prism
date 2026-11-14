@@ -53,7 +53,7 @@ The cycle collector follows the tracer of stage 1 and must be in place before ga
 
 ## Still open
 
-- **Errors.** Kotlin's exceptions, compiled as one error-return convention for every function with shared cleanup paths, would make every run-time error recoverable and keep "may throw" out of the ABI. Its code-size and compile-time cost is measured in stage 0 before it is adopted.
+- ~~Errors~~ Decided ([D-010](../decision-log.md), [study](studies/errors.md)): Kotlin's exceptions over one error-return convention for every function, an error word in a second return register tested after each call, with cleanup paths shared within a body. "May throw" is in no signature and no ABI hash.
 - **The collector in release builds:** on by default is the plan; the ported apps of stage 4 decide its pacing.
 - **Isolates:** the API and the compile-time rule for what may cross.
 
