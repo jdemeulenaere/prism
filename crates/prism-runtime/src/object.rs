@@ -188,7 +188,7 @@ unsafe extern "C" fn destroy(reference: *mut u8) {
         if last.is_null() {
             destruction.first.set(reference);
         } else {
-            (*ObjectHeader::of(last)).count = reference as u64;
+            (*ObjectHeader::of(last)).count = reference.expose_provenance() as u64;
         }
         return;
     }
@@ -200,7 +200,9 @@ unsafe extern "C" fn destroy(reference: *mut u8) {
         if reference.is_null() {
             break;
         }
-        let next = (*ObjectHeader::of(reference)).count as *mut u8;
+        let next = std::ptr::with_exposed_provenance_mut::<u8>(
+            (*ObjectHeader::of(reference)).count as usize,
+        );
         destruction.first.set(next);
         if next.is_null() {
             destruction.last.set(std::ptr::null_mut());

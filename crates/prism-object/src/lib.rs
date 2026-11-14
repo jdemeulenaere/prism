@@ -484,15 +484,19 @@ mod tests {
             },
             contents: 7,
         };
-        let reference = &mut object.contents as *mut u64 as *mut u8;
+        // The reference is taken from a pointer to the whole object: the header is reached
+        // from it.
+        let whole = &mut object as *mut Object;
+        let reference = (whole as *mut u8).wrapping_add(core::mem::offset_of!(Object, contents));
         assert_eq!(reference as usize % OBJECT_ALIGNMENT, 0);
         // SAFETY: `reference` is the contents of `object`.
         unsafe {
             let header = ObjectHeader::of(reference);
-            assert_eq!(header, &mut object.header as *mut ObjectHeader);
+            assert_eq!(header, whole as *mut ObjectHeader);
             assert_eq!((*header).count, 65536);
             assert_eq!((*(*header).descriptor).name(), "Int");
             assert_eq!(ObjectHeader::contents(header), reference);
+            assert_eq!(*(reference as *const u64), 7);
         }
     }
 

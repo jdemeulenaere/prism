@@ -40,6 +40,10 @@ fn start_checked() {
     DROPS.lock().unwrap().clear();
 }
 
+/// How many objects the tests of long chains make: a million, which no recursion survives on
+/// their small stacks, and fewer under Miri, which checks the same paths object by object.
+const MANY_OBJECTS: usize = if cfg!(miri) { 2_000 } else { 1_000_000 };
+
 /// The count word of the object `reference` refers to.
 unsafe fn count_word(reference: *mut u8) -> u64 {
     (*ObjectHeader::of(reference)).count
@@ -105,8 +109,10 @@ impl OwnedObject {
         }
     }
 
+    /// The object's reference: the address of its contents, taken from a pointer to the whole
+    /// object, since the runtime reaches the header from it.
     fn reference(&mut self) -> *mut u8 {
-        &mut self.contents as *mut u64 as *mut u8
+        (self as *mut OwnedObject as *mut u8).wrapping_add(prism_runtime::HEADER_SIZE)
     }
 }
 
@@ -251,12 +257,12 @@ fn a_long_chain_is_released_with_a_small_stack() {
             let mut head: *mut u8 = std::ptr::null_mut();
             // SAFETY: each node holds the only reference to the next.
             unsafe {
-                for _ in 0..1_000_000 {
+                for _ in 0..MANY_OBJECTS {
                     let node = prism_rt_object_allocate(&LINK, std::ptr::null());
                     *(node as *mut *mut u8) = head;
                     head = node;
                 }
-                assert_eq!(allocation_statistics().live_allocations, 1_000_000);
+                assert_eq!(allocation_statistics().live_allocations, MANY_OBJECTS);
                 prism_rt_object_release(head);
             }
             assert_eq!(allocation_statistics().live_allocations, 0);
@@ -608,7 +614,7 @@ fn a_million_leaked_objects_are_reported_with_a_small_stack() {
             let (first, last) = unsafe {
                 let last = linked(&LINKED, &SITE, std::ptr::null_mut());
                 let mut head = last;
-                for _ in 1..1_000_000 {
+                for _ in 1..MANY_OBJECTS {
                     head = linked(&LINKED, &SITE, head);
                 }
                 (head, last)
@@ -617,8 +623,11 @@ fn a_million_leaked_objects_are_reported_with_a_small_stack() {
             assert_eq!(
                 lines,
                 [
-                    "allocation check: objects still live at exit: 1000000",
-                    "  Linked, created at chain.prism:2:5: 1000000",
+                    format!(
+                        "allocation check: objects still live at exit: {}",
+                        MANY_OBJECTS
+                    ),
+                    format!("  Linked, created at chain.prism:2:5: {}", MANY_OBJECTS),
                 ]
             );
             // Closing the chain makes it one cycle of a million objects.
