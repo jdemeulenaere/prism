@@ -202,3 +202,28 @@ Done while applying: the command rewrites none of the 24 files, so there is no s
 - **Golden outputs changed without a scenario changing: three.** `patterns-guards-and-destructuring--breaking-lists` keeps the destructuring it wrote with a trailing comma one entry per line (D3). `comments-inside-lists-and-expressions` and `line-comment-inside-an-expression-or-type` keep `val y = 1 + // plus` and `val y = - // negated` on the line of their `=` (D4, D8); their scenarios' THEN clauses hold as written.
 - **Requirements left as they were.** "Breaking Chains and Operators" and "Breaking After Equals and Arrows" still state what a break forced by the width does; "Rows Between Written Breaks", "A Line That Fits Is Not Broken" and "Written Line Breaks Are Kept" say when it applies and what is kept.
 - **`kotlin-spellings` was editing the same printer files while this change was applied.** Its hunks (annotations, `const`, increments) were left alone: this change's last commits were staged from patches built on the committed files, and tested against the committed syntax crates while the shared tree did not build.
+
+## Review
+
+A fresh reviewer attacked the change with variants of every file of the corpus (the fixtures, `examples/`, `library/`, the design studies, the golden files and the Kotlin layouts) instead of rereading the diff: a line break at every place of D2, around every list item, a trailing comma on every list, comments of four kinds at those places, and seeded mixes of them all. The corpus as written had no counter-example. The variants had 535 among 24,512 inputs with comments at kept places and in lists, and 550 among 12,256 seeded mixes; the formatter before this change had 1,362 and 307 on the same inputs, so the change fixed more than it broke, but left a class of its own. The decisions below come from fixing them, and the variants are now tests (`corpus_tests.rs`).
+
+### D14. A comment still to print counts as a written break
+
+D8 argued that a comment ending a line "already forces a newline, so D1 sees a written break there". That holds only for a comment written between the two tokens of the place. The printer also moves comments to a place: one written before an `=` is printed after it, one before the `)` of a call's empty parentheses goes to the trailing lambda, one after a `.` waits for the next member. The first run then laid the place out as joined, with the renderer's continuation indentation after the comment, and the second run, reading the newline the comment had forced, laid it out as a kept break: the two differed (243 of the 535).
+
+So `Printer::breaks_before` answers "a written break, or a comment not printed yet that starts or ends a line": both runs build the same document. With it:
+
+- A row's leading comments are printed before the row's group, not inside it (`Row::leading`), so that a row is measured from its own first cell whether its comments were written on its line or on their own.
+- Where an operator ends a row, the comments written on the operand's or the operator's line go after the operator (`first && // one`), where the next run finds them; before, `&&` was printed alone on the next line.
+- A comment after the `.` of a member goes before the `.`, the only place of the two where a line may break. It used to wait for the next node: before an assignment's `=`, that put the `=` on a new line, which no longer parsed.
+- Comments an item's layout did not place and that were written on lines of their own become leading comments of the next item instead of trailing the item (`inline_comments_at_end`), which is where the next run reads them: a blank line between two declarations then lands on the same side of the comment in both runs.
+- The renderer indents what follows a comment one level deeper only when the comment ended a line of code, not a line of comments.
+
+Rejected:
+- **Formatting twice until the output is stable.** It hides the disagreement instead of removing it, doubles the cost, and "one pass" is a goal of this design.
+- **Making the renderer's continuation after a comment match a kept break.** The renderer does not know which place the comment was printed at, and a kept break indents from the construct's own line, not from the comment's.
+- **Keeping every comment where it was written.** The place may be one where no line can break (before `=`, after `.`).
+
+Fixed with it, because the same variants found them and the main spec already implied the behaviour ("A comment before a closing brace or parenthesis MUST stay on its own line before it"): a comment before the `)` of a parenthesized expression was printed after it, which ended the expression before the operator that followed (an internal error, the file refused); so was one between the empty parentheses of a call with a trailing lambda, and one before the type of an `escaping` parameter; and block comments on their own lines before a block's `{` put the `{` on another line than its header on one run and moved inside the block on the next.
+
+Cost: one scan of the comments not printed yet before the place, per place; they are the comments the node at that place prints next, so the printer stays linear.

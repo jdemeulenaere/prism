@@ -13,6 +13,10 @@
 //! holds several lines is a loose group, which breaks only when its first line does not fit
 //! (D4), and a comma list reads its layout from its trailing comma ([`Printer::comma_list`],
 //! D3).
+//!
+//! A comment that starts or ends a line breaks the line where it is printed, so the next run
+//! reads a written break there. Every such place therefore treats a comment still to print as
+//! a written break ([`Printer::breaks_before`], D14): both runs then build the same document.
 
 mod annotations;
 pub(crate) mod declarations;
@@ -70,6 +74,15 @@ pub(crate) enum BlankLine {
     Never,
 }
 
+/// A row of a chain or of a run of operators ([`Printer::rows`]): the cells between two line
+/// breaks the author wrote.
+#[derive(Default)]
+pub(crate) struct Row {
+    /// The comments before the first cell, for a row after the first.
+    pub leading: Document,
+    pub cells: Vec<Document>,
+}
+
 /// Where a list's items are printed relative to each other.
 pub(crate) struct CommaList<'d> {
     pub open: &'d str,
@@ -119,9 +132,14 @@ impl<'a> Printer<'a> {
     /// Whether the author wrote a line break before the first token starting at or after
     /// `offset`: the lexer's newline flag, set when a newline lies between the previous token
     /// and that one, comments included (D1 of `kotlin-format`).
+    ///
+    /// A comment not printed yet that starts or ends a line counts too, wherever it was
+    /// written: it is printed before that token, so the token starts a line in the output,
+    /// which is where the next run reads a written break.
     pub(crate) fn breaks_before(&self, offset: usize) -> bool {
         self.token_at(offset)
             .is_some_and(|token| token.is_preceded_by_newline)
+            || self.comments_break_a_line_before(offset)
     }
 
     /// Whether the author wrote a line break between `start` and the first token starting at
@@ -219,12 +237,13 @@ impl<'a> Printer<'a> {
         line.is_empty() || line.starts_with("//") || line.starts_with("/*")
     }
 
-    /// Whether one of the comments starting before `offset` ends its line.
-    pub(crate) fn comments_end_a_line_before(&self, offset: usize) -> bool {
+    /// Whether one of the comments starting before `offset` starts or ends its line: printed
+    /// before a token, they put that token at the start of a line.
+    pub(crate) fn comments_break_a_line_before(&self, offset: usize) -> bool {
         self.comments[self.next_comment..]
             .iter()
             .take_while(|comment| comment.span.start < offset)
-            .any(|comment| self.ends_line(comment))
+            .any(|comment| self.ends_line(comment) || self.starts_line(comment))
     }
 
     /// The comments starting before `offset`, each where it stands relative to the code: an
@@ -267,13 +286,28 @@ impl<'a> Printer<'a> {
         concat(parts)
     }
 
-    /// The comments between `offset` and the first token after it (such as an operator after
-    /// its left operand), printed inline after what precedes them.
-    pub(crate) fn comments_before_token_after(&mut self, offset: usize) -> Document {
-        match self.token_at(offset) {
-            Some(token) => self.comments_at_end(token.span.start),
-            None => Document::Empty,
+    /// The comments starting before `offset` that stay on the line of what precedes them, each
+    /// after a space: up to the first one that ends its line, and none from the first one
+    /// written on a line of its own. The others start the next line.
+    pub(crate) fn inline_comments_at_end(&mut self, offset: usize) -> Document {
+        let mut parts = Vec::new();
+        while let Some(comment) = self.comment_before(offset) {
+            if self.starts_line(comment) {
+                break;
+            }
+            self.take_comment();
+            let ends_line = self.ends_line(comment);
+            parts.push(text(" "));
+            parts.push(document::comment(
+                self.comment_text(comment),
+                false,
+                ends_line,
+            ));
+            if ends_line {
+                break;
+            }
         }
+        concat(parts)
     }
 
     /// The comments starting before `offset` that sit before a closing delimiter with no item
@@ -409,7 +443,10 @@ impl<'a> Printer<'a> {
             list.inline = false;
             let document = print_item(self, item);
             list.parts.push(document);
-            let leftovers = self.comments_at_end(span.end);
+            // Comments inside the item that its printing did not place: those on its last
+            // line stay there, and one on a line of its own goes before the next item, with
+            // the comments after it, which is where the next run reads it.
+            let leftovers = self.inline_comments_at_end(span.end);
             list.parts.push(leftovers);
             let limit = items
                 .get(index + 1)
@@ -520,11 +557,15 @@ impl<'a> Printer<'a> {
     /// (a `line` or a `soft_line`) in a loose group, so a row breaks at each of its own places
     /// when its first line does not fit and stays on its line otherwise; rows are joined by
     /// the written line breaks. Every line after the first is one level deeper than the first.
-    pub(crate) fn rows(rows: Vec<Vec<Document>>, separator: fn() -> Document) -> Document {
+    ///
+    /// The comments before a row's first cell are its `leading`: they are printed before the
+    /// row's group, so that the row is measured from its own first cell, whether the comments
+    /// were written on the row's line or on lines of their own.
+    pub(crate) fn rows(rows: Vec<Row>, separator: fn() -> Document) -> Document {
         let mut parts = Vec::new();
         let mut later = Vec::new();
         for (row_index, row) in rows.into_iter().enumerate() {
-            let mut cells = row.into_iter();
+            let mut cells = row.cells.into_iter();
             let Some(first) = cells.next() else {
                 continue;
             };
@@ -541,6 +582,7 @@ impl<'a> Printer<'a> {
                 });
             } else {
                 later.push(hard_line());
+                later.push(row.leading);
                 later.push(if rest.is_empty() {
                     first
                 } else {

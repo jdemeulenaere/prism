@@ -1,0 +1,9 @@
+fun f() {
+    val p = Pair(
+        first, // one
+        /* two */ // three
+        second,
+    )
+    val q = Pair(first /* one */, // two
+        second)
+}

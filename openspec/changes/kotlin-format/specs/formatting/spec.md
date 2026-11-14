@@ -52,6 +52,43 @@ The author wrote a break at a place of "Written Line Breaks Are Kept" when a new
 - **WHEN** formatting `val total = first + // the base\n    second` and `val name = user\n    // the display name\n    .profile\n    .name` inside a function
 - **THEN** each result is identical to its input
 
+### Requirement: Comments at Written Breaks
+A comment that starts or ends a line and is printed at a place of "Written Line Breaks Are Kept" MUST break the line there as a written break does, wherever it was written, so that formatting the output again changes nothing. Where an operator ends a row, a comment written on the line of its operand or of the operator MUST stay at the end of that line, after the operator. A comment after the `.` of a member MUST be printed before the `.`.
+
+#### Scenario: A comment printed at a kept place breaks the line there
+- **WHEN** formatting `fun total(items: List<Item>): Int // the sum\n    = items.sumOf { it.price }` and, inside a function, `val size = items. // after the dot\n    size` and `limit. // the field\n    value = 1`
+- **THEN** the results are `fun total(items: List<Item>): Int =\n    // the sum\n    items.sumOf { it.price }`, `val size = items // after the dot\n    .size` and `limit // the field\n    .value = 1`, and formatting each result again changes nothing
+
+#### Scenario: Comments around an operator stay on its row
+- **WHEN** formatting `val both = first // one\n    && second // two` and `val sum = width + // base\n    // the margin\n    margin` inside a function
+- **THEN** the first becomes `val both = first && // one\n    second // two`, the operator before the comment that ends its row, and the second is identical to its input
+
+### Requirement: Comments Before Closing Parentheses
+A comment before the `)` of a parenthesized expression, or between the empty parentheses of a call with a trailing lambda, MUST stay before that `)`, the empty parentheses kept. A comment before the type of an `escaping` parameter MUST stay before `escaping`. A comment that starts a line before the `{` of a block MUST move into the block, as one that ends a line does. Printed elsewhere, each would end a line where the grammar ends the expression, the call or the type.
+
+#### Scenario: A comment before a closing parenthesis stays before it
+- **WHEN** formatting `fun f(a: Int, b: Int, c: Int): Int = (a + b // the base\n) * c` and, inside a function, `run( // why\n) { compute() }`
+- **THEN** the results are `fun f(a: Int, b: Int, c: Int): Int = (a + b // the base\n    ) * c` and `run(\n    // why\n) { compute() }`, each parsing as its input does
+
+#### Scenario: A comment before an escaping parameter stays before escaping
+- **WHEN** formatting `fun g(h: /* kept */ escaping () -> Int): Int = h()`
+- **THEN** the result is identical to its input
+
+#### Scenario: A comment on its own line before an opening brace moves into the block
+- **WHEN** formatting a `when` branch written `Box.Of(var n)\n    /* counted */ ->\n    /* once */ {\n        n += 1\n        n\n    }`
+- **THEN** the result is `Box.Of(var n) -> {\n    /* counted */ /* once */ n += 1\n    n\n}`: the `{` stays on the line of its `->`
+
+### Requirement: Comments the Layout Moves
+A comment inside an item of a block, of a struct or enum body or of the top level that the item's own layout does not place MUST be printed after the item on its last line when it was written after code on its line, and otherwise before the next item, as a comment on its own line is. What follows a line that holds only comments MUST start at its own indentation, not one level deeper as after a comment that ends a line of code.
+
+#### Scenario: A leftover comment on its own line goes before the next item
+- **WHEN** formatting `struct Account(val identifier: Int, var owner: String)\n// why it is copied\n: Copy\nenum Event { Click, Key }`
+- **THEN** the result is `struct Account(val identifier: Int, var owner: String) : Copy\n\n// why it is copied\nenum Event { Click, Key }\n`
+
+#### Scenario: Code after a line of comments keeps its indentation
+- **WHEN** formatting, inside a function, `val p = Pair(\n    first, // one\n    /* two */ // three\n    second,\n)`
+- **THEN** the result is identical to its input: `second` is not indented deeper than `first`
+
 ### Requirement: Rows Between Written Breaks
 The kept breaks of a chain, or of a run of operators of one precedence, divide it into rows. Each row MUST be laid out on its own by "Breaking Chains and Operators": a row that fits stays on one line, and a row that does not is broken at each of its own places, the other rows staying as written. Every line after the first is indented one level deeper than the first.
 

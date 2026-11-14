@@ -24,9 +24,10 @@ impl<'a> Printer<'a> {
             let leading = self.comments_before(block.span.start);
             return concat(vec![leading, self.unbraced_body(block)]);
         }
-        // Comments before the `{` stay before it only when they are all inline; one that ends
-        // its line would put the `{` on a line of its own, so they all move inside the block.
-        let leading = if self.comments_end_a_line_before(block.span.start) {
+        // Comments before the `{` stay before it only when they are all inline; one that
+        // starts or ends its line would put the `{` on another line than its header, so they
+        // all move inside the block.
+        let leading = if self.comments_break_a_line_before(block.span.start) {
             Document::Empty
         } else {
             self.comments_before(block.span.start)
@@ -125,7 +126,7 @@ impl<'a> Printer<'a> {
             }
             StatementKind::Assign { target, value } => concat(vec![
                 self.expression(target),
-                self.comments_before_token_after(target.span.end),
+                self.comments_before_assignment_operator(target.span.end),
                 text(" ="),
                 self.right_side(value),
             ]),
@@ -135,7 +136,7 @@ impl<'a> Printer<'a> {
                 value,
             } => concat(vec![
                 self.expression(target),
-                self.comments_before_token_after(target.span.end),
+                self.comments_before_assignment_operator(target.span.end),
                 text(format!(" {}=", operator.as_str())),
                 self.right_side(value),
             ]),
@@ -164,6 +165,19 @@ impl<'a> Printer<'a> {
                 text(")"),
                 self.loop_body(body),
             ]),
+        }
+    }
+
+    /// The comments between an assignment's target, ending at `target_end`, and its operator,
+    /// when they all stay on the line. One that starts or ends a line would put the operator
+    /// on a line of its own, which ends the statement before it: those are left for the
+    /// value, which then starts a line after the operator.
+    fn comments_before_assignment_operator(&mut self, target_end: usize) -> Document {
+        match self.token_at(target_end) {
+            Some(operator) if !self.comments_break_a_line_before(operator.span.start) => {
+                self.comments_at_end(operator.span.start)
+            }
+            _ => Document::Empty,
         }
     }
 

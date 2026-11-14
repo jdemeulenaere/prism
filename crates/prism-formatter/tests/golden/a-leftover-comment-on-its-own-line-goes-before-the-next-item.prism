@@ -1,0 +1,4 @@
+struct Account(val identifier: Int, var owner: String)
+// why it is copied
+: Copy
+enum Event { Click, Key }

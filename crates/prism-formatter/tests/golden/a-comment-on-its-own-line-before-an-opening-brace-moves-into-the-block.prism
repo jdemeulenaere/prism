@@ -1,0 +1,9 @@
+fun f(b: Box): Int = when (b) {
+    Box.Of(var n)
+        /* counted */ ->
+        /* once */ {
+            n += 1
+            n
+        }
+    else -> 0
+}

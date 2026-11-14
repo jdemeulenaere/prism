@@ -17,9 +17,10 @@ pub const LINE_WIDTH: usize = 100;
 
 /// A layout description. Build it with the helper functions of this module, which keep the
 /// broken flag of each group up to date.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Document {
     /// Nothing.
+    #[default]
     Empty,
     /// Text without newlines.
     Text(String),
@@ -291,7 +292,8 @@ pub fn render(document: &Document) -> String {
         match command.document {
             Document::Empty => {}
             Document::Text(value) | Document::Verbatim(value) => {
-                output.write(value, command.indent)
+                output.write(value, command.indent);
+                output.line_holds_code |= !value.trim().is_empty();
             }
             Document::Flat(contents) => commands.push(Command {
                 mode: Mode::Flat,
@@ -380,14 +382,16 @@ pub fn render(document: &Document) -> String {
                     // A line comment after code is separated from it by one space.
                     output.write(" ", command.indent);
                 }
-                let after_code = !output.pending_newline && !output.line_is_blank();
+                let after_code = !output.pending_newline && output.line_holds_code;
                 let line_indent = output.line_indent();
                 output.write(text, command.indent);
                 if *newline_after {
                     output.pending_newline = true;
                     if after_code {
-                        // What the comment pushes to the next line continues the line the
-                        // comment ends, so it is indented one level deeper than that line.
+                        // What the comment pushes to the next line continues the code of the
+                        // line the comment ends, so it is indented one level deeper than
+                        // that line. After a line of comments only, it starts a line as it
+                        // does after a comment on a line of its own.
                         output.continuation_indent = line_indent + 1;
                     }
                 }
@@ -508,6 +512,8 @@ struct Output {
     /// The least indentation of the line that a pending newline starts, when the comment that
     /// set it followed code.
     continuation_indent: usize,
+    /// Whether the current line holds text other than comments.
+    line_holds_code: bool,
 }
 
 impl Output {
@@ -540,6 +546,7 @@ impl Output {
         self.column = 0;
         self.pending_newline = false;
         self.continuation_indent = 0;
+        self.line_holds_code = false;
     }
 
     /// The indentation level of the current line.

@@ -1,0 +1,13 @@
+fun f() {
+    val both = first // one
+        && second // two
+    val sum = width + // base
+        // the margin
+        margin
+    val fallback = primary // preferred
+        ?: secondary
+    val either = first /* a */ || /* b */ second
+    val last = first // one
+        // two
+        ?: second
+}

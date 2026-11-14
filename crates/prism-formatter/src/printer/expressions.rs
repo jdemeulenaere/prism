@@ -1,7 +1,7 @@
 //! Expressions: operators, calls and chains, control flow, closures and literals.
 
 use super::annotations::inline_annotations;
-use super::{BlankLine, CommaList, Printer};
+use super::{BlankLine, CommaList, Printer, Row};
 use crate::document::*;
 use prism_ast::*;
 use prism_lexer::TokenKind;
@@ -51,6 +51,8 @@ struct Segment {
     has_call: bool,
     /// The author wrote a line break before its `.` or `?.`.
     starts_row: bool,
+    /// The comments before its `.` or `?.`.
+    leading: Document,
     parts: Vec<Document>,
 }
 
@@ -106,9 +108,31 @@ impl<'a> Printer<'a> {
         let annotations = text(inline_annotations(expression.annotations()));
         let printed = self.expression_kind(expression);
         if self.is_parenthesized(expression) {
-            concat(vec![leading, annotations, text("("), printed, text(")")])
+            // A comment before the `)` stays before it: after it, a comment that ends its line
+            // would end the expression there, before an operator or a `.` that follows.
+            let closing = self.comments_before_closing_parenthesis(expression);
+            concat(vec![
+                leading,
+                annotations,
+                text("("),
+                printed,
+                closing,
+                text(")"),
+            ])
         } else {
             concat(vec![leading, annotations, printed])
+        }
+    }
+
+    /// The comments before the `)` that closes the parenthesized `expression`, after what
+    /// precedes them.
+    fn comments_before_closing_parenthesis(&mut self, expression: &Expr) -> Document {
+        match self.token_before(expression.span.end) {
+            Some(close) if close.kind == TokenKind::RParen => {
+                let offset = close.span.start;
+                self.comments_dangling(offset, true)
+            }
+            _ => Document::Empty,
         }
     }
 
@@ -362,24 +386,56 @@ impl<'a> Printer<'a> {
         }
         // Each operand is a cell, with the operator that follows it, or after the `?:` that
         // precedes it. A line break written on either side of an operator starts a row.
-        let mut rows: Vec<Vec<Document>> = vec![Vec::new()];
+        let mut rows = vec![Row::default()];
         let mut cell = vec![first_document];
         let mut previous_end = first.span.end;
         for (operator, right) in rest {
-            let starts_row = self.breaks_between(previous_end, right.span.start);
-            // A comment between the operand and the operator stays before the operator.
-            cell.push(self.comments_before_token_after(previous_end));
-            if operator != BinaryOp::Elvis {
-                cell.push(text(format!(" {}", operator.as_str())));
-                // A comment after the operator, on its line, stays there.
-                cell.push(self.trailing_comments(previous_end, right.span.start));
+            // The operator ends a row, and `?:` starts one: the comments around the operator
+            // go where they stay on the next run.
+            let is_elvis = operator == BinaryOp::Elvis;
+            let operator_start = self
+                .token_at(previous_end)
+                .map_or(previous_end, |token| token.span.start);
+            // A comment that starts or ends a line, printed before the right operand, starts a
+            // row as a written line break does.
+            let starts_row = self.breaks_between(previous_end, right.span.start)
+                || self.comments_break_a_line_before(right.span.start);
+            let operator_text = if is_elvis {
+                Document::Empty
+            } else {
+                text(format!(" {}", operator.as_str()))
+            };
+            // The comments before `?:` belong to the row it ends; those after it stay with
+            // its operand.
+            let row_end = if is_elvis {
+                operator_start
+            } else {
+                right.span.start
+            };
+            if self.comments_break_a_line_before(operator_start) {
+                // A comment that ends the operand's line stays there, after the operator.
+                cell.push(operator_text);
+                cell.push(self.inline_comments_at_end(row_end));
+            } else {
+                // A comment between the operand and the operator stays before the operator.
+                cell.push(self.comments_at_end(operator_start));
+                cell.push(operator_text);
+                if starts_row {
+                    // A comment after the operator, on its line, stays there.
+                    cell.push(self.inline_comments_at_end(row_end));
+                }
             }
             let finished = std::mem::take(&mut cell);
             rows.last_mut()
                 .expect("there is always a row")
+                .cells
                 .push(concat(finished));
             if starts_row {
-                rows.push(Vec::new());
+                // The comments on lines of their own go before the next row.
+                rows.push(Row {
+                    leading: self.comments_before(row_end),
+                    cells: Vec::new(),
+                });
             }
             if operator == BinaryOp::Elvis {
                 cell.push(text("?: "));
@@ -389,6 +445,7 @@ impl<'a> Printer<'a> {
         }
         rows.last_mut()
             .expect("there is always a row")
+            .cells
             .push(concat(cell));
         Self::rows(rows, line)
     }
@@ -473,20 +530,34 @@ impl<'a> Printer<'a> {
                         .iter()
                         .find(|t| matches!(t.kind, TokenKind::Dot | TokenKind::QuestionDot));
                     let dot_offset = dot_token.map_or(*target_end, |t| t.span.start);
-                    // A comment that ends the line of what precedes the member stays there;
-                    // any other stays before the member.
-                    let trailing = self.comments_ending_line(*target_end, dot_offset);
+                    // The member's name follows the `.`; a comment between the two is printed
+                    // before the `.`, the only place of the two where a line may break.
+                    let name_offset = dot_token.map_or(dot_offset, |t| {
+                        self.token_at(t.span.end)
+                            .map_or(t.span.end, |name| name.span.start)
+                    });
+                    // The author wrote a line break before the `.` (D1 of `kotlin-format`), or
+                    // a comment printed before it starts or ends a line.
+                    let starts_row = self.breaks_before(dot_offset)
+                        || self.comments_break_a_line_before(name_offset);
+                    // The comments written on the line of what precedes a member that starts
+                    // a row stay there; any other stays before the member.
+                    let trailing = if starts_row {
+                        self.inline_comments_at_end(name_offset)
+                    } else {
+                        Document::Empty
+                    };
                     match segments.last_mut() {
                         Some(segment) => segment.parts.push(trailing),
                         None => head.push(trailing),
                     }
-                    let leading = self.comments_before(dot_offset);
+                    let leading = self.comments_before(name_offset);
                     let dot = if *is_safe_navigation { "?." } else { "." };
                     segments.push(Segment {
                         has_call: false,
-                        // The author wrote a line break before the `.` (D1 of `kotlin-format`).
-                        starts_row: dot_token.is_some_and(|t| t.is_preceded_by_newline),
-                        parts: vec![leading, text(format!("{}{}", dot, name))],
+                        starts_row,
+                        leading,
+                        parts: vec![text(format!("{}{}", dot, name))],
                     });
                 }
                 Link::Call(call) => {
@@ -513,7 +584,7 @@ impl<'a> Printer<'a> {
         // run of field accesses joins the call that ends it, or the last call. A member
         // written at the start of a line starts a row, and a cell of its own.
         let breakable = segments.iter().filter(|segment| segment.has_call).count() >= 2;
-        let mut rows: Vec<Vec<Document>> = vec![Vec::new()];
+        let mut rows = vec![Row::default()];
         let mut cell = Cell {
             parts: head,
             is_receiver: true,
@@ -521,14 +592,24 @@ impl<'a> Printer<'a> {
         };
         // Field accesses after a call, until the call that ends them or the end of the row.
         let mut pending: Vec<Document> = Vec::new();
-        for segment in segments {
+        for mut segment in segments {
             if segment.starts_row {
                 cell.parts.append(&mut pending);
+                let leading = std::mem::take(&mut segment.leading);
                 let finished = std::mem::replace(&mut cell, Cell::member(segment));
                 let row = rows.last_mut().expect("there is always a row");
-                row.push(concat(finished.parts));
-                rows.push(Vec::new());
-            } else if !breakable {
+                row.cells.push(concat(finished.parts));
+                rows.push(Row {
+                    leading,
+                    cells: Vec::new(),
+                });
+                continue;
+            }
+            // Within a row, the comments before a member stay before it.
+            segment
+                .parts
+                .insert(0, std::mem::take(&mut segment.leading));
+            if !breakable {
                 cell.parts.extend(segment.parts);
             } else if !segment.has_call {
                 if cell.has_call {
@@ -542,7 +623,7 @@ impl<'a> Printer<'a> {
                 next.parts = std::mem::take(&mut pending);
                 let finished = std::mem::replace(&mut cell, next);
                 let row = rows.last_mut().expect("there is always a row");
-                row.push(concat(finished.parts));
+                row.cells.push(concat(finished.parts));
             } else {
                 cell.has_call = true;
                 cell.parts.extend(segment.parts);
@@ -551,6 +632,7 @@ impl<'a> Printer<'a> {
         cell.parts.append(&mut pending);
         rows.last_mut()
             .expect("there is always a row")
+            .cells
             .push(concat(cell.parts));
         Self::rows(rows, soft_line)
     }
@@ -575,7 +657,11 @@ impl<'a> Printer<'a> {
             Some(_) => &args[..args.len() - 1],
             None => &args[..],
         };
-        if trailing.is_none() || !regular.is_empty() {
+        // The parentheses stay when a comment lies between them and the lambda: without
+        // them, a comment that ends its line would separate the lambda from its call.
+        let holds_comment =
+            trailing.is_some_and(|lambda| self.has_comment_before(lambda.value.span.start));
+        if trailing.is_none() || !regular.is_empty() || holds_comment {
             let close_offset = match trailing {
                 Some(lambda) => self
                     .token_before(lambda.value.span.start)

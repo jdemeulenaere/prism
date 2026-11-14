@@ -1,0 +1,18 @@
+fun total(items: List<Item>): Int =
+    // the sum
+    items.sumOf { it.price }
+
+fun f(flag: Bool, items: List<Item>) {
+    val first =
+        /* why */
+        compute(
+            flag,
+        )
+    val size = items // after the dot
+        .size
+    val name = items.first() /* the head */
+        .name
+    limit // the field
+        .value = 1
+    count /* the total */ += 1
+}

@@ -1,0 +1,9 @@
+fun f(a: Int, b: Int, c: Int): Int = (a + b // the base
+    ) * c
+
+fun g(flag: Bool) {
+    val n = (flag /* inline */) == true
+    run(
+        // why
+    ) { compute() }
+}
