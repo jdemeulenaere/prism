@@ -26,6 +26,10 @@ pub enum TypeError {
         import_suggestions: Vec<String>,
     },
 
+    /// E4038: A `const val` whose type is not one a constant may have, or whose initializer
+    /// is not a constant expression (D9 of `kotlin-spellings`). `message` says which.
+    NotAConstant { message: String, span: Span },
+
     /// E4001: An annotation whose name is neither `Composable`, one the compiler ignores nor
     /// one of the library's (D8 of `kotlin-spellings`).
     UnresolvedAnnotation { name: String, span: Span },
@@ -674,6 +678,7 @@ impl TypeError {
             TypeError::UnresolvedSymbol { .. } => "E4001",
             TypeError::UnresolvedTypeName { .. } => "E4001",
             TypeError::UnresolvedAnnotation { .. } => "E4001",
+            TypeError::NotAConstant { .. } => "E4038",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
             TypeError::ThisOutsideExtension { .. } => "E4001",
@@ -734,6 +739,7 @@ impl TypeError {
             TypeError::UnresolvedSymbol { span, .. } => *span,
             TypeError::UnresolvedTypeName { span, .. } => *span,
             TypeError::UnresolvedAnnotation { span, .. } => *span,
+            TypeError::NotAConstant { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
             TypeError::CannotTakeApart { span, .. } => *span,
@@ -802,6 +808,7 @@ impl TypeError {
             TypeError::UnresolvedAnnotation { name, .. } => {
                 format!("unresolved annotation '@{}'", name)
             }
+            TypeError::NotAConstant { message, .. } => message.clone(),
             TypeError::MissingContext {
                 function,
                 needed,

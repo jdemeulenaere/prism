@@ -1,0 +1,15 @@
+// expect: ok
+struct X(val n: Int)
+
+fun X.const(): Int = n
+
+fun const(const: Int): Int = const
+
+fun g(const: Int): Int = const
+
+fun f(x: X): Int {
+    val const = 1
+    return g(const = const) + x.const()
+}
+
+fun h(): Int = const(1)

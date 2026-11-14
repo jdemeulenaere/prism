@@ -1,0 +1,39 @@
+// expect: ok
+// The lines marked with a file's name are taken unchanged from that file of
+// docs/design/studies/user-code-samples/.
+struct Modifier : Copy { val weight: Int }
+
+val Modifier = Modifier(0)
+
+struct Message(val id: Int, val author: String, val text: String)
+
+// chat.kt
+private const val Me = "You"
+private const val Contact = "Ada"
+
+// settings.kt
+private const val MaxNameLength = 30
+
+// feed.kt
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeedScreen() {
+    val fits = Me.length + Contact.length < MaxNameLength
+    SwitchRow(title = "Fits", checked = fits, onCheckedChange = { checked -> })
+}
+
+// chat.kt
+@Composable
+fun MessageBubble(message: Message, isMine: Boolean, modifier: Modifier = Modifier) {
+}
+
+// settings.kt
+@Composable
+fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+}

@@ -1,0 +1,11 @@
+// expect: E4038
+// run: 1
+import /prism/collections
+
+struct P : Copy { val x: Int }
+
+const val A: Int? = 1
+const val B = P(1)
+const val C: List<Int> = listOf()
+
+fun main() { }

@@ -1,0 +1,2 @@
+// expect: E2001
+const struct S(val n: Int)

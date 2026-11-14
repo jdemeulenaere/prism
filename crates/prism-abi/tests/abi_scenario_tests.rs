@@ -1393,3 +1393,26 @@ fn a_composable_getter_changes_the_abi_hash() {
         Some("public val Theme.accent: Int @Composable get()")
     );
 }
+
+/// Scenario "Constness changes the ABI hash", and no initializer is part of it.
+#[test]
+fn constness_changes_the_abi_hash() {
+    let plain = "public val Limit: Int = 30\n";
+    let constant = "public const val Limit: Int = 30\n";
+    assert_hash_differs(plain, constant, "a value becoming constant");
+    assert_hash_equal(
+        constant,
+        "public const val Limit: Int = 40 + 2\n",
+        "a constant's initializer",
+    );
+    let symbol = extract(constant).symbols.remove(0);
+    assert!(matches!(symbol, ExportedSymbol::Var { is_const: true, .. }));
+    assert_eq!(
+        symbol.declaration_text().as_deref(),
+        Some("public const val Limit: Int")
+    );
+    assert_eq!(
+        extract(plain).symbols[0].declaration_text().as_deref(),
+        Some("public val Limit: Int")
+    );
+}

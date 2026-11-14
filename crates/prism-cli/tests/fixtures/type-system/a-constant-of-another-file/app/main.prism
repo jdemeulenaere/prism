@@ -1,0 +1,10 @@
+// expect: E4038
+// run: 1
+package app
+
+import /app/config
+
+const val Twice = Limit * 2
+const val Wrong = Loaded + 1
+
+fun main() { }

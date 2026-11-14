@@ -1,0 +1,5 @@
+error[E4038]: the initializer of the 'const val' 'Wrong' is not a constant expression: 'Loaded' is not a 'const val'
+  --> app/main.prism:8:19
+    8 | const val Wrong = Loaded + 1
+      |                   ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else

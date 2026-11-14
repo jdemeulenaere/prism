@@ -12,3 +12,7 @@ private fun Field(
 ) {
     val content = @Composable { Item() }
 }
+
+private const val Me = "You"
+
+const val MaxNameLength = 30

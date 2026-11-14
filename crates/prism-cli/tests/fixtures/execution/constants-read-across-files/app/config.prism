@@ -1,0 +1,5 @@
+package app
+
+public const val Limit: Int = 30
+public const val Title: String = "Feed"
+public const val Wide: Boolean = Limit > 20

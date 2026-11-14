@@ -34,7 +34,7 @@ Every file MAY write `@Composable` (`compose`) and the annotations that Kotlin c
 - **THEN** stdout is `6`, and the exit status is 0 under `--check-allocations`
 
 #### Scenario: Annotated lines of the Kotlin samples
-- **WHEN** a file takes these lines unchanged from `docs/design/studies/user-code-samples/feed.kt`, `chat.kt` and `settings.kt`: `@OptIn(ExperimentalMaterial3Api::class)`, `@Composable`, `fun FeedTopBar(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier) {`, `private const val Me = "You"`, `private const val Contact = "Ada"` and `private const val MaxNameLength = 30`, with the declarations around them that make it a program
+- **WHEN** a file takes these lines unchanged from `docs/design/studies/user-code-samples/`: from `feed.kt`, `@OptIn(ExperimentalMaterial3Api::class)` and `@Composable`; from `chat.kt`, `private const val Me = "You"`, `private const val Contact = "Ada"`, `@Composable` and `fun MessageBubble(message: Message, isMine: Boolean, modifier: Modifier = Modifier) {`; from `settings.kt`, `private const val MaxNameLength = 30` and the eight lines of the header of `SwitchRow`, from `@Composable` to `) {`; with the declarations around them that make it a program
 - **THEN** `prism check` accepts the file
 
 ### Requirement: Unknown Annotations Are Rejected

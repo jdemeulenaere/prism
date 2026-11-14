@@ -170,6 +170,9 @@ pub enum ExportedSymbol {
         visibility: Visibility,
         name: String,
         ty: AbiType,
+        /// Whether it is a `const val`, which a constant expression of another file may name
+        /// (D9 of `kotlin-spellings`).
+        is_const: bool,
     },
     /// An exported extension property: an intrinsic one (`public intrinsic val <T>
     /// List<T>.size: Int`, D6 of `standard-library`), writable when declared `intrinsic var`
@@ -375,11 +378,17 @@ impl ExportedSymbol {
                 visibility,
                 name,
                 ty,
+                is_const,
             } => {
                 hasher.write_str("val");
                 hasher.write_str(visibility.as_str());
                 hasher.write_str(name);
                 ty.hash_into(hasher);
+                // A value that is not constant keeps the bytes it always had (D9 of
+                // `kotlin-spellings`).
+                if *is_const {
+                    hasher.write_str("const");
+                }
             }
             ExportedSymbol::ExtensionProperty {
                 visibility,
@@ -515,7 +524,14 @@ impl ExportedSymbol {
                 visibility,
                 name,
                 ty,
-            } => Some(format!("{} val {}: {}", visibility, name, ty)),
+                is_const,
+            } => Some(format!(
+                "{} {}val {}: {}",
+                visibility,
+                if *is_const { "const " } else { "" },
+                name,
+                ty
+            )),
             ExportedSymbol::Struct { .. } | ExportedSymbol::Enum { .. } => None,
         }
     }
@@ -1376,6 +1392,7 @@ impl FileAbi {
                         visibility: vis,
                         name: v.name.clone(),
                         ty,
+                        is_const: v.is_const,
                     });
                 }
 

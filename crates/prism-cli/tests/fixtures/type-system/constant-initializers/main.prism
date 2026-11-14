@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+private const val Me = "You"
+const val MaxNameLength = 30
+const val Half = MaxNameLength / 2 - 1
+const val Wide = Half > 10 && !false
+const val Label = "$Me: $MaxNameLength"
+const val Initial: Char = 'a'
+const val Ratio = -1.5 * 2.0
+const val Greeting = "Hello, " + Me
+
+fun main() {
+    println(Me)
+    println(Half)
+    println(Wide)
+    println(Label)
+    println(Initial)
+    println(Ratio)
+    println(Greeting)
+}

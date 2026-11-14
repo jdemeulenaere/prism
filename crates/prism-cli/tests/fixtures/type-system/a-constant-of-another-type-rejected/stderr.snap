@@ -1,0 +1,15 @@
+error[E4038]: the 'const val' 'A' cannot have the type 'Int?': a constant is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String'
+  --> main.prism:7:14
+    7 | const val A: Int? = 1
+      |              ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else
+error[E4038]: the 'const val' 'B' cannot have the type 'P': a constant is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String'
+  --> main.prism:8:1
+    8 | const val B = P(1)
+      | ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else
+error[E4038]: the 'const val' 'C' cannot have the type 'List<Int>': a constant is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String'
+  --> main.prism:9:14
+    9 | const val C: List<Int> = listOf()
+      |              ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else

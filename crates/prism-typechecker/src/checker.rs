@@ -731,6 +731,9 @@ pub struct TypeChecker {
     /// The property getters annotated `@ObservableRead` the file declares or imports, whose
     /// results are durable for composables (D13 of `library-state`).
     observable_read: HashSet<DeclarationPath>,
+    /// The `const val`s the file declares or imports, which a constant expression may name
+    /// (D9 of `kotlin-spellings`).
+    constants: HashSet<DeclarationPath>,
     /// The members of the built-in types the member modules declare, which every workspace
     /// file sees without an import, consulted after the file's own and imported members (D2 of
     /// `explicit-library`); `None` for a library file.
@@ -849,6 +852,7 @@ impl TypeChecker {
             drives_composition: HashSet::new(),
             track_caller: HashSet::new(),
             observable_read: HashSet::new(),
+            constants: HashSet::new(),
             member_scope: None,
             direct_imports: HashSet::new(),
             seen_nominals: HashMap::new(),
@@ -2823,7 +2827,12 @@ impl TypeChecker {
                     visibility,
                     name,
                     ty,
+                    is_const,
                 } => {
+                    if *is_const {
+                        self.constants
+                            .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
+                    }
                     let symbol = Symbol::top_level_variable(
                         name.clone(),
                         type_from_abi(ty, &[]),
@@ -3192,6 +3201,10 @@ impl TypeChecker {
                     )
                     .with_module(self.module_path.clone());
                     self.define_value(sym);
+                    if v.is_const {
+                        self.constants
+                            .insert(DeclarationPath::new(self.module_path.clone(), &v.name));
+                    }
                 }
             }
         }
@@ -4008,6 +4021,9 @@ impl TypeChecker {
             }
             (inferred, initializer)
         };
+        if v.is_const {
+            self.check_constant(v, &ty);
+        }
         self.builder.body_mut().value = Some(value);
         let path = DeclarationPath::new(self.module_path.clone(), &v.name);
         self.finish_body(previous, BodyKind::TopLevelValue, false, v.span, |body| {
@@ -4019,6 +4035,96 @@ impl TypeChecker {
                 span: v.span,
             })
         });
+    }
+
+    /// Checks the `const val` `v`, of type `ty` (D9 of `kotlin-spellings`): its type is one a
+    /// constant may have, and its initializer is a constant expression. One walk of the
+    /// initializer; nothing is evaluated, and in every other respect the constant is the
+    /// top-level `val` it is.
+    fn check_constant(&mut self, v: &TopLevelVarDecl, ty: &Type) {
+        if !matches!(
+            ty,
+            Type::Int | Type::Float | Type::Bool | Type::Char | Type::String | Type::Error
+        ) {
+            self.errors.push(TypeError::NotAConstant {
+                message: format!(
+                    "the 'const val' '{}' cannot have the type '{}': a constant is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String'",
+                    v.name, ty
+                ),
+                span: v.ty.as_ref().map_or(v.span, |written| written.span),
+            });
+            return;
+        }
+        if let Err((message, span)) = self.constant_expression(&v.initializer) {
+            self.errors.push(TypeError::NotAConstant {
+                message: format!(
+                    "the initializer of the 'const val' '{}' is not a constant expression: {}",
+                    v.name, message
+                ),
+                span,
+            });
+        }
+    }
+
+    /// Whether `expr` is a constant expression: a literal other than `null`, a template of
+    /// constant parts, the name of a `const val` of the file or of an import, or `-`, `!`, an
+    /// arithmetic, comparison, equality or logical operator on constant expressions. Otherwise
+    /// the first part that is not, with what it is.
+    fn constant_expression(&self, expr: &Expr) -> Result<(), (String, Span)> {
+        let not = |what: &str| Err((what.to_string(), expr.span));
+        match &expr.kind {
+            ExprKind::Literal(Literal::Null) => not("'null' is no constant"),
+            ExprKind::Literal(_) => Ok(()),
+            ExprKind::Template(parts) => parts.iter().try_for_each(|part| match part {
+                prism_ast::TemplatePart::Text(_) => Ok(()),
+                prism_ast::TemplatePart::Expression(part) => self.constant_expression(part),
+            }),
+            ExprKind::Ident(name) => {
+                let constant = match self.env.lookup(name).map(|symbol| &symbol.kind) {
+                    Some(SymbolKind::Variable {
+                        module: Some(module),
+                        local: None,
+                        ..
+                    }) => self
+                        .constants
+                        .contains(&DeclarationPath::new(module.clone(), name)),
+                    _ => false,
+                };
+                if constant {
+                    Ok(())
+                } else {
+                    Err((format!("'{}' is not a 'const val'", name), expr.span))
+                }
+            }
+            ExprKind::Unary {
+                op: prism_ast::UnaryOp::Neg | prism_ast::UnaryOp::Not,
+                expr: operand,
+            } => self.constant_expression(operand),
+            ExprKind::Binary {
+                op:
+                    BinaryOp::Add
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::Mod
+                    | BinaryOp::Eq
+                    | BinaryOp::NotEq
+                    | BinaryOp::Lt
+                    | BinaryOp::LtEq
+                    | BinaryOp::Gt
+                    | BinaryOp::GtEq
+                    | BinaryOp::And
+                    | BinaryOp::Or,
+                left,
+                right,
+            } => {
+                self.constant_expression(left)?;
+                self.constant_expression(right)
+            }
+            ExprKind::Call { .. } => not("a call is evaluated when the program runs"),
+            ExprKind::MemberAccess { .. } => not("a member is read when the program runs"),
+            _ => not("it is evaluated when the program runs"),
+        }
     }
 
     /// Infers the unannotated private declaration `name` if it is still pending. Its body is

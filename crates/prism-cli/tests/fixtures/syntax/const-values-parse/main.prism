@@ -1,0 +1,5 @@
+// expect: ok
+private const val Me = "You"
+const val MaxNameLength = 30
+public const val Ratio: Double = 1.5
+@Suppress("unused") private const val Initial: Char = 'a'

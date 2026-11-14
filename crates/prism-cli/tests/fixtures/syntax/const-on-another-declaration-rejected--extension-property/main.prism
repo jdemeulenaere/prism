@@ -1,0 +1,2 @@
+// expect: E2001
+const val Int.twice: Int get() = this * 2

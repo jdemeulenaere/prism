@@ -706,8 +706,10 @@ fn run_abi(path: &str) {
                 visibility,
                 name,
                 ty,
+                is_const,
             } => {
-                println!("  {} val {}: {}", visibility, name, ty);
+                let constant = if *is_const { "const " } else { "" };
+                println!("  {} {}val {}: {}", visibility, constant, name, ty);
             }
         }
     }

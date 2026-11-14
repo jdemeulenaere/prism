@@ -1,0 +1,12 @@
+// expect: E4038
+// run: 1
+fun compute(): Int = 1
+
+val plain = 1
+
+const val A = compute()
+const val B = plain
+const val C = "abc".length
+const val D = if (true) 1 else 2
+
+fun main() { }

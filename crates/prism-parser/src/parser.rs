@@ -630,6 +630,25 @@ impl Parser {
             start_span = context.span;
         }
 
+        // `const val` (D9 of `kotlin-spellings`): `const` after the visibility and directly
+        // before a top-level `val`. No declaration starts with a name, so the word is the
+        // modifier here and a name everywhere else.
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "const") {
+            let const_span = self.bump().span;
+            if context.is_some()
+                || self.peek_kind() != &TokenKind::Val
+                || self.at_extension_property()
+            {
+                return Err(ParseError::new(
+                    "'const' marks a top-level 'val' that holds a constant, as in 'private const val Limit = 30'; it is written after the visibility and directly before 'val'",
+                    const_span,
+                ));
+            }
+            let mut constant = self.parse_top_level_var(visibility, start_span)?;
+            constant.is_const = true;
+            return Ok(Declaration::Var(constant));
+        }
+
         // Library modifier (`external fun`, `intrinsic fun`, `intrinsic val`), after the
         // visibility and before everything else (D12 of `standard-library`). It is a modifier
         // only directly before `compose`, `mut`, `consuming`, `fun` or `val`, so the words stay

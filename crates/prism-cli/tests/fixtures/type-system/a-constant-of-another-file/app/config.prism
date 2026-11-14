@@ -1,0 +1,4 @@
+package app
+
+public const val Limit: Int = 30
+public val Loaded: Int = 1

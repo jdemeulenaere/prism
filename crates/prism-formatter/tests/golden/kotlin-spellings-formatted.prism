@@ -4,3 +4,7 @@ compose fun Old(on: Bool, slot: compose () -> Unit) { }
 
 @Composable
 private fun Field(label: @Composable (()->Unit)?   = null, slot: (@Composable ()->Unit)?, later: escaping   @Composable ()->Unit) { val content = @Composable   { Item() } }
+
+private   const val Me="You"
+
+const val   MaxNameLength   = 30

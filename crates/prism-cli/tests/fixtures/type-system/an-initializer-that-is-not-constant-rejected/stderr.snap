@@ -1,0 +1,20 @@
+error[E4038]: the initializer of the 'const val' 'A' is not a constant expression: a call is evaluated when the program runs
+  --> main.prism:7:15
+    7 | const val A = compute()
+      |               ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else
+error[E4038]: the initializer of the 'const val' 'B' is not a constant expression: 'plain' is not a 'const val'
+  --> main.prism:8:15
+    8 | const val B = plain
+      |               ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else
+error[E4038]: the initializer of the 'const val' 'C' is not a constant expression: a member is read when the program runs
+  --> main.prism:9:15
+    9 | const val C = "abc".length
+      |               ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else
+error[E4038]: the initializer of the 'const val' 'D' is not a constant expression: it is evaluated when the program runs
+  --> main.prism:10:15
+   10 | const val D = if (true) 1 else 2
+      |               ^
+   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else

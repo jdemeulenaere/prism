@@ -27,9 +27,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 4. `const val` (D9)
 
-- [ ] 4.1 Parser: the `const` modifier (`parse_declaration_after_annotations`, `parse_top_level_var`) sets `TopLevelVarDecl::is_const`. Scenario tests "Const values parse", "const as an identifier", "const on another declaration rejected".
-- [ ] 4.2 ABI: `ExportedSymbol::Var::is_const`, hashed when set, in `declaration_text`. Checker: the constant types and the walk of the initializer in `check_top_level_var`, constants of the file and of imports, `TypeError::NotAConstant` (`E4038`) rendered in `diagnostics.rs` and added to the catalog.
-- [ ] 4.3 Fixtures: `syntax` (4.1's), `type-system` ("Constant initializers", "A constant of another file", "An initializer that is not constant rejected", "A constant of another type rejected"), `execution` ("Constants read across files"), `standard-library` ("Annotated lines of the Kotlin samples"), `compilation-and-abi` ("Constness changes the ABI hash").
+- [x] 4.1 Parser: the `const` modifier (`parse_declaration_after_annotations`, `parse_top_level_var`) sets `TopLevelVarDecl::is_const`. Scenario tests "Const values parse", "const as an identifier", "const on another declaration rejected".
+- [x] 4.2 ABI: `ExportedSymbol::Var::is_const`, hashed when set, in `declaration_text` and `prism abi`. Checker: the constants of the file and of its imports (`TypeChecker::constants`), the constant types and the walk of the initializer (`check_constant`, `constant_expression`, from `check_top_level_var`), `TypeError::NotAConstant` (`E4038`) rendered in `diagnostics.rs` and added to the catalog.
+- [x] 4.3 Fixtures: `syntax` (4.1's), `type-system` ("Constant initializers" executable, "A constant of another file", "An initializer that is not constant rejected", "A constant of another type rejected", each with its `stderr.snap`), `execution` ("Constants read across files"), `standard-library` ("Annotated lines of the Kotlin samples", whose scenario now lists the lines taken), `compilation-and-abi` ("Constness changes the ABI hash", in `abi_scenario_tests.rs`); the `const` lines of the golden file "Kotlin spellings formatted".
 
 ## 5. `++` and `--` (D10)
 

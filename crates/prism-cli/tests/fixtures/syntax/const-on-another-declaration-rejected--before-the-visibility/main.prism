@@ -1,0 +1,2 @@
+// expect: E2001
+const private val A = 1

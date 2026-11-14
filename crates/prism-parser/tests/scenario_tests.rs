@@ -2728,3 +2728,94 @@ fn misplaced_composable_annotation_rejected() {
         );
     }
 }
+
+// --- kotlin-spellings: `const val` (D9) ---
+
+/// The top-level values of `src`: name, visibility, whether constant, and whether typed.
+fn values(src: &str) -> Vec<(String, Visibility, bool, bool)> {
+    parse(src)
+        .declarations
+        .iter()
+        .map(|declaration| match declaration {
+            Declaration::Var(value) => (
+                value.name.clone(),
+                value.visibility,
+                value.is_const,
+                value.ty.is_some(),
+            ),
+            other => panic!("expected a value, got {:?}", other),
+        })
+        .collect()
+}
+
+/// Scenario "Const values parse".
+#[test]
+fn const_values_parse() {
+    assert_eq!(
+        values(concat!(
+            "private const val Me = \"You\"\n",
+            "const val MaxNameLength = 30\n",
+            "public const val Ratio: Double = 1.5\n",
+            "@Suppress(\"unused\") package const val Shared: Int = 1\n",
+            "val plain = 1\n",
+        )),
+        [
+            ("Me".to_string(), Visibility::Private, true, false),
+            (
+                "MaxNameLength".to_string(),
+                Visibility::Private,
+                true,
+                false
+            ),
+            ("Ratio".to_string(), Visibility::Public, true, true),
+            ("Shared".to_string(), Visibility::Package, true, true),
+            ("plain".to_string(), Visibility::Private, false, false),
+        ]
+    );
+    // The declaration starts at its first modifier.
+    let file = parse("const val A = 1\nprivate const val B = 2\n");
+    assert_eq!(file.declarations[0].span().column, 1);
+    assert_eq!(file.declarations[1].span().column, 1);
+}
+
+/// Scenario "const as an identifier".
+#[test]
+fn const_as_an_identifier() {
+    parse("fun const(const: Int): Int = const");
+    parse("fun f() { val const = 1; g(const = const) }");
+    parse("fun f() { x.const() }");
+    parse("val const = 1\nval other = const\n");
+    parse("struct const(val const: Int)");
+}
+
+/// Scenario "const on another declaration rejected".
+#[test]
+fn const_on_another_declaration_rejected() {
+    for source in [
+        "const fun f() { }",
+        "const struct S(val n: Int)",
+        "const enum E { A }",
+        "const val Int.twice: Int get() = this * 2",
+        "const private val A = 1",
+        "const const val A = 1",
+        "const var x = 1",
+        "const compose fun F() { }",
+        "context(s: Int) const val A = 1",
+    ] {
+        let error = parse_source(source).unwrap_err();
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains("'const' marks a top-level 'val'"),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+    // In a body `const` is a name, and no modifier of a local.
+    assert_eq!(
+        parse_source("fun g() { const val x = 1 }")
+            .unwrap_err()
+            .code,
+        "E2001"
+    );
+}
