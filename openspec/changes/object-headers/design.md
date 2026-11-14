@@ -1,0 +1,376 @@
+# Design: object-headers
+
+## Context
+
+See `proposal.md`. Stage 1 of the migration of [D-004](../../../docs/decision-log.md): the target's object header and type descriptor, under today's `Rc<T>`. The sources are [`docs/design/memory-model.md`](../../../docs/design/memory-model.md) ("Objects have a 16-byte header"), [`docs/design/studies/migration.md`](../../../docs/design/studies/migration.md) (section 2, "Objects and descriptors", "Glue and hooks", "Hot reload and the build cache"; section 3, stage 1) and [`docs/design/studies/prior-art.md`](../../../docs/design/studies/prior-art.md) (sections 5 and 8, answers 4, 7 and 10 of (c)). Every decision here is the owner's (D-003); none was taken by the user.
+
+**Baseline.** The main specs and the code as of `a13139bf` (2026-11-14), which added [`docs/design/interop.md`](../../../docs/design/interop.md); its section 9 lists what interoperability asks of this stage, answered in D12. Another agent is replacing the allocator inside `crates/prism-runtime` at the same time (the packet `pool-allocator`, stage 0); `prism_rt_allocate` and `prism_rt_free` keep their signatures, and this design calls nothing else of `allocation.rs` but `finish_tracking`, `start_tracking` and the `CHECKING` flag. Its pool serves requests aligned to at most 16 from 16-byte size classes, and under the allocation check it fills freed memory and keeps it in a quarantine, so a release of an object that was already freed shows as `freed memory was written`. The implementer re-reads that file first (task 1.1).
+
+Current state, read from the code:
+
+- **A share.** `Rc<T>` is one pointer to the contents of an allocation whose count word sits right before them (`share_allocation`, `allocate_share` in `crates/prism-codegen/src/glue.rs`). A clone is four instructions in place (`clone_share_inline`). A drop calls the unit's own `<unit>#drop(Rc<T>)` (`drop_share`), which decrements and, at zero, calls `<unit>#drop(T)` directly and frees with a size it knows statically. So every unit that drops a share of `T` generates both functions, and the glue of everything `T` reaches.
+- **Slot type records.** `SlotType` (`crates/prism-compose/src/slot.rs`) is 80 bytes: fingerprint, size, alignment, drop entry, equality entry, name. `UnitContext::slot_type_record` (`crates/prism-codegen/src/unit.rs`) defines one per kept or remembered type on first use, in two variants: `<unit>#slot-type(<type>)` with equality glue and `<unit>#kept-type(<type>)` without.
+- **The compose runtime knows the share's layout.** `Composer::keep_share` (`crates/prism-compose/src/composer.rs`) increments the word before the contents itself.
+- **Leaks.** `finish_tracking` (`crates/prism-runtime/src/allocation.rs`) prints one line, the number of live allocations and their bytes.
+- **Depth.** Drop glue recurses and checks the stack, so a chain of a million shares ends in `panic: stack overflow` (checked with today's binary).
+- **Hot reload.** Every channel between code of two versions carries a type fingerprint (slot contracts, top-level value records, slot type records), so an object of a changed type never reaches code compiled for the new definition, and glue is local to units, so old frames drop with old glue. Nothing in the object itself says how to drop it.
+
+## Goals / Non-Goals
+
+**Goals:**
+- The header and descriptor of the target, exactly, so that stages 2 to 6 and the cycle collector add no word and move no bit.
+- Release that needs no static type, and that cannot overflow the stack.
+- Leak reports good enough for gate 2: the type, the place, the cycle.
+- No regression in the cost of a share taken and dropped; a bounded, measured cost per object created and destroyed.
+- Less generated code than today, not more.
+
+**Non-Goals:**
+- Any change to the language, the type checker, the borrow checker, the MIR or the ABI.
+- Closure environments, strings, lists and boxes as objects (stages 2 and 3). They stay plain allocations, anonymous in the leak report.
+- Tracing through closure environments (D8), the cycle collector, weak references, shared-immutable objects: bits and entries are reserved, nothing is built.
+- Inlining the release fast path, or any removal of counts (stage 5).
+- Foreign bindings (the interop packet); D12 only states what they can rely on.
+
+## Decisions
+
+### D1. An object is its contents preceded by a 16-byte header; a reference is the contents' address
+
+```
+allocation:  [padding] [count word] [descriptor] [contents ...]
+                        -16          -8           ^ the Rc<T> value
+```
+
+The header is two 8-byte words right before the contents: the count word at minus 16, the address of a type descriptor of the contents' type at minus 8. The allocation is aligned to `max(16, alignment of T)` and its size is `max(16, alignment) + size of T`; every type has an alignment of at most 8 today, so there is no padding, the contents are at offset 16 of a 16-aligned allocation and the size is `16 + size`. The descriptor word never changes while the object lives.
+
+The alignment of 16 is what `docs/design/interop.md` asks (a Rust value aligned to 16 can then be an object's contents), and it costs nothing: the pool's size classes are 16 bytes apart and the system allocator aligns to 16 already.
+
+The reference stays the contents' address, as today, so "reads through a share are those of a box" still holds: field offsets, the conversion of an `Rc<T>` to a `&T`, patterns and equality need no new case. That is also what stages 2 to 6 need, since a class is lowered as a share of a struct and judged by the machinery that handles `Rc<struct>`.
+
+**Run-time cost.** 16 bytes per object, 8 more than a share today (which already has the count word). 3,000 objects cost 24 KB more.
+
+Rejected:
+- **A reference to the header, fields at plus 16** (Swift, Lean): every dereference, every lending of a share as `&T` and every `Heap`-shaped path would need its own case, for nothing: negative offsets cost the same.
+- **The count alone, the descriptor in each reference** (a fat reference): doubles every field that holds an object.
+- **A 32-bit descriptor index next to a 32-bit count**: saves 8 bytes but needs a table that every JIT module registers into and that hot reload must version, and a 32-bit count can overflow (D2).
+- **The descriptor first, the count next to the contents** (keeping today's minus 8): no measurable difference; the design documents say "a count word and a pointer to a type descriptor", in that order.
+
+### D2. The count word: the count in bits 16 to 62, flags below, the sign bit free
+
+| Bits | Meaning | In this change |
+|---|---|---|
+| 63 | zero | reserved: a later stage can send "not a plain thread-local count" to a slow path with one sign test |
+| 16 to 62 | the number of references | one reference is `1 << 16` = 65536 |
+| 8 to 15 | zero | reserved |
+| 4 to 7 | the cycle collector's marks: two colour bits, "in the candidate buffer", "can be in no cycle" | reserved, zero |
+| 3 | being destroyed | set, with a count of one, while the drop entry runs (D7) |
+| 2 | immutable and shared between threads | reserved, zero |
+| 1 | a weak reference to the object exists | reserved, zero |
+| 0 | static: never destroyed, never freed | honoured by the runtime; no static object is made yet |
+
+Taking a reference adds 65536; giving one up subtracts it and tests `word < 65536`, one unsigned comparison that ignores the flags. A flag is never changed by counting.
+
+Why each reservation, so that later stages do not reopen the layout:
+
+- **Static objects** (string literals and empty collections in stage 3) start with a count of 2^46, the word `0x4000000000000001`. Counting on them needs no test: 2^46 unbalanced releases cannot happen. If a count bug did bring one to zero, the destroy path sees bit 0 and leaves it alone. This is the "count of 2^62" of the migration study, with the flag added so that the leak report and the collector can recognise a static object without an address test.
+- **Weak references** are a library class for caches and observers (`memory-model.md`, point 8), so they are rare: one bit, and a side table keyed by address that destruction clears when the bit is set. No weak count is needed in the header, and an object's memory is still freed when its last reference goes.
+- **Shared immutable** (prior art, (a) 8 and (c) 5): bit 2 names the state; bit 63 is kept free so that, if such objects need atomic or immortal counts, release finds them by making its one comparison signed. Nothing here decides between those designs.
+- **The collector** (Bacon and Rajan's trial deletion, prior art section 8) needs a colour and a "buffered" mark per object, and a release path that can test "buffered or acyclic" on the word it has already loaded: bits 4 to 7.
+- **Being destroyed** makes a retain and release pair during an object's own destruction harmless: the word holds a count of one meanwhile, so the pair does not reach zero again. No Prism source can do that today (a hook gets a borrow of the contents, never a share); a class destructor that sees `this` (stage 2) and foreign code can. A count other than one when the drop entry returns is a reference that escaped; this change only asserts it in debug builds of the runtime, and the stage that makes it reachable turns it into an error.
+
+The count cannot overflow: 2^47 references need 2^50 bytes of memory to be held in.
+
+Rejected:
+- **The count in the low bits, flags above**: taking a reference adds 1, which reads better, but the zero test then needs a mask, and a count bug (an underflow) would corrupt flags instead of landing in the reserved sign bit.
+- **A 32-bit count and 32 bits of flags**, counted with 32-bit loads and stores: 2^32 references to one object fit in 32 GiB, so the count would need an overflow test on every retain to keep gate 2 ("no memory unsafety reachable from Prism source").
+- **Swift's encoding** (the stored count is one less, so the decrement itself underflows into the sign bit): saves one comparison per release and makes "a fresh object has a count word of zero" a trap for every reader of this code. The out-of-line release (D6) makes the saving invisible.
+- **A weak count in the header** (Rust's `Rc`): 8 more bytes per object, or a narrower strong count, for a feature most objects never use.
+
+**Compile-time cost.** None: two constants.
+
+### D3. The type descriptor: one record format for object headers and for slots
+
+`TypeDescriptor` is a `#[repr(C)]` struct of `prism-runtime` (new `object.rs`), 112 bytes aligned to 8:
+
+| Offset | Field | |
+|---|---|---|
+| 0 | `size` | of a value of the type: an object's contents, or a slot's value |
+| 8 | `alignment` (32 bits) | |
+| 12 | `flags` (32 bits) | bit 0: no value of the type can be part of a reference cycle, so nothing needs to trace it; the other bits zero, reserved (variable-size objects, "its drop runs a destructor") |
+| 16 | `drop` | `fn(value)`: drops a value in place, hooks included, without freeing the memory that holds it; null when the type needs no drop |
+| 24 | `trace` | `fn(value, visit, context)`: D8; null when the type can hold no share |
+| 32 | `equals` | `fn(left, right) -> u8`: the type's `==`; null when the defining unit needs none (D4) |
+| 40 | `hash` | reserved, null (maps and sets, stage 3) |
+| 48 | `text` | reserved, null (`toString` in shared instances) |
+| 56 | `methods` | reserved, null (interface method tables) |
+| 64, 72 | `name`, `name_length` | the type as dumps and reports print it (`main::Todo`) |
+| 80 | `fingerprint` | the 256-bit type fingerprint of `hot-reload` |
+
+What destruction reads (size, alignment, drop) and what the collector will read (trace) share the first cache line with the entries of dynamic dispatch; the name and the fingerprint, read by dumps and by matching after a reload, are in the second.
+
+It generalizes `SlotType`: the same fields, four more words for entries and a flags word. `prism-compose` uses it as its slot type (`pub use prism_runtime::TypeDescriptor as SlotType`), so a slot's type and an object's type are one concept, and `SlotType::matches` (same record, or same fingerprint, size and alignment) becomes the one rule for "the same type in two loads of a module".
+
+Generated code sets bit 0 of the flags exactly for a type that can hold neither a share nor a function value. It is not the same as a null trace entry: a struct that holds a closure has no trace entry in this stage (D8) and can very well be in a cycle through it. The collector will skip flagged objects, and a foreign library can flag its own types (`interop.md` asks for a "never trace" flag).
+
+`object.rs` also exports `OBJECT_LAYOUT_VERSION`, 1, which changes whenever the header, the count word or an existing field of the descriptor does, and it uses nothing else of the crate, so that the interop packet can lift the header and descriptor types into a crate of their own without editing them.
+
+A descriptor describes a *type's values*. The header of an `Rc<T>` object points at the descriptor of `T`; a slot that holds an `Rc<T>` has the descriptor of `Rc<T>` (8 bytes, whose drop entry is `prism_rt_object_release_at`).
+
+The record can grow at its end in later stages (a supertype link, say) without moving a field. Stage 2's environments fit as they are: an environment object's descriptor has the size and alignment of the environment's layout, the name of its closure, a fingerprint over its captures, the captures' drop as its drop entry (today's `#drop-environment` without the free), today's `#equals-environment` as its equality entry (it already takes two addresses for an allocated environment) and the captures' trace.
+
+Rejected:
+- **Keeping `SlotType` and adding a second record for objects**: two formats for one thing, and stage 4 (compose keeps objects by sharing) would have to merge them.
+- **The fingerprint first, as in `SlotType`**: it would push the drop entry to the second cache line of every destruction.
+- **A table of offsets instead of a trace function**: D8.
+- **Hash and text entries implemented now**: nothing calls them before stage 3; their signatures are decided there.
+
+**Compile-time cost.** 112 bytes of data and at most four relocations per record, against 80 and three today.
+
+### D4. A unit defines one descriptor per type it needs, with the entries its own code needs
+
+`UnitContext` gets `type_descriptor(ty, entries)`, replacing `slot_type`, `kept_type` and `slot_type_record`. It declares the data `<unit>#type(<type>)` on first use and records the union of the entries asked for: drop and trace for the contents of a share the unit constructs; drop and equality for a type its composed MIR keeps or remembers; drop alone for a value kept for readers. The records are defined once, after the unit's bodies are lowered and before its glue is, in order of their symbols, so a unit has one record per type whatever asked for it, and the output is deterministic.
+
+Records stay local to their unit (`Linkage::Local`), like glue: a unit's code depends only on its own MIR and its imports' ABIs. Two units that construct shares of one type have two records, equal by fingerprint.
+
+A unit that only passes, clones or drops shares of a type defines no descriptor and, since release goes through the object's header (D6), no drop glue of the contents. Checked on today's compiler: for `lib/user.prism` constructing an `Rc<User>` and `app/main.prism` cloning and dropping it, `app/main` generates `#drop(Rc<lib/user::User>)` and `#drop(lib/user::User)` today and will generate neither; `lib/user` generates no glue today and will generate `#drop(lib/user::User)`.
+
+The symbol changes from `#slot-type(` to `#type(`: three spec scenarios and four assertions of `run_cli_tests.rs` name it.
+
+Rejected:
+- **One exported descriptor per type, defined by the unit that declares the type**: fewer records and glue once per program, but a unit's data would depend on another unit's data (a new kind of link and reload dependency), and instances of generic types have no declaring unit. It becomes attractive in stage 6, when descriptors of classes must be complete anyway; the matching rule already allows it.
+- **Complete descriptors now** (always an equality entry): equality glue for every constructed type, used by nothing. The `kept-type` variant exists today for exactly that reason.
+- **Three records per type** (object, slot, kept), defined on first use as today: simpler to write, but "the descriptor of `T` in this unit" would mean three things.
+
+**Compile-time cost.** Per unit: one record per type constructed in a share, kept or remembered (before: per type kept or remembered). Drop glue of `T` moves from every unit that drops an `Rc<T>` to every unit that constructs one, and the per-type `#drop(Rc<T>)` functions disappear, so programs that construct in few places and drop in many generate less code. New: one trace function per constructed type that can hold a share (D8).
+
+### D5. Shares are allocated by `prism_rt_object_allocate(descriptor, site)`
+
+Constructing a share evaluates its argument, calls `prism_rt_object_allocate` with the address of the contents' descriptor and of a caller location record, and moves the value into the object it returns. The runtime reads the size and alignment from the descriptor, allocates through `prism_rt_allocate`, writes the count word (65536) and the descriptor word, and, under the allocation check, records the object with its site (D9). Generated code never writes a header; it only adds to and subtracts from count words.
+
+The site is the record `UnitContext::caller_location` already builds for `@TrackCaller` calls (file, line, column; `prism_runtime::CallerLocation`). In a body annotated `@TrackCaller` the construction passes the location the body received, as its run-time errors already do (`BodyLowering::caller_location`), so a state made by `mutableStateOf(0)` is reported at the program's call and not inside `library/prism/compose/runtime.prism`.
+
+**Run-time cost.** The call takes two addresses where it took two constants; the runtime does two loads and one more store than today's inline write of the count. Without the check the site is ignored. Measured with the destruction path, below.
+
+**Compile-time cost.** One call per construction, as today, and one location record (24 bytes) per construction site, shared per line and column.
+
+Rejected:
+- **Writing the header in generated code and telling the runtime the site only under the check**: generated code would differ with a run option, which would then have to enter the build cache's keys, or every construction would make two calls.
+- **Finding the site from the return address**: needs an address-to-location table per unit, which nothing else needs (runtime errors pass their location).
+- **The site in the header**: 8 more bytes in every object of every run, for a development report. The migration study puts it in the check's side table.
+
+### D6. Retain in place, release through the runtime; no share type has glue of its own
+
+- A clone stays in place (`clone_share_inline`): load the count word at minus 16, add 65536, store.
+- A drop calls the runtime: `prism_rt_object_release(reference)`, or `prism_rt_object_release_at(place)` where glue takes a value's address. `UnitContext::glue(GlueKind::Drop, Rc<T>)` gives `Glue::Runtime("prism_rt_object_release_at")`, as a `String`'s drop glue is `prism_rt_string_drop`; so struct, enum, nullable, list and environment glue, slot type records and top-level value registrations drop shares with no new case. A body that drops a share held in a variable passes the reference to `prism_rt_object_release` instead of spilling it.
+- `drop_share`, `free_share`, `share_allocation` and the per-type `#drop(Rc<T>)` functions are deleted.
+
+`prism_rt_object_release` subtracts 65536, stores, returns when the word is still at least 65536, and otherwise destroys the object (D7).
+
+**Run-time cost.** For a share that is not the last, the callee does what today's glue does without its stack check. Measured on the reference machine with a Rust model of both shapes (20 million iterations, best of 9, the machine 89% idle; the model was a scratch file and is not kept): a share taken and dropped costs 1.03 ns in today's shape (the place's address passed to a per-type function) and 0.76 ns in the new one (the reference passed to the release entry). `share_timing.rs` must confirm on generated code that the pair stays within 0.2 ns of today's (1.11 ns in the migration study).
+
+**Compile-time cost.** One call per drop site, as today; fewer functions per unit.
+
+Rejected:
+- **Decrement and test in place at every drop, a cold call at zero**: the fastest pair (0.3 to 0.5 ns in the migration study), at five more instructions and two more blocks per drop site, in the stage (`clif`) that is already the largest part of a build. The 1,000-item typing frame would gain 0.6 µs of 1.2 ms. Stage 5 owns that trade, with numbers; it needs no change of layout or runtime.
+- **Keeping `#drop(Rc<T>)` and calling the runtime at zero**: keeps a function per share type per unit, and a second way to reach destruction.
+
+### D7. Destruction goes through the header's descriptor and never nests
+
+`destroy(object)`, reached only from the release entry when a count reaches zero:
+
+1. A static object (bit 0) is left alone.
+2. If an object is already being destroyed on this thread, the object is appended to the thread's queue and the call returns. The queue is threaded through the count words of the queued objects, which are dead, so queueing allocates nothing and cannot fail.
+3. Otherwise, in a loop: set the count word to "one reference, being destroyed"; call the descriptor's drop entry on the contents when it has one (the type's drop glue: its hook, then its parts); free `max(16, alignment) + size` bytes at the allocation's start, both read from the descriptor; take the next object from the queue, until it is empty.
+
+So at most one object is being destroyed per thread, whatever the hooks do, and the stack used by dropping a chain of shares does not depend on its length. The queue is first in, first out, and is empty again before the release that started the destruction returns: a destructor never runs later than the statement that dropped the last reference.
+
+What changes for programs (each checked on today's compiler, which prints the first of each pair):
+
+- A chain of a million shares: `panic: stack overflow` becomes a clean exit.
+- Shared values that hold shared values are destroyed level by level: for `a` holding `b` and `c`, and `b` holding `d`, hooks print `a b d c` today and `a b c d` after. The holder is still first, and what one object held is still destroyed in the order of its fields.
+- A share dropped inside a hook of a shared value (or in a function that hook calls) is destroyed after that value, not at once: `drop temp, hook, drop inner` becomes `hook, drop temp, drop inner`. A hook of a value that is not in an `Rc` is unchanged, because no object is being destroyed while it runs.
+
+No existing fixture is expected to change: the two fixtures that both declare a hook and share values (`code-generation/shares-in-a-generic-body`, `execution/shares-held-by-a-list-and-a-closure`) share one object each. The first full test run of task group 4 confirms it.
+
+The third change is the one to weigh. It buys the invariant "one destruction at a time": a destructor never runs in the middle of another destructor, a library class that wraps a foreign value (D12) is never re-entered by the destruction of something it released, and the stack bound holds for any hook. In the target, hooks exist only on library classes, which are always objects, so the rule is uniform there; the difference between a hooked struct inside an `Rc` and outside one lasts until stage 7 removes hooked structs.
+
+A runtime error in a hook ends the program, or under `--watch` the run, with objects still queued; `prism_runtime::start` clears the thread's destruction state as it clears the access stack.
+
+**Run-time cost.** Measured with the model of D6: an object created and destroyed costs 1.5 ns more than today when one type is destroyed in a row (18.7 to 20.2 ns with the system allocator, 4.6 to 6.1 ns with a size-class free list like stage 0's): one thread-local lookup, the descriptor's loads, one indirect call. When four types alternate at random at the single destroy site, the indirect call mispredicts and the cost is 7.5 to 9 ns more than today (27.5 ns and 12.3 ns); that is the upper bound, and real programs destroy runs of one type. Releasing a chain of 1,000,000 objects through the queue takes 4.3 ns per object, the free included. `share_timing.rs` gets a create-and-destroy program to confirm the first figure on generated code (target: at most 3 ns over today's).
+
+Rejected:
+- **Recursion, as today**: the stack overflow the migration study lists as a risk to retire before long chains of objects are common.
+- **Depth-first order with an explicit stack driven by trace entries**: the order would be today's, but a trace entry cannot drop the strings, boxes and lists between an object's shares, in declaration order; it would need a second drop protocol beside drop glue.
+- **Recursion to a fixed depth, the queue beyond**: keeps today's order for shallow structures, at the price of an order that depends on how deep the release happens to start.
+- **A last-in, first-out queue**: reverses the order in which one object's fields are destroyed.
+- **Running a hook's own releases at once** (a bracket around each hook call): keeps hook bodies uniform, but lets destruction nest and recurse through hooks without bound, and costs two runtime calls per hooked drop in every glue function.
+- **A budget per frame** (prior art, risk 5): not while hooks print and tests observe when; it can be added to the queue's loop when destructors are library-only.
+
+### D8. Trace entries are glue that visits each share a value holds
+
+`GlueKind::Trace`, `<unit>#trace(<type>)`, with the signature `(value, visit, context)` where `visit` is `fn(context, reference)`. It walks a value as drop glue does and calls `visit` once for each share that is not `null`: in a struct's fields, in the payloads of an enum's current variant, in a nullable that is present, in a box's contents, in each element of a list. It does not enter the object a share refers to: the walker owns the traversal, which is what a collector that marks needs. `needs_trace(ty)` is true for a type that reaches an `Rc` through those; other types have a null entry and no glue. Trace glue checks the stack on entry, like all glue, because it recurses through boxes.
+
+It does **not** follow function values. A closure's environment is not an object yet, and a function value's holder cannot tell what its environment word is (a frame address, an allocation, an inline share) without the closure's descriptor. Stage 2 turns stored environments into objects with a descriptor of their own (D3), and then a function value in a traced value is one more reference to visit. Until then a share held by a closure is a reference the report cannot see (which is why a type that holds a function value is not flagged as free of cycles, D3): a cycle through a callback is reported as a leaked object with its type and site, but not named as a cycle (execution, "A leaked object names its type and creation site").
+
+**Compile-time cost.** One small function per type that is constructed in a share and can hold one, plus those of the parts it reaches through fields, boxes and lists; nothing for leaf types. It is the drop glue's walk with one call per share, so linear in the fields reached. Shapes: `object-descriptors` and `traced-fields`, below.
+
+Rejected:
+- **A table of offsets** (what most collectors use; no code to generate): Prism values hold enums whose payloads depend on a tag, nullables with a tag byte, lists whose length is in the value and boxes to follow, so a table needs a small interpreter and an encoding for each of those, where the drop glue's walk already exists.
+- **Tracing through closures now**, with a fifth word in each closure's descriptor: it would find the most common real cycle one stage earlier, with a per-closure trace function that stage 2 replaces by the environment object's own descriptor. The brief for this stage defers it; D8 is where a reviewer may disagree.
+- **A trace that recurses into objects**: the walker could neither mark nor bound the traversal.
+
+### D9. The leak report: an object table in the allocation check, grouped lines, cycles by strongly connected components
+
+Under `--check-allocations`, `prism_rt_object_allocate` records each object in a table of `object.rs` (the contents' address to its descriptor, its site and its ordinal, the number of objects made before it), and destruction removes it. Without the option nothing is recorded: one relaxed load of the existing `CHECKING` flag per allocation and per destruction.
+
+`finish_tracking` appends, after the line of live allocations:
+
+```
+allocation check: objects still live at exit: 4
+  main::Leaf, created at main.prism:7:21: 1
+  main::Leaf, created at main.prism:8:21: 1
+  main::Node, created at main.prism:7:13: 1
+  main::Node, created at main.prism:8:13: 1
+allocation check: reference cycles: 1
+  main::Node (main.prism:7:13) -> main::Node (main.prism:8:13) -> main::Node (main.prism:7:13)
+```
+
+- Objects are grouped by type name and site, sorted by name and then site, at most 20 lines, then `  ... and <k> more`.
+- Cycles: the report calls each live object's trace entry with a visitor that keeps the references found in the table, which gives the graph of live objects; an iterative Tarjan pass (no recursion, so a leaked list of a million nodes cannot overflow the report's stack) gives its strongly connected components. Each component with two objects or more, or one object that holds itself, is a cycle. Cycles are ordered by their first-made object, and each is printed as a shortest path from that object back to itself (breadth first, following references in trace order), cut after 8 objects; at most 10 cycles are printed.
+- Nothing printed depends on an address, so the lines are the same on every run and can be snapshots.
+
+Allocations that are not objects (string and list buffers, boxes, closure environments) are still only counted by the first line, as today.
+
+**Run-time cost.** Under the check: one more table entry per object. The report costs time and memory linear in the live objects and their references, when `main` returns and only if an object is live. Outside the check: nothing.
+
+Rejected:
+- **Printing every object**: a leaked list of 95,000 items would print 95,000 lines; groups by type and site say the same.
+- **Addresses in the report**: not reproducible, and they mean nothing to the reader.
+- **Reporting who holds an object when no traced object does** ("held by a closure"): the report does not know; it would be a guess until environments are objects.
+- **A new exit status or a separate option**: a leaked object is a live allocation, already status 102.
+
+### D10. Hot reload: an object keeps the descriptor it was made with
+
+Rule: an object's descriptor word is written once. Its last release, by whatever code, runs that descriptor's drop entry and frees the size that descriptor gives. Type descriptors are data of their JIT module, and old modules stay mapped ("Old Code Stays Mapped" now names them), so the descriptor and its glue outlive every reload. Hooks are still called through their slots, so "Hooks Are Reloaded Like Functions" holds, and "Values Keep the Hooks of the Code That Made Them" now holds by construction for objects: the glue that calls or does not call a hook is the glue the object was made with.
+
+Fingerprints, slot contracts and value records do not change, and still keep an object of a changed type away from code compiled for the new one. The rule matters as soon as a channel is not typed by a fingerprint: interfaces and shared generic instances (stages 2 and 6), and already the runtime's release entry, which is how it is tested: a fixture where an object outlives a reload that changes its type (and adds a hook, which must not run), and a Rust test in `crates/prism-codegen/tests/reload_tests.rs` that releases, through `prism_rt_object_release`, an object whose type the reload changed.
+
+Rejected: **looking the descriptor up by fingerprint at release**: slower, and it would pick the glue of the current layout, which is exactly the bug the rule forbids.
+
+### D11. The compose runtime uses the runtime's descriptor and entry points
+
+`SlotType` becomes `prism_runtime::TypeDescriptor`; `Composer::keep_share` calls `prism_rt_object_retain` instead of writing the word before the contents. Nothing else of `prism-compose` or `prism-ui` reads a share's layout (searched). The slot table, typed slots and their blocks are unchanged; stage 4 is where a kept object stops needing a block.
+
+### D12. What code outside generated code can rely on (Rust interoperability, D-006)
+
+Folded in at the orchestrator's request, and checked against section 9 of [`docs/design/interop.md`](../../../docs/design/interop.md) ("Stage 1, the object header and runtime entry points"). None of it widens what this change builds; the interop design has a packet of its own beside this stage (`foreign-object-abi`: the types as a crate, the runtime table, foreign descriptors in the leak report).
+
+1. **Entry points.** `prism_rt_object_retain(reference)` and `prism_rt_object_release(reference)` exist as functions, not only as inlined code, with `prism_rt_object_release_at(place)` and `prism_rt_object_allocate(descriptor, site)`. They promise: allocate returns a new object counted once, its header written; retain adds one reference to a live object; release gives one up and, if it was the last, the object's drop entry runs exactly once and its memory is freed before the release returns, or, when the release happens during another object's destruction, right after that one; the reference must not be used afterwards. Generated bindings and a Rust support crate need nothing else to hold an object, so they never depend on the header's layout, and the runtime table of `interop.md` can point at these functions as they are. The clone that generated code does in place is the same compiler's knowledge of the same layout, not a second contract.
+2. **Thread confinement.** An object's count word may be read and written only on the thread that allocated the object. Foreign code that ends up with a reference on another thread must hand it back to the owning thread, which releases it; it must not call retain or release there. `interop.md` gets this from `!Send` handles, and from `Send` handles that hold an index into a table on the Prism thread and post their release to its loop. Nothing in the header stands in the way: a hand-back queue lives in the runtime, per owning thread, with nodes of its own (another thread cannot use the count word as a link, since only the owner may write it), and a handle carries which thread owns its object beside the reference or the index, so the header needs no owner field. The reserved shared-immutable bit and the free sign bit are untouched by this change. The check that retain and release are called on the owning thread ("in development builds", `interop.md`) is not built here, since no foreign caller exists yet; the object table of the allocation check (D9) is where the owner is recorded when it is.
+3. **Destructors.** A library class that wraps a foreign value is, in this stage, a struct with a drop hook that calls an external; in the target, a class with a destructor; for `interop.md`, an object whose descriptor a Rust macro emits, with `Drop` as its drop entry. In each case the destructor is the descriptor's drop entry, and the only caller of an object's drop entry is `destroy` (D7). So it runs exactly once: the count reaches zero once, and the being-destroyed bit guards against a second time. It runs inside the release that dropped the last reference, never before that call and never after it returns (or, inside another destruction, right after that one): there is no finalizer path and no destructor left for some later time. "After the triggering write" is then a matter of where the release is placed, which this change does not move: a store into a field reached through a reference, into a guarded field or into a state already stores first and drops after (`references`; compose, "the hook of the replaced value runs after the write"); an assignment to a local drops the old value first (execution, "Moved Values Run No Drop Hook"), where no destructor can reach the place; the count pass of the target stores first everywhere. And it runs under the same rules as every other drop: a release during a pass of the compose runtime is an ordinary release, and what the compose runtime defers to the end of a pass it defers for every value alike.
+4. **Identifying a type across the boundary.** The fingerprint: it is the same in every unit and in every version of a unit that uses the type (hot-reload, "Type Fingerprints Depend on the Type Alone"), and changes when the type's definition does, so a binding generated against a definition can check it. A descriptor's address is not an identity (one record per unit, D4), and a name is for messages.
+
+What `interop.md` asks of stage 1, request by request:
+
+| Request | Here |
+|---|---|
+| 1. Header and descriptor as `#[repr(C)]` types in a crate with no dependencies, with a version number; count word first, descriptor second, payload at offset 16 and aligned to 16 | Yes (D1, D3). The types are in `prism-runtime`, which has no dependency, in a module that can be lifted out unchanged; `OBJECT_LAYOUT_VERSION` is the number |
+| 2. A descriptor may live in any loaded library; its entries are C function pointers; a flag for "never trace" | Yes: a descriptor is plain data with C entries, matched by fingerprint and never by address; flags bit 0 (D3). A foreign descriptor's trace entry is null |
+| 3. Allocate, retain and release callable from Rust on the owning thread, checked in development builds | The three entries exist; the thread check is left to `foreign-object-abi` (point 2 above) |
+| 4. A function value callable from C; promotion of an environment as a runtime entry | Stage 2; today's function values already take `(result, environment, arguments)` |
+| 5. The leak report treats handles held by foreign code as roots and prints their label | Left to `foreign-object-abi`. The report's graph (D9) is objects and the references trace entries find; a registry of labelled handles adds holders to it without changing its lines |
+| 6. The JIT's symbol lookup accepts other externals than the three runtime tables | Not this change |
+
+Three things the interop packet decides, which this design leaves open on purpose: whether fingerprints must be stable across compiler versions (today they are a hash whose encoding belongs to one compiler, and `interop.md` checks a binding record's hash at load instead); how a foreign descriptor gets its fingerprint; and what the `methods` word holds for calls from Rust into interface methods.
+
+### D13. The memory invariant changes with D-004
+
+`system-invariants`' "Pure Zero-Cost Memory Safety" is removed and "Memory Safety by Automatic Sharing" added (a rename would have had to keep the scenario "Deterministic cleanup with zero runtime overhead", whose name the new model contradicts; no fixture is named after it). The invariants are design constraints that also cover what is not built yet, so the new one states the target, and its scenario "While the migration runs" says what holds meanwhile: `ownership` and `references` still describe the compiler, and changes move toward the invariant.
+
+One clause of the compose invariant's scenario "State owned by data" said the state is freed "without a garbage collector or a reference count"; it now says "deterministically, without a tracing garbage collector" (a state's value has been in an `Rc` since `library-state`). That requirement's own text ("owned like any value") is due with stage 4, when the state library is ported.
+
+The one-line summary for `AGENTS.md` §2 item 5, which this packet may not edit (task 9.1):
+
+> 5. **Memory safety by automatic sharing**: no memory management in app code. Immutable values are copied; objects are shared, counted by the compiler and freed with their last reference, cycles by a collector that runs between frames. Ownership and borrowing are the compiler's analysis for removing counts. No tracing GC, no lifetime annotations (D-004; migrating in stages, [`docs/design/memory-model.md`](docs/design/memory-model.md)).
+
+and for the matching line of `openspec/config.yaml`'s context:
+
+> - Memory safety by automatic sharing (D-004): no memory management in app code; immutable values copied, objects shared and counted by the compiler, cycles collected between frames; no tracing GC, no lifetime annotations. Migrating in stages (docs/design/memory-model.md); until the last stage, the ownership and references specs describe what is implemented.
+
+### D14. What does not change
+
+`Heap<T>`, `String`, `List<T>`, closure environments and closure descriptors (still four words), type fingerprints, slot contracts, the ABI hash, the typed tree, the MIR, `prism dump-layout` (an `Rc<T>` value is still one pointer), `prism_rt_allocate`, `prism_rt_free` and the first line of the leak report.
+
+## Costs in one place
+
+**Run time** (measured figures are from the Rust model of D6 and D7; `share_timing.rs` confirms them on generated code, task 8.2).
+
+| | Today | After |
+|---|---|---|
+| Bytes per object | 8 + contents | 16 + contents |
+| A share taken and dropped | 1.03 ns (model), 1.11 ns (Prism, migration study) | 0.76 ns (model) |
+| An object created and destroyed, one type | 18.7 ns; 4.6 ns on a free list | 20.2 ns; 6.1 ns |
+| The same, four types at random (upper bound) | as above | 27.5 ns; 12.3 ns |
+| A chain of 1,000,000 shares dropped | stack overflow | 4.3 ns per object, constant stack |
+| Allocation check off | one flag load per allocation and free | one more per object made and destroyed |
+
+**Compile time.**
+
+- Descriptors: one 112-byte record per type per unit that constructs a share of it, keeps it or remembers it; fingerprints come from the unit's memoized `TypeFingerprints`, linear in the definitions reached.
+- Glue: per-type share drop functions removed; drop glue of the contents only where shares are constructed; one trace function per constructed type that can hold a share.
+- Per construction site one location record; per drop site one call, as today.
+- No front-end stage changes: `type`, `mir`, `borrow`, `compose` and `inst` are untouched.
+
+New `compile_timing` shapes (`crates/prism-cli/tests/compile_timing.rs`), which must grow at most x4.6 per x4 in `lower` and `clif` like the other linear shapes:
+
+- `object-descriptors`: `n` struct types, each holding a `String` and a share of the previous one, each constructed in an `Rc`, cloned and dropped: `n` records, `n` drop functions, `n` trace functions.
+- `traced-fields`: one struct with `n` fields that are in turn an `Rc<T>`, an `Rc<T>?` and a `List<Rc<T>>`, constructed once: one trace function linear in its fields.
+
+Existing shapes to compare before and after, since they clone, drop or keep shares: `shared-captures`, `library-state-uses`, `kept-callbacks`, `drop-hooks`, `generic-hook-instances`, `contract-fingerprints`. Expected: `lower` and `clif` flat or slightly down.
+
+## How later stages build on this without a layout change
+
+- **Stage 2, `class`.** A class is lowered as a share of a struct, so its instance is this object, its descriptor this record and its construction this call. A destructor is the drop entry. The being-destroyed bit gets its check when `this` becomes reachable in a destructor.
+- **Stage 2, shared function values.** A stored environment becomes an object: this header, and a descriptor as described in D3. A function value stays two words. Promotion on store is today's duplicate entry writing into `prism_rt_object_allocate`'s result; dropping a promoted value is `prism_rt_object_release`. Trace glue then visits a function value's environment, and the report names cycles through callbacks.
+- **Stage 3, strings and collections.** Objects with this header; literals and empty collections are static objects (bit 0, count 2^46); a variable-size object says so in the descriptor's flags word; hash and text entries get their signatures.
+- **Stage 4, compose keeps by sharing.** A kept object is a reference in a slot, retained and released through the entry points D11 already uses; the slot needs no record of the object's type, since the header has it.
+- **Stage 5, the count optimizer.** `Retain` and release are the operations of D6; inlining release's fast path is a code-generation choice.
+- **Stage 6, shared instances.** `==`, hash and text go through the header's descriptor; that is when a class's descriptor must be complete, and when one descriptor per class per program can replace per-unit records (D4).
+- **The cycle collector.** Trial deletion needs, per object, a colour and a buffered mark (bits 4 to 7), the references it holds (trace entries, with environments from stage 2) and a way to destroy what it finds (the drop entry and the being-destroyed bit). The report's graph walk is its first half; its candidate buffer and pacing are its own.
+- **Weak references.** Bit 1 and a side table; no weak count.
+- **Interop.** D12.
+
+## Risks / Trade-offs
+
+- **[Destruction order changes]** for nested shared values and for shares dropped inside hooks of shared values → three fixtures pin the new order and one pins what does not change; no existing fixture changes; hooks are library-only in the target.
+- **[A destroy site that sees many types]** costs up to 9 ns per object → bounded and measured; an inlined, per-site release in stage 5 would also give the indirect call a per-site history if it matters.
+- **[Cycles through closures are not named]** in this stage → the leaked object's type and site are; stage 2 completes it.
+- **[Two things land in `prism-runtime` at once]** (the allocator and `object.rs`) → `object.rs` is a new file that calls two functions whose signatures are frozen; task 1.1 reconciles.
+- **[The report runs generated code after `main`]** (trace entries) → the same thread and stack as the drops of top-level values that already run there; trace glue checks the stack; the report's own walk is iterative.
+- **[A record read with the wrong layout]** (codegen writes bytes, Rust reads a struct) → a Rust test compares the emitted record with `TypeDescriptor` field by field, as "Externals Match the Runtime" does for signatures.
+
+## What a reviewer should attack
+
+1. **The order of destruction (D7).** Probe hooks that drop shares, replace fields, read fields of siblings, or reach the compose runtime (`Composition`'s hook inside a shared model). Is "destroyed after the object" ever worse than surprising? Is the asymmetry between a hooked struct inside and outside an `Rc` acceptable until stage 7?
+2. **Count arithmetic (D2).** The comparison `word < 65536` with flags set; a static object's word; the word during destruction; a queued object's word (it is a link); an underflow.
+3. **The record's bytes (D3, D4).** Offsets against `#[repr(C)]`; records defined after bodies and before glue, with every entry they name queued; the union of entries when a unit both constructs and remembers a type; instance units; determinism of `dump-clif`.
+4. **Trace glue (D8).** The current variant only; `Rc<T>?` as a null pointer and as a tagged nullable of a struct holding one; a list's size, not its capacity; boxes that reach the type itself; generic instances; zero-sized contents.
+5. **The report (D9).** Determinism (no address, no hash order); cuts at 20, 10 and 8; a self-cycle; two cycles sharing an object (one component); an object held by a cycle; a million leaked nodes; a leak inside an undisposed composition; ordering with the lines of `prism-compose`'s finish report.
+6. **Hot reload (D10).** An object made before a reload, released after it by new code, by old code and by the runtime; a hook added, removed and edited by the reload; slot types of two loads matching by fingerprint.
+7. **The allocation check.** The size freed (from the descriptor) against the size allocated; objects made before `start_tracking`; a runtime error inside a hook while objects are queued, then a second run under `--watch`.
+8. **The compose runtime (D11).** `keep_share`, `keepForReaders`, kept closures holding shares in inline environments; nothing else writing a count.
+9. **Compile time.** The two new shapes at 4,096; a file that drops shares of many imported types generates less than before.
+10. **D8's deferral** and **D4's local records**: the two places where a cheaper stage 1 was chosen over doing stage 2's or stage 6's work now.
+
+## Migration Plan
+
+No Prism source changes, and nothing for users to migrate but the destruction order of D7.
+
+In the repository: one stderr snapshot (`execution/a-cycle-is-reported-as-a-leak`, 16 bytes to 24 and four new lines); two tests of `run_cli_tests.rs` that name share glue (`share_glue_in_the_ir_dump`, `a_handler_sharing_one_value_allocates_nothing`) and its four assertions that name `#slot-type(`; the `SlotType { .. }` literals of `prism-compose`'s tests. The build cache needs nothing: code entries are keyed by the executable's hash.
+
+Each task group leaves `cargo test --workspace` green: the runtime's object functions land unused, then the record format switches in code generation and `prism-compose` together, then shares switch to the header in code generation and `Composer::keep_share` together.
+
+At archive: the new invariant is appended after the compose invariant by the tooling; move it to fifth place by hand so `AGENTS.md`'s numbering still matches.
+
+## Open Questions
+
+None that blocks. Three that later stages answer with measurements, none of which changes a spec of this packet: whether release's fast path is inlined (stage 5); whether destruction gets a budget per frame once hooks are library-only; whether descriptors of classes move to their declaring unit (stage 6).
