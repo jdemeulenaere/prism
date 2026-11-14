@@ -56,13 +56,46 @@ pub fn passing_entries() -> Vec<PathBuf> {
     entries
 }
 
+/// The sum of `count` over the entry of every passing fixture case, the entries shared out
+/// between as many threads as the machine has cores: building a program's MIR, which both
+/// corpus tests below spend their time in, depends on nothing but its entry. A panic in `count`
+/// fails the calling test with its message.
+fn sum_over_passing_entries(count: impl Fn(&Path) -> usize + Sync) -> usize {
+    let entries = passing_entries();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut sum = 0;
+                    while let Some(entry) =
+                        entries.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        sum += count(entry);
+                    }
+                    sum
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .sum()
+    })
+}
+
 #[test]
 fn every_fixture_record_round_trips() {
-    let mut records = 0;
-    for entry in passing_entries() {
-        let Ok(files) = prism_cli::program_mir(&entry) else {
-            continue;
+    let records = sum_over_passing_entries(|entry| {
+        let Ok(files) = prism_cli::program_mir(entry) else {
+            return 0;
         };
+        let mut records = 0;
         for file in &files {
             for record in GenericRecord::of_file(file) {
                 let bytes = record.encode();
@@ -80,7 +113,8 @@ fn every_fixture_record_round_trips() {
                 records += 1;
             }
         }
-    }
+        records
+    });
     assert!(records > 100, "only {} records in the corpus", records);
 }
 
@@ -322,15 +356,14 @@ fn is_hook_instance(symbol: &str) -> bool {
 
 #[test]
 fn planning_finds_the_instances_instantiation_finds() {
-    let mut programs = 0;
-    for entry in passing_entries() {
-        let Ok(files) = prism_cli::program_mir(&entry) else {
-            continue;
+    let programs = sum_over_passing_entries(|entry| {
+        let Ok(files) = prism_cli::program_mir(entry) else {
+            return 0;
         };
         let expected = instantiated_symbols(&files);
         let mirs: Vec<&prism_mir::MirFile> = files.iter().collect();
         let Ok(units) = prism_codegen::collect_instances(&mirs) else {
-            continue;
+            return 0;
         };
         let planned: std::collections::BTreeSet<String> =
             units.into_iter().map(|unit| unit.symbol).collect();
@@ -343,9 +376,7 @@ fn planning_finds_the_instances_instantiation_finds() {
             .cloned()
             .collect();
         assert_eq!(calls, expected, "{}", entry.display());
-        if !expected.is_empty() {
-            programs += 1;
-        }
-    }
+        usize::from(!expected.is_empty())
+    });
     assert!(programs > 50, "only {} programs with instances", programs);
 }
