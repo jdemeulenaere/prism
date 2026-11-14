@@ -14,7 +14,7 @@ use crate::list::{
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
-    prism_rt_object_retain,
+    prism_rt_object_retain, prism_rt_runtime_table,
 };
 use crate::output::{
     prism_rt_print_bool, prism_rt_print_char, prism_rt_print_double, prism_rt_print_int,
@@ -373,6 +373,15 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         address: RuntimeAddress(prism_rt_object_release_at as *const u8),
         parameters: &[Pointer],
         result: None,
+        never_returns: false,
+    },
+    // The runtime table, which gives foreign code the object entry points (D12 of
+    // `object-headers`).
+    RuntimeFunction {
+        name: "prism_rt_runtime_table",
+        address: RuntimeAddress(prism_rt_runtime_table as *const u8),
+        parameters: &[],
+        result: Some(Pointer),
         never_returns: false,
     },
     // The external of `/prism/system`'s `exitProcess` (D10 of `standard-library`).

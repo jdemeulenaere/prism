@@ -350,3 +350,109 @@ fn a_reference_taken_during_destruction_does_not_destroy_twice() {
     assert_eq!(allocation_statistics().live_allocations, 0);
     assert_eq!(prism_runtime::finish(), 0);
 }
+
+/// The label of a holder, as a library passes it: the address and length of static text.
+fn label(text: &'static str) -> (*const u8, usize) {
+    (text.as_ptr(), text.len())
+}
+
+/// `code-generation`, "An object made and released through the table".
+#[test]
+fn an_object_made_and_released_through_the_table() {
+    static RECORD: TypeDescriptor = recorded("Handled", 8, 20);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    // SAFETY: the table is a static of the runtime.
+    let table = unsafe { &*prism_runtime::prism_rt_runtime_table() };
+    assert_eq!((table.version, table.object_layout), (1, 1));
+    assert_eq!(table.version, prism_runtime::RUNTIME_TABLE_VERSION);
+    assert_eq!(table.object_layout, prism_runtime::OBJECT_LAYOUT_VERSION);
+    assert!(table.is_compatible(1, 1));
+    let (name, length) = label("demo::Handle");
+    // SAFETY: three references are taken, by the allocation, `retain` and `hold`, and three
+    // given up, on this thread.
+    unsafe {
+        let object = (table.allocate)(&RECORD, std::ptr::null());
+        assert_eq!(object as usize % 16, 0);
+        assert_eq!(count_word(object), NEW_COUNT_WORD);
+        (table.retain)(object);
+        (table.hold)(object, name, length);
+        assert_eq!(count_word(object), 3 * ONE_REFERENCE);
+        (table.release)(object);
+        (table.unhold)(object, name, length);
+        assert_eq!(count_word(object), ONE_REFERENCE);
+        assert!(drops().is_empty(), "not before the last call");
+        (table.release)(object);
+        assert_eq!(drops(), vec![(object as usize, DESTROYING_COUNT_WORD)]);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
+/// A Rust value a library keeps in a Prism object: it owns a `String`, and counts its drops.
+struct Store {
+    name: String,
+    items: Vec<u32>,
+}
+
+static STORES_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        assert_eq!(self.name, "inbox");
+        STORES_DROPPED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The drop entry a macro would emit for `Store`: Rust's `Drop`, in place.
+unsafe extern "C" fn drop_store(value: *mut u8) {
+    std::ptr::drop_in_place(value as *mut Store)
+}
+
+/// The descriptor a macro would emit for `Store`, every field written out: the struct's size
+/// and alignment, "never trace", its `Drop` as the drop entry, no other entry, its name and a
+/// fingerprint of its own.
+static STORE: TypeDescriptor = TypeDescriptor {
+    size: std::mem::size_of::<Store>(),
+    alignment: std::mem::align_of::<Store>() as u32,
+    flags: prism_runtime::NO_CYCLE_FLAG,
+    drop: Some(drop_store),
+    trace: None,
+    equals: None,
+    hash: std::ptr::null(),
+    text: std::ptr::null(),
+    methods: std::ptr::null(),
+    name: "demo::Store".as_ptr(),
+    name_length: "demo::Store".len(),
+    fingerprint: *b"rust:demo::Store\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+};
+
+/// `code-generation`, "An object of a descriptor defined in Rust".
+#[test]
+fn an_object_of_a_descriptor_defined_in_rust() {
+    use std::sync::atomic::Ordering;
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    STORES_DROPPED.store(0, Ordering::SeqCst);
+    assert_eq!(STORE.name(), "demo::Store");
+    // SAFETY: the table is a static of the runtime; the object is allocated, initialized,
+    // read and released on this thread.
+    unsafe {
+        let table = &*prism_runtime::prism_rt_runtime_table();
+        let object = (table.allocate)(&STORE, std::ptr::null());
+        assert_eq!(object as usize % 16, 0, "a Rust value aligned to 16 fits");
+        (object as *mut Store).write(Store {
+            name: String::from("inbox"),
+            items: vec![1, 2, 3],
+        });
+        (table.retain)(object);
+        assert_eq!((*(object as *const Store)).items, [1, 2, 3]);
+        (table.release)(object);
+        assert_eq!(STORES_DROPPED.load(Ordering::SeqCst), 0);
+        (table.release)(object);
+    }
+    assert_eq!(STORES_DROPPED.load(Ordering::SeqCst), 1, "`Drop` ran once");
+    // No allocation is live, and an invalid free would have ended the process.
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+}

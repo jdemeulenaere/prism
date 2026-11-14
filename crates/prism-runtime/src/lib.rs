@@ -66,7 +66,7 @@ pub use list::{
 };
 pub use object::{
     prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
-    prism_rt_object_retain,
+    prism_rt_object_retain, prism_rt_runtime_table,
 };
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,

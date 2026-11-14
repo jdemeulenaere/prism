@@ -31,11 +31,19 @@
 //!
 //! Every entry point must be called on the thread that allocated the object: count words are
 //! plain, not atomic.
+//!
+//! # Foreign code
+//!
+//! Code that is not compiled Prism takes the entry points from the runtime table
+//! ([`prism_rt_runtime_table`], D12): `allocate`, `retain`, `release`, and `hold` and `unhold`,
+//! a retain and a release of a reference that outlives a call, named by a label. It defines the
+//! descriptors of its own types with `prism-object` alone; the runtime reads a descriptor's
+//! fields and calls its entries, and never asks where it lives.
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
-    Location, ObjectHeader, TypeDescriptor, DESTROYING_COUNT_WORD, NEW_COUNT_WORD, ONE_REFERENCE,
-    STATIC_BIT,
+    Location, ObjectHeader, RuntimeTable, TypeDescriptor, DESTROYING_COUNT_WORD, NEW_COUNT_WORD,
+    OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
 
@@ -210,6 +218,59 @@ unsafe fn destroy_now(reference: *mut u8) {
         alignment + descriptor.size,
         alignment,
     );
+}
+
+// The runtime table (D12 of `object-headers`).
+
+/// What the runtime gives foreign code to make and hold objects: the table's version, the
+/// object layout's, and entries that are only ever appended. Each entry is a function of this
+/// module that forwards to the object entry point it stands for, so that what is checked and
+/// recorded for foreign callers alone has one place to be.
+static RUNTIME_TABLE: RuntimeTable = RuntimeTable {
+    version: RUNTIME_TABLE_VERSION,
+    object_layout: OBJECT_LAYOUT_VERSION,
+    allocate: table_allocate,
+    retain: table_retain,
+    release: table_release,
+    hold: table_hold,
+    unhold: table_unhold,
+};
+
+/// The runtime table: a static of this crate, valid for as long as the process runs.
+#[no_mangle]
+pub extern "C" fn prism_rt_runtime_table() -> *const RuntimeTable {
+    &RUNTIME_TABLE
+}
+
+/// The table's `allocate`: [`prism_rt_object_allocate`].
+unsafe extern "C" fn table_allocate(
+    descriptor: *const TypeDescriptor,
+    site: *const Location,
+) -> *mut u8 {
+    prism_rt_object_allocate(descriptor, site)
+}
+
+/// The table's `retain`: [`prism_rt_object_retain`].
+unsafe extern "C" fn table_retain(reference: *mut u8) {
+    prism_rt_object_retain(reference)
+}
+
+/// The table's `release`: [`prism_rt_object_release`].
+unsafe extern "C" fn table_release(reference: *mut u8) {
+    prism_rt_object_release(reference)
+}
+
+/// The table's `hold`: a retain of a reference that outlives the call, named by the label of
+/// its holder.
+unsafe extern "C" fn table_hold(reference: *mut u8, label: *const u8, label_length: usize) {
+    let _ = (label, label_length);
+    prism_rt_object_retain(reference)
+}
+
+/// The table's `unhold`: a release of a reference [`table_hold`] took with the same label.
+unsafe extern "C" fn table_unhold(reference: *mut u8, label: *const u8, label_length: usize) {
+    let _ = (label, label_length);
+    prism_rt_object_release(reference)
 }
 
 #[cfg(test)]
