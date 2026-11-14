@@ -1,0 +1,242 @@
+# The Surface
+
+**Status: designed on 2026-11-14 for the owner's review.** This is the target language; `openspec/specs/` describes what the compiler accepts today. It completes [D-005](../decision-log.md) (Kotlin's spellings) under the memory model of [D-004](memory-model.md), and is judged by gate 1: idiomatic Kotlin/Compose ports with at most 10% of lines changed, by a developer who has read only [the guide](../guide/prism-for-kotlin-developers.md).
+
+## The rule behind every decision
+
+**Prism takes Kotlin's rule unless that rule needs a Phase 1 that reads bodies, inference across functions, or run-time metadata about declarations.** Phase 1 extracts each file's ABI from its declarations alone; Phase 2 checks bodies. "Cost" below always means compile-time cost.
+
+What a Kotlin developer can observe as different, in the order they will meet it:
+
+1. A function or property can be used from another file only when its type is written (§4).
+2. The JVM library, threads, reflection and annotation processors do not exist (§7).
+3. A file's directory must match its `package`, and `internal` means the workspace (§4).
+4. Sealed subtypes are declared in the sealed type's file (§1).
+5. A constructor cannot call the class's own methods, or capture `this`, before its properties are initialized (§1).
+6. Type arguments are inferred in one pass (§2).
+7. A primitive type argument is invariant, and there is no use-site variance (§2).
+8. Class delegation, local classes and user contracts are not supported (§7).
+
+Everything else is Kotlin's.
+
+## 1. Declarations
+
+Adopted unchanged:
+
+| Kotlin's rule | Cost |
+|---|---|
+| **Classes**: a primary constructor with `val`, `var` and plain parameters and defaults; secondary constructors; properties with initializers; getters and setters with `field`, `private set`; `init`; methods; nested and `inner` classes; `object`, `data object`, `companion object`; object expressions. Final unless `open`. Members win over extensions. | Phase 1 reads the header and the member signatures from syntax. Final members are called directly. |
+| **Data classes**: `equals`, `hashCode`, `toString`, `copy` and `componentN` from the primary constructor. One with only `val` properties is a value (memory model), so `===` on it means `==`. | Derived from the header in Phase 1; one set of glue per class. |
+| **Enum classes**: constructor properties, methods, entries with bodies, `entries`, `values()`, `valueOf`, `name`, `ordinal`. Today's algebraic `enum` becomes a sealed hierarchy. | None. |
+| **Interfaces**: abstract members, default methods, properties, generic interfaces, `fun interface` with SAM conversion. | One table per implementing class and interface, built at code generation, linear in members. |
+| **Value classes**: `value class Dp(val value: Float)`, with `@JvmInline` accepted and optional. Stored as its property. | None. |
+| **Type aliases**, at top level. | Expanded at each use. |
+| **`lateinit`**, with `::name.isInitialized`. An early read throws `UninitializedPropertyAccessException`. | None. |
+| **Extensions**: functions and properties, on nullable and generic receivers (`fun String?.orEmpty()`, `fun <T> T.apply(…)`), and as members of a class (`RowScope`'s `Modifier.weight`). Every enclosing receiver is implicit, innermost first, with `this@label` and `@DslMarker`. Today's Prism consults only the innermost receiver and rejects both receiver forms. Context parameters (`context(scope: RowScope)`, a preview in Kotlin 2.2) stay. | One member lookup per enclosing receiver for a bare name; the nesting is lexical and shallow. |
+
+Decisions:
+
+**Inheritance: all of Kotlin's.** Kotlin: single inheritance from `open` or `abstract` classes, any number of interfaces, `override`, `super` and `super<T>`, `protected`, abstract and open properties. Prism: the same. A call of an open member indexes the class's table in the object's type descriptor, and an interface call finds the interface's table there. Final members and classes, the default, are called directly, and nothing is devirtualized across files. A type parameter of an overridable member is always passed as an object (a primitive is boxed), as on the JVM, so the member has one table slot. Why all of it: five of the six study programs need it (`: ViewModel()`, `: Exception(message)`), and interfaces alone would still change those lines. Cost: Phase 1 records supertypes and `override` signatures as written, and Phase 2 checks them against the supertypes' ABIs. A class's ABI hash includes its supertypes' hashes, so a changed base signature rechecks its subclasses and their users, and nothing else.
+
+**Sealed hierarchies.** Kotlin: the direct subtypes are anywhere in the same package and module. Prism: in the sealed type's file. Why: the list of subtypes, which makes a `when` exhaustive, must be in the sealed type's own Phase 1 record, and Kotlin's rule would make it depend on every file of the package. Hierarchies spread over files are rare (Kotlin itself required one file until 1.5). Cost: none.
+
+**Construction.** Kotlin: after the superclass constructor, initializers and `init` blocks run in textual order. Code may read a property before it is initialized (and see `null` or 0), and a superclass constructor may call an override. Prism: the same order, with two restrictions.
+
+- Until every property of the class has its value, `this` is usable only as an instance of the superclass: inherited members may be called (`viewModelScope`) and initialized properties read. Calling one of the class's own member functions, passing `this` as its own type or capturing it in a lambda is a compile error. Kotlin only warns.
+- Until that point the object is an instance of its superclass: an open member dispatches to the superclass's implementation, `is` answers for the superclass, and an abstract member throws `IllegalStateException`.
+
+Why: a read of uninitialized storage must be impossible (gate 2), and a check on every property read would cost run time. A port moves an `init` block below the last property, and computes an initializer that called the class's own method in a top-level function or with `by lazy`. Cost: one linear definite-assignment pass per class body.
+
+**Overloading.** Kotlin: functions and constructors overload on parameter types, the most specific applicable candidate wins, and a lambda is analysed after the choice (`sumOf` is the exception). Prism today has no overloading by parameter types. It takes Kotlin's rule, because the toolkit must declare Compose's overloads (`padding`, `Text`, `items`, `Color`). Candidates are filtered by argument count, names and trailing lambda, then by the types of the other arguments, then by Kotlin's most-specific rule. When the remaining candidates all give a lambda the same parameter types, its result type may choose between them. What is still ambiguous is an error that asks for a type argument or the lambda's parameter types. Cost: every argument expression is checked exactly once, whatever the number of overloads; a `compile_timing` shape with wide overload sets guards this. An overload's ABI entry is its name and written parameter types.
+
+**Top-level properties and `const`.** Kotlin: `val` and `var` with initializers, getters, setters and delegates. On the JVM a file's properties are initialized when its class loads, and a `const val` is inlined where it is used. Prism: the same declarations. A file's properties are initialized in textual order the first time one of them is read (Kotlin/Native's rule). A `const val` takes a constant expression and is read, not inlined, by other files. Why: startup pays only for what runs, and editing a constant recompiles no dependent. Cost: none.
+
+**Property delegation.** Kotlin: `val x by d` keeps `d`, reads through `d.getValue(thisRef, property)` and writes through `setValue`. The operators are members or extensions, `property` is a reflective `KProperty<*>`, and `provideDelegate` may intercept. Prism: the same convention for local, member and top-level properties. `KProperty<*>` exists with `name` only, a constant the compiler passes, and there is no `provideDelegate`. `by mutableStateOf(…)`, `by remember { … }` and `by lazy { … }` are ordinary library operators (`androidx.compose.runtime.getValue` and `setValue`, imported as in Kotlin), so the compiler knows nothing of state. A lambda that captures a delegated local captures the delegate. Cost: the operators are resolved once per declaration.
+
+**Annotations.** Kotlin: annotation classes, read by reflection, processors and compiler plugins. Prism: Kotlin's syntax, arguments and `annotation class` declarations. An annotation is checked, then ignored unless the compiler or the library gives it a meaning (`@Composable`, `@DslMarker`, `@Deprecated`, `@Suppress`). `@OptIn`, `@Stable`, `@Immutable`, `@Preview` and the `@Jvm…` family are declared and have no effect, so their lines port unchanged (4 of the 19 lines the study had left). Cost: a name lookup.
+
+## 2. Types
+
+Adopted unchanged:
+
+| Kotlin's rule | Cost |
+|---|---|
+| `Boolean`, `Unit`, `Nothing`. `Unit` is the only spelling: today's `()` goes. | None. |
+| **Numbers**: `Byte`, `Short`, `Int` (32 bits), `Long`, `Float`, `Double`. An integer literal is an `Int`, a `Long` when too large, or the expected integer type; `L`, `f`, hexadecimal, binary and `_`; a decimal is a `Double`. No implicit conversion: `toLong()`, `toDouble()` and the rest. Mixed operands use overloaded operators (`Int + Long` is a `Long`). Overflow wraps, integer division by zero throws `ArithmeticException`, and bits are `shl`, `shr`, `ushr`, `and`, `or`, `xor`, `inv`. Unsigned types come later. | A literal is typed in constant time from its expected type. |
+| **Nullability**: `T?`, `?.`, `?:`, `!!` (throws `NullPointerException`), `as?`. There are no platform types. | None. |
+| `is`, `!is`, `as`, `as?`. Type arguments are not checked at run time (`is List<*>`), and a failed `as` throws `ClassCastException`. | None; a descriptor comparison at run time. |
+| **Function types**: `(A) -> R`, `A.(B) -> R` (interchangeable with `(A, B) -> R`), nullable, with parameter names, `suspend`. Callable references: `::f`, `x::f`, `T::f`, `::T`, and `T::property` as a function. | None. |
+| **`@Composable` function types**: `@Composable () -> Unit`, `@Composable ColumnScope.() -> Unit`. Distinct from plain function types, with no conversion either way; a lambda is composable when its expected type is. | A flag in the type. |
+| **Bounds**: `<T : Comparable<T>>`, `where` for several bounds, `T?`. | Checked once at the declaration, as today. |
+| **`reified`** type parameters of `inline` functions: `is T`, `as T`, `T::class`. | Resolved when the call is expanded. |
+| **Arrays**: `Array<T>`, `IntArray` and the others, of fixed size. | None. |
+
+Decisions:
+
+**`Any` is the top type.** Kotlin: every class extends `Any`, which declares `equals(other: Any?)`, `hashCode()` and `toString()`, and every type is a subtype of `Any?`. Prism: the same. Compose's signatures need it (`remember(key1: Any?)`, `LaunchedEffect`, `key = { it.id }`), and so does `equals`. The object header's type descriptor answers `is` and carries equality, hash and text; a primitive or a value class is boxed when it becomes an `Any`. Cost: none.
+
+**Strings and characters.** Kotlin: a `String` is a sequence of UTF-16 code units, a `Char` is one unit, and `length` and `s[i]` take constant time. Prism today counts Unicode scalar values. Decision: Kotlin's. Why: `source[pos]`, `substring(start, pos)` and `length` must mean and cost what a port assumes. The representation is the runtime's choice (one byte per unit when the text allows). Cost: none.
+
+**Smart casts.** A smart cast applies to a stable expression, for as long as the fact holds on every path. Stable expressions are:
+
+1. `this`, a parameter, and a `val` local (a `when (val x = …)` subject included);
+2. a `var` local that no lambda or local function assigns, from the test to its next assignment (a loop that assigns it drops the fact on entry);
+3. `a.p`, where `a` is stable and `p` is a `val` property that is stored (no getter, no delegate) and final (not `open`, abstract or an interface's), in any file.
+
+Never stable: a `var` property, a property with a getter, a delegated property (a local `val state by …` included), a call's result, an indexed element. Facts come from `is`, `!is`, `== null`, `!= null`, `&&`, `||`, `!`, `when` branches, branches that exit (`return`, `throw`, `break`, `continue`, `?: return`) and loop conditions. The library's `require`, `check`, `requireNotNull`, `checkNotNull`, `isNullOrEmpty` and `isNullOrBlank` give facts through a library-only annotation in their ABI.
+
+Kotlin differs in two places. It restricts rule 3 to the property's own module; Prism does not, because "stored and final" is part of a property's ABI entry, so making it computed already rechecks its users. And Kotlin accepts a `var` assigned by a lambda created after the use; Prism's rule 2 does not look at where the lambda is. Cost: one forward pass per body over a map from paths to facts, intersected where paths join.
+
+**Variance.** Kotlin: declaration-site `out` and `in`, use-site projections, and `*`. Prism: declaration-site `out` and `in`, and `*`. There are no use-site projections, and a primitive type argument (a number, `Boolean`, `Char`, or a value class over one) is invariant: a `List<Int>` is not a `List<Any>`. Why: generic code has one instance for all object types and one per primitive representation (memory model), so a `List<Int>` stores its elements unboxed and cannot be viewed as a list of objects. Between object types the conversion is free, as on the JVM. Cost: a subtype test compares type arguments by their declared variance.
+
+**Type-argument inference.** Kotlin: a constraint system over all the arguments and the expected type, with builder inference. Prism: one pass. Type arguments come from the expected type, then from the arguments left to right, with lambdas last, each lambda checked once with its parameter types already known; several candidates for one parameter give their common supertype. There is no builder inference: `buildList<String> { … }` writes its argument unless the expected type gives it. Why: the design principle that prefers a written type to cross-argument inference. Cost: linear in the arguments.
+
+**`inline`.** Kotlin: an `inline` function is expanded at its calls; its lambda parameters may only be called or passed to other inline parameters, unless `noinline`; `crossinline` forbids non-local returns. Prism: the same. The body is checked once, at its declaration, and is part of the function's ABI, as a generic body already is: editing it recompiles its callers. This is the one declared exception to "a body edit recompiles no dependent", and the keyword is the author's statement of it. Cost: an expansion per call site, linear in the body, with no re-checking.
+
+## 3. Expressions and statements
+
+Adopted unchanged:
+
+| Kotlin's rule | Cost |
+|---|---|
+| **`if` and `when`** as expressions. `when` with a subject, without one, and with `when (val s = …)`; conditions `is T`, `in range`, several per branch, a guard (`is Error if retries > 3 ->`, Kotlin 2.2) and `else`; exhaustive over sealed types, enums and `Boolean`. | Exhaustiveness is linear in the subtypes. |
+| **Loops and ranges**: `for (x in …)` over anything with `operator fun iterator()`, with destructuring; `while`, `do`; `..`, `..<`, `until`, `downTo`, `step`, `indices`; `repeat`. | A `for` over an integer range is a counting loop. |
+| **Labels**: `loop@`, `break@loop`, `continue@loop`, `return@forEach`, `this@Outer`. | None. |
+| **Exceptions**: `throw` is an expression of type `Nothing`; `try`/`catch`/`finally` is an expression, with several `catch` clauses; nothing is checked; `Throwable`, `Exception` and Kotlin's standard subclasses. The mechanism follows stage 0's measurement. | None in the syntax. |
+| **String templates** `$name` and `${expression}`, and raw strings `"""…"""`. | None. |
+| **Operators**: `operator fun`, as a member or an extension, for the arithmetic and unary operators, `++` and `--` (`inc`, `dec`), `+=` (`plusAssign`, else `a = a + b`), `==` (`equals`), `<` (`compareTo`), `in`, `..`, `[]`, `()`, `iterator`, `componentN`, `getValue`; `===`; `infix fun`. | Constant per use, as today. |
+| **Destructuring**: `val (a, b) = pair`, in lambda parameters and in `for`, with `_`, positional through `componentN`. Today's destructuring by field name goes. | None. |
+| **Scope functions** `let`, `run`, `with`, `apply`, `also`, `takeIf`, `takeUnless`: inline library functions. In a composable, their lambdas may call composables. | Expanded at each call (§2, `inline`). |
+| `?.` (also as an assignment target), `?:` (with `return` or `throw` on its right), `!!`. | None. |
+| Local functions, anonymous functions (`fun(x: Int): Int { … }`), `it`, trailing lambdas, named and default arguments, `vararg` and `*`. | None. |
+
+Decisions:
+
+**`return` in a lambda.** Kotlin: a bare `return` returns from the enclosing `fun`, and is allowed only in a lambda passed to an `inline` function's parameter that is not `crossinline`. Elsewhere it is an error, and `return@label` leaves the lambda. Prism today lets `return` silently leave the lambda, so `xs.forEach { if (it > 1) return }` keeps looping. Prism takes Kotlin's rule exactly, with Kotlin 2.2's non-local `break` and `continue`. A lambda's value is its last expression. Why: the same text must not mean two things in two languages. Cost: a flag read from the callee's signature.
+
+**`when` patterns.** Prism's constructor patterns (`Shape.Rect(val w, _) ->`), its `_` branch and the `,` between branches are not Kotlin. They leave with the algebraic `enum`, in the stage 7 codemod. Sealed types with smart casts express the same programs, no port writes the patterns, and one way to match keeps the checker, the formatter and the documents smaller. Cost: negative, one matcher instead of two.
+
+## 4. Visibility, packages and imports
+
+**Visibility.** Kotlin: `public` by default, `private` (to the file or the class), `protected`, and `internal` (to the module). Prism today: private by default, with `package` and `public`. Decision: Kotlin's four keywords, and public by default. `internal` means the workspace, since without build files nothing else is a module. `package` visibility is dropped, as Kotlin has none. Why: a private default changes one line per shared declaration, and its error is the first one every multi-file port would meet. Cost: none by itself. Every unmarked declaration is now in the ABI, which the next rule keeps cheap.
+
+**The written-type rule: what an exported declaration spells out.** Kotlin infers the type of any declaration from its initializer or expression body, so a file's API depends on bodies, its own and other files'. Prism reads a declaration's type from its own text, in Phase 1:
+
+- parameter types, always written, as in Kotlin;
+- a written return or property type;
+- `Unit` for a block body;
+- the literal's type for a property initialized with a literal, `const` included;
+- the overridden member's type for an `override` (other files find the member through the supertype).
+
+Any other declaration, that is an expression body, initializer or delegate with no written type, is inferred in Phase 2 as in Kotlin and **can be used inside its file only**. The ABI records it as a name without a type, so it still shadows and clashes as in Kotlin, and a use from another file is an error that quotes the declaration and the type to write (`var done: Boolean by mutableStateOf(false)`). Nothing is reported while the declaration is used in its own file only: a single-file program never meets the rule, and `fun main() = application { … }` needs nothing.
+
+Why: this is invariant 1 and the user's stated principle (a written type before an expensive inference), kept under a public default by moving the error from the declaration to the first use from another file. Cost: none. Phase 1 stays syntactic and no file's ABI depends on another file's.
+
+**What the ABI holds.** A file's ABI hash covers its non-private declarations: signatures, class headers with supertypes and member signatures, whether each property is stored and final, a sealed type's subtypes, the bodies of `inline` and generic functions, and the presence, not the text, of default arguments. It covers no other body, no initializer and no private member. A private property can therefore change without rechecking another file, which means object layout must not be compiled into dependents as constants (to confirm in stage 2's design).
+
+**Packages.** Kotlin: a file declares `package a.b`; all files of a package share a namespace, and its non-private declarations are visible in the whole package without an import; the directory is a convention. Prism today: each file is a module, and a sibling is imported by name. Decision: Kotlin's packages, with the directory required: the files of `a.b` are the `.prism` files of `<root>/a/b/`. That requirement is what discovers the root without a marker file, exactly as today. Two files of a package declaring the same non-private name is an error, as in Kotlin.
+
+**Imports.** Kotlin: `import a.b.C`, `import a.b.*`, `import a.b.C as D`, for classes, functions, properties, extensions, nested classes and enum entries; `kotlin.*` and seven more packages are imported by default; a name resolves through explicit imports, then the package, then star imports, then the defaults. Prism: all of it, unchanged. `import /a/b` and sibling imports go in the stage 7 codemod. Extensions are found through imports, as today.
+
+Cost of packages and imports:
+
+- **The package index.** Resolving a name in a package needs the names each of its files declares. An outline pass lists a file's top-level names without parsing bodies; it is the first part of the file's Phase 1 record and is cached by content. The bundled library's index is built with the compiler.
+- **What is compiled.** A file is checked and compiled when a name resolves into it, starting from the entry file. The other files of a referenced directory are outlined and nothing more. This replaces "unimported siblings are ignored": a file that cannot be outlined is now an error for its package, as in Kotlin.
+- **Compilation avoidance.** "Direct imports" becomes "the files that declare a name this file mentions". The set is computed from the file's identifiers and the indexes in its scope, before checking, with one lookup per distinct identifier. A file's key covers, for each such name, where it is declared and that file's ABI hash. Adding a declaration to a package therefore rechecks only the files that mention its name, which is finer than today.
+
+**Package names.** The bundled library uses the names Kotlin and Compose use: `kotlin.*`, `kotlinx.coroutines.*`, `kotlinx.io.*`, `androidx.compose.{runtime,ui,foundation,material3,…}` with Compose's subpackages, `androidx.lifecycle.*` and `androidx.navigation.*`. Only what has no Kotlin name is under `prism.*`. The root packages `kotlin`, `kotlinx`, `androidx` and `prism` are reserved for the library (`E1008`). Why: an import line is a name, and the names are Compose's; Compose Multiplatform sets the precedent by shipping JetBrains' implementation under `androidx.compose`. The 191 import lines of the study port unchanged except those of the JVM and third parties (`java.io.IOException` becomes `kotlinx.io.IOException`), so the gate's script can stop skipping imports. Compose Desktop's `application { Window(…) { } }` replaces `runApp` (10 lines of the study). Cost: none.
+
+## 5. The standard library a port needs first
+
+Everything is named as in Kotlin, lives in Kotlin's packages, and is imported by default where Kotlin imports it. The collection operators are `inline` extensions on `Iterable<T>`, as in Kotlin, with fast paths for lists inside the library.
+
+**Tier 1, with stage 3 (every port needs it):**
+
+- `kotlin`: `Any`, the numbers and their conversions, `Char` (`isDigit`, `isLetter`, `isLetterOrDigit`, `isWhitespace`, `code`), `Pair`, `Triple`, `to`, `Comparable<in T>`, `lazy`, the scope functions, `repeat`, `require`, `check`, `error`, `TODO`, the exception classes, `println`.
+- `kotlin.text`: on `String`, `length`, indexing, `substring`, `trim`, the `isEmpty` and `isBlank` family, `startsWith`, `endsWith`, `contains`, `indexOf`, `split`, `replace`, `lowercase`, `uppercase`, `substringBefore` and `substringAfter`, `padStart`, `repeat`, `take`, `drop`, `lines`, `getOrNull`, `ifEmpty`, `toIntOrNull`, `toDoubleOrNull` and the other conversions, comparison; `StringBuilder` and `buildString`.
+- `kotlin.collections`: the interfaces `Iterable`, `Collection`, `List`, `Set`, `Map` and their `Mutable` forms, `Iterator`, `ArrayList`, `LinkedHashMap`, `LinkedHashSet` (with `HashMap` and `HashSet` as the same ordered types); the constructors `listOf`, `mutableListOf`, `emptyList`, `List(n) { }`, `setOf`, `mapOf`, `mutableMapOf`, `buildList`; the operators `map`, `mapNotNull`, `filter`, `filterIsInstance`, `forEach`, `forEachIndexed`, `flatMap`, `fold`, `sum`, `sumOf`, `count`, `any`, `all`, `none`, `first`, `last`, `find` and their `OrNull` forms, `indexOf`, `contains`, `getOrNull`, `getOrElse`, `getOrPut`, `take`, `drop`, `sorted`, `sortedBy` and the descending forms, `sortedWith`, `reversed`, `distinct`, `groupBy`, `groupingBy().eachCount()`, `associateBy`, `zip`, `withIndex`, `plus`, `minus`, `joinToString`, `toList`, `toSet`, `min`, `max`, `maxBy`, `isEmpty`, `isNotEmpty`, `indices`, `lastIndex`, `random`, and the mutators `add`, `addAll`, `remove`, `removeAt`, `removeAll { }`, `clear`.
+- `kotlin.ranges` and `kotlin.comparisons`: `IntRange`, `LongRange`, `CharRange`, progressions, `coerceIn`, `coerceAtLeast`, `coerceAtMost`, `Comparator`, `compareBy`, `maxOf`, `minOf`.
+
+**Tier 2, beside stages 4 to 6:** `kotlin.math` (`sqrt`, `pow`, `abs`, `min`, `max`, `floor`, `ceil`, `roundToInt`, the trigonometry, `PI`); `kotlin.random.Random`; `Result` with `runCatching`, `getOrNull`, `getOrElse`, `getOrThrow`, `onSuccess`, `onFailure`, `fold`; `Regex` (`matches`, `find`, `findAll`, `replace`); `kotlin.time` (`Duration`, `Clock`, `Instant`); `use`; arrays; `String.format` for `%d`, `%s`, `%f` and widths (JVM-only in Kotlin, but ports format numbers with it).
+
+**Tier 3, with asynchronous code:** `kotlinx.coroutines` (`CoroutineScope`, `launch`, `async`, `Job`, `delay`, `withContext`, `Dispatchers`, `CancellationException`) and `kotlinx.coroutines.flow` (`Flow`, `flow { }`, `collect`, `map`, `combine`, `stateIn`, `StateFlow`, `MutableStateFlow`, `update`, `asStateFlow`).
+
+**Tier 4:** `kotlinx.io` files, `kotlinx.datetime`, unsigned types, and **`Sequence`**. Sequences are decided as yes, but last: app code rarely needs laziness, `sequence { }` needs coroutines, and until then a port that drops `.asSequence()` gets the same results from the eager operators.
+
+## 6. Formatting
+
+Kotlin has no single formatter. Android Studio, with the official Kotlin style and the Android guide's 100 columns, keeps the line breaks an author wrote; ktfmt reflows everything. Today's `prism fmt` reflows too: it joins every list that fits, which alone takes the counter to 36.6% different.
+
+**Decision: `prism fmt` follows the Kotlin coding conventions as Android Studio applies them, and keeps the author's line breaks.** The test: formatting the Kotlin originals of the corpus, read as Prism, changes nothing.
+
+1. Four spaces, continuation lines four more, 100 columns.
+2. A parameter or argument list that ends with a trailing comma stays one element per line. A list without one is joined when it fits; when it does not, it is broken one per line and gets a trailing comma.
+3. A break the author wrote is kept where the conventions allow one: before `.` and `?.` in a chain, after `=` and `->`, between an `if` and its `else`. A line that fits is never broken, and a broken block is never joined. Blank lines are kept, one at most.
+4. A declaration's annotations stay on their own lines (`@Composable` above `fun`). An annotation on a type, a parameter or a lambda stays inline.
+5. Imports are one block in ASCII order, as ktlint and the Android guide sort them. Unused imports stay: the formatter resolves nothing.
+6. It normalizes only indentation, spacing, brace placement, `;`, trailing whitespace and lines over 100 columns.
+
+Why: gate 1 compares lines, so the layout Kotlin's tools produce must be a fixed point. Cost: none for the compiler; the formatter stays one pass.
+
+## 7. What Prism will not support
+
+| Not supported | Why | What a port does |
+|---|---|---|
+| Reflection: members of `KClass`, `::class.java`, `kotlin.reflect.full`, reading annotations | No run-time metadata beyond type descriptors; it would grow every binary and defeat dead-code removal. | Explicit code. `T::class` exists as an opaque key with `simpleName`; `KProperty` has `name`. |
+| Java interop and the JVM library: `java.*`, `javax.*`, `System.*`, platform types | There is no JVM. | Kotlin's common library: `kotlin.time.Clock`, `kotlin.random`, `kotlinx.io`. |
+| Android's framework: `android.*`, `Context`, `R` resources | Not the platform. Resources are decided with the toolkit. | Compose Desktop's entry point; strings in code for now. |
+| Annotation processing and compiler plugins: kapt, KSP, Hilt, Room, Parcelize | They need a build system and generated sources; zero build files. | Dependencies passed to constructors. `@Serializable` will be built into the compiler later. |
+| Threads: `Thread`, `synchronized`, `@Volatile`, dispatchers with real threads | Objects belong to one thread (memory model). | `Dispatchers.Default`, `IO` and `Main` are the UI loop; `withContext` is accepted and switches nothing. Heavy work goes to isolates. |
+| Class delegation: `class A(b: B) : I by b` | The class's members would be generated from another file's interface; rare in app code. | Forwarding methods written out. |
+| Local classes (a named class in a function) | Rare in app code. | A private class at file level. Object expressions and local functions are supported. |
+| User contracts: `contract { }` | A body-level fact would enter the ABI. | Nothing: the library's own functions give smart casts (§2). |
+| Use-site variance: `MutableList<out T>` | §2. | A type parameter, or `*`. |
+| `provideDelegate`, context receivers (the syntax before context parameters), `expect`/`actual`, `dynamic` | Each is rare or tied to a platform Prism lacks. | A plain delegate; `context(name: T)`; one source set. |
+| Destructors and finalizers | Memory model, item 7. | `use { }`, `onDispose`, `onCleared`. |
+| Third-party libraries under their own names | No dependency mechanism exists yet (zero build files stands). | The bundled equivalents: Coil's `AsyncImage` is `prism.compose.image.AsyncImage`, with Coil's parameters. |
+
+Prism-only forms also leave, in the stage 7 codemod: `compose fun`, `Bool`, `struct`, the algebraic `enum` and its patterns, `&T` and the rest of the memory syntax, `package` visibility, slash and sibling imports, `()` for `Unit`.
+
+## 8. Change packets
+
+In dependency order. Sizes are estimates of compiler and library change: S under about 500 lines, M up to about 2,000, L more.
+
+| # | Packet | Size | Needs | Lands |
+|---|---|---|---|---|
+| 1 | `kotlin-spellings`: `@Composable` on functions, types, lambdas and getters; `Boolean`; `const val`; `++` and `--`; annotations with arguments and the ignored set. Old spellings stay accepted. | S | nothing | stage 0 |
+| 2 | `kotlin-format`: the rules of §6, tested by the Kotlin originals as fixed points. | M | nothing | stage 0 |
+| 3 | `numeric-tower`: 32-bit wrapping `Int`, `Long`, `Float`, `Short`, `Byte`, literal typing, conversions, mixed operators, the bit functions. The one flag day for fixture outputs. | L | nothing | stage 1 |
+| 4 | `packages-and-imports`: Kotlin's packages, dotted imports with `*` and `as`, default imports, the package index, dependency keys by mentioned name, the library under Kotlin's package names. Slash imports stay accepted. | L | nothing | stage 1 |
+| 5 | `public-by-default`: the default, `internal`, the written-type rule and its error at the use. | M | 4 | stage 1 |
+| 6 | `overloads`: overloading by parameter types with single-pass resolution, and its timing shape. | M | nothing | stage 1 |
+| 7 | `smart-casts`: the flow pass with null facts and `when (val …)`; `is` facts arrive with 9. | M | nothing | stage 1 |
+| 8 | `classes`: the surface half of stage 2: everything in the Classes row, the construction rule, members before extensions, all enclosing receivers. | L | stage 1 | stage 2 |
+| 9 | `interfaces-and-inheritance`: interfaces, `open` and `abstract`, `override`, `protected`, `Any`, `is` and `as`, object expressions, `fun interface`. | L | 8 | stage 2 |
+| 10 | `inline-functions`: `inline`, `noinline`, `crossinline`, `reified`, labels, non-local `return`, the error for a bare `return` elsewhere, anonymous and local functions, shared captured variables. | L | stage 2's shared function values | stage 2 |
+| 11 | `generics-surface`: any bound, `where`, declaration-site variance, `*`, generic and nullable receivers, one-pass inference stated in the spec. | M | 9 | stage 2 |
+| 12 | `data-enum-sealed`: data classes, enum classes, sealed hierarchies, Kotlin's `when`, `componentN` destructuring, value classes, type aliases. | L | 9 | stage 2 |
+| 13 | `operators-and-delegation`: `plusAssign` and its family, `inc` and `dec`, `infix fun`, `by` with `getValue` and `setValue`, `lazy`, `lateinit`, top-level `var` and file initialization. | M | 8, 11 | stage 2 |
+| 14 | `exceptions-surface`: `throw`, `try` as an expression, the exception classes, `require` and `check`, on the mechanism stage 0 chooses. | M | 9 | stage 2 |
+| 15 | `stdlib-core`: tier 1 of §5 with UTF-16 strings; the library half of stage 3. | L | 6, 9 to 12 | stage 3 |
+| 16 | `toolkit-as-compose`: the toolkit under `androidx.compose.*` with Compose's overloads, `Float` parameters, scope interfaces with member extensions, `Modifier` as an interface with a companion, `application { Window { } }`; the apps ported; the line-diff gate in CI, imports counted. This is stage 4. | L | 13, 15 | stage 4 |
+| 17 | `stdlib-more`: tier 2 of §5. | M | 15 | beside stages 5 and 6 |
+| 18 | `coroutines-surface`: `suspend` and the `kotlinx.coroutines` names, with phase 3's design. | L | 14 | beside stages 5 and 6 |
+| 19 | `porting-test`: the blind porting harness, and the guide's examples as fixtures. | S | 16 | after stage 4 |
+| 20 | `old-surface-removal`: a sixth step of stage 7. | L | all | stage 7 |
+
+How they interleave with the migration:
+
+- **A fixture is written once, in the final surface.** Packets 1 to 7 need nothing from the memory model, so they land during stages 0 and 1. The 200 or so fixtures stage 2 adds, and everything stages 3 and 4 convert, are then written with Kotlin's spellings, packages and visibility.
+- **Until stage 7 the old forms stay accepted**, so apart from the four flips below, no existing fixture is edited for the surface before the codemod. Packet 20 extends that codemod: the one rewrite of about 800 fixtures that removes the memory syntax also rewrites `compose fun`, `Bool`, `struct`, `enum`, imports and visibility.
+- **Four flips cannot be additive**, and each is placed where it invalidates least. The width of `Int` (packet 3) and the public default (packet 5, which edits the fixtures that expect an unmarked declaration to be hidden, or that reuse a name in two files of a package) come before stage 2 adds fixtures. String indexing comes with stage 3, which re-blesses the string snapshots anyway. The bare `return` in a lambda becomes an error in packet 10, which edits the fixtures that use it. None of these fixtures was counted for this design.
+- **Packets 8 to 14 are stage 2 and its tail**, and must be done before stage 3: the collections are interfaces (9), their operators are `inline` (10) and generic over bounds (11), and writing the library before them would mean writing it twice. Delegation (13) must precede stage 4, whose state library is `by mutableStateOf`.
+- **Gate 1 is first measurable after packet 16**, with imports counted and the formatter of packet 2 run on both sides.
+- **Invariants to reword.** `AGENTS.md` §2 names the old forms in invariants 1 (private default, `package`), 2 (slash and sibling imports), 4 (`struct`, `enum`) and 6 (`compose fun`). Their substance stands: single-file units with written types at the boundary, and no marker files. Packets 1, 4 and 5 carry the rewording.
+
+## 9. The five decisions I am least sure of
+
+1. **The written-type rule (§4).** It keeps Phase 1 syntactic at the price of the most idiomatic Compose line, `var done by mutableStateOf(false)`, needing `: Boolean` once another file reads it, and of theme files (`val Purple80 = Color(0xFFD0BCFF)`) needing a type on every line. The alternative is a completion step between the phases that checks only untyped exported initializers and expression bodies, on demand, and hashes the resulting types. It is Kotlin's behaviour, and it makes one file's ABI depend on others'. Reverse it if the blind porting test fails mostly on this error.
+2. **The library under `kotlin.*`, `kotlinx.*` and `androidx.*` (§4).** Imports port unchanged, but the names promise Kotlin's and Google's libraries, and a missing function reads as a broken dependency. The fallback, `prism.*` with a prefix substitution in the guide, is mechanical.
+3. **UTF-16 strings (§2).** Exact fidelity with Kotlin against a runtime whose files, network and text shaping are UTF-8, and against today's scalar-indexed strings. It is hard to change after stage 3.
+4. **The construction rule (§1).** It rejects working Kotlin: `private val length = computeLength()` calls the class's own method in an initializer, and a lambda in an initializer that reads a property (`query.map { search(it) }`) captures `this` while later properties are unset. Dispatching to the superclass in that window is also silent where Kotlin calls the override. The alternative is a checked read for the properties declared after the first early use of `this`.
+5. **Invariant primitive type arguments (§2).** `List<Int>` not being a `List<Any>` follows from one instance per primitive representation, a stage 6 decision that is not built. If generic instances end up boxing primitives in interfaces anyway, this restriction should go.
