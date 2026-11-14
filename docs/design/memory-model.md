@@ -43,7 +43,7 @@ One pipeline, additive stages first, the deletion last ([study](studies/migratio
 | 0 | The pool allocator; spikes that retire the cycle, skipping and error-convention risks |
 | 1 | Object headers and type descriptors under today's `Rc`; leak reports that name the type |
 | 2 | Uniform words (`Any`, boxing, the type-id registry); `class`, with generic classes and interfaces compiled once; function values that can be shared; the fixture codemod |
-| 3 | Strings as objects; one collections runtime over words behind Kotlin's interfaces; primitive arrays; `inline` and the operators; immutable structs become data classes |
+| 3 | Strings as objects; one collections runtime over words behind Kotlin's interfaces; primitive arrays; the collection operators, as `inline` functions (which land at the end of stage 2); immutable structs become data classes |
 | 4 | Compose keeps by sharing; the state library, toolkit signatures and apps ported, so gate 1 can be measured |
 | 5 | The count optimizer |
 | 6 | Generic functions compiled once: instances, their planning and their cache are deleted (possible right after stage 3) |

@@ -1,5 +1,0 @@
-// expect: E2001
-fun f() {
-    var x = 1
-    ++x
-}

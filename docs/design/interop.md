@@ -262,7 +262,7 @@ Why not buffers: the runtime is Rust, so the shim can build Prism objects itself
 
 **Only immutable data is lent.** A `&str` or `&[u8]` points into a Prism object for the call. The caller holds a reference, the bytes never change, and the borrow ends with the call, so `rustc` rejects keeping it. Lists and arrays are copied, because a callback could grow a list while Rust reads its buffer.
 
-What this needs from strings: a bit saying the bytes are valid UTF-8 as stored. Surface.md gives strings UTF-16 semantics and leaves the representation to the runtime; the request (section 9) is that the one-byte form holds ASCII only, so that the form is that bit. Other text is transcoded at each call. CPython caches a UTF-8 copy inside the string for this purpose ([CPython UTF-8]); that stays in reserve until a profile asks for it.
+What this needs from strings: UTF-8 storage with a flag saying the bytes are valid UTF-8, which is false only for a string holding a lone surrogate. [`surface.md`](surface.md) stores strings that way, so nearly every string is lent without a copy; a string with a lone surrogate is transcoded for the call.
 
 ## 3. Threads
 
@@ -339,7 +339,7 @@ UniFFI's gain is kept in two ways:
 Nothing in Prism is bent for any of these.
 
 - **(c) A Rust core shared by a Prism UI and a Kotlin UI: do it, first for value.** This is how Compose apps use Rust today, and `export(uniffi)` gives it: the Android app keeps Compose and UniFFI, and the desktop app is Prism over the same crate. Cost: S, plus a CI job that generates the Kotlin bindings.
-- **(a) A pure-logic Kotlin subset as Prism source: do it, cheaply.** With D-005 and surface.md, plain Kotlin (classes, collections, `kotlin.*`, no JVM) is already close to Prism. The packet accepts `.kt` files as sources of a package, so one directory can be a Kotlin Multiplatform `commonMain` source set and a Prism package. Such files are written to the common subset, not taken unchanged from anywhere: they respect surface.md's differences (a written type on what other files use, sealed subtypes in one file, the construction rule). Cost: S, for the extension and a diagnostic naming the unsupported construct.
+- **(a) A pure-logic Kotlin subset as Prism source: do it, cheaply.** With D-005 and surface.md, plain Kotlin (classes, collections, `kotlin.*`, no JVM) is already close to Prism. The packet accepts `.kt` files as sources of a package, so one directory can be a Kotlin Multiplatform `commonMain` source set and a Prism package. Such files are written to the common subset, not taken unchanged from anywhere: they respect surface.md's differences (a written type on what other files use, sealed subtypes in one file). Cost: S, for the extension and a diagnostic naming the unsupported construct.
 - **(b) A Kotlin/Native library behind the boundary: not now.** Its exported header has manual dispose calls and strings copied as `char*`, and it brings a second runtime with its own collector and threads into the process. A generator from that header is L; cycles across the two heaps would never be freed, and what it reaches (Kotlin outside the subset of (a)) is small. The binding record is not specific to Rust, so the door stays open.
 - **(d) Prism inside a JVM or Android app through JNI: no.** It needs Prism on Android, which no gate asks for, a surface shared with the host's views, and per-thread JNI attachment.
 
@@ -358,7 +358,7 @@ Order: (a) with the surface packets, (c) when the Rust boundary has objects and 
 
 **Stage 3, strings and collections.**
 
-1. A string is one immutable block with a bit saying its bytes are UTF-8 as stored; preferably the one-byte form is ASCII only. Entries: from UTF-8, to UTF-8 with a caller's buffer, from UTF-16.
+1. A string is one immutable block of UTF-8 with a flag for "valid UTF-8" (false only with a lone surrogate). Entries: from UTF-8, to UTF-8 with a caller's buffer, from UTF-16.
 2. Lists, maps and sets can be built and iterated through runtime entries that take a representation class, without a generic instance.
 3. `ByteString` (kotlinx.io's immutable bytes, [ByteString]) exists and can own a foreign buffer with its free function.
 
@@ -411,7 +411,7 @@ Packets in order; the Rust ones start after stage 3.
 1. **Native rather than UniFFI (section 7).** It gives up existing UniFFI crates until packet 10 exists, and Prism maintains a macro crate for good. Reverse it if the conversions cost as much to maintain as the generator they replace.
 2. **Foreign calls run on the UI thread unless marked `background` (section 3).** It is the fast and simple rule, and the one that lets a careless crate freeze the app; flutter_rust_bridge chose the pool. If apps freeze despite the report of slow calls, the default flips for functions that take no lent argument.
 3. **Record layouts and descriptors emitted by the Rust macro (section 2).** Property reads are free and no conversion code is on the edit loop, but every user crate is tied to the descriptor's format, so a format change means rebuilding crates. The alternative is constructors and getters called through a table the Prism compiler fills.
-4. **Strings: lending `&str` only when the text is ASCII (sections 2 and 9).** It depends on a stage 3 choice not yet made, and other text pays a transcoding per call. If interop traffic matters more than constant-time UTF-16 indexing, UTF-8 storage is the better string, which is surface.md's own third doubt.
+4. ~~Strings: lending `&str` only when the text is ASCII.~~ Resolved by the owner: strings are stored as UTF-8, so every string without a lone surrogate is lent.
 5. **`&mut self` behind a run-time borrow word (section 2).** Business logic stays ordinary Rust, at the price of one new way to throw (`IllegalStateException` on re-entrant use). UniFFI's rule, `&self` only with the author's own locks, moves the same failure into Rust as a panic or a deadlock.
 
 ## Sources
