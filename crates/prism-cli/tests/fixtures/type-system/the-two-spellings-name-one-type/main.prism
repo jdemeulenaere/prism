@@ -1,0 +1,8 @@
+// expect: ok
+@Composable fun Item() { }
+
+@Composable fun Column(content: @Composable () -> Unit) { content() }
+
+compose fun Row(content: compose () -> Unit) { Column(content) }
+
+@Composable fun Screen() { Row { Item() } }

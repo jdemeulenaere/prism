@@ -1,0 +1,6 @@
+// expect: E4008
+struct Theme : Copy { val base: Int }
+
+val Theme.accent: Int @Composable get() = base
+
+fun f(t: Theme): Int = t.accent

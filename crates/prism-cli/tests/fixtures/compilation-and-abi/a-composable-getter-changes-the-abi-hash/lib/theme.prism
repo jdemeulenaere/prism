@@ -1,0 +1,6 @@
+package lib
+
+public struct Theme : Copy { val base: Int }
+
+public val Theme.accent: Int
+    @Composable get() = base

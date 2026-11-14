@@ -2550,3 +2550,181 @@ fn malformed_arguments_and_file_annotations_rejected() {
         );
     }
 }
+
+// --- kotlin-spellings: `@Composable` (D1, D6, D7) ---
+
+/// Scenario "Composable function declared by its annotation".
+#[test]
+fn composable_function_declared_by_its_annotation() {
+    let file = parse(concat!(
+        "@Composable\nfun CounterScreen() { }\n",
+        "@Composable private fun Row(count: Int) { }\n",
+        "@OptIn(ExperimentalMaterial3Api::class)\n@Composable\nfun FeedScreen() { }\n",
+        "compose fun Old() { }\n",
+    ));
+    let functions: Vec<&FunctionDecl> = file
+        .declarations
+        .iter()
+        .map(|declaration| match declaration {
+            Declaration::Function(function) => function,
+            other => panic!("expected a function, got {:?}", other),
+        })
+        .collect();
+    assert!(functions.iter().all(|function| function.is_compose));
+    assert_eq!(written(&functions[0].annotations), ["@Composable"]);
+    assert_eq!(functions[1].visibility, Visibility::Private);
+    assert_eq!(
+        written(&functions[2].annotations),
+        ["@OptIn(ExperimentalMaterial3Api::class)", "@Composable"]
+    );
+    // The modifier leaves no annotation: the tree keeps the spelling written.
+    assert!(functions[3].annotations.is_empty());
+    // Apart from the annotation, the two spellings are the same declaration.
+    let mut annotated = only_function("@Composable fun A(n: Int) { }");
+    let mut modified = only_function("compose fun A(n: Int) { }");
+    annotated.annotations.clear();
+    for function in [&mut annotated, &mut modified] {
+        function.span = Span::dummy();
+        function.params[0].span = Span::dummy();
+        function.params[0].ty.span = Span::dummy();
+        if let Some(FunctionBody::Block(block)) = &mut function.body {
+            block.span = Span::dummy();
+            block.close_brace = Span::dummy();
+        }
+    }
+    assert_eq!(annotated, modified);
+}
+
+/// Scenario "Both composable spellings on one declaration rejected".
+#[test]
+fn both_composable_spellings_on_one_declaration_rejected() {
+    for (source, message) in [
+        (
+            "@Composable compose fun A() { }",
+            "'@Composable' and 'compose' mean the same",
+        ),
+        (
+            "@Composable @Composable fun B() { }",
+            "'@Composable' is written once",
+        ),
+        (
+            "fun f(c: @Composable @Composable () -> Unit) { }",
+            "'@Composable' is written once",
+        ),
+    ] {
+        let error = parse_source(source).unwrap_err();
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(message),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}
+
+/// The function type of the parameter `index` of the only function of `src`, through a
+/// nullable: whether it is composable, whether it has a receiver, and whether it is nullable.
+fn function_parameter(function: &FunctionDecl, index: usize) -> (bool, bool, bool) {
+    let ty = &function.params[index].ty;
+    let (kind, nullable) = match &ty.kind {
+        TypeKind::Nullable(inner) => (&inner.kind, true),
+        kind => (kind, false),
+    };
+    match kind {
+        TypeKind::Function {
+            is_compose,
+            receiver,
+            ..
+        } => (*is_compose, receiver.is_some(), nullable),
+        other => panic!("expected a function type, got {:?}", other),
+    }
+}
+
+/// Scenario "Composable function types by annotation".
+#[test]
+fn composable_function_types_by_annotation() {
+    let column = only_function("fun Column(content: @Composable ColumnScope.() -> Unit) { }");
+    assert_eq!(function_parameter(&column, 0), (true, true, false));
+    assert_eq!(written(&column.params[0].ty.annotations), ["@Composable"]);
+    let button = only_function(
+        "fun Button(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) { }",
+    );
+    assert_eq!(function_parameter(&button, 0), (false, false, false));
+    assert_eq!(function_parameter(&button, 1), (true, true, false));
+    // `@Composable (() -> Unit)?` marks the function type under the nullable, and keeps the
+    // annotation where it is written, on the nullable type.
+    let field = only_function("fun Field(label: @Composable (() -> Unit)? = null) { }");
+    assert_eq!(function_parameter(&field, 0), (true, false, true));
+    assert_eq!(written(&field.params[0].ty.annotations), ["@Composable"]);
+    let later = only_function("fun later(f: escaping @Composable () -> Unit) { }");
+    assert_eq!(function_parameter(&later, 0), (true, false, false));
+    assert_eq!(later.params[0].kind, ParameterKind::Escaping);
+    let slot = only_function("fun slot(s: (@Composable () -> Unit)?) { }");
+    assert_eq!(function_parameter(&slot, 0), (true, false, true));
+    assert!(slot.params[0].ty.annotations.is_empty());
+    // The type's text is one, whichever spelling wrote it.
+    let modified = only_function("fun Column(content: compose ColumnScope.() -> Unit) { }");
+    assert_eq!(
+        column.params[0].ty.to_string(),
+        modified.params[0].ty.to_string()
+    );
+}
+
+/// Scenario "Composable lambdas and getters by annotation".
+#[test]
+fn composable_lambdas_and_getters_by_annotation() {
+    let body = block_body("fun f() { val content = @Composable { Item() } }");
+    let StatementKind::Local { initializer, .. } = &body.statements[0].kind else {
+        panic!("expected a local");
+    };
+    assert!(initializer.is_composable_lambda());
+    let plain = expr_body("fun f() = @Suppress(\"x\") { 1 }");
+    assert!(!plain.is_composable_lambda());
+    let file = parse(
+        "val Theme.accent: Int\n    @Composable get() = base\nval Theme.plain: Int get() = base\n",
+    );
+    let [Declaration::ExtensionProperty(accent), Declaration::ExtensionProperty(plain)] =
+        &file.declarations[..]
+    else {
+        panic!("expected two properties");
+    };
+    assert!(accent.getter.as_ref().expect("a getter").is_compose);
+    assert!(accent.getter_function().expect("a getter").is_compose);
+    assert!(!plain.getter.as_ref().expect("a getter").is_compose);
+    assert!(!plain.getter_function().expect("a getter").is_compose);
+}
+
+/// Scenario "Misplaced composable annotation rejected".
+#[test]
+fn misplaced_composable_annotation_rejected() {
+    for source in [
+        "@Composable struct A(val n: Int)",
+        "@Composable enum E { A }",
+        "@Composable val x = 1",
+        "@Composable val Int.a: Int get() = 1",
+        "fun f(@Composable x: Int) { }",
+        "fun g(x: @Composable Int) { }",
+        "fun g(x: @Composable Int?) { }",
+        "fun g(x: @Composable (Int)?) { }",
+        "fun h(x: @Composable compose () -> Unit) { }",
+        "fun h(x: @Composable (compose () -> Unit)?) { }",
+        "@Composable(\"x\") fun i() { }",
+        "@get:Composable fun i() { }",
+        "fun j() { val n = @Composable 1 }",
+        "fun j() { @Composable val n = { } }",
+        "struct S(@Composable val f: () -> Unit)",
+        "@file:Composable\nfun k() { }",
+        "var Counter.count: Int @Composable get() = n set(value) { n = value }",
+        "var Counter.count: Int get() = n @Composable set(value) { n = value }",
+    ] {
+        let error = parse_source(source).unwrap_err();
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains("@Composable"),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}

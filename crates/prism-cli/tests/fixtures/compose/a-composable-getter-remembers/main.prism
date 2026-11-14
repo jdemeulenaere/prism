@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+struct Theme : Copy { val base: Int }
+
+val Theme.accent: Int
+    @Composable get() = remember { println("computed"); base * 2 }
+
+@Composable fun Show(theme: Theme, tick: &State<Int>) {
+    val accent = theme.accent
+    println("$accent ${tick.value}")
+}
+
+fun main() {
+    val tick = mutableStateOf(0)
+    val c = composition { Show(Theme(21), tick) }
+    tick.value = 1
+    println(c.recompose())
+}

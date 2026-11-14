@@ -886,6 +886,63 @@ fn test_cli_binary_dump_typed_tree_is_deterministic() {
     assert_eq!(first.stdout, second.stdout);
 }
 
+/// Runs `prism` with `arguments` and then the path of a single-file workspace holding `source`,
+/// returning its standard output; the command must succeed.
+fn prism_output_on(test_name: &str, arguments: &[&str], source: &str) -> String {
+    let temp = create_temp_dir(test_name);
+    let file = temp.join("main.prism");
+    fs::write(&file, source).unwrap();
+    let output = prism()
+        .args(arguments)
+        .arg("main.prism")
+        .current_dir(&temp)
+        .output()
+        .expect("failed to execute prism CLI");
+    fs::remove_dir_all(&temp).ok();
+    assert!(
+        output.status.success(),
+        "prism {:?}: {}",
+        arguments,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).to_string()
+}
+
+/// compose: "The two spellings compile alike" (D1 of `kotlin-spellings`). The second source
+/// is the first with `compose` for `@Composable`, padded so that every token keeps its line
+/// and column, since the dumps print positions.
+#[test]
+fn test_cli_binary_the_two_spellings_compile_alike() {
+    let kotlin = "import /prism/compose/runtime\n\
+        import /prism/core\n\
+        public struct RowScope : Copy {}\n\
+        @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { val scope = RowScope(); if (on > 0) { scope.content() } }\n\
+        @Composable public fun Label(text: &String, extra: (@Composable () -> Unit)?) { println(text) }\n\
+        @Composable public fun Screen(on: &State<Int>) { Row(on.value) { Label(\"on\", null) } }\n\
+        fun main() { val on = mutableStateOf(1); val c = composition { Screen(on) }; on.value = 0; println(c.recompose()) }\n";
+    let prism_spelling = kotlin
+        .replace("@Composable public fun", "public compose     fun")
+        .replace("@Composable", "compose    ");
+    assert!(!prism_spelling.contains('@') && prism_spelling.len() == kotlin.len());
+    for (name, arguments) in [
+        ("check", &["check"][..]),
+        ("typed_tree", &["dump-typed-tree"]),
+        ("mir", &["dump-mir"]),
+        ("composed_mir", &["dump-mir", "--composed"]),
+        ("abi", &["abi"]),
+        ("run", &["run", "--check-allocations"]),
+    ] {
+        let first = prism_output_on(&format!("spelling_kotlin_{}", name), arguments, kotlin);
+        let second = prism_output_on(
+            &format!("spelling_prism_{}", name),
+            arguments,
+            &prism_spelling,
+        );
+        assert!(!first.is_empty(), "prism {:?} printed nothing", arguments);
+        assert_eq!(first, second, "prism {:?}", arguments);
+    }
+}
+
 /// typed-tree: "Dumping a file with type errors".
 #[test]
 fn test_cli_binary_dump_typed_tree_with_type_errors() {

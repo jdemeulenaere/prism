@@ -190,6 +190,9 @@ pub enum ExportedSymbol {
         /// Whether it is annotated `@ObservableRead`: its getter's result is durable for
         /// composables (D13 of `library-state`).
         observable_read: bool,
+        /// Whether its getter is composable, `@Composable get()`: a read is a composable call
+        /// (D7 of `kotlin-spellings`).
+        compose_getter: bool,
     },
 }
 
@@ -388,6 +391,7 @@ impl ExportedSymbol {
                 writable,
                 track_caller,
                 observable_read,
+                compose_getter,
             } => {
                 hasher.write_str("property");
                 hasher.write_str(kind.as_str());
@@ -404,6 +408,11 @@ impl ExportedSymbol {
                 }
                 if *observable_read {
                     hasher.write_str("observable read");
+                }
+                // Likewise, only a composable getter adds to the bytes (D7 of
+                // `kotlin-spellings`).
+                if *compose_getter {
+                    hasher.write_str("compose getter");
                 }
             }
         }
@@ -477,8 +486,9 @@ impl ExportedSymbol {
                 writable,
                 track_caller,
                 observable_read,
+                compose_getter,
             } => Some(format!(
-                "{}{}{} {}{} {}{}.{}: {}",
+                "{}{}{} {}{} {}{}.{}: {}{}",
                 if *observable_read {
                     "@ObservableRead "
                 } else {
@@ -494,7 +504,12 @@ impl ExportedSymbol {
                 type_parameter_text(type_parameters),
                 receiver,
                 name,
-                ty
+                ty,
+                if *compose_getter {
+                    " @Composable get()"
+                } else {
+                    ""
+                }
             )),
             ExportedSymbol::Var {
                 visibility,
@@ -1379,6 +1394,7 @@ impl FileAbi {
                         writable: p.writable,
                         track_caller: p.tracks_caller(),
                         observable_read: p.is_observable_read(),
+                        compose_getter: p.getter.as_ref().is_some_and(|getter| getter.is_compose),
                     });
                 }
             }

@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+@Composable fun Greeting(name: &State<String>) { println("Hello ${name.value}") }
+
+@Composable fun Frame(content: @Composable () -> Unit) {
+    println("frame")
+    content()
+}
+
+@Composable fun Screen(name: &State<String>) { Frame { Greeting(name) } }
+
+fun main() {
+    val name = mutableStateOf("Ada")
+    val c = composition { Screen(name) }
+    name.value = "Grace"
+    println(c.recompose())
+}

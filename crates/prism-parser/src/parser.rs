@@ -437,7 +437,19 @@ impl Parser {
         // Annotations, before the context parameter and every modifier (D2 of
         // `compose-library-in-prism`). The declaration's span starts at the first one.
         let annotations = self.parse_annotations(AnnotationPlace::Declaration)?;
+        let composable = Self::composable_annotation(&annotations)?;
         let mut declaration = self.parse_declaration_after_annotations()?;
+        // `@Composable fun` is `compose fun` (D1 of `kotlin-spellings`): the annotation sets
+        // the flag every later stage reads, and stays in the tree as the spelling written.
+        if let Some(span) = composable {
+            match &mut declaration {
+                Declaration::Function(function) if function.is_compose => {
+                    return Err(Self::composable_written_twice(span));
+                }
+                Declaration::Function(function) => function.is_compose = true,
+                _ => return Err(Self::composable_marks_nothing(span)),
+            }
+        }
         if let Some(first) = annotations.first() {
             let start = first.span;
             match &mut declaration {
@@ -487,6 +499,23 @@ impl Parser {
                 span,
             ));
         }
+        if name == COMPOSABLE_ANNOTATION {
+            if arguments.is_some() || target.is_some() {
+                return Err(ParseError::new(
+                    "The annotation '@Composable' takes no arguments and no use-site target; write '@Composable' alone",
+                    span,
+                ));
+            }
+            if !matches!(
+                place,
+                AnnotationPlace::Declaration
+                    | AnnotationPlace::Type
+                    | AnnotationPlace::Expression
+                    | AnnotationPlace::Accessor
+            ) {
+                return Err(Self::composable_marks_nothing(span));
+            }
+        }
         if is_library_annotation(&name) {
             if arguments.is_some() || target.is_some() {
                 return Err(ParseError::new(
@@ -517,6 +546,38 @@ impl Parser {
             arguments,
             span,
         })
+    }
+
+    /// The error for `@Composable` where it marks nothing (D1 of `kotlin-spellings`).
+    fn composable_marks_nothing(span: Span) -> ParseError {
+        ParseError::new(
+            "The annotation '@Composable' marks a function ('@Composable fun'), a function type ('@Composable () -> Unit'), a lambda or the getter of a 'val' property; here it marks nothing",
+            span,
+        )
+    }
+
+    /// The `@Composable` among `annotations`, if one is written: its span. Written twice, it
+    /// is an error, as the `compose` modifier is.
+    fn composable_annotation(annotations: &[Annotation]) -> Result<Option<Span>, ParseError> {
+        let mut written = annotations
+            .iter()
+            .filter(|annotation| annotation.name == COMPOSABLE_ANNOTATION);
+        let first = written.next().map(|annotation| annotation.span);
+        match written.next() {
+            Some(second) => Err(ParseError::new(
+                "'@Composable' is written once",
+                second.span,
+            )),
+            None => Ok(first),
+        }
+    }
+
+    /// The error for a function or a function type marked both `@Composable` and `compose`.
+    fn composable_written_twice(span: Span) -> ParseError {
+        ParseError::new(
+            "'@Composable' and 'compose' mean the same; write '@Composable' alone",
+            span,
+        )
     }
 
     /// How many annotation tokens stand at the cursor.
@@ -1296,6 +1357,18 @@ impl Parser {
             ));
         }
         let getter_annotations = self.parse_annotations(AnnotationPlace::Accessor)?;
+        // `@Composable get()`: reads of the property are composable calls (D7 of
+        // `kotlin-spellings`). Only a `val` property may have one, as in Compose.
+        let composable_getter = Self::composable_annotation(&getter_annotations)?;
+        if let (Some(span), true) = (composable_getter, writable) {
+            return Err(ParseError::new(
+                format!(
+                    "The getter of the 'var' property '{}' cannot be '@Composable': only a 'val' property has a composable getter",
+                    name
+                ),
+                span,
+            ));
+        }
         let get_span = self.bump().span; // 'get'
         self.expect(TokenKind::LParen)?;
         self.expect(TokenKind::RParen)?;
@@ -1305,6 +1378,9 @@ impl Parser {
         let ahead = self.annotations_ahead();
         let setter = if self.at_accessor_after(ahead, "set") {
             let setter_annotations = self.parse_annotations(AnnotationPlace::Accessor)?;
+            if let Some(span) = Self::composable_annotation(&setter_annotations)? {
+                return Err(Self::composable_marks_nothing(span));
+            }
             let set_span = self.peek().span;
             if !writable {
                 return Err(ParseError::new(
@@ -1363,7 +1439,7 @@ impl Parser {
             writable,
             getter: Some(Getter {
                 annotations: getter_annotations,
-                is_compose: false,
+                is_compose: composable_getter.is_some(),
                 body,
                 span: get_span,
             }),
@@ -1912,7 +1988,23 @@ impl Parser {
         // Annotations before a type (D5 of `kotlin-spellings`): the type starts at the first.
         if matches!(self.peek_kind(), TokenKind::Annotation { .. }) {
             let annotations = self.parse_annotations(AnnotationPlace::Type)?;
+            let composable = Self::composable_annotation(&annotations)?;
             let mut ty = self.parse_type_inner()?;
+            // `@Composable () -> Unit` is `compose () -> Unit`, and `@Composable (() -> Unit)?`
+            // the nullable of one (D1 of `kotlin-spellings`).
+            if let Some(span) = composable {
+                let function = match &mut ty.kind {
+                    TypeKind::Nullable(inner) => &mut inner.kind,
+                    kind => kind,
+                };
+                match function {
+                    TypeKind::Function { is_compose, .. } if *is_compose => {
+                        return Err(Self::composable_written_twice(span));
+                    }
+                    TypeKind::Function { is_compose, .. } => *is_compose = true,
+                    _ => return Err(Self::composable_marks_nothing(span)),
+                }
+            }
             ty.span = annotations[0].span.merge(ty.span);
             ty.annotations = annotations;
             return Ok(ty);
@@ -2498,6 +2590,12 @@ impl Parser {
         // A parenthesized operand may carry annotations of its own: `@A (@B x)` is `@A @B x`.
         let mut all = annotations;
         all.extend(expr.annotations.take().map(Vec::from).unwrap_or_default());
+        // `@Composable` marks a lambda and no other expression (D6 of `kotlin-spellings`).
+        if let Some(span) = Self::composable_annotation(&all)? {
+            if !matches!(expr.kind, ExprKind::Closure { .. }) {
+                return Err(Self::composable_marks_nothing(span));
+            }
+        }
         expr.annotations = Some(all.into_boxed_slice());
         Ok(expr)
     }

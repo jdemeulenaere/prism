@@ -1,0 +1,8 @@
+// expect: E4008
+package app
+
+import /lib/theme
+
+@Composable fun Show(theme: Theme): Int = theme.accent
+
+fun plain(theme: Theme): Int = theme.accent

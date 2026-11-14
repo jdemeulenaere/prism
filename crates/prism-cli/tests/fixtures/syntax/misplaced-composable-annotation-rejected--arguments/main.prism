@@ -1,0 +1,2 @@
+// expect: E2001
+@Composable("x") fun i() { }

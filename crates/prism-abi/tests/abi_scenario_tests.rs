@@ -1341,3 +1341,55 @@ fn only_the_library_s_annotations_are_library_only() {
     }
     extract("@Stable @Preview(showBackground = true) fun f(): Int = 1\n");
 }
+
+/// Scenario "Two spellings, one ABI hash": `@Composable` or `compose`, on a function and on
+/// function types, through a nullable and with a receiver.
+#[test]
+fn two_spellings_one_abi_hash() {
+    let kotlin = "public struct RowScope : Copy {}\n\
+        @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { }\n\
+        @Composable public fun Field(label: @Composable (() -> Unit)? = null) { }\n\
+        public fun later(f: escaping @Composable () -> Unit) { }\n";
+    let prism = "public struct RowScope : Copy {}\n\
+        public compose fun Row(on: Int, content: compose RowScope.() -> Unit) { }\n\
+        public compose fun Field(label: (compose () -> Unit)? = null) { }\n\
+        public fun later(f: escaping compose () -> Unit) { }\n";
+    assert_hash_equal(kotlin, prism, "the spelling of composables");
+    assert_eq!(extract(kotlin).symbols, extract(prism).symbols);
+    assert_hash_differs(
+        kotlin,
+        &kotlin.replace("@Composable public fun Row", "public fun Row"),
+        "a function that is no longer composable",
+    );
+}
+
+/// Scenario "A composable getter changes the ABI hash", and one that is not composable keeps
+/// the hash it had.
+#[test]
+fn a_composable_getter_changes_the_abi_hash() {
+    let plain =
+        "public struct Theme : Copy { val base: Int }\npublic val Theme.accent: Int get() = base\n";
+    let composable = "public struct Theme : Copy { val base: Int }\npublic val Theme.accent: Int @Composable get() = base\n";
+    assert_hash_differs(plain, composable, "a getter becoming composable");
+    assert_hash_equal(
+        composable,
+        &composable.replace("= base", "= base + 1"),
+        "the body of a composable getter",
+    );
+    let property = extract(composable)
+        .symbols
+        .into_iter()
+        .find(|symbol| matches!(symbol, ExportedSymbol::ExtensionProperty { .. }))
+        .expect("the property");
+    assert!(matches!(
+        property,
+        ExportedSymbol::ExtensionProperty {
+            compose_getter: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        property.declaration_text().as_deref(),
+        Some("public val Theme.accent: Int @Composable get()")
+    );
+}

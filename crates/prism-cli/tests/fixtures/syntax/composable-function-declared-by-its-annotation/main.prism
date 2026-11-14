@@ -1,0 +1,12 @@
+// expect: ok
+@Composable
+fun CounterScreen() { }
+
+@Composable private fun Row(count: Int) { }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeedScreen() {
+    CounterScreen()
+    Row(1)
+}

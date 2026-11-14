@@ -1,0 +1,7 @@
+// expect: ok
+@Composable fun Item() { }
+
+@Composable fun Screen() {
+    val content = @Composable { Item() }
+    content()
+}

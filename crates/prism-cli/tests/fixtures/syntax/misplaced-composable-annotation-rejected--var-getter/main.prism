@@ -1,0 +1,4 @@
+// expect: E2001
+struct Counter { var n: Int }
+
+var Counter.count: Int @Composable get() = n set(value) { n = value }

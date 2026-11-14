@@ -981,13 +981,17 @@ impl TypeChecker {
     }
 
     /// Reports `E4001` for each annotation of `source_file` whose name does not exist (D8 of
-    /// `kotlin-spellings`): one that is neither ignored nor one of the library's. The parser
-    /// lists every annotation of the file, wherever it stands, so this is one name match per
-    /// annotation and no walk of the tree.
+    /// `kotlin-spellings`): one that is neither `Composable`, which the parser turned into the
+    /// flag of what it marks, ignored, nor one of the library's. The parser lists every
+    /// annotation of the file, wherever it stands, so this is one name match per annotation
+    /// and no walk of the tree.
     fn check_annotation_uses(&mut self, source_file: &SourceFile) {
         for annotation in &source_file.annotation_uses {
             let name = annotation.name.as_str();
-            if !prism_ast::is_ignored_annotation(name) && !prism_ast::is_library_annotation(name) {
+            if !prism_ast::is_ignored_annotation(name)
+                && !prism_ast::is_library_annotation(name)
+                && name != prism_ast::COMPOSABLE_ANNOTATION
+            {
                 self.errors.push(TypeError::UnresolvedAnnotation {
                     name: name.to_string(),
                     span: annotation.span,
@@ -2628,6 +2632,7 @@ impl TypeChecker {
                     writable,
                     track_caller,
                     observable_read,
+                    compose_getter,
                 } => {
                     // An intrinsic property is a member of its receiver type (D7 of
                     // `standard-library`) when the catalog knows it, and left out otherwise.
@@ -2643,9 +2648,11 @@ impl TypeChecker {
                     let type_parameters = type_parameters_from_abi(type_parameters);
                     let receiver_ty = type_from_abi(receiver, &type_parameters);
                     let property_ty = type_from_abi(ty, &type_parameters);
+                    // A composable getter makes a read a composable call (D7 of
+                    // `kotlin-spellings`).
                     let symbol = Symbol::function_with_defaults(
                         name.clone(),
-                        Type::function(false, Vec::new(), property_ty.clone()),
+                        Type::function(*compose_getter, Vec::new(), property_ty.clone()),
                         Vec::new(),
                         Vec::new(),
                         *visibility,
@@ -4652,6 +4659,26 @@ impl TypeChecker {
                 ret: exp_ret,
             } = function_type
             {
+                // A lambda marked `@Composable` is composable whatever is expected of it, so
+                // against a plain function type it is the mismatch a composable function
+                // value is (D6 of `kotlin-spellings`). Its body is still checked, as the
+                // composable lambda it is.
+                if expr.is_composable_lambda() && !*is_compose {
+                    let closure = self.check_closure(
+                        params,
+                        arrow.is_some(),
+                        body,
+                        true,
+                        *expected_receiver,
+                        exp_params,
+                        exp_kinds,
+                        ClosureReturn::Expected(exp_ret),
+                        expr.span,
+                    );
+                    let found = self.ty(closure);
+                    self.report_mismatch(expected, found, expr.span);
+                    return self.wrap_error(closure);
+                }
                 let closure = self.check_closure(
                     params,
                     arrow.is_some(),
@@ -5261,7 +5288,10 @@ impl TypeChecker {
                 } else {
                     MissingImplicitParameter::NoExpectedType
                 };
-                let prev = self.enter_closure(false, None, Some(missing));
+                // A lambda is composable by its expected type, and without one only when it is
+                // marked `@Composable` (D6 of `kotlin-spellings`).
+                let is_compose = expr.is_composable_lambda();
+                let prev = self.enter_closure(is_compose, None, Some(missing));
 
                 // Without an expected function type, nothing gives the parameters a type (D6 of
                 // `typechecker-soundness`). They are bound to the error type so the body is still
@@ -5295,11 +5325,11 @@ impl TypeChecker {
                 let body_id = self.with_consuming(true, |c| c.check_block(body, None));
                 let captures = self.exit_closure(prev);
 
-                let ty = Type::function(false, param_types, self.ty(body_id));
+                let ty = Type::function(is_compose, param_types, self.ty(body_id));
                 let kind = ExpressionKind::Closure {
                     parameters,
                     body: body_id,
-                    is_compose: false,
+                    is_compose,
                     captures,
                     ownership_reason: None,
                 };

@@ -1,0 +1,23 @@
+// expect: ok
+struct ColumnScope : Copy {}
+struct RowScope : Copy {}
+
+fun Column(content: @Composable ColumnScope.() -> Unit) { }
+
+fun Button(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) { }
+
+fun Field(label: @Composable (() -> Unit)? = null) { }
+
+fun later(f: escaping @Composable () -> Unit) { }
+
+fun slot(s: (@Composable () -> Unit)?) { }
+
+@Composable fun Item() { }
+
+@Composable fun Screen() {
+    Column { Item() }
+    Button(onClick = { }) { Item() }
+    Field()
+    Field(label = { Item() })
+    slot(null)
+}

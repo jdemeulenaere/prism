@@ -1,0 +1,13 @@
+// expect: ok
+struct Theme : Copy { val base: Int }
+
+@Composable fun Item() { }
+
+val Theme.accent: Int
+    @Composable get() = base
+
+@Composable fun Screen(theme: Theme): Int {
+    val content = @Composable { Item() }
+    content()
+    return theme.accent
+}

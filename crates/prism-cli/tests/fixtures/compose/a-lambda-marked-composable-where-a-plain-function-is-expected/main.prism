@@ -1,0 +1,4 @@
+// expect: E4004
+fun later(f: () -> Unit) { }
+
+fun g() { later(@Composable { }) }

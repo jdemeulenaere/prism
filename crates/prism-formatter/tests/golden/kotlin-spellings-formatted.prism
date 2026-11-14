@@ -1,0 +1,6 @@
+@OptIn(ExperimentalMaterial3Api::class)   @Composable fun Screen(  done:Boolean,content  :  @Composable RowScope.()->Unit ) { }
+
+compose fun Old(on: Bool, slot: compose () -> Unit) { }
+
+@Composable
+private fun Field(label: @Composable (()->Unit)?   = null, slot: (@Composable ()->Unit)?, later: escaping   @Composable ()->Unit) { val content = @Composable   { Item() } }

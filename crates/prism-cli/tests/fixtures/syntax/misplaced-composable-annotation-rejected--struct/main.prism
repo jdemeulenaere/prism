@@ -1,0 +1,2 @@
+// expect: E2001
+@Composable struct A(val n: Int)
