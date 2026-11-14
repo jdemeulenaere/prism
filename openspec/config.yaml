@@ -37,6 +37,6 @@ operations:
       - Compile speed is a primary design criterion (user, 2026-10-19). When a change adds or alters a compiler stage or analysis, add its shapes to crates/prism-cli/tests/compile_timing.rs and run PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture; growth must stay roughly linear, and the design must state the stage's cost.
   archive:
     guidance:
-      - Promote key design decisions from design.md into a "## Design Rationale" section of the affected main spec, so agents never need to read the archive.
+      - Promote key design decisions from design.md into openspec/specs/<name>/rationale.md of the affected main spec (beside its spec.md, titled like the existing ones; create it for a new spec), never into spec.md, so spec.md holds only requirements and agents never need to read the archive.
       - Add to ROADMAP.md, as one unchecked line each naming the change, only the follow-ups worth doing (not every non-goal); ROADMAP.md is the backlog, docs/north-star.md is the plan.
       - Remove from docs/architecture.md any planned requirement that this change implemented, and tick the matching ROADMAP.md item.

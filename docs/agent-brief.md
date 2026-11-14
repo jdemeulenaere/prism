@@ -21,7 +21,7 @@ Read this fully before starting. You are one step of a long, owner-led effort to
 
 ## Decisions
 
-- Record each decision in the change's `design.md`, with rejected alternatives and costs. At archive, promote the ones worth keeping to the spec's rationale.
+- Record each decision in the change's `design.md`, with rejected alternatives and costs. At archive, promote the ones worth keeping to the spec's `rationale.md` (beside its `spec.md`; read only to research why a decision was made).
 - Only a decision that changes what users write, or that would be hard to reverse, gets an entry in [`decision-log.md`](decision-log.md); say so in your report and let the orchestrator add it unless told otherwise.
 - `docs/decisions-for-review.md` is frozen: do not add rows.
 - Follow-ups worth doing go in `ROADMAP.md` as one line each. Do not log every non-goal.

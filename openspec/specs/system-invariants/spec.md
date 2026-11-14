@@ -58,9 +58,3 @@ The language and runtime MUST provide native support for declarative UI via the 
 #### Scenario: State owned by data
 - **WHEN** a struct holds a `MutableState<Bool>` field, a list of such structs is kept in a remembered state, and an event handler removes one element
 - **THEN** the removed element's state is freed without a garbage collector or a reference count, after the pass that removes the nodes showing it, and no handler of the app reports a stale state
-
-## Design Rationale
-
-Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
-
-- **Invariant 6 amended** (D10, user direction 2026-10-21). State objects are ordinary library values owned like any value, whose observation the compose runtime keeps; no generational state handles remain, and the compiler knows nothing of state. The scenario "State owned by data" holds unchanged.
