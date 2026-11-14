@@ -593,7 +593,13 @@ impl<'a> Printer<'a> {
             unreachable!("an index link is an index expression");
         };
         if let [index] = &indices[..] {
-            return concat(vec![text("["), self.expression(index), text("]")]);
+            // A comment between the index and the `]` stays before the `]`: after it, it would
+            // put a newline before whatever follows the index, such as the `=` of an
+            // assignment, which would end the statement there.
+            let index = self.expression(index);
+            let close_offset = index_expression.span.end.saturating_sub(1);
+            let comments = self.comments_dangling(close_offset, true);
+            return concat(vec![text("["), index, comments, text("]")]);
         }
         self.comma_list(
             indices,

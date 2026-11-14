@@ -101,12 +101,16 @@ pub fn group(contents: Document) -> Document {
 
 /// A group that its contents do not break: when they force a line break, it is laid out
 /// without breaking its own lines if its text up to that break fits, and broken otherwise.
+/// When that first break is a comment on a line of its own, the group is broken as an
+/// ordinary group is, so that the comment is indented with what it precedes.
 pub fn loose_group(contents: Document) -> Document {
-    let loose = contents.forces_break();
+    let forced = contents.forces_break();
+    let broken = forced
+        && contents.first_break(false, &mut false) == Some(FirstBreak::OwnLineComment);
     Document::Group {
         contents: Box::new(contents),
-        broken: false,
-        loose,
+        broken,
+        loose: forced && !broken,
     }
 }
 
@@ -183,14 +187,22 @@ impl Document {
     /// Whether the first line of this document, which forces a line break, ends with a
     /// comment: the first break is a comment's, or follows one. The walk stops at that break.
     pub(crate) fn first_line_ends_with_comment(&self) -> bool {
-        let mut after_comment = false;
-        self.first_break(false, &mut after_comment) == Some(true)
+        matches!(
+            self.first_break(false, &mut false),
+            Some(FirstBreak::AfterComment | FirstBreak::OwnLineComment)
+        )
     }
 
-    /// Walks to the first forced line break, in a broken group or not, and says whether a
-    /// comment ends the line there. `after_comment` is whether the last thing printed so far
-    /// is a comment.
-    fn first_break(&self, in_broken_group: bool, after_comment: &mut bool) -> Option<bool> {
+    /// Walks to the first forced line break, in a broken group or not, and says what forces
+    /// it. `after_comment` is whether the last thing printed so far is a comment.
+    fn first_break(&self, in_broken_group: bool, after_comment: &mut bool) -> Option<FirstBreak> {
+        let line = |after_comment: bool| {
+            if after_comment {
+                FirstBreak::AfterComment
+            } else {
+                FirstBreak::Line
+            }
+        };
         match self {
             Document::Empty => None,
             Document::Text(value) => {
@@ -199,15 +211,15 @@ impl Document {
                 }
                 None
             }
-            Document::Line | Document::SoftLine => in_broken_group.then_some(*after_comment),
-            Document::HardLine => Some(*after_comment),
+            Document::Line | Document::SoftLine => in_broken_group.then(|| line(*after_comment)),
+            Document::HardLine => Some(line(*after_comment)),
             Document::Indent(contents) | Document::IndentIfBreak(contents) => {
                 contents.first_break(in_broken_group, after_comment)
             }
             Document::Flat(contents) => contents.first_break(false, after_comment),
             Document::Verbatim(value) => {
                 *after_comment = false;
-                value.contains('\n').then_some(false)
+                value.contains('\n').then_some(FirstBreak::Line)
             }
             Document::Group {
                 contents, broken, ..
@@ -225,10 +237,26 @@ impl Document {
                 ..
             } => {
                 *after_comment = true;
-                (*newline_before || *newline_after).then_some(true)
+                if *newline_before {
+                    Some(FirstBreak::OwnLineComment)
+                } else {
+                    newline_after.then_some(FirstBreak::AfterComment)
+                }
             }
         }
     }
+}
+
+/// What forces the first line break of a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstBreak {
+    /// A hard line, a line of a broken group, or text written over lines.
+    Line,
+    /// The same after a comment, or a comment that ends its line: the first line ends with a
+    /// comment.
+    AfterComment,
+    /// A comment on a line of its own.
+    OwnLineComment,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,7 +368,9 @@ pub fn render(document: &Document) -> String {
                 newline_before,
                 newline_after,
             } => {
-                if *newline_before && !output.line_is_blank() {
+                // A comment after one that ended its line starts a line, as the next run
+                // will read it.
+                if (*newline_before || output.pending_newline) && !output.line_is_blank() {
                     output.newline();
                 } else if text.starts_with("//")
                     && !output.pending_newline
@@ -482,7 +512,9 @@ struct Output {
 
 impl Output {
     fn write(&mut self, value: &str, mut indent: usize) {
-        if value.is_empty() {
+        // The space that separates a comment from what precedes it is not written at the
+        // start of the line a comment pushed it to.
+        if value.is_empty() || self.pending_newline && value.trim().is_empty() {
             return;
         }
         if self.pending_newline {

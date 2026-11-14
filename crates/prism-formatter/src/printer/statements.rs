@@ -206,10 +206,6 @@ impl<'a> Printer<'a> {
             kept
         } else if self.stays_on_operator_line(value) && !self.has_comment_before(value.span.start) {
             concat(vec![text(" "), self.expression(value)])
-        } else if self.breaks_before(value.span.start) {
-            // A template over lines that a comment on its own line keeps off the operator's
-            // line: the comment and the template go below the operator, one level deeper.
-            group(indent(concat(vec![line(), self.expression(value)])))
         } else {
             loose_group(indent_if_break(concat(vec![
                 line(),

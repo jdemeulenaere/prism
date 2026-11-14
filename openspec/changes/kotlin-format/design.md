@@ -89,7 +89,9 @@ Rejected:
 - **Measuring every line of the kept layout**, falling back to the fully broken one when any is too long. A nested group's own layout is not known while its parent is measured, so the measure would have to lay it out: super-linear. The price of the first-line rule is that a line after the first can exceed 100 columns when nothing inside it can break; `Indentation and Line Width` already allows a line the rules cannot break.
 - **Keeping today's rule and special-casing closures.** Kept breaks (D2) and trailing commas (D3) force line breaks too; every one would need its exception.
 
-Cost: one more `fits` per nested group of a group laid out loose, each bounded by the line width. Rendering stays linear in the size of the file.
+A loose group whose first forced break is a comment on a line of its own is broken as an ordinary group is. Laid out loose, such a comment would start a line at the group's own indentation, and the next run, which sees a written break before it (D1), would indent it with what it precedes: the two runs must agree, so the first one indents too. `loose_group` finds this by walking its contents up to their first break.
+
+Cost: one more `fits` per nested group of a group laid out loose, each bounded by the line width, and the walk to the first break when a loose group or a list holding lines is built, bounded by what precedes that break. Rendering stays linear in the size of the file; nesting such groups to depth `d` on one line walks that line `d` times.
 
 ### D5. Rows
 
@@ -139,6 +141,8 @@ Placement is unchanged (D3 of `prism-fmt`): comments are taken in source order, 
 - A comment after the token before the place, on that token's line, stays at the end of that line when nothing but comments follows it there (`Printer::comments_ending_line`); a comment on its own line stays on its own line after the break, before what follows. Chains and the right side of `=` used to move the first kind to its own line; they no longer do (`val y = 1 + // plus` keeps its line).
 - A comment no longer breaks more than its own line: `a + b + // why⏎c + d` keeps `a + b +` and `c + d` as its two rows, where today every operator would break.
 - A list one of whose own comments ends a line is still one item per line (D6).
+- Joining a line that carried a trailing comment (`items.` with a comment, then `size`) brings two line-ending comments together. The second now starts a line of its own at the indentation of what prints it, which is where the next run reads it; before, it was pushed one level deeper after a space, and the next run moved it (found by the corpus variants on "A break where no rule keeps one is joined"; the same happened before this change to `(a + b // why` followed by `) // total`).
+- A comment between a single index and its `]` stays before the `]`. Printed after it, it put a newline before the `=` of an assignment, which no longer parsed; the meaning check refused the file.
 
 ### D9. What is still normalized
 
