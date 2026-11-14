@@ -70,7 +70,7 @@ In pattern position, a variant that has payloads, written without parentheses (`
 - **THEN** the file typechecks, and the `when` is exhaustive
 
 ### Requirement: Constructor Patterns Are Told Apart From Values
-A branch pattern written as a dotted name followed by `(` MUST be a constructor pattern unless a binary operator, `.`, `?.`, `[` or `{` follows its closing `)`, in which case the whole pattern is a value expression. A constructor pattern whose name is neither a variant nor a struct MUST be a value expression when all its arguments are values, and otherwise `E4024`.
+A branch pattern written as a dotted name followed by `(` MUST be a constructor pattern unless a binary operator, `.`, `?.`, `[` or `{` follows its closing `)`, in which case the whole pattern is a value expression. At the top of a branch the `(` MUST be on the line of the name, since a line break ends an expression there; in a sub-pattern, which is inside the parentheses of its pattern, a line break before the `(` MUST NOT change what the pattern is. A constructor pattern whose name is neither a variant nor a struct MUST be a value expression when all its arguments are values, and otherwise `E4024`.
 
 #### Scenario: A call followed by an operator is a value
 - **WHEN** `fun g(n: Int): Int = n` is declared and `fun f(x: Int): Int = when (x) { g(1) + 1 -> 1; g(3) -> 2; else -> 3 }` is checked
@@ -79,6 +79,10 @@ A branch pattern written as a dotted name followed by `(` MUST be a constructor 
 #### Scenario: Binding inside a function call rejected
 - **WHEN** `fun g(n: Int): Int = n` is declared and `fun f(x: Int): Int = when (x) { g(val n) -> n; else -> 0 }` is checked
 - **THEN** the type checker emits `E4024`, stating that only a variant or a struct can be matched by its parts
+
+#### Scenario: A sub-pattern with its parenthesis on the next line
+- **WHEN** `enum Inner { Of(Int) }` and `enum Outer { Wrap(Inner) }` are declared and a `when` over an `Outer` whose only branch is `Outer.Wrap(Inner.Of`, a line break, and `(val n)) -> n` is checked; and the same `when` written with the branch `Outer.Wrap`, a line break, and `(Inner.Of(val n)) -> n`
+- **THEN** the first file typechecks, `Inner.Of(val n)` being the constructor pattern it is on one line, which binds `n` and covers `Outer`; the second is rejected with `E2001`, the pattern `Outer.Wrap` ending at the line break
 
 ### Requirement: Bindings Are Declared With val or var
 A pattern MUST bind a name only through `val name` or `var name`. A bare identifier in a pattern MUST stay a value compared with `==`, as in Kotlin's `when`, and an unresolved one MUST be `E4001` with help suggesting `val name`. A `var` binding MUST be a mutable local of the binding's type.

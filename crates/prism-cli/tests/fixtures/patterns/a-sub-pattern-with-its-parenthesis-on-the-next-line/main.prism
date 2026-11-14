@@ -1,0 +1,7 @@
+// expect: ok
+enum Inner { Of(Int) }
+enum Outer { Wrap(Inner) }
+fun f(o: Outer): Int = when (o) {
+    Outer.Wrap(Inner.Of
+    (val n)) -> n
+}

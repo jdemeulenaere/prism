@@ -413,6 +413,10 @@ The formatter MUST print patterns as written, in the spacing of calls: construct
 - **WHEN** formatting `fun f(s:Shape,u:User):Int{val(name as n,email)=u;return when(s){Shape.Rect(val w,_)if w>1->1;Point(y=0),_->2}}`
 - **THEN** the result is `fun f(s: Shape, u: User): Int {\n    val (name as n, email) = u\n    return when (s) {\n        Shape.Rect(val w, _) if w > 1 -> 1\n        Point(y = 0), _ -> 2\n    }\n}\n`
 
+#### Scenario: A sub-pattern written over two lines is joined
+- **WHEN** formatting a `when` whose branches are `Expr.Add(Expr.Lit`, a line break, `(0), _) -> 1` and `Expr.Add(Expr.Lit`, a line break, `(val n), Expr.Lit`, a line break, `(val m)) -> n + m`
+- **THEN** the branches are `Expr.Add(Expr.Lit(0), _) -> 1` and `Expr.Add(Expr.Lit(val n), Expr.Lit(val m)) -> n + m`, and formatting the result again changes nothing: a name and its `(` are one sub-pattern on one line or two (`patterns`, "Constructor Patterns Are Told Apart From Values"), so the file is not refused with an internal error
+
 ### Requirement: Templates Are Printed as Written
 The formatter MUST print the text runs and name parts of a string template exactly as written, escapes and unicode sequences included, and MUST keep each part's written form (`$x` or `${x}`). Each expression part MUST be printed by the usual rules for its expression, on one line: a template MUST NOT be broken across lines, whatever its width.
 

@@ -367,10 +367,7 @@ fn places(source: &str) -> Option<Places> {
             continue;
         }
         let offset = token.span.start;
-        // A name and the `(` after it are one construct in a pattern, on one line.
-        if !(token.kind == TokenKind::LParen && matches!(previous.kind, TokenKind::Ident(_))) {
-            places.any.push(offset);
-        }
+        places.any.push(offset);
         if token.is_preceded_by_newline {
             continue;
         }

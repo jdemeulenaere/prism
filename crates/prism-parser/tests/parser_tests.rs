@@ -1577,6 +1577,27 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_pattern_with_its_parenthesis_on_the_next_line() {
+        // Inside the parentheses of a pattern a line break ends nothing, so the name and its
+        // `(` are the constructor pattern they are on one line, and not a value holding a call.
+        let on_one_line = when_patterns(
+            "fun f(e: Event) = when (e) { Event.Click(Point(0, val y)) -> a; Box.Of(g(1) * 2) -> c }",
+        );
+        assert_eq!(
+            when_patterns(
+                "fun f(e: Event) = when (e) { Event.Click(Point\n(0, val y)) -> a; Box.Of(g\n(1) * 2) -> c }"
+            ),
+            on_one_line
+        );
+        assert_eq!(on_one_line, ["Event.Click(Point(0, val y))", "Box.Of((g(1) * 2))"]);
+        // At the top of a branch a line break ends the pattern.
+        assert_parse_error(
+            "fun f(e: Event) = when (e) {\n    Event.Click\n    (val p) -> a\n}",
+            "Expected '->'",
+        );
+    }
+
+    #[test]
     fn wildcards_bindings_and_ranges_as_patterns() {
         assert_eq!(
             when_patterns(

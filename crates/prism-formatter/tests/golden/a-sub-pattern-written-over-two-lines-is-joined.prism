@@ -1,0 +1,10 @@
+fun f(e: Expr): Int = when (e) {
+    Expr.Add(Expr.Lit
+    (0), _) -> 1
+    Expr.Add(Expr.Lit
+    (val n), Expr.Lit
+    (val m)) -> n + m
+    Expr.Add(g
+    (1) + 1, _) -> 2
+    else -> 0
+}

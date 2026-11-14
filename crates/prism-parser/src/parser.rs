@@ -3587,8 +3587,11 @@ impl Parser {
         Ok(Pattern::new(PatternKind::Value(expr), span))
     }
 
-    /// Whether a dotted name followed by `(` on the same line starts here (D2).
+    /// Whether a dotted name followed by `(` starts here (D2). A `(` on the next line follows
+    /// the name only where a line break does not end an expression: in a sub-pattern, which is
+    /// inside the parentheses of its pattern, and not at the top of a branch.
     fn is_constructor_pattern_ahead(&self) -> bool {
+        let line_breaks_end_expressions = self.newline_modes.last() != Some(&false);
         let mut index = self.cursor;
         loop {
             match &self.tokens[index.min(self.tokens.len() - 1)].kind {
@@ -3598,7 +3601,9 @@ impl Parser {
             let next = &self.tokens[index.min(self.tokens.len() - 1)];
             match next.kind {
                 TokenKind::Dot => index += 1,
-                TokenKind::LParen => return !next.is_preceded_by_newline,
+                TokenKind::LParen => {
+                    return !(next.is_preceded_by_newline && line_breaks_end_expressions)
+                }
                 _ => return false,
             }
         }
