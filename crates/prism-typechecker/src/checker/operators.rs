@@ -1529,7 +1529,7 @@ impl TypeChecker {
             }
             ExtensionLookup::Found { extension, own } => {
                 if own {
-                    let key = super::InferenceKey::Extension {
+                    let key = super::bodies::InferenceKey::Extension {
                         receiver: ReceiverKey::of(&reached),
                         name: name.to_string(),
                         context: extension.context.clone(),
@@ -2372,7 +2372,7 @@ impl TypeChecker {
             }
             ExtensionLookup::Found { extension, own } => {
                 let extension = if own {
-                    let key = super::InferenceKey::Extension {
+                    let key = super::bodies::InferenceKey::Extension {
                         receiver: ReceiverKey::of(&reached),
                         name: name.to_string(),
                         context: extension.context.clone(),

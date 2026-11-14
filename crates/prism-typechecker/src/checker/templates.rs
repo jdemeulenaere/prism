@@ -2,10 +2,11 @@
 //! arguments of `print` and `println`, are read as text, through `toString()` when their type
 //! is not built in (`E4026`).
 
+use super::bodies::InferenceKey;
 use super::extensions::{ExtensionLookup, ReceiverKey};
 use super::method_calls::MethodCall;
 use super::ownership::peel_indirection;
-use super::{InferenceKey, Origin, TypeChecker};
+use super::{Origin, TypeChecker};
 use crate::error::{NoTextFormReason, TypeError};
 use crate::scope::SymbolKind;
 use crate::types::Type;

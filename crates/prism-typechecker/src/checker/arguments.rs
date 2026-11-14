@@ -6,10 +6,11 @@
 //! `generics`): in one pass, with closures deferred until the other arguments are known.
 
 use super::closures::ClosureReturn;
+use super::diagnostics::describe_parameter;
 use super::ownership::{
     is_move_leaf, is_reference_parameter, referent_of_reference_parameter, Site,
 };
-use super::{describe_parameter, Origin, TypeChecker};
+use super::{Origin, TypeChecker};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
 use crate::types::{Type, TypeParameter};

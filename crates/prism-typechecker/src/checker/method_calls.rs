@@ -6,12 +6,13 @@
 //! builds the call; reads of extension properties, calls of their getters, are here too.
 
 use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
+use super::bodies::InferenceKey;
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::ownership::{
     clone_target, contents_writable, peel_indirection, peel_references, Layer, ReceiverSite,
     UnboxCall, UNBOX,
 };
-use super::{operators, InferenceKey, Origin, TypeChecker, THIS};
+use super::{operators, Origin, TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
 use crate::scope::SymbolKind;
