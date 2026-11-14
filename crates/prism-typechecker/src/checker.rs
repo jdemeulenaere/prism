@@ -20,14 +20,15 @@ use prism_ast::module::SourceFile;
 use prism_ast::statement::{Block, Statement, StatementKind};
 use prism_ast::{Span, TypeMarker, Visibility};
 use prism_typed_tree::{
-    Argument, BinaryOperator, BorrowOrigin, BuiltinFunction, Call, Callee, CoercionKind,
-    ConstructField, ConstructKind, DeclarationPath, EnumItem, ExpressionId, ExpressionKind,
-    ForIteration, FunctionItem, Item, LocalKind, LogicalOperator, ParameterKind, Pattern,
-    SafeNavigationOrigin, StatementId, StatementKind as TreeStatementKind, StructItem,
-    TemplatePart as TreeTemplatePart, TypeTable, TypedFile, UnaryOperator, ValueItem,
+    Argument, BinaryOperator, BorrowOrigin, BuiltinFunction, Call, Callee, ConstructField,
+    ConstructKind, DeclarationPath, EnumItem, ExpressionId, ExpressionKind, ForIteration,
+    FunctionItem, Item, LocalKind, LogicalOperator, ParameterKind, Pattern, SafeNavigationOrigin,
+    StatementId, StatementKind as TreeStatementKind, StructItem, TemplatePart as TreeTemplatePart,
+    TypeTable, TypedFile, UnaryOperator, ValueItem,
 };
 use std::collections::{HashMap, HashSet};
 
+mod coercions;
 mod declarations;
 mod embedded;
 mod imports;
@@ -1040,57 +1041,6 @@ impl TypeChecker {
         id
     }
 
-    /// The payload of `id` reached through its references, when it is a nullable (D7): the
-    /// projection that leaves the enclosing chain with `null`.
-    fn non_null(&mut self, id: ExpressionId) -> ExpressionId {
-        let id = self.peel_reference_nodes(id);
-        match self.builder.type_of(id) {
-            Type::Nullable(inner) => {
-                let (inner, span) = (inner.as_ref().clone(), self.builder.span_of(id));
-                self.add(ExpressionKind::NonNullPayload { nullable: id }, inner, span)
-            }
-            _ => id,
-        }
-    }
-
-    /// Opens a safe navigation over `id`: returns the written chain `id` is, which the new
-    /// navigation joins (D7), and the payload the navigation reads.
-    fn open_chain(&mut self, id: ExpressionId) -> (Option<ExpressionId>, ExpressionId) {
-        match self.builder.kind(id) {
-            ExpressionKind::SafeNavigation {
-                chain,
-                origin: SafeNavigationOrigin::Written,
-            } => {
-                let chain = chain.to_owned();
-                (Some(id), self.non_null(chain))
-            }
-            _ => (None, self.non_null(id)),
-        }
-    }
-
-    /// Closes a safe navigation whose body is `body`: re-points the joined chain `joined` at
-    /// it, or makes a new chain.
-    fn close_chain(
-        &mut self,
-        joined: Option<ExpressionId>,
-        body: ExpressionId,
-        origin: SafeNavigationOrigin,
-        span: Span,
-    ) -> ExpressionId {
-        let ty = self.ty(body).nullable();
-        let kind = ExpressionKind::SafeNavigation {
-            chain: body,
-            origin,
-        };
-        match joined {
-            Some(chain) => {
-                self.builder.replace(chain, kind, ty, span);
-                chain
-            }
-            None => self.add(kind, ty, span),
-        }
-    }
-
     /// Wraps the consumed node `id` in a move, or in a copy when its type is `Copy`, when it is a
     /// place (D5); a consumed safe navigation moves or copies its final place inside the chain.
     /// Any other value is fresh, so consuming it needs no node.
@@ -1119,96 +1069,6 @@ impl TypeChecker {
             }
             _ => id,
         }
-    }
-
-    /// Wraps `id` in a coercion to `expected` when it fits only by assignability (D6), so its
-    /// type is the one its position expects.
-    fn coerce_to(&mut self, id: ExpressionId, expected: &Type) -> ExpressionId {
-        let found = self.ty(id);
-        if &found == expected
-            || found == Type::Error
-            || expected == &Type::Error
-            || !found.is_assignable_to(expected)
-        {
-            return id;
-        }
-        let span = self.builder.span_of(id);
-        if found == Type::Nothing {
-            let kind = ExpressionKind::Coerce {
-                value: id,
-                kind: CoercionKind::Diverge,
-            };
-            return self.add(kind, expected.clone(), span);
-        }
-        match expected {
-            Type::Nullable(inner) if !matches!(found, Type::Nullable(_)) => {
-                let value = self.coerce_to(id, inner);
-                let kind = ExpressionKind::Coerce {
-                    value,
-                    kind: CoercionKind::WrapNullable,
-                };
-                self.add(kind, expected.clone(), span)
-            }
-            _ => {
-                // A join of branches that would change a function value's representation (D8
-                // of `closures`); `fit` reports the other sites with their own codes.
-                if !self.converts_function_value(id, &found, expected) {
-                    self.errors.push(TypeError::TypeMismatch {
-                        expected: expected.clone(),
-                        found,
-                        span,
-                        help: None,
-                    });
-                    return self.wrap_error(id);
-                }
-                let kind = ExpressionKind::Coerce {
-                    value: id,
-                    kind: CoercionKind::Subtype,
-                };
-                self.add(kind, expected.clone(), span)
-            }
-        }
-    }
-
-    /// Whether the node `id`, of the function type (or nullable of one) `found`, may be used as
-    /// an `expected` (D8 of `closures`). Any value converts in place. A named function or
-    /// variant constructor, which MIR lowers as an adapter closure, converts its own parameters
-    /// and result through any step, except those of function type, which the adapter would
-    /// have to convert as values. Values of other types are not this rule's.
-    fn converts_function_value(&self, id: ExpressionId, found: &Type, expected: &Type) -> bool {
-        // Wrapping a value into a nullable keeps the value as it is, as the payload.
-        let expected = match (found, expected) {
-            (Type::Fn { .. }, Type::Nullable(inner)) => inner.as_ref(),
-            _ => expected,
-        };
-        if !found.is_function_value() || found.converts_in_place(expected) {
-            return true;
-        }
-        if !matches!(
-            self.builder.kind(id),
-            ExpressionKind::FunctionReference(_) | ExpressionKind::VariantConstructor { .. }
-        ) {
-            return false;
-        }
-        let (
-            Type::Fn { params, ret, .. },
-            Type::Fn {
-                params: expected_params,
-                ret: expected_ret,
-                ..
-            },
-        ) = (found, expected)
-        else {
-            return true;
-        };
-        let adapts = |from: &Type, to: &Type| {
-            !(from.is_function_value() || to.is_function_value()) || from.converts_in_place(to)
-        };
-        expected_params
-            .iter()
-            .zip(params)
-            .all(|(from, to)| adapts(from, to))
-            && adapts(ret, expected_ret)
     }
 
     /// The definition of the nominal type `id`, if this file knows it.
@@ -8981,139 +8841,6 @@ impl TypeChecker {
         }
     }
 
-    /// Checks `expr`, already inferred as the node `found_id`, against `expected` at `site`,
-    /// reporting what does not fit, and returns the node that fits: wrapped in the adjustment,
-    /// move, copy or coercion that makes it fit (D5 and D6 of `typed-tree`), or in an error
-    /// node. `deferred_move` is set when `expr` is a place whose move check was held back until
-    /// the coercion is known: a borrow or copy-out moves nothing, and a value that does not fit
-    /// reports only the mismatch.
-    fn fit(
-        &mut self,
-        expr: &Expr,
-        found_id: ExpressionId,
-        expected: &Type,
-        site: Site,
-        deferred_move: bool,
-    ) -> ExpressionId {
-        let found = self.ty(found_id);
-        let coercion = self.coerce(&found, expected, site);
-        // A function value keeps its representation when converted (D8 of `closures`). Only a
-        // value used as it is, or a temporary converted before it is lent, converts: a place
-        // is lent unchanged, since references are invariant.
-        let converted_to = match coercion {
-            Coercion::Fits(Adjustment::None) => Some(expected.clone()),
-            Coercion::Fits(Adjustment::BorrowTemporary) => {
-                Some(temporary_referent(&found, expected))
-            }
-            _ => None,
-        };
-        if let Some(to) =
-            converted_to.filter(|to| !self.converts_function_value(found_id, &found, to))
-        {
-            // A named function's own conversions are its adapter's, so a closure calling it
-            // would not help.
-            let help = (!matches!(
-                self.builder.kind(found_id),
-                ExpressionKind::FunctionReference(_) | ExpressionKind::VariantConstructor { .. }
-            ))
-            .then(|| closure_call_help(expr, &to));
-            self.report_mismatch_with_help(expected, found, expr.span, help);
-            return self.wrap_error(found_id);
-        }
-        match coercion {
-            Coercion::Fits(Adjustment::None) => {
-                let id = if deferred_move {
-                    self.check_move_source(expr, &found);
-                    self.consume(found_id)
-                } else if matches!(site, Site::Argument { is_place: true }) && self.is_copy(&found)
-                {
-                    // A shared borrow passed on is copied.
-                    self.consume(found_id)
-                } else {
-                    found_id
-                };
-                self.coerce_to(id, expected)
-            }
-            // A mutable reborrow of a guard's binding would mutate it (D9 of `payload-patterns`).
-            Coercion::Fits(Adjustment::Reborrow)
-                if matches!(expected, Type::Reference { mutable: true, .. })
-                    && self.reject_guard_mutation(expr, expr.span) =>
-            {
-                self.wrap_error(found_id)
-            }
-            Coercion::Fits(adjustment) => self.apply_adjustment(found_id, adjustment, expected),
-            // The contents of a box move out only through `unbox()` (D6 of `heap-boxes`).
-            Coercion::MovesOutOfBorrow {
-                ty,
-                through_box: true,
-                ..
-            } => {
-                self.errors.push(TypeError::CannotMoveOut {
-                    source: format!("the contents of 'Heap' '{}'", expr),
-                    ty,
-                    borrow: None,
-                    clone: None,
-                    destructure: None,
-                    unbox: Some(format!("{}.unbox()", expr)),
-                    remove: None,
-                    captured: false,
-                    span: expr.span,
-                });
-                self.wrap_error(found_id)
-            }
-            // The contents of a share are never moved out (D2 of `shared-references`): borrow
-            // them, or clone them through a borrow.
-            Coercion::MovesOutOfBorrow {
-                ty,
-                through_share: true,
-                ..
-            } => {
-                let clone = self
-                    .is_clone(&ty)
-                    .then(|| format!("val value: &{} = &{}; value.clone()", ty, expr));
-                self.errors.push(TypeError::CannotMoveOut {
-                    source: format!("the contents of 'Rc' '{}'", expr),
-                    ty,
-                    borrow: None,
-                    clone,
-                    destructure: None,
-                    unbox: None,
-                    remove: None,
-                    captured: false,
-                    span: expr.span,
-                });
-                self.wrap_error(found_id)
-            }
-            Coercion::MovesOutOfBorrow { ty, nullable, .. } => {
-                let clone = self.is_clone(&ty).then(|| match nullable {
-                    true => format!("{}?.clone()", expr),
-                    false => format!("{}.clone()", expr),
-                });
-                self.errors.push(TypeError::CannotMoveOut {
-                    source: format!("borrow '{}'", expr),
-                    ty: if nullable { ty.nullable() } else { ty },
-                    borrow: None,
-                    clone,
-                    destructure: None,
-                    unbox: None,
-                    remove: None,
-                    captured: false,
-                    span: expr.span,
-                });
-                self.wrap_error(found_id)
-            }
-            Coercion::NoFit => {
-                if found == Type::Error {
-                    return found_id;
-                }
-                let help = borrow_help(expr, &found, expected, site)
-                    .or_else(|| invariant_box_help(&found, expected));
-                self.report_mismatch_with_help(expected, found, expr.span, help);
-                self.wrap_error(found_id)
-            }
-        }
-    }
-
     /// Builds the nodes of `adjustment`, which makes the node `found_id` fit `expected` (the
     /// table of D5 of `typed-tree`): copies and borrows of dereferences, temporaries and
     /// payloads, in a chain for the nullable conversions.
@@ -10482,33 +10209,6 @@ fn box_write_help(reference: &Expr, behind_reference: bool) -> String {
         ),
         _ => "write the contents through a 'var' binding holding the box".to_string(),
     }
-}
-
-/// The help for a function value that would change representation when converted (D8 of
-/// `closures`): a closure literal calling it, with one parameter per parameter of `expected`.
-fn closure_call_help(expr: &Expr, expected: &Type) -> String {
-    let arity = match expected {
-        Type::Fn { params, .. } => params.len(),
-        Type::Nullable(inner) => match inner.as_ref() {
-            Type::Fn { params, .. } => params.len(),
-            _ => 0,
-        },
-        _ => 0,
-    };
-    const NAMES: [&str; 6] = ["x", "y", "z", "a", "b", "c"];
-    let names: Vec<String> = (0..arity)
-        .map(|i| match NAMES.get(i) {
-            Some(name) => name.to_string(),
-            None => format!("p{}", i + 1),
-        })
-        .collect();
-    let call = format!("{}({})", expr, names.join(", "));
-    let closure = if names.is_empty() {
-        format!("{{ {} }}", call)
-    } else {
-        format!("{{ {} -> {} }}", names.join(", "), call)
-    };
-    format!("wrap it in a closure that calls it: '{}'", closure)
 }
 
 /// The help of a box given for a box of other contents (D8 of `heap-boxes`): boxes are
