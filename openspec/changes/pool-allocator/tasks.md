@@ -1,0 +1,35 @@
+# Tasks
+
+Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenario, named after it, as the header of `fixture_tests.rs` describes; executable cases run under `--check-allocations`. Scenarios whose WHEN is a Rust test are Rust tests of `crates/prism-runtime`, named after the scenario.
+
+## 1. The pool (D1, D2, D4, D5)
+
+- [ ] 1.1 Add `crates/prism-runtime/src/pool.rs`: size classes and their table, the thread cache (lists, limits, region), carving from 64 KiB chunks of `std::alloc::System`, the shared pool of chains under a spin lock, the exit guard, `release_thread_cache`, `allocate`, `free`, `reallocate`, `chunk_bytes`, and `PoolAllocator` as a `GlobalAlloc`.
+- [ ] 1.2 Rust tests in `crates/prism-runtime/tests/pool.rs`, serialized: "Requests map to size classes", "Blocks have no header", "A loop reuses one block", "A reallocation within a class keeps the address", "A block freed on another thread is reused", "A thread's memory serves the next thread", "A destructor allocates after the pool's own", "Freed memory serves the next allocations".
+
+## 2. The runtime's entry points and the counter (D1, D3, D7)
+
+- [ ] 2.1 In `crates/prism-runtime/src/allocation.rs`, make `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free` call the pool, with the inline fast paths behind `INSTRUMENTED` and the rest out of line; keep zero-sized requests, invalid layouts and "out of memory" as they are.
+- [ ] 2.2 In `allocation_counter.rs`, forward `CountingAllocator` to `PoolAllocator` and add `count_allocation` and `count_free`, called by the entry points. Update the documentation of the global allocator in `crates/prism-cli/src/main.rs`.
+- [ ] 2.3 Rust test "Runtime allocations are counted once" in `crates/prism-runtime/tests/allocation_counter.rs`.
+
+## 3. The allocation check (D6)
+
+- [ ] 3.1 Fill fresh and freed memory, add the quarantine to the check's state, move on every checked reallocation, compare on leaving the quarantine and at `finish_tracking`, empty it in `start_tracking`; add `FREED_MEMORY_WRITTEN_MESSAGE`.
+- [ ] 3.2 Rust tests: "Fresh and freed memory read as their fills", "A reallocation under the check moves", "A freed block is not given again at once", "The quarantine is bounded" (unit tests of `allocation.rs` or `tests/pool.rs`), and the child-process tests "A write to freed memory is reported when main returns" and "... when it leaves the quarantine" in `tests/allocation_check_tests.rs`.
+
+## 4. Threads and stopped runs (D4)
+
+- [ ] 4.1 In `crates/prism-runtime/src/panic.rs`, release the thread's cache before the program's thread parks under watch mode.
+- [ ] 4.2 Watch fixture "A run after a runtime error passes the allocation check" (`execution`).
+
+## 5. Programs
+
+- [ ] 5.1 Fixtures "Allocations of every size class" and "A list grows out of the pool" (`code-generation`), "A program reads only what it wrote" (`execution`).
+- [ ] 5.2 `crates/prism-cli/tests/allocation_timing.rs` with its programs under `tests/benchmarks/` ("Allocation benchmark"), ignored, asserting under `PRISM_ASSERT_TIMING=1`; add it to `.github/workflows/nightly.yml`.
+
+## 6. Measurements and checks
+
+- [ ] 6.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries; the opt-in window tests once.
+- [ ] 6.2 On an idle machine, before and after: the pair cost in Prism, the 1,000-item app's first, toggle and typing frames and live allocations, cold and warm start to `main`, peak resident memory; "The first frame counts what it counted". Run `allocation_timing`, `app_frame_timing`, `compile_timing`, `run_timing` and `list_timing` with `PRISM_ASSERT_TIMING=1`. Record the numbers in `design.md`.
+- [ ] 6.3 Add the trim of D5 to `ROADMAP.md` as a follow-up.

@@ -1,0 +1,122 @@
+# Design: pool-allocator
+
+## Context
+
+`prism_rt_allocate(size, alignment)`, `prism_rt_reallocate` and `prism_rt_free(pointer, size, alignment)` (`crates/prism-runtime/src/allocation.rs`) call `std::alloc`, which in the `prism` binary is `CountingAllocator` over `System` (`allocation_counter.rs`, declared in `crates/prism-cli/src/main.rs`): macOS's `malloc`. The compose and UI runtimes are Rust and allocate through the same global allocator (`Box`, `Vec`, and `prism-compose`'s slot blocks through `std::alloc::alloc`). Under `--check-allocations` the runtime keeps a map of the live allocations made through `prism_rt_*` only; under `--frame-stats` the counter counts every allocation and free of the program thread, Prism's and Rust's alike.
+
+Measured before writing this design, on the reference machine (M4 Pro), release build:
+
+| What | Number |
+|---|---|
+| Allocate-and-free pair through the runtime's entry points, 32 to 128 bytes | 15.0 to 16.6 ns |
+| Allocations of the 1,000-item app's first frame (`examples/apps/todo/large.prism`) | 97,344 |
+| ... of which made through `prism_rt_allocate` | 6,022 (strings and list buffers of the model) |
+| ... of which Rust allocations of the compose and UI runtimes | 91,322 |
+| Sizes of those 97,344: at most 32 bytes / 128 / 656 | 68% / 86.5% / 99.9% |
+| Largest alignment asked | 8 |
+| Allocations of the whole `prism run` of that app, compiler included (debug build, cold) | 1.1 million |
+
+Which threads allocate and free (D4 asked for it): a temporary trace recorded the thread of every `prism_rt_allocate` and `prism_rt_free` during `cargo test --workspace` (4,400 tests) and the opt-in window tests. Every allocation was freed by the thread that made it: the program's thread (named `main`, a new one for each run of a watch session) or the thread of a Rust test. The window thread, the watch session's thread and the debounce thread never call the runtime's allocation functions. Top-level values and the check's end-of-run drops run on the program's thread.
+
+## Goals / Non-Goals
+
+**Goals:** an allocation and its free under 3 ns at the runtime's entry points; the same pool for the Rust runtimes' per-object allocations; frees correct on any thread; every report of `--check-allocations` and every number of `--frame-stats` unchanged; a use of freed memory by generated code visible in the fixtures.
+
+**Non-Goals:** returning memory to the system; an allocation fast path inlined in generated code; object headers and type descriptors (`object-headers`); replacing the compose runtime's per-group and per-slot allocations by arenas; a sanitizer build (gate 2 has its own).
+
+## Decisions
+
+### D1. The pool is a module of `prism-runtime`, called directly by the entry points
+
+`crates/prism-runtime/src/pool.rs` holds the allocator, with no dependency (the crate must stay linkable into ahead-of-time executables). `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free` call it directly rather than through `std::alloc`, so that every binary that runs generated code gets the pool and the check's fills: `prism`, the Rust tests of `prism-codegen` that run compiled code in-process, and later the executables of `prism build`.
+
+*Rejected:* making the pool only a `GlobalAlloc` and leaving the entry points on `std::alloc`. Test binaries and embedders would keep the system allocator, the fills of D6 would depend on which binary runs the code, and every allocation would pay Rust's `Layout` round trip.
+
+### D2. Size classes up to 1,024 bytes, no header, mixed chunks of 64 KiB
+
+A request of 1 to 1,024 bytes aligned to at most 16 is pooled. There are 24 classes: every 16 bytes up to 256, then four per doubling (320, 384, 448, 512, 640, 768, 896, 1,024). The class is one byte read from a 65-entry table indexed by the size in 16-byte units. A block has no header: both the allocation and the free are given the size and the alignment, and "pooled or not" and the class are functions of those two numbers alone. Blocks are aligned to 16 whatever the class.
+
+- *Why these classes:* the waste is at most 15 bytes up to 256 and at most 24% above (257 bytes in a 320-byte block). The measured sizes are small (99.9% at most 656 bytes), and the target model's objects (a 16-byte header and a few fields) are too.
+- *Why 1,024:* above it the only frequent producers are list buffers, which double: a buffer over 1 KiB is reallocated once per 128 or more elements added, so the system allocator's 15 ns disappears in the copy. Large blocks must also be returned to the system when freed (D5), which only the system allocator does.
+- *Chunks:* a thread carves blocks of any class from one region, the unused end of a 64 KiB chunk obtained from `std::alloc::System`, about 1 KiB of blocks at a time (4 to 64 blocks), in address order. So objects allocated together (an item, its title, its state) are adjacent whatever their classes, and a fresh allocation costs a list pop plus one carve per batch. A region too small for a request is split into blocks of smaller classes, so nothing is wasted.
+- *Rejected:* power-of-two classes (up to 50% waste); a chunk per class and thread (segregates objects allocated together, and reserves a chunk per class used); a higher limit (more classes and more memory held per thread, for sizes that are rare); a header with the size (16 bytes per object, which `prism_rt_free`'s signature was designed to avoid).
+
+### D3. The `prism` binary's global allocator is the pool
+
+`PoolAllocator` (in `pool.rs`) implements `GlobalAlloc` over the same functions, and `CountingAllocator` forwards to it instead of `System`. So in the `prism` binary the compose and UI runtimes' groups, slots, nodes and records, and the compiler's own data, come from the pool: this is the same code path the brief asked to cover, and it holds 94% of the first frame's allocations.
+
+- `alloc_zeroed` zeroes a pooled block itself and uses the system's zeroed allocation otherwise. `realloc` keeps the address when both sizes have one class, uses the system's `realloc` when both are large, and otherwise allocates, copies and frees.
+- **`--frame-stats` counts what it counted.** `CountingAllocator` still counts one per call. `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free`, which no longer pass through the global allocator, count themselves (`allocation_counter::count_allocation`, `count_free`), a reallocation as one of each. The chunks come from `System` directly and are not counted. The first frame of the 1,000-item app reports 97,344 allocations and 95,270 live before and after.
+- **The Rust tests with their own counting allocators** (`crates/prism-compose/tests/allocations.rs`, `prism-ui`, `prism-desktop`) keep theirs: their global allocator is not the pool, and what they count, the runtimes' Rust allocations, still goes through it. Their test support allocates environments with `Box`, never with `prism_rt_allocate`, so nothing they count moved out of sight.
+- *Cost at compile time:* none added. The compiler's allocations get cheaper (see Measurements).
+- *Rejected:* routing only `prism-compose`'s slot blocks to the pool (a few thousand of 91,322); arenas inside the runtimes (a redesign of their data structures, worth doing on its own evidence); leaving the runtimes on `malloc` (the first frame would not move).
+- *Risk taken:* every thread of `prism` now uses the pool, and Rust code does free on other threads (a display list built by the program's thread and dropped by the window's). D4 is what makes that correct.
+
+### D4. A block belongs to whoever frees it; lists are bounded through a shared pool
+
+Each thread has a cache: per class, a list of free blocks linked through their first word, its length and its limit. Freeing pushes on the calling thread's list and allocating pops it. **A block freed by another thread than its allocator simply joins the freeing thread's list**: with no header and no chunk table there is no owner to find, and none is needed, since a block of a class is the same anywhere and chunks are never unmapped (D5).
+
+What that alone would break is memory bounds: a thread that only frees would grow its lists forever while the allocating thread carves new chunks. So:
+
+- **Limit.** A list holds at most 256 KiB of blocks, between 64 and 4,096 blocks. A free that finds the list at its limit keeps the newer half and gives the older half to the **shared pool** as one chain.
+- **Shared pool.** Per class, a stack of chains under a spin lock. A chain is a list of blocks; the second word of its first block links the stack, and the second word of its second block holds its length, so giving or taking a chain of any length is a constant number of writes under the lock, with no walk. A thread whose list is empty takes one chain before carving. The lock is a spin lock because `std::sync::Mutex` may allocate, and the allocator may be this one; it is held for a few pointer writes and never across an allocation.
+- **A thread that ends** gives every list and its region to the shared pool, from a thread-local guard's destructor. The cache itself is a `const` thread-local without destructor (its accesses are a plain thread-local address); the guard is a second thread-local, registered on the cache's first slow path. A list's limit is zero until then, so a thread's first free takes the slow path and registers the guard too.
+- **After the guard ran**, destructors of other thread-locals may still allocate or free. The cache then takes single blocks from, and gives single blocks to, the shared pool directly, so nothing is stranded in a dead thread.
+- **A parked thread.** Under `--watch`, a runtime error or `exitProcess` parks the program's thread forever (`panic::stop_program`). It calls `pool::release_thread_cache()` first, so its free memory serves the next run. What the stopped run never freed stays allocated, as today: no drop runs after a runtime error.
+
+Compile-time cost: none. Run-time cost: a length and a limit compared on each free, 0.25 ns per pair in the prototype.
+
+*Rejected:*
+- *An owner per block or per chunk, with frees sent back to the owner's queue* (mimalloc). It needs chunks aligned to their size, a header per chunk and an atomic list per thread, to keep blocks near their allocator. No workload here frees across threads in volume; migration is simpler and has no per-block cost.
+- *One lock around one pool:* 20 ns per operation, no better than `malloc`.
+- *No bound on the lists:* unbounded growth with a producer and a consumer thread.
+- *Finding "the program's thread" by its stack range and giving it a static pool, to avoid thread-local access:* measured in the prototype, 2.55 ns per pair against 2.30 ns for the thread-local, so it only adds a special case.
+
+### D5. Freed memory is kept in the pool
+
+A chunk is never returned to the system, and a free block stays in its size class. Blocks over 1,024 bytes go back to the system allocator when freed, as before.
+
+**The trade-off.** The pool's footprint is the sum, over the classes, of each class's peak. An app that builds a large screen and leaves it keeps that memory for its next screens, which is what an interactive app wants, but it never gives it back to the system, and memory freed as 48-byte blocks cannot serve a later peak of 64-byte blocks. In exchange a free is a push with no bookkeeping per chunk, no frame ever pauses to trim, and a block's address stays valid memory for ever, which is what lets D4 ignore owners. The system allocator behaves much the same for small blocks (it returns pages only when a whole region empties).
+
+Measured on the 1,000-item app, peak resident memory is lower with the pool than with `malloc` (see Measurements), because blocks have no header and the compiler's freed memory is reused by the app.
+
+*Rejected for now:*
+- *Trimming between frames or at a threshold.* It needs chunks aligned to their size with a small header (to find a block's chunk) and a pass over the free lists that counts each chunk's free bytes and releases the chunks that are entirely free, which also lets memory move between classes. It costs nothing on the fast path, but it is a pass whose pacing belongs with the cycle collector's (run between frames with a time budget), and no measurement asks for it yet. `ROADMAP.md` gets the line.
+- *Returning a chunk as soon as it is empty:* a count per chunk touched by every allocation and free.
+
+### D6. The allocation check fills fresh and freed memory, and quarantines freed memory
+
+Under `--check-allocations` (and only there):
+
+- an allocation is filled with `0xAA` before the program gets it, so that a read of memory the program never wrote does not find the zeros of a fresh page;
+- a free fills the memory with `0xDD` and puts it in a **quarantine** instead of the allocator: a ring of the 1,024 allocations freed last, at most 1 MiB in all, held in the check's own static state so that it allocates nothing and counts for nothing in `--frame-stats`. An allocation over 1 MiB is filled and freed at once;
+- when an allocation leaves the quarantine (to make room, or when the run ends), its bytes are compared with the fill: a difference is a write to freed memory, reported as `allocation check: freed memory was written` with status 102, at once when making room and as a last report line when `main` returns;
+- `prism_rt_reallocate` always moves the allocation, so that a pointer into a list's old buffer finds `0xDD`;
+- `start` empties the quarantine a stopped run left.
+
+Both bytes make a pointer no address can equal (`0xAAAA…`, `0xDDDD…` are not canonical addresses), and a length or a count that is absurd. A stale read therefore faults, raises "out of memory", or prints garbage that a snapshot rejects; a stale write, such as a count decremented in a freed share, is found by the comparison.
+
+- *Cost:* the check already takes a lock and a hash-map operation per allocation and per free. The fills add a `memset` each and one comparison per freed block. The fixture suite (2,812 tests, nearly all under the check) takes the same time (see Measurements).
+- *Why under the check and not always:* outside the check the fills would double the cost of a pair; and every executable fixture and every example session already runs under the check, so the fixtures are where generated code's mistakes are caught.
+- *Rejected:* linking the quarantine through the blocks themselves (the first two words would not hold the fill, and they are where count words and pointers live); a guard page per allocation (a system call per allocation, across 880 programs); reporting stale reads directly (it needs a sanitizer's shadow memory: gate 2's sanitizer build).
+
+### D7. The fast path
+
+`prism_rt_allocate` and `prism_rt_free` test one flag, `INSTRUMENTED` (allocations are tracked or counted), and the request's size and alignment, then pop or push the thread's list inline; everything else (a list empty or full, the check, the counter, large and zero-sized requests, invalid layouts) is one out-of-line function each, so the fast path saves no register but the link register around the thread-local access. Measured at the entry points: 2.9 ns per pair, 3.4 ns for bursts of 1,000, against 15.5 ns.
+
+## Measurements
+
+Filled in by task 6.2 on an idle machine; the numbers above the line in Context were taken before the change.
+
+## Risks / Trade-offs
+
+- [Memory is never returned (D5)] → stated; peak resident memory measured; the trim is designed and deferred.
+- [Every thread of `prism` uses the pool (D3)] → the limit and the shared pool (D4); Rust tests free across threads, end threads and allocate from thread-local destructors; the whole suite and the window tests run on it.
+- [A spin lock] → held for a few writes; taken only when a list is empty or full, a thread starts or ends.
+- [Code that frees Rust memory with C's `free`, or the reverse, would now break in `prism`] → none exists in the workspace (`Box::from_raw` pairs with `Box::into_raw`, slot blocks with their own free); the opt-in window tests cover the platform crates.
+- [The path of a thread whose guard already ran is rarely taken] → a Rust test forces it.
+- [The fills change what a buggy program reads under the check] → that is their purpose; every fixture passes with them.
+
+## Open Questions
+
+- When the trim of D5 is built: whether it runs in the frame loop's idle time or with the cycle collector.
