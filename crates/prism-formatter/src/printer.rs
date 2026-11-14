@@ -550,15 +550,24 @@ impl<'a> Printer<'a> {
         }
         comment_breaks |= dangling.forces_break();
         parts.push(dangling);
+        let stays_on_open_line =
+            !has_trailing_comma && item_breaks && !comment_breaks && starts_on_open_line;
+        // Around a list that stays on its opening line, the closing delimiter stays on the
+        // line the author wrote it on: after the last item, or on a line of its own.
+        let before_close = if stays_on_open_line && self.breaks_before(list.close_offset) {
+            hard_line()
+        } else {
+            soft_line()
+        };
         let contents = concat(vec![
             text(list.open),
             indent_if_break(concat(vec![soft_line(), concat(parts)])),
-            soft_line(),
+            before_close,
             text(list.close),
         ]);
         if has_trailing_comma {
             broken_group(contents)
-        } else if item_breaks && !comment_breaks && starts_on_open_line {
+        } else if stays_on_open_line {
             loose_group(contents)
         } else {
             group(contents)

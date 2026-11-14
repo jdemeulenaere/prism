@@ -1,0 +1,28 @@
+fun f(state: State, count: Int, label: String) {
+    if (state == State.Loaded &&
+        count > 0
+    ) {
+        show(label)
+    }
+    if (state == State.Loaded &&
+        count > 0) {
+        show(label)
+    }
+    if (state == State.Loaded) {
+        show(label)
+    }
+    Column(modifier = Modifier
+        .weight(1.0)
+        .padding(bottom = extraPadding)
+    ) {
+        Text(label)
+    }
+    Column(modifier = Modifier
+        .weight(1.0)
+        .padding(bottom = extraPadding)) {
+        Text(label)
+    }
+    Row(modifier = Modifier.weight(1.0)) {
+        Text(label)
+    }
+}

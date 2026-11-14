@@ -16,7 +16,7 @@ A list of "Breaking Lists" written with a comma after its last item MUST be prin
 - **THEN** the results are `val x = (point(\n    1,\n    2,\n))` and `val i = (grid[\n    1,\n    2,\n])`: the list of a call or an index written in parentheses is read up to its own closing delimiter
 
 ### Requirement: Lists Holding an Item Over Lines
-A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter, its closing delimiter after its last item, when its first item was written on that line and the text up to the first line break fits. Otherwise, and when a comment ends its first line or a line between two of its items, it MUST be broken one item per line, with a trailing comma.
+A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter when its first item was written on that line and the text up to the first line break fits; "Closing Parentheses on Their Own Line" places its closing delimiter. Otherwise, and when a comment ends its first line or a line between two items, it MUST be broken one item per line, with a trailing comma.
 
 #### Scenario: An argument over lines stays on the line of the parenthesis
 - **WHEN** formatting `Text(buildString {\n    append("a")\n    append("b")\n})` and `launch(context, block = {\n    work()\n    done()\n})` inside a function
@@ -25,6 +25,21 @@ A list without a trailing comma that holds an item printed over several lines (a
 #### Scenario: A list written one per line around an item over lines gains its trailing comma
 - **WHEN** formatting `Scaffold(\n    topBar = {\n        TopBar()\n        Divider()\n    },\n    floating = true\n)` inside a function
 - **THEN** the result is the input with a comma after `floating = true`: the first item was not written on the line of the `(`, so the list stays one item per line
+
+### Requirement: Closing Parentheses on Their Own Line
+The `)` of an `if`, `while` or `when` condition that is a run of operators and does not fit MUST go on a line of its own, at the indentation of its statement, where the Kotlin conventions put the `)` of a condition over lines. Around a condition printed over several lines, and around a list that stays on the line of its opening delimiter, a closing delimiter MUST stay where it was written: after the last line, or on a line of its own. A comment before the `)` of a condition MUST stay before it.
+
+#### Scenario: A condition that does not fit closes on its own line
+- **WHEN** formatting, inside a function, an `if` and a `while` followed by a block, whose conditions are runs of `&&` and `||` too long for one line, and an `if` whose condition is one call too long for one line
+- **THEN** each run breaks after an operator, its continuation indented one level, and `) {` is on a line of its own at the indentation of the `if` or the `while`; the call breaks its argument list instead and `)) {` closes it
+
+#### Scenario: A closing parenthesis on its own line is kept
+- **WHEN** formatting, inside a function, `if (state == State.Loaded &&\n    count > 0\n) {\n    show(label)\n}`, the same `if` written with `count > 0) {` on one line, `Column(modifier = Modifier\n    .weight(1.0)\n    .padding(bottom = extraPadding)\n) {\n    Text(label)\n}`, and `if (\n    state == State.Loaded\n) {\n    show(label)\n}`
+- **THEN** the first three results are identical to their inputs, and the fourth is `if (state == State.Loaded) {\n    show(label)\n}`: the break is kept only around a condition or an item over lines
+
+#### Scenario: A comment before the parenthesis of a condition stays before it
+- **WHEN** formatting `if (flag // checked first\n) start()` and `while (flag /* still */) step()` inside a function
+- **THEN** each result is identical to its input
 
 ### Requirement: Written Line Breaks Are Kept
 A line break the author wrote MUST be kept at each of these places, and at no other place inside an expression or a declaration's header: before a `.` or `?.` of a chain; after a binary operator, or before `?:`; after `=` and after a `when` branch's `->`; before the body of an unbraced branch or loop; before an `else` that follows an unbraced branch; before a property's `get`. What follows a kept break is indented one level deeper than the line it continues, an `else` excepted.

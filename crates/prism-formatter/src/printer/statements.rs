@@ -142,9 +142,7 @@ impl<'a> Printer<'a> {
             ]),
             StatementKind::Expression(expression) => self.expression_statement(expression),
             StatementKind::While { condition, body } => concat(vec![
-                text("while ("),
-                self.expression(condition),
-                text(")"),
+                self.condition("while", condition),
                 self.loop_body(body),
             ]),
             StatementKind::DoWhile { body, condition } => concat(vec![

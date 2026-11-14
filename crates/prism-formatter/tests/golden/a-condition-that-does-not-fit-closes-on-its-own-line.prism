@@ -1,0 +1,15 @@
+fun f(state: State, count: Int, label: String) {
+    if (state == State.Loaded && count > 0 && label.isNotEmpty() && label != "none" || state == State.Empty) {
+        show(label)
+    }
+    while (state == State.Loaded && count > 0 && label.isNotEmpty() && label != "none" || state == State.Empty) {
+        step()
+    }
+    if (state == State.Loaded && count > 0) {
+        show(label)
+    }
+    if (computeTheStateOfTheScreen(state, count, label, withAnotherArgument, andOneMoreArgument, last)) {
+        show(label)
+    }
+    val shown = if (state == State.Loaded && count > 0 && label.isNotEmpty() && label != "none") label else ""
+}

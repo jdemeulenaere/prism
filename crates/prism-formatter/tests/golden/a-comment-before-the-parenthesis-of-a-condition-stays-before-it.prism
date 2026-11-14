@@ -1,0 +1,8 @@
+fun g(flag: Bool) {
+    if (flag // checked first
+    ) start()
+    while (flag /* still */) step()
+    if (flag /* once */) {
+        stop()
+    }
+}

@@ -799,7 +799,7 @@ impl<'a> Printer<'a> {
         then_branch: &Expr,
         else_branch: Option<&Expr>,
     ) -> Document {
-        let head = concat(vec![text("if ("), self.expression(condition), text(")")]);
+        let head = self.condition("if", condition);
         if self.is_braced_branch(then_branch) {
             let mut parts = vec![head, text(" "), self.expression(then_branch)];
             if let Some(else_branch) = else_branch {
@@ -847,6 +847,39 @@ impl<'a> Printer<'a> {
         loose_group(concat(parts))
     }
 
+    /// `keyword (condition)`, the header of an `if`, a `while` or a `when`. A run of operators
+    /// that does not fit breaks after its operators and its `)` goes on a line of its own,
+    /// where the Kotlin conventions put the `)` of a condition over lines; around a condition
+    /// written over lines, the `)` stays on the line the author wrote it on. A comment before
+    /// the `)` stays before it.
+    pub(crate) fn condition(&mut self, keyword: &str, condition: &Expr) -> Document {
+        let close = self.find_token(condition.span.end, &TokenKind::RParen);
+        let close_offset = close.map_or(condition.span.end, |token| token.span.start);
+        let breaks_after_operators = !self.is_parenthesized(condition)
+            && matches!(
+                &condition.kind,
+                ExprKind::Binary { op, .. }
+                    if !matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange)
+            );
+        let printed = self.expression(condition);
+        let closes_a_line = self.breaks_before(close_offset);
+        let comments = self.comments_dangling(close_offset, true);
+        let inside = concat(vec![printed, comments]);
+        let before_close = if closes_a_line && inside.forces_break() {
+            hard_line()
+        } else if breaks_after_operators {
+            soft_line()
+        } else {
+            Document::Empty
+        };
+        loose_group(concat(vec![
+            text(format!("{} (", keyword)),
+            inside,
+            before_close,
+            text(")"),
+        ]))
+    }
+
     /// `when (subject) { ... }` with one branch per line (D6).
     fn when(
         &mut self,
@@ -854,11 +887,13 @@ impl<'a> Printer<'a> {
         branches: &[WhenBranch],
         close_offset: usize,
     ) -> Document {
-        let mut parts = vec![text("when ")];
-        if let Some(subject) = subject {
-            parts.push(text("("));
-            parts.push(self.expression(subject));
-            parts.push(text(") "));
+        let mut parts = Vec::new();
+        match subject {
+            Some(subject) => {
+                parts.push(self.condition("when", subject));
+                parts.push(text(" "));
+            }
+            None => parts.push(text("when ")),
         }
         let list = self.vertical_list(
             branches,

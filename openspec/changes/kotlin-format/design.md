@@ -235,3 +235,34 @@ Cost: one scan of the comments not printed yet before the place, per place; they
 ### Review notes: lists of parenthesized calls
 
 D3 reads a list's trailing comma from the token before its closing delimiter, and the printer took that delimiter to be the last character of the call's or index's span. The span of an expression written in parentheses includes them, so for `(point(1, 2,))` the token before "the closing delimiter" was the call's own `)`: the trailing comma was not seen, the list was joined and the comma removed, against "The formatter MUST NOT remove a trailing comma". `Printer::closing_token_start` skips one closing token for each `(` written before the expression's own first token; a `when` in parentheses reads its `}` the same way.
+
+### D15. The `)` of a condition over lines
+
+The Kotlin coding conventions close a condition over lines on a line of its own, with the brace: `if (a &&⏎    b⏎) {`. Android Studio lays conditions out that way under the official style, and ktfmt does too. The formatter printed `b) {`, and joined the conventions' own form into it: the golden file of "A break after an operator is kept" held `if (name.isBlank() ||⏎    email.isBlank()⏎) {` as its input and `email.isBlank()) {` as its expected output, so a layout of the conventions was not a fixed point, against "Kotlin Layouts Are Fixed Points". No sample of D12 has a condition over lines, which is how the acceptance test missed it.
+
+`Printer::condition` prints the header of an `if`, a `while` and a `when`:
+
+- A condition that is a run of operators and does not fit breaks after its operators, and its `)` goes on a line of its own (a `soft_line` in the header's group).
+- Around a condition printed over several lines, the `)` stays where the author wrote it: a seventh place of D2. `b) {` is not rewritten, since half of existing Kotlin is written that way and Android Studio leaves it until asked to reformat.
+- A condition that is a call, a chain or a closure keeps `)` after it when the formatter breaks inside it (`if (compute(⏎    a,⏎)) {`), as the right side of `=` does for the same expressions.
+- A comment before the `)` stays before it, where the main spec already puts it ("A comment before a closing brace or parenthesis"); it used to move to the body.
+
+Rejected:
+- **Always moving the `)` of a condition over lines to its own line** (what Android Studio's reformat does). It rewrites `b) {` everywhere, and the rule of this change is that a written layout the conventions allow stays.
+- **ktfmt's block form** (`if (⏎    condition⏎) {`): not what Android Studio produces.
+- **The same for every condition the formatter breaks**, calls included: `)` alone above `) {`.
+
+### D16. The closing delimiter of a list that stays on its opening line
+
+D6 put the closing delimiter of such a list after its last item. Compose code closes it on a line of its own when the item over lines is a chain, as the Compose basics codelab does:
+
+```
+Column(modifier = Modifier
+    .weight(1f)
+    .padding(bottom = extraPadding)
+) {
+```
+
+Both forms are written, so the closing delimiter of a list laid out by D6 stays where the author wrote it: an eighth place of D2, read from the newline flag of the delimiter. A list that is joined or broken one per line is not concerned.
+
+Cost of D15 and D16: one flag read per condition and per list holding lines.

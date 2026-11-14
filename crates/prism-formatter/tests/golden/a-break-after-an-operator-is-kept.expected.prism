@@ -14,7 +14,8 @@ fun f() {
         height * 2 +
         depth
     if (name.isBlank() ||
-        email.isBlank()) {
+        email.isBlank()
+    ) {
         return
     }
 }
