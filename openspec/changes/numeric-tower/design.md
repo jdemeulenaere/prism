@@ -85,7 +85,7 @@ A mismatch between two number types (`val l: Long = n`, an `Int` argument for a 
 
 ### D6. Integer division by zero is the located runtime error it is today
 
-`/` and `%` of any integer type by zero raise `panic: division by zero` at the operator's location, with status 101, exactly as for `Int` today. That is where Kotlin throws `ArithmeticException` with the message `/ by zero`. How errors propagate is being decided from stage 0's measurement; when `exceptions-surface` (packet 14) lands, this panic becomes that exception, and the `execution` requirement says so. Floating-point division never fails, as today.
+`/` and `%` of any integer type by zero raise `panic: division by zero` at the operator's location, with status 101, exactly as for `Int` today. That is where Kotlin throws `ArithmeticException` with the message `/ by zero`. D-010, decided while this was written, makes run-time errors Kotlin's exceptions, thrown over an error word every function returns; when `exceptions-surface` (packet 14) builds that, this panic becomes that exception, and the `execution` requirement says so. Nothing in this change depends on the mechanism: the cold block that raises the panic today is where the throw will be. Floating-point division never fails, as today.
 
 - *Compile and run time:* unchanged, a compare and a cold block per division.
 - *Rejected:* renaming the message to `/ by zero` now (about twenty fixtures and four specs quote today's text, and the exception's own text arrives with the exception).
