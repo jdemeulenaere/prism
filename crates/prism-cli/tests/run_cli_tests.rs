@@ -1832,16 +1832,23 @@ impl WatchedProgram {
         }
     }
 
-    /// Waits up to 60 seconds for the session to end by itself, and gives its exit status.
+    /// Waits up to 60 seconds for the session to end by itself, and gives its exit status. The
+    /// session's stderr closes when its process ends, so this reads it to its end under the
+    /// deadline rather than ask every few milliseconds whether the process still runs.
     fn wait_for_exit(&mut self) -> Option<i32> {
+        use std::sync::mpsc::RecvTimeoutError;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while std::time::Instant::now() < deadline {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                return status.code();
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => self.seen.push(line),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    panic!("the session did not end; stderr so far: {:#?}", self.seen)
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        panic!("the session did not end; stderr so far: {:#?}", self.seen);
+        self.child.wait().unwrap().code()
     }
 
     /// Ends the session and gives its stdout and the stderr lines read.
