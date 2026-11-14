@@ -16,7 +16,7 @@ A list of "Breaking Lists" written with a comma after its last item MUST be prin
 - **THEN** the results are `val x = (point(\n    1,\n    2,\n))` and `val i = (grid[\n    1,\n    2,\n])`: the list of a call or an index written in parentheses is read up to its own closing delimiter
 
 ### Requirement: Lists Holding an Item Over Lines
-A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter when its first item was written on that line and the text up to the first line break fits; "Closing Parentheses on Their Own Line" places its closing delimiter. Otherwise, and when a comment ends its first line or a line between two items, it MUST be broken one item per line, with a trailing comma.
+A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter when its first item was written on that line and the text up to the first line break fits; "Closing Parentheses on Their Own Line" places its closing delimiter. Otherwise, or when one of its own comments ends a line, it MUST be broken one item per line, with a trailing comma.
 
 #### Scenario: An argument over lines stays on the line of the parenthesis
 - **WHEN** formatting `Text(buildString {\n    append("a")\n    append("b")\n})` and `launch(context, block = {\n    work()\n    done()\n})` inside a function
