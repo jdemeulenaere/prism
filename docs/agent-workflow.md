@@ -22,11 +22,11 @@ Subagents start with no context. Every brief should contain:
 
 - AGENTS.md first, then the relevant `.claude/skills/openspec-*/SKILL.md`. Say explicitly that the orchestrator authorises the step, because the skills tell the agent to stop and ask the user.
 - The design principles in AGENTS.md §5, compile speed above all.
-- How to record decisions: mark them **(autonomous)** in `design.md` with the rejected alternatives, and add a row to [`docs/decisions-for-review.md`](decisions-for-review.md) with a revert cost. Escalate only a decision that would be almost impossible to revert.
+- How to record decisions: in the change's `design.md`, with the rejected alternatives and costs. Only a decision that changes what users write, or that is hard to reverse, gets an entry in [`docs/decision-log.md`](decision-log.md) (the per-decision table `decisions-for-review.md` is frozen since 2026-11-14). Escalate only a decision that would be almost impossible to revert.
 - Which files other running agents own, so this agent stages explicit paths only (§4).
 - A short final report: commits, test status, decisions (one line each), and what is left or risky.
 
-Keep the brief in the repository or in the prompt itself. A brief kept in `/tmp` was lost when the app restarted mid-run.
+The brief is [`docs/agent-brief.md`](agent-brief.md); start every prompt with "Read docs/agent-brief.md first and follow it." A brief kept in `/tmp` was lost twice.
 
 ## 3. Proposing ahead without drifting
 
@@ -72,6 +72,6 @@ Up to three agents worked on `main` at once (a proposer next to an implementer, 
 
 ## 7. Working with the user
 
-- Log every decision taken on the user's behalf in [`docs/decisions-for-review.md`](decisions-for-review.md), with a revert cost, and keep its top summary current. The user reviews it at the end of the milestone.
+- Since 2026-11-14 the owner decides (see [`north-star.md`](north-star.md)). Record major decisions in [`decision-log.md`](decision-log.md), keep the status log of `north-star.md` current, and tell the user at phase boundaries.
 - User directions given mid-run (compile speed first; Compose's APIs and module split; no `Modifier.composed`) became design principles (AGENTS.md §5). Save new ones there too, not only in a decisions row.
 - Relay a user direction to running agents verbatim, and have them record it as "(user direction <date>)".

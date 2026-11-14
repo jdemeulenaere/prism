@@ -38,5 +38,5 @@ operations:
   archive:
     guidance:
       - Promote key design decisions from design.md into a "## Design Rationale" section of the affected main spec, so agents never need to read the archive.
-      - Add every non-goal, deferral or follow-up from proposal.md and design.md to ROADMAP.md as an unchecked item, naming the change it came from.
+      - Add to ROADMAP.md, as one unchecked line each naming the change, only the follow-ups worth doing (not every non-goal); ROADMAP.md is the backlog, docs/north-star.md is the plan.
       - Remove from docs/architecture.md any planned requirement that this change implemented, and tick the matching ROADMAP.md item.

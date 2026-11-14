@@ -1,5 +1,7 @@
 # Design Decisions for Review
 
+> **Frozen on 2026-11-14.** The user made Claude the owner of Prism (see [`north-star.md`](north-star.md)); decisions are now recorded in each change's `design.md` and, when major, in [`decision-log.md`](decision-log.md). Do not add rows here.
+
 On 2026-10-17 the user asked for autonomous iteration up to Milestone 2, with questions only for decisions that would be almost impossible to revert later. Every other design decision made on the user's behalf is logged here, so that the user can review them once Milestone 2 is complete.
 
 - Each entry points at the change whose `design.md` holds the full reasoning (in `openspec/changes/<name>/` while the change is open, `openspec/changes/archive/<date>-<name>/` once archived) and, after archiving, at the main spec's `## Design Rationale`.

@@ -83,8 +83,9 @@ What is implemented and what is planned live in different places. Never treat a 
 
 ## 4. Current Milestone & Focus
 - **Milestone 1** (complete): Minimal Viable Bootstrap Compiler in Rust (`prismc` / `prism` CLI).
-- **Milestone 2** (complete, 2026-10-19): First-class Jetpack Compose UI engine, reactive tree runtime, and native hot-reload framework. The decisions taken on the user's behalf on the way are summarized for review at the top of [`docs/decisions-for-review.md`](docs/decisions-for-review.md), with the checks that still need the user.
-- **Milestone 3** (current focus): Self-hosting compiler written in Prism itself, with Phase 5's Tier 2 backend and LSP ([`ROADMAP.md`](ROADMAP.md)).
+- **Milestone 2** (complete, 2026-10-19): First-class Jetpack Compose UI engine, reactive tree runtime, and native hot-reload framework. Its decision table, [`docs/decisions-for-review.md`](docs/decisions-for-review.md), is frozen history.
+- **Current focus (owner mandate, 2026-11-14): production readiness.** The plan, its gates and its status are in [`docs/north-star.md`](docs/north-star.md); read it first. Major decisions are in [`docs/decision-log.md`](docs/decision-log.md). Self-hosting (the former Milestone 3) is no longer a goal; the language server and ahead-of-time builds stay.
+- **The memory model is being redesigned** ([`docs/design/memory-model.md`](docs/design/memory-model.md)): the single-owner rule of invariant 5 is under review. Until the decision lands, do not extend the ownership, borrowing, field-guard, keeper or outlives machinery unless that is your task.
 
 When writing or reviewing code, always ensure existing tests pass and new language features include executable test fixtures.
 
@@ -105,4 +106,4 @@ These weigh on every design decision, alongside the invariants of §2:
 
 ## 6. Working Practices
 
-[`docs/agent-workflow.md`](docs/agent-workflow.md) is the playbook for running several changes, alone or with subagents: the propose, implement, then review-and-archive loop (the fresh reviewer step finds real bugs); reconciling a packet with the main specs before applying it; sharing one checkout between agents; measuring on an idle machine; keeping `target/` small; and testing in real windows when it adds coverage, deliberately rather than with repeated unannounced launches on the user's screen. Decisions taken on the user's behalf go in [`docs/decisions-for-review.md`](docs/decisions-for-review.md).
+[`docs/agent-workflow.md`](docs/agent-workflow.md) is the playbook for running several changes, alone or with subagents: the propose, implement, then review-and-archive loop (the fresh reviewer step finds real bugs); reconciling a packet with the main specs before applying it; sharing one checkout between agents; measuring on an idle machine; keeping `target/` small; and testing in real windows when it adds coverage, deliberately rather than with repeated unannounced launches on the user's screen. Subagents start from [`docs/agent-brief.md`](docs/agent-brief.md). Decisions go in each change's `design.md`; only major ones get an entry in [`docs/decision-log.md`](docs/decision-log.md).

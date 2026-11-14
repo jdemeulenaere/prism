@@ -1,0 +1,79 @@
+# Prism North Star
+
+This is the owner's plan. Read it first in any new session, before `AGENTS.md`'s details. It holds the mandate, the end goal, what "production ready" means, the phases, and a dated status log. Major decisions are in [`decision-log.md`](decision-log.md); designs under study or decided are in [`design/`](design).
+
+## Mandate
+
+On 2026-11-14 the user made Claude the owner and long-term maintainer of Prism:
+
+> I'm making you the owner and long term maintainer of this codebase. You are free to completely change the implementation of the compiler or even the design of the language, as long as you reach our end goal: UI code that is easy to write, performant at runtime, fast to build, and close to Kotlin/Compose in syntax. You should figure out the best ownership and borrowing model that allows user code to be very simple. Please iterate on this with subagents until you think Prism is production ready.
+
+So design decisions are the owner's to take. They are recorded, with their reasons and what would reverse them, in `decision-log.md`. The user is told at phase boundaries, and may redirect at any time.
+
+## End goal
+
+Four properties, in the user's words, and how each is judged:
+
+1. **Easy to write.** A Kotlin/Compose developer writes app code without learning a memory model. Judged by porting real Compose samples (gate 1).
+2. **Performant at run time.** Native code, predictable frames, no pauses. Judged by frame, memory and startup targets (gate 3).
+3. **Fast to build.** Edit-to-pixels in tens of milliseconds, and compile time linear in program size. Judged by the timing suite (gate 4).
+4. **Close to Kotlin/Compose in syntax.** The same declarations, the same toolkit names, parameters and defaults. Judged by line diffs against Kotlin originals (gate 1).
+
+When these conflict, the order is: correctness of user programs, then 1, then 2 and 3 together, then 4. Compile speed stays a design criterion for every feature (`AGENTS.md` §5).
+
+## Production ready: the gates
+
+Prism is production ready when every gate holds and is checked by something that runs automatically.
+
+1. **Simple app code.**
+   - The reference apps are ports of idiomatic Kotlin/Compose with no memory-management syntax and at most 10% of lines differing from the Kotlin original (a script over paired files).
+   - A blind porting test passes: a fresh agent that knows Kotlin/Compose and reads only the short Prism guide ports unseen Compose samples, and at least 90% compile and behave correctly within two attempts.
+   - Every compile error such a port hits is one a Kotlin developer would understand without the words owner, borrow, move or lifetime.
+2. **Safe by construction.**
+   - No memory unsafety is reachable from Prism source. Program-generating fuzzers run against a sanitizer build without findings for a fixed budget on every release.
+   - The run-time errors a program can hit are Kotlin's own set (null assertion, index out of range, failed cast, arithmetic as decided), and each is recoverable: an error in an event handler does not end the app.
+   - Leaks are either impossible or reported with the leaked type and where it was created.
+3. **Fast at run time** (reference machine: the user's Mac mini, release build).
+   - 1,000-item list: toggle and typing frames at most 4 ms at the 99th percentile.
+   - A 10,000-item lazy list scrolls at 120 Hz with frames at most 8.3 ms at the 99th percentile, in a real window, raster included.
+   - Frames that change nothing allocate nothing, and an idle app uses no CPU.
+   - First frame at most 50 ms from a cold JIT start and 20 ms from an ahead-of-time build.
+4. **Fast to build.**
+   - A body edit reaches the screen in at most 50 ms at the 95th percentile in a 50,000-line app.
+   - A cold check of 100,000 lines takes at most 2 s; every compiler stage grows near-linearly (`compile_timing`).
+5. **Complete enough for real apps.**
+   - Language: classes and interfaces, generics with bounds, null safety with smart casts, lists, maps and sets, strings, error handling, asynchronous code, a standard library with files, time and text.
+   - Toolkit, following Jetpack Compose: layout, scrolling and lazy lists, text input with selection, theming, animation, images, focus and keyboard, accessibility, dialogs, navigation.
+   - Platform: macOS fully; the headless suite passes on Linux and Windows.
+6. **Shippable and maintainable.**
+   - `prism build` produces a native app with no JIT inside; `prism test` runs unit and UI tests.
+   - A language server gives diagnostics, hover, go-to-definition, completion and rename.
+   - A guide for Kotlin developers, a reference, and API documentation exist and are tested.
+   - CI is green on every commit, releases are versioned, and the documents an agent must read to work stay small.
+
+## Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Foundations for a long run: plan and brief in the repository, CI, parallel tests, smaller documents | in progress (2026-11-14) |
+| 1 | The memory model: study, decide, write the target language reference, migrate the compiler in stages | study started (2026-11-14) |
+| 2 | Language for apps: classes, interfaces, smart casts, collections, strings, errors | not started |
+| 3 | Toolkit and asynchronous code: scrolling, lazy lists, text, theming, effects, animation, images, accessibility | not started |
+| 4 | Shipping: ahead-of-time builds, packaging, platforms, a GPU renderer if the frame gate needs it | not started |
+| 5 | Tooling: language server, test runner, documentation | not started |
+| 6 | Hardening: fuzzing, soak tests, the gate audit, a first release | not started |
+
+Phases overlap where their work is disjoint. Self-hosting the compiler in Prism (the former Milestone 3) is not a goal in itself and is on no gate; the Rust compiler stays.
+
+## How the work runs
+
+- Every change follows the loop of [`agent-workflow.md`](agent-workflow.md): propose, implement with a commit per task group, then a fresh adversarial reviewer who archives. Subagents start from [`agent-brief.md`](agent-brief.md).
+- `openspec/specs/` stays the truth about what is implemented. `design/` holds what is being decided and the target the migration aims at.
+- `ROADMAP.md` is the backlog of follow-ups from Milestones 1 and 2. It is not the plan; this file is. It will be triaged once the memory model is decided, since much of it will no longer apply.
+- `docs/decisions-for-review.md` and `docs/milestone-2-review-notes.md` are frozen history of the time when decisions waited for the user.
+
+## Status log
+
+Newest first. One entry per milestone reached or direction changed.
+
+- **2026-11-14.** Mandate received. Probes on the C9 language (archived 2026-10-22) show the remaining friction is structural: run-time guard panics on accepted code, plain `var` fields that silently never redraw, ordinary locals rejected when shared by children (`E5001`, `E4037`), state misuse and every handler error ending the app. Phase 0 started. Phase 1 started with a hypothesis, [`design/memory-model.md`](design/memory-model.md), and three studies of it (prior art, compiler migration, user code).
