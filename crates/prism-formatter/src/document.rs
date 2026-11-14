@@ -105,8 +105,8 @@ pub fn group(contents: Document) -> Document {
 /// ordinary group is, so that the comment is indented with what it precedes.
 pub fn loose_group(contents: Document) -> Document {
     let forced = contents.forces_break();
-    let broken = forced
-        && contents.first_break(false, &mut false) == Some(FirstBreak::OwnLineComment);
+    let broken =
+        forced && contents.first_break(false, &mut false) == Some(FirstBreak::OwnLineComment);
     Document::Group {
         contents: Box::new(contents),
         broken,

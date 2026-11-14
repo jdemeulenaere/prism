@@ -35,7 +35,7 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 ## 7. Documents and checks
 
 - [x] 7.1 Update the crate documentation of `crates/prism-formatter/src/lib.rs`, `document.rs` and `printer.rs` to the kept-break model; add the follow-ups worth doing to `ROADMAP.md` (one line each).
-- [ ] 7.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` (read the `test result:` lines), `openspec validate kotlin-format --strict`, and `bash .github/scripts/check-examples.sh`.
+- [x] 7.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` (read the `test result:` lines), `openspec validate kotlin-format --strict`, and `bash .github/scripts/check-examples.sh`. Done on the shared tree, with `kotlin-spellings` in progress in it: 96 `test result:` lines, 4,468 passed, 0 failed, 21 ignored; `examples: ok`; the change validates; the formatter crate is clean under rustfmt and clippy, and what both still report is in files of `kotlin-spellings` (an import order in `printer/expressions.rs`, `prism-ast`, `prism-abi`, `prism-typechecker`, one clippy warning in `prism-lexer`).
 
 ## Workflow follow-up
 
