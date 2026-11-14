@@ -1,0 +1,6 @@
+// expect: ok
+@file:Suppress("unused")
+@file:JvmName("Utils")
+package demo
+
+fun f() { }

@@ -1,2 +1,2 @@
 // expect: E3002
-@Stable fun f(): Int = 1
+@TrackCaller fun f(): Int = 1

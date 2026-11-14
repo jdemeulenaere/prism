@@ -1,0 +1,2 @@
+// expect: E2001
+fun h() { val x = 1 @Suppress("x") }

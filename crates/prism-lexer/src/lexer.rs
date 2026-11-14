@@ -15,6 +15,12 @@ enum Mode {
     TemplateExpression { open_braces: usize },
 }
 
+/// Kotlin's use-site targets, which may stand between an annotation's `@` and its name,
+/// followed by `:` (`@file:JvmName("Utils")`, `@get:JvmName("x")`).
+const USE_SITE_TARGETS: &[&str] = &[
+    "all", "delegate", "field", "file", "get", "param", "property", "receiver", "set", "setparam",
+];
+
 /// Tokenizer for Prism source code.
 pub struct Lexer<'a> {
     input: &'a str,
@@ -315,22 +321,7 @@ impl<'a> Lexer<'a> {
             }
             b'@' => {
                 self.bump();
-                if !self.is_eof()
-                    && (self.peek_byte().is_ascii_alphabetic() || self.peek_byte() == b'_')
-                {
-                    let start = self.cursor;
-                    while !self.is_eof()
-                        && (self.peek_byte().is_ascii_alphanumeric() || self.peek_byte() == b'_')
-                    {
-                        self.bump();
-                    }
-                    TokenKind::Annotation(self.input[start..self.cursor].to_string())
-                } else {
-                    TokenKind::Error(
-                        "Expected an annotation name directly after '@', as in '@Keeper'"
-                            .to_string(),
-                    )
-                }
+                self.lex_annotation()
             }
             b'"' => self.lex_string(),
             b'\'' => self.lex_char(),
@@ -344,6 +335,102 @@ impl<'a> Lexer<'a> {
 
         let span = Span::new(start_pos, self.cursor, start_line, start_col);
         Token::with_newline(kind, span, saw_newline)
+    }
+
+    /// Whether the byte at `offset` can start a name.
+    fn name_starts_at(&self, offset: usize) -> bool {
+        self.bytes
+            .get(offset)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+    }
+
+    /// Takes the name at the cursor, which [`Self::name_starts_at`] says is there.
+    fn take_name(&mut self) -> String {
+        let start = self.cursor;
+        while !self.is_eof()
+            && (self.peek_byte().is_ascii_alphanumeric() || self.peek_byte() == b'_')
+        {
+            self.bump();
+        }
+        self.input[start..self.cursor].to_string()
+    }
+
+    /// An annotation from just after its `@` (D4 of `kotlin-spellings`): a name, or one of
+    /// Kotlin's use-site targets directly followed by `:` and a name, then the argument list
+    /// when `(` directly follows the name. A space before the `(` ends the annotation, which is
+    /// what makes `@Composable () -> Unit` an annotation before a function type.
+    fn lex_annotation(&mut self) -> TokenKind {
+        if !self.name_starts_at(self.cursor) {
+            return TokenKind::Error(
+                "Expected an annotation name directly after '@', as in '@Composable'".to_string(),
+            );
+        }
+        let mut name = self.take_name();
+        let mut target = None;
+        if USE_SITE_TARGETS.contains(&name.as_str())
+            && self.bytes.get(self.cursor) == Some(&b':')
+            && self.name_starts_at(self.cursor + 1)
+        {
+            self.bump(); // ':'
+            target = Some(std::mem::take(&mut name));
+            name = self.take_name();
+        }
+        let arguments = if self.bytes.get(self.cursor) == Some(&b'(') {
+            match self.lex_annotation_arguments(&name) {
+                Ok(arguments) => Some(arguments),
+                Err(error) => return error,
+            }
+        } else {
+            None
+        };
+        TokenKind::Annotation {
+            target,
+            name,
+            arguments,
+        }
+    }
+
+    /// The argument list of the annotation `name`, from its `(` at the cursor to the matching
+    /// `)`: the text between the two, exactly as written. The end is found by lexing what is in
+    /// between, so a `)` in a string, a template or a comment does not close the list, and
+    /// `(`, `[` and `{` nest. Comments inside stay part of the text and are not collected. An
+    /// error token inside, or a list left open, is the error returned.
+    fn lex_annotation_arguments(&mut self, name: &str) -> Result<String, TokenKind> {
+        self.bump(); // '('
+        let start = self.cursor;
+        let collected = self.comments.as_ref().map(Vec::len);
+        let modes = self.modes.len();
+        let unclosed = || {
+            TokenKind::Error(format!(
+                "Expected ')' to close the arguments of '@{}'",
+                name
+            ))
+        };
+        let mut open = 1usize;
+        loop {
+            let token = self.next_token();
+            match token.kind {
+                TokenKind::Eof => return Err(unclosed()),
+                TokenKind::Error(message) => return Err(TokenKind::Error(message)),
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => open += 1,
+                TokenKind::RParen if open == 1 => break,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    if open == 1 {
+                        return Err(unclosed());
+                    }
+                    open -= 1;
+                }
+                _ => {}
+            }
+            // A `}` that closed a template's expression part around the annotation.
+            if self.modes.len() < modes {
+                return Err(unclosed());
+            }
+        }
+        if let (Some(comments), Some(collected)) = (&mut self.comments, collected) {
+            comments.truncate(collected);
+        }
+        Ok(self.input[start..self.cursor - 1].to_string())
     }
 
     fn lex_ident_or_keyword(&mut self) -> TokenKind {

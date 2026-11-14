@@ -596,3 +596,171 @@ fn not_in_tokens() {
         vec![TokenKind::NotIn, TokenKind::LParen, TokenKind::Eof]
     );
 }
+
+// --- kotlin-spellings: annotations are one token (D4) ---
+
+/// The annotation token `@target:name(arguments)`.
+fn annotation(target: Option<&str>, name: &str, arguments: Option<&str>) -> TokenKind {
+    TokenKind::Annotation {
+        target: target.map(str::to_string),
+        name: name.to_string(),
+        arguments: arguments.map(str::to_string),
+    }
+}
+
+/// Scenario "Annotations with arguments": the text between the parentheses, as written.
+#[test]
+fn an_annotation_keeps_its_arguments_as_written() {
+    assert_eq!(
+        kinds("@OptIn(ExperimentalMaterial3Api::class) fun"),
+        vec![
+            annotation(None, "OptIn", Some("ExperimentalMaterial3Api::class")),
+            TokenKind::Fun,
+            TokenKind::Eof
+        ]
+    );
+    assert_eq!(
+        kinds(r#"@Suppress( "UNUSED_PARAMETER",  "unused" )"#)[0],
+        annotation(None, "Suppress", Some(r#" "UNUSED_PARAMETER",  "unused" "#))
+    );
+    assert_eq!(
+        kinds("@Preview()")[0],
+        annotation(None, "Preview", Some(""))
+    );
+    assert_eq!(kinds("@Stable")[0], annotation(None, "Stable", None));
+}
+
+/// The end of the argument list is found by lexing: a `)` in a string, a template, a
+/// character or a comment does not close it, and brackets nest.
+#[test]
+fn annotation_arguments_end_at_the_matching_parenthesis() {
+    for (source, arguments) in [
+        (
+            r#"@A("Use c)", ReplaceWith("c()")) x"#,
+            r#""Use c)", ReplaceWith("c()")"#,
+        ),
+        (r#"@A("${f(")")})") x"#, r#""${f(")")})""#),
+        ("@A(')') x", "')'"),
+        ("@A(1 /* ) */ , 2) x", "1 /* ) */ , 2"),
+        ("@A(1 // )\n, 2) x", "1 // )\n, 2"),
+        (
+            "@A([B::class, C::class], names = [\"a\"]) x",
+            "[B::class, C::class], names = [\"a\"]",
+        ),
+        ("@A({ (1) }) x", "{ (1) }"),
+        ("@A(@B(1), 2) x", "@B(1), 2"),
+    ] {
+        assert_eq!(
+            kinds(source),
+            vec![
+                annotation(None, "A", Some(arguments)),
+                TokenKind::Ident("x".to_string()),
+                TokenKind::Eof
+            ],
+            "{}",
+            source
+        );
+    }
+}
+
+/// Scenario "An argument list directly follows the name": after a space, `(` starts
+/// something else, which is what `@Composable () -> Unit` needs.
+#[test]
+fn an_argument_list_directly_follows_the_name() {
+    assert_eq!(
+        kinds("@Composable () -> Unit"),
+        vec![
+            annotation(None, "Composable", None),
+            TokenKind::LParen,
+            TokenKind::RParen,
+            TokenKind::Arrow,
+            TokenKind::Ident("Unit".to_string()),
+            TokenKind::Eof
+        ]
+    );
+    assert_eq!(
+        kinds("@Suppress\n(\"x\")")[..2],
+        [annotation(None, "Suppress", None), TokenKind::LParen]
+    );
+}
+
+/// Scenarios "Use-site targets" and "File annotations": a target is one of Kotlin's, directly
+/// followed by `:` and the name.
+#[test]
+fn use_site_targets_are_part_of_the_annotation() {
+    assert_eq!(
+        kinds(r#"@file:JvmName("Utils")"#)[0],
+        annotation(Some("file"), "JvmName", Some(r#""Utils""#))
+    );
+    assert_eq!(
+        kinds("@get:JvmName")[0],
+        annotation(Some("get"), "JvmName", None)
+    );
+    assert_eq!(
+        kinds("@field:JvmField val")[0],
+        annotation(Some("field"), "JvmField", None)
+    );
+    // A name that is no target, a space after the `:` and a `::` leave the annotation alone.
+    assert_eq!(
+        kinds("@nope:Suppress")[..2],
+        [annotation(None, "nope", None), TokenKind::Colon]
+    );
+    assert_eq!(
+        kinds("@get: Int")[..2],
+        [annotation(None, "get", None), TokenKind::Colon]
+    );
+    assert_eq!(
+        kinds("@file::class")[..2],
+        [annotation(None, "file", None), TokenKind::Colon]
+    );
+}
+
+/// The annotation's span covers its target and its arguments, and the lines its arguments
+/// take are counted.
+#[test]
+fn an_annotation_token_spans_its_arguments() {
+    let source = "@Preview(\n    showBackground = true,\n)\nfun";
+    let tokens = tokens(source);
+    assert_eq!(
+        &source[tokens[0].span.start..tokens[0].span.end],
+        &source[..source.len() - 4]
+    );
+    assert_eq!(tokens[1].kind, TokenKind::Fun);
+    assert_eq!((tokens[1].span.line, tokens[1].span.column), (4, 1));
+    assert!(tokens[1].is_preceded_by_newline);
+}
+
+/// Scenario "Malformed arguments and file annotations rejected": a list left open, also by a
+/// closing bracket of another kind, and an error inside the list.
+#[test]
+fn unclosed_annotation_arguments_are_an_error() {
+    for source in [
+        "@Suppress(\"x\" fun f() { }",
+        "@A(1",
+        "@A(]",
+        "@A(\"${ @B( } \")",
+    ] {
+        let kinds = kinds(source);
+        assert!(
+            matches!(&kinds[0], TokenKind::Error(message) if message.contains("Expected ')' to close the arguments")),
+            "{}: {:?}",
+            source,
+            kinds[0]
+        );
+    }
+    assert!(is_error(&kinds("@A(\"\\q\")")[0]));
+    assert!(is_error(&kinds("@ Keeper")[0]));
+    assert!(is_error(&kinds("@1")[0]));
+}
+
+/// Comments inside an annotation's arguments are part of its text, not comments of the file.
+#[test]
+fn comments_inside_annotation_arguments_stay_in_the_token() {
+    let (tokens, comments) =
+        Lexer::new("// before\n@A(1 /* inside */) // after\nfun").tokenize_with_comments();
+    assert_eq!(
+        tokens[0].kind,
+        annotation(None, "A", Some("1 /* inside */"))
+    );
+    assert_eq!(comments.len(), 2);
+}

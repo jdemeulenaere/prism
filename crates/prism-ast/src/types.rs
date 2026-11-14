@@ -1,5 +1,6 @@
 //! Type representation in Prism AST.
 
+use crate::decl::Annotation;
 use crate::span::Span;
 use std::fmt;
 
@@ -99,71 +100,74 @@ pub struct FunctionTypeReceiver {
 pub struct Type {
     pub kind: TypeKind,
     pub span: Span,
+    /// The annotations written before the type (`@Composable () -> Unit`), in order; empty for
+    /// nearly every type. They say nothing of the type: `@Composable` is the `is_compose` flag
+    /// of the function type it marks, and the others are ignored. Only the formatter prints
+    /// them, and the type's text ([`fmt::Display`]) leaves them out.
+    pub annotations: Vec<Annotation>,
 }
 
 impl Type {
     pub fn new(kind: TypeKind, span: Span) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            annotations: Vec::new(),
+        }
     }
 
     /// Helper for a simple named type without arguments (e.g., `Int`).
     pub fn named(name: impl Into<String>, span: Span) -> Self {
-        Self {
-            kind: TypeKind::Named {
+        Self::new(
+            TypeKind::Named {
                 name: name.into(),
                 type_args: Vec::new(),
             },
             span,
-        }
+        )
     }
 
     /// Helper for a generic named type (e.g., `Heap<T>`).
     pub fn generic(name: impl Into<String>, type_args: Vec<Type>, span: Span) -> Self {
-        Self {
-            kind: TypeKind::Named {
+        Self::new(
+            TypeKind::Named {
                 name: name.into(),
                 type_args,
             },
             span,
-        }
+        )
     }
 
     /// Helper for a nullable type `T?`.
     pub fn nullable(inner: Type, span: Span) -> Self {
-        Self {
-            kind: TypeKind::Nullable(Box::new(inner)),
-            span,
-        }
+        Self::new(TypeKind::Nullable(Box::new(inner)), span)
     }
 
     /// Helper for an immutable reference `&T`.
     pub fn reference(inner: Type, span: Span) -> Self {
-        Self {
-            kind: TypeKind::Reference {
+        Self::new(
+            TypeKind::Reference {
                 mutable: false,
                 inner: Box::new(inner),
             },
             span,
-        }
+        )
     }
 
     /// Helper for a mutable reference `&mut T`.
     pub fn reference_mut(inner: Type, span: Span) -> Self {
-        Self {
-            kind: TypeKind::Reference {
+        Self::new(
+            TypeKind::Reference {
                 mutable: true,
                 inner: Box::new(inner),
             },
             span,
-        }
+        )
     }
 
     /// Helper for unit `()`.
     pub fn unit(span: Span) -> Self {
-        Self {
-            kind: TypeKind::Unit,
-            span,
-        }
+        Self::new(TypeKind::Unit, span)
     }
 }
 

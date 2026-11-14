@@ -980,18 +980,39 @@ impl TypeChecker {
         });
     }
 
-    /// Reports `E4029` for each annotation of `source_file` that breaks a rule of library
-    /// annotations (D2 of `compose-library-in-prism`): an unknown name, a declaration of a kind
-    /// it does not apply to, a repeat, and `@DrivesComposition` on a composable. Only library
-    /// files reach the checker with annotations (a workspace file's are `E3002`), so this is
-    /// one name match per annotation.
+    /// Reports `E4001` for each annotation of `source_file` whose name does not exist (D8 of
+    /// `kotlin-spellings`): one that is neither ignored nor one of the library's. The parser
+    /// lists every annotation of the file, wherever it stands, so this is one name match per
+    /// annotation and no walk of the tree.
+    fn check_annotation_uses(&mut self, source_file: &SourceFile) {
+        for annotation in &source_file.annotation_uses {
+            let name = annotation.name.as_str();
+            if !prism_ast::is_ignored_annotation(name) && !prism_ast::is_library_annotation(name) {
+                self.errors.push(TypeError::UnresolvedAnnotation {
+                    name: name.to_string(),
+                    span: annotation.span,
+                });
+            }
+        }
+    }
+
+    /// Reports `E4029` for each of the library's annotations in `source_file` that breaks a
+    /// rule of its own (D2 of `compose-library-in-prism`): a declaration of a kind it does not
+    /// apply to, a repeat, and `@DrivesComposition` on a composable. The parser lets them stand
+    /// before declarations and fields only, and only library files reach the checker with them
+    /// (a workspace file's are `E3002`). Any other annotation is ignored here: whether its name
+    /// exists is [`Self::check_annotation_uses`]'s question.
     fn check_annotations(&mut self, source_file: &SourceFile) {
+        self.check_annotation_uses(source_file);
         const HELP: &str = "the library's annotations are '@ExplicitGroupsComposable' on a composable function, '@Keeper' on a struct, '@DrivesComposition' and '@TrackCaller' on a function that is not composable, '@TrackCaller' and '@ObservableRead' on an extension property, and '@Embedded' on a struct's 'val' field";
         let mut problems: Vec<(String, Span)> = Vec::new();
         for declaration in &source_file.declarations {
             let annotations = declaration.annotations();
             for (index, annotation) in annotations.iter().enumerate() {
                 let name = annotation.name.as_str();
+                if !prism_ast::is_library_annotation(name) {
+                    continue;
+                }
                 let repeated = annotations[..index]
                     .iter()
                     .any(|earlier| earlier.name == name);
@@ -1041,12 +1062,7 @@ impl TypeChecker {
                         "'@{}' applies only to a struct's 'val' field",
                         name
                     )),
-                    prism_ast::EXPLICIT_GROUPS_ANNOTATION
-                    | prism_ast::KEEPER_ANNOTATION
-                    | prism_ast::DRIVES_COMPOSITION_ANNOTATION
-                    | prism_ast::TRACK_CALLER_ANNOTATION
-                    | prism_ast::OBSERVABLE_READ_ANNOTATION => None,
-                    _ => Some(format!("there is no annotation '@{}'", name)),
+                    _ => None,
                 };
                 if let Some(message) = problem {
                     problems.push((message, annotation.span));
@@ -1059,6 +1075,9 @@ impl TypeChecker {
                 for field in &structure.fields {
                     for (index, annotation) in field.annotations.iter().enumerate() {
                         let name = annotation.name.as_str();
+                        if !prism_ast::is_library_annotation(name) {
+                            continue;
+                        }
                         let repeated = field.annotations[..index]
                             .iter()
                             .any(|earlier| earlier.name == name);
@@ -1077,15 +1096,10 @@ impl TypeChecker {
                                     )
                                 })
                             }
-                            prism_ast::EXPLICIT_GROUPS_ANNOTATION
-                            | prism_ast::KEEPER_ANNOTATION
-                            | prism_ast::DRIVES_COMPOSITION_ANNOTATION
-                            | prism_ast::TRACK_CALLER_ANNOTATION
-                            | prism_ast::OBSERVABLE_READ_ANNOTATION => Some(format!(
+                            _ => Some(format!(
                                 "'@{}' does not apply to a struct field; a field takes '@Embedded' only",
                                 name
                             )),
-                            _ => Some(format!("there is no annotation '@{}'", name)),
                         };
                         if let Some(message) = problem {
                             problems.push((message, annotation.span));
@@ -5231,6 +5245,9 @@ impl TypeChecker {
             }
 
             ExprKind::Template(parts) => self.infer_template(parts, expr.span),
+
+            // The parser builds no increment yet (group 5 of `kotlin-spellings`).
+            ExprKind::Increment { .. } => self.error_node(Vec::new(), expr.span),
 
             ExprKind::Closure {
                 params,
@@ -13962,6 +13979,8 @@ mod tests {
     fn test_duplicate_struct_fields_and_enum_variants_rejected() {
         let mut checker = TypeChecker::new(None, "<test>");
         let source_file = SourceFile {
+            annotations: Vec::new(),
+            annotation_uses: Vec::new(),
             package: None,
             imports: Vec::new(),
             declarations: vec![

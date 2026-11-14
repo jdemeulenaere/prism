@@ -69,6 +69,30 @@ fn is_assignment_operator(kind: &TokenKind) -> bool {
     kind == &TokenKind::Eq || compound_operator(kind).is_some()
 }
 
+/// The use-site target of a file's annotations (`@file:JvmName("Utils")`).
+const FILE_TARGET: &str = "file";
+
+/// Where an annotation stands (D5 of `kotlin-spellings`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnnotationPlace {
+    /// At the start of the file, `@file:Name`.
+    File,
+    /// Before a top-level declaration.
+    Declaration,
+    /// Before a struct field.
+    Field,
+    /// Before a parameter of a `fun`.
+    Parameter,
+    /// Before a type.
+    Type,
+    /// Before an expression, in prefix position.
+    Expression,
+    /// Before a local `val` or `var`.
+    Local,
+    /// Before a property's `get` or `set`.
+    Accessor,
+}
+
 const DEREF_OUTSIDE_TARGET: &str = "A prefix '*' writes through a reference and is only allowed on the left of '=', as in '*r = v'; reads through references are implicit";
 
 pub struct Parser {
@@ -88,6 +112,8 @@ pub struct Parser {
     /// The tokens [`Self::split_token`] changed while speculating, with their original
     /// contents, so a rewind restores the stream exactly.
     split_log: Vec<(usize, Token)>,
+    /// Every annotation taken so far, in source order ([`SourceFile::annotation_uses`]).
+    annotation_uses: Vec<AnnotationUse>,
 }
 
 impl Parser {
@@ -108,6 +134,7 @@ impl Parser {
             newline_modes: vec![true],
             speculating: false,
             split_log: Vec::new(),
+            annotation_uses: Vec::new(),
         }
     }
 
@@ -290,6 +317,13 @@ impl Parser {
         let mut imports = Vec::new();
         let mut declarations = Vec::new();
 
+        // 0. The file's annotations, `@file:Name(...)`, before everything else.
+        let mut annotations = Vec::new();
+        while matches!(self.peek_kind(), TokenKind::Annotation { target: Some(target), .. } if target == FILE_TARGET)
+        {
+            annotations.push(self.bump_annotation(AnnotationPlace::File)?);
+        }
+
         // 1. Check optional package declaration (only at file top)
         if self.peek_kind() == &TokenKind::Package && self.is_package_decl_ahead() {
             package = Some(self.parse_package_decl()?);
@@ -308,7 +342,10 @@ impl Parser {
         let end_span = self.peek().span;
         let full_span = start_span.merge(end_span);
 
-        Ok(SourceFile::new(package, imports, declarations, full_span))
+        let mut file = SourceFile::new(package, imports, declarations, full_span);
+        file.annotations = annotations;
+        file.annotation_uses = std::mem::take(&mut self.annotation_uses);
+        Ok(file)
     }
 
     fn is_package_decl_ahead(&self) -> bool {
@@ -399,7 +436,7 @@ impl Parser {
     pub fn parse_declaration(&mut self) -> Result<Declaration, ParseError> {
         // Annotations, before the context parameter and every modifier (D2 of
         // `compose-library-in-prism`). The declaration's span starts at the first one.
-        let annotations = self.parse_annotations()?;
+        let annotations = self.parse_annotations(AnnotationPlace::Declaration)?;
         let mut declaration = self.parse_declaration_after_annotations()?;
         if let Some(first) = annotations.first() {
             let start = first.span;
@@ -415,22 +452,82 @@ impl Parser {
         Ok(declaration)
     }
 
-    /// The annotations before a declaration: each `@` directly followed by a name, without
-    /// arguments, on the declaration's line or on lines of their own.
-    fn parse_annotations(&mut self) -> Result<Vec<Annotation>, ParseError> {
+    /// The annotations at the cursor, each one token (D4 of `kotlin-spellings`), on the line
+    /// of what they annotate or on lines of their own, checked for the place they stand at.
+    fn parse_annotations(&mut self, place: AnnotationPlace) -> Result<Vec<Annotation>, ParseError> {
         let mut annotations = Vec::new();
-        while let TokenKind::Annotation(name) = self.peek_kind() {
-            let name = name.clone();
-            let span = self.bump().span;
-            if self.peek_kind() == &TokenKind::LParen && !self.peek().is_preceded_by_newline {
-                return Err(ParseError::new(
-                    format!("An annotation takes no arguments; write '@{}' alone", name),
-                    self.peek().span,
-                ));
-            }
-            annotations.push(Annotation { name, span });
+        while matches!(self.peek_kind(), TokenKind::Annotation { .. }) {
+            annotations.push(self.bump_annotation(place)?);
         }
         Ok(annotations)
+    }
+
+    /// Takes the annotation token at the cursor, which stands at `place` (D5 and D8 of
+    /// `kotlin-spellings`). A `@file:` annotation stands at the start of its file only. The
+    /// library's annotations keep the rule they always had: no argument, no use-site target,
+    /// and before a top-level declaration or a struct field only.
+    fn bump_annotation(&mut self, place: AnnotationPlace) -> Result<Annotation, ParseError> {
+        let token = self.bump();
+        let TokenKind::Annotation {
+            target,
+            name,
+            arguments,
+        } = token.kind
+        else {
+            unreachable!("the caller saw an annotation token");
+        };
+        let span = token.span;
+        let in_file = target.as_deref() == Some(FILE_TARGET);
+        if in_file != (place == AnnotationPlace::File) {
+            return Err(ParseError::new(
+                format!(
+                    "A '@file:' annotation comes first in its file, before the package line and every declaration; '@file:{}' is written elsewhere",
+                    name
+                ),
+                span,
+            ));
+        }
+        if is_library_annotation(&name) {
+            if arguments.is_some() || target.is_some() {
+                return Err(ParseError::new(
+                    format!(
+                        "The annotation '@{}' takes no arguments and no use-site target; write '@{}' alone",
+                        name, name
+                    ),
+                    span,
+                ));
+            }
+            if !matches!(place, AnnotationPlace::Declaration | AnnotationPlace::Field) {
+                return Err(ParseError::new(
+                    format!(
+                        "The annotation '@{}' is written only before a top-level declaration or a struct field, as in '@Keeper public struct Session(...)'",
+                        name
+                    ),
+                    span,
+                ));
+            }
+        }
+        self.annotation_uses.push(AnnotationUse {
+            name: name.clone(),
+            span,
+        });
+        Ok(Annotation {
+            target,
+            name,
+            arguments,
+            span,
+        })
+    }
+
+    /// How many annotation tokens stand at the cursor.
+    fn annotations_ahead(&self) -> usize {
+        let mut count = 0;
+        while matches!(self.peek_ahead(count), TokenKind::Annotation { .. })
+            && self.cursor + count < self.tokens.len() - 1
+        {
+            count += 1;
+        }
+        count
     }
 
     fn parse_declaration_after_annotations(&mut self) -> Result<Declaration, ParseError> {
@@ -456,9 +553,9 @@ impl Parser {
             }
             _ => {}
         }
-        if matches!(self.peek_kind(), TokenKind::Annotation(_)) {
+        if matches!(self.peek_kind(), TokenKind::Annotation { .. }) {
             return Err(ParseError::new(
-                "Annotations come before the context parameter and every modifier, as in '@Keeper public struct Session(...)'",
+                "Annotations come before the context parameter and every modifier, as in '@Composable private fun Row()'",
                 self.peek().span,
             ));
         }
@@ -1136,7 +1233,10 @@ impl Parser {
                 ));
             }
         }
-        let at_getter = self.at_accessor("get");
+        // A getter's annotations stand before `get` (D5 of `kotlin-spellings`); annotation
+        // tokens followed by anything else belong to the next declaration.
+        let ahead = self.annotations_ahead();
+        let at_getter = self.at_accessor_after(ahead, "get");
         // An intrinsic property is read-only: a writable property is written in Prism, with a
         // setter (`library-state`).
         if let (Some(modifier), true) = (library, writable) {
@@ -1195,13 +1295,16 @@ impl Parser {
                 name_span.merge(ty.span),
             ));
         }
+        let getter_annotations = self.parse_annotations(AnnotationPlace::Accessor)?;
         let get_span = self.bump().span; // 'get'
         self.expect(TokenKind::LParen)?;
         self.expect(TokenKind::RParen)?;
         let (body, mut end_span) = self.parse_accessor_body("get()")?;
         // The setter of a `var` property follows its getter, on the same line or the next
         // (D1 of `writable-extension-properties`).
-        let setter = if self.at_accessor("set") {
+        let ahead = self.annotations_ahead();
+        let setter = if self.at_accessor_after(ahead, "set") {
+            let setter_annotations = self.parse_annotations(AnnotationPlace::Accessor)?;
             let set_span = self.peek().span;
             if !writable {
                 return Err(ParseError::new(
@@ -1224,13 +1327,14 @@ impl Parser {
             self.expect(TokenKind::RParen)?;
             let (body, body_end) = self.parse_accessor_body("set(...)")?;
             end_span = body_end;
-            if self.at_accessor("set") {
+            if self.at_accessor_after(self.annotations_ahead(), "set") {
                 return Err(ParseError::new(
                     format!("The property '{}' already has a setter", name),
                     self.peek().span,
                 ));
             }
             Some(Box::new(Setter {
+                annotations: setter_annotations,
                 parameter,
                 parameter_span,
                 parameter_type,
@@ -1258,6 +1362,8 @@ impl Parser {
             ty,
             writable,
             getter: Some(Getter {
+                annotations: getter_annotations,
+                is_compose: false,
                 body,
                 span: get_span,
             }),
@@ -1266,11 +1372,11 @@ impl Parser {
         })
     }
 
-    /// Whether the cursor is at the accessor `word` (`get` or `set`) followed by `(`: a
-    /// keyword at that position only.
-    fn at_accessor(&self, word: &str) -> bool {
-        matches!(self.peek_kind(), TokenKind::Ident(name) if name == word)
-            && self.peek_ahead(1) == &TokenKind::LParen
+    /// Whether the accessor `word` (`get` or `set`) followed by `(` stands `ahead` tokens
+    /// after the cursor, past its annotations: a keyword at that position only.
+    fn at_accessor_after(&self, ahead: usize, word: &str) -> bool {
+        matches!(self.peek_ahead(ahead), TokenKind::Ident(name) if name == word)
+            && self.peek_ahead(ahead + 1) == &TokenKind::LParen
     }
 
     /// The body of an accessor after `what` (`get()`): `= expression` or a block, with its
@@ -1356,6 +1462,7 @@ impl Parser {
     fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
         let mut params: Vec<Param> = Vec::new();
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
+            let annotations = self.parse_annotations(AnnotationPlace::Parameter)?;
             // `vararg` before a parameter's name is the modifier (D1 of `vararg`); followed by
             // `:` it is the parameter's own name.
             let vararg_span = if self.at_vararg_modifier() {
@@ -1364,7 +1471,11 @@ impl Parser {
                 None
             };
             let (param_name, name_span) = self.expect_ident()?;
-            let p_span = vararg_span.unwrap_or(name_span);
+            let p_span = annotations
+                .first()
+                .map(|annotation| annotation.span)
+                .or(vararg_span)
+                .unwrap_or(name_span);
             if let Some(span) = vararg_span {
                 if params.iter().any(|param| param.is_vararg) {
                     return Err(ParseError::new(
@@ -1394,6 +1505,7 @@ impl Parser {
             }
             let end_p_span = default_value.as_ref().map(|d| d.span).unwrap_or(ty.span);
             params.push(Param {
+                annotations,
                 name: param_name,
                 ty,
                 kind,
@@ -1459,7 +1571,7 @@ impl Parser {
             // Shorthand struct constructor: struct EmployeeId(val id: UInt32)
             self.bump();
             while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
-                let field_annotations = self.parse_annotations()?;
+                let field_annotations = self.parse_annotations(AnnotationPlace::Field)?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
                 let is_var = match self.peek_kind() {
@@ -1503,7 +1615,7 @@ impl Parser {
             marker = self.parse_optional_marker()?.map(|(parsed, _)| parsed);
             self.expect(TokenKind::LBrace)?;
             while self.peek_kind() != &TokenKind::RBrace && !self.is_eof() {
-                let field_annotations = self.parse_annotations()?;
+                let field_annotations = self.parse_annotations(AnnotationPlace::Field)?;
                 let f_start = self.peek().span;
                 let field_visibility = self.parse_field_visibility()?;
                 let is_var = match self.peek_kind() {
@@ -1687,6 +1799,7 @@ impl Parser {
         Ok(TopLevelVarDecl {
             annotations: Vec::new(),
             visibility,
+            is_const: false,
             name,
             ty,
             initializer,
@@ -1748,6 +1861,7 @@ impl Parser {
                 | TokenKind::Ident(_)
                 | TokenKind::Amp
                 | TokenKind::AmpAmp
+                | TokenKind::Annotation { .. }
         );
         (!following.is_preceded_by_newline && before_type).then_some(kind)
     }
@@ -1767,7 +1881,11 @@ impl Parser {
         let modifier = self.bump().span;
         if !matches!(
             self.peek_kind(),
-            TokenKind::LParen | TokenKind::Compose | TokenKind::Mut | TokenKind::Ident(_)
+            TokenKind::LParen
+                | TokenKind::Compose
+                | TokenKind::Mut
+                | TokenKind::Ident(_)
+                | TokenKind::Annotation { .. }
         ) {
             return Err(Self::parameter_modifier_misplaced(kind, modifier));
         }
@@ -1791,6 +1909,14 @@ impl Parser {
     }
 
     fn parse_type_inner(&mut self) -> Result<Type, ParseError> {
+        // Annotations before a type (D5 of `kotlin-spellings`): the type starts at the first.
+        if matches!(self.peek_kind(), TokenKind::Annotation { .. }) {
+            let annotations = self.parse_annotations(AnnotationPlace::Type)?;
+            let mut ty = self.parse_type_inner()?;
+            ty.span = annotations[0].span.merge(ty.span);
+            ty.annotations = annotations;
+            return Ok(ty);
+        }
         let start_span = self.peek().span;
 
         // `escaping` outside a parameter's type (`val h: escaping () -> Unit`), or after another
@@ -2150,6 +2276,7 @@ impl Parser {
     ) -> Option<T> {
         let cursor = self.cursor;
         let peak = self.peak;
+        let uses = self.annotation_uses.len();
         let outer_speculating = std::mem::replace(&mut self.speculating, true);
         let log_start = self.split_log.len();
         let result = attempt(self);
@@ -2168,6 +2295,7 @@ impl Parser {
                 }
                 self.cursor = cursor;
                 self.peak = peak;
+                self.annotation_uses.truncate(uses);
                 None
             }
         }
@@ -2344,16 +2472,34 @@ impl Parser {
                 self.peek().span,
             )),
 
-            TokenKind::Annotation(_) => Err(ParseError::new(
-                "An annotation is written only before a top-level declaration, as in '@Keeper public struct Session(...)'",
-                self.peek().span,
-            )),
+            TokenKind::Annotation { .. } => self.parse_annotated(),
 
             _ => Err(ParseError::new(
                 format!("Unexpected token in expression: '{}'", self.peek_kind()),
                 self.peek().span,
             )),
         }
+    }
+
+    /// An expression with annotations before it (D5 of `kotlin-spellings`): they bind as a
+    /// prefix operator does, so `@Suppress("x") a + b` annotates `a`.
+    fn parse_annotated(&mut self) -> Result<Expr, ParseError> {
+        let annotations = self.parse_annotations(AnnotationPlace::Expression)?;
+        if matches!(self.peek_kind(), TokenKind::Val | TokenKind::Var) {
+            return Err(ParseError::new(
+                format!(
+                    "A '{}' declaration is only allowed as a statement; wrap it in braces",
+                    self.peek_kind()
+                ),
+                self.peek().span,
+            ));
+        }
+        let mut expr = self.parse_expr(Precedence::Prefix)?;
+        // A parenthesized operand may carry annotations of its own: `@A (@B x)` is `@A @B x`.
+        let mut all = annotations;
+        all.extend(expr.annotations.take().map(Vec::from).unwrap_or_default());
+        expr.annotations = Some(all.into_boxed_slice());
+        Ok(expr)
     }
 
     /// Literals and identifiers.
@@ -2493,7 +2639,10 @@ impl Parser {
         let start = self.expect(TokenKind::LParen)?.span;
         let expr = self.with_newlines(false, |p| p.parse_expr(Precedence::Lowest))?;
         let end = self.expect(TokenKind::RParen)?.span;
-        Ok(Expr::new(expr.kind, start.merge(end)))
+        // The parentheses are the expression's span; its annotations stay with it.
+        let mut grouped = Expr::new(expr.kind, start.merge(end));
+        grouped.annotations = expr.annotations;
+        Ok(grouped)
     }
 
     /// Whether `kind` can begin an expression, i.e. `parse_prefix` accepts it.
@@ -2525,6 +2674,7 @@ impl Parser {
                 | TokenKind::Return
                 | TokenKind::Break
                 | TokenKind::Continue
+                | TokenKind::Annotation { .. }
         )
     }
 
@@ -2871,6 +3021,16 @@ impl Parser {
     /// One statement: a declaration, a nested scope block, an assignment or an
     /// expression.
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        // Annotations before a local declaration are the declaration's; before anything else
+        // they annotate the statement's first expression (D5 of `kotlin-spellings`).
+        let ahead = self.annotations_ahead();
+        if ahead > 0 && matches!(self.peek_ahead(ahead), TokenKind::Val | TokenKind::Var) {
+            let annotations = self.parse_annotations(AnnotationPlace::Local)?;
+            let mut statement = self.nested(Self::parse_local_var)?;
+            statement.span = annotations[0].span.merge(statement.span);
+            statement.annotations = annotations;
+            return Ok(statement);
+        }
         match self.peek_kind() {
             TokenKind::Val | TokenKind::Var => self.nested(Self::parse_local_var),
             TokenKind::While => self.nested(Self::parse_while),

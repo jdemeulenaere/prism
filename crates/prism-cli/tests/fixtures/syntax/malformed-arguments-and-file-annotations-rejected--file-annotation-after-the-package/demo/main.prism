@@ -1,0 +1,4 @@
+// expect: E2001
+package demo
+@file:Suppress("x")
+fun g() { }

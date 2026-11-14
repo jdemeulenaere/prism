@@ -1,0 +1,11 @@
+fun f(@Suppress( "UNUSED_PARAMETER" )   x: Int, label:   @Composable (()->Unit)?) { @Suppress("UNUSED_VARIABLE")   val y = @Suppress("x")   x; g(  @OptIn(A::class)@Suppress("y")  y  ) }
+
+val Theme.accent: Int
+    @Composable   get() = base
+
+var Counter.count: Int
+    // The getter.
+    @Deprecated( "old" ) get() = n
+    @Suppress("x")   set(value) { n = value }
+
+struct S(@field:JvmField   val n: @Stable   Int)

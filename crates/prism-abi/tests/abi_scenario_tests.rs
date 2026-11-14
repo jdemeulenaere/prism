@@ -1302,3 +1302,42 @@ fn making_a_parameter_vararg_changes_the_hash() {
         "editing a vararg function's body",
     );
 }
+
+// --- kotlin-spellings
+
+/// Scenario "Ignored annotations are no part of the ABI": on a declaration, a parameter, a
+/// type, a field and a default value, with any arguments.
+#[test]
+fn ignored_annotations_are_no_part_of_the_abi() {
+    assert_hash_equal(
+        "public fun area(w: Int, h: Int): Int = w * h\n",
+        "@Deprecated(\"Use size\") @Suppress(\"unused\")\npublic fun area(@Suppress(\"x\") w: Int, h: Int): Int = w * h\n",
+        "an ignored annotation on a function and its parameter",
+    );
+    assert_hash_equal(
+        "public struct P(val x: Int = 1)\npublic fun f(n: Int = 2): List<Int> = listOf(n)\n",
+        "@file:Suppress(\"unused\")\n@Stable public struct P(@field:JvmField val x: @Stable Int = @Suppress(\"x\") 1)\n@JvmName(\"g\") public fun f(n: @JvmSuppressWildcards Int = @Suppress(\"y\") 2): @Immutable List<@Stable Int> = listOf(n)\n",
+        "ignored annotations on a file, a struct, a field, types and default values",
+    );
+}
+
+/// "Library-Only Declarations Are Rejected in the Workspace": only the library's own
+/// annotations are, on a declaration or a field.
+#[test]
+fn only_the_library_s_annotations_are_library_only() {
+    for (source, modifier) in [
+        ("@Keeper struct S(val n: Int)\n", "@Keeper"),
+        ("@Stable @TrackCaller fun f(): Int = 1\n", "@TrackCaller"),
+        ("struct S(@Stable @Embedded val n: Int)\n", "@Embedded"),
+    ] {
+        match extract_err(source) {
+            AbiError::LibraryOnlyDeclaration {
+                modifier: found, ..
+            } => {
+                assert_eq!(found, modifier, "{}", source)
+            }
+            other => panic!("{}: expected E3002, got {:?}", source, other),
+        }
+    }
+    extract("@Stable @Preview(showBackground = true) fun f(): Int = 1\n");
+}

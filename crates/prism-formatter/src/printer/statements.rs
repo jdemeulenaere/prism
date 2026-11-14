@@ -85,7 +85,8 @@ impl<'a> Printer<'a> {
                 initializer,
             } => {
                 let keyword = if *is_var { "var" } else { "val" };
-                let mut parts = vec![text(format!("{} {}", keyword, name))];
+                let annotations = super::annotations::inline_annotations(&statement.annotations);
+                let mut parts = vec![text(format!("{}{} {}", annotations, keyword, name))];
                 if let Some(ty) = ty {
                     parts.push(text(": "));
                     parts.push(self.ty(ty));

@@ -1,0 +1,3 @@
+package prism
+
+@Fast public fun a(): Int = 1

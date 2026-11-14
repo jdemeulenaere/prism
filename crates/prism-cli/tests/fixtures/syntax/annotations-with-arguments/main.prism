@@ -1,0 +1,17 @@
+// expect: ok
+@OptIn(ExperimentalMaterial3Api::class)
+fun a() { }
+
+@Suppress("UNUSED_PARAMETER", "unused") fun b(x: Int) { }
+
+@Deprecated("Use c", ReplaceWith("c()")) fun old() { }
+
+@Preview(showBackground = true, widthDp = 320)
+fun p() { }
+
+@Preview(
+    name = "Dark",
+    uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_NORMAL, // a ) in a comment
+    group = "a)b",
+)
+fun q() { }

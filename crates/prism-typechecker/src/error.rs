@@ -26,6 +26,10 @@ pub enum TypeError {
         import_suggestions: Vec<String>,
     },
 
+    /// E4001: An annotation whose name is neither `Composable`, one the compiler ignores nor
+    /// one of the library's (D8 of `kotlin-spellings`).
+    UnresolvedAnnotation { name: String, span: Span },
+
     /// E4001: A bare name found only on an outer receiver, a field (`field`) or an extension
     /// of `receiver`, which the innermost lambda with a receiver hides (D4 of
     /// `receiver-lambdas`).
@@ -669,6 +673,7 @@ impl TypeError {
         match self {
             TypeError::UnresolvedSymbol { .. } => "E4001",
             TypeError::UnresolvedTypeName { .. } => "E4001",
+            TypeError::UnresolvedAnnotation { .. } => "E4001",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
             TypeError::ThisOutsideExtension { .. } => "E4001",
@@ -728,6 +733,7 @@ impl TypeError {
         match self {
             TypeError::UnresolvedSymbol { span, .. } => *span,
             TypeError::UnresolvedTypeName { span, .. } => *span,
+            TypeError::UnresolvedAnnotation { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
             TypeError::CannotTakeApart { span, .. } => *span,
@@ -792,6 +798,9 @@ impl TypeError {
             }
             TypeError::UnresolvedTypeName { name, .. } => {
                 format!("unresolved type '{}'", name)
+            }
+            TypeError::UnresolvedAnnotation { name, .. } => {
+                format!("unresolved annotation '@{}'", name)
             }
             TypeError::MissingContext {
                 function,

@@ -2168,15 +2168,15 @@ impl TypeChecker {
         for index in indices {
             self.synthesized_names += 1;
             let name = format!("index#{}", self.synthesized_names);
-            let local = prism_ast::statement::Statement {
-                kind: prism_ast::statement::StatementKind::Local {
+            let local = prism_ast::statement::Statement::new(
+                prism_ast::statement::StatementKind::Local {
                     is_var: false,
                     name: name.clone(),
                     ty: None,
                     initializer: index.clone(),
                 },
-                span: index.span,
-            };
+                index.span,
+            );
             statements.push(self.check_statement(&local));
             names.push(Expr::new(ExprKind::Ident(name), index.span));
         }

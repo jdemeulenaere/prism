@@ -393,6 +393,16 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::ImmutabilityViolation { .. } => {
             out.push_str("   = help: use 'var' to declare a mutable binding or field\n");
         }
+        TypeError::UnresolvedAnnotation { .. } => {
+            out.push_str(&format!(
+                "   = help: the annotations are '@Composable' and, accepted and ignored, {} and the '@Jvm...' family\n",
+                prism_ast::IGNORED_ANNOTATIONS
+                    .iter()
+                    .map(|name| format!("'@{}'", name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         TypeError::UnresolvedImplicitParameter { missing, .. } => {
             out.push_str(&format!("   = help: {}\n", missing.help()));
         }

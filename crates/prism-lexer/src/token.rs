@@ -90,10 +90,18 @@ pub enum TokenKind {
     RBrace,        // }
     LBracket,      // [
     RBracket,      // ]
-    /// An annotation, `@` directly followed by a name (`@Keeper`, D2 of
-    /// `compose-library-in-prism`), holding the name: one token, so nothing can come between
-    /// the two.
-    Annotation(String),
+    /// An annotation, one token (D4 of `kotlin-spellings`): `@` directly followed by a name
+    /// (`@Keeper`), or by a use-site target, `:` and a name (`@file:JvmName`), then, when `(`
+    /// directly follows the name, its argument list.
+    Annotation {
+        /// The use-site target before the name (`file` in `@file:JvmName`).
+        target: Option<String>,
+        /// The name after `@`, or after the target's `:`.
+        name: String,
+        /// The text between the parentheses of the argument list, exactly as written, comments
+        /// included; `None` without a list.
+        arguments: Option<String>,
+    },
 
     // String templates (D3 of `string-templates`): a literal with a `$name` or `${...}` part is
     // a flat run of these tokens, with the ordinary tokens of each expression part between its
@@ -222,7 +230,21 @@ impl fmt::Display for TokenKind {
             TokenKind::RBrace => write!(f, "}}"),
             TokenKind::LBracket => write!(f, "["),
             TokenKind::RBracket => write!(f, "]"),
-            TokenKind::Annotation(name) => write!(f, "@{}", name),
+            TokenKind::Annotation {
+                target,
+                name,
+                arguments,
+            } => {
+                write!(f, "@")?;
+                if let Some(target) = target {
+                    write!(f, "{}:", target)?;
+                }
+                write!(f, "{}", name)?;
+                match arguments {
+                    Some(arguments) => write!(f, "({})", arguments),
+                    None => Ok(()),
+                }
+            }
             TokenKind::TemplateStart | TokenKind::TemplateEnd => write!(f, "\""),
             TokenKind::TemplateText(text) => write!(f, "{}", text),
             TokenKind::TemplateName(name) => write!(f, "${}", name),

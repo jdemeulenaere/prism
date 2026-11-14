@@ -72,6 +72,9 @@ impl ImportDecl {
 /// A function parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Param {
+    /// The annotations written before the parameter (`@Suppress("UNUSED_PARAMETER") x: Int`),
+    /// in order.
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub ty: Type,
     /// How the parameter is written: plain, or `escaping` before a function type, when the
@@ -170,15 +173,55 @@ pub struct LibraryModifier {
     pub span: Span,
 }
 
-/// An annotation written before a top-level declaration (`@Keeper`), Kotlin's syntax: a name
-/// and no arguments. Only the bundled library may write them (D2 of `compose-library-in-prism`).
+/// An annotation in Kotlin's syntax (D4 and D5 of `kotlin-spellings`): `@Composable`,
+/// `@Suppress("unused")`, `@file:JvmName("Utils")`. The tree keeps every annotation where it
+/// is written, for the formatter; what one means is decided by its name alone
+/// ([`COMPOSABLE_ANNOTATION`], [`is_library_annotation`], [`is_ignored_annotation`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Annotation {
-    /// The name after `@`.
+    /// The use-site target written before the name (`file` in `@file:JvmName`).
+    pub target: Option<String>,
+    /// The name after `@`, or after the target's `:`.
     pub name: String,
-    /// The span of `@` and the name.
+    /// The text between the parentheses of the argument list, exactly as written; `None`
+    /// without a list. It is kept, not parsed: no annotation that takes arguments means
+    /// anything to the compiler yet.
+    pub arguments: Option<String>,
+    /// The span of the whole annotation, from `@` to the name or the closing `)`.
     pub span: Span,
 }
+
+impl Annotation {
+    /// An annotation of the name `name` alone, as the compiler's own annotations are written.
+    pub fn named(name: impl Into<String>, span: Span) -> Self {
+        Self {
+            target: None,
+            name: name.into(),
+            arguments: None,
+            span,
+        }
+    }
+}
+
+impl fmt::Display for Annotation {
+    /// The annotation as written.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@")?;
+        if let Some(target) = &self.target {
+            write!(f, "{}:", target)?;
+        }
+        write!(f, "{}", self.name)?;
+        match &self.arguments {
+            Some(arguments) => write!(f, "({})", arguments),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `@Composable`: Kotlin's spelling of the `compose` modifier (D1 of `kotlin-spellings`). The
+/// parser turns it into the `is_compose` flag of what it marks, which is all the later stages
+/// read; the annotation stays in the tree so that the formatter prints the spelling written.
+pub const COMPOSABLE_ANNOTATION: &str = "Composable";
 
 /// `@ExplicitGroupsComposable`: a composable of the library that starts no group of its own
 /// (D5 of `compose-library-in-prism`).
@@ -210,6 +253,44 @@ pub const OBSERVABLE_READ_ANNOTATION: &str = "ObservableRead";
 /// Whether `annotations` hold one named `name`.
 pub fn has_annotation(annotations: &[Annotation], name: &str) -> bool {
     annotations.iter().any(|annotation| annotation.name == name)
+}
+
+/// Whether `name` is one of the annotations only the bundled library may write, each with a
+/// meaning to the compiler, no argument and a fixed place: before a top-level declaration or a
+/// struct field (D8 of `kotlin-spellings`).
+pub fn is_library_annotation(name: &str) -> bool {
+    matches!(
+        name,
+        EXPLICIT_GROUPS_ANNOTATION
+            | KEEPER_ANNOTATION
+            | DRIVES_COMPOSITION_ANNOTATION
+            | EMBEDDED_ANNOTATION
+            | TRACK_CALLER_ANNOTATION
+            | OBSERVABLE_READ_ANNOTATION
+    )
+}
+
+/// The annotations Kotlin code carries that have no effect in Prism, besides the `@Jvm...`
+/// family (D8 of `kotlin-spellings`).
+pub const IGNORED_ANNOTATIONS: &[&str] = &[
+    "OptIn",
+    "Stable",
+    "Immutable",
+    "Preview",
+    "Suppress",
+    "Deprecated",
+];
+
+/// Whether `name` is an annotation every file may write and the compiler ignores, whatever
+/// its arguments, its target and its place: one of [`IGNORED_ANNOTATIONS`], or `Jvm` followed
+/// by a capitalized word (`JvmInline`, `JvmStatic`, `JvmName`), a family that grows with
+/// Kotlin and can mean nothing without a JVM.
+pub fn is_ignored_annotation(name: &str) -> bool {
+    IGNORED_ANNOTATIONS.contains(&name)
+        || name
+            .strip_prefix("Jvm")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|first| first.is_ascii_uppercase())
 }
 
 /// Function declaration.
@@ -376,6 +457,9 @@ pub struct TopLevelVarDecl {
     /// The annotations written before the declaration, in order.
     pub annotations: Vec<Annotation>,
     pub visibility: Visibility,
+    /// Whether it is declared `const val`: its initializer is a constant expression (D9 of
+    /// `kotlin-spellings`).
+    pub is_const: bool,
     pub name: String,
     pub ty: Option<Type>,
     pub initializer: Expr,
@@ -420,6 +504,8 @@ pub const SETTER_SUFFIX: &str = "#set";
 /// the body.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Setter {
+    /// The annotations written before `set`, in order.
+    pub annotations: Vec<Annotation>,
     pub parameter: String,
     pub parameter_span: Span,
     pub parameter_type: Option<Type>,
@@ -431,6 +517,11 @@ pub struct Setter {
 /// its `get` keyword.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Getter {
+    /// The annotations written before `get`, in order.
+    pub annotations: Vec<Annotation>,
+    /// Whether the getter is composable, marked `@Composable get()`: a read of the property is
+    /// then a composable call (D7 of `kotlin-spellings`).
+    pub is_compose: bool,
     pub body: FunctionBody,
     pub span: Span,
 }
@@ -483,7 +574,7 @@ impl ExtensionPropertyDecl {
             annotations: self.accessor_annotations(true),
             context: None,
             visibility: self.visibility,
-            is_compose: false,
+            is_compose: getter.is_compose,
             is_operator: false,
             receiver: Some(Box::new(Receiver {
                 ty: self.receiver.clone(),
@@ -535,6 +626,7 @@ impl ExtensionPropertyDecl {
             name: format!("{}{}", self.name, SETTER_SUFFIX),
             type_parameters: self.type_parameters.clone(),
             params: vec![Param {
+                annotations: Vec::new(),
                 name: setter.parameter.clone(),
                 ty: parameter_type,
                 kind: ParameterKind::Plain,

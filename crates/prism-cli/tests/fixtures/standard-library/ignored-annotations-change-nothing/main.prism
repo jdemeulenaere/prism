@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+@file:Suppress("unused")
+import /prism/core
+
+@Stable struct Point : Copy { val x: Int }
+
+@Immutable struct Name(val text: String)
+
+@Deprecated("Use area2", ReplaceWith("area2(p)")) @JvmName("areaOf")
+fun area(@Suppress("UNUSED_PARAMETER") p: Point, scale: @JvmSuppressWildcards Int): Int = p.x * scale
+
+@JvmInline
+@Preview(showBackground = true)
+fun main() {
+    @Suppress("UNUSED_VARIABLE") val unused = 1
+    val name = Name("six")
+    println(@OptIn(Experimental::class) area(Point(3), 2))
+    println(@Suppress("x") name.text)
+    println(name.text)
+}

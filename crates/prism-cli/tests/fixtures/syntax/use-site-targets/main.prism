@@ -1,0 +1,6 @@
+// expect: ok
+@get:JvmName("twice") val Int.twice: Int get() = this * 2
+
+struct S(@field:JvmField val n: Int)
+
+fun f(@param:Suppress("x") n: Int): Int = n

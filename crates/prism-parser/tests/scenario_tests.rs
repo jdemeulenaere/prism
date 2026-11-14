@@ -2264,3 +2264,289 @@ fn defaults_on_payloads_and_untyped_fields_rejected() {
         );
     }
 }
+
+// --- kotlin-spellings: annotations (D4, D5) ---
+
+/// `annotations` as written.
+fn written(annotations: &[Annotation]) -> Vec<String> {
+    annotations.iter().map(Annotation::to_string).collect()
+}
+
+/// The only function of `src`.
+fn only_function(src: &str) -> FunctionDecl {
+    match parse(src).declarations.remove(0) {
+        Declaration::Function(function) => function,
+        other => panic!("expected a function, got {:?}", other),
+    }
+}
+
+/// Scenario "Annotations with arguments".
+#[test]
+fn annotations_with_arguments() {
+    let file = parse(concat!(
+        "@OptIn(ExperimentalMaterial3Api::class)\nfun a() { }\n",
+        "@Suppress(\"UNUSED_PARAMETER\", \"unused\") fun b(x: Int) { }\n",
+        "@Deprecated(\"Use c\", ReplaceWith(\"c()\")) fun old() { }\n",
+        "@Preview(showBackground = true, widthDp = 320)\nfun p() { }\n",
+    ));
+    let arguments: Vec<Option<&str>> = file
+        .declarations
+        .iter()
+        .map(|declaration| declaration.annotations()[0].arguments.as_deref())
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            Some("ExperimentalMaterial3Api::class"),
+            Some("\"UNUSED_PARAMETER\", \"unused\""),
+            Some("\"Use c\", ReplaceWith(\"c()\")"),
+            Some("showBackground = true, widthDp = 320"),
+        ]
+    );
+    assert_eq!(annotation_names(&file.declarations[3]), ["Preview"]);
+    // The declaration starts at its annotation.
+    assert_eq!(file.declarations[0].span().start, 0);
+}
+
+/// Scenario "An argument list directly follows the name".
+#[test]
+fn an_argument_list_directly_follows_the_name() {
+    let function = only_function("fun f(content: @Composable () -> Unit) { }");
+    let ty = &function.params[0].ty;
+    assert_eq!(written(&ty.annotations), ["@Composable"]);
+    assert!(matches!(&ty.kind, TypeKind::Function { params, .. } if params.is_empty()));
+    let error = parse_source("@Suppress (\"x\") fun g() { }").unwrap_err();
+    assert_eq!(error.code, "E2001");
+    assert_eq!((error.span.line, error.span.column), (1, 11));
+}
+
+/// Scenario "Annotations on parameters, types, expressions and locals".
+#[test]
+fn annotations_on_parameters_types_expressions_and_locals() {
+    let function = only_function(
+        "fun f(@Suppress(\"UNUSED_PARAMETER\") x: Int, y: @Suppress(\"x\") Int) { @Suppress(\"UNUSED_VARIABLE\") val z = @Suppress(\"x\") y + 1; g(@Suppress(\"x\") z) }",
+    );
+    assert_eq!(
+        written(&function.params[0].annotations),
+        ["@Suppress(\"UNUSED_PARAMETER\")"]
+    );
+    assert!(function.params[0].ty.annotations.is_empty());
+    assert!(function.params[1].annotations.is_empty());
+    assert_eq!(
+        written(&function.params[1].ty.annotations),
+        ["@Suppress(\"x\")"]
+    );
+    // The parameter and the type start at their annotation.
+    assert_eq!(function.params[0].span.column, 7);
+    assert_eq!(function.params[1].ty.span.column, 48);
+    let Some(FunctionBody::Block(body)) = &function.body else {
+        panic!("expected a block body");
+    };
+    let local = &body.statements[0];
+    assert_eq!(
+        written(&local.annotations),
+        ["@Suppress(\"UNUSED_VARIABLE\")"]
+    );
+    let StatementKind::Local { initializer, .. } = &local.kind else {
+        panic!("expected a local, got {:?}", local.kind);
+    };
+    // The annotation binds as a prefix operator: it annotates `y`, not the sum.
+    assert!(initializer.annotations().is_empty());
+    let ExprKind::Binary { left, .. } = &initializer.kind else {
+        panic!("expected a sum, got {:?}", initializer.kind);
+    };
+    assert_eq!(written(left.annotations()), ["@Suppress(\"x\")"]);
+    assert!(matches!(&left.kind, ExprKind::Ident(name) if name == "y"));
+    let ExprKind::Call { args, .. } = &body.tail.as_ref().expect("a tail").kind else {
+        panic!("expected a call");
+    };
+    assert_eq!(written(args[0].value.annotations()), ["@Suppress(\"x\")"]);
+    // The annotated expression's own span starts after its annotations.
+    assert_eq!(&"g(@Suppress(\"x\") z)"[17..18], "z");
+    assert_eq!(args[0].value.span.end - args[0].value.span.start, 1);
+}
+
+/// Annotations before an expression: postfix operators bind tighter, parentheses add up, and
+/// several stand in a row.
+#[test]
+fn expression_annotations_bind_as_prefix_operators() {
+    let call = expr_body("fun f() = @A @B(1) a.b(c) + d");
+    let ExprKind::Binary { left, right, .. } = &call.kind else {
+        panic!("expected a sum, got {:?}", call.kind);
+    };
+    assert_eq!(written(left.annotations()), ["@A", "@B(1)"]);
+    assert!(matches!(left.kind, ExprKind::Call { .. }));
+    assert!(right.annotations().is_empty());
+    let nested = expr_body("fun f() = @A (@B x)");
+    assert_eq!(written(nested.annotations()), ["@A", "@B"]);
+    let lambda = expr_body("fun f() = @Suppress(\"x\") { 1 }");
+    assert_eq!(written(lambda.annotations()), ["@Suppress(\"x\")"]);
+    assert!(matches!(lambda.kind, ExprKind::Closure { .. }));
+}
+
+/// Scenario "Annotations on accessors".
+#[test]
+fn annotations_on_accessors() {
+    let file = parse(concat!(
+        "val Int.twice: Int @Suppress(\"x\") get() = this * 2\n",
+        "var Counter.count: Int\n    @Deprecated(\"old\") get() = n\n    @Suppress(\"x\") set(value) { n = value }\n",
+        "val Int.plain: Int get() = 1\n",
+        "@Stable fun next() { }\n",
+    ));
+    let [Declaration::ExtensionProperty(twice), Declaration::ExtensionProperty(count), Declaration::ExtensionProperty(plain), Declaration::Function(next)] =
+        &file.declarations[..]
+    else {
+        panic!(
+            "expected three properties and a function, got {:?}",
+            file.declarations
+        );
+    };
+    assert_eq!(
+        written(&twice.getter.as_ref().expect("a getter").annotations),
+        ["@Suppress(\"x\")"]
+    );
+    assert_eq!(
+        written(&count.getter.as_ref().expect("a getter").annotations),
+        ["@Deprecated(\"old\")"]
+    );
+    assert_eq!(
+        written(&count.setter.as_ref().expect("a setter").annotations),
+        ["@Suppress(\"x\")"]
+    );
+    // An annotation after a getter that no accessor follows is the next declaration's.
+    assert!(plain
+        .getter
+        .as_ref()
+        .expect("a getter")
+        .annotations
+        .is_empty());
+    assert!(plain.annotations.is_empty());
+    assert_eq!(written(&next.annotations), ["@Stable"]);
+}
+
+/// Scenario "Use-site targets".
+#[test]
+fn use_site_targets() {
+    let file = parse(concat!(
+        "@get:JvmName(\"twice\") val Int.twice: Int get() = this * 2\n",
+        "struct S(@field:JvmField val n: Int)\n",
+    ));
+    let annotation = &file.declarations[0].annotations()[0];
+    assert_eq!(
+        (annotation.target.as_deref(), annotation.name.as_str()),
+        (Some("get"), "JvmName")
+    );
+    let Declaration::Struct(structure) = &file.declarations[1] else {
+        panic!("expected a struct");
+    };
+    let annotation = &structure.fields[0].annotations[0];
+    assert_eq!(
+        (annotation.target.as_deref(), annotation.name.as_str()),
+        (Some("field"), "JvmField")
+    );
+}
+
+/// Scenario "File annotations".
+#[test]
+fn file_annotations() {
+    let file =
+        parse("@file:Suppress(\"unused\")\n@file:JvmName(\"Utils\")\npackage demo\nfun f() { }\n");
+    assert_eq!(
+        written(&file.annotations),
+        ["@file:Suppress(\"unused\")", "@file:JvmName(\"Utils\")"]
+    );
+    assert_eq!(file.package.as_ref().expect("a package").path, ["demo"]);
+    assert!(file.declarations[0].annotations().is_empty());
+    // Without a package line, the file's annotations still come before its declarations'.
+    let file = parse("@file:Suppress(\"unused\")\n@Stable fun f() { }\n");
+    assert_eq!(written(&file.annotations), ["@file:Suppress(\"unused\")"]);
+    assert_eq!(annotation_names(&file.declarations[0]), ["Stable"]);
+}
+
+/// Every annotation of a file is listed once, in source order, wherever it stands; one read
+/// by a rewound attempt at a type-argument list is not listed twice.
+#[test]
+fn a_file_lists_its_annotation_uses() {
+    let file = parse(concat!(
+        "@file:Suppress(\"a\")\n",
+        "@Stable struct S(@field:JvmField val n: Int)\n",
+        "@Preview fun f(@Suppress(\"b\") x: @Stable Int) { @OptIn(A::class) val y = @Suppress(\"c\") x; val z = x < @Immutable y }\n",
+        "val Int.twice: Int @Deprecated(\"d\") get() = this * 2\n",
+    ));
+    let names: Vec<&str> = file
+        .annotation_uses
+        .iter()
+        .map(|annotation| annotation.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Suppress",
+            "Stable",
+            "JvmField",
+            "Preview",
+            "Suppress",
+            "Stable",
+            "OptIn",
+            "Suppress",
+            "Immutable",
+            "Deprecated"
+        ]
+    );
+}
+
+/// Scenario "Malformed arguments and file annotations rejected", and the library's
+/// annotations keeping their place and their form.
+#[test]
+fn malformed_arguments_and_file_annotations_rejected() {
+    for (source, message) in [
+        (
+            "@Suppress(\"x\" fun f() { }",
+            "Expected ')' to close the arguments of '@Suppress'",
+        ),
+        (
+            "package demo\n@file:Suppress(\"x\")\nfun g() { }",
+            "A '@file:' annotation comes first",
+        ),
+        (
+            "@Stable @file:Suppress(\"x\")\nfun g() { }",
+            "A '@file:' annotation comes first",
+        ),
+        ("fun h() { val x = 1 @Suppress(\"x\") }", ""),
+        ("fun h() { @Suppress(\"x\") }", ""),
+        ("fun h(x: @Suppress(\"x\")) { }", ""),
+        (
+            "@Keeper() struct A(val n: Int)",
+            "'@Keeper' takes no arguments and no use-site target",
+        ),
+        (
+            "@get:Keeper struct A(val n: Int)",
+            "'@Keeper' takes no arguments and no use-site target",
+        ),
+        (
+            "fun f(@Keeper x: Int) { }",
+            "'@Keeper' is written only before a top-level declaration",
+        ),
+        (
+            "fun f(x: @TrackCaller Int) { }",
+            "'@TrackCaller' is written only before",
+        ),
+        (
+            "fun f() { g(@Embedded 1) }",
+            "'@Embedded' is written only before",
+        ),
+        (
+            "val Int.a: Int @ObservableRead get() = 1",
+            "'@ObservableRead' is written only before",
+        ),
+    ] {
+        let error = parse_source(source).unwrap_err();
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(message),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}

@@ -1,0 +1,7 @@
+// A header comment.
+@file:Suppress("unused")
+@file:JvmName("Utils")
+
+package demo
+
+fun f() {}

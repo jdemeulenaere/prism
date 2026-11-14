@@ -1146,22 +1146,26 @@ impl FileAbi {
         in_library: bool,
     ) -> Result<Self, AbiError> {
         if !in_library {
-            // The first `external` or `intrinsic` modifier, or annotation (D2 of
-            // `compose-library-in-prism`), in source order.
+            // The first `external` or `intrinsic` modifier, or annotation of the library's own
+            // (D2 of `compose-library-in-prism`, D8 of `kotlin-spellings`), in source order.
+            // The parser lets those annotations stand before declarations and fields only.
+            let library_annotation = |annotations: &'_ [prism_ast::Annotation]| {
+                annotations
+                    .iter()
+                    .find(|annotation| prism_ast::is_library_annotation(&annotation.name))
+                    .map(|annotation| (format!("@{}", annotation.name), annotation.span))
+            };
             let first = file.declarations.iter().find_map(|declaration| {
                 // A struct field's annotations count too (D7 of `library-state`).
-                let field_annotation = match declaration {
+                let field_annotation = || match declaration {
                     Declaration::Struct(structure) => structure
                         .fields
                         .iter()
-                        .find_map(|field| field.annotations.first()),
+                        .find_map(|field| library_annotation(&field.annotations)),
                     _ => None,
                 };
-                let annotation = declaration
-                    .annotations()
-                    .first()
-                    .or(field_annotation)
-                    .map(|annotation| (format!("@{}", annotation.name), annotation.span));
+                let annotation =
+                    library_annotation(declaration.annotations()).or_else(field_annotation);
                 annotation.or_else(|| {
                     declaration
                         .library_modifier()
@@ -1583,6 +1587,12 @@ pub fn initializer_hash(declaration: &TopLevelVarDecl) -> ContentHash {
 
 /// Recursively hashes expression syntax structure, ignoring all `Span` metadata.
 fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
+    // An annotation the compiler ignores is no part of what an expression means, so it is no
+    // part of its hash (D8 of `kotlin-spellings`). `@Composable` before a lambda is: it makes
+    // the lambda composable (D6).
+    if expr.is_composable_lambda() {
+        hasher.write_u8(35);
+    }
     match &expr.kind {
         ExprKind::Literal(lit) => {
             hasher.write_u8(10);
@@ -1758,6 +1768,16 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
                     }
                 }
             }
+        }
+        ExprKind::Increment {
+            target,
+            decrement,
+            prefix,
+        } => {
+            hasher.write_u8(34);
+            hasher.write_u8(u8::from(*decrement));
+            hasher.write_u8(u8::from(*prefix));
+            hash_expr_span_free(target, hasher);
         }
     }
 }

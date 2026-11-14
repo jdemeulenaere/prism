@@ -1,5 +1,6 @@
 //! Expressions: operators, calls and chains, control flow, closures and literals.
 
+use super::annotations::inline_annotations;
 use super::{BlankLine, CommaList, Printer};
 use crate::document::*;
 use prism_ast::*;
@@ -101,11 +102,13 @@ impl<'a> Printer<'a> {
             }
         }
         let leading = self.comments_before(expression.span.start);
+        // Annotations stay inline before what they annotate (D11 of `kotlin-spellings`).
+        let annotations = text(inline_annotations(expression.annotations()));
         let printed = self.expression_kind(expression);
         if self.is_parenthesized(expression) {
-            concat(vec![leading, text("("), printed, text(")")])
+            concat(vec![leading, annotations, text("("), printed, text(")")])
         } else {
-            concat(vec![leading, printed])
+            concat(vec![leading, annotations, printed])
         }
     }
 
@@ -113,8 +116,9 @@ impl<'a> Printer<'a> {
     fn expression_in_parentheses_if(&mut self, expression: &Expr, needed: bool) -> Document {
         if needed && !self.is_parenthesized(expression) {
             let leading = self.comments_before(expression.span.start);
+            let annotations = text(inline_annotations(expression.annotations()));
             let printed = self.expression_kind(expression);
-            concat(vec![leading, text("("), printed, text(")")])
+            concat(vec![leading, annotations, text("("), printed, text(")")])
         } else {
             self.expression(expression)
         }
@@ -174,6 +178,11 @@ impl<'a> Printer<'a> {
                 body,
             } => self.closure(params, arrow.is_some(), body, expression.span),
             ExprKind::Template(parts) => self.template(expression, parts),
+            ExprKind::Increment {
+                target,
+                decrement,
+                prefix,
+            } => self.increment(target, *decrement, *prefix),
         }
     }
 
@@ -288,6 +297,12 @@ impl<'a> Printer<'a> {
             ExprKind::Unary {
                 op: UnaryOp::Neg, ..
             } => true,
+            // `- --x`: a `-` directly before a prefix decrement would lex as `--` and `-`.
+            ExprKind::Increment {
+                decrement: true,
+                prefix: true,
+                ..
+            } => operand.annotations().is_empty(),
             ExprKind::Literal(_) => self.literal_text(operand).starts_with('-'),
             ExprKind::Binary { left, .. } => self.starts_with_minus(left),
             _ => false,

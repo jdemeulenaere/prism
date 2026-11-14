@@ -1,0 +1,13 @@
+// expect: ok
+struct Counter { var n: Int }
+
+val Int.twice: Int @Suppress("x") get() = this * 2
+
+var Counter.count: Int
+    @Deprecated("old") get() = n
+    @Suppress("x") set(value) { n = value }
+
+val Int.thrice: Int
+    @Suppress("x")
+    @Deprecated("old")
+    get() { return this * 3 }

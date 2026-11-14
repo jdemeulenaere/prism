@@ -1,5 +1,6 @@
 //! Expression syntax trees for Prism.
 
+use crate::decl::Annotation;
 use crate::span::Span;
 use crate::statement::Block;
 use crate::types::Type;
@@ -342,6 +343,27 @@ pub enum ExprKind {
     /// (D5 of `string-templates`). A `$name` part is an `Ident` (or `This`) spanning the name
     /// without its `$`, so `"$x"` and `"${x}"` are the same tree.
     Template(Vec<TemplatePart>),
+    /// `x++`, `++x`, `x--` or `--x` (D10 of `kotlin-spellings`): the target changes by one,
+    /// and the expression is its value before the change (postfix) or after it (prefix). The
+    /// target is one an assignment accepts.
+    Increment {
+        target: Box<Expr>,
+        /// `--` rather than `++`.
+        decrement: bool,
+        /// The operator is written before its target.
+        prefix: bool,
+    },
+}
+
+impl ExprKind {
+    /// The token of an increment or a decrement.
+    pub fn increment_operator(decrement: bool) -> &'static str {
+        if decrement {
+            "--"
+        } else {
+            "++"
+        }
+    }
 }
 
 /// A part of a string template.
@@ -364,17 +386,43 @@ pub struct ClosureParameter {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Expr {
     pub kind: ExprKind,
+    /// The expression's own span, which starts after its annotations.
     pub span: Span,
+    /// The annotations written before the expression (`@Suppress("x") value`,
+    /// `@Composable { }`), which bind as a prefix operator does; `None` for nearly every
+    /// expression (D5 of `kotlin-spellings`). They change nothing of the expression, so they
+    /// are a field and not a node: what an expression is (a place, a name, a closure) reads
+    /// the same with or without them. The exception is `@Composable` before a closure, which
+    /// makes the closure composable whatever is expected of it (D6).
+    pub annotations: Option<Box<[Annotation]>>,
 }
 
 impl Expr {
     pub fn new(kind: ExprKind, span: Span) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            annotations: None,
+        }
+    }
+
+    /// The annotations written before the expression, in order.
+    pub fn annotations(&self) -> &[Annotation] {
+        self.annotations.as_deref().unwrap_or(&[])
+    }
+
+    /// Whether the expression is a closure written `@Composable { ... }`.
+    pub fn is_composable_lambda(&self) -> bool {
+        matches!(self.kind, ExprKind::Closure { .. })
+            && crate::decl::has_annotation(self.annotations(), crate::decl::COMPOSABLE_ANNOTATION)
     }
 }
 
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for annotation in self.annotations() {
+            write!(f, "{} ", annotation)?;
+        }
         match &self.kind {
             ExprKind::Literal(Literal::Int(v)) => write!(f, "{}", v),
             ExprKind::Literal(Literal::Float(v)) => write!(f, "{}", v),
@@ -483,6 +531,18 @@ impl fmt::Display for Expr {
                     }
                 }
                 write!(f, "\"")
+            }
+            ExprKind::Increment {
+                target,
+                decrement,
+                prefix,
+            } => {
+                let operator = ExprKind::increment_operator(*decrement);
+                if *prefix {
+                    write!(f, "{}{}", operator, target)
+                } else {
+                    write!(f, "{}{}", target, operator)
+                }
             }
         }
     }

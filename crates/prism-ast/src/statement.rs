@@ -1,5 +1,6 @@
 //! Statement syntax trees and blocks for Prism.
 
+use crate::decl::Annotation;
 use crate::expr::{BinaryOp, Expr};
 use crate::span::Span;
 use crate::types::Type;
@@ -99,11 +100,19 @@ impl fmt::Display for DestructureEntry {
 pub struct Statement {
     pub kind: StatementKind,
     pub span: Span,
+    /// The annotations written before a local declaration
+    /// (`@Suppress("UNUSED_VARIABLE") val x = 1`), in order; empty for every other statement,
+    /// whose leading annotations belong to its first expression.
+    pub annotations: Vec<Annotation>,
 }
 
 impl Statement {
     pub fn new(kind: StatementKind, span: Span) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            annotations: Vec::new(),
+        }
     }
 }
 

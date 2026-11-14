@@ -1,5 +1,6 @@
 //! The file structure, declarations and types.
 
+use super::annotations::{inline_annotations, spells_composable};
 use super::{BlankLine, CommaList, Printer};
 use crate::document::*;
 use prism_ast::*;
@@ -7,6 +8,8 @@ use prism_lexer::TokenKind;
 
 /// An item of the top-level list.
 enum TopLevelItem<'a> {
+    /// A `@file:` annotation, above everything else (D11 of `kotlin-spellings`).
+    Annotation(&'a Annotation),
     Package(&'a PackageDecl),
     /// An import, printed at the place (the span) of the import that sorts there.
     Import(&'a ImportDecl, Span),
@@ -16,6 +19,7 @@ enum TopLevelItem<'a> {
 impl TopLevelItem<'_> {
     fn span(&self) -> Span {
         match self {
+            TopLevelItem::Annotation(annotation) => annotation.span,
             TopLevelItem::Package(package) => package.span,
             TopLevelItem::Import(_, place) => *place,
             TopLevelItem::Declaration(declaration) => declaration.span(),
@@ -36,7 +40,11 @@ pub(crate) fn import_text(import: &ImportDecl) -> String {
 
 impl<'a> Printer<'a> {
     pub(crate) fn source_file(&mut self, file: &SourceFile) -> Document {
-        let mut items = Vec::new();
+        let mut items: Vec<TopLevelItem> = file
+            .annotations
+            .iter()
+            .map(TopLevelItem::Annotation)
+            .collect();
         if let Some(package) = &file.package {
             items.push(TopLevelItem::Package(package));
         }
@@ -62,6 +70,10 @@ impl<'a> Printer<'a> {
         let blank_after: Vec<BlankLine> = (0..items.len())
             .map(|index| match (&items[index], items.get(index + 1)) {
                 (_, None) => BlankLine::AsWritten,
+                (TopLevelItem::Annotation(_), Some(TopLevelItem::Annotation(_))) => {
+                    BlankLine::Never
+                }
+                (TopLevelItem::Annotation(_), _) => BlankLine::Always,
                 (TopLevelItem::Package(_), _) => BlankLine::Always,
                 (TopLevelItem::Import(..), Some(TopLevelItem::Import(..))) if sorted => {
                     BlankLine::Never
@@ -80,6 +92,7 @@ impl<'a> Printer<'a> {
             &items,
             TopLevelItem::span,
             |printer, item| match item {
+                TopLevelItem::Annotation(annotation) => text(annotation.to_string()),
                 TopLevelItem::Package(package) => {
                     text(format!("package {}", package.path.join(".")))
                 }
@@ -118,7 +131,7 @@ impl<'a> Printer<'a> {
             if index > 0 {
                 parts.push(self.comments_before(annotation.span.start));
             }
-            parts.push(text(format!("@{}", annotation.name)));
+            parts.push(text(annotation.to_string()));
             parts.push(hard_line());
         }
         let rest_start = self
@@ -130,7 +143,13 @@ impl<'a> Printer<'a> {
         let mut rest = declaration.clone();
         rest.annotations_mut().clear();
         match &mut rest {
-            Declaration::Function(f) => f.span.start = rest_start,
+            Declaration::Function(f) => {
+                f.span.start = rest_start;
+                // `@Composable`, printed above, is not printed again as `compose`.
+                if spells_composable(annotations) {
+                    f.is_compose = false;
+                }
+            }
             Declaration::Struct(s) => s.span.start = rest_start,
             Declaration::Enum(e) => e.span.start = rest_start,
             Declaration::Var(v) => v.span.start = rest_start,
@@ -147,7 +166,8 @@ impl<'a> Printer<'a> {
             Declaration::Enum(enumeration) => self.enumeration(enumeration),
             Declaration::Var(variable) => {
                 let mut parts = vec![self.visibility(variable.visibility, variable.span)];
-                parts.push(text(format!("val {}", variable.name)));
+                let constant = if variable.is_const { "const " } else { "" };
+                parts.push(text(format!("{}val {}", constant, variable.name)));
                 if let Some(ty) = &variable.ty {
                     parts.push(text(": "));
                     parts.push(self.ty(ty));
@@ -174,13 +194,19 @@ impl<'a> Printer<'a> {
                 // level, as Kotlin writes it; a block getter on the header's line. A getter
                 // written on the line after its header stays there (D11 of `kotlin-format`).
                 if let Some(getter) = &property.getter {
-                    let on_its_line = self.breaks_before(getter.span.start);
-                    let comments = self.comments_before(getter.span.start);
+                    // The getter starts at its first annotation, which stays on its line.
+                    let start = getter
+                        .annotations
+                        .first()
+                        .map_or(getter.span.start, |annotation| annotation.span.start);
+                    let get = format!("{}get()", inline_annotations(&getter.annotations));
+                    let on_its_line = self.breaks_before(start);
+                    let comments = self.comments_before(start);
                     match &getter.body {
                         FunctionBody::Expr(body) => {
                             let accessor = concat(vec![
                                 comments,
-                                text("get() ="),
+                                text(format!("{} =", get)),
                                 self.value_after_equals(body),
                             ]);
                             parts.push(if on_its_line {
@@ -196,14 +222,14 @@ impl<'a> Printer<'a> {
                             parts.push(indent(concat(vec![
                                 hard_line(),
                                 comments,
-                                text("get() "),
+                                text(format!("{} ", get)),
                                 block,
                             ])));
                         }
                         FunctionBody::Block(block) => {
                             parts.push(text(" "));
                             parts.push(comments);
-                            parts.push(text("get() "));
+                            parts.push(text(format!("{} ", get)));
                             parts.push(self.block(block));
                         }
                     }
@@ -215,7 +241,11 @@ impl<'a> Printer<'a> {
                     let mut header = vec![
                         hard_line(),
                         comments,
-                        text(format!("set({}", setter.parameter)),
+                        text(format!(
+                            "{}set({}",
+                            inline_annotations(&setter.annotations),
+                            setter.parameter
+                        )),
                     ];
                     if let Some(ty) = &setter.parameter_type {
                         header.push(text(": "));
@@ -361,7 +391,11 @@ impl<'a> Printer<'a> {
 
     fn parameter(&mut self, parameter: &Param) -> Document {
         let modifier = if parameter.is_vararg { "vararg " } else { "" };
-        let mut parts = vec![text(format!("{}{}: ", modifier, parameter.name))];
+        let annotations = inline_annotations(&parameter.annotations);
+        let mut parts = vec![text(format!(
+            "{}{}{}: ",
+            annotations, modifier, parameter.name
+        ))];
         parts.push(text(parameter.kind.to_string()));
         parts.push(self.ty(&parameter.ty));
         if let Some(default) = &parameter.default_value {
@@ -448,7 +482,7 @@ impl<'a> Printer<'a> {
         let annotations: String = field
             .annotations
             .iter()
-            .map(|annotation| format!("@{} ", annotation.name))
+            .map(|annotation| format!("{} ", annotation))
             .collect();
         let mut parts = vec![
             text(format!(
@@ -547,6 +581,9 @@ impl<'a> Printer<'a> {
     /// A type, never broken, with the parentheses its meaning needs (D5): around a function
     /// type, a reference or a nullable type made nullable.
     pub(crate) fn ty(&mut self, ty: &Type) -> Document {
+        if !ty.annotations.is_empty() {
+            return self.annotated_type(ty);
+        }
         let leading = self.comments_before(ty.span.start);
         let printed = match &ty.kind {
             TypeKind::Named { name, type_args } => {

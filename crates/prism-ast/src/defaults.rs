@@ -125,7 +125,8 @@ impl Reader<'_> {
             | ExprKind::Return(_)
             | ExprKind::Break
             | ExprKind::Continue
-            | ExprKind::Closure { .. } => false,
+            | ExprKind::Closure { .. }
+            | ExprKind::Increment { .. } => false,
         }
     }
 

@@ -14,6 +14,7 @@
 //! (D4), and a comma list reads its layout from its trailing comma ([`Printer::comma_list`],
 //! D3).
 
+mod annotations;
 pub(crate) mod declarations;
 mod expressions;
 mod statements;

@@ -1,6 +1,6 @@
 package prism
 
-@Stable public fun a(): Int = 1
+@Embedded public fun a(): Int = 1
 
 @Keeper public fun b(): Int = 1
 

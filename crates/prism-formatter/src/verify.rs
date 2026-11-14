@@ -58,8 +58,18 @@ fn erase(span: &mut Span) {
     *span = Span::dummy();
 }
 
+fn erase_annotations(annotations: &mut [Annotation]) {
+    for annotation in annotations {
+        erase(&mut annotation.span);
+    }
+}
+
 pub(crate) fn erase_file(file: &mut SourceFile) {
     erase(&mut file.span);
+    erase_annotations(&mut file.annotations);
+    for annotation in &mut file.annotation_uses {
+        erase(&mut annotation.span);
+    }
     if let Some(package) = &mut file.package {
         erase(&mut package.span);
     }
@@ -89,6 +99,7 @@ fn erase_declaration(declaration: &mut Declaration) {
             erase_type_parameters(&mut function.type_parameters);
             for parameter in &mut function.params {
                 erase(&mut parameter.span);
+                erase_annotations(&mut parameter.annotations);
                 erase_type(&mut parameter.ty);
                 if let Some(default) = &mut parameter.default_value {
                     erase_expression(default);
@@ -149,6 +160,7 @@ fn erase_declaration(declaration: &mut Declaration) {
             erase_type(&mut property.ty);
             if let Some(getter) = &mut property.getter {
                 erase(&mut getter.span);
+                erase_annotations(&mut getter.annotations);
                 match &mut getter.body {
                     FunctionBody::Block(block) => erase_block(block),
                     FunctionBody::Expr(expression) => erase_expression(expression),
@@ -156,6 +168,7 @@ fn erase_declaration(declaration: &mut Declaration) {
             }
             if let Some(setter) = &mut property.setter {
                 erase(&mut setter.span);
+                erase_annotations(&mut setter.annotations);
                 erase(&mut setter.parameter_span);
                 if let Some(ty) = &mut setter.parameter_type {
                     erase_type(ty);
@@ -177,6 +190,7 @@ fn erase_type_parameters(parameters: &mut [TypeParameter]) {
 
 fn erase_type(ty: &mut Type) {
     erase(&mut ty.span);
+    erase_annotations(&mut ty.annotations);
     match &mut ty.kind {
         TypeKind::Named { type_args, .. } => {
             for argument in type_args {
@@ -215,6 +229,7 @@ fn erase_block(block: &mut Block) {
 
 fn erase_statement(statement: &mut Statement) {
     erase(&mut statement.span);
+    erase_annotations(&mut statement.annotations);
     match &mut statement.kind {
         StatementKind::Local {
             ty, initializer, ..
@@ -279,6 +294,9 @@ fn erase_pattern(pattern: &mut Pattern) {
 
 fn erase_expression(expression: &mut Expr) {
     erase(&mut expression.span);
+    if let Some(annotations) = &mut expression.annotations {
+        erase_annotations(annotations);
+    }
     match &mut expression.kind {
         ExprKind::Literal(_)
         | ExprKind::Ident(_)
@@ -290,6 +308,7 @@ fn erase_expression(expression: &mut Expr) {
             erase_expression(right);
         }
         ExprKind::Unary { expr, .. } => erase_expression(expr),
+        ExprKind::Increment { target, .. } => erase_expression(target),
         ExprKind::Call {
             callee,
             type_arguments,

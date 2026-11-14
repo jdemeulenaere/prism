@@ -1,0 +1,13 @@
+// expect: E4001
+import /prism/core
+
+@Serializable struct S(val n: Int)
+
+fun f(@StringRes id: Int): Int = id
+
+fun g(x: @Positive Int): Int = x
+
+fun h() {
+    @Lazy val x = 1
+    println(@Checked x)
+}

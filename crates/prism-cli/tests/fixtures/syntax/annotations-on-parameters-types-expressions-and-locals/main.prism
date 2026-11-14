@@ -1,0 +1,10 @@
+// expect: ok
+fun g(n: Int): Int = n
+
+fun f(@Suppress("UNUSED_PARAMETER") x: Int, y: @Suppress("x") Int): Int {
+    @Suppress("UNUSED_VARIABLE") val z = @Suppress("x") y + 1
+    @OptIn(Experimental::class)
+    var w: @JvmSuppressWildcards Int = z
+    w = w + 1
+    return g(@Suppress("x") w)
+}

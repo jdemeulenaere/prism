@@ -63,20 +63,22 @@ The lexer reads an annotation as one token holding three things: an optional use
 | Top-level declaration, struct field | as today |
 | Parameter of a `fun` | `Param::annotations` |
 | Type | `Type::annotations` (a field of every type node, empty for nearly all) |
-| Expression, in prefix position | `ExprKind::Annotated { annotations, expr }` |
+| Expression, in prefix position | `Expr::annotations` (an optional boxed slice, `None` for nearly every expression) |
 | Local `val`, `var` or destructuring | `Statement::annotations` |
 | `get`, `set` | `Getter::annotations`, `Setter::annotations` |
 
-An annotated expression binds as a prefix operator does (`@A a + b` annotates `a`), as in Kotlin. The checker looks through `Annotated`; no later stage sees it. Annotations before any other statement are read as annotating its first expression, so an annotated assignment (`@A x = 1`) is `E2001`; it is rare enough to wait.
+An annotated expression binds as a prefix operator does (`@A a + b` annotates `a`), as in Kotlin. Its annotations are a field of the expression, not a node around it, and its span starts after them: the checker decides many things from what an expression is (a place read in place, a name, a closure), and a wrapper node that one of those tests forgot to look through would change what an annotated expression means (an annotated argument read as a temporary and moved). Annotations before any other statement are read as annotating its first expression, so an annotated assignment (`@A x = 1`) is `E2001`; it is rare enough to wait.
+
+The parser also lists every annotation it takes, by name and span, in `SourceFile::annotation_uses`. An annotation's name means the same wherever it stands in a file, so the checker resolves that list (D8) instead of looking for annotations in each parameter, type, statement and expression; a rewound attempt at a type-argument list takes its entries back.
 
 The parser keeps the rule of today for the names that have a fixed place: the library's six annotations take no argument and no target and stand only before a top-level declaration or a struct field (`E2001` otherwise), so nothing about them changes.
 
-- *Rejected:* a wrapper type node (`TypeKind::Annotated`): every match on a type's kind (is it a function type, a reference, a nullable function) would have to look through it, and one that forgot would silently misjudge an annotated type.
-- *Compile-time cost:* an empty vector per type node and per parameter.
+- *Rejected:* wrapper nodes (`TypeKind::Annotated`, `ExprKind::Annotated`, the latter written first and replaced): every match on a kind would have to look through them, and one that forgot would silently misjudge an annotated type or expression; a hook in each of the checker's entry points for expressions (places are inferred without passing through `infer_expr`, so an unknown annotation on one would go unreported).
+- *Compile-time cost:* an empty vector per type node and per parameter, a null pointer per expression.
 
 ### D6. A lambda marked `@Composable`
 
-`@Composable { ... }` parses as `ExprKind::Annotated` around the closure. The checker treats that pair as a closure that is composable by itself: with no expected type it is inferred in a composable context and typed `@Composable () -> R`; against a composable function type it is checked as an unmarked lambda; against a plain function type it is the mismatch a composable function value gives. A lambda without the annotation is composable by its expected type, as today.
+`@Composable { ... }` parses as a closure whose `annotations` hold `Composable` (`Expr::is_composable_lambda`). The checker treats it as a closure that is composable by itself: with no expected type it is inferred in a composable context and typed `@Composable () -> R`; against a composable function type it is checked as an unmarked lambda; against a plain function type it is the mismatch a composable function value gives. A lambda without the annotation is composable by its expected type, as today.
 
 - *Rejected:* a flag on `ExprKind::Closure` (every pattern on closures changes, for a rare form).
 - *Compile-time cost:* none.
@@ -103,7 +105,7 @@ The ignored set is a table in `prism-ast` (`is_ignored_annotation`), read by the
 `E4001` is the code of a name that resolves to nothing, which is what an unknown annotation will be once annotations are declared and imported. Phase 1's `E3002` shrinks to the library's names; an unknown name in a library module moves from `E4029` to `E4001`, so that one rule covers every file.
 
 - *Rejected:* a new code for unknown annotations (it is the unresolved-name error); accepting unknown annotations silently (a typo of `@Composable` would compile and draw nothing); checking names in a separate walk of the tree (a pass over every node for a rare construct).
-- *Compile-time cost:* one table lookup per annotation, at the node's own visit in the checker.
+- *Compile-time cost:* one table lookup per annotation, over the list of D5.
 
 ### D9. `const val`
 
