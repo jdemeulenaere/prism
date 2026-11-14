@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+fun f(a: Boolean): Bool = a
+
+fun g(xs: &List<Boolean>): &List<Bool> = xs
+
+fun h(): Boolean {
+    val b: Bool = true
+    return !b
+}
+
+struct Flags { val on: Boolean, var done: Bool }
+
+fun main() {
+    val flags = Flags(f(true), h())
+    val xs: List<Bool> = listOf(flags.on, flags.done)
+    println(g(xs).size)
+    println(flags.on && !flags.done)
+    println(xs[0].toString())
+}

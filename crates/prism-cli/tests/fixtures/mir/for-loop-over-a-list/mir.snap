@@ -11,7 +11,7 @@ fun main::f(_1: List<Int>): Unit @3:1
   local _2: &List<Int> (temporary)
   local _3: Int (temporary)
   local _4: Int (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6: &List<Int> (temporary)
   local _7 x: &Int (user)
   local _8: &Int (temporary)

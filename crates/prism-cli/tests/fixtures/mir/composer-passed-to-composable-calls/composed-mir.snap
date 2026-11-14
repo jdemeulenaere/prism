@@ -11,7 +11,7 @@ compose composed skippable fun main::Label(_1: Int, _2: Int, _3: Int): Unit @2:1
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @2:1
@@ -68,7 +68,7 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @4:1
   local _4: Unit (temporary)
   local _5: Int (temporary)
   local _6: Int (temporary)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   local _8: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @4:1

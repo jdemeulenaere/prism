@@ -2,9 +2,9 @@ module main
 fun main::f(_1: Int): Int @2:1
   local _0: Int (return)
   local _1 x: Int (argument)
-  local _2: Bool (temporary)
-  local _3: Bool (temporary)
-  local _4: Bool (temporary)
+  local _2: Boolean (temporary)
+  local _3: Boolean (temporary)
+  local _4: Boolean (temporary)
   bb0:
     storage_live _2 @2:33
     _2 = copy _1 == const 0 @2:33

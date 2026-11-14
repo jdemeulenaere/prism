@@ -16,7 +16,7 @@ import struct prism/compose/runtime::State<T>
   field 1 val observer: Observer
 struct main::Todo @5:1
   field 0 val id: Int
-  field 1 var done: Bool
+  field 1 var done: Boolean
 compose fun main::Row(t: &Todo, onClick: &() -> Unit): Unit @6:1
   local %0 t: &Todo (parameter)
   local %1 onClick: &() -> Unit (parameter)
@@ -42,11 +42,11 @@ compose fun main::Rows(items: &SnapshotStateList<Rc<Todo>>): Unit @7:1
                 closure () captures [share %1 *t] (owning: kept by the composition here @9:26): () -> Unit @9:26
                   block: Unit @10:13
                     assign @10:13
-                      target: field 1 done: Bool @10:13
+                      target: field 1 done: Boolean @10:13
                         deref: Todo @10:13
                           deref: Rc<Todo> @10:13
                             local %1 t: &Rc<Todo> @10:13
-                      value: literal true: Bool @10:22
+                      value: literal true: Boolean @10:22
                     expression @11:13
                       call builtin println: Unit @11:13
                         argument 0: copy: Int @11:21

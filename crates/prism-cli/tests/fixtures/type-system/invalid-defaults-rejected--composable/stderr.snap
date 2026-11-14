@@ -1,4 +1,4 @@
-error[E4008]: composable function 'remember' can only be invoked within a composable context (inside a 'compose fun' or composable closure)
+error[E4008]: composable function 'remember' can only be invoked within a composable context (inside a '@Composable' function, getter or lambda)
   --> main.prism:5:25
     5 | struct D { val n: Int = remember { 0 } }
       |                         ^

@@ -430,7 +430,7 @@ mod tests {
         );
         assert_eq!(
             instance_display(&keep, &[Type::Bool], Some("y")),
-            "lib/box::keep<Bool>#default(y)"
+            "lib/box::keep<Boolean>#default(y)"
         );
     }
 }

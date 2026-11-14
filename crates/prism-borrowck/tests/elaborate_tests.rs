@@ -78,7 +78,7 @@ fn a_conditionally_moved_value_is_dropped_under_a_flag() {
         TAKE
     ));
     let f = body_dump(&file, "f");
-    assert!(f.contains("local _5: Bool (drop flag)"), "{}", f);
+    assert!(f.contains("local _5: Boolean (drop flag)"), "{}", f);
     assert!(f.contains("bb0:\n    _5 = const true"), "{}", f);
     assert!(
         f.contains("_5 = const false @2:41\n    _3 = move _2"),
@@ -154,7 +154,7 @@ fn drop_of_a_declaration_that_a_continue_skipped() {
         "fun f(c: Bool, d: Bool) { do { val s = \"a\"; if (c) continue; val t = \"b\" } while (d) }\n",
     );
     let f = body_dump(&file, "f");
-    assert!(f.contains("local _5: Bool (drop flag)"), "{}", f);
+    assert!(f.contains("local _5: Boolean (drop flag)"), "{}", f);
     // `s` is dropped without a flag on both edges of the condition, `t` under its flag on both.
     assert_eq!(f.matches("drop _3").count(), 2, "{}", f);
     assert_eq!(f.matches("switch copy _5").count(), 2, "{}", f);

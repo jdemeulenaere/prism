@@ -15,7 +15,7 @@ compose composed skippable fun main::A(_1: Int, _2: Point, _3: Int, _4: Int): Un
   local _11: Int (temporary)
   local _12: Int (temporary)
   local _13: Int (temporary)
-  local _14: Bool (temporary)
+  local _14: Boolean (temporary)
   local _15: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @5:1
@@ -104,7 +104,7 @@ compose composed skippable fun main::C(_1: &Int, _2: Int, _3: Int): Unit @7:1
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @7:1
@@ -153,9 +153,9 @@ compose composed skippable fun main::C(_1: &Int, _2: Int, _3: Int): Unit @7:1
     storage_dead _5 @7:1
     storage_dead _4 @7:1
     return @7:1
-compose composed fun main::D(_1: compose () -> Unit, _2: Int, _3: Int): Unit @8:1
+compose composed fun main::D(_1: @Composable () -> Unit, _2: Int, _3: Int): Unit @8:1
   local _0: Unit (return)
-  local _1 content: compose () -> Unit (argument)
+  local _1 content: @Composable () -> Unit (argument)
   local _2 $composer: Int (argument)
   local _3 $changed: Int (argument)
   local _4: Unit (temporary)
@@ -198,7 +198,7 @@ compose composed skippable fun <T : Copy> main::F(_1: T, _2: Int, _3: Int): Unit
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @10:1
@@ -293,7 +293,7 @@ compose composed skippable fun main::I(_1: &State<Int>, _2: &MutableState<String
   local _11: Int (temporary)
   local _12: Int (temporary)
   local _13: Int (temporary)
-  local _14: Bool (temporary)
+  local _14: Boolean (temporary)
   local _15: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @13:1
@@ -365,7 +365,7 @@ compose composed skippable fun main::J(_1: &() -> Unit, _2: Int, _3: Int): Unit 
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @14:1
@@ -446,7 +446,7 @@ compose composed skippable fun main::L(_1: (&String)?, _2: &Point, _3: Int, _4: 
   local _11: Int (temporary)
   local _12: Int (temporary)
   local _13: Int (temporary)
-  local _14: Bool (temporary)
+  local _14: Boolean (temporary)
   local _15: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @16:1

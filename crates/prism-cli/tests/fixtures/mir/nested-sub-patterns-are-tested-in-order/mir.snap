@@ -2,13 +2,13 @@ module main
 fun main::f(_1: Box): Int @3:1
   local _0: Int (return)
   local _1 b: Box (argument)
-  local _2: Bool (temporary)
+  local _2: Boolean (temporary)
   local _3: Int (temporary)
-  local _4: Bool (temporary)
+  local _4: Boolean (temporary)
   local _5 n: Int (user)
-  local _6: Bool (temporary)
+  local _6: Boolean (temporary)
   local _7: Int (temporary)
-  local _8: Bool (temporary)
+  local _8: Boolean (temporary)
   local _9: Int (temporary)
   bb0:
     storage_live _2 @3:22

@@ -1,7 +1,7 @@
 module main
-compose fun main::Column(_1: compose () -> Unit): Unit @2:1
+compose fun main::Column(_1: @Composable () -> Unit): Unit @2:1
   local _0: Unit (return)
-  local _1 content: compose () -> Unit (argument)
+  local _1 content: @Composable () -> Unit (argument)
   local _2: Unit (temporary)
   bb0:
     storage_live _2 @3:5
@@ -14,7 +14,7 @@ compose fun main::Column(_1: compose () -> Unit): Unit @2:1
     return @2:1
 compose fun main::Screen(): Unit @6:1
   local _0: Unit (return)
-  local _1: compose () -> Unit (temporary)
+  local _1: @Composable () -> Unit (temporary)
   local _2: Unit (temporary)
   bb0:
     storage_live _1 @7:12

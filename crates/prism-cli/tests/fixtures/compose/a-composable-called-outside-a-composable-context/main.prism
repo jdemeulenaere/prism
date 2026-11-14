@@ -1,0 +1,7 @@
+// expect: E4008
+// run: 1
+@Composable fun A() { }
+
+fun f() { A() }
+
+fun main() { }

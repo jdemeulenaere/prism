@@ -763,7 +763,7 @@ fun main::f(_1: &User): String @1:1
   local _0: String (return)
   local _1 u: &User (argument)
   local _2 n: String (user)
-  local _3: Bool (drop flag)
+  local _3: Boolean (drop flag)
   bb0:
     _3 = const false @2:5
     storage_live _2 @2:5

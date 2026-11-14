@@ -11,14 +11,14 @@ fun main::greet(_1: &String): Int @3:1
   bb0:
     _0 = const 1 @3:30
     return @3:1
-fun main::f(_1: Bool, _2: String): Int @4:1
+fun main::f(_1: Boolean, _2: String): Int @4:1
   local _0: Int (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (argument)
   local _3: String (temporary)
   local _4 r: &String (user)
   local _5: &String (temporary)
-  local _6: Bool (drop flag)
+  local _6: Boolean (drop flag)
   bb0:
     _6 = const false @4:1
     storage_live _3 @5:21

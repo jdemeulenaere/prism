@@ -1,0 +1,2 @@
+// expect: E4010
+fun <Boolean> f(x: Int): Int = x

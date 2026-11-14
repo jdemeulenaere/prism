@@ -5,7 +5,7 @@ fun main::f(): Int @4:1
   local _2: List<Int> (temporary)
   local _3: &mut List<Int> (temporary)
   local _4: Unit (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6: &List<Int> (temporary)
   local _7: &mut List<Int> (temporary)
   bb0:

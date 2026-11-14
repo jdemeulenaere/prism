@@ -7,7 +7,7 @@ fun prism/collections::List<T>.map<Int, Int>(_1: &List<Int>, _2: (&Int) -> Int):
   local _5: &List<Int> (temporary)
   local _6: Int (temporary)
   local _7: Int (temporary)
-  local _8: Bool (temporary)
+  local _8: Boolean (temporary)
   local _9: &List<Int> (temporary)
   local _10 element: &Int (user)
   local _11: Int (temporary)

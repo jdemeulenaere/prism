@@ -11,7 +11,7 @@ compose composed skippable fun main::N(_1: &() -> Int, _2: Int, _3: Int): Unit @
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @2:1
@@ -71,7 +71,7 @@ compose composed skippable fun main::O(_1: (&() -> Int)?, _2: Int, _3: Int): Uni
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @3:1
@@ -120,9 +120,9 @@ compose composed skippable fun main::O(_1: (&() -> Int)?, _2: Int, _3: Int): Uni
     storage_dead _5 @3:1
     storage_dead _4 @3:1
     return @3:1
-compose composed fun main::P(_1: compose () -> Int, _2: Int, _3: Int): Unit @4:1
+compose composed fun main::P(_1: @Composable () -> Int, _2: Int, _3: Int): Unit @4:1
   local _0: Unit (return)
-  local _1 f: compose () -> Int (argument)
+  local _1 f: @Composable () -> Int (argument)
   local _2 $composer: Int (argument)
   local _3 $changed: Int (argument)
   local _4: Unit (temporary)
@@ -137,10 +137,10 @@ compose composed fun main::P(_1: compose () -> Int, _2: Int, _3: Int): Unit @4:1
   bb3:
     storage_dead _4 @4:1
     return @4:1
-compose composed skippable fun main::Q(_1: Int, _2: &(Int) -> Bool, _3: Int, _4: Int): Unit @5:1
+compose composed skippable fun main::Q(_1: Int, _2: &(Int) -> Boolean, _3: Int, _4: Int): Unit @5:1
   local _0: Unit (return)
   local _1 n: Int (argument)
-  local _2 f: &(Int) -> Bool (argument)
+  local _2 f: &(Int) -> Boolean (argument)
   local _3 $composer: Int (argument)
   local _4 $changed: Int (argument)
   local _5: Int (temporary)
@@ -152,7 +152,7 @@ compose composed skippable fun main::Q(_1: Int, _2: &(Int) -> Bool, _3: Int, _4:
   local _11: Int (temporary)
   local _12: Int (temporary)
   local _13: Int (temporary)
-  local _14: Bool (temporary)
+  local _14: Boolean (temporary)
   local _15: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @5:1
@@ -180,7 +180,7 @@ compose composed skippable fun main::Q(_1: Int, _2: &(Int) -> Bool, _3: Int, _4:
     _8 = bits copy _8 | copy _10 @5:1
     _11 = bits copy _4 >>> const 3 @5:1
     _11 = bits copy _11 & const 3 @5:1
-    _12 = call composer keep<&(Int) -> Bool>(copy _3, copy _2, copy _11) -> bb4 @5:1
+    _12 = call composer keep<&(Int) -> Boolean>(copy _3, copy _2, copy _11) -> bb4 @5:1
   bb4:
     _6 = bits copy _12 & const 3 @5:1
     _8 = bits copy _8 | copy _12 @5:1
@@ -258,13 +258,13 @@ closure main::Q#restart(_1: Int): Unit @5:1
   local _0: Unit (return)
   local _1 $composer: Int (argument)
   local _2 n: Int (temporary)
-  local _3 f: &(Int) -> Bool (temporary)
+  local _3 f: &(Int) -> Boolean (temporary)
   bb0:
     storage_live _2 @5:1
     storage_live _3 @5:1
     _2 = call composer kept_parameter 0<Int>(copy _1) -> bb1 @5:1
   bb1:
-    _3 = call composer kept_parameter 1<&(Int) -> Bool>(copy _1) -> bb2 @5:1
+    _3 = call composer kept_parameter 1<&(Int) -> Boolean>(copy _1) -> bb2 @5:1
   bb2:
     _0 = call compose main::Q(copy _2, copy _3, copy _1, const 11) -> bb3 @5:1
   bb3:

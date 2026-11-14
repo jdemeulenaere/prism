@@ -53,7 +53,7 @@ fn check_main(body: &Body) -> Result<(), CodegenError> {
         return Err(invalid(body, "it has type parameters"));
     }
     if body.is_compose {
-        return Err(invalid(body, "it is 'compose'"));
+        return Err(invalid(body, "it is '@Composable'"));
     }
     if body.argument_count > 0 {
         return Err(invalid(body, "it has parameters"));
@@ -107,7 +107,7 @@ mod tests {
             ("fun main(n: Int) {}\n", "it has parameters"),
             ("fun main(): Int = 0\n", "it returns 'Int'"),
             ("fun <T> main() {}\n", "it has type parameters"),
-            ("compose fun main() {}\n", "it is 'compose'"),
+            ("compose fun main() {}\n", "it is '@Composable'"),
             ("val main: Int = 1\n", "it is a top-level value"),
             ("fun Int.main() {}\n", "it is an extension"),
         ];

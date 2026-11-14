@@ -1069,7 +1069,7 @@ impl fmt::Display for Type {
         match self {
             Type::Int => write!(f, "Int"),
             Type::Float => write!(f, "Double"),
-            Type::Bool => write!(f, "Bool"),
+            Type::Bool => write!(f, "Boolean"),
             Type::Char => write!(f, "Char"),
             Type::String => write!(f, "String"),
             Type::Unit => write!(f, "Unit"),
@@ -1121,8 +1121,9 @@ fn render_function(
     render: impl Fn(&Type) -> String,
 ) -> String {
     let mut text = String::new();
+    // Kotlin's spelling, whichever the source wrote (D2 of `kotlin-spellings`).
     if is_compose {
-        text.push_str("compose ");
+        text.push_str("@Composable ");
     }
     let mut skipped = 0;
     if receiver {

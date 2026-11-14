@@ -1,6 +1,6 @@
 module main
-fun main::f(_1: String, _2: String?): Bool @2:1
-  local _0: Bool (return)
+fun main::f(_1: String, _2: String?): Boolean @2:1
+  local _0: Boolean (return)
   local _1 a: String (argument)
   local _2 b: String? (argument)
   local _3: (&String)? (temporary)

@@ -20,7 +20,7 @@ impl PrimKind {
         Some(match name {
             "Int" => PrimKind::Int,
             "Float" | "Double" => PrimKind::Float,
-            "Bool" => PrimKind::Bool,
+            "Bool" | "Boolean" => PrimKind::Bool,
             "Char" => PrimKind::Char,
             "String" => PrimKind::String,
             "Nothing" => PrimKind::Nothing,
@@ -32,7 +32,7 @@ impl PrimKind {
         match self {
             PrimKind::Int => "Int",
             PrimKind::Float => "Double",
-            PrimKind::Bool => "Bool",
+            PrimKind::Bool => "Boolean",
             PrimKind::Char => "Char",
             PrimKind::String => "String",
             PrimKind::Nothing => "Nothing",
@@ -406,7 +406,7 @@ impl fmt::Display for AbiType {
                 write!(
                     f,
                     "{}{}({}) -> {}",
-                    if *compose { "compose " } else { "" },
+                    if *compose { "@Composable " } else { "" },
                     receiver_text,
                     params.join(", "),
                     ret

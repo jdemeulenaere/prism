@@ -1,6 +1,6 @@
 module main
-fun main::short(_1: &String): Bool @3:1
-  local _0: Bool (return)
+fun main::short(_1: &String): Boolean @3:1
+  local _0: Boolean (return)
   local _1 s: &String (argument)
   bb0:
     _0 = const true @3:31
@@ -10,9 +10,9 @@ fun main::f(_1: Msg): String @4:1
   local _1 m: Msg (argument)
   local _2 s: String (user)
   local _3: &Msg (temporary)
-  local _4: Bool (temporary)
+  local _4: Boolean (temporary)
   local _5: Int (temporary)
-  local _6: Bool (temporary)
+  local _6: Boolean (temporary)
   local _7: &String (temporary)
   bb0:
     storage_live _4 @4:25

@@ -1,4 +1,4 @@
-error[E4005]: return type mismatch: expected 'Int', found 'Bool'
+error[E4005]: return type mismatch: expected 'Int', found 'Boolean'
   --> main.prism:3:25
     3 | fun step(i: Int): Int = true
       |                         ^

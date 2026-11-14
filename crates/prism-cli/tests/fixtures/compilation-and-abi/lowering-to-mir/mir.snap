@@ -1,18 +1,18 @@
 module main
-fun main::f(_1: User?, _2: Color, _3: Bool): Int @4:1
+fun main::f(_1: User?, _2: Color, _3: Boolean): Int @4:1
   local _0: Int (return)
   local _1 u: User? (argument)
   local _2 c: Color (argument)
-  local _3 ok: Bool (argument)
+  local _3 ok: Boolean (argument)
   local _4 total: Int (user, var)
   local _5: Int? (temporary)
   local _6: Int (temporary)
   local _7: Int (temporary)
-  local _8: Bool (temporary)
+  local _8: Boolean (temporary)
   local _9: Range (temporary)
   local _10: Int (temporary)
   local _11: Int (temporary)
-  local _12: Bool (temporary)
+  local _12: Boolean (temporary)
   local _13 i: Int (user)
   local _14: Int (temporary)
   local _15: Int (temporary)

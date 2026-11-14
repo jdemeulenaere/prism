@@ -6,13 +6,13 @@ fun <T> main::pass(_1: T): T @2:1
   bb0:
     _0 = move _1 @2:25
     return @2:1
-fun <T> main::pick(_1: T, _2: T, _3: Bool): T @3:1
+fun <T> main::pick(_1: T, _2: T, _3: Boolean): T @3:1
   local _0: T (return)
   local _1 a: T (argument)
   local _2 b: T (argument)
-  local _3 c: Bool (argument)
-  local _4: Bool (drop flag)
-  local _5: Bool (drop flag)
+  local _3 c: Boolean (argument)
+  local _4: Boolean (drop flag)
+  local _5: Boolean (drop flag)
   bb0:
     _4 = const true @3:1
     _5 = const true @3:1

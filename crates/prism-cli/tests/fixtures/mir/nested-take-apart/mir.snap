@@ -5,9 +5,9 @@ fun main::f(_1: Event): String @4:1
   local _2 name: String (user)
   local _3: User (temporary)
   local _4: String (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6: Int (temporary)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   local _8: Int (temporary)
   bb0:
     storage_live _5 @4:27

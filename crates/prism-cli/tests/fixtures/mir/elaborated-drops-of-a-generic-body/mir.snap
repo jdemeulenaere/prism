@@ -7,11 +7,11 @@ fun <T> main::pass(_1: T): T @2:1
     drop _1 -> bb1 @2:1
   bb1:
     return @2:1
-fun <T> main::pick(_1: T, _2: T, _3: Bool): T @3:1
+fun <T> main::pick(_1: T, _2: T, _3: Boolean): T @3:1
   local _0: T (return)
   local _1 a: T (argument)
   local _2 b: T (argument)
-  local _3 c: Bool (argument)
+  local _3 c: Boolean (argument)
   bb0:
     switch copy _3 [0 -> bb2, otherwise -> bb1] @3:44
   bb1:

@@ -1,0 +1,8 @@
+// expect: E4004
+// run: 1
+fun f(x: Bool, y: Boolean) {
+    x(1)
+    y(2)
+}
+
+fun main() { }

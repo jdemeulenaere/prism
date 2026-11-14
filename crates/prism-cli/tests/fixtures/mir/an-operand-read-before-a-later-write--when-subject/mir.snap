@@ -14,7 +14,7 @@ fun main::k(): Int @3:1
   local _0: Int (return)
   local _1 n: Int (user, var)
   local _2: Int (temporary)
-  local _3: Bool (temporary)
+  local _3: Boolean (temporary)
   local _4: Int (temporary)
   local _5: &mut Int (temporary)
   bb0:

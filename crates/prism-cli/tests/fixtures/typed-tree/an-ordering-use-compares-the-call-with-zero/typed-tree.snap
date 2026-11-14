@@ -11,10 +11,10 @@ fun main::Version.compareTo(this, other: &Version): Int @4:1
     field 0 major: Int @4:64
       deref: Version @4:64
         local %1 other: &Version @4:64
-fun main::f(a: Version, b: Version): Bool @6:1
+fun main::f(a: Version, b: Version): Boolean @6:1
   local %0 a: Version (parameter)
   local %1 b: Version (parameter)
-  binary <: Bool @6:39
+  binary <: Boolean @6:39
     call operator < main::Version.compareTo: Int @6:39
       receiver: borrow (receiver): &Version @6:39
         local %0 a: Version @6:39

@@ -20,10 +20,10 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 3. `Boolean`, and Kotlin's spellings in what the compiler prints (D2, D3)
 
-- [ ] 3.1 `Boolean` beside `Bool` in `TypeChecker::lower_type`, `is_primitive_name`, the built-in names of `check_type_parameter_names` and `PrimKind::from_name`; the library index's receiver key (`crates/prism-cli/src/library_index.rs`) is the printed name for both.
-- [ ] 3.2 Printers: `Boolean` and `@Composable ` in `Display` of `prism_typed_tree::Type`, of `AbiType` (`PrimKind::as_str`) and of the syntax tree's function types; the intrinsic catalog's texts (`crates/prism-typechecker/src/intrinsics.rs`); `E4008`'s message and help; the messages of the checker and the parser that spell `Bool` or `compose` in a type.
-- [ ] 3.3 Bless the snapshots of the existing fixtures (`PRISM_BLESS=1`) and check the diff mechanically: every changed line differs only by `Bool` to `Boolean`, a `compose` type prefix to `@Composable`, or the `E4008` wording. Update the Rust tests that assert printed text.
-- [ ] 3.4 Fixtures: `type-system` ("Boolean and Bool are one type", "Diagnostics name the boolean type Boolean", "Boolean as a type parameter name rejected"), `compose` ("A composable called outside a composable context"). Update the `E4008` row of the diagnostics catalog.
+- [x] 3.1 `Boolean` beside `Bool` in `TypeChecker::lower_type`, `is_primitive_name`, the built-in names of `check_type_parameter_names` and `PrimKind::from_name`; `prism_ast::canonical_type_name` gives the name both are printed and keyed by, used by the intrinsic catalog's receivers (`intrinsics::constructor_name`) and the library index (`crates/prism-cli/src/library_index.rs`).
+- [x] 3.2 Printers: `Boolean` and `@Composable ` in `Display` of `prism_typed_tree::Type`, of `AbiType` (`PrimKind::as_str`) and of the syntax tree's `Type` (canonical names, so its text is one for both spellings where it is hashed and compared); the intrinsic catalog's texts (`crates/prism-typechecker/src/intrinsics.rs`); `E4008`'s message and help; the messages that describe composability or spell `Bool` (`E6003`, the externals' and operators' rules, the operator helps).
+- [x] 3.3 Bless the snapshots of the existing fixtures (`PRISM_BLESS=1`) and check the diff mechanically: 89 files, 223 lines, every changed line differing only by `Bool` to `Boolean`, a `compose` type prefix to `@Composable`, or the `E4008` and `E6003` wording. Update the 22 Rust tests that assert printed text.
+- [x] 3.4 Fixtures: `type-system` ("Boolean and Bool are one type" executable, "Diagnostics name the boolean type Boolean" with its `stderr.snap`, "Boolean as a type parameter name rejected"), `compose` ("A composable called outside a composable context", with its `stderr.snap`). Update the `E4008` row of the diagnostics catalog.
 
 ## 4. `const val` (D9)
 

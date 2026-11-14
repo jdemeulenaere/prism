@@ -6,12 +6,12 @@ compose composed skippable fun main::C(_1: Int, _2: Int): Unit @4:1
   local _2 $changed: Int (argument)
   local _3 s: &MutableState<Int> (user)
   local _4: () -> MutableState<Int> (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6: MutableState<Int> (temporary)
   local _7: Unit (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @4:1

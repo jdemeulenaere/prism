@@ -157,7 +157,9 @@ fn receiver_name(ty: &AstType, type_parameters: &[&str]) -> ReceiverName {
         TypeKind::Named { name, .. } if type_parameters.contains(&name.as_str()) => {
             ReceiverName::Any
         }
-        TypeKind::Named { name, .. } => ReceiverName::Named(name.clone()),
+        TypeKind::Named { name, .. } => {
+            ReceiverName::Named(prism_ast::canonical_type_name(name).to_string())
+        }
         TypeKind::Nullable(_) => ReceiverName::Named("?".to_string()),
         TypeKind::Unit => ReceiverName::Named("Unit".to_string()),
         TypeKind::Function { .. } => ReceiverName::Named("->".to_string()),
@@ -175,7 +177,7 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
         }
         Type::Int => Some("Int".to_string()),
         Type::Float => Some("Double".to_string()),
-        Type::Bool => Some("Bool".to_string()),
+        Type::Bool => Some("Boolean".to_string()),
         Type::Char => Some("Char".to_string()),
         Type::String => Some("String".to_string()),
         Type::Unit => Some("Unit".to_string()),

@@ -6,10 +6,10 @@ struct main::Bag @3:1
 fun main::Bag.iterator(this): Int @5:1
   local %0 this: &Bag (receiver)
   literal 0: Int @5:36
-fun main::Bag.hasNext(this, cursor: &Int): Bool @6:1
+fun main::Bag.hasNext(this, cursor: &Int): Boolean @6:1
   local %0 this: &Bag (receiver)
   local %1 cursor: &Int (parameter)
-  binary <: Bool @6:48
+  binary <: Boolean @6:48
     deref: Int @6:48
       local %1 cursor: &Int @6:48
     call builtin size<Item>: Int @6:57

@@ -3,7 +3,7 @@ fun app/main::main(): Unit @7:1
   local _0: Unit (return)
   local _1: Int (temporary)
   local _2: Unit (temporary)
-  local _3: Bool (temporary)
+  local _3: Boolean (temporary)
   local _4: Unit (temporary)
   bb0:
     storage_live _1 @8:13
@@ -15,7 +15,7 @@ fun app/main::main(): Unit @7:1
     storage_dead _2 @8:5
     storage_dead _1 @8:5
     storage_live _3 @9:13
-    _3 = call lib/box::keep<Bool>(const true) -> bb3 @9:13
+    _3 = call lib/box::keep<Boolean>(const true) -> bb3 @9:13
   bb3:
     storage_live _4 @9:5
     _4 = call builtin println(move _3) -> bb4 @9:5

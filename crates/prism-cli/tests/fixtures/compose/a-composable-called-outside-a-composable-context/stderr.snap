@@ -1,0 +1,5 @@
+error[E4008]: composable function 'A' can only be invoked within a composable context (inside a '@Composable' function, getter or lambda)
+  --> main.prism:5:11
+    5 | fun f() { A() }
+      |           ^
+   = help: mark the caller '@Composable', or invoke within a composable function or lambda

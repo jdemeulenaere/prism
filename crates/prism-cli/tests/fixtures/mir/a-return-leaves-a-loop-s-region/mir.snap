@@ -7,9 +7,9 @@ compose fun main::A(): Unit @2:1
 compose fun main::F(_1: Int): Unit @4:1
   local _0: Unit (return)
   local _1 n: Int (argument)
-  local _2: Bool (temporary)
+  local _2: Boolean (temporary)
   local _3: Unit (temporary)
-  local _4: Bool (temporary)
+  local _4: Boolean (temporary)
   bb0:
     group_start g0 /* loop 0 */ @5:5
     goto -> bb1 @5:5

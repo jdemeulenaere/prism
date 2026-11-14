@@ -217,7 +217,7 @@ impl TypeChecker {
             return report(
                 self,
                 format!(
-                    "'{}' cannot be a 'compose fun': operators are not composable",
+                    "'{}' cannot be a '@Composable fun': operators are not composable",
                     f.name
                 ),
                 None,
@@ -339,7 +339,7 @@ impl TypeChecker {
                     "takes the indices and then the value, two or more parameters".to_string()
                 }
                 Convention::Equals => format!(
-                    "takes one parameter of type '&{}', as in 'operator fun {}.equals(other: &{}): Bool'",
+                    "takes one parameter of type '&{}', as in 'operator fun {}.equals(other: &{}): Boolean'",
                     receiver_ty, receiver_ty, receiver_ty
                 ),
                 Convention::HasNext => {
@@ -397,7 +397,7 @@ impl TypeChecker {
             Convention::Equals | Convention::Contains | Convention::HasNext
                 if result != &Type::Bool =>
             {
-                Some("returns 'Bool'".to_string())
+                Some("returns 'Boolean'".to_string())
             }
             Convention::Set if result != &Type::Unit => Some("returns 'Unit'".to_string()),
             Convention::Iterator => result.reference_outside_functions().map(|_| {
@@ -1334,7 +1334,7 @@ impl TypeChecker {
                             &right_ty,
                             "contains",
                             format!(
-                                "operator fun {}.contains(element: &{}): Bool",
+                                "operator fun {}.contains(element: &{}): Boolean",
                                 right_ty, left_ty
                             ),
                             format!("{}?.contains({})", right, left),
@@ -2527,7 +2527,7 @@ impl TypeChecker {
             let mut needs = Vec::new();
             if !has_next_agrees {
                 needs.push(format!(
-                    "'operator fun {}.hasNext(cursor: &{}): Bool'",
+                    "'operator fun {}.hasNext(cursor: &{}): Boolean'",
                     collection, cursor
                 ));
             }

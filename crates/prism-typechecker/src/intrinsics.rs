@@ -98,7 +98,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "structurallyEqual",
         BuiltinFunction::StructurallyEqual,
-        "public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Bool",
+        "public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Boolean",
         false,
     ),
     entry(
@@ -123,7 +123,7 @@ pub const CATALOG: &[Intrinsic] = &[
         Some("List"),
         "contains",
         BuiltinFunction::ListContains,
-        "public intrinsic operator fun <T> List<T>.contains(element: &T): Bool",
+        "public intrinsic operator fun <T> List<T>.contains(element: &T): Boolean",
         true,
     ),
     entry(
@@ -198,7 +198,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "key",
         BuiltinFunction::Key,
-        "public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit",
+        "public intrinsic compose fun key(value: Int, content: @Composable () -> Unit): Unit",
         false,
     ),
     // A replaced value kept for the compositions that read it (D13 of `library-state`): the
@@ -236,8 +236,7 @@ pub fn lookup(module: &str, receiver: Option<&str>, name: &str) -> Option<&'stat
 /// `Float` spelled `Double`, the name the catalog uses.
 pub fn constructor_name(ty: &Type) -> Option<&str> {
     match &ty.kind {
-        TypeKind::Named { name, .. } if name == "Float" => Some("Double"),
-        TypeKind::Named { name, .. } => Some(name),
+        TypeKind::Named { name, .. } => Some(prism_ast::canonical_type_name(name)),
         _ => None,
     }
 }

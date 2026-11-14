@@ -1,7 +1,7 @@
 module main
-fun main::f(_1: Bool): Unit @2:1
+fun main::f(_1: Boolean): Unit @2:1
   local _0: Unit (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (user)
   bb0:
     switch copy _1 [0 -> bb2, otherwise -> bb1] @3:9
@@ -17,9 +17,9 @@ fun main::f(_1: Bool): Unit @2:1
   bb4:
     _0 = const () @2:16
     return @2:1
-fun main::g(_1: Bool): Unit @7:1
+fun main::g(_1: Boolean): Unit @7:1
   local _0: Unit (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (user)
   bb0:
     goto -> bb1 @8:5

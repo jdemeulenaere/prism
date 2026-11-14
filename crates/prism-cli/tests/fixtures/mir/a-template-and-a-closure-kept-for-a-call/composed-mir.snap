@@ -15,7 +15,7 @@ compose composed skippable fun main::Button(_1: &String, _2: &() -> Unit, _3: In
   local _11: Int (temporary)
   local _12: Int (temporary)
   local _13: Int (temporary)
-  local _14: Bool (temporary)
+  local _14: Boolean (temporary)
   local _15: (Int) -> Unit (temporary)
   bb0:
     storage_live _5 @3:1
@@ -92,7 +92,7 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int, _3: Int): Unit @4:
   local _12: Int (temporary)
   local _13: Int (temporary)
   local _14: Int (temporary)
-  local _15: Bool (temporary)
+  local _15: Boolean (temporary)
   local _16: (Int) -> Unit (temporary)
   bb0:
     storage_live _9 @4:1

@@ -7,7 +7,7 @@ fun main::f(): Int @2:1
   local _4: &mut Int (temporary)
   local _5: Int (temporary)
   local _6: Int (temporary)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   bb0:
     storage_live _1 @3:5
     _1 = const 1 @3:13

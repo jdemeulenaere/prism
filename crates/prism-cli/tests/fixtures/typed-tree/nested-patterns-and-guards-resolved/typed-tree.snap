@@ -21,7 +21,7 @@ fun main::f(e: Event): Int @4:1
         pattern struct main::Point
           pattern binding %1 x (copy): Int
           pattern wildcard
-      guard: binary >: Bool @4:99
+      guard: binary >: Boolean @4:99
         local %1 x: Int @4:99
         literal 1: Int @4:103
       body: copy: Int @4:108

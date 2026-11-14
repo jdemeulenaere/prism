@@ -10,9 +10,9 @@ fun main::g(_1: Two): String @8:1
   local _7: Inner (temporary)
   local _8: Inner (temporary)
   local _9: Inner (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: Int (temporary)
-  local _12: Bool (temporary)
+  local _12: Boolean (temporary)
   local _13: Int (temporary)
   bb0:
     storage_live _10 @8:25

@@ -1,7 +1,7 @@
 module main
-fun main::f(_1: Bool): Int @2:1
+fun main::f(_1: Boolean): Int @2:1
   local _0: Int (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (user)
   bb0:
     storage_live _2 @2:23

@@ -5,8 +5,8 @@ fun main::Bag.iterator(_1: &Bag): Int @5:1
   bb0:
     _0 = const 0 @5:36
     return @5:1
-fun main::Bag.hasNext(_1: &Bag, _2: &Int): Bool @6:1
-  local _0: Bool (return)
+fun main::Bag.hasNext(_1: &Bag, _2: &Int): Boolean @6:1
+  local _0: Boolean (return)
   local _1 this: &Bag (argument)
   local _2 cursor: &Int (argument)
   local _3: Int (temporary)
@@ -60,7 +60,7 @@ fun main::f(_1: &Bag): Unit @13:1
   local _2: &Bag (temporary)
   local _3: Int (temporary)
   local _4: &Bag (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6: &Bag (temporary)
   local _7: &Int (temporary)
   local _8 item: &Item (user)
@@ -68,7 +68,7 @@ fun main::f(_1: &Bag): Unit @13:1
   local _10: &mut Int (temporary)
   local _11: Int (access record)
   local _12: Int (access record)
-  local _13: Bool (temporary)
+  local _13: Boolean (temporary)
   local _14: &String (temporary)
   local _15: String (temporary)
   local _16: &String (temporary)

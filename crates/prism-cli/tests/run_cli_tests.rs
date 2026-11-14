@@ -1147,7 +1147,7 @@ fn dumping_the_instances_of_a_program() {
     assert_eq!(
         headers,
         [
-            "fun lib/box::keep<Bool>(_1: Bool): Bool @2:1",
+            "fun lib/box::keep<Boolean>(_1: Boolean): Boolean @2:1",
             "fun lib/box::keep<Int>(_1: Int): Int @2:1"
         ]
     );

@@ -1032,7 +1032,7 @@ impl TypeChecker {
                 let problem = match name {
                     _ if repeated => Some(format!("'@{}' is written twice", name)),
                     prism_ast::EXPLICIT_GROUPS_ANNOTATION if !compose_function => Some(format!(
-                        "'@{}' applies only to a composable function ('compose fun')",
+                        "'@{}' applies only to a composable function ('@Composable fun')",
                         name
                     )),
                     prism_ast::KEEPER_ANNOTATION
@@ -1697,7 +1697,7 @@ impl TypeChecker {
                 match name.as_str() {
                     "Int" => return Type::Int,
                     "Float" | "Double" => return Type::Float,
-                    "Bool" => return Type::Bool,
+                    "Bool" | "Boolean" => return Type::Bool,
                     "Char" => return Type::Char,
                     "String" => return Type::String,
                     "Unit" => return Type::Unit,
@@ -1803,8 +1803,8 @@ impl TypeChecker {
     /// type the lowering fixes, with `E4010` (D12 of `generics`).
     fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
-            "Int", "Float", "Double", "Bool", "Char", "String", "Unit", "Nothing", "Heap", "List",
-            "Rc",
+            "Int", "Float", "Double", "Bool", "Boolean", "Char", "String", "Unit", "Nothing",
+            "Heap", "List", "Rc",
         ];
         let mut seen = HashSet::new();
         for parameter in parameters {
@@ -3295,7 +3295,7 @@ impl TypeChecker {
         }
         if f.is_compose {
             broken.push((
-                "is 'compose'",
+                "is composable",
                 "declare a plain external and a composable calling it",
             ));
         }
@@ -12640,7 +12640,7 @@ fn type_parameter_operator_help(op: BinaryOp, left: &Type, right: &Type) -> Opti
 fn is_primitive_name(name: &str) -> bool {
     matches!(
         name,
-        "Int" | "Float" | "Double" | "Bool" | "Char" | "String" | "Unit" | "Nothing"
+        "Int" | "Float" | "Double" | "Bool" | "Boolean" | "Char" | "String" | "Unit" | "Nothing"
     )
 }
 

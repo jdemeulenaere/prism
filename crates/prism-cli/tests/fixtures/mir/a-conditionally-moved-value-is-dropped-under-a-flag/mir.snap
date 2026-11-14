@@ -7,9 +7,9 @@ fun main::take(_1: String): Unit @2:1
     drop _1 -> bb1 @2:1
   bb1:
     return @2:1
-fun main::f(_1: Bool, _2: String): Unit @3:1
+fun main::f(_1: Boolean, _2: String): Unit @3:1
   local _0: Unit (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (argument)
   local _3: String (temporary)
   local _4: Unit (temporary)

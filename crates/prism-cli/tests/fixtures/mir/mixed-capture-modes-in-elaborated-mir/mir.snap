@@ -9,7 +9,7 @@ fun main::f(): Int @3:1
   local _0: Int (return)
   local _1 count: Int (user, var)
   local _2 h: () -> Int (user, var)
-  local _3: Bool (temporary)
+  local _3: Boolean (temporary)
   local _4 s: String (user)
   local _5: () -> Int (temporary)
   local _6: Int (temporary)

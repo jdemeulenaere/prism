@@ -275,7 +275,7 @@ mod tests {
         let prism_abi::ExportedSymbol::Function { params, .. } = &compose_abi.symbols[0] else {
             panic!("Expected exported function");
         };
-        assert_eq!(params[0].ty.to_string(), "compose () -> Unit");
+        assert_eq!(params[0].ty.to_string(), "@Composable () -> Unit");
         // The compose flag is part of the call contract, so it is part of the ABI.
         assert_ne!(compose_abi.abi_hash, plain_abi.abi_hash);
     }

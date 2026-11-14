@@ -1,7 +1,7 @@
 module main
 struct main::Todo @2:1
   field 0 val title: String
-  field 1 var done: Bool
+  field 1 var done: Boolean
 struct main::Button @4:1
   field 0 val onClick: () -> Unit
 fun main::f(t: Rc<Todo>, c: &Rc<Todo>): Button @6:1
@@ -11,11 +11,11 @@ fun main::f(t: Rc<Todo>, c: &Rc<Todo>): Button @6:1
     field onClick: closure () captures [share %0 t, share %1 *c] (owning: stored in a field here @6:51): () -> Unit @6:51
       block: Unit @6:53
         assign @6:53
-          target: field 1 done: Bool @6:53
+          target: field 1 done: Boolean @6:53
             deref: Todo @6:53
               local %0 t: Rc<Todo> @6:53
-          value: copy: Bool @6:62
-            field 1 done: Bool @6:62
+          value: copy: Boolean @6:62
+            field 1 done: Boolean @6:62
               deref: Todo @6:62
                 deref: Rc<Todo> @6:62
                   local %1 c: &Rc<Todo> @6:62

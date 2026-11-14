@@ -10,9 +10,9 @@ compose fun main::F(_1: Int): Unit @3:1
   local _2: Range (temporary)
   local _3: Int (temporary)
   local _4: Int (temporary)
-  local _5: Bool (temporary)
+  local _5: Boolean (temporary)
   local _6 i: Int (user)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   local _8: Unit (temporary)
   bb0:
     group_start g0 /* loop 0, continued */ @3:25

@@ -1,6 +1,6 @@
 module main
-fun main::check(_1: &String): Bool @2:1
-  local _0: Bool (return)
+fun main::check(_1: &String): Boolean @2:1
+  local _0: Boolean (return)
   local _1 s: &String (argument)
   bb0:
     _0 = const true @2:31
@@ -17,7 +17,7 @@ fun main::g(): Unit @4:1
     return @4:1
 fun main::f(): Unit @5:1
   local _0: Unit (return)
-  local _1: Bool (temporary)
+  local _1: Boolean (temporary)
   local _2: &String (temporary)
   local _3: String (temporary)
   local _4: Unit (temporary)

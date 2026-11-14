@@ -7,7 +7,7 @@ fun main::sum(_1: &Bag): Int @7:1
   local _4: Int (access record)
   local _5: Int (temporary)
   local _6: Int (temporary)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   local _8: &List<Int> (temporary)
   local _9 x: &Int (user)
   bb0:
@@ -62,7 +62,7 @@ fun main::main(): Unit @12:1
   local _4: Range (temporary)
   local _5: Int (temporary)
   local _6: Int (temporary)
-  local _7: Bool (temporary)
+  local _7: Boolean (temporary)
   local _8 i: Int (user)
   local _9: Unit (temporary)
   local _10: Int (temporary)

@@ -123,7 +123,7 @@ fn the_member_modules_declare_members_of_built_in_types() {
             // `List<T>` without its type arguments.
             let receiver = receiver.split('<').next().unwrap_or_default().to_string();
             assert!(
-                ["Int", "Double", "Bool", "Char", "String", "List"].contains(&receiver.as_str()),
+                ["Int", "Double", "Boolean", "Char", "String", "List"].contains(&receiver.as_str()),
                 "{} declares a member of '{}', which is not a built-in type",
                 module,
                 receiver
@@ -166,7 +166,7 @@ fn declarations_of_the_core_module() {
         "public fun Int.toString(): String",
         "public intrinsic val String.length: Int",
         "public intrinsic val <T> List<T>.size: Int",
-        "public fun <T> List<T>.isEmpty(): Bool",
+        "public fun <T> List<T>.isEmpty(): Boolean",
         "public val <T> List<T>.indices: Range",
         "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
         // standard-library: "Conversions in the ABI of the core module".
@@ -339,12 +339,12 @@ fn signatures_of_the_compose_module() {
         .filter_map(prism_abi::ExportedSymbol::declaration_text)
         .collect();
     for expected in [
-        "@DrivesComposition public fun composition(content: compose () -> Unit): Composition",
-        "@DrivesComposition public fun Composition.setContent(content: compose () -> Unit): Unit",
-        "@DrivesComposition public fun Composition.recompose(): Bool",
+        "@DrivesComposition public fun composition(content: @Composable () -> Unit): Composition",
+        "@DrivesComposition public fun Composition.setContent(content: @Composable () -> Unit): Unit",
+        "@DrivesComposition public fun Composition.recompose(): Boolean",
         "public fun Composition.dump(): String",
         "public intrinsic compose fun <T> remember(calculation: () -> T): T",
-        "public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit",
+        "public intrinsic compose fun key(value: Int, content: @Composable () -> Unit): Unit",
         "public intrinsic compose fun currentComposer(): Int",
         "public compose fun currentRecomposeScope(): RecomposeScope",
         "public fun RecomposeScope.invalidate(): Unit",
@@ -610,7 +610,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         &[
             ("weight", "Double", offset_of!(ParentDataMirror, weight)),
             ("alignment", "Int", offset_of!(ParentDataMirror, alignment)),
-            ("fill", "Bool", offset_of!(ParentDataMirror, fill)),
+            ("fill", "Boolean", offset_of!(ParentDataMirror, fill)),
         ],
     );
     expect(
@@ -688,7 +688,7 @@ fn the_public_ui_declarations() {
         .expect("runApp is exported");
     assert_eq!(
         run_app.0.declaration_text().unwrap(),
-        "@DrivesComposition public fun runApp(title: &String, width: Int, height: Int, content: compose () -> Unit): Unit"
+        "@DrivesComposition public fun runApp(title: &String, width: Int, height: Int, content: @Composable () -> Unit): Unit"
     );
     let defaults: Vec<bool> = run_app.1.iter().map(|p| p.default.is_some()).collect();
     assert_eq!(defaults, [true, true, true, false]);
@@ -781,11 +781,11 @@ fn the_toolkit_s_handler_parameters_in_the_abi() {
         ("public fun Modifier.clickable(", "onClick: &() -> Unit"),
         (
             "public compose fun Checkbox(",
-            "onCheckedChange: &(Bool) -> Unit",
+            "onCheckedChange: &(Boolean) -> Unit",
         ),
         (
             "public fun Modifier.toggleable(",
-            "onValueChange: &(Bool) -> Unit",
+            "onValueChange: &(Boolean) -> Unit",
         ),
         (
             "public compose fun TextField(",

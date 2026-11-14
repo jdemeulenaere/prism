@@ -2102,8 +2102,8 @@ fn a_hook_instance_requested_inside_a_generic() {
     );
     let explanation = workspace.explain("app/main.prism");
     for line in [
-        "instantiate app/main::wrap<Bool>",
-        "instantiate app/main::Owned.drop<Bool>",
+        "instantiate app/main::wrap<Boolean>",
+        "instantiate app/main::Owned.drop<Boolean>",
     ] {
         assert!(
             explanation.contains(&line.to_string()),

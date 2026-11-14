@@ -146,7 +146,7 @@ fn calls_of_own_and_imported_generics_are_roots() {
     let summary = summarize(&file);
     assert_eq!(
         shown(&summary.roots),
-        ["main::keep<Int>", "main::keep<Bool>"]
+        ["main::keep<Int>", "main::keep<Boolean>"]
     );
     assert_eq!(summary.generics.len(), 1);
     assert!(summary.generics[0].calls.is_empty());
@@ -195,7 +195,7 @@ fn a_default_generators_call_counts_for_its_generic() {
     let summary = summarize(&file);
     assert_eq!(
         shown(&summary.roots),
-        ["main::pad#default(y)<Bool>", "main::pad<Bool>"]
+        ["main::pad#default(y)<Boolean>", "main::pad<Boolean>"]
     );
     let pad = &summary.generics[1];
     assert!(pad.calls.is_empty());

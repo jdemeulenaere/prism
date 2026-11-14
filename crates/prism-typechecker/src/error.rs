@@ -178,7 +178,7 @@ pub enum TypeError {
         span: Span,
     },
 
-    /// E4008: Invoking a composable function (`compose fun`) outside a composable context.
+    /// E4008: Invoking a composable function (`@Composable fun`) outside a composable context.
     /// `in_default` when the call is in a parameter's default value, which is never a
     /// composable context (D17 of `compose-transform`).
     InvalidComposeContext {
@@ -998,7 +998,7 @@ impl TypeError {
             }
             TypeError::InvalidComposeContext { callee, .. } => {
                 format!(
-                    "composable function '{}' can only be invoked within a composable context (inside a 'compose fun' or composable closure)",
+                    "composable function '{}' can only be invoked within a composable context (inside a '@Composable' function, getter or lambda)",
                     callee
                 )
             }

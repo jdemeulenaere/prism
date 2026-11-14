@@ -16,7 +16,7 @@ fun main::f(_1: String?): Int @3:1
   local _6: &String? (temporary)
   local _7: Int (temporary)
   local _8: Int (temporary)
-  local _9: Bool (drop flag)
+  local _9: Boolean (drop flag)
   bb0:
     _9 = const false @3:1
     storage_live _2 @3:32

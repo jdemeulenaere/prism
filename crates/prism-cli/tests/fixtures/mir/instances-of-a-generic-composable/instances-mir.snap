@@ -1,6 +1,6 @@
-compose composed skippable fun main::Show<Bool>(_1: Bool, _2: Int, _3: Int): Unit @4:1
+compose composed skippable fun main::Show<Boolean>(_1: Boolean, _2: Int, _3: Int): Unit @4:1
   local _0: Unit (return)
-  local _1 x: Bool (argument)
+  local _1 x: Boolean (argument)
   local _2 $composer: Int (argument)
   local _3 $changed: Int (argument)
   local _4: Int (temporary)
@@ -9,7 +9,7 @@ compose composed skippable fun main::Show<Bool>(_1: Bool, _2: Int, _3: Int): Uni
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @4:1
@@ -22,13 +22,13 @@ compose composed skippable fun main::Show<Bool>(_1: Bool, _2: Int, _3: Int): Uni
     storage_live _11 @4:1
     _5 = call composer start_restart_group key 0xfc865c0f29a67d20 /* body main::Show */(copy _2) -> bb2 @4:1
   bb1:
-    _11 = closure main::Show<Bool>#restart [] @4:1
+    _11 = closure main::Show<Boolean>#restart [] @4:1
     _5 = call composer end_restart_group(copy _2, move _11) -> bb10 @4:1
   bb2:
     _6 = const 0 @4:1
     _7 = bits copy _3 >>> const 1 @4:1
     _7 = bits copy _7 & const 3 @4:1
-    _8 = call composer keep<Bool>(copy _2, copy _1, copy _7) -> bb3 @4:1
+    _8 = call composer keep<Boolean>(copy _2, copy _1, copy _7) -> bb3 @4:1
   bb3:
     _4 = bits copy _8 & const 3 @4:1
     _6 = bits copy _6 | copy _8 @4:1
@@ -58,15 +58,15 @@ compose composed skippable fun main::Show<Bool>(_1: Bool, _2: Int, _3: Int): Uni
     storage_dead _5 @4:1
     storage_dead _4 @4:1
     return @4:1
-closure main::Show<Bool>#restart(_1: Int): Unit @4:1
+closure main::Show<Boolean>#restart(_1: Int): Unit @4:1
   local _0: Unit (return)
   local _1 $composer: Int (argument)
-  local _2 x: Bool (temporary)
+  local _2 x: Boolean (temporary)
   bb0:
     storage_live _2 @4:1
-    _2 = call composer kept_parameter 0<Bool>(copy _1) -> bb1 @4:1
+    _2 = call composer kept_parameter 0<Boolean>(copy _1) -> bb1 @4:1
   bb1:
-    _0 = call compose main::Show<Bool>(copy _2, copy _1, const 3) -> bb2 @4:1
+    _0 = call compose main::Show<Boolean>(copy _2, copy _1, const 3) -> bb2 @4:1
   bb2:
     storage_dead _2 @4:1
     return @4:1
@@ -81,7 +81,7 @@ compose composed skippable fun main::Show<Int>(_1: Int, _2: Int, _3: Int): Unit 
   local _7: Int (temporary)
   local _8: Int (temporary)
   local _9: Int (temporary)
-  local _10: Bool (temporary)
+  local _10: Boolean (temporary)
   local _11: (Int) -> Unit (temporary)
   bb0:
     storage_live _4 @4:1

@@ -9,9 +9,9 @@ fun main::log(): Unit @4:1
   bb0:
     _0 = const () @4:11
     return @4:1
-compose fun main::V(_1: Bool): Unit @6:1
+compose fun main::V(_1: Boolean): Unit @6:1
   local _0: Unit (return)
-  local _1 on: Bool (argument)
+  local _1 on: Boolean (argument)
   local _2: Unit (temporary)
   local _3: Unit (temporary)
   bb0:

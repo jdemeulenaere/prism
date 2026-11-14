@@ -122,13 +122,13 @@ import enum prism/compose/ui::ModifierElement : Copy
   variant 1 Padding(Int, Int, Int, Int)
   variant 2 Size(Int, Int)
   variant 3 DefaultMinSize(Int, Int)
-  variant 4 FillMax(Bool, Bool, Double)
-  variant 5 Weight(Double, Bool)
+  variant 4 FillMax(Boolean, Boolean, Double)
+  variant 5 Weight(Double, Boolean)
   variant 6 Align(Alignment)
   variant 7 Background(Color, Shape)
   variant 8 Border(Int, Color, Shape)
-  variant 9 Clickable(HandlerId, Bool, Int)
-  variant 10 Toggleable(HandlerId, Bool, Bool, Int)
+  variant 9 Clickable(HandlerId, Boolean, Int)
+  variant 10 Toggleable(HandlerId, Boolean, Boolean, Int)
   variant 11 TextFieldFrame(Color, Color)
   variant 12 Offset(Int, Int)
   variant 13 LayoutModifier(HandlerId)
@@ -146,7 +146,7 @@ import struct prism/compose/ui::NodeId : Copy
 import struct prism/compose/ui::ParentData : Copy
   field 0 val weight: Double
   field 1 val alignment: Int
-  field 2 val fill: Bool
+  field 2 val fill: Boolean
 import struct prism/compose/ui::Placeable : Copy
   field 0 val node: Int
   field 1 val element: Int
@@ -212,7 +212,7 @@ compose fun main::Counter(): Unit @10:1
               temporary: Int @12:91
                 literal 8: Int @12:91
         argument horizontalAlignment: default
-        argument content: closure compose (%1 this) captures [borrow %0 *c]: compose ColumnScope.() -> Unit @12:98
+        argument content: closure compose (%1 this) captures [borrow %0 *c]: @Composable ColumnScope.() -> Unit @12:98
           block: Unit @13:9
             expression @13:9
               call compose prism/compose/material3::Text: Unit @13:9
@@ -256,7 +256,7 @@ compose fun main::Counter(): Unit @10:1
                 argument enabled: default
                 argument shape: default
                 argument colors: default
-                argument content: closure compose (%3 this): compose RowScope.() -> Unit @14:44
+                argument content: closure compose (%3 this): @Composable RowScope.() -> Unit @14:44
                   block: Unit @14:46
                     expression @14:46
                       call compose prism/compose/material3::Text: Unit @14:46
@@ -274,7 +274,7 @@ fun main::main(): Unit @17:1
         argument title: default
         argument width: literal 400: Int @17:29
         argument height: literal 300: Int @17:43
-        argument content: closure compose (): compose () -> Unit @17:48
+        argument content: closure compose (): @Composable () -> Unit @17:48
           block: Unit @17:50
             expression @17:50
               call compose main::Counter: Unit @17:50

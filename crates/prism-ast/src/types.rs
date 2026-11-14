@@ -30,6 +30,17 @@ pub enum TypeKind {
     },
 }
 
+/// The name the compiler prints and keys a built-in type by, for a name the source may write
+/// (D3 of `kotlin-spellings`): `Boolean` for `Bool`, `Double` for `Float`, and any other name
+/// itself. The two spellings of each are one type.
+pub fn canonical_type_name(name: &str) -> &str {
+    match name {
+        "Bool" => "Boolean",
+        "Float" => "Double",
+        other => other,
+    }
+}
+
 /// How a callee may keep the function value given for a parameter of function type: plain
 /// (it keeps nothing) or `escaping` (it may keep it anywhere).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
@@ -174,8 +185,10 @@ impl Type {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
+            // A built-in type prints under one name, whichever the source wrote (D2 and D3 of
+            // `kotlin-spellings`): this text is hashed and compared, and shown in messages.
             TypeKind::Named { name, type_args } => {
-                write!(f, "{}", name)?;
+                write!(f, "{}", canonical_type_name(name))?;
                 if !type_args.is_empty() {
                     write!(f, "<")?;
                     for (i, arg) in type_args.iter().enumerate() {
@@ -218,8 +231,9 @@ impl fmt::Display for Type {
                 parameter_kinds,
                 return_type,
             } => {
+                // Kotlin's spelling, whichever the source wrote (D2 of `kotlin-spellings`).
                 if *is_compose {
-                    write!(f, "compose ")?;
+                    write!(f, "@Composable ")?;
                 }
                 if let Some(receiver) = receiver {
                     if receiver.mutable {

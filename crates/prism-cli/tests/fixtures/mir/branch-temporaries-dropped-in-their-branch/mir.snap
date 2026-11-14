@@ -10,9 +10,9 @@ fun main::make(): String @3:1
   bb0:
     _0 = const "x" @3:22
     return @3:1
-fun main::f(_1: Bool): Int @4:1
+fun main::f(_1: Boolean): Int @4:1
   local _0: Int (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2: &String (temporary)
   local _3: String (temporary)
   bb0:

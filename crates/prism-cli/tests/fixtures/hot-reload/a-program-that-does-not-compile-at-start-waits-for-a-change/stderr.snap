@@ -1,4 +1,4 @@
-error[E4002]: type mismatch: expected 'Int', found 'Bool'
+error[E4002]: type mismatch: expected 'Int', found 'Boolean'
   --> main.prism:1:27
     1 | fun main() { val x: Int = true }
       |                           ^

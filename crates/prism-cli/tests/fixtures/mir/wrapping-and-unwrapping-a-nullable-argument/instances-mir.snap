@@ -4,7 +4,7 @@ fun main::first<Int?>(_1: Int?, _2: Int?): Int? @6:1
   local _2 c: Int? (argument)
   local _3: Int? (temporary)
   local _4: Int (temporary)
-  local _5: Bool (drop flag)
+  local _5: Boolean (drop flag)
   bb0:
     _5 = const true @6:1
     storage_live _3 @6:33

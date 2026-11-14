@@ -94,7 +94,7 @@ fn remember_with_two_keys() {
     assert_eq!(count("keep"), 2, "{:?}", operations);
     assert_eq!(count("changed"), 2, "{:?}", operations);
     let dump = file.dump();
-    assert!(dump.contains("composer changed<Bool>"), "{}", dump);
+    assert!(dump.contains("composer changed<Boolean>"), "{}", dump);
     assert!(dump.contains("remembered<Int>"), "{}", dump);
     assert!(dump.contains("set_slot<Int>"), "{}", dump);
     assert!(

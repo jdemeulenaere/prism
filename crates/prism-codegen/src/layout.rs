@@ -1006,8 +1006,8 @@ mod tests {
              \x20 payload Int at 8\n\
              nullable String? (size 40, align 8, tag u8 at 0)\n\
              \x20 payload String at 8\n\
-             struct main::Box<Bool> (size 1, align 1)\n\
-             \x20 v: Bool at 0\n"
+             struct main::Box<Boolean> (size 1, align 1)\n\
+             \x20 v: Boolean at 0\n"
         );
     }
 }

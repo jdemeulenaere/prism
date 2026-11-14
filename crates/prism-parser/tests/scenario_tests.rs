@@ -2224,7 +2224,7 @@ fn field_defaults_parse() {
                 None,
                 false,
                 "done",
-                "MutableState<Bool>",
+                "MutableState<Boolean>",
                 Some("mutableStateOf(false)")
             ),
             field(None, false, "title", "String", None),

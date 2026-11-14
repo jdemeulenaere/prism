@@ -4,12 +4,12 @@ fun main::next(): Int @2:1
   bb0:
     _0 = const 0 @2:19
     return @2:1
-fun main::f(_1: Bool): Unit @3:1
+fun main::f(_1: Boolean): Unit @3:1
   local _0: Unit (return)
-  local _1 c: Bool (argument)
+  local _1 c: Boolean (argument)
   local _2 s: String (user)
   local _3 x: Int (user)
-  local _4: Bool (temporary)
+  local _4: Boolean (temporary)
   bb0:
     goto -> bb1 @3:18
   bb1:

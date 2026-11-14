@@ -2185,7 +2185,7 @@ mod tests {
         assert!(
             found
                 .iter()
-                .any(|v| v.contains("has type Heap<Bool>, but its operand implies Heap<Int>")),
+                .any(|v| v.contains("has type Heap<Boolean>, but its operand implies Heap<Int>")),
             "{:?}",
             found
         );

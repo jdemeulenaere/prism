@@ -6,7 +6,7 @@ fun main::g(_1: String?, _2: String): Int @2:1
   local _3: (&String)? (temporary)
   local _4: Int (temporary)
   local _5: &String (temporary)
-  local _6: Bool (temporary)
+  local _6: Boolean (temporary)
   local _7: (&String)? (temporary)
   local _8: &String (temporary)
   bb0:

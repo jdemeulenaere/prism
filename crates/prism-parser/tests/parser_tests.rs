@@ -1249,8 +1249,8 @@ mod tests {
             shown,
             [
                 "() -> Unit",
-                "compose () -> Unit",
-                "compose (Int) -> Unit",
+                "@Composable () -> Unit",
+                "@Composable (Int) -> Unit",
                 "(Int) -> (Int) -> Int",
                 "(() -> Unit)?",
                 "() -> Unit?",
@@ -1302,7 +1302,7 @@ mod tests {
             shown,
             [
                 "() -> Unit",
-                "compose () -> Unit",
+                "@Composable () -> Unit",
                 "(() -> Unit)?",
                 "Int",
                 "(escaping () -> Unit, Int) -> Unit",
@@ -1650,9 +1650,9 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "compose ColumnScope.() -> Unit",
+                "@Composable ColumnScope.() -> Unit",
                 "mut Builder.(String) -> Unit",
-                "compose mut Builder.() -> Unit",
+                "@Composable mut Builder.() -> Unit",
                 "Scope.() -> Scope.() -> Int",
             ]
         );

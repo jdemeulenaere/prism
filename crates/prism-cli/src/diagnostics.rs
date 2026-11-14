@@ -464,7 +464,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             );
         }
         TypeError::InvalidComposeContext { .. } => {
-            out.push_str("   = help: add 'compose' modifier to the caller or invoke within a composable function/closure\n");
+            out.push_str("   = help: mark the caller '@Composable', or invoke within a composable function or lambda\n");
         }
         TypeError::CompositionInComposable { .. } => {
             out.push_str("   = note: compositions are started and driven outside composition: in 'main', or in a handler that runs between passes\n");
