@@ -13,6 +13,23 @@ See `proposal.md` for the motivation. What the code does today:
 
 Baselines assumed: `kotlin-spellings` and `kotlin-format` are landing while this is written; D-009 (generics compiled once) will later delete instance planning, which this design neither extends nor depends on. The first task reconciles.
 
+## Reconciliation (2026-11-14, before applying)
+
+What landed between the proposal and the apply, and what it changes here:
+
+- **Main specs.** Each of the 37 MODIFIED blocks of the eleven delta specs was compared, requirement by requirement, with the current main text (a script printing the difference of each pair): every difference is one this change intends, every scenario of every main requirement is kept, no ADDED requirement exists in main yet, and the REMOVED one still does. `kotlin-spellings`, `kotlin-format`, `pool-allocator` and `object-headers` (applied, under review) did not touch a requirement this change modifies. `openspec validate packages-and-imports --strict` is clean.
+- **The type checker was split.** `checker.rs` now holds the checker's state only; where the tasks say `checker.rs`, the code is in `checker/imports.rs` (`ingest_file_abi`, `ingest_extension`), `checker/names.rs` (`check_visibility`, `bind_type_name`, `check_annotation_names`, `is_unimported`, `unimported_type_named`, `reject_unimported_members`), `checker/declarations.rs` (Pass 1), `checker/extensions.rs` (the extension tables and `find_extension`) and `checker/structs.rs` (`FieldVisibilities`). `smart-casts` is applied at the same time in the expression and statement modules; this change edits `imports.rs`, `names.rs` and `declarations.rs` freely and everything else of the crate with small hunks.
+- **`kotlin-spellings`.** Dumps, `prism abi` and the intrinsic catalog print `Boolean` and `@Composable`; the library's sources still write `Bool` and `compose fun`, and the moved files keep their text (the codemod of `old-surface-removal` respells them). `internal` is read where `const` is, as a contextual word. `++` and `--` are checked as compound assignments, so their implied names (D6) are `plus` and `minus` besides `inc` and `dec`.
+- **`kotlin-format`.** Imports are sorted as one ASCII-ordered block, which is the order the delta of `formatting` states for the new forms (`/` before letters, `*` before a name).
+- **`numeric-tower`** is not applied, and the library's sources have not changed since the proposal (the last commit under `library/` precedes it), so D13's table stands as written; task 5.1 checks it mechanically (every non-private name of each former module is declared by one of the files that took it over).
+- **Codes.** `E1009` and `E1010` are free. `E4039` to `E4041` are taken by other packets, which does not matter here.
+- **Start-up baseline.** `pool-allocator` brought the cold start to `main` from 49 ms to 38 ms, so task 7.2 measures "before" at the commit before group 5 instead of assuming a figure.
+
+Two points the design left open are decided here, before any code:
+
+- **Bare variant names (D20, new).** Today a file sees the variants of an imported enum by their bare names (`Red` for `Color.Red`). The outline lists names of declarations, not of variants, and D2 already says a variant is written `Shape.Rect` until nested names can be imported. So: a bare variant name is in scope in the file that declares its enum and in a file that imports that file by a root-anchored or sibling import (which is ingested whole, as today); an enum reached through the package, a package import, a star import or a default import is named, and its variants are written `Color.Red`, as in Kotlin. A `when` over a value of the enum still accepts bare variant names in its patterns, since those resolve through the subject's type. *Cost:* none. *Rejected:* listing variants in the outline as names (a variant named like a function of another file of the package would be `E1009`, although two enums may share a variant name today); defining the bare names whenever the enum happens to be ingested (whether `Red` resolves would depend on `Color` being written somewhere else in the file).
+- **A declaration's origin (D14).** The checker tells the workspace from the library by a flag on each `FileAbi` (`in_library`, set by `extract_with_origin`, not hashed: a module path already determines it), and compares it with its own file's origin for `internal`.
+
 ## Goals / Non-Goals
 
 **Goals:** Kotlin's packages, imports, default imports and resolution order; the library under Kotlin's and Compose's names; dependencies and cache keys by mentioned name, in a form a Rust package's binding record can fill; every step linear in what it reads; no existing fixture source edited except those whose outcome was the old rule.

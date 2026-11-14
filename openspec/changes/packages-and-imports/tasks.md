@@ -4,7 +4,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read the main specs this change modifies (`package-resolution`, `syntax`, `type-system`, `extension-functions`, `compilation-and-abi`, `build-cache`, `hot-reload`, `standard-library`, `diagnostics`, `formatting`, `system-invariants`) and what `kotlin-spellings`, `kotlin-format`, `numeric-tower` and `object-headers` changed in them and in the library's sources. Re-base each MODIFIED block on the current text, redo the table of `design.md` D13 against the library's current declarations (`grep -n '^public\|^package\|^internal' -r library`), check that `E1009` and `E1010` are still free, check every function this file names, and record what moved in a "Reconciliation" paragraph of `design.md`. Verify that `openspec validate packages-and-imports --strict` prints no error and no INFO line.
+- [x] 1.1 Re-read the main specs this change modifies (`package-resolution`, `syntax`, `type-system`, `extension-functions`, `compilation-and-abi`, `build-cache`, `hot-reload`, `standard-library`, `diagnostics`, `formatting`, `system-invariants`) and what `kotlin-spellings`, `kotlin-format`, `numeric-tower` and `object-headers` changed in them and in the library's sources. Re-base each MODIFIED block on the current text, redo the table of `design.md` D13 against the library's current declarations (`grep -n '^public\|^package\|^internal' -r library`), check that `E1009` and `E1010` are still free, check every function this file names, and record what moved in a "Reconciliation" paragraph of `design.md`. Verify that `openspec validate packages-and-imports --strict` prints no error and no INFO line.
 
 ## 2. The outline pass and `internal` (D4, D14)
 
