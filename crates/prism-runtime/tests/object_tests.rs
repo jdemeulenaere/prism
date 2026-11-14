@@ -456,3 +456,432 @@ fn an_object_of_a_descriptor_defined_in_rust() {
     assert_eq!(allocation_statistics().live_allocations, 0);
     assert_eq!(prism_runtime::finish(), 0);
 }
+
+// The report of the objects still live (`execution`, D9 and D12 of `object-headers`).
+
+/// A descriptor named `name`, leaked, with the entries of `like`.
+fn named_descriptor(name: String, like: &TypeDescriptor) -> &'static TypeDescriptor {
+    let name: &'static str = Box::leak(name.into_boxed_str());
+    let mut fingerprint = [0u8; 32];
+    fingerprint[..name.len().min(32)].copy_from_slice(&name.as_bytes()[..name.len().min(32)]);
+    Box::leak(Box::new(TypeDescriptor {
+        drop: like.drop,
+        trace: like.trace,
+        flags: like.flags,
+        ..TypeDescriptor::new(name, like.size, like.alignment, fingerprint)
+    }))
+}
+
+/// The trace entry of an object whose contents are one reference, or null.
+unsafe extern "C" fn trace_link(
+    value: *const u8,
+    visit: prism_runtime::VisitFunction,
+    context: *mut u8,
+) {
+    let next = *(value as *const *mut u8);
+    if !next.is_null() {
+        visit(context, next);
+    }
+}
+
+/// An object that holds one reference, released with it and traced.
+static LINKED: TypeDescriptor = TypeDescriptor {
+    drop: Some(drop_link),
+    trace: Some(trace_link),
+    ..TypeDescriptor::new("Linked", 8, 8, [30; 32])
+};
+
+/// A new object of `descriptor` created at `site`, holding `next`.
+unsafe fn linked(
+    descriptor: &'static TypeDescriptor,
+    site: &'static prism_runtime::Location,
+    next: *mut u8,
+) -> *mut u8 {
+    let object = prism_rt_object_allocate(descriptor, site);
+    *(object as *mut *mut u8) = next;
+    object
+}
+
+fn report_lines() -> Vec<String> {
+    prism_runtime::object_report()
+        .map(|report| report.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// `execution`, "Leaked objects are grouped and the list is cut".
+#[test]
+fn leaked_objects_are_grouped_and_the_list_is_cut() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("main.prism", 4, 9);
+    static LEAF: TypeDescriptor = TypeDescriptor::new("leaf", 8, 8, [31; 32]);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    assert_eq!(prism_runtime::object_report(), None, "no object is live");
+    let a = named_descriptor("A".to_string(), &LEAF);
+    // SAFETY: the objects are left live on purpose.
+    unsafe {
+        // Made in an order that is not the report's.
+        for index in (0..22).rev() {
+            let other = named_descriptor(format!("B{:02}", index), &LEAF);
+            prism_rt_object_allocate(other, &SITE);
+            if index % 8 == 0 {
+                prism_rt_object_allocate(a, &SITE);
+            }
+        }
+    }
+    let lines = report_lines();
+    assert_eq!(lines[0], "allocation check: objects still live at exit: 25");
+    assert_eq!(lines[1], "  A, created at main.prism:4:9: 3");
+    let expected: Vec<String> = (0..19)
+        .map(|index| format!("  B{:02}, created at main.prism:4:9: 1", index))
+        .collect();
+    assert_eq!(lines[2..21], expected[..]);
+    assert_eq!(lines[21], "  ... and 3 more");
+    assert_eq!(lines.len(), 22, "no cycle among them: {:#?}", lines);
+    // The same report again: nothing in it depends on an address or on the order of a table.
+    assert_eq!(report_lines(), lines);
+    prism_runtime::start(Vec::new(), false);
+    assert_eq!(prism_runtime::object_report(), None, "outside the check");
+}
+
+/// `execution`, "Long paths and many cycles are cut".
+#[test]
+fn long_paths_and_many_cycles_are_cut() {
+    static SITES: [prism_runtime::Location; 12] = {
+        let mut sites = [prism_runtime::Location::new("ring.prism", 0, 1); 12];
+        let mut index = 0;
+        while index < 12 {
+            sites[index] = prism_runtime::Location::new("ring.prism", index as u32 + 1, 1);
+            index += 1;
+        }
+        sites
+    };
+    static ALONE: prism_runtime::Location = prism_runtime::Location::new("self.prism", 1, 1);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    // SAFETY: the objects are left live on purpose; each holds one reference it was given.
+    unsafe {
+        // A ring of 12 objects, each holding the next, made in ring order.
+        let ring: Vec<*mut u8> = SITES
+            .iter()
+            .map(|site| linked(&LINKED, site, std::ptr::null_mut()))
+            .collect();
+        for (index, object) in ring.iter().enumerate() {
+            *(*object as *mut *mut u8) = ring[(index + 1) % 12];
+        }
+        // Then 11 objects each holding itself.
+        for _ in 0..11 {
+            let object = linked(&LINKED, &ALONE, std::ptr::null_mut());
+            *(object as *mut *mut u8) = object;
+        }
+    }
+    let lines = report_lines();
+    assert_eq!(lines[0], "allocation check: objects still live at exit: 23");
+    let cycles = lines
+        .iter()
+        .position(|line| line == "allocation check: reference cycles: 12")
+        .unwrap_or_else(|| panic!("{:#?}", lines));
+    // The first 8 objects of the ring, then the cut.
+    let ring: Vec<String> = (1..=8)
+        .map(|line| format!("Linked (ring.prism:{}:1)", line))
+        .collect();
+    assert_eq!(lines[cycles + 1], format!("  {} -> ...", ring.join(" -> ")));
+    // Nine lines of one object each.
+    for line in &lines[cycles + 2..cycles + 11] {
+        assert_eq!(line, "  Linked (self.prism:1:1) -> Linked (self.prism:1:1)");
+    }
+    assert_eq!(lines[cycles + 11], "  ... and 2 more");
+    assert_eq!(lines.len(), cycles + 12);
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// A million leaked objects in a chain: the report walks them without recursion, on a thread
+/// with a small stack, and finds no cycle; with the last one holding the first, one cycle.
+#[test]
+fn a_million_leaked_objects_are_reported_with_a_small_stack() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("chain.prism", 2, 5);
+    let _lock = prism_runtime::test_lock();
+    let thread = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            prism_runtime::start(Vec::new(), true);
+            // SAFETY: the objects are left live on purpose.
+            let (first, last) = unsafe {
+                let last = linked(&LINKED, &SITE, std::ptr::null_mut());
+                let mut head = last;
+                for _ in 1..1_000_000 {
+                    head = linked(&LINKED, &SITE, head);
+                }
+                (head, last)
+            };
+            let lines = report_lines();
+            assert_eq!(
+                lines,
+                [
+                    "allocation check: objects still live at exit: 1000000",
+                    "  Linked, created at chain.prism:2:5: 1000000",
+                ]
+            );
+            // Closing the chain makes it one cycle of a million objects.
+            // SAFETY: `last` is live and holds nothing yet.
+            unsafe {
+                *(last as *mut *mut u8) = first;
+                prism_rt_object_retain(first);
+            }
+            let lines = report_lines();
+            assert_eq!(lines[2], "allocation check: reference cycles: 1");
+            assert!(lines[3].ends_with(" -> ..."), "{}", lines[3]);
+            assert_eq!(lines[3].matches("Linked (chain.prism:2:5)").count(), 8);
+            assert_eq!(lines.len(), 4);
+            prism_runtime::start(Vec::new(), false);
+        })
+        .unwrap();
+    thread.join().unwrap();
+}
+
+/// `execution`, "A leak of a foreign object names it".
+#[test]
+fn a_leak_of_a_foreign_object_names_it() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("src/store.rs", 3, 9);
+    static RECORD: TypeDescriptor = TypeDescriptor {
+        flags: prism_runtime::NO_CYCLE_FLAG,
+        ..TypeDescriptor::new("demo::Store", 24, 8, [32; 32])
+    };
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    // SAFETY: the table is a static of the runtime; the objects are left live on purpose.
+    unsafe {
+        let table = &*prism_runtime::prism_rt_runtime_table();
+        // The one without a site first: the report still lists it after the other.
+        (table.allocate)(&RECORD, std::ptr::null());
+        (table.allocate)(&RECORD, &SITE);
+    }
+    assert_eq!(
+        report_lines(),
+        [
+            "allocation check: objects still live at exit: 2",
+            "  demo::Store, created at src/store.rs:3:9: 1",
+            "  demo::Store, created by foreign code: 1",
+        ]
+    );
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// `execution`, "A reference foreign code still holds".
+#[test]
+fn a_reference_foreign_code_still_holds() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("main.prism", 8, 13);
+    static RECORD: TypeDescriptor = recorded("main::Model", 16, 33);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    let (store, store_length) = label("todo::Store");
+    let (sync, sync_length) = label("todo::Sync");
+    // SAFETY: the table is a static of the runtime; the object stays live through the two
+    // references `todo::Store` holds.
+    unsafe {
+        let table = &*prism_runtime::prism_rt_runtime_table();
+        let object = (table.allocate)(&RECORD, &SITE);
+        (table.hold)(object, store, store_length);
+        (table.hold)(object, sync, sync_length);
+        (table.hold)(object, store, store_length);
+        (table.unhold)(object, sync, sync_length);
+        (table.release)(object);
+        assert_eq!(count_word(object), 2 * ONE_REFERENCE);
+        assert_eq!(
+            report_lines(),
+            [
+                "allocation check: objects still live at exit: 1",
+                "  main::Model, created at main.prism:8:13: 1",
+                "allocation check: references held by foreign code: 2",
+                "  main::Model, created at main.prism:8:13, held by todo::Store: 2",
+            ]
+        );
+        // Given up, the object is destroyed and nothing is reported.
+        (table.unhold)(object, store, store_length);
+        (table.unhold)(object, store, store_length);
+    }
+    assert_eq!(drops().len(), 1);
+    assert_eq!(prism_runtime::object_report(), None);
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
+/// The three sections of the report, in their order: the objects, the references foreign code
+/// holds, the cycles. A held object that is also on a cycle is in all three, and one held
+/// without a site says so.
+#[test]
+fn the_sections_of_the_report_are_in_order() {
+    static FIRST: prism_runtime::Location = prism_runtime::Location::new("main.prism", 7, 13);
+    static SECOND: prism_runtime::Location = prism_runtime::Location::new("main.prism", 8, 13);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    let node = named_descriptor("main::Node".to_string(), &LINKED);
+    let (cache, cache_length) = label("demo::Cache");
+    // SAFETY: the table is a static of the runtime; the objects are left live on purpose.
+    unsafe {
+        let table = &*prism_runtime::prism_rt_runtime_table();
+        let a = linked(node, &FIRST, std::ptr::null_mut());
+        let b = linked(node, &SECOND, a);
+        *(a as *mut *mut u8) = b;
+        prism_rt_object_retain(b);
+        (table.hold)(a, cache, cache_length);
+        let foreign = (table.allocate)(node, std::ptr::null());
+        *(foreign as *mut *mut u8) = std::ptr::null_mut();
+        (table.hold)(foreign, cache, cache_length);
+        // Unbalanced calls change nothing they should not: an `unhold` of a label that holds
+        // nothing is a plain release, here of the reference the test still has.
+        let (other, other_length) = label("demo::Other");
+        (table.retain)(foreign);
+        (table.unhold)(foreign, other, other_length);
+    }
+    assert_eq!(
+        report_lines(),
+        [
+            "allocation check: objects still live at exit: 3",
+            "  main::Node, created at main.prism:7:13: 1",
+            "  main::Node, created at main.prism:8:13: 1",
+            "  main::Node, created by foreign code: 1",
+            "allocation check: references held by foreign code: 2",
+            "  main::Node, created at main.prism:7:13, held by demo::Cache: 1",
+            "  main::Node, created by foreign code, held by demo::Cache: 1",
+            "allocation check: reference cycles: 1",
+            "  main::Node (main.prism:7:13) -> main::Node (main.prism:8:13) -> main::Node (main.prism:7:13)",
+        ]
+    );
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// Cycles of several shapes among live objects: two cycles that share an object are one
+/// component, reported once by its first-made object and a shortest path; an object that a
+/// cycle holds, and one that holds a cycle, are on none.
+#[test]
+fn cycles_of_several_shapes() {
+    /// The contents: three references or nulls.
+    unsafe extern "C" fn trace_three(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        for index in 0..3 {
+            let held = *(value as *const *mut u8).add(index);
+            if !held.is_null() {
+                visit(context, held);
+            }
+        }
+    }
+    static THREE: TypeDescriptor = TypeDescriptor {
+        trace: Some(trace_three),
+        ..TypeDescriptor::new("Three", 24, 8, [34; 32])
+    };
+    static SITES: [prism_runtime::Location; 7] = {
+        let mut sites = [prism_runtime::Location::new("g.prism", 0, 1); 7];
+        let mut index = 0;
+        while index < 7 {
+            sites[index] = prism_runtime::Location::new("g.prism", index as u32 + 1, 1);
+            index += 1;
+        }
+        sites
+    };
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    // SAFETY: the objects are left live on purpose.
+    unsafe {
+        let objects: Vec<*mut u8> = SITES
+            .iter()
+            .map(|site| {
+                let object = prism_rt_object_allocate(&THREE, site);
+                (object as *mut [*mut u8; 3]).write([std::ptr::null_mut(); 3]);
+                object
+            })
+            .collect();
+        let hold = |holder: usize, slot: usize, held: usize| {
+            *(objects[holder] as *mut *mut u8).add(slot) = objects[held];
+        };
+        // 1 -> 2 -> 3 -> 1, and 2 -> 4 -> 2: two cycles sharing 2, one component of 1 to 4.
+        hold(0, 0, 1);
+        hold(1, 0, 2);
+        hold(2, 0, 0);
+        hold(1, 1, 3);
+        hold(3, 0, 1);
+        // 5 holds the component and is held by nothing; 3 holds 6, which holds nothing.
+        hold(4, 0, 0);
+        hold(2, 1, 5);
+        // 7 holds itself, and the component.
+        hold(6, 0, 6);
+        hold(6, 1, 2);
+    }
+    let lines = report_lines();
+    let cycles = lines
+        .iter()
+        .position(|line| line.starts_with("allocation check: reference cycles"))
+        .unwrap();
+    assert_eq!(
+        lines[cycles..],
+        [
+            "allocation check: reference cycles: 2",
+            "  Three (g.prism:1:1) -> Three (g.prism:2:1) -> Three (g.prism:3:1) -> Three (g.prism:1:1)",
+            "  Three (g.prism:7:1) -> Three (g.prism:7:1)",
+        ]
+    );
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// The table's entries check the thread only under the allocation check, and pass on the
+/// thread that allocated the object (`execution`, "An Object Is Used Only on the Thread That
+/// Made It"; the failing side is a child process in `allocation_check_tests.rs`).
+#[test]
+fn the_tables_entries_pass_on_the_owning_thread_and_without_the_check() {
+    static RECORD: TypeDescriptor = recorded("Bound", 8, 35);
+    let _lock = prism_runtime::test_lock();
+    let (name, length) = label("demo::Handle");
+    // SAFETY: the table is a static of the runtime.
+    let table = unsafe { &*prism_runtime::prism_rt_runtime_table() };
+    // Under the check, on the owning thread: every entry passes.
+    start_checked();
+    // SAFETY: the references taken are given up, on the thread that allocated the object.
+    unsafe {
+        let object = (table.allocate)(&RECORD, std::ptr::null());
+        (table.retain)(object);
+        (table.hold)(object, name, length);
+        (table.unhold)(object, name, length);
+        (table.release)(object);
+        (table.release)(object);
+    }
+    assert_eq!(drops().len(), 1);
+    assert_eq!(prism_runtime::finish(), 0);
+    // Without the check nothing is looked up: another thread's calls pass (the rule that an
+    // object belongs to one thread still holds; here the first thread waits meanwhile).
+    prism_runtime::start(Vec::new(), false);
+    DROPS.lock().unwrap().clear();
+    // SAFETY: the object is used by one thread at a time.
+    unsafe {
+        let object = (table.allocate)(&RECORD, std::ptr::null()) as usize;
+        std::thread::spawn(move || {
+            let object = object as *mut u8;
+            (table.retain)(object);
+            (table.hold)(object, name_of("demo::Handle"), 12);
+            (table.unhold)(object, name_of("demo::Handle"), 12);
+            (table.release)(object);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(count_word(object as *mut u8), ONE_REFERENCE);
+        (table.release)(object as *mut u8);
+    }
+    assert_eq!(drops().len(), 1);
+    // An object the check does not know, made before the run started, passes too.
+    // SAFETY: as above.
+    unsafe {
+        let early = (table.allocate)(&RECORD, std::ptr::null());
+        prism_runtime::start(Vec::new(), true);
+        DROPS.lock().unwrap().clear();
+        (table.retain)(early);
+        (table.release)(early);
+        assert_eq!(count_word(early), ONE_REFERENCE);
+        // It is not the run's to free: leave it.
+    }
+    prism_runtime::start(Vec::new(), false);
+}
+
+/// The address of static text, for a closure that cannot capture a raw pointer.
+fn name_of(text: &'static str) -> *const u8 {
+    text.as_ptr()
+}

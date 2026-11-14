@@ -66,6 +66,13 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 /// or counted (`--check-allocations`, `--frame-stats`). Read by every allocation and free.
 static INSTRUMENTED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the allocation check is on: what [`crate::object`] reads to know whether it records
+/// the objects it makes and destroys (D9 of `object-headers`).
+#[inline(always)]
+pub(crate) fn is_checking() -> bool {
+    CHECKING.load(Ordering::Relaxed)
+}
+
 /// Records that allocations are counted from now on (`allocation_counter::enable`).
 pub(crate) fn counting_enabled() {
     INSTRUMENTED.store(true, Ordering::Relaxed);
@@ -327,6 +334,7 @@ pub(crate) fn start_tracking(check_allocations: bool) {
         tracking.allocations.clear();
         tracking.top_level_values.clear();
     });
+    crate::object::clear_objects();
     empty_quarantine();
     CHECKING.store(check_allocations, Ordering::Relaxed);
     INSTRUMENTED.store(
@@ -391,9 +399,16 @@ pub(crate) fn finish_tracking() -> Option<String> {
         });
     }
     let leaks = with_tracking(|tracking| tracking.allocations.leak_report());
+    // The objects among them, by type and creation site, what foreign code holds of them and
+    // the cycles they form (D9 of `object-headers`): it calls the trace entries of live
+    // objects, with no lock held.
+    let objects = crate::object::object_report();
     // The run is over: what it freed last is checked for writes and given back.
     let written = (!empty_quarantine()).then(|| FREED_MEMORY_WRITTEN_MESSAGE.to_string());
-    let lines: Vec<String> = [first, leaks, written].into_iter().flatten().collect();
+    let lines: Vec<String> = [first, leaks, objects, written]
+        .into_iter()
+        .flatten()
+        .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -404,7 +419,7 @@ pub fn allocation_statistics() -> AllocationStatistics {
 
 /// Flushes the program's output, writes `message` to stderr and exits with
 /// [`ALLOCATION_CHECK_EXIT_STATUS`].
-fn report_check_failure(message: &str) -> ! {
+pub(crate) fn report_check_failure(message: &str) -> ! {
     flush();
     {
         let mut stderr = std::io::stderr().lock();

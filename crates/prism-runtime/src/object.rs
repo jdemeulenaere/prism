@@ -46,6 +46,9 @@ use prism_object::{
     OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
+use std::thread::ThreadId;
 
 /// The destruction state of a thread: whether an object is being destroyed on it, and the
 /// objects waiting to be, first in, first out, linked through their count words.
@@ -99,7 +102,9 @@ pub unsafe extern "C" fn prism_rt_object_allocate(
     let header = ObjectHeader::of(reference);
     (*header).count = NEW_COUNT_WORD;
     (*header).descriptor = descriptor;
-    let _ = site;
+    if checking() {
+        record_object(reference, descriptor, site);
+    }
     reference
 }
 
@@ -212,6 +217,9 @@ unsafe fn destroy_now(reference: *mut u8) {
             descriptor.name()
         );
     }
+    if checking() {
+        forget_object(reference);
+    }
     let alignment = descriptor.object_alignment();
     prism_rt_free(
         reference.sub(alignment),
@@ -252,25 +260,533 @@ unsafe extern "C" fn table_allocate(
 
 /// The table's `retain`: [`prism_rt_object_retain`].
 unsafe extern "C" fn table_retain(reference: *mut u8) {
+    check_thread(reference);
     prism_rt_object_retain(reference)
 }
 
 /// The table's `release`: [`prism_rt_object_release`].
 unsafe extern "C" fn table_release(reference: *mut u8) {
+    check_thread(reference);
     prism_rt_object_release(reference)
 }
 
 /// The table's `hold`: a retain of a reference that outlives the call, named by the label of
 /// its holder.
 unsafe extern "C" fn table_hold(reference: *mut u8, label: *const u8, label_length: usize) {
-    let _ = (label, label_length);
+    check_thread(reference);
+    if checking() {
+        record_hold(reference, label_text(label, label_length));
+    }
     prism_rt_object_retain(reference)
 }
 
 /// The table's `unhold`: a release of a reference [`table_hold`] took with the same label.
 unsafe extern "C" fn table_unhold(reference: *mut u8, label: *const u8, label_length: usize) {
-    let _ = (label, label_length);
+    check_thread(reference);
+    if checking() {
+        forget_hold(reference, label_text(label, label_length));
+    }
     prism_rt_object_release(reference)
+}
+
+/// The label a library passed: `length` bytes of UTF-8 text at `label`.
+unsafe fn label_text<'a>(label: *const u8, length: usize) -> &'a str {
+    if label.is_null() || length == 0 {
+        return "";
+    }
+    std::str::from_utf8(std::slice::from_raw_parts(label, length)).unwrap_or("?")
+}
+
+// The objects of the allocation check (D9 and D12 of `object-headers`).
+
+/// Whether the allocation check is on, and so objects are recorded: one relaxed load of its
+/// flag per object made and per object destroyed.
+#[inline(always)]
+fn checking() -> bool {
+    crate::allocation::is_checking()
+}
+
+/// What the check knows about a live object.
+struct ObjectRecord {
+    descriptor: *const TypeDescriptor,
+    /// Where it was created, or null for an object foreign code made without saying where.
+    site: *const Location,
+    /// How many objects the run made before it.
+    ordinal: u64,
+    /// The thread that allocated it, the only one that may count its references.
+    thread: ThreadId,
+}
+
+// SAFETY: the pointers are to static data; the table is the only owner of a record.
+unsafe impl Send for ObjectRecord {}
+
+/// The live objects of a checked run, by reference, and the references foreign code holds.
+struct ObjectTable {
+    /// `None` until the first object, so that the table can be a `static`.
+    live: Option<HashMap<usize, ObjectRecord>>,
+    made: u64,
+    /// For each object foreign code holds through the table's `hold`, each holder's label and
+    /// how many references it holds.
+    held: Option<HashMap<usize, Vec<(String, usize)>>>,
+}
+
+static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
+    live: None,
+    made: 0,
+    held: None,
+});
+
+fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
+    // A poisoned lock only means an earlier panic of the host; the table is still usable.
+    let mut objects = OBJECTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut objects)
+}
+
+/// Forgets the objects an earlier run recorded: a new run starts with none.
+pub(crate) fn clear_objects() {
+    with_objects(|objects| {
+        if let Some(live) = &mut objects.live {
+            live.clear();
+        }
+        if let Some(held) = &mut objects.held {
+            held.clear();
+        }
+        objects.made = 0;
+    })
+}
+
+/// The message of an entry of the runtime table called for an object on another thread than
+/// the one that allocated it.
+pub const OBJECT_THREAD_MESSAGE: &str =
+    "allocation check: an object was used on another thread than its own";
+
+/// Under the allocation check, ends the program when the calling thread is not the one that
+/// allocated the object `reference` refers to (D12): an object's count word is read and
+/// written by its own thread alone. An object the check does not know (a static one) passes.
+/// Only the runtime table's entries check, which is where foreign calls arrive; generated code
+/// runs on its program's thread by construction.
+fn check_thread(reference: *mut u8) {
+    if !checking() {
+        return;
+    }
+    let owner = with_objects(|objects| {
+        objects
+            .live
+            .as_ref()
+            .and_then(|live| live.get(&(reference as usize)))
+            .map(|record| record.thread)
+    });
+    if owner.is_some_and(|owner| owner != std::thread::current().id()) {
+        crate::allocation::report_check_failure(OBJECT_THREAD_MESSAGE)
+    }
+}
+
+fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *const Location) {
+    with_objects(|objects| {
+        let ordinal = objects.made;
+        objects.made += 1;
+        objects.live.get_or_insert_with(HashMap::new).insert(
+            reference as usize,
+            ObjectRecord {
+                descriptor,
+                site,
+                ordinal,
+                thread: std::thread::current().id(),
+            },
+        );
+    })
+}
+
+fn forget_object(reference: *mut u8) {
+    with_objects(|objects| {
+        if let Some(live) = &mut objects.live {
+            live.remove(&(reference as usize));
+        }
+        // What foreign code still held of it was out of balance: the records go with it, so
+        // that a later object at the same address does not inherit them.
+        if let Some(held) = &mut objects.held {
+            held.remove(&(reference as usize));
+        }
+    })
+}
+
+fn record_hold(reference: *mut u8, label: &str) {
+    with_objects(|objects| {
+        let holders = objects
+            .held
+            .get_or_insert_with(HashMap::new)
+            .entry(reference as usize)
+            .or_default();
+        match holders.iter_mut().find(|(held, _)| held == label) {
+            Some((_, count)) => *count += 1,
+            None => holders.push((label.to_string(), 1)),
+        }
+    })
+}
+
+/// Removes one reference `label` holds to the object; one that was never recorded is ignored.
+fn forget_hold(reference: *mut u8, label: &str) {
+    with_objects(|objects| {
+        let Some(held) = &mut objects.held else {
+            return;
+        };
+        let Some(holders) = held.get_mut(&(reference as usize)) else {
+            return;
+        };
+        if let Some(position) = holders.iter().position(|(held, _)| held == label) {
+            holders[position].1 -= 1;
+            if holders[position].1 == 0 {
+                holders.remove(position);
+            }
+        }
+        if holders.is_empty() {
+            held.remove(&(reference as usize));
+        }
+    })
+}
+
+/// How many lines of leaked objects, and of references foreign code holds, the report lists.
+const REPORTED_GROUPS: usize = 20;
+/// How many reference cycles the report lists.
+const REPORTED_CYCLES: usize = 10;
+/// How many objects of a cycle's path the report names.
+const REPORTED_PATH: usize = 8;
+
+/// Where an object was created, as the report sorts and prints it: objects with a site come
+/// first, in order of file, line and column, then those foreign code made without one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Site {
+    At(String, u32, u32),
+    Foreign,
+}
+
+impl Site {
+    /// # Safety
+    ///
+    /// `site` must be null or point at a location record.
+    unsafe fn of(site: *const Location) -> Site {
+        match site.as_ref() {
+            Some(site) => Site::At(site.file().to_string(), site.line, site.column),
+            None => Site::Foreign,
+        }
+    }
+
+    /// `created at <file>:<line>:<column>` or `created by foreign code`.
+    fn created(&self) -> String {
+        match self {
+            Site::At(file, line, column) => format!("created at {}:{}:{}", file, line, column),
+            Site::Foreign => "created by foreign code".to_string(),
+        }
+    }
+
+    /// `<file>:<line>:<column>` or `foreign code`, as a cycle's path names an object.
+    fn place(&self) -> String {
+        match self {
+            Site::At(file, line, column) => format!("{}:{}:{}", file, line, column),
+            Site::Foreign => "foreign code".to_string(),
+        }
+    }
+}
+
+/// A live object as the report sees it.
+struct Leaked {
+    reference: usize,
+    descriptor: *const TypeDescriptor,
+    name: String,
+    site: Site,
+}
+
+/// The visitor the report gives trace entries: it collects the references a value holds.
+unsafe extern "C" fn collect_reference(context: *mut u8, reference: *mut u8) {
+    (*(context as *mut Vec<usize>)).push(reference as usize);
+}
+
+/// The report of the objects still live, which the allocation check appends to the line of
+/// live allocations when `main` returns (D9 and D12): how many, then a line per type and
+/// creation site; the references foreign code holds, per type, site and holder; and the
+/// reference cycles among the objects, found by calling each one's trace entry, each as a
+/// shortest path from its first-made object back to itself. `None` when no object is live, or
+/// outside the check. Nothing in it depends on an address, so it is the same on every run.
+///
+/// It calls trace entries, which are generated code: it runs on the program's thread, with no
+/// lock of the runtime held.
+pub fn object_report() -> Option<String> {
+    if !checking() {
+        return None;
+    }
+    // The objects in the order they were made, and what foreign code holds of them.
+    let (leaked, held) = with_objects(|objects| {
+        let mut records: Vec<(&usize, &ObjectRecord)> =
+            objects.live.iter().flat_map(|live| live.iter()).collect();
+        records.sort_by_key(|(_, record)| record.ordinal);
+        let leaked: Vec<Leaked> = records
+            .into_iter()
+            .map(|(reference, record)| {
+                // SAFETY: a live object's descriptor and site are valid for the run.
+                let (name, site) = unsafe {
+                    (
+                        (*record.descriptor).name().to_string(),
+                        Site::of(record.site),
+                    )
+                };
+                Leaked {
+                    reference: *reference,
+                    descriptor: record.descriptor,
+                    name,
+                    site,
+                }
+            })
+            .collect();
+        let held: HashMap<usize, Vec<(String, usize)>> =
+            objects.held.as_ref().cloned().unwrap_or_default();
+        (leaked, held)
+    });
+    if leaked.is_empty() {
+        return None;
+    }
+    let mut lines = vec![format!(
+        "allocation check: objects still live at exit: {}",
+        leaked.len()
+    )];
+    // Sorted by type name, then by site: a site sorts before "foreign code".
+    let mut groups: BTreeMap<(String, Site), usize> = BTreeMap::new();
+    for object in &leaked {
+        *groups
+            .entry((object.name.clone(), object.site.clone()))
+            .or_default() += 1;
+    }
+    let texts: Vec<(String, usize)> = groups
+        .iter()
+        .map(|((name, site), count)| (format!("{}, {}", name, site.created()), *count))
+        .collect();
+    push_groups(&texts, &mut lines);
+
+    // The references foreign code holds, by type, site and holder.
+    let mut holders: BTreeMap<(String, Site, String), usize> = BTreeMap::new();
+    let mut references = 0;
+    for object in &leaked {
+        for (label, count) in held.get(&object.reference).into_iter().flatten() {
+            *holders
+                .entry((object.name.clone(), object.site.clone(), label.clone()))
+                .or_default() += count;
+            references += count;
+        }
+    }
+    if references > 0 {
+        lines.push(format!(
+            "allocation check: references held by foreign code: {}",
+            references
+        ));
+        let texts: Vec<(String, usize)> = holders
+            .iter()
+            .map(|((name, site, label), count)| {
+                (
+                    format!("{}, {}, held by {}", name, site.created(), label),
+                    *count,
+                )
+            })
+            .collect();
+        push_groups(&texts, &mut lines);
+    }
+
+    cycle_lines(&leaked, &mut lines);
+    Some(lines.join("\n"))
+}
+
+/// The lines of at most [`REPORTED_GROUPS`] `groups`, each `  <text>: <count>`, then how many
+/// more there are.
+fn push_groups(groups: &[(String, usize)], lines: &mut Vec<String>) {
+    for (text, count) in groups.iter().take(REPORTED_GROUPS) {
+        lines.push(format!("  {}: {}", text, count));
+    }
+    if groups.len() > REPORTED_GROUPS {
+        lines.push(format!("  ... and {} more", groups.len() - REPORTED_GROUPS));
+    }
+}
+
+/// The references among live objects: for each object, by its index in the order they were
+/// made, the indexes of the live objects it holds, in trace order. One array of targets and
+/// where each object's begin, so that a million objects cost two allocations.
+struct Graph {
+    starts: Vec<u32>,
+    targets: Vec<u32>,
+}
+
+impl Graph {
+    fn of(leaked: &[Leaked]) -> Graph {
+        let indexes: HashMap<usize, u32> = leaked
+            .iter()
+            .enumerate()
+            .map(|(index, object)| (object.reference, index as u32))
+            .collect();
+        let mut starts = Vec::with_capacity(leaked.len() + 1);
+        let mut targets = Vec::new();
+        let mut found: Vec<usize> = Vec::new();
+        for object in leaked {
+            starts.push(targets.len() as u32);
+            // SAFETY: the object is live and its descriptor valid; its trace entry visits the
+            // references its contents hold, which the visitor only collects.
+            unsafe {
+                if let Some(trace) = (*object.descriptor).trace {
+                    found.clear();
+                    trace(
+                        object.reference as *const u8,
+                        collect_reference,
+                        &mut found as *mut Vec<usize> as *mut u8,
+                    );
+                    // A reference to an object the check does not know (a static one, or one
+                    // made before the run) is no edge.
+                    targets.extend(found.iter().filter_map(|held| indexes.get(held)));
+                }
+            }
+        }
+        starts.push(targets.len() as u32);
+        Graph { starts, targets }
+    }
+
+    fn len(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    fn held_by(&self, object: u32) -> &[u32] {
+        let (start, end) = (
+            self.starts[object as usize],
+            self.starts[object as usize + 1],
+        );
+        &self.targets[start as usize..end as usize]
+    }
+
+    /// The first-made object of each reference cycle, in order: of each strongly connected
+    /// component of two objects or more, or of one object that holds itself, with the
+    /// component each object is in. Tarjan's algorithm with an explicit stack, so that a chain
+    /// of a million leaked objects does not overflow the stack.
+    fn cycles(&self) -> (Vec<u32>, Vec<u32>) {
+        const UNSEEN: u32 = u32::MAX;
+        let count = self.len();
+        let mut index = vec![UNSEEN; count];
+        let mut low = vec![0u32; count];
+        let mut component = vec![UNSEEN; count];
+        let mut on_stack = vec![false; count];
+        let mut stack: Vec<u32> = Vec::new();
+        // The objects being visited, each with the position of its next reference.
+        let mut visiting: Vec<(u32, u32)> = Vec::new();
+        let mut next_index = 0u32;
+        let mut components = 0u32;
+        let mut firsts = Vec::new();
+        for root in 0..count as u32 {
+            if index[root as usize] != UNSEEN {
+                continue;
+            }
+            visiting.push((root, self.starts[root as usize]));
+            while let Some(&mut (object, ref mut position)) = visiting.last_mut() {
+                if *position == self.starts[object as usize] && index[object as usize] == UNSEEN {
+                    index[object as usize] = next_index;
+                    low[object as usize] = next_index;
+                    next_index += 1;
+                    stack.push(object);
+                    on_stack[object as usize] = true;
+                }
+                if *position < self.starts[object as usize + 1] {
+                    let held = self.targets[*position as usize];
+                    *position += 1;
+                    if index[held as usize] == UNSEEN {
+                        visiting.push((held, self.starts[held as usize]));
+                    } else if on_stack[held as usize] {
+                        low[object as usize] = low[object as usize].min(index[held as usize]);
+                    }
+                    continue;
+                }
+                visiting.pop();
+                if let Some(&(holder, _)) = visiting.last() {
+                    low[holder as usize] = low[holder as usize].min(low[object as usize]);
+                }
+                if low[object as usize] != index[object as usize] {
+                    continue;
+                }
+                // `object` is the root of a component: everything above it on the stack.
+                let mut size = 0;
+                let mut first = object;
+                loop {
+                    let member = stack.pop().expect("the component's root is on the stack");
+                    on_stack[member as usize] = false;
+                    component[member as usize] = components;
+                    first = first.min(member);
+                    size += 1;
+                    if member == object {
+                        break;
+                    }
+                }
+                if size > 1 || self.held_by(object).contains(&object) {
+                    firsts.push(first);
+                }
+                components += 1;
+            }
+        }
+        firsts.sort_unstable();
+        (firsts, component)
+    }
+
+    /// A shortest path from `first` back to itself through objects of its component, following
+    /// references in trace order: the objects on it, `first` first.
+    fn shortest_cycle(&self, first: u32, component: &[u32]) -> Vec<u32> {
+        let mut parent: HashMap<u32, u32> = HashMap::new();
+        let mut queue = std::collections::VecDeque::from([first]);
+        while let Some(object) = queue.pop_front() {
+            for &held in self.held_by(object) {
+                if held == first {
+                    let mut path = vec![object];
+                    let mut at = object;
+                    while at != first {
+                        at = parent[&at];
+                        path.push(at);
+                    }
+                    path.reverse();
+                    return path;
+                }
+                if component[held as usize] == component[first as usize]
+                    && !parent.contains_key(&held)
+                {
+                    parent.insert(held, object);
+                    queue.push_back(held);
+                }
+            }
+        }
+        vec![first]
+    }
+}
+
+/// Appends the lines of the reference cycles among `leaked`, if any: how many, then at most
+/// [`REPORTED_CYCLES`] of them in order of their first-made objects, each a shortest path from
+/// that object back to itself, cut after [`REPORTED_PATH`] objects.
+fn cycle_lines(leaked: &[Leaked], lines: &mut Vec<String>) {
+    let graph = Graph::of(leaked);
+    let (firsts, component) = graph.cycles();
+    if firsts.is_empty() {
+        return;
+    }
+    lines.push(format!(
+        "allocation check: reference cycles: {}",
+        firsts.len()
+    ));
+    let named = |object: u32| {
+        let object = &leaked[object as usize];
+        format!("{} ({})", object.name, object.site.place())
+    };
+    for &first in firsts.iter().take(REPORTED_CYCLES) {
+        let path = graph.shortest_cycle(first, &component);
+        let mut names: Vec<String> = path.iter().take(REPORTED_PATH).map(|o| named(*o)).collect();
+        names.push(if path.len() > REPORTED_PATH {
+            "...".to_string()
+        } else {
+            named(first)
+        });
+        lines.push(format!("  {}", names.join(" -> ")));
+    }
+    if firsts.len() > REPORTED_CYCLES {
+        lines.push(format!("  ... and {} more", firsts.len() - REPORTED_CYCLES));
+    }
 }
 
 #[cfg(test)]

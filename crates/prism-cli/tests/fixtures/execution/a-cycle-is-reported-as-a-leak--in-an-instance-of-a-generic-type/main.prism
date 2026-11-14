@@ -1,0 +1,19 @@
+// expect: ok
+// run: 102
+import /prism/core
+
+// The objects are made in an instance of a generic function, whose unit defines their
+// descriptor and trace glue; a tagged nullable of a struct holds the share.
+struct Link<T> { val to: Rc<Cell<T>> }
+struct Cell<T> { var next: Link<T>?, val value: T }
+
+fun <T> cell(value: T): Rc<Cell<T>> = Rc(Cell(null, value))
+
+fun main() {
+    val first = cell("first")
+    val second = cell("second")
+    first.next = Link(second.clone())
+    second.next = Link(first.clone())
+    val alone = cell(3)
+    println(alone.value)
+}

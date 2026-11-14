@@ -1,0 +1,12 @@
+// expect: ok
+// run: 102
+import /prism/compose/runtime
+import /prism/core
+
+struct Model { var me: Rc<Model>?, val count: MutableState<Int> }
+
+fun main() {
+    val m = Rc(Model(null, mutableStateOf(0)))
+    m.me = m.clone()
+    println("end")
+}

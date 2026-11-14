@@ -1,0 +1,27 @@
+// expect: ok
+// run: 102
+import /prism/compose/runtime
+import /prism/core
+
+// A composable remembers an object that is on a cycle. Disposing the composition releases its
+// slots, which gives up the composition's reference: the cycle is still live, and reported,
+// while the state's value, an object too, is freed with the state.
+struct Node { val name: String, var next: Rc<Node>? }
+
+fun ring(first: String, second: String): Rc<Node> {
+    val a = Rc(Node(first, null))
+    a.next = Rc(Node(second, a.clone()))
+    return a
+}
+
+compose fun Screen(n: &MutableState<Int>) {
+    val node = remember { ring("a", "b") }
+    println("${node.name} ${n.value}")
+}
+
+fun main() {
+    val n = mutableStateOf(0)
+    val c = composition { Screen(n) }
+    n.value = 1
+    println(c.recompose())
+}

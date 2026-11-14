@@ -1,0 +1,21 @@
+// expect: ok
+// run: 102
+import /prism/collections
+import /prism/core
+
+// A holds a list of B, B a nullable share of C, C a share of A: one cycle of three objects,
+// found through a list's elements, a nullable pointer and a plain field.
+struct C { var back: Rc<A>?, val name: String }
+struct B { var next: Rc<C>?, val id: Int }
+struct A { var items: List<Rc<B>>, val name: String }
+
+fun main() {
+    val a = Rc(A(listOf(), "a"))
+    val c = Rc(C(null, "c"))
+    val b = Rc(B(c.clone(), 1))
+    val other = Rc(B(null, 2))
+    a.items.add(other.clone())
+    a.items.add(b.clone())
+    c.back = a.clone()
+    println("end")
+}

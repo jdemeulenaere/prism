@@ -1,0 +1,11 @@
+// expect: ok
+// run: 102
+import /prism/core
+
+struct Model { var n: Int, var onChange: (() -> Unit)? }
+
+fun main() {
+    val m = Rc(Model(1, null))
+    m.onChange = { println(m.n) }
+    println("end")
+}

@@ -1,0 +1,5 @@
+allocation check: allocations still live at exit: 2 (128 bytes)
+allocation check: objects still live at exit: 2
+  main::Cell<String>, created at main.prism:10:39: 2
+allocation check: reference cycles: 1
+  main::Cell<String> (main.prism:10:39) -> main::Cell<String> (main.prism:10:39) -> main::Cell<String> (main.prism:10:39)

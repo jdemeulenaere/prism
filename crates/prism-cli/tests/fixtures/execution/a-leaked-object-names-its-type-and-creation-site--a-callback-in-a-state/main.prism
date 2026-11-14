@@ -1,0 +1,15 @@
+// expect: ok
+// run: 102
+import /prism/compose/runtime
+import /prism/core
+
+// A view model whose state holds a callback that captures the view model: the model and the
+// state's value are objects, listed with where they were created; the closure's environment is
+// not traced yet, so no cycle is named.
+struct ViewModel { val title: String, val onSave: MutableState<(() -> Unit)?> }
+
+fun main() {
+    val model = Rc(ViewModel("draft", mutableStateOf(null)))
+    model.onSave.value = { println(model.title) }
+    println("end")
+}

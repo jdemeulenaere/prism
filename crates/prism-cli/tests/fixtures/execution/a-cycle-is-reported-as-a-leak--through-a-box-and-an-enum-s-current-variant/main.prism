@@ -1,0 +1,15 @@
+// expect: ok
+// run: 102
+import /prism/core
+
+// The share is in the payload of an enum's current variant, behind a box: the trace follows
+// the box and reads the variant the value holds, not the others.
+struct Owner { var tree: Tree, val name: String }
+enum Tree { Tip(Int), Link(Rc<Owner>), Fork(Heap<Tree>, Heap<Tree>) }
+
+fun main() {
+    val quiet = Rc(Owner(Tree.Fork(Heap(Tree.Tip(1)), Heap(Tree.Tip(2))), "quiet"))
+    val owner = Rc(Owner(Tree.Tip(0), "owner"))
+    owner.tree = Tree.Fork(Heap(Tree.Tip(3)), Heap(Tree.Fork(Heap(Tree.Link(owner.clone())), Heap(Tree.Tip(4)))))
+    println(quiet.name)
+}

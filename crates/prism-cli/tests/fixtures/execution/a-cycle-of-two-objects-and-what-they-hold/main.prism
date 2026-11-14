@@ -1,0 +1,10 @@
+// expect: ok
+// run: 102
+struct Leaf { val id: Int }
+struct Node { val leaf: Rc<Leaf>, var other: Rc<Node>? }
+
+fun main() {
+    val a = Rc(Node(Rc(Leaf(1)), null))
+    val b = Rc(Node(Rc(Leaf(2)), a.clone()))
+    a.other = b.clone()
+}

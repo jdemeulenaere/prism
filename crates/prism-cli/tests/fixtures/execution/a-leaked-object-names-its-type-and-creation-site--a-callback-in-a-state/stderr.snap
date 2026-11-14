@@ -1,0 +1,5 @@
+allocation check: observation records still live at exit: 1
+allocation check: allocations still live at exit: 2 (104 bytes)
+allocation check: objects still live at exit: 2
+  (() -> Unit)?, created at main.prism:13:5: 1
+  main::ViewModel, created at main.prism:12:17: 1

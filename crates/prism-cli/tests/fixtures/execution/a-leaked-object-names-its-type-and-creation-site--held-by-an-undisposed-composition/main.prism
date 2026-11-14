@@ -1,0 +1,19 @@
+// expect: ok
+// run: 102
+import /prism/composer
+import /prism/core
+
+// A composition that is never disposed keeps the restart function of its group, whose
+// environment holds a share: the object is listed after the composition and the allocations.
+struct Model { val name: String }
+
+fun Greeting(k: Int, model: Rc<Model>) {
+    startRestartGroup(k, 3)
+    println("hello " + model.name)
+    endRestartGroup(k) { c -> Greeting(c, model.clone()) }
+}
+
+fun main() {
+    val model = Rc(Model("a" + "b"))
+    val c = startComposition { k -> Greeting(k, model.clone()) }
+}

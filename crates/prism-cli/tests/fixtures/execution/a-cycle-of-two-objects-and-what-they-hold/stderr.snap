@@ -1,0 +1,8 @@
+allocation check: allocations still live at exit: 4 (112 bytes)
+allocation check: objects still live at exit: 4
+  main::Leaf, created at main.prism:7:21: 1
+  main::Leaf, created at main.prism:8:21: 1
+  main::Node, created at main.prism:7:13: 1
+  main::Node, created at main.prism:8:13: 1
+allocation check: reference cycles: 1
+  main::Node (main.prism:7:13) -> main::Node (main.prism:8:13) -> main::Node (main.prism:7:13)

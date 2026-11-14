@@ -1,0 +1,7 @@
+allocation check: observation records still live at exit: 1
+allocation check: allocations still live at exit: 2 (64 bytes)
+allocation check: objects still live at exit: 2
+  Int, created at main.prism:9:28: 1
+  main::Model, created at main.prism:9:13: 1
+allocation check: reference cycles: 1
+  main::Model (main.prism:9:13) -> main::Model (main.prism:9:13)

@@ -1,0 +1,27 @@
+// expect: ok
+// run: 102
+import /prism/core
+
+// Two cycles through one object are one group of objects that hold each other: it is listed
+// once, as a shortest path from its first-made object back to itself. The object that only
+// holds the group, and the one the group holds, are on no cycle.
+struct Node { var first: Rc<Node>?, var second: Rc<Node>?, val name: String }
+
+fun node(name: String): Rc<Node> = Rc(Node(null, null, name))
+
+fun main() {
+    val a = node("a")
+    val b = node("b")
+    val c = node("c")
+    val d = node("d")
+    val holder = node("holder")
+    val held = node("held")
+    a.first = b.clone()
+    b.first = c.clone()
+    c.first = a.clone()
+    b.second = d.clone()
+    d.first = b.clone()
+    holder.first = a.clone()
+    c.second = held.clone()
+    println("end")
+}
