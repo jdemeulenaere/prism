@@ -63,8 +63,8 @@ What is implemented and what is planned live in different places. Never treat a 
   - [`generics`](openspec/specs/generics/spec.md): type parameters, bounds, type-argument inference, instances.
   - [`typed-tree`](openspec/specs/typed-tree/spec.md): the type checker's output and `prism dump-typed-tree`.
   - [`mir`](openspec/specs/mir/spec.md): the control-flow graph of each body, the compose transform's output, `prism dump-mir`.
-  - [`code-generation`](openspec/specs/code-generation/spec.md): the Tier 1 Cranelift backend: layouts, calls, glue, closures, the dump commands.
-  - [`execution`](openspec/specs/execution/spec.md): what `prism run` does: entry point, output, arithmetic, runtime errors, freeing values, options.
+  - [`code-generation`](openspec/specs/code-generation/spec.md): the Tier 1 Cranelift backend: layouts, calls, glue, closures, the runtime's pool allocator, the dump commands.
+  - [`execution`](openspec/specs/execution/spec.md): what `prism run` does: entry point, output, arithmetic, runtime errors, freeing values, the allocation check, options.
   - [`standard-library`](openspec/specs/standard-library/spec.md): the bundled `library/` under `/prism`, `external` and `intrinsic` declarations, library annotations.
   - [`compose`](openspec/specs/compose/spec.md): composables: groups, `remember`, state, skipping, restart scopes, the composition runtime.
   - [`ui`](openspec/specs/ui/spec.md): the toolkit: modifiers, layout, nodes, input, `runApp`, headless runs and event scripts.

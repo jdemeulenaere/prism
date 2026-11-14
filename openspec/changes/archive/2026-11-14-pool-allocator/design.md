@@ -155,6 +155,76 @@ The 99th percentile of paced frames is over the 4 ms target before and after the
 - [The path of a thread whose guard already ran is rarely taken] → a Rust test forces it.
 - [The fills change what a buggy program reads under the check] → that is their purpose; every fixture passes with them.
 
+## Review (2026-11-14)
+
+A fresh reviewer attacked the change before archiving it. Its measurements ran the executable of the change's last commit against the same sources with only the runtime's allocation files of before the change, in turn, on the reference machine while other agents worked (load averages of 5 to 18).
+
+### R1. No fault found in the pool
+
+Every `unsafe` block was read against its stated invariant, and the pool was run under checkers the nightly toolchain gives: Miri (the unit tests and the threaded stress tests, four seeds each), ThreadSanitizer with an instrumented standard library, and AddressSanitizer, besides debug and release. Nothing was reported.
+
+The tests written for it stay (`tests/pool_stress.rs`, unit tests of `pool.rs`, two more cases of the allocation check): blocks of every class crossing a ring of threads with lists overflowing; threads that end, or give their cache away, while others use their blocks; destructors working from the shared pool while other threads refill from it; the shared pool's lock under contention with exact counts of blocks and regions; a panic while the lock is held; every layout at the edges of what is pooled (0, 1, 1,024 and 1,025 bytes, alignments up to a page, reallocations between all of them, zeroed blocks); and a system without memory, through a test-only switch that makes `new_chunk` fail.
+
+*Not verified:* a real refusal of memory by the system; the order of thread-local destructors on Linux and Windows (only macOS ran); the opt-in window tests were not run again.
+
+### R2. The check does not see a write that lands after the quarantine let go
+
+A freed allocation is checked when it leaves the quarantine, after 1,024 later frees or 1 MiB. A write that lands afterwards is not found: the block is then in a free list, or someone else's. If the write changes the block's first word while it is free, it changes the list's link, and a later allocation gives a wrong address. The first word is where a share keeps its count, and where `object-headers` puts every object's.
+
+Before the change the same write landed in a block `malloc` had freed, with no quarantine at all; but this macOS's allocator keeps its free lists outside the blocks, so the write broke nothing until the block was given again (tried: 64 blocks of 32 to 900 bytes freed, the first word of one decremented, 200 allocations: no report, no fault). The pool links free blocks through their first word, so the same write now reaches the allocator, with or without the check. A double free and a free or a reallocation with another size are still found whenever they come, since the map decides, not the memory.
+
+*Follow-up (ROADMAP), not done here because it changes what D6 decided:* under the check, a pooled block that leaves the quarantine goes to a store of the check's own, a stack of addresses per class outside the blocks, instead of the pool; a checked allocation takes from the store first, after comparing the whole block with the fill; `finish` compares what is left and gives it to the pool. A freed block then holds its fill until it is given again, so every write to freed memory is found unless the block was given again in between, and no such write can reach a link. The store's memory is 8 bytes per free block, which the pool would hold anyway; its growth allocates through the global allocator, which `--frame-stats` would count on the program's thread unless it is excluded. The slot blocks of the compose runtime, which generated code also points into, are Rust allocations and stay outside the check as today.
+
+### R3. Where the 2.8 ns of a pair go
+
+`docs/design/memory-model.md` expected 1.5 ns; the entry points measure 2.8 ns (3.1 ns in a Prism program, 3.4 ns in bursts). Replicas of the fast path with one thing added at a time, best of 25 runs of 10 million pairs:
+
+| The list popped and pushed | A pair |
+|---|---|
+| A static list behind two calls | 1.3 ns |
+| ... with a length compared with a limit | 2.6 ns |
+| The thread's list (a `thread_local!`), no length | 2.3 ns |
+| ... with the length and the limit | 2.85 ns |
+| The runtime's entry points | 2.8 ns |
+
+So the 1.5 ns was a list reached without a thread-local access. On macOS each access calls the thread-local accessor through a pointer (three loads), 1.0 ns for the two of a pair; the length adds 0.5 ns on top, and the request's validation (size, alignment, the instrumented flag, the class table) nothing measurable.
+
+*Tried and not kept:* one word of room left in place of the length and the limit, which saves an instruction and a load in the free: 2.79 against 2.78 ns at the entry points, although the replica gained 0.6 ns.
+
+*Nothing clean to fix here.* What removes the thread-local access is generated code holding the thread's cache, the inlined fast path already on the ROADMAP. A reserved thread-specific slot read with one instruction, as mimalloc does on macOS, depends on a private interface.
+
+### R4. The paced display list is a tenth slower, and why is still not known
+
+Reproduced: toggles 100 ms apart on the 1,000-item app, six runs each in turn, the `display list` median is 0.134 ms before (0.125 to 0.140) and 0.146 ms after (0.146 to 0.148); back to back it is 0.109 and 0.110 ms. The frame median goes from 0.537 to 0.553 ms; the frame's 99th percentile varies more from one run to the next than between the two executables.
+
+The display list allocates nothing once its vectors have grown: the stage is a read of every node, its chain's buffer and its text, with caches gone cold during the pause. So the difference is where those blocks are, not what an allocation costs.
+
+Two experiments on a copy of the sources, five paced runs of each executable in turn (the machine was busy, so the medians are higher than above, and the two runs agree):
+
+| The allocations that come from the pool | `display list` median |
+|---|---|
+| None (before the change) | 0.146 ms |
+| All (the change) | 0.163 ms |
+| All, a thread never taking another thread's chains from the shared pool | no different from "all" (0.142 against 0.142 ms in its own run) |
+| Rust's only: the runtime's entry points on the system allocator | 0.144 ms |
+| The runtime's entry points only: Rust's on the system allocator | 0.175 ms |
+
+So the cost follows the 6,000 allocations made through the runtime's entry points, not the 91,000 of the Rust runtimes, and of those the display list reads only the nodes' texts (`OwnedText`, a string of the runtime per text node): 12 to 17 ns more per text, about a cache line missed each. Why 1,000 texts of the 16-byte class are further apart in the pool than in the system allocator, which also shares the class with the Rust runtimes' small blocks, was not found; the next step is to print their addresses under both. It is 12 to 17 µs of a 0.55 ms frame, and nothing was changed for it.
+
+### R5. The trim stays a follow-up
+
+Gate 3 asks that an idle app use no CPU and that frames that change nothing allocate nothing; it sets no bound on memory. A pool that does nothing when nothing is freed meets both, and a trim paced by a timer would be the only work of an idle app.
+
+What it costs was measured: a handler that builds and drops a million boxed rows with their titles (96 MiB of 48-byte blocks) leaves a footprint of 126 MiB, from 27 MiB, against 68 MiB, from 29 MiB, with the system allocator, which gives the pages of its free blocks back but keeps 39 MiB too. In steady state the pool uses less (38.9 against 41.5 MiB on the 1,000-item app).
+
+It stays a ROADMAP line because nothing depends on it yet and nothing is closed by waiting: chunks aligned to their size, which the trim needs, are a change inside `pool.rs` with no effect on generated code or on a spec; its trigger should be the bytes freed since the last trim, not time; its pacing belongs with the cycle collector's pass between frames, which does not exist; and object headers and uniform words will change the sizes it must be tuned on. It becomes due with the first app that leaves a large screen (navigation, lazy lists).
+
+### R6. Smaller notes
+
+- **The "allocation kept per click" was the frame statistics.** A headless run clones its event script on the program's thread, so each pending `click "<text>"` line was a live allocation until it ran: the range `--frame-stats` prints fell by one per click, and finding a text's node counted as an allocation of the frame. Fixed apart from this change (`Fix frame statistics counting an event script's own allocations`): what a script does for itself is not measured.
+- **A stopped run shares no block with the next.** What the stopped run never freed stays allocated for ever; its thread's free blocks go to the shared pool before it parks, and the quarantine's when the next run starts. A second watch fixture stops an app in a handler, with its composition, nodes and 300 strings live, and runs it again under the check.
+- **The lock spins.** A thread that is descheduled while it holds the shared pool's lock makes the others yield until it runs again. It is held for a few writes and taken only on slow paths, and no thread of `prism` runs at a lower priority than another today; an unfair lock of the platform, which does not allocate either, would hand over the holder's priority if that changes.
+
 ## Open Questions
 
 - When the trim of D5 is built: whether it runs in the frame loop's idle time or with the cycle collector.

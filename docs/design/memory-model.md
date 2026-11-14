@@ -31,7 +31,7 @@ Why: Compose's design assumes shared ownership (the composition keeps arguments 
 - **Function values stay two words** (code descriptor and environment). An environment is built in the frame and promoted to a counted object when the function value is stored.
 - **Generic code is compiled once**, over a uniform 64-bit word ([D-009](../decision-log.md), [`generics.md`](generics.md)): null, a pointer to an object, or a tagged immediate carrying a 32-bit value (`Int`, `Float`, `Char`, `Boolean`, a value class over one) with its type. `Long` and `Double` are boxed in generic positions, as on the JVM. Typed code keeps primitives raw; `inline` functions are expanded at their calls, which is where collection operators specialize, as in Kotlin. Data classes are objects for now; unboxing them later is invisible.
 - **The compose runtime keeps what it is given by sharing.** Skipping compares objects by identity and values and strings by `==`, as Compose's strong skipping does.
-- **The allocator** is a per-thread size-class pool (1.5 ns per allocate and free pair against 14.5 ns for the system allocator).
+- **The allocator** is a per-thread size-class pool, done in `pool-allocator`: an allocation and its free cost 2.8 ns at the runtime's entry points against 15.5 ns for the system allocator. The 1.5 ns expected here was a list reached without a thread-local access (1.3 ns measured), which generated code holding the thread's cache can reach.
 - **The cycle collector** is trial deletion over candidate roots of types that can be cyclic, run between frames with a time budget. Its tracer is built first, as the leak report.
 
 ## The migration

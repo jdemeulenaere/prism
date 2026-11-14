@@ -33,3 +33,10 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 - [x] 6.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `prism check` and `prism fmt --check` on `examples/`, `prism run --check-allocations examples/run/main.prism` and the headless UI entries; the opt-in window tests once.
 - [x] 6.2 Before and after: the pair cost in Prism, the 1,000-item app's first, toggle and typing frames and live allocations, cold and warm start to `main`, peak resident memory, recorded in `design.md` with the machine's load. Run `allocation_timing`, `app_frame_timing`, `compile_timing`, `run_timing`, `list_timing` and the other ignored benchmarks with `PRISM_ASSERT_TIMING=1`: all pass but `app_frame_timing`'s two paced p99 targets, which the executable before the change misses alike, and `compile_timing`'s `every_stage_compiles_in_linear_time`, which the pool cannot affect and which needs a quiet machine.
 - [x] 6.3 Add the trim of D5 to `ROADMAP.md` as a follow-up, with the inlined fast path and the runtimes' arenas.
+
+## 7. Review (2026-11-14)
+
+- [x] 7.1 Read every `unsafe` block against its invariant; stress tests in `crates/prism-runtime/tests/pool_stress.rs`, unit tests of the shared pool under contention, of its lock after a panic and of a system without memory, two more cases of the allocation check; all under Miri, ThreadSanitizer and AddressSanitizer, in debug and release (`design.md`, R1).
+- [x] 7.2 Watch fixture "An app's run after a runtime error passes the allocation check" (`execution`).
+- [x] 7.3 Plain fix outside the change: frame statistics no longer count an event script's own allocations and frees, which had been read as an allocation kept per click (`ui`, "A script's targets and lines are not the app's allocations").
+- [x] 7.4 Profiles of a pair's cost and of the paced display list, the memory kept after a peak, and the trim's decision, recorded in `design.md` (R3 to R5), the specs' `rationale.md` and `ROADMAP.md`.
