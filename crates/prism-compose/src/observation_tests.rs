@@ -167,7 +167,9 @@ fn a_kept_value_waits_for_every_reading_composition() {
     let record = Observations::create();
     let first = reader(record, Rc::new(RefCell::new(0)));
     let second = reader(record, Rc::new(RefCell::new(0)));
-    keep(record, wide, (Tracked("wide"), [1, 2, 3]));
+    // The array's elements are written as `u64`: the value given must be one of the record's
+    // type, 40 bytes, and plain literals would make it an array of `i32`, 32 bytes.
+    keep::<(Tracked, [u64; 3])>(record, wide, (Tracked("wide"), [1, 2, 3]));
     Observations::write(record).unwrap();
     assert!(Composition::recompose(first).unwrap());
     assert!(events().is_empty(), "the second composition still waits");
