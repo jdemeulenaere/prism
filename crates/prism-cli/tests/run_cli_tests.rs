@@ -864,6 +864,93 @@ fn constructing_a_share_in_the_ir_dump() {
     );
 }
 
+/// code-generation: "Trace glue in the IR dump" (D8 of `object-headers`): the trace glue of a
+/// constructed type that can hold a share calls its visitor for a nullable share only when it
+/// is not `null`, and in a loop over the elements of a list of shares; a type that holds no
+/// share has none.
+#[test]
+fn trace_glue_in_the_ir_dump() {
+    let dump = clif_of(
+        "trace_glue",
+        &[],
+        "import /prism/collections\nstruct Leaf { val name: String }\n\
+         struct Node { var next: Rc<Node>?, val items: List<Rc<Leaf>>, val name: String }\n\
+         fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
+         fun node(): Rc<Node> = Rc(Node(null, listOf(), \"n\"))\n",
+    );
+    let headers = function_headers(&dump);
+    assert!(
+        !headers.contains(&"main#trace(main::Leaf)"),
+        "{:?}",
+        headers
+    );
+    // Glue comes after the file's functions.
+    let position = |name: &str| {
+        headers
+            .iter()
+            .position(|header| *header == name)
+            .unwrap_or_else(|| panic!("no {} in {:?}", name, headers))
+    };
+    assert!(position("main#trace(main::Node)") > position("main::node"));
+    assert!(position("main#trace(main::Node)") > position("main::leaf"));
+    let trace = function_ir(&dump, "main#trace(main::Node)");
+    // The value's address, the visitor and its context word.
+    assert!(
+        trace.lines().next().unwrap().contains("(i64, i64, i64)"),
+        "{}",
+        trace
+    );
+    assert!(trace.contains("prism_rt_stack_check_failed"), "{}", trace);
+    // Two calls of the visitor, v1, with its context, v2.
+    let visits: Vec<usize> = trace
+        .match_indices("call_indirect")
+        .map(|(at, _)| at)
+        .filter(|at| trace[*at..].lines().next().unwrap().contains("v1(v2, "))
+        .collect();
+    assert_eq!(visits.len(), 2, "{}", trace);
+    // The first on a path taken only when `next`, the word at the value's address, is not 0.
+    let test = trace
+        .find("load.i64 notrap aligned v0\n")
+        .expect("a load of `next`");
+    let branch = test + trace[test..].find("brif").expect("a test of `next`");
+    assert!(branch < visits[0], "{}", trace);
+    let tested = trace[..test].rsplit('\n').next().unwrap();
+    let next = tested.trim().split(' ').next().unwrap();
+    assert!(next.starts_with('v'), "{}", tested);
+    let branch_line = trace[branch..].lines().next().unwrap();
+    assert!(
+        branch_line.contains(&format!("brif {}, ", next)),
+        "{}",
+        trace
+    );
+    assert!(
+        trace[visits[0]..]
+            .lines()
+            .next()
+            .unwrap()
+            .contains(&format!("v1(v2, {})", next)),
+        "{}",
+        trace
+    );
+    // The second in a loop over the elements of `items`: after a comparison of the index with
+    // the list's size, in a block that jumps back to the loop's header.
+    let compare = trace.find("icmp slt").expect("the loop's test");
+    assert!(compare < visits[1], "{}", trace);
+    let header = trace[..compare]
+        .rfind("\nblock")
+        .map(|at| &trace[at + 1..])
+        .unwrap();
+    let header = header.split('(').next().unwrap();
+    assert!(
+        trace[visits[1]..].contains(&format!("jump {}(", header)),
+        "{}",
+        trace
+    );
+    // Nothing is dropped, freed or entered: the trace calls only its visitor.
+    assert!(!trace.contains("prism_rt_object"), "{}", trace);
+    assert!(!trace.contains("#drop("), "{}", trace);
+}
+
 /// code-generation: "A unit that only drops a share has no glue for its contents" (D4 of
 /// `object-headers`): release goes through the object's own descriptor, so the unit that
 /// clones and drops a share defines neither a descriptor nor drop glue of the contents, and the

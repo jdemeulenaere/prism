@@ -34,6 +34,13 @@
 //! first index whose element equals the given one, or -1, for `contains` and `indexOf`.
 //! Elements compare as `==` of their type does, through [`crate::equality`].
 //!
+//! A type that can hold a share has trace glue (D8 of `object-headers`),
+//! `<unit module>#trace(<type>)`, taking a value's address, a visitor and a context word: it
+//! calls the visitor with the context and each share the value holds that is not `null`, once,
+//! in the order drop glue reaches them, without entering the objects the shares refer to nor
+//! the environments of function values. It is the trace entry of the type's descriptor, which
+//! the leak report walks.
+//!
 //! Each part is handled by calling its own glue, so glue is a set of small functions, one per
 //! type, recursive for a type that reaches itself through boxes. Each code unit generates the
 //! glue of the types its bodies drop, clone and compare through boxes or beyond the inline
@@ -132,6 +139,14 @@ pub fn holds_reference(ty: &Type, types: &TypeTable) -> bool {
     reaches_reference(ty, types, true, &mut HashSet::new())
 }
 
+/// Whether a value of `ty` can hold a share, in its fields, payloads, nullables, boxes and list
+/// elements: the types that have trace glue (D8 of `object-headers`). A function value is not
+/// followed: its environment is not an object yet, so a share a closure holds is one the trace
+/// cannot see, and a type that only reaches shares through closures has no trace glue.
+pub fn needs_trace(ty: &Type, types: &TypeTable) -> bool {
+    reaches_reference(ty, types, false, &mut HashSet::new())
+}
+
 /// Whether a value of `ty` reaches an `Rc` through its fields, payloads, nullables, boxes and
 /// list elements, or, when `functions` holds, a function value, whose environment may hold
 /// one. `visited` holds the structs and enums already entered, since a type reaches itself
@@ -183,11 +198,15 @@ fn reaches_reference(
 /// and any other glue when they own storage. A type that needs no drop glue drops by running no
 /// code, and one that needs no clone glue clones by a bitwise copy.
 pub fn needs_glue(kind: GlueKind, ty: &Type, types: &TypeTable) -> bool {
+    // Trace glue exists exactly for the types that can hold a share ([`needs_trace`]).
+    if kind == GlueKind::Trace {
+        return needs_trace(ty, types);
+    }
     owns_storage(ty, types)
         || match kind {
             GlueKind::Drop => types.reaches_drop_hook(ty),
             GlueKind::Clone => types.reaches_clone_hook(ty),
-            GlueKind::Equals | GlueKind::IndexOf | GlueKind::Identity => false,
+            GlueKind::Equals | GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => false,
         }
 }
 
@@ -202,6 +221,9 @@ pub enum GlueKind {
     /// The comparison of two kept references by their addresses (D8 of
     /// `composable-arguments-outlive`): never the referents.
     Identity,
+    /// The enumeration of the shares a value holds (D8 of `object-headers`): the trace entry of
+    /// a type descriptor, which the leak report walks and the cycle collector will.
+    Trace,
 }
 
 impl GlueKind {
@@ -212,6 +234,7 @@ impl GlueKind {
             GlueKind::Equals => "equals",
             GlueKind::IndexOf => "indexOf",
             GlueKind::Identity => "identity",
+            GlueKind::Trace => "trace",
         }
     }
 
@@ -221,7 +244,7 @@ impl GlueKind {
             GlueKind::Drop => Some("prism_rt_string_drop"),
             GlueKind::Clone => Some("prism_rt_string_clone"),
             GlueKind::Equals => Some("prism_rt_string_equals"),
-            GlueKind::IndexOf | GlueKind::Identity => None,
+            GlueKind::IndexOf | GlueKind::Identity | GlueKind::Trace => None,
         }
     }
 }
@@ -453,12 +476,14 @@ impl<M: Module> UnitContext<'_, M> {
     /// The signature of glue of `kind`: the value's address for a drop, the destination's and
     /// the source's for a clone, returning nothing; the two values' addresses for equality,
     /// returning a `Bool`; the list's and the element's addresses for index-of, returning an
-    /// `Int`.
+    /// `Int`; the value's address, the visitor and its context word for a trace, returning
+    /// nothing.
     fn glue_signature(&self, kind: GlueKind) -> ir::Signature {
         let mut signature = ir::Signature::new(self.call_conv);
         let parameters = match kind {
             GlueKind::Drop => 1,
             GlueKind::Clone | GlueKind::Equals | GlueKind::IndexOf | GlueKind::Identity => 2,
+            GlueKind::Trace => 3,
         };
         for _ in 0..parameters {
             signature.params.push(AbiParam::new(self.pointer));
@@ -468,7 +493,7 @@ impl<M: Module> UnitContext<'_, M> {
                 signature.returns.push(AbiParam::new(types::I8))
             }
             GlueKind::IndexOf => signature.returns.push(AbiParam::new(types::I64)),
-            GlueKind::Drop | GlueKind::Clone => {}
+            GlueKind::Drop | GlueKind::Clone | GlueKind::Trace => {}
         }
         signature
     }
@@ -586,6 +611,14 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 let equal = lowering.builder.ins().icmp(IntCC::Equal, left, right);
                 lowering.builder.ins().return_(&[equal]);
             }
+            // The shares the value holds, each given to the visitor with its context word.
+            (GlueKind::Trace, _) => {
+                let visitor = Visitor {
+                    visit: parameters[1],
+                    context: parameters[2],
+                };
+                lowering.trace(ty, &layout, parameters[0], visitor)?
+            }
             (GlueKind::Drop, Type::List(element)) => lowering.drop_list(element, parameters[0])?,
             (GlueKind::Clone, Type::List(element)) => {
                 lowering.clone_list(element, parameters[0], parameters[1])?
@@ -692,7 +725,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 lowering.builder.ins().return_(&[equal]);
             }
         }
-        if matches!(kind, GlueKind::Drop | GlueKind::Clone) {
+        if matches!(kind, GlueKind::Drop | GlueKind::Clone | GlueKind::Trace) {
             lowering.builder.ins().return_(&[]);
         }
         let config = lowering.context.module.target_config();
@@ -1409,6 +1442,113 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         Ok(())
     }
 
+    /// The body of the trace glue of `ty`, for the value at `address` (D8 of `object-headers`):
+    /// a struct's fields, the payloads of an enum's current variant and a present nullable's
+    /// payload are traced in the order drop glue reaches them; any other type is one value.
+    fn trace(
+        &mut self,
+        ty: &Type,
+        layout: &Layout,
+        address: Value,
+        visitor: Visitor,
+    ) -> Result<(), BackendError> {
+        match (&layout.shape, ty) {
+            (Shape::Struct { .. } | Shape::Enum { .. } | Shape::Nullable { .. }, _) => self
+                .for_owning_parts(GlueKind::Trace, ty, layout, address, |lowering, member| {
+                    let part = lowering.add(address, member.offset);
+                    lowering.trace_value(&member.ty, part, visitor)
+                }),
+            // A box's trace glue traces its contents in place: the glue of a `Heap<T>` that is
+            // itself the contents of a share.
+            (_, Type::Heap(contents)) => {
+                let pointer = self.context.pointer;
+                let boxed = self
+                    .builder
+                    .ins()
+                    .load(pointer, MemFlagsData::trusted(), address, 0);
+                self.trace_value(contents, boxed, visitor)
+            }
+            _ => self.trace_value(ty, address, visitor),
+        }
+    }
+
+    /// Traces the value of type `ty` at `address`, which can hold a share: a share is given to
+    /// the visitor; a nullable pointer is traced when it is not `null`; a list's elements are
+    /// traced in index order, up to its size; a box's contents and a struct, an enum or a
+    /// tagged nullable are traced by their own trace glue, called with the same visitor, so
+    /// that a type that reaches itself through boxes recurses through calls, which check the
+    /// stack. The object a share refers to is never entered, nor a function value's
+    /// environment.
+    fn trace_value(
+        &mut self,
+        ty: &Type,
+        address: Value,
+        visitor: Visitor,
+    ) -> Result<(), BackendError> {
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        match ty {
+            Type::Rc(_) => {
+                let shared = self.builder.ins().load(pointer, flags, address, 0);
+                self.visit(visitor, shared);
+                Ok(())
+            }
+            Type::Nullable(inner) if crate::representation::is_pointer(inner) => {
+                if !needs_trace(inner, &self.context.file.types) {
+                    return Ok(());
+                }
+                let value = self.builder.ins().load(pointer, flags, address, 0);
+                let present = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.ins().brif(value, present, &[], done, &[]);
+                self.builder.switch_to_block(present);
+                match inner.as_ref() {
+                    // The pointer that was tested is the share.
+                    Type::Rc(_) => self.visit(visitor, value),
+                    inner => self.trace_value(inner, address, visitor)?,
+                }
+                self.builder.ins().jump(done, &[]);
+                self.builder.switch_to_block(done);
+                Ok(())
+            }
+            Type::List(element) => {
+                if !needs_trace(element, &self.context.file.types) {
+                    return Ok(());
+                }
+                let layout = self.layout(element)?;
+                let each = begin_element_loop(&mut self.builder, pointer, address, layout.size);
+                self.trace_value(element, each.address, visitor)?;
+                end_element_loop(&mut self.builder, each);
+                Ok(())
+            }
+            Type::Heap(contents) => {
+                let boxed = self.builder.ins().load(pointer, flags, address, 0);
+                self.call_glue(
+                    GlueKind::Trace,
+                    contents,
+                    &[boxed, visitor.visit, visitor.context],
+                )
+            }
+            _ => self.call_glue(
+                GlueKind::Trace,
+                ty,
+                &[address, visitor.visit, visitor.context],
+            ),
+        }
+    }
+
+    /// Calls the visitor with its context word and the share `shared`.
+    fn visit(&mut self, visitor: Visitor, shared: Value) {
+        let pointer = self.context.pointer;
+        let mut signature = ir::Signature::new(self.context.call_conv);
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        let signature = self.builder.import_signature(signature);
+        self.builder
+            .ins()
+            .call_indirect(signature, visitor.visit, &[visitor.context, shared]);
+    }
+
     fn drop_parts(
         &mut self,
         ty: &Type,
@@ -1465,6 +1605,14 @@ pub fn hook_symbol(id: &prism_typed_tree::NominalId, arguments: &[Type], name: &
     };
     let path = prism_typed_tree::DeclarationPath::extension(id.module.clone(), receiver, name);
     crate::symbols::instance_symbol(&path, arguments)
+}
+
+/// What trace glue was given to call: the visitor, a function taking the context word and a
+/// share, and that context word.
+#[derive(Clone, Copy)]
+struct Visitor {
+    visit: Value,
+    context: Value,
 }
 
 /// The members a glue function handles: always, by the value of a tag at offset 0, or the

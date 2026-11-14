@@ -247,7 +247,6 @@ const DESCRIPTOR_ALIGNMENT_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, alignment);
 const DESCRIPTOR_FLAGS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, flags);
 const DESCRIPTOR_DROP_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, drop);
-#[allow(dead_code)]
 const DESCRIPTOR_TRACE_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, trace);
 const DESCRIPTOR_EQUALS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, equals);
 const DESCRIPTOR_NAME_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, name);
@@ -609,6 +608,16 @@ impl<'m, M: Module> UnitContext<'m, M> {
             Some(crate::glue::Glue::Generated(id)) => Some(id),
             None => None,
         };
+        // The trace entry, for a type that can hold a share (D8 of `object-headers`).
+        // Only a record that was asked for it names, and so queues, trace glue.
+        let trace = if entries.trace && !identity {
+            match self.glue(GlueKind::Trace, ty)? {
+                Some(crate::glue::Glue::Generated(id)) => Some(id),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let equals = if !entries.equals {
             None
         } else if identity {
@@ -640,6 +649,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
         if let Some(drop) = drop {
             let drop = self.module.declare_func_in_data(drop, &mut description);
             description.write_function_addr(DESCRIPTOR_DROP_OFFSET as u32, drop);
+        }
+        if let Some(trace) = trace {
+            let trace = self.module.declare_func_in_data(trace, &mut description);
+            description.write_function_addr(DESCRIPTOR_TRACE_OFFSET as u32, trace);
         }
         if let Some(equals) = equals {
             let equals = self.module.declare_func_in_data(equals, &mut description);

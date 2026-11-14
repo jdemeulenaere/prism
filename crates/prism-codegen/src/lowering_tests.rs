@@ -1462,3 +1462,97 @@ fn one_record_per_type_with_the_union_of_its_entries() {
         Some("main#equals(main::Label)")
     );
 }
+
+/// code-generation: "Flags of a leaf, of a holder of shares and of a holder of a closure" (D3
+/// and D8 of `object-headers`): bit 0 says that no value of the type can be part of a cycle,
+/// which is not the same as having no trace entry, since a closure's environment is not traced.
+#[test]
+fn flags_of_a_leaf_of_a_holder_of_shares_and_of_a_holder_of_a_closure() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_source(
+        "struct Leaf { val name: String }\n\
+         struct Node { var next: Rc<Node>? }\n\
+         struct Model { var onChange: (() -> Unit)? }\n\
+         fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
+         fun node(): Rc<Node> = Rc(Node(null))\n\
+         fun model(): Rc<Model> = Rc(Model(null))\n",
+    );
+    let artifact = unit_artifact(&file);
+    let trace = offset_of!(TypeDescriptor, trace);
+    let leaf = emitted_descriptor(&artifact, "main#type(main::Leaf)").expect("a descriptor");
+    let node = emitted_descriptor(&artifact, "main#type(main::Node)").expect("a descriptor");
+    let model = emitted_descriptor(&artifact, "main#type(main::Model)").expect("a descriptor");
+    assert_eq!(
+        [leaf.record.flags, node.record.flags, model.record.flags],
+        [1, 0, 0]
+    );
+    assert_eq!(leaf.entry(trace), None);
+    assert_eq!(node.entry(trace), Some("main#trace(main::Node)"));
+    assert_eq!(model.entry(trace), None);
+    // The unit has the one trace function, and no other.
+    let traces: Vec<&str> = artifact
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .filter(|name| name.contains("#trace("))
+        .collect();
+    assert_eq!(traces, ["main#trace(main::Node)"]);
+}
+
+/// What can and cannot hold a share or a function value (D3 and D8 of `object-headers`):
+/// through fields, payloads, nullables, boxes and list elements, with types that reach
+/// themselves, and never through a borrow.
+#[test]
+fn types_that_hold_references_and_types_that_are_traced() {
+    use crate::glue::{holds_reference, needs_trace};
+    use prism_typed_tree::{NominalId, Type};
+    let file = lower_source(
+        "struct Leaf { val name: String, val size: Int }\n\
+         struct Holder { val leaf: Rc<Leaf> }\n\
+         struct Deep { val inner: Holder?, val n: Int }\n\
+         enum Tree { Tip(Int), Branch(Heap<Tree>, Heap<Tree>) }\n\
+         enum Shared { Tip, Branch(Heap<Shared>, Rc<Leaf>) }\n\
+         struct Callback { val run: () -> Unit }\n\
+         struct Lists { val all: List<Deep> }\n\
+         struct Borrower { val n: Int }\n",
+    );
+    let types = &file.types;
+    let main = |name: &str| NominalId::new("main", name);
+    let leaf = Type::plain_struct(main("Leaf"));
+    let share = Type::Rc(Box::new(leaf.clone()));
+    for (ty, holds, traced) in [
+        (Type::Int, false, false),
+        (Type::String, false, false),
+        (leaf.clone(), false, false),
+        (share.clone(), true, true),
+        (share.clone().nullable(), true, true),
+        (Type::List(Box::new(share.clone())), true, true),
+        (Type::Heap(Box::new(share.clone())), true, true),
+        (Type::plain_struct(main("Holder")), true, true),
+        (Type::plain_struct(main("Deep")), true, true),
+        (Type::plain_struct(main("Lists")), true, true),
+        // A type that reaches itself through boxes and nothing else.
+        (Type::plain_enum(main("Tree")), false, false),
+        (Type::plain_enum(main("Shared")), true, true),
+        // A function value may hold a share that the trace cannot see.
+        (Type::plain_struct(main("Callback")), true, false),
+        // A borrow keeps no object alive.
+        (
+            Type::Reference {
+                mutable: false,
+                inner: Box::new(share.clone()),
+            },
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            holds_reference(&ty, types),
+            holds,
+            "{} holds a reference",
+            ty
+        );
+        assert_eq!(needs_trace(&ty, types), traced, "{} is traced", ty);
+    }
+}

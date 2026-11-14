@@ -30,8 +30,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 5. Trace glue (D8)
 
-- [ ] 5.1 In `crates/prism-codegen/src/glue.rs`, add `GlueKind::Trace` (`<unit>#trace(<type>)`, signature `(value, visit, context)`), `needs_trace(ty, types)` beside `needs_glue`, and its lowering in `GlueLowering::lower` over `parts`: fields, the current variant's payloads, a present nullable, a box's contents, a list's elements (`begin_element_loop`), calling `visit` indirectly for each share that is not null; the stack check on entry. Have `type_descriptor` write the trace entry when it is asked for and `needs_trace` holds.
-- [ ] 5.2 Add the test of "Trace glue in the IR dump" to `crates/prism-cli/tests/run_cli_tests.rs` and the Rust test of "Tracing visits each share once" to `crates/prism-codegen/tests/object_tests.rs`; add the Rust test of "Flags of a leaf, of a holder of shares and of a holder of a closure" to `crates/prism-codegen/src/lowering_tests.rs`. Verify with `cargo test -p prism-codegen` and `cargo test -p prism-cli --test run_cli_tests`.
+- [x] 5.1 In `crates/prism-codegen/src/glue.rs`, add `GlueKind::Trace` (`<unit>#trace(<type>)`, signature `(value, visit, context)`), `needs_trace(ty, types)` beside `needs_glue`, and its lowering in `GlueLowering::lower` over `parts`: fields, the current variant's payloads, a present nullable, a box's contents, a list's elements (`begin_element_loop`), calling `visit` indirectly for each share that is not null; the stack check on entry. Have `type_descriptor` write the trace entry when it is asked for and `needs_trace` holds.
+- [x] 5.2 Add the test of "Trace glue in the IR dump" to `crates/prism-cli/tests/run_cli_tests.rs` and the Rust test of "Tracing visits each share once" to `crates/prism-codegen/tests/object_tests.rs`; add the Rust test of "Flags of a leaf, of a holder of shares and of a holder of a closure" to `crates/prism-codegen/src/lowering_tests.rs`. Verify with `cargo test -p prism-codegen` and `cargo test -p prism-cli --test run_cli_tests`.
 
 ## 6. The leak report (D9)
 
