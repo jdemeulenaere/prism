@@ -140,6 +140,10 @@ A list without a trailing comma that holds an item printed over several lines (a
 - **WHEN** formatting `Scaffold(\n    topBar = {\n        TopBar()\n        Divider()\n    },\n    floating = true\n)` inside a function
 - **THEN** the result is the input with a comma after `floating = true`: the first item was not written on the line of the `(`, so the list stays one item per line
 
+#### Scenario: A comment moved to the end of the last line of a list breaks the list
+- **WHEN** formatting a `when` branch whose pattern is `Event.Pointer(Position(\n    horizontal = val horizontal,\n), Button.Primary, val /* held */ modifiers\n) -> 1`, the comment written inside the last sub-pattern and the `)` on a line of its own
+- **THEN** the pattern is printed one sub-pattern per line, the last being `val modifiers, /* held */`, and formatting the result again changes nothing: the comment is printed after the item it was written in, where it ends a line because the `)` is on the next one, so it breaks the list as a comment written there does
+
 ### Requirement: Closing Parentheses on Their Own Line
 The `)` of the condition of an `if`, a `while` or a `do`/`while` MUST go on a line of its own, at the indentation of its statement, when the condition is printed over several lines, whether the author or the width broke it: Android Studio's formatter closes such a condition so. The lines of a closure do not count, and neither do the lines after a closure that a space or a line break follows, up to the next closure, which that formatter does not count either. Where no line counts, the `)` MUST stay after the condition, or on a line of its own when the author wrote it there and the condition holds lines. The lines of such a condition after its first MUST be indented from one level deeper than the keyword: a run of operators that is the condition continues at that level, and a chain, an argument list or a closure in the condition is indented from it.
 

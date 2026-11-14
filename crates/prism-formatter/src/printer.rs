@@ -554,12 +554,19 @@ impl<'a> Printer<'a> {
             // on its line, follow the separator, where a second formatting finds them again.
             let leftovers = self.comments_at_end(span.end);
             comment_breaks |= leftovers.forces_break();
-            parts.push(leftovers);
             let limit = items
                 .get(index + 1)
                 .map_or(list.close_offset, |next| span_of(next).start);
             let trailing = self.comments_on_line(span.end, limit);
             comment_breaks |= trailing.forces_break();
+            // A comment printed after the last item ends its line when the closing delimiter
+            // is on the next one, which is how the next run reads it, wherever it was written.
+            comment_breaks |= is_last
+                && !(leftovers.is_empty() && trailing.is_empty())
+                && self
+                    .token_at(list.close_offset)
+                    .is_some_and(|close| close.is_preceded_by_newline);
+            parts.push(leftovers);
             parts.push(trailing);
             if !is_last {
                 parts.push(line());

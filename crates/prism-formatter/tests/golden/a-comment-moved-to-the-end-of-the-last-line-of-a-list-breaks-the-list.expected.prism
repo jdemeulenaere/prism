@@ -1,0 +1,25 @@
+fun f(e: Event): Int {
+    return when (e) {
+        Event.Pointer(
+            Position(
+                horizontal = val horizontal,
+            ),
+            Button.Primary,
+            val modifiers, /* held */
+        ) -> 1
+        else -> 0
+    }
+}
+
+fun g() {
+    launch(
+        context,
+        block = {
+            work()
+        },
+        flag, /* last */
+    )
+    launch(context, block = {
+        work()
+    }, flag /* last */)
+}
