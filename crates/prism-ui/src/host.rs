@@ -93,6 +93,15 @@ pub fn set_final_frame_sink(sink: Option<FinalFrameSink>) {
 /// that raises a runtime error under a watch session, which parks the thread, leaves no lock
 /// held for the next run.
 pub(crate) fn call_final_frame_sink(list: &DisplayList, size: (i64, i64), scale_factor: f64) {
+    // A program ends its apps on one thread, but this crate's unit tests end theirs on many at
+    // once: an app ending while another thread's has the sink taken out would find none and
+    // lose its frame, so under test the calls wait for one another.
+    #[cfg(test)]
+    static CALLING: Mutex<()> = Mutex::new(());
+    #[cfg(test)]
+    let _calling = CALLING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let lock = || {
         FINAL_FRAME_SINK
             .lock()
