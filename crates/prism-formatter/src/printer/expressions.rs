@@ -1,6 +1,6 @@
 //! Expressions: operators, calls and chains, control flow, closures and literals.
 
-use super::{CommaList, Printer};
+use super::{BlankLine, CommaList, Printer};
 use crate::document::*;
 use prism_ast::*;
 use prism_lexer::TokenKind;
@@ -729,7 +729,7 @@ impl<'a> Printer<'a> {
             |branch| branch.span,
             |printer, branch| printer.when_branch(branch),
             close_offset,
-            |_| false,
+            |_| BlankLine::AsWritten,
         );
         parts.push(self.braced(list));
         concat(parts)

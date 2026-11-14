@@ -1,0 +1,10 @@
+package app
+
+import widgets
+
+// The core.
+import /prism/core
+
+import /app/model
+
+fun main() {}

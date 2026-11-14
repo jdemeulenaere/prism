@@ -1,6 +1,6 @@
 //! The file structure, declarations and types.
 
-use super::{CommaList, Printer};
+use super::{BlankLine, CommaList, Printer};
 use crate::document::*;
 use prism_ast::*;
 use prism_lexer::TokenKind;
@@ -44,7 +44,8 @@ impl<'a> Printer<'a> {
         // unless a comment lies among them, which keeps them as written so that no comment
         // moves relative to code (D9 of `explicit-library`).
         let mut imports: Vec<&ImportDecl> = file.imports.iter().collect();
-        if !self.comment_among_imports(&file.imports) {
+        let sorted = !self.comment_among_imports(&file.imports);
+        if sorted {
             imports.sort_by_cached_key(|import| import_text(import));
         }
         items.extend(
@@ -55,18 +56,23 @@ impl<'a> Printer<'a> {
         );
         items.extend(file.declarations.iter().map(TopLevelItem::Declaration));
         // One blank line after the package declaration, after the last import, and between
-        // two declarations unless both are top-level `val`s (D8).
-        let blank_after: Vec<bool> = (0..items.len())
+        // two declarations unless both are top-level `val`s (D8 of `prism-fmt`). The imports
+        // are one block, without blank lines, unless a comment among them keeps them as
+        // written (D10 of `kotlin-format`).
+        let blank_after: Vec<BlankLine> = (0..items.len())
             .map(|index| match (&items[index], items.get(index + 1)) {
-                (_, None) => false,
-                (TopLevelItem::Package(_), _) => true,
-                (TopLevelItem::Import(..), Some(TopLevelItem::Import(..))) => false,
-                (TopLevelItem::Import(..), _) => true,
+                (_, None) => BlankLine::AsWritten,
+                (TopLevelItem::Package(_), _) => BlankLine::Always,
+                (TopLevelItem::Import(..), Some(TopLevelItem::Import(..))) if sorted => {
+                    BlankLine::Never
+                }
+                (TopLevelItem::Import(..), Some(TopLevelItem::Import(..))) => BlankLine::AsWritten,
+                (TopLevelItem::Import(..), _) => BlankLine::Always,
                 (
                     TopLevelItem::Declaration(Declaration::Var(_)),
                     Some(TopLevelItem::Declaration(Declaration::Var(_))),
-                ) => false,
-                (TopLevelItem::Declaration(_), _) => true,
+                ) => BlankLine::AsWritten,
+                (TopLevelItem::Declaration(_), _) => BlankLine::Always,
             })
             .collect();
         let source_length = self.source.len();
@@ -515,7 +521,9 @@ impl<'a> Printer<'a> {
         let one_line =
             !members.is_empty() && self.same_line(open, close) && !self.has_comment_before(close);
         if !one_line {
-            let list = self.vertical_list(members, span_of, print_member, close, |_| false);
+            let list = self.vertical_list(members, span_of, print_member, close, |_| {
+                BlankLine::AsWritten
+            });
             return self.braced(list);
         }
         let mut items = Vec::new();

@@ -21,7 +21,7 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 
 ## 4. Imports (D10)
 
-- [ ] 4.1 In `printer.rs`, replace `vertical_list`'s `blank_after` flag by a `BlankLine` (as written, always, never); in `printer/declarations.rs`, print no blank line between two imports unless a comment lies among them. Golden file "Blank lines between imports removed".
+- [x] 4.1 In `printer.rs`, replace `vertical_list`'s `blank_after` flag by a `BlankLine` (as written, always, never); in `printer/declarations.rs`, print no blank line between two imports unless a comment lies among them. Golden file "Blank lines between imports removed".
 
 ## 5. The Kotlin layouts (D12)
 

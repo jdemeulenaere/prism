@@ -1,6 +1,6 @@
 //! Blocks, statements, loops and the right side of `=`.
 
-use super::{CommaList, Printer};
+use super::{BlankLine, CommaList, Printer};
 use crate::document::*;
 use prism_ast::*;
 use prism_lexer::TokenKind;
@@ -52,7 +52,7 @@ impl<'a> Printer<'a> {
                 BlockItem::Tail(tail) => printer.expression_statement(tail),
             },
             close_offset,
-            |_| false,
+            |_| BlankLine::AsWritten,
         )
     }
 

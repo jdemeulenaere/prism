@@ -57,6 +57,18 @@ pub(crate) struct Printer<'a> {
     consumed_end: usize,
 }
 
+/// The blank line between an item of a vertical list and what follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum BlankLine {
+    /// One when the source has one or more (D8 of `prism-fmt`).
+    #[default]
+    AsWritten,
+    /// Always one (after the package declaration, between declarations).
+    Always,
+    /// Never one (between the imports of one block, D10 of `kotlin-format`).
+    Never,
+}
+
 /// Where a list's items are printed relative to each other.
 pub(crate) struct CommaList<'d> {
     pub open: &'d str,
@@ -365,14 +377,14 @@ impl<'a> Printer<'a> {
     /// Items one per line (declarations, members, statements, branches), with their leading,
     /// trailing and dangling comments and at most one blank line between them (D8). Returns
     /// `None` when there is neither an item nor a comment before `close_offset`.
-    /// `blank_after(i)` forces a blank line after item `i`.
+    /// `blank_after(i)` says whether a blank line follows item `i`.
     pub(crate) fn vertical_list<T>(
         &mut self,
         items: &[T],
         span_of: impl Fn(&T) -> Span,
         mut print_item: impl FnMut(&mut Self, &T) -> Document,
         close_offset: usize,
-        blank_after: impl Fn(usize) -> bool,
+        blank_after: impl Fn(usize) -> BlankLine,
     ) -> Option<Document> {
         let mut list = VerticalList::default();
         for (index, item) in items.iter().enumerate() {
@@ -404,7 +416,7 @@ impl<'a> Printer<'a> {
             let trailing = self.trailing_comments(span.end, limit);
             list.parts.push(trailing);
             list.previous_end = span.end.max(self.consumed_end);
-            list.force_blank = blank_after(index);
+            list.blank = blank_after(index);
         }
         while let Some(comment) = self.comment_before(close_offset) {
             self.take_comment();
@@ -563,7 +575,8 @@ struct VerticalList {
     previous_end: usize,
     /// The last thing printed is a block comment that the next item follows on its line.
     inline: bool,
-    force_blank: bool,
+    /// The blank line after the last item printed.
+    blank: BlankLine,
 }
 
 impl VerticalList {
@@ -574,9 +587,14 @@ impl VerticalList {
             return;
         }
         self.parts.push(hard_line());
-        if self.force_blank || printer.has_blank_line_between(self.previous_end, next_start) {
+        let blank = match self.blank {
+            BlankLine::AsWritten => printer.has_blank_line_between(self.previous_end, next_start),
+            BlankLine::Always => true,
+            BlankLine::Never => false,
+        };
+        if blank {
             self.parts.push(hard_line());
         }
-        self.force_blank = false;
+        self.blank = BlankLine::AsWritten;
     }
 }
