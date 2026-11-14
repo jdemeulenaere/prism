@@ -2778,6 +2778,49 @@ fn clicking_empty_space() {
     assert!(stderr.contains("none in 10 of 11 frames"), "{}", stderr);
 }
 
+/// ui: "A script's targets and lines are not the app's allocations". Finding the node a text
+/// names allocated once per click, and each line's text was freed as the line ran, so that a
+/// button whose handler does nothing seemed to allocate in every frame and the live
+/// allocations fell by one per click.
+#[test]
+fn a_scripts_targets_and_lines_are_not_the_apps_allocations() {
+    let source = "import /prism/compose/runtime\nimport /prism/compose/ui
+import /prism/compose/material3
+fun main() { runApp(width = 400, height = 300) { Button(onClick = { }) { Text(\"go\") } } }
+";
+    let directory = single_file("frame_stats_script_targets", source);
+    write(
+        &directory.join("events"),
+        &format!(
+            "frame\n{}",
+            "click \"go\"\nframe\nclick button\nframe\n".repeat(5)
+        ),
+    );
+    let output = prism(
+        &[
+            "run",
+            "--frame-stats",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ],
+        &directory,
+    );
+    let _ = fs::remove_dir_all(&directory);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("frame stats: allocations per frame median 0, "),
+        "{}",
+        stderr
+    );
+    assert!(stderr.contains("none in 10 of 11 frames"), "{}", stderr);
+    let (smallest, largest) = live_allocations(&stderr);
+    assert!(smallest > 0, "{}", stderr);
+    assert_eq!(smallest, largest, "{}", stderr);
+}
+
 /// example-apps: "Typing into the field of a thousand items skips every row" (`strong-skipping`
 /// D6): the rows skip without allocating, since the key lambdas borrow the versions they
 /// capture and keep their environments in the creating frame. A frame allocates only what the

@@ -333,16 +333,18 @@ impl App {
     }
 
     /// Runs `f`, which the statistics do not measure: neither its time nor its allocations
-    /// count in the frame (dumps, edits and waits for reloads).
+    /// and frees count in the frame or in the live allocations (dumps, edits, waits for
+    /// reloads, and what an event script does for itself).
     fn unmeasured<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
         let Some(statistics) = self.statistics.take() else {
             return f(self);
         };
         let started = Instant::now();
-        let before = thread_counts().0;
+        let (allocations, frees) = thread_counts();
         let result = f(self);
         let mut statistics = statistics;
-        statistics.exclude_allocations(thread_counts().0 - before);
+        let (allocations_after, frees_after) = thread_counts();
+        statistics.exclude(allocations_after - allocations, frees_after - frees);
         self.excluded += started.elapsed();
         self.statistics = Some(statistics);
         result
@@ -644,18 +646,21 @@ impl App {
         (self.output)(&self.dump);
     }
 
-    /// The point of a script target.
-    fn point(&self, line: usize, target: &ScriptTarget) -> UiResult<(i64, i64)> {
+    /// The point of a script target. Finding the node a text or a kind names is the script's
+    /// work, not the app's: the statistics do not measure it.
+    fn point(&mut self, line: usize, target: &ScriptTarget) -> UiResult<(i64, i64)> {
         match target {
             ScriptTarget::Point(x, y) => Ok((*x, *y)),
-            ScriptTarget::Text { text, occurrence } => {
-                with_state(|state| resolve_text_target(&state.tree, text, *occurrence))
-                    .ok_or_else(|| missing_target(line, text))
-            }
-            ScriptTarget::Kind { kind, occurrence } => {
-                with_state(|state| resolve_kind_target(&state.tree, *kind, *occurrence))
-                    .ok_or_else(|| missing_kind(line, *kind, *occurrence))
-            }
+            ScriptTarget::Text { text, occurrence } => self
+                .unmeasured(|_| {
+                    with_state(|state| resolve_text_target(&state.tree, text, *occurrence))
+                })
+                .ok_or_else(|| missing_target(line, text)),
+            ScriptTarget::Kind { kind, occurrence } => self
+                .unmeasured(|_| {
+                    with_state(|state| resolve_kind_target(&state.tree, *kind, *occurrence))
+                })
+                .ok_or_else(|| missing_kind(line, *kind, *occurrence)),
         }
     }
 
@@ -669,20 +674,28 @@ impl App {
 
     /// Runs one script line, each event in it followed by a pass and a layout.
     fn script(&mut self, line: ScriptLine) -> UiResult<()> {
+        let result = self.run_line(&line);
+        // The line's text was allocated for the script, and its free is no free of the app:
+        // the live allocations after a frame do not fall with each `click "<text>"`.
+        self.unmeasured(|_| drop(line));
+        result
+    }
+
+    fn run_line(&mut self, line: &ScriptLine) -> UiResult<()> {
         let number = line.line;
-        match line.command {
+        match &line.command {
             ScriptCommand::Click(target) => {
-                let (x, y) = self.point(number, &target)?;
+                let (x, y) = self.point(number, target)?;
                 self.input(HostEvent::Press(x, y));
                 self.settle()?;
                 self.input(HostEvent::Release(x, y));
             }
             ScriptCommand::Press(target) => {
-                let (x, y) = self.point(number, &target)?;
+                let (x, y) = self.point(number, target)?;
                 self.input(HostEvent::Press(x, y));
             }
             ScriptCommand::Release(target) => {
-                let (x, y) = self.point(number, &target)?;
+                let (x, y) = self.point(number, target)?;
                 self.input(HostEvent::Release(x, y));
             }
             ScriptCommand::Type(text) => {
@@ -696,18 +709,20 @@ impl App {
             }
             ScriptCommand::Key(key) => {
                 self.require_focus(number)?;
-                self.input(HostEvent::Key(key));
+                self.input(HostEvent::Key(*key));
             }
-            ScriptCommand::Resize(width, height) => self.input(HostEvent::Resize(width, height)),
+            ScriptCommand::Resize(width, height) => self.input(HostEvent::Resize(*width, *height)),
             ScriptCommand::Frame => self.handle(HostEvent::Frame)?,
             // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`).
             ScriptCommand::Pause(milliseconds) => {
-                self.unmeasured(|_| std::thread::sleep(Duration::from_millis(milliseconds)))
+                self.unmeasured(|_| std::thread::sleep(Duration::from_millis(*milliseconds)))
             }
-            ScriptCommand::Dump(kind) => self.unmeasured(|app| app.print_dump(kind)),
+            ScriptCommand::Dump(kind) => self.unmeasured(|app| app.print_dump(*kind)),
             // The session requests the reload, which the loop's reload point applies next
             // (D12 of `compose-hot-reload`). The session's work is not the app's.
-            ScriptCommand::Edit(edits) => self.unmeasured(|_| reload::request_scripted_edit(edits)),
+            ScriptCommand::Edit(edits) => {
+                self.unmeasured(|_| reload::request_scripted_edit(edits.clone()))
+            }
             ScriptCommand::WaitReload => {
                 // What the program printed so far is seen before the loop blocks.
                 prism_runtime::flush_output();

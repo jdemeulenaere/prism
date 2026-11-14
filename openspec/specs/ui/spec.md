@@ -795,11 +795,15 @@ When a measured app returns from `runApp`, after its composition is dropped, it 
 - **THEN** stderr holds, in this order, lines starting with `frame stats: frames 10, `, `frame stats: events median `, `frame stats: recomposition median `, `frame stats: layout median `, `frame stats: display list median `, `frame stats: frame median `, `frame stats: allocations per frame median ` and `frame stats: live allocations after each frame from `, and no `reload` line
 
 ### Requirement: The Report Counts Allocations per Frame
-After its stage lines, the report MUST give the median and maximum number of allocations of the program thread per frame and how many frames allocated nothing, and then the smallest and largest number of live allocations of the program thread after a frame.
+After its stage lines, the report MUST give the median and maximum number of allocations of the program thread per frame and how many frames allocated nothing, and then the smallest and largest number of live allocations of the program thread after a frame. What an event script does for itself MUST NOT count in either: finding the node a text or kind target names, and freeing a line once it ran.
 
 #### Scenario: Allocations of a counter
 - **WHEN** a test of `run_cli_tests.rs` runs the counter screen headless with `--frame-stats` and the script `frame`, `click "+"` and `frame`
 - **THEN** the report's last two lines start with `frame stats: allocations per frame median ` and `frame stats: live allocations after each frame from `
+
+#### Scenario: A script's targets and lines are not the app's allocations
+- **WHEN** a test of `run_cli_tests.rs` runs headless with `--frame-stats` the app `runApp(width = 400, height = 300) { Button(onClick = { }) { Text("go") } }`, with a first `frame` and then five rounds of `click "go"`, `frame`, `click button` and `frame`
+- **THEN** stderr holds `frame stats: allocations per frame median 0`, `none in 10 of 11 frames` and `frame stats: live allocations after each frame from <n> to <n>`, the same number twice
 
 ### Requirement: Measuring Frames Costs Nothing When Off
 Without frame statistics, the frame loop MUST do no timing and the `prism` binary MUST count no allocation. With them, measuring MUST allocate nothing after `runApp` has started, so that the allocations a report shows are the app's own.

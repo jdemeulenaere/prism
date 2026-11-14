@@ -6,6 +6,8 @@
 //!   script's `frame` command is the present, and work after the last one forms a last frame.
 //!   Its time is the busy time of its frame-loop iterations: waiting for events, `dump`
 //!   commands, `edit` and `wait reload` are not counted, nor are the dumps' allocations.
+//!   Neither is what an event script does for itself: finding the node a target names, and
+//!   freeing a line once it ran, so that the report shows the app's allocations only.
 //! - **Stages** are summed per frame: `events` (hit testing and handlers of presses, releases,
 //!   characters, keys and resizes), `reload` (applying reloads at the reload point),
 //!   `recomposition` (every pass), `layout`, `display list` (building it) and `frame` (the
@@ -212,6 +214,10 @@ pub struct FrameStatistics {
     work: bool,
     allocations_at_start: u64,
     excluded_allocations: u64,
+    /// The allocations less the frees that instrumentation made since the app started, which
+    /// are not live allocations of the app: negative once an event script freed lines that
+    /// were allocated before the app started.
+    excluded_live: i64,
 }
 
 impl FrameStatistics {
@@ -242,6 +248,7 @@ impl FrameStatistics {
             work: false,
             allocations_at_start: allocations,
             excluded_allocations: 0,
+            excluded_live: 0,
         })
     }
 
@@ -275,10 +282,12 @@ impl FrameStatistics {
         self.work = true;
     }
 
-    /// Excludes `allocations` the program thread made for instrumentation, a dump, from the
-    /// current frame.
-    pub fn exclude_allocations(&mut self, allocations: u64) {
+    /// Excludes the `allocations` and `frees` the program thread made for instrumentation (a
+    /// dump, an event script's own work): the allocations from the current frame, and both
+    /// from the live allocations after every later frame.
+    pub fn exclude(&mut self, allocations: u64, frees: u64) {
         self.excluded_allocations += allocations;
+        self.excluded_live += allocations as i64 - frees as i64;
     }
 
     /// Records that the first composition and layout are done, at these times.
@@ -310,7 +319,7 @@ impl FrameStatistics {
         if made == 0 {
             self.frames_without_allocations += 1;
         }
-        let live = allocations.saturating_sub(frees);
+        let live = (allocations.saturating_sub(frees) as i64 - self.excluded_live).max(0) as u64;
         self.smallest_live = self.smallest_live.min(live);
         self.largest_live = self.largest_live.max(live);
         self.frames += 1;
@@ -499,7 +508,10 @@ mod tests {
         statistics.input_event();
         statistics.stage(Stage::Events, Duration::from_micros(5));
         statistics.busy(Duration::from_micros(5));
-        statistics.end_frame(14, 2);
+        // Instrumentation allocated three times and freed five allocations, two of them made
+        // before the app started: none counts in the frame, and the live count stays.
+        statistics.exclude(3, 5);
+        statistics.end_frame(17, 7);
         let report = statistics.report(&[]);
         assert_eq!(
             report,
