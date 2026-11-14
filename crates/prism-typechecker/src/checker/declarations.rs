@@ -10,7 +10,7 @@
 use super::extensions::{Extension, ReceiverKey};
 use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operators, TypeChecker, LIST};
+use super::{operator_declarations, TypeChecker, LIST};
 use crate::error::TypeError;
 use crate::scope::{ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeDef, TypeParameter};
@@ -953,7 +953,7 @@ impl TypeChecker {
         }
         let key = (
             ReceiverKey::of(&receiver_ty),
-            operators::extension_name(&f.name, receiver.mode, f.is_operator),
+            operator_declarations::extension_name(&f.name, receiver.mode, f.is_operator),
         );
         // Only a field visible in this file takes precedence, so only it makes the extension
         // uncallable (D5 of `field-visibility`).
@@ -1047,7 +1047,7 @@ impl TypeChecker {
                 ),
                 span: f.span,
             });
-        } else if f.is_operator && operators::Hook::named(&f.name).is_none() {
+        } else if f.is_operator && operator_declarations::Hook::named(&f.name).is_none() {
             if let SymbolKind::Function {
                 fn_type: Type::Fn { params, .. },
                 ..

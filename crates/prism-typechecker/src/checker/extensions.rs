@@ -6,7 +6,7 @@
 //! candidates of the position (D7 and D8 of `receiver-lambdas`).
 
 use super::ownership::{peel_references, Layer};
-use super::{operators, TypeChecker};
+use super::{operator_declarations, TypeChecker};
 use crate::error::TypeError;
 use crate::scope::{Symbol, SymbolKind};
 use crate::types::{NominalId, Type};
@@ -102,8 +102,8 @@ impl ExtensionsOfName {
 impl Extension {
     /// The extension's declaration path.
     pub(super) fn path(&self, name: &str) -> DeclarationPath {
-        let name = operators::extension_name(
-            name.trim_end_matches(operators::MUTABLE_ACCESSOR_SUFFIX),
+        let name = operator_declarations::extension_name(
+            name.trim_end_matches(operator_declarations::MUTABLE_ACCESSOR_SUFFIX),
             self.mode,
             self.is_operator,
         );
@@ -114,8 +114,8 @@ impl Extension {
     /// The name the extension is kept under in an extension table: `name`, or the `mut`
     /// accessor's own name (D9 of `operator-conventions`).
     pub(super) fn table_name(&self, name: &str) -> String {
-        operators::extension_name(
-            name.trim_end_matches(operators::MUTABLE_ACCESSOR_SUFFIX),
+        operator_declarations::extension_name(
+            name.trim_end_matches(operator_declarations::MUTABLE_ACCESSOR_SUFFIX),
             self.mode,
             self.is_operator,
         )

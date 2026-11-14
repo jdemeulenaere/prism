@@ -27,6 +27,7 @@ mod extensions;
 mod imports;
 mod method_calls;
 mod names;
+mod operator_declarations;
 mod operators;
 mod ownership;
 mod patterns;

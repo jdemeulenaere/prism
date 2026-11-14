@@ -10,7 +10,7 @@ use super::extensions::{Extension, ReceiverKey};
 use super::names::is_built_in_type;
 use super::ownership::{HEAP, RC};
 use super::structs::FieldVisibilities;
-use super::{operators, properties, TypeChecker, LIST};
+use super::{operator_declarations, properties, TypeChecker, LIST};
 use crate::scope::{Mutability, Symbol};
 use crate::types::{type_from_abi, type_parameters_from_abi, NominalId, Type, TypeDef};
 use prism_abi::{AbiType, ExportedSymbol, FileAbi, FunctionKind};
@@ -245,7 +245,11 @@ impl TypeChecker {
                                 .map(|context| type_from_abi(context, &type_parameters));
                             let key = (
                                 ReceiverKey::of(&receiver_ty),
-                                operators::extension_name(name, receiver.mode, *is_operator),
+                                operator_declarations::extension_name(
+                                    name,
+                                    receiver.mode,
+                                    *is_operator,
+                                ),
                             );
                             let extension = Extension {
                                 mode: receiver.mode,

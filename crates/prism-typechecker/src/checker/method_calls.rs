@@ -12,7 +12,7 @@ use super::ownership::{
     clone_target, contents_writable, peel_indirection, peel_references, Layer, ReceiverSite,
     UnboxCall, UNBOX,
 };
-use super::{operators, Origin, TypeChecker, THIS};
+use super::{operator_declarations, operators, Origin, TypeChecker, THIS};
 use crate::error::TypeError;
 use crate::inference::Unknowns;
 use crate::scope::SymbolKind;
@@ -252,7 +252,7 @@ impl TypeChecker {
                     outer = inner;
                 }
             }
-            let mutable = operators::mutable_accessor_name(member);
+            let mutable = operator_declarations::mutable_accessor_name(member);
             (lookup, reached) =
                 self.find_extension_through_indirection(start, &mutable, &mut layers);
         }

@@ -7,7 +7,7 @@
 
 use super::declarations::{declared_default_inputs, type_parameters_of};
 use super::extensions::{ContextSource, ReceiverKey};
-use super::{operators, Origin, TypeChecker, LIST, THIS};
+use super::{operator_declarations, Origin, TypeChecker, LIST, THIS};
 use crate::builder::BodyBuilder;
 use crate::captures::{decide_captures, BodyKind};
 use crate::error::{MissingImplicitParameter, TypeError};
@@ -93,7 +93,11 @@ impl TypeChecker {
                                 type_parameters_of(&f.type_parameters),
                                 |c| c.lower_type(&receiver.ty),
                             )),
-                            name: operators::extension_name(&f.name, receiver.mode, f.is_operator),
+                            name: operator_declarations::extension_name(
+                                &f.name,
+                                receiver.mode,
+                                f.is_operator,
+                            ),
                             context: f.context.as_ref().map(|c| self.lower_type(&c.ty)),
                         },
                         None => InferenceKey::Declaration(f.name.clone()),
@@ -571,7 +575,7 @@ impl TypeChecker {
             (Some(receiver_ty), Some(receiver)) => DeclarationPath::extension(
                 self.module_path.clone(),
                 receiver_ty.clone(),
-                operators::extension_name(&f.name, receiver.mode, f.is_operator),
+                operator_declarations::extension_name(&f.name, receiver.mode, f.is_operator),
             )
             .with_context(context_ty.clone()),
             _ => DeclarationPath::new(self.module_path.clone(), &f.name),
@@ -756,7 +760,11 @@ impl TypeChecker {
                             Some(receiver_ty) => {
                                 let mode =
                                     f.receiver.as_ref().map_or(ReceiverMode::Shared, |r| r.mode);
-                                let name = operators::extension_name(&f.name, mode, f.is_operator);
+                                let name = operator_declarations::extension_name(
+                                    &f.name,
+                                    mode,
+                                    f.is_operator,
+                                );
                                 let key = (ReceiverKey::of(receiver_ty), name);
                                 let context = f.context.as_ref().map(|c| self.lower_type(&c.ty));
                                 if let Some(extension) = self
