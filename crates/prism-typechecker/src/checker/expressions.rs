@@ -5,9 +5,10 @@
 //! accesses, closures, templates, `when` and operator functions are in their own modules.
 
 use super::closures::ClosureReturn;
+use super::statements::WhenUse;
 use super::{
     contents_writable, is_move_leaf, nullable_view, peel_indirection, Origin, Site, TypeChecker,
-    WhenUse, THIS,
+    THIS,
 };
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::{Mutability, SymbolKind};

@@ -1,0 +1,697 @@
+//! Statements and control flow: blocks, local declarations, loops, `when`, and the
+//! expressions whose value is discarded.
+
+use super::{contents_writable, patterns, Adjustment, Origin, TypeChecker};
+use crate::error::TypeError;
+use crate::exhaustiveness;
+use crate::scope::Mutability;
+use crate::types::{NominalId, Type, TypeRelations};
+use prism_ast::expr::{Expr, ExprKind, PatternKind, WhenBranch, WhenPattern};
+use prism_ast::statement::{Block, Statement, StatementKind};
+use prism_ast::Span;
+use prism_typed_tree::{
+    BorrowOrigin, ExpressionId, ExpressionKind, ForIteration, LocalKind, Pattern, StatementId,
+    StatementKind as TreeStatementKind,
+};
+
+/// How the value of a `when` is used.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum WhenUse<'a> {
+    /// The value is discarded: no `else` or common branch type is needed.
+    Statement,
+    /// The value is used, and its type is the join of the branch types.
+    Infer,
+    /// The value is used, and every branch is checked against the expected type.
+    Check(&'a Type),
+}
+
+impl TypeChecker {
+    // Also ownership: an initializer is consumed, and a `Copy` property read is copied out.
+    /// Typechecks a local declaration and binds it in the current scope.
+    fn check_local(
+        &mut self,
+        is_var: bool,
+        name: &str,
+        annotation: Option<&prism_ast::types::Type>,
+        initializer: &Expr,
+        span: Span,
+    ) -> StatementId {
+        let (initializer, var_ty) = if let Some(a) = annotation {
+            self.check_annotation_names(a);
+            let expected = self.lower_type(a);
+            let id = self.with_consuming(true, |c| c.check_expr(initializer, &expected));
+            (id, expected)
+        } else {
+            let id = self.with_consuming(true, |c| c.infer_expr(initializer));
+            match self.ty(id) {
+                // A property of a `Copy` type read into a binding is a copy of the value, as a
+                // Kotlin property read is, even when its getter lends it (`val n =
+                // count.value`, D14 of `library-state`): the getter's access ends with the copy.
+                Type::Reference {
+                    mutable: false,
+                    inner,
+                } if self.is_property_read(initializer) && self.is_copy(&inner) => {
+                    let id = self.apply_adjustment(
+                        id,
+                        Adjustment::CopyOut {
+                            layers: 1,
+                            through_nullable: false,
+                        },
+                        &inner,
+                    );
+                    (id, *inner)
+                }
+                ty => (id, ty),
+            }
+        };
+
+        let mutability = if is_var {
+            Mutability::Var
+        } else {
+            Mutability::Val
+        };
+        let sym = self.bind_local(name, var_ty, mutability, LocalKind::Let, span);
+        let local = Self::local_of(&sym).expect("a bound local");
+        self.define_local(sym);
+        self.builder
+            .add_statement(TreeStatementKind::Let { local, initializer }, span)
+    }
+
+    /// Typechecks a statement of a block.
+    pub(super) fn check_statement(&mut self, statement: &Statement) -> StatementId {
+        match &statement.kind {
+            StatementKind::Local {
+                is_var,
+                name,
+                ty,
+                initializer,
+            } => self.check_local(*is_var, name, ty.as_ref(), initializer, statement.span),
+            StatementKind::Destructure {
+                is_var,
+                entries,
+                initializer,
+            } => self.check_destructure(*is_var, entries, initializer, statement.span),
+            StatementKind::Assign { target, value } => {
+                let checked = self.check_assignment(target, value, statement.span);
+                // A target inferred while looking for `set` is taken by then.
+                self.preinferred_places.clear();
+                checked
+            }
+            StatementKind::CompoundAssign {
+                operator,
+                target,
+                value,
+            } => {
+                let checked =
+                    self.check_compound_assignment(*operator, target, value, statement.span);
+                self.preinferred_places.clear();
+                checked
+            }
+            // `x++` as a statement is the compound assignment `x += 1` (D10 of
+            // `kotlin-spellings`).
+            StatementKind::Expression(Expr {
+                kind:
+                    ExprKind::Increment {
+                        target, decrement, ..
+                    },
+                ..
+            }) => self.check_increment(target, *decrement, statement.span),
+            StatementKind::Expression(expr) => {
+                let value = self.infer_discarded_expr(expr);
+                self.builder
+                    .add_statement(TreeStatementKind::Expression { value }, statement.span)
+            }
+            StatementKind::While { condition, body } => {
+                let condition = self.check_operand(condition, &Type::Bool);
+                let id = self.builder.reserve_statement(statement.span);
+                let body = self.check_loop_body(body, id);
+                self.builder
+                    .set_statement(id, TreeStatementKind::While { condition, body });
+                id
+            }
+            StatementKind::DoWhile { body, condition } => {
+                // The condition is checked in the body's scope, so it sees the body's locals.
+                self.env.enter_scope();
+                let id = self.builder.reserve_statement(statement.span);
+                self.builder.loops.push(id);
+                let mut statements = Vec::new();
+                for statement in &body.statements {
+                    statements.push(self.check_statement(statement));
+                }
+                if let Some(tail) = &body.tail {
+                    statements.push(self.check_discarded_tail(tail));
+                }
+                self.builder.loops.pop();
+                let kind = ExpressionKind::Block {
+                    statements,
+                    tail: None,
+                    close_brace: body.close_brace,
+                };
+                let body_id = self.add(kind, Type::Unit, body.span);
+                let condition = self.check_operand(condition, &Type::Bool);
+                self.env.exit_scope();
+                self.builder.set_statement(
+                    id,
+                    TreeStatementKind::DoWhile {
+                        body: body_id,
+                        condition,
+                    },
+                );
+                id
+            }
+            StatementKind::For {
+                variable,
+                variable_span,
+                iterable,
+                body,
+            } => {
+                let (iterable_id, iteration, variable_ty) = self.check_iterable(iterable);
+                let shared = match &iteration {
+                    ForIteration::List { mutable } => !mutable,
+                    ForIteration::Cursor(protocol) => !protocol.mutable,
+                    ForIteration::Range => false,
+                };
+                if shared {
+                    self.shared_loop_variables
+                        .insert(*variable_span, iterable.to_string());
+                }
+                // The loop variable sits in a scope level above the body, so the body may
+                // shadow it, as a function body may shadow a parameter.
+                self.env.enter_scope();
+                let sym = self.bind_local(
+                    variable,
+                    variable_ty,
+                    Mutability::Val,
+                    LocalKind::ForVariable,
+                    *variable_span,
+                );
+                let local = Self::local_of(&sym).expect("a bound local");
+                self.define_local(sym);
+                let id = self.builder.reserve_statement(statement.span);
+                let body = self.check_loop_body(body, id);
+                self.env.exit_scope();
+                self.builder.set_statement(
+                    id,
+                    TreeStatementKind::For {
+                        variable: local,
+                        iterable: iterable_id,
+                        iteration,
+                        body,
+                    },
+                );
+                id
+            }
+        }
+    }
+
+    // Also ownership: the loop borrows the list, and its variable is a reference.
+    /// Checks the iterable of a `for` loop (the `loops` spec, "For Loops Over Ranges", and D9 of
+    /// `collections`): read in place when it is a place and evaluated into a temporary
+    /// otherwise, then read through its `&`, `&mut` and `Heap<T>` layers. A `Range` is iterated
+    /// by value, binding an `Int`. A list is borrowed for the whole loop, mutably when the
+    /// iterable is a `&mut` (`&mut xs`, or a `&mut List<T>` parameter), binding a `&T` or
+    /// `&mut T`. Anything else is `E4002`. Returns the iterable's node, how the loop iterates and
+    /// the variable's type.
+    fn check_iterable(&mut self, iterable: &Expr) -> (ExpressionId, ForIteration, Type) {
+        let id = self.with_origin(Origin::Value, |c| c.infer_read(iterable));
+        let iterable_ty = self.ty(id);
+        let peeled = self.peel_indirection_nodes(id);
+        let range = Type::plain_struct(NominalId::builtin_range());
+        match self.ty(peeled) {
+            Type::List(element) => {
+                let mutable = matches!(iterable_ty, Type::Reference { mutable: true, .. })
+                    && contents_writable(&iterable_ty, false);
+                let borrow = self.borrow(mutable, BorrowOrigin::Iteration, peeled);
+                let variable_ty = Type::Reference {
+                    mutable,
+                    inner: element,
+                };
+                (borrow, ForIteration::List { mutable }, variable_ty)
+            }
+            ty if ty.is_assignable_to(&range) => (
+                self.coerce_to(peeled, &range),
+                ForIteration::Range,
+                Type::Int,
+            ),
+            Type::Error => (self.wrap_error(peeled), ForIteration::Range, Type::Int),
+            ty => {
+                // Any other type iterates through its cursor protocol (D11 of
+                // `operator-conventions`).
+                if let Some(iteration) = self.cursor_iteration(iterable, peeled, &iterable_ty) {
+                    return iteration;
+                }
+                let mut help = "a 'for' loop iterates a 'Range', a 'List<T>' or a type with the operators 'iterator', 'hasNext' and 'next'".to_string();
+                if let Some(import) = self.unimported_module_help(&ty) {
+                    help = format!("{}; {} if it declares them", help, import);
+                }
+                self.with_origin(Origin::Value, |c| {
+                    c.report_mismatch_with_help(&range, ty, iterable.span, Some(help))
+                });
+                (self.wrap_error(peeled), ForIteration::Range, Type::Int)
+            }
+        }
+    }
+
+    /// Typechecks the body of the `while` or `for` loop `id`, whose value is discarded.
+    fn check_loop_body(&mut self, body: &Block, id: StatementId) -> ExpressionId {
+        self.builder.loops.push(id);
+        let body = self.check_block(body, Some(&Type::Unit));
+        self.builder.loops.pop();
+        body
+    }
+
+    /// The last expression of a block whose value is discarded, as the statement it then is:
+    /// an increment is its compound assignment (D10 of `kotlin-spellings`), and anything else
+    /// an expression statement.
+    fn check_discarded_tail(&mut self, tail: &Expr) -> StatementId {
+        if let ExprKind::Increment {
+            target, decrement, ..
+        } = &tail.kind
+        {
+            return self.check_increment(target, *decrement, tail.span);
+        }
+        let value = self.infer_discarded_expr(tail);
+        self.builder
+            .add_statement(TreeStatementKind::Expression { value }, tail.span)
+    }
+
+    /// Typechecks an expression whose value is discarded. Only `when` and `if`/`else` differ
+    /// from value position: a `when` needs no `else`, and neither needs a common branch type,
+    /// as in Kotlin, where `if (c) xs.removeAt(i) else i += 1` is a statement.
+    fn infer_discarded_expr(&mut self, expr: &Expr) -> ExpressionId {
+        match &expr.kind {
+            // An increment whose value nothing uses is its compound assignment alone (D10 of
+            // `kotlin-spellings`): the last expression of a lambda expected to give `Unit`, a
+            // branch of an `if` used as a statement, an unbraced loop body.
+            ExprKind::Increment {
+                target, decrement, ..
+            } => {
+                let statement = self.check_increment(target, *decrement, expr.span);
+                let kind = ExpressionKind::Block {
+                    statements: vec![statement],
+                    tail: None,
+                    close_brace: expr.span,
+                };
+                self.add(kind, Type::Unit, expr.span)
+            }
+            ExprKind::When { target, branches } => {
+                self.infer_when_expr(target.as_deref(), branches, WhenUse::Statement, expr.span)
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch: Some(else_branch),
+            } => {
+                let condition = self.check_operand(cond, &Type::Bool);
+                let then_id = self.with_consuming(false, |c| c.infer_discarded_branch(then_branch));
+                let else_id = self.with_consuming(false, |c| c.infer_discarded_branch(else_branch));
+                let kind = ExpressionKind::If {
+                    condition,
+                    then_branch: then_id,
+                    else_branch: Some(else_id),
+                };
+                self.add(kind, Type::Unit, expr.span)
+            }
+            _ => self.infer_expr(expr),
+        }
+    }
+
+    /// Typechecks a branch of an `if`/`else` statement, whose value is discarded: a block as
+    /// one expected to produce `Unit` (its last expression a statement, so a nested `if` or
+    /// `when` there is a statement too), and anything else, an `else if` included, as a
+    /// discarded expression.
+    fn infer_discarded_branch(&mut self, branch: &Expr) -> ExpressionId {
+        match &branch.kind {
+            ExprKind::Block(block) => self.check_block(block, Some(&Type::Unit)),
+            _ => self.infer_discarded_expr(branch),
+        }
+    }
+
+    // Also ownership: the tail takes the block's consuming mode.
+    /// Typechecks a block. With an expected type its final expression is checked against it,
+    /// except that a block expected to produce `Unit` (the body of a `Unit` function or of a
+    /// closure expected to return `Unit`) discards its final value: the expression is
+    /// typechecked as a statement and its type ignored (D8 of `typechecker-soundness`), and the
+    /// block's node holds it as a statement, with no tail (D9 of `typed-tree`).
+    pub(super) fn check_block(&mut self, block: &Block, expected: Option<&Type>) -> ExpressionId {
+        // The tail produces the block's value, so it is consumed when the block is.
+        let tail_consuming = std::mem::replace(&mut self.consuming, false);
+        let saved_parent = std::mem::replace(&mut self.parent_consuming, false);
+        self.env.enter_scope();
+        let mut statements = self.with_origin(Origin::Value, |checker| {
+            block
+                .statements
+                .iter()
+                .map(|statement| checker.check_statement(statement))
+                .collect::<Vec<_>>()
+        });
+
+        // The tail of a block whose expected type is `Unit` is a statement too. A checked tail
+        // produces the block's value, so it keeps the expectation origin.
+        let (tail, result_ty) = match (&block.tail, expected) {
+            (Some(tail), Some(Type::Unit)) => {
+                statements.push(self.with_origin(Origin::Value, |c| c.check_discarded_tail(tail)));
+                (None, Type::Unit)
+            }
+            (Some(tail), Some(exp)) => {
+                let id = self.with_consuming(tail_consuming, |c| c.check_expr(tail, exp));
+                (Some(id), self.ty(id))
+            }
+            (Some(tail), None) => {
+                let id = self.with_origin(Origin::Value, |c| {
+                    c.with_consuming(tail_consuming, |c| c.infer_expr(tail))
+                });
+                (Some(id), self.ty(id))
+            }
+            // A block without a tail is `Unit`. When a value was expected, the mismatch is
+            // reported at the last statement, which is where the value is missing.
+            (None, Some(exp)) if exp != &Type::Unit && exp != &Type::Error => {
+                match block.statements.last() {
+                    Some(last) => {
+                        self.report_mismatch(exp, Type::Unit, last.span);
+                        (None, Type::Error)
+                    }
+                    None => (None, Type::Unit),
+                }
+            }
+            (None, _) => (None, Type::Unit),
+        };
+
+        self.env.exit_scope();
+        self.parent_consuming = saved_parent;
+        let kind = ExpressionKind::Block {
+            statements,
+            tail,
+            close_brace: block.close_brace,
+        };
+        self.add(kind, result_ty, block.span)
+    }
+
+    // Also ownership: branches take the consuming mode, and a guard freezes its bindings.
+    /// Typechecks a `when`. When its value is used it must be exhaustive (`E4009`), and its
+    /// branches either join to a common type (`WhenUse::Infer`) or are each checked against the
+    /// expected type (`WhenUse::Check`). As a statement its value is discarded, so neither
+    /// applies and its type is `Unit`.
+    ///
+    /// Each pattern is checked against the subject (`patterns.rs`); the bindings of a branch are
+    /// defined, read-only, for its guard and then for its body (D9 and D10 of
+    /// `payload-patterns`). A pattern that moves a part takes the subject apart, which must then
+    /// be a whole owned value (D6).
+    pub(super) fn infer_when_expr(
+        &mut self,
+        target: Option<&Expr>,
+        branches: &[WhenBranch],
+        use_: WhenUse,
+        span: Span,
+    ) -> ExpressionId {
+        let value_position = !matches!(use_, WhenUse::Statement);
+        // The branches produce the value, so they are consumed when it is.
+        let branch_consuming = value_position && self.parent_consuming;
+        // The subject and the patterns are operands, so their expectations are plain values.
+        let branch_origin = self.origin;
+        self.origin = Origin::Value;
+        // Patterns match the borrowed value, so a `&Enum` or `&mut Enum` subject matches as
+        // `Enum`; the subject is read in place through its dereferences (D9 of `typed-tree`),
+        // and the layers peeled decide the binding modes (D5 of `payload-patterns`).
+        let mut layers = Vec::new();
+        let mut subject = target.map(|t| {
+            let mut id = self.infer_read(t);
+            while let Type::Reference { mutable, .. } = self.builder.type_of(id) {
+                layers.push(*mutable);
+                id = self.deref(id);
+            }
+            let ty = self.ty(id);
+            // Matching on variants needs the enum's definition, which needs its module.
+            if self.reject_unimported_members(&ty, t.span) {
+                self.wrap_error(id)
+            } else {
+                id
+            }
+        });
+        let mode = Self::subject_mode(&layers);
+        let subject_ty = subject.map(|id| self.ty(id));
+        // A pattern that does not check covers nothing reliably: its `when` is not reported as
+        // non-exhaustive on top of its own error.
+        let errors_before = self.errors.len();
+        let mut pattern_errors = false;
+        let mut unified_ty: Option<Type> = None;
+        let mut tree_branches = Vec::new();
+
+        for branch in branches {
+            let mut patterns = Vec::new();
+            // The bindings of the branch's first pattern, which its alternatives must repeat.
+            let mut first: Option<Vec<patterns::PatternBinding>> = None;
+            for pattern in &branch.patterns {
+                let pattern = match pattern {
+                    WhenPattern::Else => {
+                        patterns.push(Pattern::Else);
+                        continue;
+                    }
+                    WhenPattern::Pattern(pattern) => pattern,
+                };
+                let Some(s_ty) = &subject_ty else {
+                    patterns.push(self.condition_pattern(pattern));
+                    continue;
+                };
+                let mut bindings = patterns::PatternBindings {
+                    bound: Vec::new(),
+                    first: first.clone(),
+                };
+                patterns.push(self.check_pattern(pattern, s_ty, mode, &mut bindings));
+                match &first {
+                    None => first = Some(bindings.bound),
+                    Some(first) => {
+                        self.check_alternative_bindings(first, &bindings.bound, pattern.span)
+                    }
+                }
+            }
+            let bindings = first.unwrap_or_default();
+            pattern_errors |= self.errors.len() > errors_before;
+
+            let guard = branch.guard.as_ref().map(|guard| {
+                self.env.enter_scope();
+                for binding in &bindings {
+                    self.define_local(binding.symbol(true));
+                }
+                let guarded = bindings.iter().map(|b| (b.local, b.mode)).collect();
+                let saved = std::mem::replace(&mut self.guard_bindings, guarded);
+                let guard = self.check_operand(guard, &Type::Bool);
+                self.guard_bindings = saved;
+                self.env.exit_scope();
+                guard
+            });
+
+            self.env.enter_scope();
+            for binding in &bindings {
+                self.define_local(binding.symbol(false));
+            }
+            let body = if let WhenUse::Check(expected) = use_ {
+                self.with_consuming(branch_consuming, |c| {
+                    c.check_expr_at(&branch.body, expected, branch_origin)
+                })
+            } else {
+                let body = self.with_consuming(branch_consuming, |c| c.infer_expr(&branch.body));
+                let branch_ty = self.ty(body);
+                if value_position && branch_ty != Type::Nothing {
+                    if let Some(current) = &unified_ty {
+                        if let Some(joined) = current.join(&branch_ty) {
+                            unified_ty = Some(joined);
+                        } else {
+                            self.errors.push(TypeError::TypeMismatch {
+                                expected: current.clone(),
+                                found: branch_ty.clone(),
+                                span: branch.span,
+                                help: None,
+                            });
+                        }
+                    } else {
+                        unified_ty = Some(branch_ty);
+                    }
+                }
+                body
+            };
+            self.env.exit_scope();
+            tree_branches.push(prism_typed_tree::WhenBranch {
+                patterns,
+                guard,
+                body,
+                span: branch.span,
+            });
+        }
+
+        // A pattern that moves a part takes the whole subject apart (D6 of `payload-patterns`).
+        let takes_apart = tree_branches
+            .iter()
+            .any(|branch| branch.patterns.iter().any(Pattern::moves));
+        if let (true, Some(target), Some(id)) = (takes_apart, target, subject) {
+            let hooked = tree_branches.iter().find_map(|branch| {
+                branch
+                    .patterns
+                    .iter()
+                    .find_map(|pattern| self.hooked_type_taken_apart(pattern))
+            });
+            match hooked {
+                Some(type_name) => self.errors.push(TypeError::TakeApartWithDropHook {
+                    type_name,
+                    help: format!("match on a borrow of it instead: 'when (&{})'", target),
+                    span: target.span,
+                }),
+                None => self.check_take_apart_source(target, "match on"),
+            }
+            subject = Some(self.as_place(id));
+        }
+
+        self.origin = branch_origin;
+        let missing = match subject_ty {
+            Some(Type::Error) => None,
+            _ => self.missing_value(subject_ty.as_ref(), &tree_branches),
+        };
+        let covered = missing.is_none();
+        let build = |checker: &mut Self, branches, ty| {
+            let kind = ExpressionKind::When {
+                subject,
+                branches,
+                exhaustive: covered,
+            };
+            checker.add(kind, ty, span)
+        };
+        if !value_position {
+            for branch in &mut tree_branches {
+                branch.body = self.discard_branch(branch.body);
+            }
+            return build(self, tree_branches, Type::Unit);
+        }
+
+        // Exhaustiveness check: a `when` in value position needs an `else` or every variant. A
+        // subject whose type is already an error has nothing more to report.
+        let is_exhaustive = covered || subject_ty == Some(Type::Error) || pattern_errors;
+
+        if !is_exhaustive {
+            let message = match (&missing, target) {
+                (Some(missing), Some(_)) => format!(
+                    "'when' expression in value position is not exhaustive: '{}' is not covered",
+                    missing
+                ),
+                _ => "'when' expression without a subject in value position must have an 'else' branch"
+                    .to_string(),
+            };
+            self.errors.push(TypeError::NonExhaustiveWhen {
+                message,
+                witness: missing.filter(|_| target.is_some()),
+                span,
+            });
+        }
+        match use_ {
+            WhenUse::Check(expected) => build(self, tree_branches, expected.clone()),
+            _ => {
+                let ty = unified_ty.unwrap_or(Type::Unit);
+                // Each branch is coerced to the join (D6 of `typed-tree`).
+                for branch in &mut tree_branches {
+                    branch.body = self.coerce_to(branch.body, &ty);
+                }
+                build(self, tree_branches, ty)
+            }
+        }
+    }
+
+    /// A branch pattern of a `when` without a subject: a condition. A range is not one: its
+    /// ends are checked as a range's, and the range rejected.
+    fn condition_pattern(&mut self, pattern: &prism_ast::Pattern) -> Pattern {
+        match &pattern.kind {
+            PatternKind::InRange { start, end, .. } => {
+                let start = self.check_operand(start, &Type::Int);
+                let end = self.check_operand(end, &Type::Int);
+                let span = self.builder.span_of(start).merge(self.builder.span_of(end));
+                self.report_mismatch(
+                    &Type::Bool,
+                    Type::plain_struct(NominalId::builtin_range()),
+                    span,
+                );
+                Pattern::Condition(self.error_node(vec![start, end], span))
+            }
+            PatternKind::Value(condition) => {
+                Pattern::Condition(self.check_operand(condition, &Type::Bool))
+            }
+            // The parser accepts only conditions and ranges without a subject.
+            _ => Pattern::Condition(self.error_node(Vec::new(), pattern.span)),
+        }
+    }
+
+    /// Whether the branches cover every value of the subject (D11 of `payload-patterns`): with
+    /// a subject, by the usefulness check, which also names a value no branch covers; without
+    /// one, only `else` covers everything, since conditions cover nothing.
+    fn missing_value(
+        &self,
+        subject_ty: Option<&Type>,
+        tree_branches: &[prism_typed_tree::WhenBranch],
+    ) -> Option<String> {
+        let Some(subject_ty) = subject_ty else {
+            let has_else = tree_branches
+                .iter()
+                .any(|b| b.patterns.iter().any(|p| matches!(p, Pattern::Else)));
+            return (!has_else).then(|| "_".to_string());
+        };
+        let rows: Vec<exhaustiveness::Row> = tree_branches
+            .iter()
+            .map(|branch| exhaustiveness::Row {
+                patterns: branch.patterns.iter().collect(),
+                guarded: branch.guard.is_some(),
+            })
+            .collect();
+        let literal = |mut id: ExpressionId| loop {
+            match self.builder.kind(id) {
+                ExpressionKind::Coerce { value, .. } => id = *value,
+                ExpressionKind::Literal(literal) => return Some(literal.clone()),
+                _ => return None,
+            }
+        };
+        exhaustiveness::missing_value(&self.types, subject_ty, &rows, &literal)
+    }
+
+    /// The branch `id` of an `if` without `else` or of a `when` statement, whose value is
+    /// discarded: a block among them holds its last expression as a statement, with no tail, as
+    /// a block checked against `Unit` does (D9 of `typed-tree`). Only the node changes; the
+    /// branch was checked as before.
+    pub(super) fn discard_branch(&mut self, id: ExpressionId) -> ExpressionId {
+        if let ExpressionKind::Block {
+            statements,
+            tail: Some(tail),
+            close_brace,
+        } = self.builder.kind(id).clone()
+        {
+            let span = self.builder.span_of(tail);
+            let statement = self
+                .builder
+                .add_statement(TreeStatementKind::Expression { value: tail }, span);
+            let mut statements = statements;
+            statements.push(statement);
+            let expression = self.builder.expression_mut(id);
+            expression.kind = ExpressionKind::Block {
+                statements,
+                tail: None,
+                close_brace,
+            };
+            expression.ty = Type::Unit;
+        }
+        id
+    }
+
+    /// A block that evaluates `discarded` as a statement, then has the value `value`.
+    pub(super) fn discard_then(
+        &mut self,
+        discarded: ExpressionId,
+        value: ExpressionId,
+    ) -> ExpressionId {
+        let span = self.builder.span_of(discarded);
+        let statement = self
+            .builder
+            .add_statement(TreeStatementKind::Expression { value: discarded }, span);
+        let (ty, value_span) = (self.ty(value), self.builder.span_of(value));
+        let kind = ExpressionKind::Block {
+            statements: vec![statement],
+            tail: Some(value),
+            close_brace: value_span,
+        };
+        self.add(kind, ty, value_span)
+    }
+}
