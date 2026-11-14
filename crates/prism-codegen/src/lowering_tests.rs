@@ -1262,3 +1262,133 @@ fn content_given_to_an_external() {
     let function = entry.trim().split(" ").next().unwrap();
     assert!(start.contains(&format!("call {}(", function)), "{}", start);
 }
+
+/// A type descriptor as a unit emits it: its bytes read as the runtime's struct, whose pointer
+/// fields are still zero, and the symbol each relocation writes, by the field's offset.
+struct EmittedDescriptor {
+    record: prism_runtime::TypeDescriptor,
+    /// The length of the data, in bytes.
+    length: usize,
+    relocations: std::collections::HashMap<usize, String>,
+    /// The bytes of the data object the name's relocation refers to.
+    name: Vec<u8>,
+}
+
+impl EmittedDescriptor {
+    /// The symbol the field at `offset` is relocated to, or `None` for a null word.
+    fn entry(&self, offset: usize) -> Option<&str> {
+        self.relocations.get(&offset).map(String::as_str)
+    }
+}
+
+/// The unit artifact of `file`, compiled under its module's name and not linked.
+fn unit_artifact(file: &MirFile) -> crate::UnitArtifact {
+    check_file(file).unwrap_or_else(|errors| panic!("not supported: {:?}", errors));
+    let mut linker = crate::Linker::new().unwrap_or_else(|error| panic!("{}", error));
+    linker
+        .compile_unit(file, &file.module)
+        .unwrap_or_else(|error| panic!("{}", error))
+}
+
+/// The descriptor `symbol` of `artifact`, or `None` when the unit defines none of that name.
+fn emitted_descriptor(artifact: &crate::UnitArtifact, symbol: &str) -> Option<EmittedDescriptor> {
+    use crate::artifact::{DataContents, RelocationTarget};
+    let bytes_of = |name: &str| -> Option<(Vec<u8>, &crate::artifact::DataObject)> {
+        let object = artifact.data.iter().find(|object| object.name == name)?;
+        let bytes = match &object.contents {
+            DataContents::Bytes(bytes) => bytes.clone(),
+            DataContents::Zeros(length) => vec![0; *length],
+        };
+        Some((bytes, object))
+    };
+    let (bytes, object) = bytes_of(symbol)?;
+    assert_eq!(object.alignment, Some(8), "{} is aligned to 8", symbol);
+    let relocations: std::collections::HashMap<usize, String> = object
+        .relocations
+        .iter()
+        .map(|relocation| {
+            assert_eq!(relocation.addend, 0);
+            let target = match &relocation.target {
+                RelocationTarget::Function(name) | RelocationTarget::Data(name) => name.clone(),
+                other => panic!("a descriptor relocated to {:?}", other),
+            };
+            (relocation.offset as usize, target)
+        })
+        .collect();
+    assert_eq!(
+        bytes.len(),
+        std::mem::size_of::<prism_runtime::TypeDescriptor>()
+    );
+    // SAFETY: the bytes are as long as the struct, whose every field is valid for any bits
+    // but its entries, which are zero (`None`) before relocation.
+    let record: prism_runtime::TypeDescriptor =
+        unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) };
+    let name_offset = std::mem::offset_of!(prism_runtime::TypeDescriptor, name);
+    let name = relocations
+        .get(&name_offset)
+        .and_then(|symbol| bytes_of(symbol))
+        .map(|(bytes, _)| bytes)
+        .unwrap_or_default();
+    Some(EmittedDescriptor {
+        record,
+        length: bytes.len(),
+        relocations,
+        name,
+    })
+}
+
+/// code-generation: "The record matches the runtime's" (D3 and D4 of `object-headers`): the
+/// bytes and relocations a unit emits for a type are the runtime's `TypeDescriptor`, field by
+/// field. Here the record of a remembered value, a slot type.
+#[test]
+fn the_record_matches_the_runtimes() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        (
+            "main",
+            "import /prism/compose/runtime\n\
+             struct Point : Copy { val x: Int }\n\
+             compose fun P(n: Int) { val p = remember { Point(n) } }\n",
+        ),
+    ])
+    .remove(1);
+    let artifact = unit_artifact(&file);
+    let point = emitted_descriptor(&artifact, "main#type(main::Point)").expect("a descriptor");
+    assert_eq!(point.length, 112);
+    assert_eq!(point.record.size, 8);
+    assert_eq!(point.record.alignment, 8);
+    // A `Copy` struct of an `Int` holds neither a share nor a function value.
+    assert_eq!(point.record.flags, prism_runtime::NO_CYCLE_FLAG);
+    assert_eq!(point.name, b"main::Point");
+    assert_eq!(point.record.name_length, "main::Point".len());
+    let ty =
+        prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Point"));
+    let fingerprint = crate::contract::TypeFingerprints::new(&file.types).fingerprint(&ty);
+    assert_eq!(point.record.fingerprint, fingerprint.0);
+    // The entries: no drop for a `Copy` value, no trace, the type's equality glue; the
+    // reserved words are null and nothing relocates them.
+    assert_eq!(point.entry(offset_of!(TypeDescriptor, drop)), None);
+    assert_eq!(point.entry(offset_of!(TypeDescriptor, trace)), None);
+    assert_eq!(
+        point.entry(offset_of!(TypeDescriptor, equals)),
+        Some("main#equals(main::Point)")
+    );
+    assert!(point.record.drop.is_none() && point.record.trace.is_none());
+    assert!(point.record.hash.is_null());
+    assert!(point.record.text.is_null());
+    assert!(point.record.methods.is_null());
+    assert_eq!(point.relocations.len(), 2, "{:?}", point.relocations);
+    // The record of the `Int` the composable keeps, beside it.
+    let int = emitted_descriptor(&artifact, "main#type(Int)").expect("a descriptor");
+    assert_eq!((int.record.size, int.record.alignment), (8, 8));
+    assert_eq!(int.name, b"Int");
+    assert_eq!(
+        int.entry(offset_of!(TypeDescriptor, equals)),
+        Some("main#equals(Int)")
+    );
+}

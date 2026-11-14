@@ -65,7 +65,7 @@ use cranelift_module::{FuncId, Linkage, Module};
 use prism_mir::BodyId;
 use prism_runtime::PanicKind;
 use prism_typed_tree::{Type, TypeTable};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -111,6 +111,60 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         | Type::Parameter(_)
         | Type::Opaque(_)
         | Type::Error => false,
+    }
+}
+
+/// Whether a value of `ty` can hold a share or a function value, in its fields, payloads,
+/// nullables, boxes and list elements: the types whose values may be part of a reference cycle
+/// (D3 of `object-headers`). A descriptor of any other type carries the "can be in no cycle"
+/// flag. A borrow holds nothing: it keeps no object alive.
+pub fn holds_reference(ty: &Type, types: &TypeTable) -> bool {
+    reaches_reference(ty, types, true, &mut HashSet::new())
+}
+
+/// Whether a value of `ty` reaches an `Rc` through its fields, payloads, nullables, boxes and
+/// list elements, or, when `functions` holds, a function value, whose environment may hold
+/// one. `visited` holds the structs and enums already entered, since a type reaches itself
+/// through boxes and lists. A type the table does not know may hold anything, and nothing
+/// that can be traced.
+fn reaches_reference(
+    ty: &Type,
+    types: &TypeTable,
+    functions: bool,
+    visited: &mut HashSet<Type>,
+) -> bool {
+    match ty {
+        Type::Rc(_) => true,
+        Type::Fn { .. } => functions,
+        Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
+            reaches_reference(inner, types, functions, visited)
+        }
+        Type::Struct { id, arguments } => {
+            visited.insert(ty.clone())
+                && types
+                    .instantiated_fields(id, arguments)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(_, _, field)| reaches_reference(field, types, functions, visited))
+        }
+        Type::Enum { id, arguments } => {
+            visited.insert(ty.clone())
+                && types
+                    .instantiated_variants(id, arguments)
+                    .unwrap_or_default()
+                    .iter()
+                    .flat_map(|(_, payloads)| payloads)
+                    .any(|payload| reaches_reference(payload, types, functions, visited))
+        }
+        Type::Parameter(_) | Type::Opaque(_) | Type::Error => functions,
+        Type::Int
+        | Type::Float
+        | Type::Bool
+        | Type::Char
+        | Type::Unit
+        | Type::Nothing
+        | Type::String
+        | Type::Reference { .. } => false,
     }
 }
 

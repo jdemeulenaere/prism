@@ -38,7 +38,7 @@ use crate::representation::{
     function_value_signature, is_pointer, representation, signature, Representation,
 };
 use crate::symbols::{accessor_symbol, callee_symbol};
-use crate::unit::{data_global, UnitContext};
+use crate::unit::{data_global, DescriptorEntries, UnitContext};
 use crate::variables::shared_variables;
 use cranelift_codegen::ir::{
     self,
@@ -2097,7 +2097,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let ty = type_arguments
                     .first()
                     .ok_or_else(|| BackendError::new("keepForReaders without its type argument"))?;
-                let slot_type = self.context.kept_type(ty)?;
+                let slot_type = self.context.type_descriptor(ty, DescriptorEntries::KEPT)?;
                 let slot_type = self.data(slot_type);
                 let value = self.slot_value(&arguments[0], ty, span)?;
                 let record = self.argument_value(arguments, 1, span)?.scalar()?;
@@ -2173,7 +2173,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::Changed(ty) | Operation::SetSlot(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
+                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
                 let value = self.slot_value(&arguments[1], ty, span)?;
                 if let Operation::Changed(_) = operation {
@@ -2197,7 +2197,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::Keep(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
+                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
                 let value = self.slot_value(&arguments[1], ty, span)?;
                 let passed = word(self, 2)?;
@@ -2207,7 +2207,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             Operation::KeptParameter { index, ty } => {
                 let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
+                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
                 let index = self.builder.ins().iconst(types::I64, i64::from(*index));
                 let address =
@@ -2221,7 +2221,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // duplicated only when it is stored (D10 of `composable-arguments-outlive`).
             Operation::KeepValue(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
+                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
                 let framed = arguments
                     .get(1)
@@ -2241,7 +2241,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // `composable-arguments-outlive`).
             Operation::KeepShare(ty) => {
                 let composer = word(self, 0)?;
-                let record = self.context.slot_type(ty)?;
+                let record = self.context.type_descriptor(ty, DescriptorEntries::SLOT)?;
                 let record = self.data(record);
                 let borrow = word(self, 1)?;
                 let pointer = self.pointer();
@@ -2300,7 +2300,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         span: Span,
     ) -> Result<(), BackendError> {
         let composer = self.operand(composer, span)?.scalar()?;
-        let record = self.context.slot_type(slot_type)?;
+        let record = self
+            .context
+            .type_descriptor(slot_type, DescriptorEntries::SLOT)?;
         let record = self.data(record);
         let address = self.call_runtime("prism_compose_slot", &[composer, record])?[0];
         let present = self.builder.create_block();

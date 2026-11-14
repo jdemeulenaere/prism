@@ -118,13 +118,14 @@ pub fn effect(body: impl Fn() + 'static) -> FunctionValue {
 /// compares through the descriptor's (D4 of `composable-arguments-outlive`).
 pub fn function_slot_type() -> &'static SlotType {
     static RECORD: SlotType = SlotType {
-        fingerprint: [0xf0, 0x5107_7e57, 0, 0],
-        size: std::mem::size_of::<FunctionValue>(),
-        alignment: std::mem::align_of::<FunctionValue>(),
         drop: Some(drop_function_value),
         equals: Some(equal_function_values),
-        name: "() -> Unit".as_ptr(),
-        name_length: "() -> Unit".len(),
+        ..SlotType::new(
+            "() -> Unit",
+            std::mem::size_of::<FunctionValue>(),
+            std::mem::align_of::<FunctionValue>() as u32,
+            fingerprint([0xf0, 0x5107_7e57, 0, 0]),
+        )
     };
     &RECORD
 }
@@ -278,14 +279,26 @@ pub fn slot_type_with_fingerprint<T: PartialEq + 'static>(
     equality: bool,
 ) -> &'static SlotType {
     Box::leak(Box::new(SlotType {
-        fingerprint,
-        size: std::mem::size_of::<T>(),
-        alignment: std::mem::align_of::<T>(),
         drop: std::mem::needs_drop::<T>().then_some(drop_value::<T> as _),
         equals: equality.then_some(equal_values::<T> as _),
-        name: name.as_ptr(),
-        name_length: name.len(),
+        ..SlotType::new(
+            name,
+            std::mem::size_of::<T>(),
+            std::mem::align_of::<T>() as u32,
+            self::fingerprint(fingerprint),
+        )
     }))
+}
+
+/// The 256-bit fingerprint whose four words are `words`.
+pub const fn fingerprint(words: [u64; 4]) -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    let mut index = 0;
+    while index < 32 {
+        bytes[index] = (words[index / 8] >> (8 * (index % 8))) as u8;
+        index += 1;
+    }
+    bytes
 }
 
 /// Leaves a group in this thread's group arena that no composition holds.

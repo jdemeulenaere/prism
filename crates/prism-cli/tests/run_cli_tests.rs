@@ -1340,7 +1340,7 @@ fn a_kept_callback_is_compared_by_its_address() {
     );
     let plus = function_ir(&dump, "main::Plus");
     assert!(
-        plus.contains("symbol %\"main#slot-type(&() -> Unit)\""),
+        plus.contains("symbol %\"main#type(&() -> Unit)\""),
         "{}",
         plus
     );
@@ -2078,7 +2078,7 @@ fn the_record_of_a_kept_borrow() {
     let dump = stdout(&output);
     let show = function_ir(&dump, "main::Show");
     assert!(
-        show.contains("symbol %\"main#slot-type(&String)\""),
+        show.contains("symbol %\"main#type(&String)\""),
         "{}",
         show
     );
@@ -2121,13 +2121,13 @@ fn restart_groups_and_slot_type_records_in_the_ir_dump() {
     );
     assert!(start > 0);
     assert!(
-        badge.contains("symbol %\"main#slot-type(Int)\""),
+        badge.contains("symbol %\"main#type(Int)\""),
         "{}",
         badge
     );
     let p = clif_function(&directory, "main::P");
     assert!(
-        p.contains("symbol %\"main#slot-type(main::Point)\""),
+        p.contains("symbol %\"main#type(main::Point)\""),
         "{}",
         p
     );

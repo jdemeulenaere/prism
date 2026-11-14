@@ -150,6 +150,9 @@ impl CodeUnit {
                 functions.push(accessor);
             }
         }
+        // The records name glue, which they queue: they are defined after the bodies, which ask
+        // for them, and before the glue is lowered (D4 of `object-headers`).
+        context.define_type_descriptors()?;
         let glue = context.lower_glue(&mut builder_context)?;
         Ok(CodeUnit {
             module: file.module.clone(),
@@ -186,6 +189,75 @@ pub(crate) fn is_keepable_environment(
     is_comparable_environment(environment, types) && !environment.needs_drop
 }
 
+/// The entries of a type descriptor that some code of a unit needs (D4 of `object-headers`):
+/// the drop and trace entries of the contents of a share it constructs, the drop and equality
+/// entries of a value it keeps or remembers, the drop entry alone of a value kept for readers.
+/// A unit's descriptor of a type has the union of what its code asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct DescriptorEntries {
+    pub drop: bool,
+    pub trace: bool,
+    pub equals: bool,
+}
+
+impl DescriptorEntries {
+    /// What the header of an object needs: how to drop its contents and how to trace them.
+    #[allow(dead_code)]
+    pub const OBJECT: DescriptorEntries = DescriptorEntries {
+        drop: true,
+        trace: true,
+        equals: false,
+    };
+    /// What a slot of the compose runtime needs: how to drop its value and how to compare two.
+    pub const SLOT: DescriptorEntries = DescriptorEntries {
+        drop: true,
+        trace: false,
+        equals: true,
+    };
+    /// What a value the compose runtime only keeps and drops needs (`keepForReaders`, D13 of
+    /// `library-state`): no equality glue is generated for it.
+    pub const KEPT: DescriptorEntries = DescriptorEntries {
+        drop: true,
+        trace: false,
+        equals: false,
+    };
+
+    fn union(self, other: DescriptorEntries) -> DescriptorEntries {
+        DescriptorEntries {
+            drop: self.drop || other.drop,
+            trace: self.trace || other.trace,
+            equals: self.equals || other.equals,
+        }
+    }
+}
+
+/// A type descriptor a unit declared and has not defined yet.
+#[derive(Debug, Clone)]
+struct PendingDescriptor {
+    id: DataId,
+    symbol: String,
+    entries: DescriptorEntries,
+}
+
+// The layout of `prism_object::TypeDescriptor`, which generated records are written to byte by
+// byte: a field that moves fails to compile here, and `lowering_tests` reads a record back as
+// the struct.
+const DESCRIPTOR_SIZE: usize = std::mem::size_of::<prism_runtime::TypeDescriptor>();
+const DESCRIPTOR_SIZE_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, size);
+const DESCRIPTOR_ALIGNMENT_OFFSET: usize =
+    std::mem::offset_of!(prism_runtime::TypeDescriptor, alignment);
+const DESCRIPTOR_FLAGS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, flags);
+const DESCRIPTOR_DROP_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, drop);
+#[allow(dead_code)]
+const DESCRIPTOR_TRACE_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, trace);
+const DESCRIPTOR_EQUALS_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, equals);
+const DESCRIPTOR_NAME_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, name);
+const DESCRIPTOR_NAME_LENGTH_OFFSET: usize =
+    std::mem::offset_of!(prism_runtime::TypeDescriptor, name_length);
+const DESCRIPTOR_FINGERPRINT_OFFSET: usize =
+    std::mem::offset_of!(prism_runtime::TypeDescriptor, fingerprint);
+const _: () = assert!(DESCRIPTOR_SIZE == 112 && DESCRIPTOR_FINGERPRINT_OFFSET + 32 == 112);
+
 /// What lowering the bodies of one file shares: the module it declares into, and the unit's
 /// data objects and imports, each declared once.
 pub(crate) struct UnitContext<'m, M: Module> {
@@ -209,10 +281,12 @@ pub(crate) struct UnitContext<'m, M: Module> {
     slots: HashMap<String, DataId>,
     /// The descriptor of each closure body the unit builds a value of.
     descriptors: HashMap<BodyId, DataId>,
-    /// The slot type record of each type the unit keeps or remembers (D20 of
-    /// `compose-transform`).
-    /// Slot type records by type and whether they hold equality glue.
-    slot_types: HashMap<(Type, bool), DataId>,
+    /// The type descriptor of each type the unit constructs a share of, keeps or remembers,
+    /// declared on first use with the entries asked for so far, and defined once the unit's
+    /// bodies are lowered (D4 of `object-headers`).
+    type_descriptors: HashMap<Type, PendingDescriptor>,
+    /// Whether the unit's descriptors were defined: none may be asked for afterwards.
+    type_descriptors_defined: bool,
     /// The holes table of each type the unit begins accesses to, `None` for a type without
     /// holes (see [`Self::access_holes`]).
     access_holes: HashMap<Type, Option<DataId>>,
@@ -244,7 +318,8 @@ impl<'m, M: Module> UnitContext<'m, M> {
             runtime: HashMap::new(),
             slots: HashMap::new(),
             descriptors: HashMap::new(),
-            slot_types: HashMap::new(),
+            type_descriptors: HashMap::new(),
+            type_descriptors_defined: false,
             access_holes: HashMap::new(),
             symbols: symbols_of(file),
             stack_limit: None,
@@ -458,24 +533,67 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
-    /// The slot type record of `ty`, `<unit>#slot-type(<type>)`, defined on first use (D20 of
-    /// `compose-transform`), laid out as `prism_compose::SlotType`: the type's fingerprint, its
-    /// size and alignment, its drop glue or null, its equality glue, and its name.
-    pub fn slot_type(&mut self, ty: &Type) -> Result<DataId, BackendError> {
-        self.slot_type_record(ty, true)
-    }
-
-    /// The record of `ty` for a value the compose runtime only keeps and drops,
-    /// `<unit>#kept-type(<type>)`: a slot type record without equality glue, so that keeping a
-    /// value (`keepForReaders`, D13 of `library-state`) generates no equality code for its type.
-    pub fn kept_type(&mut self, ty: &Type) -> Result<DataId, BackendError> {
-        self.slot_type_record(ty, false)
-    }
-
-    fn slot_type_record(&mut self, ty: &Type, equality: bool) -> Result<DataId, BackendError> {
-        if let Some(id) = self.slot_types.get(&(ty.clone(), equality)) {
-            return Ok(*id);
+    /// The type descriptor of `ty` in this unit, `<unit>#type(<type>)`, declared on first use
+    /// (D3 and D4 of `object-headers`): the one record that describes the type to the runtime,
+    /// in the header of the objects the unit makes and as the slot type of the values it keeps
+    /// or remembers. `entries` are the entries the caller's code needs; the record is defined
+    /// once, after the unit's bodies, with the union of what was asked for
+    /// ([`Self::define_type_descriptors`]).
+    pub fn type_descriptor(
+        &mut self,
+        ty: &Type,
+        entries: DescriptorEntries,
+    ) -> Result<DataId, BackendError> {
+        if let Some(pending) = self.type_descriptors.get_mut(ty) {
+            pending.entries = pending.entries.union(entries);
+            return Ok(pending.id);
         }
+        if self.type_descriptors_defined {
+            return Err(BackendError::new(format!(
+                "a type descriptor of {} asked for after the unit's descriptors were defined",
+                ty
+            )));
+        }
+        let symbol = format!("{}#type({})", self.name, crate::glue::qualified_name(ty));
+        let id = self
+            .module
+            .declare_data(&symbol, Linkage::Local, false, false)?;
+        self.type_descriptors.insert(
+            ty.clone(),
+            PendingDescriptor {
+                id,
+                symbol,
+                entries,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Defines every type descriptor the unit's bodies asked for, in order of their symbols,
+    /// laid out as `prism_object::TypeDescriptor` (D3 of `object-headers`): the size at 0, the
+    /// alignment at 8 and the flags at 12; the drop, trace and equality entries at 16, 24 and
+    /// 32, each null when the type has none or nothing asked for it; three reserved null
+    /// words; the name's address and length at 64 and 72; the type fingerprint at 80. Glue the
+    /// entries name is queued here, so this runs before the unit's glue is lowered.
+    fn define_type_descriptors(&mut self) -> Result<(), BackendError> {
+        self.type_descriptors_defined = true;
+        let mut pending: Vec<(Type, PendingDescriptor)> = self
+            .type_descriptors
+            .iter()
+            .map(|(ty, pending)| (ty.clone(), pending.clone()))
+            .collect();
+        pending.sort_by(|a, b| a.1.symbol.cmp(&b.1.symbol));
+        for (ty, pending) in pending {
+            self.define_type_descriptor(&ty, &pending)?;
+        }
+        Ok(())
+    }
+
+    fn define_type_descriptor(
+        &mut self,
+        ty: &Type,
+        pending: &PendingDescriptor,
+    ) -> Result<(), BackendError> {
         let layout = self.layouts.layout(ty).map_err(|construct| {
             BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
         })?;
@@ -485,51 +603,53 @@ impl<'m, M: Module> UnitContext<'m, M> {
         // A kept reference is its address: one word, no drop, compared by it, never through its
         // referent (D8 of `composable-arguments-outlive`).
         let identity = crate::representation::is_identity_type(ty);
+        let entries = pending.entries;
         let drop = match self.glue(GlueKind::Drop, ty)? {
-            _ if identity => None,
+            _ if identity || !entries.drop => None,
             Some(crate::glue::Glue::Runtime(function)) => Some(self.runtime_function(function)?),
             Some(crate::glue::Glue::Generated(id)) => Some(id),
             None => None,
         };
-        let equals = if !equality {
+        let equals = if !entries.equals {
             None
         } else if identity {
             Some(self.identity_glue(ty)?)
         } else {
             Some(self.equality_glue(ty)?)
         };
-        let (size, align) = (layout.storage_size() as usize, u64::from(layout.align));
-        let symbol = if equality {
-            format!("{}#slot-type({})", self.name, name)
+        // Bit 0: no value of the type can be part of a reference cycle (D3).
+        let flags: u32 = if crate::glue::holds_reference(ty, &self.file.types) {
+            0
         } else {
-            format!("{}#kept-type({})", self.name, name)
+            prism_runtime::NO_CYCLE_FLAG
         };
-        let id = self
-            .module
-            .declare_data(&symbol, Linkage::Local, false, false)?;
+        // Every value has an address, so a zero-sized one is described by one byte, as its
+        // storage is everywhere else.
+        let size = u64::from(layout.storage_size());
         let word = self.pointer.bytes() as usize;
-        let mut bytes = vec![0u8; 32 + 6 * word];
-        bytes[..32].copy_from_slice(&fingerprint.0);
-        bytes[32..32 + word].copy_from_slice(&(size as u64).to_le_bytes()[..word]);
-        bytes[32 + word..32 + 2 * word].copy_from_slice(&align.to_le_bytes()[..word]);
-        bytes[32 + 5 * word..32 + 6 * word]
-            .copy_from_slice(&(name.len() as u64).to_le_bytes()[..word]);
+        debug_assert_eq!(word, 8, "type descriptors are laid out for 64-bit targets");
+        let mut bytes = vec![0u8; DESCRIPTOR_SIZE];
+        bytes[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
+        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&layout.align.to_le_bytes());
+        bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
+        bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
+            .copy_from_slice(&(name.len() as u64).to_le_bytes());
+        bytes[DESCRIPTOR_FINGERPRINT_OFFSET..][..32].copy_from_slice(&fingerprint.0);
         let mut description = DataDescription::new();
         description.define(bytes.into_boxed_slice());
         description.set_align(u64::from(self.pointer.bytes()));
         if let Some(drop) = drop {
             let drop = self.module.declare_func_in_data(drop, &mut description);
-            description.write_function_addr((32 + 2 * word) as u32, drop);
+            description.write_function_addr(DESCRIPTOR_DROP_OFFSET as u32, drop);
         }
         if let Some(equals) = equals {
             let equals = self.module.declare_func_in_data(equals, &mut description);
-            description.write_function_addr((32 + 3 * word) as u32, equals);
+            description.write_function_addr(DESCRIPTOR_EQUALS_OFFSET as u32, equals);
         }
         let text = self.module.declare_data_in_data(text, &mut description);
-        description.write_data_addr((32 + 4 * word) as u32, text, 0);
-        self.module.define_data(id, &description)?;
-        self.slot_types.insert((ty.clone(), equality), id);
-        Ok(id)
+        description.write_data_addr(DESCRIPTOR_NAME_OFFSET as u32, text, 0);
+        self.module.define_data(pending.id, &description)?;
+        Ok(())
     }
 
     /// The descriptor of the closure `body` of the unit's file, defined on first use (D3 of

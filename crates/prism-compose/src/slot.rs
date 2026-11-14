@@ -1,10 +1,10 @@
 //! Slots and their types (D6 of `compose-runtime`).
 //!
 //! A typed slot holds one value with a pointer to its [`SlotType`], a static read-only record
-//! that generated code points to: the value's 256-bit type fingerprint, size, alignment, drop
-//! entry, equality entry and name. Reads compare the record a caller gives with the slot's, by
-//! pointer and then by fingerprint, so a group matched by mistake (after an edit under hot
-//! reload) can never give back a value of another type.
+//! that generated code points to, the runtime's type descriptor: the value's size, alignment,
+//! drop entry, equality entry, name and 256-bit type fingerprint. Reads compare the record a
+//! caller gives with the slot's, by pointer and then by fingerprint, so a group matched by
+//! mistake (after an edit under hot reload) can never give back a value of another type.
 //!
 //! A typed value lives in a block of its own, allocated when the slot is created, so its
 //! address stays valid until the slot is released at the end of a pass whatever happens to the
@@ -14,54 +14,15 @@
 
 use std::alloc::Layout;
 
-/// The static record of a slot's type.
-#[repr(C)]
-#[derive(Debug)]
-pub struct SlotType {
-    /// The 256-bit structural type fingerprint of `hot-reload` (its D6).
-    pub fingerprint: [u64; 4],
-    pub size: usize,
-    pub alignment: usize,
-    /// Drops a value in place; `None` for a value without drop glue.
-    pub drop: Option<unsafe extern "C" fn(*mut u8)>,
-    /// Compares two values, giving 1 when they are equal; `None` compares as always changed.
-    pub equals: Option<unsafe extern "C" fn(*const u8, *const u8) -> u8>,
-    /// The type's name, UTF-8, for dumps.
-    pub name: *const u8,
-    pub name_length: usize,
-}
+/// The static record of a slot's type: a type descriptor, the one record format that describes
+/// a type to the runtime, for a slot's value and for an object's contents alike (D3 and D11 of
+/// `object-headers`). A read gives its record and finds the slot when the two
+/// [match](prism_runtime::TypeDescriptor::matches).
+pub use prism_runtime::TypeDescriptor as SlotType;
 
-// SAFETY: a slot type is static, read-only data.
-unsafe impl Sync for SlotType {}
-unsafe impl Send for SlotType {}
-
-impl SlotType {
-    /// The type's name.
-    pub fn name(&self) -> &str {
-        if self.name.is_null() || self.name_length == 0 {
-            return "";
-        }
-        // SAFETY: a record names `name_length` bytes of UTF-8 text at `name`.
-        unsafe {
-            std::str::from_utf8(std::slice::from_raw_parts(self.name, self.name_length))
-                .unwrap_or("?")
-        }
-    }
-
-    /// Whether a value of `self` may be read as a value of `other`: the same record, or one
-    /// with the same fingerprint, size and alignment, as records of the same type in two loads
-    /// of a module are.
-    pub fn matches(&self, other: &SlotType) -> bool {
-        std::ptr::eq(self, other)
-            || (self.fingerprint == other.fingerprint
-                && self.size == other.size
-                && self.alignment == other.alignment)
-    }
-
-    /// The layout of a block holding one value.
-    fn layout(&self) -> Option<Layout> {
-        Layout::from_size_align(self.size, self.alignment.max(1)).ok()
-    }
+/// The layout of a block holding one value of `record`.
+fn block_layout(record: &SlotType) -> Option<Layout> {
+    Layout::from_size_align(record.size, (record.alignment as usize).max(1)).ok()
 }
 
 /// One slot of a group.
@@ -153,7 +114,7 @@ impl Slot {
 
 /// A block for one value of `record`; a dangling, aligned pointer for a zero-sized one.
 pub(crate) fn allocate_block(record: &SlotType) -> *mut u8 {
-    let Some(layout) = record.layout() else {
+    let Some(layout) = block_layout(record) else {
         prism_runtime::panic_without_location(prism_runtime::PanicKind::OutOfMemory, "")
     };
     if layout.size() == 0 {
@@ -173,7 +134,7 @@ pub(crate) fn allocate_block(record: &SlotType) -> *mut u8 {
 ///
 /// `block` must be a block allocated for `record`, freed once.
 pub(crate) unsafe fn free_block(record: &SlotType, block: *mut u8) {
-    if let Some(layout) = record.layout() {
+    if let Some(layout) = block_layout(record) {
         if layout.size() > 0 {
             std::alloc::dealloc(block, layout);
         }
@@ -184,16 +145,8 @@ pub(crate) unsafe fn free_block(record: &SlotType, block: *mut u8) {
 mod tests {
     use super::*;
 
-    fn record(fingerprint: u64, size: usize, alignment: usize) -> SlotType {
-        SlotType {
-            fingerprint: [fingerprint, 0, 0, 0],
-            size,
-            alignment,
-            drop: None,
-            equals: None,
-            name: "T".as_ptr(),
-            name_length: 1,
-        }
+    fn record(fingerprint: u8, size: usize, alignment: u32) -> SlotType {
+        SlotType::new("T", size, alignment, [fingerprint; 32])
     }
 
     #[test]
