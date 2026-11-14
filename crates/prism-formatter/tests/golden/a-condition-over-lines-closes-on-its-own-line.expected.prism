@@ -1,0 +1,230 @@
+fun f(a: Boolean, b: Boolean, first: Int, second: Int, name: String?, items: List<Int>) {
+    if (a &&
+        b
+    ) {
+        println()
+    }
+    if (a &&
+        b
+    ) {
+        println()
+    }
+    if (a &&
+        b ||
+        c
+    ) println()
+    while (a &&
+        b
+    ) {
+        println()
+    }
+    while (a &&
+        b
+    )
+        println()
+    do {
+        println()
+    } while (a &&
+        b
+    )
+    if (first +
+        second > 0
+    ) {
+        println()
+    }
+    if (check(
+            a &&
+                    b,
+        )
+    ) {
+        println()
+    }
+    if ((a &&
+                b)
+    ) {
+        println()
+    }
+    if (!(a &&
+                b)
+    ) {
+        println()
+    }
+    if (compute(
+            first,
+        )
+    ) {
+        println()
+    }
+    if (compute(
+            first,
+        ) > 0
+    ) {
+        println()
+    }
+    if (items
+            .isEmpty()
+    ) {
+        println()
+    }
+    if (items
+            .filter { it > 0 }
+            .isEmpty()
+    ) {
+        println()
+    }
+    if (a) {
+        println()
+    } else if (a &&
+        b
+    ) {
+        println()
+    } else if (b ||
+        a
+    ) {
+        println()
+    }
+    if (a &&
+        b
+    ) println() else println()
+    if (a &&
+        b
+    )
+        println()
+    else
+        println()
+    val x = if (a &&
+        b
+    ) first else second
+    val y = if (a &&
+        b
+    ) {
+        first
+    } else {
+        second
+    }
+    if (name
+            ?.isEmpty() == true
+    ) {
+        println()
+    }
+    if (name == null ||
+        name.isEmpty() ||
+        name
+            .trim()
+            .isEmpty()
+    ) {
+        println()
+    }
+    if (first in
+        second..10
+    ) {
+        println()
+    }
+    if (!a &&
+        !b
+    ) {
+        println()
+    }
+    if (first ==
+        when (second) {
+            0 -> 1
+            else -> 2
+        }
+    ) {
+        println()
+    }
+    while (compute(
+            first,
+        ) > 0
+    ) {
+        println()
+    }
+    while (items
+            .isEmpty()
+    ) {
+        println()
+    }
+    do {
+        println()
+    } while (items
+            .isEmpty()
+    )
+    return if (a &&
+        b
+    ) first else second
+    if (compute(
+            if (a &&
+                b
+            ) first else second,
+        ) > 0
+    ) {
+        println()
+    }
+    items.forEach {
+        if (it > first &&
+            it < second
+        ) {
+            println()
+        }
+    }
+    val x = compute(
+        first,
+        if (a &&
+            b
+        ) first else second,
+    )
+    if (a) {
+        println()
+    } else if (compute(
+            first,
+        )
+    ) {
+        println()
+    }
+    if (items.isEmpty() && compute(
+            first,
+            second,
+        )
+    ) {
+        println()
+    }
+    if (items[first +
+                second] > 0
+    ) {
+        println()
+    }
+    if (a && // first
+        b
+    ) {
+        println()
+    }
+    if (a &&
+        b // second
+    ) {
+        println()
+    }
+    if (name
+            ?: fallback
+    ) {
+        println()
+    }
+    if (first == second
+        ?: third
+    ) {
+        println()
+    }
+    if (a && name
+        ?: b
+    ) {
+        println()
+    }
+    if (a && b) {
+        println()
+    }
+    while (a) {
+        println()
+    }
+    do {
+        println()
+    } while (a)
+}

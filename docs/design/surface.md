@@ -202,7 +202,7 @@ Kotlin has no single formatter. Android Studio, with the official Kotlin style a
 
 1. Four spaces, continuation lines four more, 100 columns. After an operator of a run the continuation is eight more, counted from the line the run starts on, as Android Studio indents it; four in a condition and before `?:`.
 2. A parameter or argument list that ends with a trailing comma stays one element per line. A list without one is joined when it fits; when it does not, it is broken one per line and gets a trailing comma.
-3. A break the author wrote is kept where the conventions allow one: before `.` and `?.` in a chain, after an operator, `=` and `->`, between an `if` and its `else`, before the `)` of a condition or of a call written over lines. A line that fits is never broken, and a broken block is never joined. Blank lines are kept, one at most.
+3. A break the author wrote is kept where the conventions allow one: before `.` and `?.` in a chain, after an operator, `=` and `->`, between an `if` and its `else`, before the `)` of a call written over lines. The `)` of an `if` or `while` condition over lines is on its own line, as Android Studio puts it. A line that fits is never broken, and a broken block is never joined. Blank lines are kept, one at most.
 4. A declaration's annotations stay on their own lines (`@Composable` above `fun`). An annotation on a type, a parameter or a lambda stays inline.
 5. Imports are one block in ASCII order, as ktlint and the Android guide sort them. Unused imports stay: the formatter resolves nothing.
 6. It normalizes only indentation, spacing, brace placement, `;`, trailing whitespace and lines over 100 columns.

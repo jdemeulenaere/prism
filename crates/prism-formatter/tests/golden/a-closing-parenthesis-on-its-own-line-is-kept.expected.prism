@@ -5,7 +5,8 @@ fun f(state: State, count: Int, label: String) {
         show(label)
     }
     if (state == State.Loaded &&
-        count > 0) {
+        count > 0
+    ) {
         show(label)
     }
     if (state == State.Loaded) {

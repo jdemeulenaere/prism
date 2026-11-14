@@ -1,0 +1,48 @@
+fun f(first: Int, second: Int, name: String?, items: List<Int>) {
+when (first +
+second
+) {
+    0 -> println()
+    else -> println()
+}
+when (compute(
+first,
+)) {
+    0 -> println()
+    else -> println()
+}
+when (compute(
+first,
+)
+) {
+    0 -> println()
+    else -> println()
+}
+when (items
+.size) {
+    0 -> println()
+    else -> println()
+}
+when (items
+.size
+) {
+    0 -> println()
+    else -> println()
+}
+when (items.count {
+    it > 0
+}) {
+    0 -> println()
+    else -> println()
+}
+when (first +
+second) {
+    0 -> println()
+    else -> println()
+}
+when (name
+?: "none") {
+    "a" -> println()
+    else -> println()
+}
+}

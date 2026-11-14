@@ -13,13 +13,14 @@ fun f(state: State, count: Int, label: String) {
         show(label)
     }
     if (computeTheStateOfTheScreen(
-        state,
-        count,
-        label,
-        withAnotherArgument,
-        andOneMoreArgument,
-        last,
-    )) {
+            state,
+            count,
+            label,
+            withAnotherArgument,
+            andOneMoreArgument,
+            last,
+        )
+    ) {
         show(label)
     }
     val shown =

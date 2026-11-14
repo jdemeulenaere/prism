@@ -1,0 +1,163 @@
+fun f(a: Boolean, b: Boolean, c: Boolean, q: Boolean, z: Boolean, items: List<Int>) {
+    if (items.any {
+            it > 0
+        }) {
+        println()
+    }
+    if (items.any {
+            it > 0
+        }
+    ) {
+        println()
+    }
+    if (items.any {
+            it > 0
+        } && a) {
+        println()
+    }
+    if (a && items.any {
+            it > 0
+        }) {
+        println()
+    }
+    if (a &&
+        items.any {
+            it > 0
+        }
+    ) {
+        println()
+    }
+    if (items.any { it > 0 } &&
+        items.all {
+            it > 0
+        }
+    ) {
+        println()
+    }
+    if (compute(first) {
+            second
+        }) {
+        println()
+    }
+    while (items.any {
+            it > 0
+        }) {
+        println()
+    }
+    do {
+        println()
+    } while (items.any {
+            it > 0
+        })
+    if (items.any {
+            if (a &&
+                b
+            ) true else false
+        }) {
+        println()
+    }
+    if (compute(first) { it > 0 } &&
+        b) {
+        println()
+    }
+    if (items.any { it > 0 }.not() &&
+        b
+    ) {
+        println()
+    }
+    if (a && items.any { it > 0 } &&
+        b) {
+        println()
+    }
+    if (items.any { it > 0 } ||
+        b
+    ) {
+        println()
+    }
+    if (compute(first, second) { it > 0 }) {
+        println()
+    }
+    if (items.map { it }
+            .isEmpty()) {
+        println()
+    }
+    if (x.compute {
+            it
+        }.isEmpty()) {
+        println()
+    }
+    if (x.compute {
+            it
+        }
+            .isEmpty()) {
+        println()
+    }
+    if (a &&
+        items.any { it > 0 } &&
+        b
+    ) {
+        println()
+    }
+    if (foo({ x }) &&
+        b
+    ) {
+        println()
+    }
+    if (items.any { it > 0 } && items.all { it > 1 }.not() &&
+        b
+    ) {
+        println()
+    }
+    if (items.any { it > 0 }.not() && items.all { it > 1 } &&
+        b) {
+        println()
+    }
+    if (items.any { it > 0 }) {
+        println()
+    } else if (items.any { it > 0 } &&
+        b) {
+        println()
+    }
+    if (compute(items.any { it > 0 } &&
+                b)) {
+        println()
+    }
+    if (foo { x } && (if (items.any { it }) a else b) &&
+        c
+    ) {
+        println()
+    }
+    while (items.any { it > 0 } ||
+        b) {
+        println()
+    }
+    do {
+        println()
+    } while (items.any { it > 0 } ||
+        b)
+    if (items.any { it > 0 } // why
+    ) {
+        println()
+    }
+    if (items.any { it > 0 } && // why
+        b) {
+        println()
+    }
+    if (q && (if (items.any { it } && z) a else b) &&
+        c) {
+        println()
+    }
+    if (q && compute(if (items.any { it }) a else b) &&
+        c
+    ) {
+        println()
+    }
+    if (q && items.any { v ->
+            if (v > 1 &&
+                v < 3
+            ) a else b
+        } &&
+        c) {
+        println()
+    }
+}

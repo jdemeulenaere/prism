@@ -389,8 +389,8 @@ impl<'a> Printer<'a> {
     /// Operators written with no parentheses between them are one run, whatever their
     /// precedences, and its outermost operator decides the indentation of every continuation
     /// line in it, as in Android Studio's formatter: two levels from the line the run starts
-    /// on; one level in the condition of an `if` or a `while`; and for `?:`, one level before
-    /// each `?:` and none for the operators under it.
+    /// on; none of its own in the condition of an `if` or a `while`, which is indented as a
+    /// whole; and for `?:`, one level before each `?:` and none for the operators under it.
     fn binary(&mut self, expression: &Expr) -> Document {
         let inherited = self.run_indent.take();
         let ExprKind::Binary { op, .. } = &expression.kind else {
@@ -883,24 +883,48 @@ impl<'a> Printer<'a> {
         loose_group(concat(parts))
     }
 
-    /// `keyword (condition)`, the header of an `if`, a `while` or a `when`. A run of operators
-    /// that does not fit breaks after its operators and its `)` goes on a line of its own,
-    /// where the Kotlin conventions put the `)` of a condition over lines; around a condition
-    /// written over lines, the `)` stays on the line the author wrote it on. A comment before
-    /// the `)` stays before it.
+    /// `keyword (condition)`, the header of an `if`, a `while` or a `do`/`while`, as Android
+    /// Studio's formatter lays it out. What the condition prints after its first line is one
+    /// level deeper than the keyword, whatever it is, and a run of operators adds nothing to
+    /// that. The `)` goes on a line of its own when the condition is printed over several
+    /// lines, the lines of closures not counted, whether the author or the width broke it;
+    /// otherwise it stays after the condition, or on its own line after a closure over lines
+    /// when the author wrote it there. A comment before the `)` stays before it.
     pub(crate) fn condition(&mut self, keyword: &str, condition: &Expr) -> Document {
         let close = self.find_token(condition.span.end, &TokenKind::RParen);
         let close_offset = close.map_or(condition.span.end, |token| token.span.start);
-        let breaks_after_operators = !self.is_parenthesized(condition)
+        // A run of `?:` keeps its own level under the condition's.
+        if matches!(&condition.kind, ExprKind::Binary { op, .. } if *op != BinaryOp::Elvis)
+            && !self.is_parenthesized(condition)
+        {
+            self.run_indent = Some(RowIndent::None);
+        }
+        let printed = self.expression(condition);
+        let closes_a_line = self.breaks_before(close_offset);
+        let comments = self.comments_dangling(close_offset, true);
+        let inside = indent(concat(vec![printed, comments]));
+        let inside = if closes_a_line && inside.forces_break() {
+            concat(vec![inside, hard_line()])
+        } else {
+            break_after_lines(inside)
+        };
+        concat(vec![text(format!("{} (", keyword)), inside, text(")")])
+    }
+
+    /// `when (subject)`. A run of operators that does not fit breaks after its operators and
+    /// its `)` goes on a line of its own; around a subject written over lines, the `)` stays
+    /// on the line the author wrote it on, as Android Studio's formatter leaves it. A comment
+    /// before the `)` stays before it.
+    fn when_subject(&mut self, subject: &Expr) -> Document {
+        let close = self.find_token(subject.span.end, &TokenKind::RParen);
+        let close_offset = close.map_or(subject.span.end, |token| token.span.start);
+        let breaks_after_operators = !self.is_parenthesized(subject)
             && matches!(
-                &condition.kind,
+                &subject.kind,
                 ExprKind::Binary { op, .. }
                     if !matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange)
             );
-        if keyword != "when" {
-            self.run_indent = self.condition_run(condition);
-        }
-        let printed = self.expression(condition);
+        let printed = self.expression(subject);
         let closes_a_line = self.breaks_before(close_offset);
         let comments = self.comments_dangling(close_offset, true);
         let inside = concat(vec![printed, comments]);
@@ -912,19 +936,11 @@ impl<'a> Printer<'a> {
             Document::Empty
         };
         loose_group(concat(vec![
-            text(format!("{} (", keyword)),
+            text("when ("),
             inside,
             before_close,
             text(")"),
         ]))
-    }
-
-    /// How a run of operators that is the condition of an `if`, a `while` or a `do`/`while`
-    /// indents its continuation lines: one level, where Android Studio's formatter indents
-    /// the lines of a condition. `None` when `condition` is not such a run.
-    pub(crate) fn condition_run(&self, condition: &Expr) -> Option<RowIndent> {
-        (matches!(condition.kind, ExprKind::Binary { .. }) && !self.is_parenthesized(condition))
-            .then_some(RowIndent::Level)
     }
 
     /// `when (subject) { ... }` with one branch per line (D6).
@@ -937,7 +953,7 @@ impl<'a> Printer<'a> {
         let mut parts = Vec::new();
         match subject {
             Some(subject) => {
-                parts.push(self.condition("when", subject));
+                parts.push(self.when_subject(subject));
                 parts.push(text(" "));
             }
             None => parts.push(text("when ")),
@@ -1053,21 +1069,22 @@ impl<'a> Printer<'a> {
         let single_item = body.statements.len() + usize::from(body.tail.is_some()) == 1;
         let written_on_one_line = self.same_line(span.start, span.end);
         let items = self.block_items(body, body.close_brace.start);
+        // A closure's lines do not make the condition that holds it one over several lines.
         match items {
             None if header.is_empty() => text("{}"),
             None => text(format!("{{{} }}", header)),
-            Some(items) if single_item && written_on_one_line => group(concat(vec![
+            Some(items) if single_item && written_on_one_line => uncounted(group(concat(vec![
                 text(format!("{{{}", header)),
                 indent(concat(vec![line(), items])),
                 line(),
                 text("}"),
-            ])),
-            Some(items) => concat(vec![
+            ]))),
+            Some(items) => uncounted(concat(vec![
                 text(format!("{{{}", header)),
                 indent(concat(vec![hard_line(), items])),
                 hard_line(),
                 text("}"),
-            ]),
+            ])),
         }
     }
 }

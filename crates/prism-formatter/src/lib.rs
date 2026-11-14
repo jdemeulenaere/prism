@@ -9,9 +9,11 @@
 //! The layout is the Kotlin coding conventions as Android Studio applies them, and it keeps the
 //! author's line breaks (`kotlin-format`): a list is one item per line exactly when it ends
 //! with a trailing comma or does not fit; a line break written before a `.`, after an operator,
-//! `=` or `->`, around an `else`, before a getter or before the `)` of a condition over lines
-//! is kept, read from the newline flag the lexer puts on the token after it; and a line that
-//! fits is never broken, so code laid out as Kotlin's tools lay it out formats to itself.
+//! `=` or `->`, around an `else` or before a getter is kept, read from the newline flag the
+//! lexer puts on the token after it; a run of operators is continued eight columns from the
+//! line it starts on and the `)` of a condition over lines is on its own line, as Android
+//! Studio's formatter prints them; and a line that fits is never broken, so code laid out as
+//! Kotlin's tools lay it out formats to itself.
 
 pub mod document;
 pub mod files;

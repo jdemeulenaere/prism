@@ -9,10 +9,14 @@
 //! that first forced line break fits: this is how a line that fits is never broken around a
 //! closure written over lines or a line break the author wrote (D4 of `kotlin-format`).
 //!
-//! The continuation lines of a run of operators are indented as Android Studio's formatter
-//! indents them, from the line the run starts on, however deep in the run they are written:
-//! an [`Document::Anchor`] marks that indentation and each [`Document::Continuation`] inside
-//! is [`CONTINUATION_LEVELS`] deeper than it.
+//! Two layouts follow Android Studio's formatter where indentation alone cannot say them. The
+//! continuation lines of a run of operators are indented from the line the run starts on,
+//! however deep in the run they are written: an [`Document::Anchor`] marks that indentation
+//! and each [`Document::Continuation`] inside is [`CONTINUATION_LEVELS`] deeper than it. And
+//! the `)` of a condition goes on its own line exactly when the condition is printed over
+//! several lines, closures not counted: [`Document::BreakAfterLines`] ends with a newline
+//! when its contents held one outside their [`Document::Uncounted`] parts, whether a written
+//! break or the width put it there.
 
 /// Spaces per indentation level.
 pub const INDENT_WIDTH: usize = 4;
@@ -55,6 +59,12 @@ pub enum Document {
         contents: Box<Document>,
         if_break: bool,
     },
+    /// The contents, then a newline when they were printed over several lines, not counting
+    /// the lines of their [`Document::Uncounted`] parts.
+    BreakAfterLines(Box<Document>),
+    /// The contents, whose lines do not count for an enclosing [`Document::BreakAfterLines`]
+    /// (a closure).
+    Uncounted(Box<Document>),
     /// Laid out flat when it fits, otherwise broken. `broken` is set when the contents force a
     /// break (a hard line, a comment ending its line, a broken group) or the printer asks for
     /// it ([`broken_group`]). `loose` is set instead when the contents force a break and the
@@ -127,6 +137,14 @@ pub fn continuation_if_break(contents: Document) -> Document {
         contents: Box::new(contents),
         if_break: true,
     }
+}
+
+pub fn break_after_lines(contents: Document) -> Document {
+    Document::BreakAfterLines(Box::new(contents))
+}
+
+pub fn uncounted(contents: Document) -> Document {
+    Document::Uncounted(Box::new(contents))
 }
 
 pub fn group(contents: Document) -> Document {
@@ -210,6 +228,8 @@ impl Document {
             | Document::IndentIfBreak(contents)
             | Document::Anchor(contents)
             | Document::Continuation { contents, .. }
+            | Document::BreakAfterLines(contents)
+            | Document::Uncounted(contents)
             | Document::Flat(contents) => contents.forces_break(),
             Document::Verbatim(value) => value.contains('\n'),
             Document::Group { broken, loose, .. } => *broken || *loose,
@@ -257,9 +277,9 @@ impl Document {
             Document::Indent(contents)
             | Document::IndentIfBreak(contents)
             | Document::Anchor(contents)
-            | Document::Continuation { contents, .. } => {
-                contents.first_break(in_broken_group, after_comment)
-            }
+            | Document::Continuation { contents, .. }
+            | Document::BreakAfterLines(contents)
+            | Document::Uncounted(contents) => contents.first_break(in_broken_group, after_comment),
             Document::Flat(contents) => contents.first_break(false, after_comment),
             Document::Verbatim(value) => {
                 *after_comment = false;
@@ -315,14 +335,49 @@ enum Mode {
 }
 
 /// One pending piece of work for the renderer: a document at an indentation, in the mode of
-/// its enclosing group.
+/// its enclosing group, or the end of a part whose lines are counted.
 #[derive(Clone, Copy)]
 struct Command<'a> {
     indent: usize,
     /// The indentation of the enclosing [`Document::Anchor`].
     anchor: usize,
     mode: Mode,
-    document: &'a Document,
+    work: Work<'a>,
+}
+
+impl<'a> Command<'a> {
+    /// The command that prints `contents` where this one is.
+    fn print(self, contents: &'a Document) -> Self {
+        Command {
+            work: Work::Print(contents),
+            ..self
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Work<'a> {
+    Print(&'a Document),
+    /// The end of a [`Document::BreakAfterLines`]: a newline when its contents held one.
+    EndCounted,
+    /// The end of a [`Document::Uncounted`].
+    EndUncounted,
+}
+
+/// A part of the output being printed whose lines are counted, or left out of the count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// The contents of a [`Document::BreakAfterLines`]: whether they hold a counted newline
+    /// so far, and whether newlines are counted where the output is.
+    Counted { broke: bool, counting: bool },
+    /// The contents of a [`Document::Uncounted`].
+    Uncounted,
+}
+
+impl Scope {
+    fn broke(self) -> bool {
+        matches!(self, Scope::Counted { broke: true, .. })
+    }
 }
 
 /// Lays `document` out at [`LINE_WIDTH`]. Lines never end in whitespace.
@@ -332,10 +387,26 @@ pub fn render(document: &Document) -> String {
         indent: 0,
         anchor: 0,
         mode: Mode::Break,
-        document,
+        work: Work::Print(document),
     }];
     while let Some(command) = commands.pop() {
-        match command.document {
+        let document = match command.work {
+            Work::Print(document) => document,
+            Work::EndCounted => {
+                // The newline is printed outside the contents, so it counts as a line of the
+                // part that holds them.
+                if output.scopes.pop().is_some_and(Scope::broke) {
+                    output.newline();
+                }
+                continue;
+            }
+            Work::EndUncounted => {
+                output.scopes.pop();
+                output.stop_counting();
+                continue;
+            }
+        };
+        match document {
             Document::Empty => {}
             Document::Text(value) | Document::Verbatim(value) => {
                 output.write(value, command.indent);
@@ -343,33 +414,29 @@ pub fn render(document: &Document) -> String {
             }
             Document::Flat(contents) => commands.push(Command {
                 mode: Mode::Flat,
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
             Document::Line | Document::SoftLine | Document::HardLine => {
                 let breaks = command.mode == Mode::Break
-                    || matches!(command.document, Document::HardLine)
+                    || matches!(document, Document::HardLine)
                     || output.pending_newline;
                 if breaks {
                     output.newline();
-                } else if matches!(command.document, Document::Line) {
+                } else if matches!(document, Document::Line) {
                     output.write(" ", command.indent);
                 }
             }
             Document::Indent(contents) => commands.push(Command {
                 indent: command.indent + 1,
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
             Document::IndentIfBreak(contents) => commands.push(Command {
                 indent: command.indent + usize::from(command.mode == Mode::Break),
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
             Document::Anchor(contents) => commands.push(Command {
                 anchor: command.indent,
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
             Document::Continuation { contents, if_break } => commands.push(Command {
                 indent: if !*if_break || command.mode == Mode::Break {
@@ -377,9 +444,27 @@ pub fn render(document: &Document) -> String {
                 } else {
                     command.anchor
                 },
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
+            Document::BreakAfterLines(contents) => {
+                output.scopes.push(Scope::Counted {
+                    broke: false,
+                    counting: true,
+                });
+                commands.push(Command {
+                    work: Work::EndCounted,
+                    ..command
+                });
+                commands.push(command.print(contents));
+            }
+            Document::Uncounted(contents) => {
+                output.scopes.push(Scope::Uncounted);
+                commands.push(Command {
+                    work: Work::EndUncounted,
+                    ..command
+                });
+                commands.push(command.print(contents));
+            }
             Document::Group {
                 contents,
                 broken,
@@ -387,8 +472,7 @@ pub fn render(document: &Document) -> String {
             } => {
                 let flat = Command {
                     mode: Mode::Flat,
-                    document: contents,
-                    ..command
+                    ..command.print(contents)
                 };
                 // At the start of a line (indentation is written lazily), or after a comment
                 // that ends its line, the group starts at its indentation.
@@ -401,7 +485,12 @@ pub fn render(document: &Document) -> String {
                 // loose group is measured up to its first forced line break.
                 let is_flat = !broken
                     && (command.mode == Mode::Flat && !loose
-                        || fits(flat, &commands, LINE_WIDTH.saturating_sub(column)));
+                        || fits(
+                            flat,
+                            &commands,
+                            &output.scopes,
+                            LINE_WIDTH.saturating_sub(column),
+                        ));
                 let mode = match (is_flat, loose) {
                     (true, false) => Mode::Flat,
                     (true, true) => Mode::Loose,
@@ -409,20 +498,16 @@ pub fn render(document: &Document) -> String {
                 };
                 commands.push(Command { mode, ..flat });
             }
-            Document::IfBreak { broken, flat } => commands.push(Command {
-                document: if command.mode == Mode::Break {
+            Document::IfBreak { broken, flat } => {
+                commands.push(command.print(if command.mode == Mode::Break {
                     broken
                 } else {
                     flat
-                },
-                ..command
-            }),
+                }))
+            }
             Document::Concat(parts) => {
                 for part in parts.iter().rev() {
-                    commands.push(Command {
-                        document: part,
-                        ..command
-                    });
+                    commands.push(command.print(part));
                 }
             }
             Document::Comment {
@@ -447,6 +532,9 @@ pub fn render(document: &Document) -> String {
                 output.write(text, command.indent);
                 if *newline_after {
                     output.pending_newline = true;
+                    // The newline belongs to the part the comment is printed in, wherever
+                    // the text that follows it is.
+                    output.count_line();
                     if after_code {
                         // What the comment pushes to the next line continues the code of the
                         // line the comment ends, so it is indented one level deeper than
@@ -462,10 +550,15 @@ pub fn render(document: &Document) -> String {
 }
 
 /// Whether `next`, laid out flat, and then the `rest` of the commands up to their first line
-/// break, fit in `width` characters (Prettier's rule).
-fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
+/// break, fit in `width` characters (Prettier's rule). `scopes` are the counted parts being
+/// printed, innermost last: the end of one that holds a newline is a line break.
+fn fits(next: Command, rest: &[Command], scopes: &[Scope], mut width: usize) -> bool {
     let mut stack = vec![next];
     let mut rest_index = rest.len();
+    // The parts of `scopes` still open where the measure is: each end met in `rest` closes
+    // the innermost. The parts `next` and `rest` open themselves hold no newline when the
+    // measure reaches their end, so they are measured as their contents.
+    let mut open = scopes.len();
     loop {
         let command = match stack.pop() {
             Some(command) => command,
@@ -475,7 +568,19 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
                 rest[rest_index]
             }
         };
-        match command.document {
+        let document = match command.work {
+            Work::Print(document) => document,
+            Work::EndCounted | Work::EndUncounted => {
+                open = open.saturating_sub(1);
+                if matches!(command.work, Work::EndCounted)
+                    && scopes.get(open).is_some_and(|scope| scope.broke())
+                {
+                    return true;
+                }
+                continue;
+            }
+        };
+        match document {
             Document::Empty => {}
             Document::Text(value) => match width.checked_sub(value.chars().count()) {
                 Some(left) => width = left,
@@ -493,14 +598,13 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
             }
             Document::Flat(contents) => stack.push(Command {
                 mode: Mode::Flat,
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
             Document::Line | Document::SoftLine | Document::HardLine => {
-                if command.mode == Mode::Break || matches!(command.document, Document::HardLine) {
+                if command.mode == Mode::Break || matches!(document, Document::HardLine) {
                     return true;
                 }
-                if matches!(command.document, Document::Line) {
+                if matches!(document, Document::Line) {
                     match width.checked_sub(1) {
                         Some(left) => width = left,
                         None => return false,
@@ -510,10 +614,9 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
             Document::Indent(contents)
             | Document::IndentIfBreak(contents)
             | Document::Anchor(contents)
-            | Document::Continuation { contents, .. } => stack.push(Command {
-                document: contents,
-                ..command
-            }),
+            | Document::Continuation { contents, .. }
+            | Document::BreakAfterLines(contents)
+            | Document::Uncounted(contents) => stack.push(command.print(contents)),
             // A group inside a flat one is flat up to its first forced line break; inside a
             // broken or loose one it may break, so its first line ends the measure.
             Document::Group {
@@ -524,23 +627,18 @@ fn fits(next: Command, rest: &[Command], mut width: usize) -> bool {
                 } else {
                     Mode::Break
                 },
-                document: contents,
-                ..command
+                ..command.print(contents)
             }),
-            Document::IfBreak { broken, flat } => stack.push(Command {
-                document: if command.mode == Mode::Break {
+            Document::IfBreak { broken, flat } => {
+                stack.push(command.print(if command.mode == Mode::Break {
                     broken
                 } else {
                     flat
-                },
-                ..command
-            }),
+                }))
+            }
             Document::Concat(parts) => {
                 for part in parts.iter().rev() {
-                    stack.push(Command {
-                        document: part,
-                        ..command
-                    });
+                    stack.push(command.print(part));
                 }
             }
             Document::Comment {
@@ -577,6 +675,11 @@ struct Output {
     continuation_indent: usize,
     /// Whether the current line holds text other than comments.
     line_holds_code: bool,
+    /// The counted parts being printed, innermost last.
+    scopes: Vec<Scope>,
+    /// The length of the text where an uncounted part ended, until something is printed
+    /// after it.
+    uncounted_end: Option<usize>,
 }
 
 impl Output {
@@ -590,6 +693,9 @@ impl Output {
             indent = indent.max(self.continuation_indent);
             self.newline();
         }
+        if self.uncounted_end.take() == Some(self.text.len()) && !value.starts_with(' ') {
+            self.resume_counting();
+        }
         if self.column == 0 && self.text.ends_with('\n') || self.text.is_empty() {
             // Indentation is written lazily, so a blank line holds no spaces.
             self.text.push_str(&" ".repeat(indent * INDENT_WIDTH));
@@ -597,7 +703,10 @@ impl Output {
         }
         self.text.push_str(value);
         match value.rfind('\n') {
-            Some(index) => self.column = value[index + 1..].chars().count(),
+            Some(index) => {
+                self.column = value[index + 1..].chars().count();
+                self.count_line();
+            }
             None => self.column += value.chars().count(),
         }
     }
@@ -610,6 +719,43 @@ impl Output {
         self.pending_newline = false;
         self.continuation_indent = 0;
         self.line_holds_code = false;
+        self.count_line();
+    }
+
+    /// Records a newline in the innermost part being printed, when its lines are counted.
+    fn count_line(&mut self) {
+        if let Some(Scope::Counted {
+            broke,
+            counting: true,
+        }) = self.scopes.last_mut()
+        {
+            *broke = true;
+        }
+    }
+
+    /// An uncounted part ended. In the counted parts that hold it, the lines after it are
+    /// not counted either, up to the next uncounted part, unless text follows it directly
+    /// (`}.size`, `})`): Android Studio's formatter looks for line breaks from the token that
+    /// starts where a closure ends, and finds none to look from when a space or a line break
+    /// follows the closure, so `if (items.any { it > 0 } &&⏎` keeps its `)` where it is.
+    fn stop_counting(&mut self) {
+        self.set_counting(false);
+        self.uncounted_end = Some(self.text.len());
+    }
+
+    fn resume_counting(&mut self) {
+        self.set_counting(true);
+    }
+
+    /// Sets whether lines are counted in the counted parts around the output, out to the
+    /// nearest uncounted one, whose own end decides for the parts around it.
+    fn set_counting(&mut self, value: bool) {
+        for scope in self.scopes.iter_mut().rev() {
+            match scope {
+                Scope::Counted { counting, .. } => *counting = value,
+                Scope::Uncounted => break,
+            }
+        }
     }
 
     /// The indentation level of the current line.
@@ -872,6 +1018,69 @@ mod tests {
                 long
             )
         );
+    }
+
+    /// `if (` contents `)`, the `)` on its own line when the contents hold a counted line.
+    fn condition(contents: Document) -> Document {
+        concat(vec![
+            text("if ("),
+            break_after_lines(indent(contents)),
+            text(") {"),
+        ])
+    }
+
+    #[test]
+    fn a_break_after_lines_follows_a_written_or_a_fitted_line_break() {
+        assert_eq!(render(&condition(text("a && b"))), "if (a && b) {");
+        let written = concat(vec![text("a &&"), hard_line(), text("b")]);
+        assert_eq!(render(&condition(written)), "if (a &&\n    b\n) {");
+        // A group that the width breaks counts too, and one that fits does not.
+        let long = "a".repeat(60);
+        let fitted = |operand: &str| group(concat(vec![text(operand), line(), text(operand)]));
+        assert_eq!(
+            render(&condition(fitted(&long))),
+            format!("if ({}\n    {}\n) {{", long, long)
+        );
+        assert_eq!(render(&condition(fitted("a"))), "if (a a) {");
+    }
+
+    #[test]
+    fn the_lines_of_an_uncounted_part_do_not_count() {
+        let closure = || uncounted(block(&["x"]));
+        assert_eq!(
+            render(&condition(concat(vec![text("a.b "), closure()]))),
+            "if (a.b {\n        x\n    }) {"
+        );
+        // Text directly after the part resumes the count; a space after it does not.
+        let after = |next: &str| {
+            condition(concat(vec![
+                text("a.b "),
+                closure(),
+                text(next),
+                hard_line(),
+                text("c"),
+            ]))
+        };
+        assert_eq!(
+            render(&after(".d &&")),
+            "if (a.b {\n        x\n    }.d &&\n    c\n) {"
+        );
+        assert_eq!(
+            render(&after(" &&")),
+            "if (a.b {\n        x\n    } &&\n    c) {"
+        );
+    }
+
+    #[test]
+    fn a_group_measures_the_rest_of_its_line_up_to_a_break_after_lines() {
+        // The `)` goes on its own line, so only `b` must fit after the group's flat form.
+        let long = "b".repeat(94);
+        let document = condition(concat(vec![
+            text("a &&"),
+            hard_line(),
+            group(concat(vec![text(long.clone()), soft_line(), text("()")])),
+        ]));
+        assert_eq!(render(&document), format!("if (a &&\n    {}()\n) {{", long));
     }
 
     #[test]

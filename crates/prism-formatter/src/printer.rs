@@ -78,7 +78,8 @@ pub(crate) enum RowIndent {
     /// [`document::anchor`] marks, whatever operand of the run holds the rows; what follows a
     /// row's first operand on its line is laid out from that line.
     Continuation,
-    /// At the indentation around the rows: a run under a `?:`.
+    /// At the indentation around the rows: the run of an `if` or `while` condition, which is
+    /// indented as a whole, and a run under a `?:`.
     None,
 }
 
