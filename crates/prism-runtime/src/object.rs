@@ -156,41 +156,45 @@ pub unsafe extern "C" fn prism_rt_object_release_at(place: *mut u8) {
 /// # Safety
 ///
 /// `reference` must refer to an object to which no reference is left.
+///
+/// It has the C convention, like its one caller, so that the release entry jumps to it and
+/// keeps no frame of its own on the path where the count stays above zero.
 #[inline(never)]
-unsafe fn destroy(reference: *mut u8) {
+unsafe extern "C" fn destroy(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
     // A static object is never destroyed, even if a count bug brought its count to zero.
     if (*header).count & STATIC_BIT != 0 {
         return;
     }
-    DESTRUCTION.with(|destruction| {
-        if destruction.active.get() {
-            // The object is dead: its count word becomes the link to the next queued object.
-            (*header).count = 0;
-            let last = destruction.last.replace(reference);
-            if last.is_null() {
-                destruction.first.set(reference);
-            } else {
-                (*ObjectHeader::of(last)).count = reference as u64;
-            }
-            return;
+    // One thread-local access for the whole destruction: the state has no destructor, so its
+    // address is good for as long as the thread runs.
+    let destruction = &*DESTRUCTION.with(|destruction| destruction as *const Destruction);
+    if destruction.active.get() {
+        // The object is dead: its count word becomes the link to the next queued object.
+        (*header).count = 0;
+        let last = destruction.last.replace(reference);
+        if last.is_null() {
+            destruction.first.set(reference);
+        } else {
+            (*ObjectHeader::of(last)).count = reference as u64;
         }
-        destruction.active.set(true);
-        let mut reference = reference;
-        loop {
-            destroy_now(reference);
-            reference = destruction.first.get();
-            if reference.is_null() {
-                break;
-            }
-            let next = (*ObjectHeader::of(reference)).count as *mut u8;
-            destruction.first.set(next);
-            if next.is_null() {
-                destruction.last.set(std::ptr::null_mut());
-            }
+        return;
+    }
+    destruction.active.set(true);
+    let mut reference = reference;
+    loop {
+        destroy_now(reference);
+        reference = destruction.first.get();
+        if reference.is_null() {
+            break;
         }
-        destruction.active.set(false);
-    })
+        let next = (*ObjectHeader::of(reference)).count as *mut u8;
+        destruction.first.set(next);
+        if next.is_null() {
+            destruction.last.set(std::ptr::null_mut());
+        }
+    }
+    destruction.active.set(false);
 }
 
 /// Runs the drop entry of the object `reference` refers to, then frees its allocation, both as
@@ -383,6 +387,10 @@ fn check_thread(reference: *mut u8) {
     }
 }
 
+/// Records a new object. Out of line: the entry point that allocates keeps its registers for
+/// the path every run takes.
+#[cold]
+#[inline(never)]
 fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *const Location) {
     with_objects(|objects| {
         let ordinal = objects.made;
@@ -399,6 +407,10 @@ fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *c
     })
 }
 
+/// Forgets an object that is destroyed, and what foreign code held of it. Out of line, like
+/// [`record_object`].
+#[cold]
+#[inline(never)]
 fn forget_object(reference: *mut u8) {
     with_objects(|objects| {
         if let Some(live) = &mut objects.live {

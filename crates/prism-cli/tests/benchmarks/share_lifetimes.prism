@@ -1,0 +1,15 @@
+import /prism/core
+
+// A share constructed and dropped per iteration, 10 million times: one object allocated,
+// its header written, released and destroyed through its descriptor (D5 to D7 of
+// `object-headers`). Its baseline is share_borrows.prism, the same loop reading one share.
+struct Counter { val n: Int }
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val s = Rc(Counter(1))
+        total += s.n
+    }
+    println(total)
+}

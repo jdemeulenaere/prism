@@ -1,8 +1,11 @@
-//! The share benchmark (D5 and D7 of `shared-references`): the wall time of `prism run` on 10
-//! million shares taken and dropped, one per iteration of a loop, against the same loop reading
-//! through a borrow of the share, and on 10 million owning closures that take a share of what
-//! they read, against the same closures copying an `Int`. It reports the cost of one share
-//! (increment, decrement and test) and of one closure's share.
+//! The share benchmark (D5 and D7 of `shared-references`; D6 and D7 of `object-headers`): the
+//! wall time of `prism run` on 10 million shares taken and dropped, one per iteration of a
+//! loop, against the same loop reading through a borrow of the share; on 10 million shares
+//! constructed and dropped, against that same loop; and on 10 million owning closures that take
+//! a share of what they read, against the same closures copying an `Int`. It reports the cost
+//! of one share (an increment in place, and a release through the runtime), of one object made
+//! and destroyed (allocated with its header, released and destroyed through its descriptor),
+//! and of one closure's share.
 //!
 //! It is ignored by default, since a debug build or a busy machine says nothing about the cost.
 //! Run it on a release build with
@@ -50,6 +53,7 @@ fn shares_taken_and_dropped() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let shares = median(root, "tests/benchmarks/shares.prism");
     let borrows = median(root, "tests/benchmarks/share_borrows.prism");
+    let lifetimes = median(root, "tests/benchmarks/share_lifetimes.prism");
     let share_captures = median(root, "tests/benchmarks/share_captures.prism");
     let copy_captures = median(root, "tests/benchmarks/copy_captures.prism");
     let build = if cfg!(debug_assertions) {
@@ -58,12 +62,13 @@ fn shares_taken_and_dropped() {
         "release"
     };
     println!(
-        "{} build, median of {} runs: shares {:.1} ms, borrows {:.1} ms, closures sharing {:.1} ms, closures copying {:.1} ms",
-        build, RUNS, shares, borrows, share_captures, copy_captures
+        "{} build, median of {} runs: shares {:.1} ms, borrows {:.1} ms, shares constructed {:.1} ms, closures sharing {:.1} ms, closures copying {:.1} ms",
+        build, RUNS, shares, borrows, lifetimes, share_captures, copy_captures
     );
     println!(
-        "  one share (clone and drop): {:.2} ns; one closure's share: {:.2} ns",
+        "  one share (clone and drop): {:.2} ns; one object (construct and drop): {:.2} ns; one closure's share: {:.2} ns",
         (shares - borrows) * 1_000_000.0 / ITERATIONS,
+        (lifetimes - borrows) * 1_000_000.0 / ITERATIONS,
         (share_captures - copy_captures) * 1_000_000.0 / ITERATIONS
     );
 }
