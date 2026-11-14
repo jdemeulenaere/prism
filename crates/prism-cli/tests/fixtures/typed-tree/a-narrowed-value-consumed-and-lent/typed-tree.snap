@@ -1,0 +1,29 @@
+module main
+fun main::size(s: &String): Int @2:1
+  local %0 s: &String (parameter)
+  call builtin length: Int @2:29
+    receiver: borrow (receiver): &String @2:29
+      deref: String @2:29
+        local %0 s: &String @2:29
+fun main::f(s: String?): String @4:1
+  local %0 s: String? (parameter)
+  local %1 n: Int (val)
+  block: String @4:27
+    expression @5:5
+      if: Unit @5:5
+        condition: binary ==: Boolean @5:9
+          local %0 s: String? @5:9
+          coerce subtype: String? @5:14
+            literal null: Nothing? @5:14
+        then: return: Nothing @5:20
+          literal "": String @5:27
+    let %1 n @6:5
+      call main::size: Int @6:13
+        argument s: borrow (argument): &String @6:18
+          smart cast: String @6:18
+            local %0 s: String? @6:18
+    tail: coerce diverge: String @7:5
+      return: Nothing @7:5
+        move: String @7:12
+          smart cast: String @7:12
+            local %0 s: String? @7:12

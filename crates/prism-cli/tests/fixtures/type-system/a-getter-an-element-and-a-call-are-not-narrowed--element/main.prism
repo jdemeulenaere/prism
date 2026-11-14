@@ -1,0 +1,12 @@
+// expect: E4006
+// run: 1
+struct User { val names: List<String?> }
+
+fun f(u: &User): Int {
+    if (u.names[0] != null) {
+        return u.names[0].length
+    }
+    return 0
+}
+
+fun main() {}

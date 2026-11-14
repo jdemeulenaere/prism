@@ -29,7 +29,8 @@ Checked against `main` at `48db8358`, with `kotlin-spellings`, `kotlin-format` a
   - *`FlowFacts` lives in `BodyBuilder`* (`builder.rs`), not in a field of `TypeChecker` saved by `BodyContext`. The builder is already the value `start_body` replaces and `infer_declaration` swaps, so the facts of a body are reset and swapped with its arenas, no mode field is added to the list of the crate's README, and the checker struct, which `packages-and-imports` edits, is not touched.
   - *Reads are narrowed in `infer_expr_kind`* (the `Ident` and `This` arms), not inside `symbol_node`: `names.rs` belongs to the other implementer, and `assignment_target`'s binding arm calls `symbol_node` directly, so the place an assignment replaces keeps its declared type without a flag. `infer_unary_op`'s `BorrowMut` arm unwraps the smart cast its operand may be.
   - *The lambda depth of a local* is not recorded in `bind_local`: `BodyBuilder` already knows whether a local is older than the innermost open closure (`is_capture`), which is the question D7 asks.
-- **Two rules the design did not state, found while reconciling** (D15 and D16 below): an operand compared with `null` is read at its declared type, and a narrowed argument that fits its parameter only at its declared type is passed at that type.
+- **Rules the design did not state, found while applying** (D15 to D21 below).
+- **Scenarios corrected.** "Elvis with a return" wrote `val n = u?.nick ?: return 0`, which moves a `String` out of a field (`E4017` today, with or without smart casts): it now tests `u?.nick?.length`. "A tree without tests has no smart cast" named fixtures that compare nothing with `null`, but a declaration with a nullable type and a `when` with a `null` branch give facts too: it now names the fixtures whose sources hold neither `null` nor a nullable type, which is what `a_tree_without_tests_has_no_smart_cast` checks. A requirement was added for D15 and D16 ("A Test Against Null Reads the Declared Type").
 
 ## Goals / Non-Goals
 
@@ -301,21 +302,21 @@ Each group is one commit with `cargo test --workspace` green.
 7. **Timing and the differential test's full run.**
 8. **Documents and final checks.**
 
-### D15. An operand compared with `null` is read at its declared type (added at apply)
+### D15. A test against `null` reads its operand at its declared type (added at apply)
 
-`p == null` and `p != null` read `p` without narrowing: the node is the place, not a smart cast of it, and the read is not recorded as a narrowed one.
+`p == null` and `p != null` read `p` without narrowing, and so does the subject of a `when` one of whose patterns is `null`: the node is the place, not a smart cast of it, and the read is not recorded as a narrowed one.
 
-- *Why.* Comparing a value of a non-null type with `null` is `E4002` today, so a narrowed operand would turn every test Kotlin calls redundant into an error: `if (x == null) return` followed by `if (x != null) { … }`, and above all `if (node == null) return; while (node != null) { …; node = node.next }`, whose condition would otherwise read `node` under the fact from before the loop and be `E4040` at the loop's end. Kotlin accepts both, with a warning for the first.
+- *Why.* Comparing a value of a non-null type with `null` is `E4002` today, and so is a `null` pattern over one. A narrowed operand would turn every test Kotlin calls redundant into an error: `if (x == null) return` followed by `if (x != null) { … }`; `val k: T? = make()` followed by `when (k) { null -> …; else -> … }`, which a fixture of the corpus writes; and above all `if (node == null) return; while (node != null) { …; node = node.next }`, whose condition would otherwise read `node` under the fact from before the loop and be `E4040` at the loop's end. Kotlin accepts all three, with a warning for the first two. This removes what was the sixth difference from Kotlin.
 - The lists such a test gives are those of D2 either way.
-- *Compile time:* none; one test of the other operand's syntax.
+- *Compile time:* none; one test of the other operand's syntax, or of the branches' patterns.
 - *Rejected:* accepting `T == null` for every non-null `T` (it hides real mistakes on values that were never nullable, and changes an existing error).
 
-### D16. A narrowed argument that only fits at its declared type is passed at that type (added at apply)
+### D16. A place lent to a parameter of type `&T?` is lent at its declared type (added at apply)
 
-References are invariant, so a narrowed place of type `String` does not fit a parameter of type `&String?`, which the same place fitted before the test (`show(s)` in the scenario "Moving a narrowed parameter moves the parameter"). When a smart cast does not fit its expected type, `fit` tries the place under it, at its declared type, and uses it if it fits; the smart cast is dropped and the read is not a narrowed one. A program accepted without the test is therefore accepted after it.
+References are invariant, so a narrowed place of type `String` does not fit a parameter of type `&String?`, which the same place fitted before the test (`show(s)` in the scenario "Moving a narrowed parameter moves the parameter"). When the parameter's type is a reference to a nullable (`&T?`, `&mut T?`) and the argument is a place, the argument is read at its declared type; a narrowed read could never fit. A program accepted without the test is therefore accepted after it. Generic parameters follow the same rule on their declared type (`fun <T> requireNotNull(value: &T?)`).
 
-- *Compile time:* one more `coerce` on a path that was an error.
-- *Rejected:* a conversion from `&T` to `&T?` (unsound for `&mut`, and a new coercion in a model that is being replaced).
+- *Compile time:* one test of the parameter's type per place argument.
+- *Rejected:* a conversion from `&T` to `&T?` (unsound for `&mut`, and a new coercion in a model that is being replaced); retrying the declared place when the narrowed one does not fit (the smart cast node would be left unreachable in the tree, which its validation forbids).
 
 ### D17. What ends a local's facts, stated on the place (added at apply)
 
@@ -323,11 +324,36 @@ D5 lists the checker's functions that call `assigned`. The rule they implement i
 
 - *Compile time:* a walk of the place's own nodes at each write and mutable borrow, which the checker has just built.
 
+A smart cast on the way to the place stays true: a write below a payload, or a mutable borrow of it, cannot make its nullable `null`. So the facts of the casts on the way are learned again after the others end, and `xs.add(1)` on a narrowed `var xs: List<Int>?` keeps `xs` narrowed, as does `n += 1`. D5 as written ended them, which made every `mut fun` of a narrowed local callable once.
+
 ### D18. The writes of a branch that exits inside a loop are a list, not a hidden scope (added at apply)
 
 D6 keeps the writes of a `break` or `continue` branch in a scope of the loop, hidden from the rest of the body. Hidden entries would stay on each local's stack of writes until the loop ends, under every later write of the body, and a join that looks for a branch's own write would walk over them. Instead each scope keeps the list of the locals it assigned (cells in the arena, concatenated in constant time); a branch that exits inside a loop hands its list to the loop and dies, and the loop's end assigns each local of the list once, in the scope around the loop. The effect is D6's: the rest of the body does not see those writes, the code after the loop does.
 
 - *Compile time:* one step per local assigned in an exiting branch, at the end of each loop the branch leaves.
+
+### D19. What the pass keeps that D2 to D8 did not state (added at apply)
+
+Found while writing the pass against its reference and against an interpreter of generated bodies (D13):
+
+- **A fact of a condition is stamped with the value it was observed on.** A list cell records its root's epoch. `assume` skips a cell whose root has been assigned since, so `s != null && clear(&mut s)` proves nothing in the branch, and an intersection keeps a path only if both cells are current, so `(s == null || clear(&mut s)) && s == null` proves nothing when false. Without the stamp both were accepted, and read a payload that was not there.
+- **What a loop's condition gives when false is kept from the condition to the loop's end**, whatever the body assigns in between (`while (s == null) { s = next() }`): the condition ran last. The cells that are current when the condition ends are kept (`retain_current`) and learned after the loop without looking at their stamps (`assume_now`).
+- **A fact written by a join is as old as the oldest fact it meets.** Each entry records the number of loops open when what it knows was established, and a join writes the minimum of its branches'. Otherwise `if (c) { s = "x" }` inside a loop, after a test before it, would give a fact that looks established inside the loop, and the read after it would not be provisional (D6).
+- **A test inside a loop does not inherit what was known before the loop** about a local that may be assigned: the entry it writes holds what the test gives alone, so that reads under it are not provisional. This must be revisited when a fact holds more than one piece of knowledge (`is` facts): the entry would then need a depth per piece.
+- **A fact about a local that was assigned on the way to it** goes to its scope's second list, whichever scope assigned it, an enclosing one included: `if (c) { s = next(); if (s == null) return }` leaves `s` non-null in the branch, written by the guard's scope, and the join with the branch beside it must examine it. D5 named only the scope that wrote the fact.
+- **A root that both branches of a join assigned gets a fresh epoch**, so that no cell observed in one branch can be current after the join.
+- **A lambda's body ends as a scope that was reached**, however it leaves (`return` leaves the lambda only), and inside it a join does not meet a branch's fact with one from outside the lambda.
+- **`mark_exit` covers expressions of type `Nothing`**; `break` and `continue` are recorded per loop in the body builder (`loop_jumps`), beside its open loops.
+
+- *Compile time:* a stamp read per cell; a walk of the condition's false list once per loop; nothing else beyond D4 and D5.
+
+### D20. A null test of a chain ending in a nullable place reads its tag in place (added at apply)
+
+`u?.profile?.bio != null`, with `bio: String?`, panicked in MIR lowering before this change: the chain was evaluated into a temporary, which is a move of a place read in place. `lower_binary` now compares the tag of the chain's final place inside the chain (`compare_chain_tag`), for a body that is a nullable place of a type that is not `Copy`; the other shapes lower as before, so no existing MIR snapshot changes. The scenario "A tested safe navigation" runs it.
+
+### D21. Analyses that follow values look through a smart cast (added at apply)
+
+The capture pass follows function values from bindings to the places that keep them (`tops`, `unwrapped`), and the durability pass follows references and keepers (`held`, `held_function`, `lent_step`). Each matched a binding under a move or a borrow, and treated anything else as a value that needs no care, so `val k: (() -> Int)? = h; Button(k ?: { 0 })`, where the read of `k` is now a smart cast, stopped marking `h` as escaping: a closure stored in a field without owning its captures. Each of these walks now looks through the node. A consumer of the typed tree that matches place shapes and defaults to "nothing to do" must be given the arm.
 
 ## Where this differs from Kotlin
 
@@ -336,7 +362,7 @@ D6 keeps the writes of a `break` or `continue` branch in a scope of the loop, hi
 3. A read that a loop invalidates is an error at the read (`E4040`), where Kotlin silently does not narrow and reports the use; the program is rejected by both.
 4. Facts established in a `do`/`while` body do not hold after the loop.
 5. `x == y` with a non-null `y` proves nothing about `x`.
-6. A `null` pattern on a subject already narrowed is the error it is for any non-null subject (`E4002`), where Kotlin warns.
+6. A read that a loop or a lambda makes impossible is `E4040` even where the narrowed type was not needed (`take(s)` for a parameter of type `String?`, `s?.length`): the pass narrows a read before it knows what the read is for. Kotlin accepts those. A test against `null` is not such a read (D15).
 
 ## Risks / Trade-offs
 

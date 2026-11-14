@@ -13,6 +13,7 @@ pub mod checker;
 mod durability;
 pub mod error;
 pub mod exhaustiveness;
+mod flow;
 pub mod inference;
 pub mod intrinsics;
 pub mod members;

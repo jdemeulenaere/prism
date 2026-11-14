@@ -1,0 +1,7 @@
+// expect: ok
+fun show(s: &String?) {}
+
+fun f(s: String?) {
+    if (s == null) return
+    show(s)
+}

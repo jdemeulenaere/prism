@@ -283,14 +283,17 @@ impl TypeChecker {
                 call
             }
             ExtensionLookup::Found { .. } if through_nullable && !is_safe_nav => {
+                // The safe call first, then why no test narrowed the receiver (D12 of
+                // `smart-casts`).
+                let narrowing = self.unnarrowed_help(receiver);
                 let call = self.give_up_call(receiver, args, span);
                 self.errors.push(TypeError::UnknownField {
                     target_type: receiver_ty.clone(),
                     field_name: member.to_string(),
                     span: callee.span,
                     help: Some(format!(
-                        "'{}' may be null: call the extension with a safe call, '{}?.{}()'",
-                        target, target, member
+                        "'{}' may be null: call the extension with a safe call, '{}?.{}()'; {}",
+                        target, target, member, narrowing
                     )),
                     import_suggestions: Vec::new(),
                 });
@@ -439,27 +442,28 @@ impl TypeChecker {
         }
         let (joined, receiver_argument) =
             self.apply_receiver_adjustment(receiver, adjustment, &reached);
-        let call = self.call_extension(
-            MethodCall {
-                callee,
-                target,
-                member,
-                is_safe_nav,
-                type_arguments,
-                args,
-                expected,
-            },
-            &extension,
-            &reached,
-            receiver_argument,
-            span,
-        );
-        if through_nullable {
-            // A safe call evaluates its arguments inside the chain (D7 of `typed-tree`).
-            self.close_chain(joined, call, SafeNavigationOrigin::Written, span)
-        } else {
-            call
+        let call = MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        };
+        if !through_nullable {
+            return self.call_extension(call, &extension, &reached, receiver_argument, span);
         }
+        // A safe call evaluates its arguments inside the chain (D7 of `typed-tree`), where
+        // every receiver of the chain is known not to be `null`: they are checked under those
+        // facts, observed before they run (D2 and D8 of `smart-casts`).
+        let receivers = self.chain_receivers(joined, receiver_argument);
+        let (call, _) = self.in_operand(&receivers, |c| {
+            c.call_extension(call, &extension, &reached, receiver_argument, span)
+        });
+        let chain = self.close_chain(joined, call, SafeNavigationOrigin::Written, span);
+        self.builder.flow.set_chain(chain, receivers);
+        chain
     }
 
     /// Gives up on a call whose callee cannot be resolved: its arguments are still checked, and

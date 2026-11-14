@@ -1,0 +1,13 @@
+// expect: E5001
+// run: 1
+fun take(s: String) {}
+
+fun show(s: &String?) {}
+
+fun f(s: String?) {
+    if (s == null) return
+    take(s)
+    show(s)
+}
+
+fun main() {}

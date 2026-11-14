@@ -3,6 +3,7 @@
 
 use super::ownership::{contents_writable, Adjustment};
 use super::{patterns, Origin, TypeChecker};
+use crate::builder::LoopJumps;
 use crate::error::TypeError;
 use crate::exhaustiveness;
 use crate::scope::Mutability;
@@ -74,6 +75,9 @@ impl TypeChecker {
         let sym = self.bind_local(name, var_ty, mutability, LocalKind::Let, span);
         let local = Self::local_of(&sym).expect("a bound local");
         self.define_local(sym);
+        // A local of nullable type initialized by a value that is not `null` is not `null`
+        // (D2 of `smart-casts`).
+        self.learn_from_initializer(local, initializer);
         self.builder
             .add_statement(TreeStatementKind::Let { local, initializer }, span)
     }
@@ -123,9 +127,24 @@ impl TypeChecker {
                     .add_statement(TreeStatementKind::Expression { value }, statement.span)
             }
             StatementKind::While { condition, body } => {
+                // The condition runs before every iteration: it is checked in the loop, and
+                // what it gives when true holds in the body (D6 of `smart-casts`).
+                self.builder.flow.enter_loop();
+                self.builder.flow.open();
                 let condition = self.check_operand(condition, &Type::Bool);
+                let implications = self.builder.flow.take_condition(condition);
+                self.builder.flow.assume(&implications.when_true);
+                let when_false = self.builder.flow.retain_current(implications.when_false);
                 let id = self.builder.reserve_statement(statement.span);
-                let body = self.check_loop_body(body, id);
+                let (body, jumps) = self.check_loop_body(body, id);
+                let iteration = self.builder.flow.close();
+                self.builder.flow.absorb(iteration);
+                self.builder.flow.exit_loop();
+                // The loop ends when its condition is false, unless a `break` left it: the
+                // condition ran last, whatever the body assigned before.
+                if !jumps.breaks {
+                    self.builder.flow.assume_now(&when_false);
+                }
                 self.builder
                     .set_statement(id, TreeStatementKind::While { condition, body });
                 id
@@ -133,8 +152,11 @@ impl TypeChecker {
             StatementKind::DoWhile { body, condition } => {
                 // The condition is checked in the body's scope, so it sees the body's locals.
                 self.env.enter_scope();
+                self.builder.flow.enter_loop();
+                self.builder.flow.open();
                 let id = self.builder.reserve_statement(statement.span);
                 self.builder.loops.push(id);
+                self.builder.loop_jumps.push(Default::default());
                 let mut statements = Vec::new();
                 for statement in &body.statements {
                     statements.push(self.check_statement(statement));
@@ -143,13 +165,31 @@ impl TypeChecker {
                     statements.push(self.check_discarded_tail(tail));
                 }
                 self.builder.loops.pop();
+                let jumps = self.builder.loop_jumps.pop().unwrap_or_default();
                 let kind = ExpressionKind::Block {
                     statements,
                     tail: None,
                     close_brace: body.close_brace,
                 };
                 let body_id = self.add(kind, Type::Unit, body.span);
+                // A `continue` reaches the condition from the middle of the body: the
+                // condition then sees what the body assigned, and none of what it learned (D6
+                // of `smart-casts`).
+                if jumps.continues {
+                    let iteration = self.builder.flow.close();
+                    self.builder.flow.absorb(iteration);
+                    self.builder.flow.flush_kept();
+                    self.builder.flow.open();
+                }
                 let condition = self.check_operand(condition, &Type::Bool);
+                let implications = self.builder.flow.take_condition(condition);
+                let when_false = self.builder.flow.retain_current(implications.when_false);
+                let iteration = self.builder.flow.close();
+                self.builder.flow.absorb(iteration);
+                self.builder.flow.exit_loop();
+                if !jumps.breaks {
+                    self.builder.flow.assume_now(&when_false);
+                }
                 self.env.exit_scope();
                 self.builder.set_statement(
                     id,
@@ -189,7 +229,12 @@ impl TypeChecker {
                 let local = Self::local_of(&sym).expect("a bound local");
                 self.define_local(sym);
                 let id = self.builder.reserve_statement(statement.span);
-                let body = self.check_loop_body(body, id);
+                self.builder.flow.enter_loop();
+                self.builder.flow.open();
+                let (body, _) = self.check_loop_body(body, id);
+                let pass = self.builder.flow.close();
+                self.builder.flow.absorb(pass);
+                self.builder.flow.exit_loop();
                 self.env.exit_scope();
                 self.builder.set_statement(
                     id,
@@ -254,11 +299,14 @@ impl TypeChecker {
     }
 
     /// Typechecks the body of the `while` or `for` loop `id`, whose value is discarded.
-    fn check_loop_body(&mut self, body: &Block, id: StatementId) -> ExpressionId {
+    /// Returns its node and the jumps that target the loop.
+    fn check_loop_body(&mut self, body: &Block, id: StatementId) -> (ExpressionId, LoopJumps) {
         self.builder.loops.push(id);
+        self.builder.loop_jumps.push(LoopJumps::default());
         let body = self.check_block(body, Some(&Type::Unit));
         self.builder.loops.pop();
-        body
+        let jumps = self.builder.loop_jumps.pop().unwrap_or_default();
+        (body, jumps)
     }
 
     /// The last expression of a block whose value is discarded, as the statement it then is:
@@ -304,8 +352,11 @@ impl TypeChecker {
                 else_branch: Some(else_branch),
             } => {
                 let condition = self.check_operand(cond, &Type::Bool);
-                let then_id = self.with_consuming(false, |c| c.infer_discarded_branch(then_branch));
-                let else_id = self.with_consuming(false, |c| c.infer_discarded_branch(else_branch));
+                let (then_id, else_id) = self.in_branches(
+                    condition,
+                    |c| c.with_consuming(false, |c| c.infer_discarded_branch(then_branch)),
+                    |c| c.with_consuming(false, |c| c.infer_discarded_branch(else_branch)),
+                );
                 let kind = ExpressionKind::If {
                     condition,
                     then_branch: then_id,
@@ -415,8 +466,28 @@ impl TypeChecker {
         // `Enum`; the subject is read in place through its dereferences (D9 of `typed-tree`),
         // and the layers peeled decide the binding modes (D5 of `payload-patterns`).
         let mut layers = Vec::new();
+        // A subject matched against `null` is read at its declared type, as the operand of a
+        // test against `null` is (D15 of `smart-casts`).
+        let tests_null = branches.iter().any(|branch| {
+            branch.patterns.iter().any(|pattern| {
+                matches!(
+                    pattern,
+                    WhenPattern::Pattern(prism_ast::Pattern {
+                        kind: PatternKind::Value(Expr {
+                            kind: ExprKind::Literal(prism_ast::Literal::Null),
+                            ..
+                        }),
+                        ..
+                    })
+                )
+            })
+        });
         let mut subject = target.map(|t| {
-            let mut id = self.infer_read(t);
+            let mut id = if tests_null {
+                self.infer_declared_read(t)
+            } else {
+                self.infer_read(t)
+            };
             while let Type::Reference { mutable, .. } = self.builder.type_of(id) {
                 layers.push(*mutable);
                 id = self.deref(id);

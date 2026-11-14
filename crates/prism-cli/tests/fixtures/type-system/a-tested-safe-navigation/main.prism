@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Profile { val bio: String? }
+
+struct User { val profile: Profile? }
+
+fun f(u: User?): Int {
+    if (u?.profile?.bio != null) {
+        return u.profile.bio.length
+    }
+    return 0
+}
+
+// The chain ends in a nullable place that is not `Copy`: its tag is read in place.
+fun missing(u: &User?): Boolean = u?.profile?.bio == null
+
+fun main() {
+    println(f(null))
+    println(f(User(null)))
+    println(f(User(Profile(null))))
+    println(f(User(Profile("hello"))))
+    val known: User? = User(Profile("x"))
+    println(missing(known))
+    val unknown: User? = User(Profile(null))
+    println(missing(unknown))
+}

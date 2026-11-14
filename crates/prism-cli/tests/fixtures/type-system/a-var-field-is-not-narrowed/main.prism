@@ -1,0 +1,12 @@
+// expect: E4006
+// run: 1
+struct User { var nick: String? }
+
+fun f(u: &User): Int {
+    if (u.nick != null) {
+        return u.nick.length
+    }
+    return 0
+}
+
+fun main() {}

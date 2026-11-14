@@ -88,7 +88,11 @@ impl TypeChecker {
         };
         if let Some(reason) = reason {
             let referent = peel_indirection(&ty).clone();
-            let help = template_part_help(part, &referent, &reason, context);
+            let mut help = template_part_help(part, &referent, &reason, context);
+            // A part that may be `null` says how to narrow it (D12 of `smart-casts`).
+            if matches!(reason, NoTextFormReason::Nullable) {
+                help.push(self.unnarrowed_help(id));
+            }
             self.errors.push(TypeError::NoTextForm {
                 ty: referent,
                 reason,

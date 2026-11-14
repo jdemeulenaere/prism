@@ -1,0 +1,5 @@
+error[E4004]: argument type mismatch: expected 'String', found 'String?'
+  --> main.prism:5:31
+    5 | fun f(s: String?): Int = take(s)
+      |                               ^
+   = help: 's' may be null here: test it ('if (s != null)') or use '?.'

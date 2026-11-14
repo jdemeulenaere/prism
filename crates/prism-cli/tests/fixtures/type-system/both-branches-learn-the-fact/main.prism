@@ -1,0 +1,9 @@
+// expect: ok
+fun f(a: String?, c: Boolean): Int {
+    if (c) {
+        if (a == null) return 0
+    } else {
+        if (a == null) return 1
+    }
+    return a.length
+}

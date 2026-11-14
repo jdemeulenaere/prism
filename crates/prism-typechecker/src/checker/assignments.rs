@@ -260,8 +260,26 @@ impl TypeChecker {
         value: &Expr,
         span: Span,
     ) -> StatementId {
+        let statement = self.check_assignment_statement(target, value, span);
+        // The assignment ends what was known of its target, then says what it knows: a value
+        // that is not `null` (D2 and D5 of `smart-casts`).
+        if let TreeStatementKind::Assign { target, value } =
+            self.builder.body().statements[statement].kind
+        {
+            self.place_written(target, span);
+            self.learn_from_assignment(target, value);
+        }
+        statement
+    }
+
+    fn check_assignment_statement(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        span: Span,
+    ) -> StatementId {
         if let Some(field) = self.implicit_this_field(target) {
-            return self.check_assignment(&field, value, span);
+            return self.check_assignment_statement(&field, value, span);
         }
         // `a[i] = v` calls `set` when the indexed type declares it (D10 of
         // `operator-conventions`).
@@ -349,8 +367,26 @@ impl TypeChecker {
         value: &Expr,
         span: Span,
     ) -> StatementId {
+        let statement = self.check_compound_assignment_statement(operator, target, value, span);
+        // The target is written: a binding narrowed before stays so, since the write is of
+        // its payload (D5 and D17 of `smart-casts`).
+        if let TreeStatementKind::CompoundAssign { target, .. } =
+            self.builder.body().statements[statement].kind
+        {
+            self.place_written(target, span);
+        }
+        statement
+    }
+
+    fn check_compound_assignment_statement(
+        &mut self,
+        operator: BinaryOp,
+        target: &Expr,
+        value: &Expr,
+        span: Span,
+    ) -> StatementId {
         if let Some(field) = self.implicit_this_field(target) {
-            return self.check_compound_assignment(operator, &field, value, span);
+            return self.check_compound_assignment_statement(operator, &field, value, span);
         }
         if let ExprKind::Index {
             target: indexed,
@@ -376,6 +412,14 @@ impl TypeChecker {
             }
         }
         let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
+        // A compound assignment reads its target before it writes it: a narrowed target is
+        // read, and written, at its narrowed type (D3 of `smart-casts`).
+        let narrowed = self.narrowed(target_id);
+        let (target_id, target_ty) = if narrowed == target_id {
+            (target_id, target_ty)
+        } else {
+            (narrowed, self.ty(narrowed))
+        };
         // `x++` and `x--`: the unit is typed by the target, and only numbers have one (D10 of
         // `kotlin-spellings`).
         if is_increment_unit(value) {

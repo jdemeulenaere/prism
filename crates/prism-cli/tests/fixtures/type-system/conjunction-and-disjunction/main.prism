@@ -1,0 +1,6 @@
+// expect: ok
+fun f(a: String?, b: String?): Int = if (a != null && b != null) a.length + b.length else 0
+
+fun g(a: String?): Boolean = a != null && a.length > 0
+
+fun h(a: String?): Boolean = a == null || a.length == 0

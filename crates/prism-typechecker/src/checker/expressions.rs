@@ -9,6 +9,7 @@ use super::ownership::{contents_writable, is_move_leaf, nullable_view, peel_indi
 use super::statements::WhenUse;
 use super::{Origin, TypeChecker, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
+use crate::flow::{FactList, Implications};
 use crate::scope::{Mutability, SymbolKind};
 use crate::types::{NominalId, Type, TypeRelations};
 use prism_ast::expr::{BinaryOp, Expr, ExprKind, Literal, UnaryOp};
@@ -114,6 +115,63 @@ impl TypeChecker {
         self.with_consuming(!read_in_place, |c| c.infer_expr(expr))
     }
 
+    /// The node of `expr` when it is a name, `this` or a member access, read at its declared
+    /// type: the place before any fact narrows it (D3 of `smart-casts`).
+    fn infer_unnarrowed(&mut self, expr: &Expr) -> Option<ExpressionId> {
+        Some(match &expr.kind {
+            ExprKind::Ident(name) => {
+                self.ensure_inferred(name, expr.span);
+                self.infer_ident(name, expr.span)
+            }
+            ExprKind::This => match self.env.lookup(THIS).cloned() {
+                Some(sym) => self.symbol_node(&sym, THIS, expr.span),
+                None => {
+                    self.errors
+                        .push(TypeError::ThisOutsideExtension { span: expr.span });
+                    self.error_node(Vec::new(), expr.span)
+                }
+            },
+            ExprKind::MemberAccess {
+                target,
+                member,
+                is_safe_nav,
+            } => {
+                let reported = self.errors.len();
+                let id = self.infer_member_access(target, member, *is_safe_nav, expr.span);
+                // A member of a nullable says why no test narrowed it (D12 of `smart-casts`).
+                if self.errors.len() > reported {
+                    self.explain_nullable_member(id);
+                }
+                id
+            }
+            _ => return None,
+        })
+    }
+
+    /// Infers `expr` as [`Self::infer_read`] does, except that its own place is read at its
+    /// declared type, whatever is known of it: the operand of a test against `null` (D15 of
+    /// `smart-casts`) and a place lent to a parameter of type `&T?` (D16). The places under
+    /// it are narrowed as in any read.
+    pub(super) fn infer_declared_read(&mut self, expr: &Expr) -> ExpressionId {
+        if let Some(field) = self.implicit_this_field(expr) {
+            return self.infer_declared_read(&field);
+        }
+        if !matches!(
+            expr.kind,
+            ExprKind::Ident(_) | ExprKind::This | ExprKind::MemberAccess { .. }
+        ) {
+            return self.infer_read(expr);
+        }
+        // A place is read in place.
+        self.consuming = false;
+        let saved = std::mem::replace(&mut self.parent_consuming, false);
+        let id = self
+            .infer_unnarrowed(expr)
+            .expect("a name, 'this' or a member access");
+        self.parent_consuming = saved;
+        id
+    }
+
     /// Infers an operator operand or a condition. Operators read through references (D1 of
     /// `typechecker-soundness`) and boxes (D4 of `heap-boxes`), so every `&`, `&mut` and
     /// `Heap<T>` layer is peeled: with `a: &Int` or `a: Heap<Int>`, `a + 1` is an `Int`. Each
@@ -121,6 +179,13 @@ impl TypeChecker {
     /// `typed-tree`).
     pub(super) fn infer_operand(&mut self, expr: &Expr) -> ExpressionId {
         let id = self.with_origin(Origin::Value, |c| c.infer_read(expr));
+        self.peel_indirection_nodes(id)
+    }
+
+    /// Infers the operand of a test against `null` as [`Self::infer_operand`] does, its own
+    /// place read at its declared type (D15 of `smart-casts`).
+    fn infer_declared_operand(&mut self, expr: &Expr) -> ExpressionId {
+        let id = self.with_origin(Origin::Value, |c| c.infer_declared_read(expr));
         self.peel_indirection_nodes(id)
     }
 
@@ -245,14 +310,18 @@ impl TypeChecker {
         {
             let condition = self.check_operand(cond, &Type::Bool);
             let consuming = self.parent_consuming;
-            let mut then_id =
-                self.with_consuming(consuming, |c| c.check_expr(then_branch, expected));
+            let (mut then_id, else_id) = self.in_branches(
+                condition,
+                |c| c.with_consuming(consuming, |c| c.check_expr(then_branch, expected)),
+                |c| {
+                    else_branch.as_ref().map(|else_b| {
+                        c.with_consuming(consuming, |c| c.check_expr(else_b, expected))
+                    })
+                },
+            );
             if else_branch.is_none() {
                 then_id = self.discard_branch(then_id);
             }
-            let else_id = else_branch
-                .as_ref()
-                .map(|else_b| self.with_consuming(consuming, |c| c.check_expr(else_b, expected)));
             let kind = ExpressionKind::If {
                 condition,
                 then_branch: then_id,
@@ -338,6 +407,11 @@ impl TypeChecker {
         let saved = std::mem::replace(&mut self.parent_consuming, consuming);
         let id = self.infer_expr_kind(expr, expected);
         self.parent_consuming = saved;
+        // What follows an expression that never produces a value cannot be reached (D8 of
+        // `smart-casts`).
+        if *self.builder.type_of(id) == Type::Nothing {
+            self.builder.flow.mark_exit();
+        }
         if consuming {
             let ty = self.ty(id);
             self.check_move_source(expr, &ty);
@@ -361,19 +435,13 @@ impl TypeChecker {
                 self.add(ExpressionKind::Literal(lit.clone()), ty, expr.span)
             }
 
-            ExprKind::Ident(name) => {
-                self.ensure_inferred(name, expr.span);
-                self.infer_ident(name, expr.span)
+            // A place read where a fact holds is a smart cast of it (D3 of `smart-casts`).
+            ExprKind::Ident(_) | ExprKind::This | ExprKind::MemberAccess { .. } => {
+                let id = self
+                    .infer_unnarrowed(expr)
+                    .expect("a name, 'this' or a member access");
+                self.narrowed(id)
             }
-
-            ExprKind::This => match self.env.lookup(THIS).cloned() {
-                Some(sym) => self.symbol_node(&sym, THIS, expr.span),
-                None => {
-                    self.errors
-                        .push(TypeError::ThisOutsideExtension { span: expr.span });
-                    self.error_node(Vec::new(), expr.span)
-                }
-            },
 
             ExprKind::Binary { op, left, right } => {
                 self.infer_binary_op(*op, left, right, expr.span, expected)
@@ -393,8 +461,16 @@ impl TypeChecker {
             } => {
                 let condition = self.check_operand(cond, &Type::Bool);
                 let consuming = self.parent_consuming;
-                let then_id = self.with_consuming(consuming, |c| c.infer_expr(then_branch));
-                let Some(else_b) = else_branch else {
+                let (then_id, else_id) = self.in_branches(
+                    condition,
+                    |c| c.with_consuming(consuming, |c| c.infer_expr(then_branch)),
+                    |c| {
+                        else_branch
+                            .as_ref()
+                            .map(|else_b| c.with_consuming(consuming, |c| c.infer_expr(else_b)))
+                    },
+                );
+                let Some(else_id) = else_id else {
                     let then_id = self.discard_branch(then_id);
                     let kind = ExpressionKind::If {
                         condition,
@@ -403,7 +479,6 @@ impl TypeChecker {
                     };
                     return self.add(kind, Type::Unit, expr.span);
                 };
-                let else_id = self.with_consuming(consuming, |c| c.infer_expr(else_b));
                 let (then_ty, else_ty) = (self.ty(then_id), self.ty(else_id));
                 let (then_id, else_id, ty) = if let Some(joined) = then_ty.join(&else_ty) {
                     // Each branch is coerced to the join (D6 of `typed-tree`).
@@ -436,12 +511,6 @@ impl TypeChecker {
                 type_arguments,
                 args,
             } => self.infer_call_expr(callee, type_arguments, args, expr.span, expected.cloned()),
-
-            ExprKind::MemberAccess {
-                target,
-                member,
-                is_safe_nav,
-            } => self.infer_member_access(target, member, *is_safe_nav, expr.span),
 
             ExprKind::Index { target, indices } => self.infer_index(target, indices, expr.span).0,
 
@@ -499,6 +568,17 @@ impl TypeChecker {
                     ExprKind::Break => ExpressionKind::Break { target },
                     _ => ExpressionKind::Continue { target },
                 };
+                // What the loop's condition gives when false does not hold after a `break`, and
+                // a `continue` reaches the condition of a `do`/`while` without the body's facts
+                // (D6 of `smart-casts`).
+                if target.is_some() {
+                    if let Some(jumps) = self.builder.loop_jumps.last_mut() {
+                        match expr.kind {
+                            ExprKind::Break => jumps.breaks = true,
+                            _ => jumps.continues = true,
+                        }
+                    }
+                }
                 self.add(kind, Type::Nothing, expr.span)
             }
 
@@ -604,9 +684,35 @@ impl TypeChecker {
             | BinaryOp::GtEq => self.infer_operator_binary(op, left, right, span),
 
             BinaryOp::Eq | BinaryOp::NotEq => {
-                let left_id = self.infer_operand(left);
-                let right_id = self.infer_operand(right);
+                // An operand compared with `null` is read at its declared type, so that a test
+                // of a path already narrowed is the test it is in Kotlin (D15 of
+                // `smart-casts`).
+                let is_null = |expr: &Expr| matches!(expr.kind, ExprKind::Literal(Literal::Null));
+                let tested = match (is_null(left), is_null(right)) {
+                    (false, true) => Some(true),
+                    (true, false) => Some(false),
+                    _ => None,
+                };
+                let left_id = if tested == Some(true) {
+                    self.infer_declared_operand(left)
+                } else {
+                    self.infer_operand(left)
+                };
+                let right_id = if tested == Some(false) {
+                    self.infer_declared_operand(right)
+                } else {
+                    self.infer_operand(right)
+                };
                 let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
+                // What the test gives (D2 of `smart-casts`), once its node is built.
+                let binary = |checker: &mut Self, l: ExpressionId, r: ExpressionId, ty: Type| {
+                    let node = binary(checker, l, r, ty);
+                    if let Some(left_tested) = tested {
+                        let operand = if left_tested { left_id } else { right_id };
+                        checker.record_null_test(node, operand, op == BinaryOp::Eq);
+                    }
+                    node
+                };
 
                 if left_ty == Type::Error || right_ty == Type::Error {
                     return binary(self, left_id, right_id, Type::Bool);
@@ -648,9 +754,31 @@ impl TypeChecker {
             }
 
             BinaryOp::And | BinaryOp::Or => {
+                let conjunction = op == BinaryOp::And;
                 let left_id = self.check_operand(left, &Type::Bool);
-                let right_id = self.check_operand(right, &Type::Bool);
-                let operator = if op == BinaryOp::And {
+                // The right operand runs only when the left one is true (`&&`) or false
+                // (`||`), and is checked under what that gives (D2 of `smart-casts`).
+                let Implications {
+                    when_true: left_true,
+                    when_false: left_false,
+                } = self.builder.flow.take_condition(left_id);
+                let (under, other) = if conjunction {
+                    (left_true, left_false)
+                } else {
+                    (left_false, left_true)
+                };
+                let (right_id, exits) =
+                    self.in_operand(&under, |c| c.check_operand(right, &Type::Bool));
+                let Implications {
+                    when_true: right_true,
+                    when_false: right_false,
+                } = self.builder.flow.take_condition(right_id);
+                let (also, either) = if conjunction {
+                    (right_true, right_false)
+                } else {
+                    (right_false, right_true)
+                };
+                let operator = if conjunction {
                     LogicalOperator::And
                 } else {
                     LogicalOperator::Or
@@ -660,7 +788,29 @@ impl TypeChecker {
                     left: left_id,
                     right: right_id,
                 };
-                self.add(kind, Type::Bool, span)
+                let node = self.add(kind, Type::Bool, span);
+                if exits {
+                    // The right operand never returns: after the expression, the left one
+                    // decided alone (D8).
+                    self.builder.flow.assume(&other);
+                } else {
+                    // Both operands decided one outcome, either of them the other.
+                    let both = self.builder.flow.concat(under, also);
+                    let one = self.builder.flow.intersect(other, either);
+                    let implications = if conjunction {
+                        Implications {
+                            when_true: both,
+                            when_false: one,
+                        }
+                    } else {
+                        Implications {
+                            when_true: one,
+                            when_false: both,
+                        }
+                    };
+                    self.builder.flow.set_condition(node, implications);
+                }
+                node
             }
 
             BinaryOp::Elvis => {
@@ -679,8 +829,20 @@ impl TypeChecker {
                     Type::Nullable(inner) => *inner,
                     other => other,
                 };
-                let right_id =
-                    self.with_consuming(consuming, |c| c.infer_expr_expecting(right, expected));
+                // The right side runs only when the left one is `null`. When it never returns,
+                // the left side was not `null` after the expression (D8 of `smart-casts`); what
+                // that proves is observed before the right side runs.
+                let proved = if left_is_nullable {
+                    self.non_null_facts(left_id)
+                } else {
+                    FactList::default()
+                };
+                let (right_id, exits) = self.in_operand(&FactList::default(), |c| {
+                    c.with_consuming(consuming, |c| c.infer_expr_expecting(right, expected))
+                });
+                if exits {
+                    self.builder.flow.assume(&proved);
+                }
                 let right_ty = self.ty(right_id);
                 let mut fits = true;
                 let ty = if inner == Type::Error || right_ty == Type::Error {
@@ -841,7 +1003,13 @@ impl TypeChecker {
                 operator: UnaryOperator::Not,
                 operand,
             };
-            return self.add(kind, Type::Bool, span);
+            // The negation gives what its operand gives, swapped (D2 of `smart-casts`).
+            let implications = self.builder.flow.take_condition(operand);
+            let node = self.add(kind, Type::Bool, span);
+            self.builder
+                .flow
+                .set_condition(node, implications.negated());
+            return node;
         }
         let ty = if ty == Type::Int || ty == Type::Float || ty == Type::Error {
             ty
@@ -969,14 +1137,32 @@ impl TypeChecker {
     /// expression is a temporary, which is writable unless it is reached through a shared
     /// reference.
     pub(super) fn infer_place(&mut self, expr: &Expr) -> (ExpressionId, bool) {
+        self.infer_place_as(expr, true)
+    }
+
+    /// Infers the place `expr` as [`Self::infer_place`] does, with its own place at its
+    /// declared type, whatever is known of it: the operand of `&mut`, which may write `null`
+    /// (D3 of `smart-casts`).
+    pub(super) fn infer_declared_place(&mut self, expr: &Expr) -> (ExpressionId, bool) {
+        self.infer_place_as(expr, false)
+    }
+
+    fn infer_place_as(&mut self, expr: &Expr, narrow: bool) -> (ExpressionId, bool) {
         if let Some(field) = self.implicit_this_field(expr) {
-            return self.infer_place(&field);
+            return self.infer_place_as(&field, narrow);
         }
+        let read = |checker: &mut Self, expr: &Expr| {
+            if narrow {
+                checker.infer_expr(expr)
+            } else {
+                checker.infer_declared_read(expr)
+            }
+        };
         match &expr.kind {
             // `this` is a `val`: a `mut fun` writes through it, never to it.
-            ExprKind::This => (self.infer_expr(expr), false),
+            ExprKind::This => (read(self, expr), false),
             ExprKind::Ident(name) => {
-                let id = self.infer_expr(expr);
+                let id = read(self, expr);
                 let writable = matches!(
                     self.env.lookup(name).map(|sym| &sym.kind),
                     Some(SymbolKind::Variable {
@@ -997,6 +1183,7 @@ impl TypeChecker {
                 let (base, _) = self.infer_place(target);
                 let (node, is_var) =
                     self.build_member_access(base, member, *is_safe_nav, expr.span);
+                let node = if narrow { self.narrowed(node) } else { node };
                 // An enum variant is a fresh temporary rather than a field.
                 let writable = match is_var {
                     // A property read is a temporary, writable unless reached through a shared

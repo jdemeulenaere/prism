@@ -39,6 +39,17 @@ pub enum TypeError {
     /// is not a constant expression (D9 of `kotlin-spellings`). `message` says which.
     NotAConstant { message: String, span: Span },
 
+    /// E4040: A read that a fact narrowed to `ty`, of the local `name` that a lambda assigns
+    /// (`in_lambda`) or that the loop around the read assigns, at `assignment` (D6, D7 and D12
+    /// of `smart-casts`).
+    SmartCastImpossible {
+        name: String,
+        ty: Type,
+        in_lambda: bool,
+        assignment: Span,
+        span: Span,
+    },
+
     /// E4001: An annotation whose name is neither `Composable`, one the compiler ignores nor
     /// one of the library's (D8 of `kotlin-spellings`).
     UnresolvedAnnotation { name: String, span: Span },
@@ -701,6 +712,7 @@ pub enum NoTextFormReason {
     ToStringReceiver { mutable: bool },
 }
 
+            TypeError::SmartCastImpossible { .. } => "E4040",
 impl TypeError {
     /// Returns the diagnostic error code (e.g. "E4001").
     pub fn code(&self) -> &'static str {
@@ -764,6 +776,7 @@ impl TypeError {
             TypeError::ArgumentDoesNotOutliveComposable { .. } => "E4037",
             TypeError::MissingContext { .. } => "E4034",
         }
+            TypeError::SmartCastImpossible { span, .. } => *span,
     }
 
     /// Primary source span associated with this error.
@@ -833,6 +846,21 @@ impl TypeError {
     /// User-facing descriptive error message.
     pub fn message(&self) -> String {
         match self {
+            TypeError::SmartCastImpossible {
+                name,
+                ty,
+                in_lambda,
+                ..
+            } => format!(
+                "smart cast to '{}' is impossible: '{}' is assigned {}",
+                ty,
+                name,
+                if *in_lambda {
+                    "in a lambda"
+                } else {
+                    "by this loop"
+                }
+            ),
             TypeError::UnresolvedSymbol { name, .. } => {
                 format!("unresolved symbol '{}'", name)
             }

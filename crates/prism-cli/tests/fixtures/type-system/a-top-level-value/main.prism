@@ -1,0 +1,4 @@
+// expect: ok
+val MOTTO: String? = null
+
+fun f(): Int = if (MOTTO != null) MOTTO.length else 0

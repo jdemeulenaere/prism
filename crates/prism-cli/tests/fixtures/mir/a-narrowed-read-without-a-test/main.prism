@@ -1,0 +1,5 @@
+// expect: ok
+fun f(s: String?): Int {
+    if (s == null) return 0
+    return s.length
+}

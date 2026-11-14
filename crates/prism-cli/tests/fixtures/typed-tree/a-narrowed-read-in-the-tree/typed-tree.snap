@@ -1,0 +1,29 @@
+module main
+struct main::User @2:1
+  field 0 val nick: String?
+fun main::f(u: User?): Int @4:1
+  local %0 u: User? (parameter)
+  block: Int @4:22
+    expression @5:5
+      if: Unit @5:5
+        condition: logical ||: Boolean @5:9
+          binary ==: Boolean @5:9
+            local %0 u: User? @5:9
+            coerce subtype: User? @5:14
+              literal null: Nothing? @5:14
+          binary ==: Boolean @5:22
+            field 0 nick: String? @5:22
+              smart cast: User @5:22
+                local %0 u: User? @5:22
+            coerce subtype: String? @5:32
+              literal null: Nothing? @5:32
+        then: return: Nothing @5:38
+          literal 0: Int @5:45
+    tail: coerce diverge: Int @6:5
+      return: Nothing @6:5
+        call builtin length: Int @6:12
+          receiver: borrow (receiver): &String @6:12
+            smart cast: String @6:12
+              field 0 nick: String? @6:12
+                smart cast: User @6:12
+                  local %0 u: User? @6:12

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun keep(s: String): Int = s.length
+
+fun f(s: String?, c: Boolean): Int {
+    if (s == null) return 0
+    if (c) {
+        return keep(s)
+    }
+    return s.length
+}
+
+fun main() {
+    println(f(null, true))
+    println(f("ab", true))
+    println(f("abc", false))
+}

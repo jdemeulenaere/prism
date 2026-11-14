@@ -1,0 +1,12 @@
+// expect: E4006
+// run: 1
+fun pick(): String? = null
+
+fun f(): Int {
+    if (pick() != null) {
+        return pick().length
+    }
+    return 0
+}
+
+fun main() {}

@@ -452,6 +452,11 @@ impl TypeChecker {
         }
         let place = self.as_place(id);
         let (ty, span) = (self.ty(place), self.builder.span_of(place));
+        // What a binding holds may be replaced through a mutable borrow of it: its facts end
+        // (D5 of `smart-casts`).
+        if mutable {
+            self.place_written(place, span);
+        }
         let kind = ExpressionKind::Borrow {
             mutable,
             origin,
@@ -488,8 +493,10 @@ impl TypeChecker {
                 borrow
             }
             UnaryOp::BorrowMut => {
+                // The borrow may write `null`: it is of the declared place, whatever is known
+                // of it (D3 of `smart-casts`).
                 let (value, writable) = if self.is_place(inner) {
-                    self.infer_place(inner)
+                    self.infer_declared_place(inner)
                 } else {
                     (self.with_consuming(true, |c| c.infer_expr(inner)), true)
                 };

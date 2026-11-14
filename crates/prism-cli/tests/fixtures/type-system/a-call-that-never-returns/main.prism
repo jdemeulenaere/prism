@@ -1,0 +1,9 @@
+// expect: ok
+import /prism/system
+
+fun f(s: String?): Int {
+    if (s == null) {
+        exitProcess(1)
+    }
+    return s.length
+}

@@ -60,6 +60,19 @@ impl Builder<'_> {
         if is_equality && (self.is_null(left) || self.is_null(right)) {
             let other = if self.is_null(right) { left } else { right };
             let other_span = self.expression(other).span;
+            // A `?.` chain ending in a nullable place that is not `Copy` (`u?.nick` with
+            // `nick: String?`) is not evaluated into a temporary, which would move the place:
+            // the tag of its final place is read inside the chain.
+            if let ExpressionKind::SafeNavigation { chain, .. } = self.expression(other).kind {
+                let body = self.expression(chain);
+                if body.kind.is_place()
+                    && matches!(body.ty, Type::Nullable(_))
+                    && !self.is_copy(&body.ty)
+                {
+                    self.compare_chain_tag(&destination, operator, chain, span);
+                    return;
+                }
+            }
             let place = self.place(other);
             self.compare_tag(&destination, operator, place, other_span, span);
             return;

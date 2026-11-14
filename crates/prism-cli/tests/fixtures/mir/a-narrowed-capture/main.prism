@@ -1,0 +1,7 @@
+// expect: ok
+fun run(f: () -> Int): Int = f()
+
+fun f(s: String?): Int {
+    if (s == null) return 0
+    return run { s.length }
+}

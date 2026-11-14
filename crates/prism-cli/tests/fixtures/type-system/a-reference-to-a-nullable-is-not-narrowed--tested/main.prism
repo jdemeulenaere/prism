@@ -1,0 +1,10 @@
+// expect: E4006
+// run: 1
+fun f(r: &String?): Int {
+    if (r != null) {
+        return r.length
+    }
+    return 0
+}
+
+fun main() {}

@@ -6,6 +6,7 @@
 //! items of the file as they are checked, which is not source order when a declaration is
 //! inferred on demand.
 
+use crate::flow::FlowFacts;
 use prism_ast::Span;
 use prism_typed_tree::{
     Arena, Body, BodyId, Capture, CaptureMode, DeclarationPath, Expression, ExpressionId,
@@ -30,6 +31,9 @@ pub(crate) struct BodyBuilder {
     /// The loops enclosing the current point, innermost last. A closure body starts with none,
     /// since a jump cannot leave a closure.
     pub(crate) loops: Vec<StatementId>,
+    /// Whether a `break` or a `continue` targets each loop being checked, innermost last
+    /// (D6 of `smart-casts`).
+    pub(crate) loop_jumps: Vec<LoopJumps>,
     /// The number of closures opened in the body, so that a body without any skips deciding
     /// captures.
     opened_closures: usize,
@@ -44,6 +48,16 @@ pub(crate) struct BodyBuilder {
     /// `core-library-in-prism`): calls, whose results are temporaries rather than fields, so
     /// moving one moves nothing out of its receiver.
     pub(crate) property_read_spans: HashSet<Span>,
+    /// What the body's tests prove about its stable paths at the current point (`smart-casts`).
+    /// It lives here so that it is reset and swapped with the body it describes.
+    pub(crate) flow: FlowFacts,
+}
+
+/// The jumps that target a loop.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LoopJumps {
+    pub(crate) breaks: bool,
+    pub(crate) continues: bool,
 }
 
 /// An element place `a[i]` reached through a shared `get` operator returning a borrow:
@@ -78,10 +92,12 @@ impl BodyBuilder {
             body: Body::new(owner),
             closures: Vec::new(),
             loops: Vec::new(),
+            loop_jumps: Vec::new(),
             opened_closures: 0,
             accessor_places: HashMap::new(),
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
+            flow: FlowFacts::new(),
         }
     }
 

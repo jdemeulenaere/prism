@@ -1,0 +1,15 @@
+// expect: ok
+import /prism/core
+
+fun f(s: String?): Int {
+    if (s == null) return 0
+    return s.length
+}
+
+fun g(s: String?): Int {
+    if (s == null) {
+        println(0)
+        return 0
+    }
+    return s.length
+}

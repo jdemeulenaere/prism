@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'length' on type 'String?'
+  --> main.prism:5:16
+    5 |         return r.length
+      |                ^
+   = help: 'r' refers to a value that may be null, which a test does not narrow; bind what it holds with '?:', as in 'val value = r ?: return'

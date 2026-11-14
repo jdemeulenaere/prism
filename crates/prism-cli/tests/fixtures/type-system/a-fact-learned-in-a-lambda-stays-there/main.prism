@@ -1,0 +1,9 @@
+// expect: E4006
+fun run(f: () -> Unit) {
+    f()
+}
+
+fun f(s: String?): Int {
+    run { if (s == null) return }
+    return s.length
+}

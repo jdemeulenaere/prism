@@ -1,0 +1,10 @@
+// expect: E4017
+// run: 1
+struct User { val nick: String? }
+
+fun f(u: User): String {
+    if (u.nick == null) return ""
+    return u.nick
+}
+
+fun main() {}

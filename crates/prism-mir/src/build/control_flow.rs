@@ -378,6 +378,49 @@ impl Builder<'_> {
         self.join(&[present_end, null_end], span);
     }
 
+    /// `destination = chain <operator> null` for a `?.` chain whose body `chain` is a nullable
+    /// place: the comparison of the place's tag where every payload of the chain is there, and
+    /// its outcome for `null` where a payload test leaves the chain. The place is read in place,
+    /// neither moved nor copied.
+    pub(super) fn compare_chain_tag(
+        &mut self,
+        destination: &Place,
+        operator: BinaryOperator,
+        chain: ExpressionId,
+        span: Span,
+    ) {
+        self.push_scope(span);
+        if self.composes(chain) {
+            let ordinal = self.region_ordinal(RegionKind::SafeCall);
+            self.open_region(GroupStep::SafeCall { ordinal }, span);
+        }
+        self.chains.push(ChainContext {
+            scope: self.scope_depth() - 1,
+            tested: false,
+            null_block: None,
+        });
+        let chain_span = self.expression(chain).span;
+        let place = self.place(chain);
+        self.compare_tag(destination, operator, place, chain_span, span);
+        let context = self.chains.pop().expect("the chain is open");
+        if !context.tested {
+            self.move_locals_to_parent(context.scope);
+        }
+        self.pop_scope();
+        let present_end = self.current;
+        let null_end = context.null_block.and_then(|block| {
+            self.current = Some(block);
+            let outcome = Constant::Bool(operator == BinaryOperator::Equal);
+            self.assign(
+                destination.clone(),
+                Rvalue::Use(Operand::Constant(outcome)),
+                span,
+            );
+            self.current
+        });
+        self.join(&[present_end, null_end], span);
+    }
+
     /// The payload of `nullable` in the innermost chain: a test of its tag whose `null` edge
     /// leaves the chain, dropping what the chain created so far (D8).
     pub(super) fn lower_payload(&mut self, nullable: ExpressionId, span: Span) -> Place {

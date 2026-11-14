@@ -1,0 +1,7 @@
+// expect: ok
+fun f(n: Int?): Int {
+    if (n == null) return 0
+    val a = n
+    val b = n
+    return a + b
+}

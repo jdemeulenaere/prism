@@ -1,0 +1,2 @@
+// expect: E4006
+fun f(a: String?): Int = if (a != null) 0 else a.length

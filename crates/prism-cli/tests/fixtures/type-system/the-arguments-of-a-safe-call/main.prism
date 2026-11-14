@@ -1,0 +1,4 @@
+// expect: ok
+fun String.at(n: Int): Int = n
+
+fun f(s: String?): Int? = s?.at(s.length)

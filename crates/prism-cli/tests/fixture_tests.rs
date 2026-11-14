@@ -1774,6 +1774,39 @@ fn the_examples_models() {
     }
 }
 
+/// typed-tree: "A tree without tests has no smart cast". A fact is about a value that may be
+/// `null`, so a case whose sources name neither `null` nor a nullable type learns none: its
+/// tree holds no smart cast node. (That it is the tree built before smart casts existed is what
+/// the snapshots of those cases check.)
+fn a_tree_without_tests_has_no_smart_cast(cases: &[Case]) {
+    let mut checked = 0;
+    for case in cases {
+        let entry = entry_of(case);
+        if !entry.is_file() {
+            continue;
+        }
+        let mut sources = Vec::new();
+        prism_files(&case.dir, &mut sources);
+        let untested = sources.iter().all(|source| {
+            let text = fs::read_to_string(source).unwrap();
+            !text.contains('?') && !text.contains("null")
+        });
+        if !untested {
+            continue;
+        }
+        let Ok(dump) = prism_cli::dump_typed_tree(&entry) else {
+            continue;
+        };
+        checked += 1;
+        assert!(
+            !dump.tree.dump().contains("smart cast"),
+            "{}: a smart cast in a body that tests nothing",
+            case.name
+        );
+    }
+    assert!(checked > 200, "only {} trees checked", checked);
+}
+
 /// A check over the whole corpus, or over `examples/`, run as one test under its name.
 type CorpusCheck = (&'static str, fn(&[Case]));
 
@@ -1794,6 +1827,10 @@ const CORPUS_CHECKS: &[CorpusCheck] = &[
     (
         "fixture_typed_trees_are_well_formed",
         fixture_typed_trees_are_well_formed,
+    ),
+    (
+        "a_tree_without_tests_has_no_smart_cast",
+        a_tree_without_tests_has_no_smart_cast,
     ),
     (
         "fixture_codes_match_the_diagnostics_catalog",

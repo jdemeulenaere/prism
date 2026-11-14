@@ -1,0 +1,13 @@
+// expect: ok
+enum Shape { Dot, Line(Int) }
+
+fun size(s: &String): Int = s.length
+
+fun f(s: String?, p: Shape?): String {
+    if (s == null || p == null) return ""
+    val n = size(s) + when (p) {
+        Shape.Dot -> 0
+        Shape.Line(val k) -> k
+    }
+    return s
+}

@@ -1,0 +1,5 @@
+// expect: ok
+fun g(r: &String?): Int {
+    val s = r ?: return 0
+    return s.length
+}

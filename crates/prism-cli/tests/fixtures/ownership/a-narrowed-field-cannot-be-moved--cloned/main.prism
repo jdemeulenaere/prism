@@ -1,0 +1,7 @@
+// expect: ok
+struct User { val nick: String? }
+
+fun f(u: User): String {
+    if (u.nick == null) return ""
+    return u.nick.clone()
+}

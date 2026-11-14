@@ -56,7 +56,7 @@ A test against `null` of a safe navigation `a?.p` or `a?.f(…)` MUST give, wher
 - **THEN** the file typechecks: `u`, `u.profile` and `u.profile.bio` are non-null in the branch
 
 ### Requirement: A Narrowed Path Has Its Non-Null Type
-Where a fact makes a stable path of type `T?` non-null, a read of it MUST have type `T`: its members and extensions are used with `.`, it is passed, returned and compared as a `T`, and a `when` over it needs no `null` branch. The place an assignment replaces and the operand of `&mut` MUST keep the declared type.
+Where a fact makes a stable path of type `T?` non-null, a read of it MUST have type `T`: its members and extensions are used with `.`, it is passed, returned and compared as a `T`, and a `when` over it needs no `null` branch. The place an assignment replaces and the operand of `&mut` MUST keep the declared type ("A Test Against Null Reads the Declared Type" lists the other reads that do).
 
 #### Scenario: Uses of a narrowed value
 - **WHEN** `enum Shape { Dot, Line(Int) }`, `fun size(s: &String): Int = s.length` and `fun f(s: String?, p: Shape?): String { if (s == null || p == null) return ""; val n = size(s) + when (p) { Shape.Dot -> 0; Shape.Line(val k) -> k }; return s }` are checked
@@ -69,6 +69,17 @@ Where a fact makes a stable path of type `T?` non-null, a read of it MUST have t
 #### Scenario: A compound assignment of a narrowed number
 - **WHEN** `fun f(a: Int?): Int { var n = a; if (n == null) return 0; n += 1; return n }` is checked
 - **THEN** the file typechecks, `n += 1` reading `n` as an `Int`
+
+### Requirement: A Test Against Null Reads the Declared Type
+The operand of `== null` and `!= null`, and the subject of a `when` with a `null` pattern, MUST be read at its declared type whatever is known of it, so that testing a path again is not an error. A place lent to a parameter of type `&T?` or `&mut T?` MUST be lent at its declared type, since references are invariant.
+
+#### Scenario: A path tested again
+- **WHEN** `fun f(s: String?): Int { if (s == null) return 0; if (s != null) { return s.length }; return when (s) { null -> 1; else -> s.length } }` is checked
+- **THEN** the file typechecks: the second test and the `when` read `s` as a `String?`
+
+#### Scenario: A narrowed place lent as a nullable
+- **WHEN** `fun show(s: &String?) {}` and `fun f(s: String?) { if (s == null) return; show(s) }` are checked
+- **THEN** the file typechecks, `show` being lent the place `s` itself, of type `String?`
 
 ### Requirement: Facts Hold Where Every Path Agrees
 After an `if`, a fact MUST hold only if it holds at the end of every branch that reaches the code after it, a missing `else` being an empty branch that sees what the condition gives when false. A branch that exits (`return`, `break`, `continue`, a call returning `Nothing`) MUST NOT count. A fact a branch learned MUST NOT hold in its sibling branch.
@@ -97,8 +108,8 @@ After an `if`, a fact MUST hold only if it holds at the end of every branch that
 `p ?: e` MUST make the stable path `p`, and each stable receiver of a chain `p`, non-null after the expression when `e` exits. `c || e` MUST leave what `c` gives when true, and `c && e` what it gives when false, when `e` exits. The right operand of `&&`, `||` and `?:` and the arguments of a `?.` call MUST be checked under the facts their evaluation implies, and what they learn MUST NOT hold after them otherwise.
 
 #### Scenario: Elvis with a return
-- **WHEN** `struct User { val nick: String? }` and `fun f(u: User?): Int { val n = u?.nick ?: return 0; return n.length + u.nick.length }` are checked
-- **THEN** the file typechecks, `n` being a `String` and `u` and `u.nick` non-null after the declaration
+- **WHEN** `struct User { val nick: String? }` and `fun f(u: User?): Int { val n = u?.nick?.length ?: return 0; return n + u.nick.length }` are checked
+- **THEN** the file typechecks, `n` being an `Int` and `u` and `u.nick` non-null after the declaration
 
 #### Scenario: Disjunction with a return
 - **WHEN** `fun f(s: String?): Int { s != null || return 0; return s.length }` is checked

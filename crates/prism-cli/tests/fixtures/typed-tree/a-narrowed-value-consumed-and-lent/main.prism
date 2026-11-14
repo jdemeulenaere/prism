@@ -1,0 +1,8 @@
+// expect: ok
+fun size(s: &String): Int = s.length
+
+fun f(s: String?): String {
+    if (s == null) return ""
+    val n = size(s)
+    return s
+}

@@ -284,7 +284,11 @@ impl TypeChecker {
                 if found == Type::Error {
                     return found_id;
                 }
-                let help = borrow_help(expr, &found, expected, site)
+                // A value that may be `null` where one that is not is needed says how to
+                // narrow it (D12 of `smart-casts`).
+                let help = self
+                    .nullable_mismatch_help(found_id, &found, expected)
+                    .or_else(|| borrow_help(expr, &found, expected, site))
                     .or_else(|| invariant_box_help(&found, expected));
                 self.report_mismatch_with_help(expected, found, expr.span, help);
                 self.wrap_error(found_id)

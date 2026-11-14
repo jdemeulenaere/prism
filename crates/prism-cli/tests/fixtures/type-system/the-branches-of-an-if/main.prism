@@ -1,0 +1,6 @@
+// expect: ok
+fun f(s: String?): Int = if (s != null) s.length else 0
+
+fun g(s: String?): Int = if (s == null) 0 else s.length
+
+fun h(s: String?): Int = if (null != s) s.length else 0

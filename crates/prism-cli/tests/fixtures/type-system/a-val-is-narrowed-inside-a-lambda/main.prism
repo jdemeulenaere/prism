@@ -1,0 +1,11 @@
+// expect: ok
+fun run(f: () -> Unit) {
+    f()
+}
+
+fun f(s: String?): Int {
+    if (s == null) return 0
+    var n = 0
+    run { n = s.length }
+    return n
+}

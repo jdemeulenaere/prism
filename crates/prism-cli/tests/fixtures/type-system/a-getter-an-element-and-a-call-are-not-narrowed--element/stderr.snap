@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'length' on type 'String?'
+  --> main.prism:7:16
+    7 |         return u.names[0].length
+      |                ^
+   = help: bind the value to a 'val' and test it

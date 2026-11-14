@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'length' on type 'String?'
+  --> main.prism:10:16
+   10 |         return u.first.length
+      |                ^
+   = help: a property with a getter is not smart cast, since it may give another value each time; read it into a 'val' and test that

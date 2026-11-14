@@ -239,6 +239,7 @@ impl TypeChecker {
         span: Span,
         item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
     ) {
+        self.report_impossible_smart_casts();
         let built = std::mem::replace(&mut self.builder, previous);
         let has_closures = built.has_closures();
         let mut built = built.finish();

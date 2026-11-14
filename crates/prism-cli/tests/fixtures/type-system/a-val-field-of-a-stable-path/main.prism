@@ -1,0 +1,9 @@
+// expect: ok
+struct Profile { val bio: String? }
+
+struct User { val profile: Profile?, val nick: String? }
+
+fun f(u: &User): Int {
+    if (u.nick == null || u.profile == null || u.profile.bio == null) return 0
+    return u.nick.length + u.profile.bio.length
+}

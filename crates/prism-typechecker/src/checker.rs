@@ -23,6 +23,7 @@
 //!   declarations, and the uses of operators that call them;
 //! - `patterns`, `properties` and `embedded`: `when` patterns, extension properties,
 //!   `@Embedded` fields;
+//! - `smart_casts`: what the checker tells the flow pass (`crate::flow`) and asks of it;
 //! - `structs`: constructions, fields, variants and field visibility;
 //! - `compose`: composable contexts;
 //! - `ownership`: moves, borrows, references, markers, boxes and shares, which the migration
@@ -60,6 +61,7 @@ mod operators;
 mod ownership;
 mod patterns;
 mod properties;
+mod smart_casts;
 mod statements;
 mod structs;
 mod templates;

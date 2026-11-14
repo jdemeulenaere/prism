@@ -195,6 +195,8 @@ impl TypeChecker {
             ),
         };
         self.builder.open_closure();
+        // A lambda's body may run later, more than once or not at all (D7 of `smart-casts`).
+        self.builder.flow.enter_lambda();
         saved
     }
 
@@ -203,6 +205,7 @@ impl TypeChecker {
         &mut self,
         saved: EnclosingClosureContext,
     ) -> Vec<prism_typed_tree::Capture> {
+        self.builder.flow.exit_lambda();
         let captures = self.builder.close_closure();
         self.builder.loops = saved.loops;
         self.current_expected_return = saved.expected_return;

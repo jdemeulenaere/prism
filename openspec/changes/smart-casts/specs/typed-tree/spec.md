@@ -18,5 +18,5 @@ A read that a fact narrows MUST be a smart cast node over the place it reads, wi
 - **THEN** the assignment's target is the binding `s`, of type `String?`
 
 #### Scenario: A tree without tests has no smart cast
-- **WHEN** the typed tree of any fixture that compares nothing with `null` and calls no function annotated with a fact is built
+- **WHEN** the typed tree of any fixture whose sources name neither `null` nor a nullable type is built
 - **THEN** it holds no smart cast node, and it is the tree built before this requirement

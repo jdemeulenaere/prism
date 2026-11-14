@@ -1,0 +1,7 @@
+// expect: E4004
+// run: 1
+fun take(s: String): Int = 1
+
+fun f(s: String?): Int = take(s)
+
+fun main() {}

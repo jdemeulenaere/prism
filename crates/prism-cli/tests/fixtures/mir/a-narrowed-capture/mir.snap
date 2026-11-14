@@ -1,0 +1,50 @@
+module main
+fun main::run(_1: () -> Int): Int @2:1
+  local _0: Int (return)
+  local _1 f: () -> Int (argument)
+  bb0:
+    _0 = call _1() -> bb1 @2:30
+  bb1:
+    drop _1 -> bb2 @2:1
+  bb2:
+    return @2:1
+fun main::f(_1: String?): Int @4:1
+  local _0: Int (return)
+  local _1 s: String? (argument)
+  local _2: Boolean (temporary)
+  local _3: Int (temporary)
+  local _4: () -> Int (temporary)
+  bb0:
+    storage_live _2 @5:9
+    storage_live _3 @5:9
+    _3 = discriminant _1 @5:9
+    _2 = move _3 == const 0 @5:9
+    storage_dead _3 @5:9
+    switch move _2 [0 -> bb2, otherwise -> bb1] @5:9
+  bb1:
+    storage_dead _2 @5:9
+    _0 = const 0 @5:27
+    goto -> bb3 @5:20
+  bb2:
+    storage_dead _2 @5:9
+    storage_live _4 @6:16
+    _4 = closure main::f#closure0 [_1] @6:16
+    _0 = call main::run(move _4) -> bb4 @6:12
+  bb3:
+    drop _1 -> bb5 @4:1
+  bb4:
+    storage_dead _4 @6:5
+    goto -> bb3 @6:5
+  bb5:
+    return @4:1
+closure main::f#closure0(): Int @6:16
+  local _0: Int (return)
+  local _1 s: String? (capture)
+  local _2: &String (temporary)
+  bb0:
+    storage_live _2 @6:18
+    _2 = &(_1 as payload) (receiver) @6:18
+    _0 = call builtin length(move _2) -> bb1 @6:18
+  bb1:
+    storage_dead _2 @6:18
+    return @6:16

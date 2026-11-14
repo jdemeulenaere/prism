@@ -1,0 +1,2 @@
+// expect: E4006
+fun g(a: String?, b: String?): Int = if (a != null || b != null) a.length else 0

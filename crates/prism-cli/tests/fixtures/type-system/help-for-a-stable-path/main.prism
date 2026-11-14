@@ -1,0 +1,7 @@
+// expect: E4006
+// run: 1
+struct User { val name: String }
+
+fun f(u: User?): Int = u.name.length
+
+fun main() {}

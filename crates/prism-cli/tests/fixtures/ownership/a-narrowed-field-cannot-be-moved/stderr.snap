@@ -1,0 +1,7 @@
+error[E4017]: cannot move out of field 'nick' of 'u': its type 'String' is not 'Copy', and a move takes a whole value
+  --> main.prism:7:12
+    7 |     return u.nick
+      |            ^
+   = help: borrow it instead: '&u.nick'
+   = help: or clone it: 'u.nick.clone()'
+   = help: or take the value apart: 'val (nick) = u'

@@ -121,6 +121,9 @@ impl TypeChecker {
             {
                 return c.with_consuming(true, |c| c.check_expr(expr, &referent));
             }
+            if is_place && lends_a_nullable(param_ty) {
+                return c.infer_declared_read(expr);
+            }
             c.with_consuming(!is_place, |c| c.infer_expr_expecting(expr, Some(&referent)))
         });
         self.with_origin(origin, |c| {
@@ -299,6 +302,9 @@ impl TypeChecker {
         } else if is_reference_parameter(&declared) {
             let is_place = self.is_place(expr);
             let found = self.with_origin(Origin::Value, |c| {
+                if is_place && lends_a_nullable(&declared) {
+                    return c.infer_declared_read(expr);
+                }
                 c.with_consuming(!is_place, |c| c.infer_expr(expr))
             });
             (found, Site::Argument { is_place }, false)
@@ -966,6 +972,13 @@ impl VarargPlan {
 }
 
 /// The element type `E` of a vararg parameter's type `List<E>`.
+/// Whether a parameter of type `ty` is lent a nullable where it lives: `&T?` or `&mut T?`.
+/// References are invariant, so a place fits it only at its declared nullable type, and is
+/// read at that type whatever is known of it (D16 of `smart-casts`).
+fn lends_a_nullable(ty: &Type) -> bool {
+    matches!(ty, Type::Reference { inner, .. } if matches!(**inner, Type::Nullable(_)))
+}
+
 fn vararg_element(list: &Type) -> &Type {
     match list {
         Type::List(element) => element,
