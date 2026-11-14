@@ -1,0 +1,14 @@
+fun f(a: Boolean, b: Boolean, c: Boolean, q: Boolean, z: Boolean, items: List<Int>) {
+    if (q && (if (a &&
+            b || items.any { it } && z
+        ) first else second) > 0 &&
+        c
+    ) {
+        println()
+    }
+    if (q && (if (items.any { it } && z ||
+            b) first else second) > 0 &&
+        c) {
+        println()
+    }
+}

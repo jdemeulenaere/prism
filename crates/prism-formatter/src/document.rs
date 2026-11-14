@@ -722,14 +722,15 @@ impl Output {
         self.count_line();
     }
 
-    /// Records a newline in the innermost part being printed, when its lines are counted.
+    /// Records a newline in the counted parts around the output that are counting, out to
+    /// the nearest uncounted one: a line of a condition is a line of the condition that holds
+    /// it too, wherever the inner one ends.
     fn count_line(&mut self) {
-        if let Some(Scope::Counted {
-            broke,
-            counting: true,
-        }) = self.scopes.last_mut()
-        {
-            *broke = true;
+        for scope in self.scopes.iter_mut().rev() {
+            match scope {
+                Scope::Counted { broke, counting } => *broke |= *counting,
+                Scope::Uncounted => break,
+            }
         }
     }
 
