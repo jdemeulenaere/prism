@@ -136,8 +136,12 @@ impl Program {
                 // no parameters, no result, the host's C calling convention.
                 let main: extern "C" fn() = unsafe { std::mem::transmute(address) };
                 main();
-                prism_runtime::clear_stack_limit();
+                // The run ends with the limit still in force: the glue that drops the
+                // top-level values and traces the leaked objects raises "stack overflow" like
+                // any other, but no reload is applied to a run that is over.
+                prism_runtime::end_interrupts();
                 let status = prism_runtime::finish();
+                prism_runtime::clear_stack_limit();
                 on_return(status);
                 status
             })

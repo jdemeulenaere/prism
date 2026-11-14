@@ -1,0 +1,21 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Leaf { val id: Int }
+
+struct Chain { val next: Heap<Chain>?, val leaf: Rc<Leaf>? }
+
+struct Root { var me: Rc<Root>?, var chain: Heap<Chain>? }
+
+fun main() {
+    var chain: Heap<Chain>? = null
+    var i = 0
+    while (i < 1000000) {
+        chain = Heap(Chain(chain, null))
+        i += 1
+    }
+    val root = Rc(Root(null, chain))
+    root.me = root.clone()
+    println("end")
+}

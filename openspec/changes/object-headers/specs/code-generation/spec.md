@@ -168,6 +168,14 @@ Every drop, clone, equality, index-of and trace glue function MUST check the sta
 - **WHEN** `struct Node { val next: Heap<Node>? }` is declared and `fun main() { var list: Heap<Node>? = null; var i = 0; while (i < 1000000) { list = Heap(Node(list)); i += 1 }; println(i) }` runs
 - **THEN** stdout holds `1000000` and a newline, stderr holds exactly `panic: stack overflow` and a newline, and the exit status is 101
 
+#### Scenario: Dropping a very deep top-level value
+- **WHEN** `struct Chain { val next: Heap<Chain>? }`, `struct Holder { var chain: Heap<Chain>? }` and `val GLOBAL = Holder(null)` are declared, and a `main` that builds a chain of 1,000,000 boxes, stores it in `GLOBAL.chain` and prints `end` runs with `--check-allocations`
+- **THEN** stdout is `end`, stderr is exactly `panic: stack overflow`, and the exit status is 101: the glue that drops the top-level values once `main` returned still checks the stack
+
+#### Scenario: Tracing a very deep leaked value
+- **WHEN** `struct Leaf { val id: Int }`, `struct Chain { val next: Heap<Chain>?, val leaf: Rc<Leaf>? }` and `struct Root { var me: Rc<Root>?, var chain: Heap<Chain>? }` are declared, and a `main` that builds a chain of 1,000,000 boxes, puts it in a `Root` that holds a share of itself and prints `end` runs with `--check-allocations`
+- **THEN** stdout is `end`, stderr is exactly `panic: stack overflow`, and the exit status is 101: the trace glue that the leak report calls once `main` returned recurses through the boxes and checks the stack
+
 ### Requirement: The Runtime Allocates and Frees
 Every allocation and every free of a running program MUST go through the runtime's allocation functions, which take the size and the alignment of the memory, both when allocating and when freeing; the object entry points go through them with the size and alignment of the object's type descriptor. Generated code MUST NOT call an allocator of the platform directly. String operations other than building a literal and reading `length` MUST be calls of runtime functions.
 

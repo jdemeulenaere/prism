@@ -88,8 +88,8 @@ pub use prism_object::{
 };
 pub use process::{exit_status, prism_rt_exit};
 pub use stack::{
-    clear_stack_limit, interrupt, prism_rt_stack_check_failed, set_stack_limit, INTERRUPT,
-    STACK_LIMIT, STACK_LIMIT_SYMBOL, STACK_RESERVE,
+    clear_stack_limit, end_interrupts, interrupt, prism_rt_stack_check_failed, set_stack_limit,
+    INTERRUPT, STACK_LIMIT, STACK_LIMIT_SYMBOL, STACK_RESERVE,
 };
 pub use string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,

@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Chain { val next: Heap<Chain>? }
+
+struct Holder { var chain: Heap<Chain>? }
+
+val GLOBAL = Holder(null)
+
+fun main() {
+    var chain: Heap<Chain>? = null
+    var i = 0
+    while (i < 1000000) {
+        chain = Heap(Chain(chain))
+        i += 1
+    }
+    GLOBAL.chain = chain
+    println("end")
+}
