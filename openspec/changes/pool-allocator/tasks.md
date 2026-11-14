@@ -11,7 +11,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 - [x] 2.1 In `crates/prism-runtime/src/allocation.rs`, make `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free` call the pool, with the inline fast paths behind `INSTRUMENTED` and the rest out of line; keep zero-sized requests, invalid layouts and "out of memory" as they are.
 - [x] 2.2 In `allocation_counter.rs`, forward `CountingAllocator` to `PoolAllocator` and add `count_allocation` and `count_free`, called by the entry points. Update the documentation of the global allocator in `crates/prism-cli/src/main.rs`.
-- [x] 2.3 Rust test "Runtime allocations are counted once" in `crates/prism-runtime/tests/allocation_counter.rs`.
+- [x] 2.3 Rust test "Runtime allocations are counted once" in `crates/prism-runtime/tests/allocation_counter.rs`, and "Frame statistics count a handler's allocations" in `crates/prism-cli/tests/run_cli_tests.rs`.
 
 ## 3. The allocation check (D6)
 

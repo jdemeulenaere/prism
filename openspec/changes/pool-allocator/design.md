@@ -48,7 +48,7 @@ A request of 1 to 1,024 bytes aligned to at most 16 is pooled. There are 24 clas
 `PoolAllocator` (in `pool.rs`) implements `GlobalAlloc` over the same functions, and `CountingAllocator` forwards to it instead of `System`. So in the `prism` binary the compose and UI runtimes' groups, slots, nodes and records, and the compiler's own data, come from the pool: this is the same code path the brief asked to cover, and it holds 94% of the first frame's allocations.
 
 - `alloc_zeroed` zeroes a pooled block itself and uses the system's zeroed allocation otherwise. `realloc` keeps the address when both sizes have one class, uses the system's `realloc` when both are large, and otherwise allocates, copies and frees.
-- **`--frame-stats` counts what it counted.** `CountingAllocator` still counts one per call. `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free`, which no longer pass through the global allocator, count themselves (`allocation_counter::count_allocation`, `count_free`), a reallocation as one of each. The chunks come from `System` directly and are not counted. The first frame of the 1,000-item app reports 97,344 allocations and 95,270 live before and after.
+- **`--frame-stats` counts what it counted.** `CountingAllocator` still counts one per call. `prism_rt_allocate`, `prism_rt_reallocate` and `prism_rt_free`, which no longer pass through the global allocator, count themselves (`allocation_counter::count_allocation`, `count_free`), a reallocation as one of each. The chunks come from `System` directly and are not counted. The first frame of the 1,000-item app reports 97,344 allocations and 95,270 live before and after. A handler that builds and drops 1,000 strings counts 3,010 allocations per frame before and after, which a test of `run_cli_tests.rs` now pins as a range.
 - **The Rust tests with their own counting allocators** (`crates/prism-compose/tests/allocations.rs`, `prism-ui`, `prism-desktop`) keep theirs: their global allocator is not the pool, and what they count, the runtimes' Rust allocations, still goes through it. Their test support allocates environments with `Box`, never with `prism_rt_allocate`, so nothing they count moved out of sight.
 - *Cost at compile time:* none added. The compiler's allocations get cheaper (see Measurements).
 - *Rejected:* routing only `prism-compose`'s slot blocks to the pool (a few thousand of 91,322); arenas inside the runtimes (a redesign of their data structures, worth doing on its own evidence); leaving the runtimes on `malloc` (the first frame would not move).
@@ -70,7 +70,7 @@ Compile-time cost: none. Run-time cost: a length and a limit compared on each fr
 
 *Rejected:*
 - *An owner per block or per chunk, with frees sent back to the owner's queue* (mimalloc). It needs chunks aligned to their size, a header per chunk and an atomic list per thread, to keep blocks near their allocator. No workload here frees across threads in volume; migration is simpler and has no per-block cost.
-- *One lock around one pool:* 20 ns per operation, no better than `malloc`.
+- *One lock around one pool:* an atomic exchange on every allocation and free, and threads waiting on one another.
 - *No bound on the lists:* unbounded growth with a producer and a consumer thread.
 - *Finding "the program's thread" by its stack range and giving it a static pool, to avoid thread-local access:* measured in the prototype, 2.55 ns per pair against 2.30 ns for the thread-local, so it only adds a special case.
 
@@ -140,7 +140,7 @@ Release builds on the reference machine, the executable before the change agains
 
 Recomposition and event handling are equal in both regimes. The display list of a paced toggle frame is about a tenth slower after the change (0.12 against 0.14 ms awake, 0.85 to 0.93 against 1.06 ms idle); finer size classes (every 16 bytes up to 1,024) and never reusing another thread's freed blocks were tried and did not change it, and the cause is not found. With one region for every class (D2) it was 0.20 and 1.16 ms.
 
-On the idle machine the 99th percentile of paced frames is over the 4 ms target before and after the change: the misses `docs/north-star.md` puts down to load come from an idle machine instead, whose cores slow down between inputs.
+The 99th percentile of paced frames is over the 4 ms target before and after the change, on the idle machine and with other agents working: over ten runs of each executable in turn (load average 6 to 9), the toggle session's p99 had a median of 4.88 ms before and 4.92 ms after (largest 6.8 and 6.7), and the typing session's 4.98 and 5.08 ms (largest 8.9 and 6.5), with frame medians of 0.96 and 0.82 ms, and 1.29 and 1.29 ms. So `app_frame_timing` under `PRISM_ASSERT_TIMING=1` misses its two paced p99 targets (6.3 and 5.5 ms in the run made for this change) and meets the ten others, and the executable before the change misses the same two: the misses `docs/north-star.md` puts down to load are there on an idle machine too, whose cores slow down between inputs.
 
 **The check's fills and quarantine** (D6), on checked runs: the 1,000-item app 22.2 ms before and 20.5 ms after; a million adds to a list 8.5 and 9.6 ms; ten million boxes in bursts 531 and 587 ms.
 

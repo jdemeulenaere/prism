@@ -76,9 +76,9 @@ The `prism` executable's global allocator MUST be the pool, by the same rules, s
 - **WHEN** a Rust test of `prism-runtime` whose global allocator is the counting allocator enables counting and, on a fresh thread, makes one allocation, one reallocation and one free through the runtime's allocation functions, then boxes a value and drops it
 - **THEN** the thread's counts are 3 allocations and 3 frees
 
-#### Scenario: The first frame counts what it counted
-- **WHEN** `prism run --frame-stats --headless apps/todo/large.prism` runs from `examples/` on the executable before and after this change
-- **THEN** both report the same `allocations per frame` and `live allocations after each frame` numbers
+#### Scenario: Frame statistics count a handler's allocations
+- **WHEN** a test of `run_cli_tests.rs` runs headless with `--frame-stats` an app whose button's handler builds a list of 1,000 strings, each `"s" + i.toString()`, and drops it, with the script `frame`, `click "go"`, `frame`, `click "go"` and `frame`
+- **THEN** the report's median and largest frames each count at least 3,000 allocations and fewer than 3,100, and the live allocations after the frames differ by fewer than 100
 
 ### Requirement: Allocation Cost Target
 On a release build, a pooled allocation and its free made by a Prism program SHOULD take under 6 ns together for a 32-byte box, whether each allocation is freed before the next or a thousand are made and then freed, and under 8 ns for a 128-byte box, whose value is also copied into it. The allocation benchmark MUST measure and report it.

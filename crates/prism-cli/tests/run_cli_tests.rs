@@ -2463,6 +2463,64 @@ fn allocations_of_a_counter() {
     );
 }
 
+/// code-generation: "Frame statistics count a handler's allocations". The handler's strings
+/// and its list are allocated and freed by generated code, through the runtime's allocation
+/// functions, which reach the pool without the global allocator and count themselves (D3 of
+/// `pool-allocator`).
+#[test]
+fn frame_statistics_count_a_handlers_allocations() {
+    let source = "import /prism/compose/runtime\nimport /prism/compose/ui
+import /prism/compose/material3
+import /prism/collections
+import /prism/core
+fun work() {
+    var xs = listOf<String>()
+    for (i in 0..<1000) { xs.add(\"s\" + i.toString()) }
+}
+fun main() { runApp(width = 400, height = 300) { Button(onClick = { work() }) { Text(\"go\") } } }
+";
+    let directory = single_file("frame_stats_handler_allocations", source);
+    write(
+        &directory.join("events"),
+        "frame\nclick \"go\"\nframe\nclick \"go\"\nframe\n",
+    );
+    let output = prism(
+        &[
+            "run",
+            "--frame-stats",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ],
+        &directory,
+    );
+    let _ = fs::remove_dir_all(&directory);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let stderr = stderr(&output);
+    let lines = report_lines(&stderr);
+    let allocations = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("allocations per frame median "))
+        .unwrap_or_else(|| panic!("no allocation line: {}", stderr));
+    let count = |text: &str| -> u64 {
+        text.split(',')
+            .next()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or_else(|| panic!("no count: {}", allocations))
+    };
+    // Two of the three frames ran the handler: three allocations per string (the number's
+    // text, formatted and then owned, and the concatenation) and the list's buffers.
+    let median = count(allocations);
+    let largest = count(allocations.split("max ").nth(1).unwrap());
+    assert!((3000..3100).contains(&median), "{}", stderr);
+    assert!((3000..3100).contains(&largest), "{}", stderr);
+    // The frees are counted as the allocations are: what the handler allocated is not live
+    // after its frame.
+    let (smallest, most) = live_allocations(&stderr);
+    assert!(most - smallest < 100, "{}", stderr);
+}
+
 /// The live allocations of a report's last line, smallest and largest.
 fn live_allocations(stderr: &str) -> (u64, u64) {
     let line = report_lines(stderr).pop().unwrap();
