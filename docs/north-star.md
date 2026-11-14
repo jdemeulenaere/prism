@@ -55,7 +55,7 @@ Prism is production ready when every gate holds and is checked by something that
 
 | Phase | What | Status |
 |---|---|---|
-| 0 | Foundations for a long run: plan and brief in the repository, CI, parallel tests, smaller documents | in progress (2026-11-14) |
+| 0 | Foundations for a long run: plan and brief in the repository, CI, parallel tests, smaller documents | done (2026-11-14); CI has not run yet, since nothing is pushed |
 | 1 | The memory model: automatic sharing ([design](design/memory-model.md), D-004), migrated in stages 0 to 7 | decided 2026-11-14; stage 0 next |
 | 2 | Language for apps: classes, interfaces, smart casts, collections, strings, errors | not started |
 | 3 | Toolkit and asynchronous code: scrolling, lazy lists, text, theming, effects, animation, images, accessibility | not started |
@@ -76,5 +76,6 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-14, phase 0 done.** `cargo test --workspace` runs in about 27 s instead of 105 s (one test per fixture, 4,400 tests); CI workflows exist but have never run. `app_frame_timing` missed three targets under load and needs a check on a quiet machine.
 - **2026-11-14, later.** The three studies confirmed the hypothesis with changes; the memory model is decided (D-004: automatic sharing, with a cycle collector, fixed calling conventions and no mutable value types) and so are Kotlin's spellings (D-005). Documents were slimmed (`AGENTS.md` 37 KB to 13 KB, spec rationale moved to `rationale.md`). Next: stage 0 (pool allocator and three spikes), the surface design, and the guide for Kotlin developers.
 - **2026-11-14.** Mandate received. Probes on the C9 language (archived 2026-10-22) show the remaining friction is structural: run-time guard panics on accepted code, plain `var` fields that silently never redraw, ordinary locals rejected when shared by children (`E5001`, `E4037`), state misuse and every handler error ending the app. Phase 0 started. Phase 1 started with a hypothesis, [`design/memory-model.md`](design/memory-model.md), and three studies of it (prior art, compiler migration, user code).
