@@ -1589,7 +1589,10 @@ mod tests {
             ),
             on_one_line
         );
-        assert_eq!(on_one_line, ["Event.Click(Point(0, val y))", "Box.Of((g(1) * 2))"]);
+        assert_eq!(
+            on_one_line,
+            ["Event.Click(Point(0, val y))", "Box.Of((g(1) * 2))"]
+        );
         // At the top of a branch a line break ends the pattern.
         assert_parse_error(
             "fun f(e: Event) = when (e) {\n    Event.Click\n    (val p) -> a\n}",
