@@ -54,6 +54,17 @@ cranelift-codegen = "=0.136.2"
 cranelift-jit = "=0.136.2"
 cranelift-module = "=0.136.2"
 cranelift-native = "=0.136.2"
+# The fixture harness (tests/fixture_tests.rs) lists one test per fixture case and runs them on
+# every core, with libtest's command line (filters, `--exact`, `--list`, `--test-threads`).
+# Pinned exactly; 0.8.2 was released on 2026-03-16 under MIT or Apache-2.0.
+libtest-mimic = "=0.8.2"
+
+# One test per fixture case, per app session and per corpus-wide check, listed at run time by
+# its own `main` (libtest-mimic), so `cargo test -p prism-cli --test fixture_tests <filter>`
+# selects cases by name and a failure names its case.
+[[test]]
+name = "fixture_tests"
+harness = false
 
 # Drives real windows of Prism programs without a person (`desktop-window`, D13 and D14): it
 # opens windows, which `winit` requires on the process's main thread, so it has its own `main`,

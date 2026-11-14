@@ -6,6 +6,33 @@
 //! `<scenario-slug>--<form>`. A directory per case lets a case hold several files and package
 //! directories; the case directory is the workspace root.
 //!
+//! ## One test per case
+//!
+//! This target has its own `main` (`harness = false`, libtest-mimic) and lists its tests at run
+//! time, so that the cases run on every core, a failure names its case, and a filter selects
+//! cases by name:
+//!
+//! - a test per case, named `<spec>/<case>` (`execution/a-closure-in-a-default-value`), which
+//!   checks its codes, its snapshots and, for an executable case, its cold and warm runs;
+//! - a test per app session, named `example_app_sessions/<session>`, and
+//!   `example_app_sessions_exist` for the sessions the scenarios name;
+//! - a test per check over the whole corpus or over `examples/` (`CORPUS_CHECKS`), such as
+//!   `fixture_names_match_spec_scenarios` and `fixture_codes_match_the_diagnostics_catalog`.
+//!
+//! ```text
+//! cargo test -p prism-cli --test fixture_tests                       every test
+//! cargo test -p prism-cli --test fixture_tests execution/            the cases of one spec
+//! cargo test -p prism-cli --test fixture_tests a-closure-in         the cases a name matches
+//! cargo test -p prism-cli --test fixture_tests -- --exact <name>     one test
+//! cargo test -p prism-cli --test fixture_tests -- --list             the names
+//! ```
+//!
+//! The tests share no state: each executable case and each session runs `prism` on a build
+//! cache directory of its own (`PRISM_CACHE`), edit scripts change files in memory only, and
+//! `PRISM_BLESS=1` writes only the snapshots of the cases the filter selects. A case whose
+//! header does not read fails as its own test, with the reason, and is left out of the
+//! corpus-wide checks.
+//!
 //! ## Header convention
 //!
 //! Exactly one `.prism` file per case carries the expectation, in `//` comment lines:
@@ -36,8 +63,8 @@
 //! `prism dump-typed-tree` on its entry (`prism_cli::dump_typed_tree`), which the runner
 //! compares with the actual dump. Every case of the `typed-tree` spec, and every case whose name
 //! starts with `typed-tree`, must hold one. `PRISM_BLESS=1 cargo test -p prism-cli --test
-//! fixture_tests` writes the actual dumps instead; read each against its scenario's THEN before
-//! committing it.
+//! fixture_tests` writes the actual dumps instead, of the cases a filter selects when one is
+//! given; read each against its scenario's THEN before committing it.
 //!
 //! ## MIR snapshots
 //!
@@ -130,13 +157,14 @@
 //! `sessions` directory of `examples/` (D4 of `reactive-app-verification`). A session is an event
 //! script `<name>.events` whose leading comment lines name its entry, `# entry: <path>` relative
 //! to the script, and optionally its window, `# headless: <width>x<height>`. The test
-//! `example_app_sessions` spawns `prism run --check-allocations --headless[=<width>x<height>]
-//! --events <script> <entry>` with `examples/` as working directory, adding `--watch --edits
-//! <sessions>/scripted.edits` when the script has an `edit` line, and compares the status with 0
-//! and stdout and stderr with `<name>.stdout.snap` and `<name>.stderr.snap` beside the script, an
-//! absent file meaning empty output; `PRISM_BLESS=1` writes them. Every session's name must be
-//! the slug of an `example-apps` scenario, and every `example-apps` scenario whose WHEN names "the
-//! session `<name>`" must have one. An `edit` line's replacement is `<name>.<file>.v<k>` beside
+//! `example_app_sessions/<name>` spawns `prism run --check-allocations
+//! --headless[=<width>x<height>] --events <script> <entry>` with `examples/` as working
+//! directory, adding `--watch --edits <sessions>/scripted.edits` when the script has an `edit`
+//! line, and compares the status with 0 and stdout and stderr with `<name>.stdout.snap` and
+//! `<name>.stderr.snap` beside the script, an absent file meaning empty output; `PRISM_BLESS=1`
+//! writes them. Every session's name must be the slug of an `example-apps` scenario, and every
+//! `example-apps` scenario whose WHEN names "the session `<name>`" must have one
+//! (`example_app_sessions_exist`). An `edit` line's replacement is `<name>.<file>.v<k>` beside
 //! the script, its target the app's file, `../<file>`.
 //!
 //! The runner uses the same pipeline as the CLI (`prism_cli::check_path`) and takes the codes from
@@ -144,9 +172,12 @@
 //! catalog in `openspec/specs/diagnostics/spec.md`: every expected code must be a live catalog
 //! code, and every live code must be exercised by some case, except those in `UNFIXTURED_CODES`.
 
-use std::collections::BTreeSet;
+use libtest_mimic::{Arguments, Failed, Trial};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
 
 /// Codes that no fixture can produce, with the reason. Each has a Rust test elsewhere.
 const UNFIXTURED_CODES: &[(&str, &str)] = &[
@@ -217,7 +248,7 @@ fn prism_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn parse_codes(list: &str, header: &Path) -> BTreeSet<String> {
+fn parse_codes(list: &str, header: &Path) -> Result<BTreeSet<String>, String> {
     let mut codes = BTreeSet::new();
     for word in list.split(|c: char| c.is_whitespace() || c == ',') {
         if word.is_empty() || word == "ok" {
@@ -226,15 +257,28 @@ fn parse_codes(list: &str, header: &Path) -> BTreeSet<String> {
         let looks_like_code = word.len() == 5
             && word.starts_with('E')
             && word[1..].chars().all(|c| c.is_ascii_digit());
-        assert!(looks_like_code, "{}: bad code '{}'", header.display(), word);
+        if !looks_like_code {
+            return Err(format!("{}: bad code '{}'", header.display(), word));
+        }
         codes.insert(word.to_string());
     }
-    codes
+    Ok(codes)
 }
 
-fn load_cases() -> Vec<Case> {
+/// The fixture corpus: the cases whose headers read, and the names of those whose headers do
+/// not, each with the reason. A malformed case fails as a test of its own instead of stopping
+/// every other case from running.
+struct Corpus {
+    cases: Vec<Case>,
+    malformed: Vec<(String, String)>,
+}
+
+fn load_corpus() -> Corpus {
     let root = fixtures_root();
-    let mut cases = Vec::new();
+    let mut corpus = Corpus {
+        cases: Vec::new(),
+        malformed: Vec::new(),
+    };
     for spec in sorted_dirs(&root) {
         for dir in sorted_dirs(&spec) {
             let name = format!(
@@ -242,112 +286,118 @@ fn load_cases() -> Vec<Case> {
                 spec.file_name().unwrap().to_string_lossy(),
                 dir.file_name().unwrap().to_string_lossy()
             );
-            let mut files = Vec::new();
-            prism_files(&dir, &mut files);
-            let headers: Vec<_> = files
-                .iter()
-                .filter(|f| {
-                    fs::read_to_string(f)
-                        .unwrap()
-                        .lines()
-                        .any(|l| l.starts_with("// expect:") || l.starts_with("// expect-current:"))
-                })
-                .collect();
-            assert_eq!(
-                headers.len(),
-                1,
-                "{}: exactly one file must carry an `// expect:` header, found {:?}",
-                name,
-                headers
-            );
-            let header = headers[0].clone();
-            let text = fs::read_to_string(&header).unwrap();
-            let mut expected = BTreeSet::new();
-            let mut pinned_current = false;
-            let mut run_status = None;
-            let mut watch_script = None;
-            let mut library = None;
-            let mut events = None;
-            let mut headless = None;
-            for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("// events:") {
-                    events = Some(rest.trim().to_string());
-                }
-                if let Some(rest) = line.strip_prefix("// headless:") {
-                    headless = Some(rest.trim().to_string());
-                }
-                if let Some(rest) = line.strip_prefix("// library:") {
-                    library = Some(rest.trim().to_string());
-                }
-                if let Some(rest) = line.strip_prefix("// watch:") {
-                    watch_script = Some(rest.trim().to_string());
-                }
-                if let Some(rest) = line.strip_prefix("// run:") {
-                    let status = rest
-                        .trim()
-                        .parse::<i32>()
-                        .unwrap_or_else(|_| panic!("{}: bad run status '{}'", name, rest.trim()));
-                    run_status = Some(status);
-                }
-                if let Some(rest) = line.strip_prefix("// expect:") {
-                    expected.extend(parse_codes(rest, &header));
-                } else if let Some(rest) = line.strip_prefix("// expect-current:") {
-                    pinned_current = true;
-                    expected.extend(parse_codes(rest, &header));
-                }
+            match load_case(&name, dir) {
+                Ok(case) => corpus.cases.push(case),
+                Err(problem) => corpus.malformed.push((name, problem)),
             }
-            if pinned_current {
-                assert!(
-                    text.lines().any(|l| l.starts_with("// FIXME(decision):")),
-                    "{}: `expect-current` needs a `// FIXME(decision):` line",
-                    name
-                );
-            }
-            assert!(
-                run_status.is_some() || !name.starts_with("execution/"),
-                "{}: every case of the execution spec needs a `// run:` line",
-                name
-            );
-            assert!(
-                library.is_none() || run_status.is_none(),
-                "{}: a `// library:` case cannot be executable: the command line never injects library modules",
-                name
-            );
-            assert!(
-                watch_script.is_none() || run_status.is_some(),
-                "{}: a `// watch:` case needs a `// run:` line for its status",
-                name
-            );
-            assert!(
-                (events.is_none() && headless.is_none()) || run_status.is_some(),
-                "{}: an `// events:` or `// headless:` case needs a `// run:` line",
-                name
-            );
-            if let Some(case) = name.strip_prefix("hot-reload/") {
-                assert!(
-                    watch_script.is_some()
-                        || UNSCRIPTED_HOT_RELOAD_SCENARIOS
-                            .iter()
-                            .any(|scenario| case.starts_with(scenario)),
-                    "{}: every case of the hot-reload spec needs a `// watch:` line",
-                    name
-                );
-            }
-            cases.push(Case {
-                dir,
-                name,
-                header,
-                expected,
-                pinned_current,
-                run_status,
-                watch_script,
-                library,
-                events,
-                headless,
-            });
         }
     }
-    cases
+    corpus
+}
+
+/// The case `name` in `dir`, read from the header of its one file that carries an expectation.
+fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
+    let mut files = Vec::new();
+    prism_files(&dir, &mut files);
+    let headers: Vec<_> = files
+        .iter()
+        .filter(|f| {
+            fs::read_to_string(f)
+                .unwrap()
+                .lines()
+                .any(|l| l.starts_with("// expect:") || l.starts_with("// expect-current:"))
+        })
+        .collect();
+    if headers.len() != 1 {
+        return Err(format!(
+            "{}: exactly one file must carry an `// expect:` header, found {:?}",
+            name, headers
+        ));
+    }
+    let header = headers[0].clone();
+    let text = fs::read_to_string(&header).unwrap();
+    let mut expected = BTreeSet::new();
+    let mut pinned_current = false;
+    let mut run_status = None;
+    let mut watch_script = None;
+    let mut library = None;
+    let mut events = None;
+    let mut headless = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("// events:") {
+            events = Some(rest.trim().to_string());
+        }
+        if let Some(rest) = line.strip_prefix("// headless:") {
+            headless = Some(rest.trim().to_string());
+        }
+        if let Some(rest) = line.strip_prefix("// library:") {
+            library = Some(rest.trim().to_string());
+        }
+        if let Some(rest) = line.strip_prefix("// watch:") {
+            watch_script = Some(rest.trim().to_string());
+        }
+        if let Some(rest) = line.strip_prefix("// run:") {
+            let status = rest
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("{}: bad run status '{}'", name, rest.trim()))?;
+            run_status = Some(status);
+        }
+        if let Some(rest) = line.strip_prefix("// expect:") {
+            expected.extend(parse_codes(rest, &header)?);
+        } else if let Some(rest) = line.strip_prefix("// expect-current:") {
+            pinned_current = true;
+            expected.extend(parse_codes(rest, &header)?);
+        }
+    }
+    let require = |holds: bool, rule: &str| {
+        if holds {
+            Ok(())
+        } else {
+            Err(format!("{}: {}", name, rule))
+        }
+    };
+    require(
+        !pinned_current || text.lines().any(|l| l.starts_with("// FIXME(decision):")),
+        "`expect-current` needs a `// FIXME(decision):` line",
+    )?;
+    require(
+        run_status.is_some() || !name.starts_with("execution/"),
+        "every case of the execution spec needs a `// run:` line",
+    )?;
+    require(
+        library.is_none() || run_status.is_none(),
+        "a `// library:` case cannot be executable: the command line never injects library modules",
+    )?;
+    require(
+        watch_script.is_none() || run_status.is_some(),
+        "a `// watch:` case needs a `// run:` line for its status",
+    )?;
+    require(
+        (events.is_none() && headless.is_none()) || run_status.is_some(),
+        "an `// events:` or `// headless:` case needs a `// run:` line",
+    )?;
+    if let Some(case) = name.strip_prefix("hot-reload/") {
+        require(
+            watch_script.is_some()
+                || UNSCRIPTED_HOT_RELOAD_SCENARIOS
+                    .iter()
+                    .any(|scenario| case.starts_with(scenario)),
+            "every case of the hot-reload spec needs a `// watch:` line",
+        )?;
+    }
+    Ok(Case {
+        dir,
+        name: name.to_string(),
+        header,
+        expected,
+        pinned_current,
+        run_status,
+        watch_script,
+        library,
+        events,
+        headless,
+    })
 }
 
 fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
@@ -790,20 +840,6 @@ fn check_one_snapshot(case: &Case, entry: &Path, snapshot: &Snapshot) -> Result<
     }
 }
 
-#[test]
-fn fixtures_produce_their_expected_codes() {
-    let cases = load_cases();
-    assert!(!cases.is_empty(), "no fixtures found");
-    let failures: Vec<String> = cases.iter().filter_map(|c| run(c).err()).collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {} fixtures failed:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n")
-    );
-}
-
 /// `(code, retired)` rows of the catalog tables in the diagnostics spec.
 fn catalog() -> Vec<(String, bool)> {
     let spec =
@@ -818,8 +854,7 @@ fn catalog() -> Vec<(String, bool)> {
         .collect()
 }
 
-#[test]
-fn fixture_codes_match_the_diagnostics_catalog() {
+fn fixture_codes_match_the_diagnostics_catalog(cases: &[Case]) {
     let catalog = catalog();
     assert!(catalog.len() > 20, "catalog not parsed");
     let live: BTreeSet<_> = catalog
@@ -828,9 +863,8 @@ fn fixture_codes_match_the_diagnostics_catalog() {
         .map(|(c, _)| c.clone())
         .collect();
 
-    let cases = load_cases();
     let mut used = BTreeSet::new();
-    for case in &cases {
+    for case in cases {
         // The diagnostics `prism run` reports count as exercised (D21 of `codegen-core`).
         if case.run_status.is_some() {
             let stderr = fs::read_to_string(case.dir.join("stderr.snap")).unwrap_or_default();
@@ -925,24 +959,22 @@ fn spec_texts(spec: &str) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn fixture_names_match_spec_scenarios() {
+fn fixture_names_match_spec_scenarios(cases: &[Case]) {
     let mut unknown = Vec::new();
-    for case in load_cases() {
+    // The scenario slugs of each spec, read once per spec rather than once per case.
+    let mut slugs_of: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for case in cases {
         let (spec, dir) = case.name.split_once('/').unwrap();
-        let texts = spec_texts(spec);
-        assert!(
-            !texts.is_empty(),
-            "no spec named '{}' for fixture {}",
-            spec,
-            case.name
-        );
-        let slugs: BTreeSet<_> = texts
-            .iter()
-            .flat_map(|text| text.lines())
-            .filter_map(|l| l.strip_prefix("#### Scenario:"))
-            .map(|t| slug(t.trim()))
-            .collect();
+        let slugs = slugs_of.entry(spec).or_insert_with(|| {
+            let texts = spec_texts(spec);
+            assert!(
+                !texts.is_empty(),
+                "no spec named '{}' for fixture {}",
+                spec,
+                case.name
+            );
+            scenario_slugs(&texts)
+        });
         let scenario = dir.split("--").next().unwrap();
         if !slugs.contains(scenario) {
             unknown.push(case.name.clone());
@@ -958,12 +990,11 @@ fn fixture_names_match_spec_scenarios() {
 /// typed-tree: "Error-free trees". Builds the typed tree of the entry file of every case that
 /// reaches Phase 2 and checks its structural invariants (`TypedFile::validate`), with the
 /// error-free invariants when the entry has no type error.
-#[test]
-fn fixture_typed_trees_are_well_formed() {
+fn fixture_typed_trees_are_well_formed(cases: &[Case]) {
     let mut violations = Vec::new();
     let mut validated = 0;
-    for case in load_cases() {
-        let entry = entry_of(&case);
+    for case in cases {
+        let entry = entry_of(case);
         if !entry.is_file() {
             continue;
         }
@@ -995,7 +1026,6 @@ fn fixture_typed_trees_are_well_formed() {
 /// typed-tree: "Error-free trees", over `examples/`. Every example, the UI apps and the tour
 /// included, builds a well-formed, error-free typed tree (`example-apps`, "Every Example Checks,
 /// Is Formatted and Runs").
-#[test]
 fn example_typed_trees_are_well_formed() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files = Vec::new();
@@ -1029,12 +1059,11 @@ fn example_typed_trees_are_well_formed() {
 /// mir: "Error-free MIR". Lowers the entry file of every case whose entry typechecks and checks
 /// the MIR's structural invariants (`MirFile::validate`), reporting every violation and every
 /// lowering crash at once.
-#[test]
-fn fixture_mir_is_well_formed() {
+fn fixture_mir_is_well_formed(cases: &[Case]) {
     let mut violations = Vec::new();
     let mut validated = 0;
-    for case in load_cases() {
-        let entry = entry_of(&case);
+    for case in cases {
+        let entry = entry_of(case);
         if !entry.is_file() {
             continue;
         }
@@ -1068,7 +1097,6 @@ fn fixture_mir_is_well_formed() {
 }
 
 /// mir: "Error-free MIR", over `examples/`: every example lowers to well-formed MIR.
-#[test]
 fn example_mir_is_well_formed() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files = Vec::new();
@@ -1095,16 +1123,15 @@ fn example_mir_is_well_formed() {
 /// passes `prism check` and checks the elaborated MIR's structural invariants
 /// (`MirFile::validate`) and its drops (`prism_borrowck::verify_elaborated`), reporting every
 /// violation and every crash at once.
-#[test]
-fn fixture_elaborated_mir_is_well_formed() {
+fn fixture_elaborated_mir_is_well_formed(cases: &[Case]) {
     let mut violations = Vec::new();
     let mut verified = 0;
-    for case in load_cases() {
+    for case in cases {
         // A library case's program needs its injected modules, which the dumps do not take.
         if !case.expected.is_empty() || case.library.is_some() {
             continue;
         }
-        let entry = entry_of(&case);
+        let entry = entry_of(case);
         if !entry.is_file() {
             continue;
         }
@@ -1158,7 +1185,6 @@ fn fixture_elaborated_mir_is_well_formed() {
 
 /// mir: "Error-free MIR", after borrow checking, over `examples/`: every example elaborates to
 /// well-formed MIR whose drops verify.
-#[test]
 fn example_elaborated_mir_is_well_formed() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files = Vec::new();
@@ -1186,14 +1212,13 @@ fn example_elaborated_mir_is_well_formed() {
 
 /// code-generation: "Symbols Derive from Declaration Paths". Every body of the elaborated MIR of
 /// every passing case's entry gets a symbol, and no two bodies of a file share one.
-#[test]
-fn fixture_symbols_are_distinct() {
+fn fixture_symbols_are_distinct(cases: &[Case]) {
     let mut files = 0;
-    for case in load_cases() {
+    for case in cases {
         if !case.expected.is_empty() {
             continue;
         }
-        let entry = entry_of(&case);
+        let entry = entry_of(case);
         if !entry.is_file() {
             continue;
         }
@@ -1219,15 +1244,14 @@ fn fixture_symbols_are_distinct() {
 /// compiles every body of every passing case that its support check accepts, without an internal
 /// error or a crash: what the check accepts, the lowering handles. Each entry is compiled alone,
 /// its imports' slots left unlinked.
-#[test]
-fn supported_fixtures_compile() {
+fn supported_fixtures_compile(cases: &[Case]) {
     let mut compiled = 0;
     let mut failures = Vec::new();
-    for case in load_cases() {
+    for case in cases {
         if !case.expected.is_empty() {
             continue;
         }
-        let entry = entry_of(&case);
+        let entry = entry_of(case);
         if !entry.is_file() {
             continue;
         }
@@ -1275,14 +1299,13 @@ const LOOPS_BEYOND_THE_BACKEND: &[(&str, &str)] = &[];
 /// code-generation: "Unsupported Constructs Are Rejected Before Code Generation". Every passing
 /// case of the `loops` spec that uses only scalars, strings, nullables and ranges passes the backend's
 /// support check; the others are rejected naming the construct they use.
-#[test]
-fn scalar_loop_fixtures_are_supported() {
+fn scalar_loop_fixtures_are_supported(cases: &[Case]) {
     let mut supported = 0;
-    for case in load_cases() {
+    for case in cases {
         if !case.name.starts_with("loops/") || !case.expected.is_empty() {
             continue;
         }
-        let entry = entry_of(&case);
+        let entry = entry_of(case);
         let mir = match prism_cli::dump_elaborated_mir(&entry) {
             Ok(dump) => dump.mir,
             Err(err) => panic!("{}: no elaborated MIR:\n{}", case.name, err.render()),
@@ -1361,31 +1384,133 @@ fn session_header(script: &str, name: &str) -> Option<String> {
         })
 }
 
-/// example-apps: "Running every session" and "A session named after no scenario". Runs every
-/// session of the example apps headless under the allocation check, and under a watch session
-/// when it edits files, and compares its status and output with the snapshots beside it.
-///
-/// A session may be named after a scenario of the main spec or of an active change's delta (so
-/// a change's sessions can land before it is archived), but only the main spec's scenarios
-/// demand that the sessions they name exist: a proposed packet whose tasks are unticked names
-/// sessions nobody has written yet, and must not fail the suite.
-#[test]
-fn example_app_sessions() {
-    let examples = normalized(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"));
-    let mut scripts = Vec::new();
-    session_scripts(&examples, &mut scripts);
-    assert!(!scripts.is_empty(), "no sessions found under examples/");
-    let texts = spec_texts("example-apps");
-    assert!(!texts.is_empty(), "no example-apps spec");
-    let slugs: BTreeSet<String> = texts
+/// The slugs of the `#### Scenario:` headings of `texts`.
+fn scenario_slugs(texts: &[String]) -> BTreeSet<String> {
+    texts
         .iter()
         .flat_map(|text| text.lines())
         .filter_map(|l| l.strip_prefix("#### Scenario:"))
         .map(|t| slug(t.trim()))
-        .collect();
-    // The sessions the main spec's scenarios name: "the session `<name>`" in a WHEN. Only the
-    // main spec demands sessions; an active change's delta may name sessions its apply has not
-    // written yet (its scenarios still permit the sessions that exist, through `slugs`).
+        .collect()
+}
+
+/// `examples/`, where the sessions run.
+fn examples_root() -> PathBuf {
+    normalized(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"))
+}
+
+/// The name of the session `script`: its file name without `.events`.
+fn session_name(script: &Path) -> String {
+    script.file_stem().unwrap().to_string_lossy().to_string()
+}
+
+/// example-apps: "Running every session" and "A session named after no scenario". Runs the
+/// session `script` of an example app headless under the allocation check, and under a watch
+/// session when it edits files, and compares its status and output with the snapshots beside
+/// it.
+///
+/// A session may be named after a scenario of the main spec or of an active change's delta (so
+/// a change's sessions can land before it is archived).
+fn run_session(script: &Path) -> Result<(), String> {
+    let examples = examples_root();
+    let texts = spec_texts("example-apps");
+    assert!(!texts.is_empty(), "no example-apps spec");
+    let name = session_name(script);
+    let relative = script.strip_prefix(&examples).unwrap().to_path_buf();
+    if !scenario_slugs(&texts).contains(&name) {
+        return Err(format!(
+            "{}: the session `{}` is named after no example-apps scenario",
+            relative.display(),
+            name
+        ));
+    }
+    let text = fs::read_to_string(script).unwrap();
+    let Some(entry) = session_header(&text, "entry") else {
+        return Err(format!("{}: no `# entry:` header", relative.display()));
+    };
+    let sessions = relative.parent().unwrap();
+    let entry = normalized(&sessions.join(entry));
+    let watching = text
+        .lines()
+        .any(|line| line.trim_start().starts_with("edit "));
+    let cache = std::env::temp_dir().join(format!(
+        "prism_session_cache_{}_{}",
+        std::process::id(),
+        name
+    ));
+    let _ = fs::remove_dir_all(&cache);
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
+    command.arg("run").arg("--check-allocations");
+    if watching {
+        command
+            .arg("--watch")
+            .arg("--edits")
+            .arg(sessions.join("scripted.edits"));
+    }
+    match session_header(&text, "headless") {
+        Some(size) => command.arg(format!("--headless={}", size)),
+        None => command.arg("--headless"),
+    };
+    let output = command
+        .arg("--events")
+        .arg(&relative)
+        .arg(&entry)
+        .current_dir(&examples)
+        .env("PRISM_CACHE", &cache)
+        .output()
+        .expect("prism runs");
+    let _ = fs::remove_dir_all(&cache);
+    let bless = std::env::var_os("PRISM_BLESS").is_some();
+    let mut problems = Vec::new();
+    if output.status.code() != Some(0) {
+        problems.push(format!(
+            "{}: exit status {:?}, expected 0\n--- stderr\n{}",
+            relative.display(),
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    for (suffix, actual) in [
+        ("stdout.snap", &output.stdout),
+        ("stderr.snap", &output.stderr),
+    ] {
+        let actual = String::from_utf8_lossy(actual).to_string();
+        let path = script.with_file_name(format!("{}.{}", name, suffix));
+        if bless {
+            if actual.is_empty() {
+                let _ = fs::remove_file(&path);
+            } else {
+                fs::write(&path, &actual).unwrap();
+            }
+            continue;
+        }
+        let expected = fs::read_to_string(&path).unwrap_or_default();
+        if expected != actual {
+            problems.push(format!(
+                "{}: stale {} (re-bless with PRISM_BLESS=1):\n--- expected\n{}--- actual\n{}",
+                relative.display(),
+                suffix,
+                expected,
+                actual
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// example-apps: "Running every session": every session the scenarios of the main spec name,
+/// "the session `<name>`" in a WHEN, exists among `scripts`.
+///
+/// Only the main spec's scenarios demand that the sessions they name exist: a proposed packet
+/// whose tasks are unticked names sessions nobody has written yet, and must not fail the suite
+/// (its scenarios still permit the sessions that exist, in `run_session`).
+fn example_app_sessions_exist(scripts: &[PathBuf]) {
+    assert!(!scripts.is_empty(), "no sessions found under examples/");
+    let texts = spec_texts("example-apps");
     let main = main_spec_text("example-apps").expect("the example-apps spec");
     let named: BTreeSet<String> = main
         .lines()
@@ -1394,92 +1519,8 @@ fn example_app_sessions() {
         .filter_map(|rest| rest.split('`').next())
         .map(str::to_string)
         .collect();
-    let bless = std::env::var_os("PRISM_BLESS").is_some();
+    let found: BTreeSet<String> = scripts.iter().map(|script| session_name(script)).collect();
     let mut problems = Vec::new();
-    let mut found = BTreeSet::new();
-    for script in &scripts {
-        let name = script.file_stem().unwrap().to_string_lossy().to_string();
-        let relative = script.strip_prefix(&examples).unwrap().to_path_buf();
-        found.insert(name.clone());
-        if !slugs.contains(&name) {
-            problems.push(format!(
-                "{}: the session `{}` is named after no example-apps scenario",
-                relative.display(),
-                name
-            ));
-            continue;
-        }
-        let text = fs::read_to_string(script).unwrap();
-        let Some(entry) = session_header(&text, "entry") else {
-            problems.push(format!("{}: no `# entry:` header", relative.display()));
-            continue;
-        };
-        let sessions = relative.parent().unwrap();
-        let entry = normalized(&sessions.join(entry));
-        let watching = text
-            .lines()
-            .any(|line| line.trim_start().starts_with("edit "));
-        let cache = std::env::temp_dir().join(format!(
-            "prism_session_cache_{}_{}",
-            std::process::id(),
-            name
-        ));
-        let _ = fs::remove_dir_all(&cache);
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
-        command.arg("run").arg("--check-allocations");
-        if watching {
-            command
-                .arg("--watch")
-                .arg("--edits")
-                .arg(sessions.join("scripted.edits"));
-        }
-        match session_header(&text, "headless") {
-            Some(size) => command.arg(format!("--headless={}", size)),
-            None => command.arg("--headless"),
-        };
-        let output = command
-            .arg("--events")
-            .arg(&relative)
-            .arg(&entry)
-            .current_dir(&examples)
-            .env("PRISM_CACHE", &cache)
-            .output()
-            .expect("prism runs");
-        let _ = fs::remove_dir_all(&cache);
-        if output.status.code() != Some(0) {
-            problems.push(format!(
-                "{}: exit status {:?}, expected 0\n--- stderr\n{}",
-                relative.display(),
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        for (suffix, actual) in [
-            ("stdout.snap", &output.stdout),
-            ("stderr.snap", &output.stderr),
-        ] {
-            let actual = String::from_utf8_lossy(actual).to_string();
-            let path = script.with_file_name(format!("{}.{}", name, suffix));
-            if bless {
-                if actual.is_empty() {
-                    let _ = fs::remove_file(&path);
-                } else {
-                    fs::write(&path, &actual).unwrap();
-                }
-                continue;
-            }
-            let expected = fs::read_to_string(&path).unwrap_or_default();
-            if expected != actual {
-                problems.push(format!(
-                    "{}: stale {} (re-bless with PRISM_BLESS=1):\n--- expected\n{}--- actual\n{}",
-                    relative.display(),
-                    suffix,
-                    expected,
-                    actual
-                ));
-            }
-        }
-    }
     for missing in named.difference(&found) {
         // An active change that renames a session says so in a migration ("`<old>` is renamed
         // `<new>`"); the main spec names the old session until the change is archived.
@@ -1505,7 +1546,6 @@ fn example_app_sessions() {
 /// or its context. Composables take values and callbacks; states live in state
 /// holders that ordinary functions write, as Compose hoists state. The sessions' reload copies
 /// (`<name>.prism.v<n>`) are example sources too, so they are read with the `.prism` files.
-#[test]
 fn the_examples_composables_take_no_state() {
     fn reload_copies(dir: &Path, out: &mut Vec<PathBuf>) {
         let mut entries: Vec<_> = fs::read_dir(dir)
@@ -1584,7 +1624,6 @@ fn the_examples_composables_take_no_state() {
 /// example-apps: "The examples' models" (`examples-with-model-objects`): the examples keep
 /// their state in model objects with methods, constructed with field defaults, as Kotlin code
 /// would write them: the counter's `CounterModel` and the todo app's `Todo` and `TodoList`.
-#[test]
 fn the_examples_models() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     // Each model: its file, its struct, the field whose default makes the model and that
@@ -1660,4 +1699,93 @@ fn the_examples_models() {
             );
         }
     }
+}
+
+/// A check over the whole corpus, or over `examples/`, run as one test under its name.
+type CorpusCheck = (&'static str, fn(&[Case]));
+
+/// The checks over the whole corpus and over `examples/`, the longest first: they start before
+/// the cases, so the cases fill the other cores while they run.
+const CORPUS_CHECKS: &[CorpusCheck] = &[
+    ("supported_fixtures_compile", supported_fixtures_compile),
+    (
+        "fixture_elaborated_mir_is_well_formed",
+        fixture_elaborated_mir_is_well_formed,
+    ),
+    ("fixture_mir_is_well_formed", fixture_mir_is_well_formed),
+    ("fixture_symbols_are_distinct", fixture_symbols_are_distinct),
+    (
+        "fixture_typed_trees_are_well_formed",
+        fixture_typed_trees_are_well_formed,
+    ),
+    (
+        "fixture_codes_match_the_diagnostics_catalog",
+        fixture_codes_match_the_diagnostics_catalog,
+    ),
+    (
+        "fixture_names_match_spec_scenarios",
+        fixture_names_match_spec_scenarios,
+    ),
+    (
+        "scalar_loop_fixtures_are_supported",
+        scalar_loop_fixtures_are_supported,
+    ),
+    ("example_typed_trees_are_well_formed", |_| {
+        example_typed_trees_are_well_formed()
+    }),
+    ("example_mir_is_well_formed", |_| {
+        example_mir_is_well_formed()
+    }),
+    ("example_elaborated_mir_is_well_formed", |_| {
+        example_elaborated_mir_is_well_formed()
+    }),
+    ("the_examples_composables_take_no_state", |_| {
+        the_examples_composables_take_no_state()
+    }),
+    ("the_examples_models", |_| the_examples_models()),
+];
+
+/// Lists one test per corpus-wide check, per app session and per fixture case, and runs the
+/// ones the command line selects, as libtest would (libtest-mimic): in parallel, a panic or an
+/// `Err` failing the test it happens in.
+fn main() -> ExitCode {
+    let arguments = Arguments::from_args();
+    let corpus = load_corpus();
+    assert!(
+        !corpus.cases.is_empty(),
+        "no fixtures found under {}",
+        fixtures_root().display()
+    );
+    let cases = Arc::new(corpus.cases);
+    let mut trials = Vec::new();
+    for (name, check) in CORPUS_CHECKS {
+        let cases = Arc::clone(&cases);
+        trials.push(Trial::test(*name, move || {
+            check(&cases);
+            Ok(())
+        }));
+    }
+    let mut scripts = Vec::new();
+    session_scripts(&examples_root(), &mut scripts);
+    for script in &scripts {
+        let script = script.clone();
+        trials.push(Trial::test(
+            format!("example_app_sessions/{}", session_name(&script)),
+            move || run_session(&script).map_err(Failed::from),
+        ));
+    }
+    trials.push(Trial::test("example_app_sessions_exist", move || {
+        example_app_sessions_exist(&scripts);
+        Ok(())
+    }));
+    for index in 0..cases.len() {
+        let cases = Arc::clone(&cases);
+        trials.push(Trial::test(cases[index].name.clone(), move || {
+            run(&cases[index]).map_err(Failed::from)
+        }));
+    }
+    for (name, problem) in corpus.malformed {
+        trials.push(Trial::test(name, move || Err(Failed::from(problem))));
+    }
+    libtest_mimic::run(&arguments, trials).exit_code()
 }
