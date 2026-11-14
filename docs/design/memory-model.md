@@ -41,7 +41,7 @@ One pipeline, additive stages first, the deletion last ([study](studies/migratio
 | Stage | Delivers |
 |---|---|
 | 0 | The pool allocator; spikes that retire the cycle, skipping and error-convention risks |
-| 1 | Object headers and type descriptors under today's `Rc`; leak reports that name the type |
+| 1 | Object headers and type descriptors under today's `Rc`; leak reports that name the type. **Implemented** by `object-headers` (2026-11-14): the header, the count word, `prism-object`, release through the descriptor, trace glue, the leak report with cycles, the runtime table |
 | 2 | Uniform words (`Any`, boxing, the type-id registry); `class`, with generic classes and interfaces compiled once; function values that can be shared; the fixture codemod |
 | 3 | Strings as objects; one collections runtime over words behind Kotlin's interfaces; primitive arrays; the collection operators, as `inline` functions (which land at the end of stage 2); immutable structs become data classes |
 | 4 | Compose keeps by sharing; the state library, toolkit signatures and apps ported, so gate 1 can be measured |

@@ -614,6 +614,14 @@ Follow-ups of `pool-allocator`:
 - [ ] The display list of a frame after a pause is a tenth slower with the pool than with the system allocator (0.146 against 0.134 ms on the 1,000-item app; equal back to back). The cost follows the nodes' texts, strings allocated through the runtime's entry points: with those alone on the system allocator the stage is as before. Why they lie further apart in the pool is not found; print their addresses under both (review, R4).
 - [ ] Arenas for the compose and UI runtimes' own structures: 91,000 of the 97,000 allocations of the 1,000-item app's first frame are theirs (groups' slot vectors, slot blocks, nodes), about 95 per row, each a block of the pool today (D3).
 
+Follow-ups of `object-headers`:
+- [ ] Cycles through closure environments in the leak report: a share held by a stored closure is a reference trace glue cannot see, so a cycle through a callback is listed as a leaked object and not named as a cycle. With stage 2, a stored environment is an object with a descriptor of its own, and a function value in a traced value is one more reference to visit (D8).
+- [ ] The check of a count other than one when an object's drop entry returns: a reference that escaped its object's destruction. A debug assertion of the runtime today; an error from the stage that lets a destructor see `this` (stage 2, D2).
+- [ ] The release fast path in place (decrement and test at the drop site, a cold call at zero), with numbers: stage 5, the count optimizer (D6).
+- [ ] Interop request 4: promoting a frame-built environment to a stored one as an entry appended to the runtime table, with shared function values (stage 2, D12).
+- [ ] Interop request 6: a symbol lookup beyond the three runtime tables of `entry_points()` in `crates/prism-codegen/src/externals.rs`, with its only consumer, a loaded library (interop's `rust-packages`, D12).
+- [ ] The backend's support check rejects a type that reaches more than 127 struct or enum types in a chain through shares, boxes or lists (`classify_at`'s depth guard in `crates/prism-codegen/src/supported.rs`): 200 structs each holding a `Heap` of the one before give `E6001` "unknown type" on a valid program. Found by the `object-descriptors` timing shape, which restarts its chain every 32 types; older than the change.
+
 Follow-ups of `comparable-borrowing-lambdas` (superseded by `composable-arguments-outlive`, which replaced kept lambdas by function references):
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).

@@ -349,12 +349,12 @@ Order: (a) with the surface packets, (c) when the Rust boundary has objects and 
 
 **Stage 1, the object header and runtime entry points.**
 
-1. The header and the type descriptor are `#[repr(C)]` types in a crate with no dependencies, with a version number: count word first, descriptor pointer second, payload at offset 16 and aligned to 16.
-2. A descriptor may live in any loaded library, not only in compiled Prism units. Its entries (drop, equality, hash, text, trace) are C function pointers, and it has a flag for "never trace".
-3. Allocate, retain and release are entries of the runtime table, callable from Rust on the owning thread. In development builds they check the thread.
-4. A function value stays callable from C with `(result, environment, arguments)`, and promoting a frame-built environment to a stored one is a runtime entry.
-5. The leak report treats handles held by foreign code as roots and prints their label.
-6. The JIT's symbol lookup stops assuming that the three runtime tables are the only externals.
+1. The header and the type descriptor are `#[repr(C)]` types in a crate with no dependencies, with a version number: count word first, descriptor pointer second, payload at offset 16 and aligned to 16. **Built** by `object-headers`: the crate is `prism-object` (`ObjectHeader`, `TypeDescriptor`, `Location`, `RuntimeTable`, `OBJECT_LAYOUT_VERSION`).
+2. A descriptor may live in any loaded library, not only in compiled Prism units. Its entries (drop, equality, hash, text, trace) are C function pointers, and it has a flag for "never trace". **Built** by `object-headers`: the runtime reads a descriptor's fields and calls its entries, and never asks where it lives; the flag is bit 0 of `flags` (`NO_CYCLE_FLAG`). The hash and text words are reserved until stage 3.
+3. Allocate, retain and release are entries of the runtime table, callable from Rust on the owning thread. In development builds they check the thread. **Built** by `object-headers`: `prism_rt_runtime_table()` returns the table (`allocate`, `retain`, `release`, `hold`, `unhold`, with `RUNTIME_TABLE_VERSION`); the thread is checked under `--check-allocations`, where an object's owner can be looked up.
+4. A function value stays callable from C with `(result, environment, arguments)`, and promoting a frame-built environment to a stored one is a runtime entry. **Follow-up** for stage 2, with shared function values: the first half holds today, and the promotion entry is appended to the table there (`ROADMAP.md`).
+5. The leak report treats handles held by foreign code as roots and prints their label. **Built** by `object-headers`: a reference taken with the table's `hold` entry is recorded with its label until `unhold`, and the report lists them (`references held by foreign code`).
+6. The JIT's symbol lookup stops assuming that the three runtime tables are the only externals. **Follow-up** for `rust-packages`, whose loaded library is its only consumer (`ROADMAP.md`).
 
 **Stage 3, strings and collections.**
 
@@ -385,7 +385,7 @@ Packets in order; the Rust ones start after stage 3.
 
 | # | Packet | Size | After it |
 |---|---|---|---|
-| 1 | `foreign-object-abi`: the header and descriptor crate, the runtime table, foreign descriptors in the leak report. With stage 1. | S | A Rust test allocates an object through the table; a leak names it |
+| 1 | `foreign-object-abi`: the header and descriptor crate, the runtime table, foreign descriptors in the leak report. With stage 1. **Built as part of `object-headers`** (`prism-object`, `prism_rt_runtime_table`, `hold` and `unhold`). | S | A Rust test allocates an object through the table; a leak names it |
 | 2 | `kotlin-sources`: `.kt` files accepted in a package, with the subset diagnostic. | S | One model file compiles with `kotlinc` and with Prism |
 | 3 | `rust-packages`: the `prism` and macro crates for functions over numbers, `Boolean` and `String`; metadata, binding records and their hashes; the umbrella build and its cache; restart on a Rust edit. | L | `prism run` calls `greet(name)` in a crate; a body edit recompiles no Prism file |
 | 4 | `rust-data-and-errors`: structs, enums, `Option`, collections, `ByteString`, `Result`, panics. | M | A Rust error caught by type; a panic in a click handler leaves the app running |
