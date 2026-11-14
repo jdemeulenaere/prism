@@ -1,0 +1,6 @@
+import /lib/text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.remember
+import widgets
+
+fun main() {}

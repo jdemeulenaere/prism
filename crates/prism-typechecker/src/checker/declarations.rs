@@ -722,6 +722,7 @@ impl TypeChecker {
                 property: false,
                 context: None,
                 is_operator: f.is_operator,
+                alias_of: None,
             },
         );
     }
@@ -763,6 +764,7 @@ impl TypeChecker {
                 property: true,
                 context: None,
                 is_operator: false,
+                alias_of: None,
             },
         );
     }
@@ -1070,6 +1072,7 @@ impl TypeChecker {
             property,
             context,
             is_operator: f.is_operator,
+            alias_of: None,
         };
         if f.drives_composition() {
             self.drives_composition.insert(extension.path(&f.name));

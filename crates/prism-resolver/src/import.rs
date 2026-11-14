@@ -66,7 +66,7 @@ pub fn resolve_import_with(
     }
 
     // Sibling import validation: exactly one identifier
-    if !import.is_root && import.path.len() != 1 {
+    if !import.is_root() && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
             reason: "sibling imports must specify a single identifier".to_string(),
@@ -74,7 +74,7 @@ pub fn resolve_import_with(
     }
 
     // 2. Base directory and candidate path construction
-    let (base_dir, relative_dirs, file_name) = if import.is_root {
+    let (base_dir, relative_dirs, file_name) = if import.is_root() {
         let (dirs, last) = import.path.split_at(import.path.len() - 1);
         (
             workspace_root.to_path_buf(),
@@ -197,14 +197,14 @@ pub fn candidate_target_path(
         }
     }
 
-    if !import.is_root && import.path.len() != 1 {
+    if !import.is_root() && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
             reason: "sibling imports must specify a single identifier".to_string(),
         });
     }
 
-    let (base_dir, relative_dirs, file_name) = if import.is_root {
+    let (base_dir, relative_dirs, file_name) = if import.is_root() {
         let (dirs, last) = import.path.split_at(import.path.len() - 1);
         (
             workspace_root.to_path_buf(),
@@ -246,7 +246,7 @@ pub fn resolve_library_import(
     import: &ImportDecl,
     library: &prism_library::Library,
 ) -> LibraryImport {
-    if !import.is_root || import.path.len() < 2 || import.path[0] != prism_library::ROOT_PACKAGE {
+    if !import.is_root() || import.path.len() < 2 || import.path[0] != prism_library::ROOT_PACKAGE {
         return LibraryImport::NotLibrary;
     }
     let module = import.path.join("/");

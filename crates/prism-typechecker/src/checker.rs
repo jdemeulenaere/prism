@@ -141,9 +141,12 @@ pub struct TypeChecker {
     /// function with a context parameter (D7 of `receiver-lambdas`): the innermost receiver
     /// lambda's `this`, or the enclosing function's receiver and context parameter.
     context_candidates: Vec<ContextCandidate>,
-    /// Extension functions exported by direct imports, by receiver type and name, with one
-    /// candidate per exporting module.
-    imported_extensions: HashMap<(ReceiverKey, String), ExtensionsOfName>,
+    /// The extension functions the file's scope brings, by level (D3 of
+    /// `packages-and-imports`), then by receiver type and name, with one candidate per
+    /// declaring module. The file's own extensions come after the first level, its package
+    /// imports, and before the others.
+    imported_extensions:
+        [HashMap<(ReceiverKey, String), ExtensionsOfName>; crate::scope::IMPORT_LEVELS],
     /// The intrinsic extensions of the bundled library the file declares or imports, members of
     /// their receiver types (D7 of `standard-library`), by receiver type and name. The members
     /// of the built-in types every workspace file sees are in [`Self::member_scope`].
@@ -284,7 +287,7 @@ impl TypeChecker {
             recursive_inference: HashSet::new(),
             own_extensions: HashMap::new(),
             context_candidates: Vec::new(),
-            imported_extensions: HashMap::new(),
+            imported_extensions: Default::default(),
             members: HashMap::new(),
             intrinsic_functions: HashMap::new(),
             externals: Vec::new(),

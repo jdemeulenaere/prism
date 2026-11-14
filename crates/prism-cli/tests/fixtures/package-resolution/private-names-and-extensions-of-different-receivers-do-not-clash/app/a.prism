@@ -1,0 +1,7 @@
+// expect: ok
+// entry: app
+package app
+
+fun helper(): Int = 1
+
+package fun Int.label(): String = "i"

@@ -533,9 +533,9 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
     // The entries of checks, records and code: the compiler's executable hash, which a run
     // records apart once the executable is a few seconds old (D16 of `instance-cache`), is no
     // output of the run.
-    let entries = cache_entries(&cache.join("v2"));
+    let entries = cache_entries(&cache.join(format!("v{}", prism_cli::cache::FORMAT_VERSION)));
     let warm = run()?;
-    let warm_entries = cache_entries(&cache.join("v2"));
+    let warm_entries = cache_entries(&cache.join(format!("v{}", prism_cli::cache::FORMAT_VERSION)));
     let _ = fs::remove_dir_all(&cache);
     let stdout = String::from_utf8_lossy(&cold.stdout).to_string();
     let stderr = String::from_utf8_lossy(&cold.stderr).to_string();
@@ -1020,6 +1020,79 @@ fn fixture_typed_trees_are_well_formed(cases: &[Case]) {
         "{} typed-tree violations:\n{}",
         violations.len(),
         violations.join("\n")
+    );
+}
+
+/// D6 of `packages-and-imports`: the names a file mentions cover every declaration of another
+/// file it uses. A file reached through its package, a package import or a star import gives
+/// only the names its user mentions, so a name that an operator or a convention calls without
+/// writing it (`plus` for `+`, `next` for a `for` loop, `toString` for a template) must be
+/// among the mentions, or the use does not resolve. Every passing case, and every example, is
+/// therefore checked again with its root-anchored and sibling imports giving only the names
+/// each file mentions, and must still pass: a convention missing from the table of implied
+/// names fails here, with the case that uses it, and not in a user's program.
+fn mentions_cover_what_files_use(cases: &[Case]) {
+    let mut entries: Vec<(String, PathBuf, Arc<prism_library::Library>)> = cases
+        .iter()
+        .filter(|case| case.expected.is_empty())
+        .map(|case| (case.name.clone(), entry_of(case), case_options(case).library))
+        .collect();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut files = Vec::new();
+    prism_files(&examples, &mut files);
+    for file in files {
+        let name = format!("examples/{}", file.strip_prefix(&examples).unwrap().display());
+        entries.push((name, file, prism_library::Library::shared()));
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let (checked, failures): (usize, Vec<String>) = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut checked = 0;
+                    let mut failures = Vec::new();
+                    while let Some((name, entry, library)) =
+                        entries.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        let options = |narrow_path_imports| prism_cli::CheckOptions {
+                            library: Arc::clone(library),
+                            narrow_path_imports,
+                            ..prism_cli::CheckOptions::default()
+                        };
+                        // A case that does not pass as it is has its own test.
+                        if prism_cli::check_path_with(entry, &options(false)).is_err() {
+                            continue;
+                        }
+                        checked += 1;
+                        let narrow = options(true);
+                        if let Err(error) = prism_cli::check_path_with(entry, &narrow) {
+                            failures.push(format!("{}:\n{}", name, error.render()));
+                        }
+                    }
+                    (checked, failures)
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .fold((0, Vec::new()), |(checked, mut all), (count, failures)| {
+                all.extend(failures);
+                (checked + count, all)
+            })
+    });
+    assert!(checked > 1000, "only {} programs checked", checked);
+    assert!(
+        failures.is_empty(),
+        "{} of {} programs do not check when each file is given only the names it mentions:\n{}",
+        failures.len(),
+        checked,
+        failures.join("\n")
     );
 }
 
@@ -1708,6 +1781,10 @@ type CorpusCheck = (&'static str, fn(&[Case]));
 /// the cases, so the cases fill the other cores while they run.
 const CORPUS_CHECKS: &[CorpusCheck] = &[
     ("supported_fixtures_compile", supported_fixtures_compile),
+    (
+        "mentions_cover_what_files_use",
+        mentions_cover_what_files_use,
+    ),
     (
         "fixture_elaborated_mir_is_well_formed",
         fixture_elaborated_mir_is_well_formed,

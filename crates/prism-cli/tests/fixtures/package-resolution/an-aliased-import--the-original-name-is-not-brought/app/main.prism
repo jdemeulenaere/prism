@@ -1,0 +1,7 @@
+// expect: E4006
+package app
+
+import lib.User
+import lib.shout as yell
+
+fun f(u: &User): String = u.shout()

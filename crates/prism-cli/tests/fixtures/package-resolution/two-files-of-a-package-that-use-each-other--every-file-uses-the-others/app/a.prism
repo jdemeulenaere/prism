@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+
+import /prism/core
+
+package fun a(n: Int): Int = if (n == 0) 1 else b(n - 1) + c(n - 1)
+
+fun main() {
+    println(a(4))
+}

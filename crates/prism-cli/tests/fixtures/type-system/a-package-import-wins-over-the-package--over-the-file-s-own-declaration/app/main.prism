@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+package app
+
+import /prism/core
+import lib.Tag
+import lib.doubled
+import lib.label
+
+fun label(): Int = 3
+
+struct Tag { val text: String }
+
+fun Int.doubled(): Int = this
+
+fun main() {
+    println(label())
+    println(Tag(7).n)
+    println(4.doubled())
+}

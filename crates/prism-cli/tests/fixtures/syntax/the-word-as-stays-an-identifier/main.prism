@@ -1,0 +1,9 @@
+// expect: ok
+struct Pair(as: Int, to: Int)
+
+fun f(as: Int): Int = as + 1
+
+fun g(pair: Pair): Int {
+    val as = pair.as
+    return f(as = as)
+}

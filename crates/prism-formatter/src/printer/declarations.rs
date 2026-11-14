@@ -27,15 +27,12 @@ impl TopLevelItem<'_> {
     }
 }
 
-/// The text an import is printed and sorted by: its path, with a leading `/` when it is
-/// root-anchored, so root-anchored imports sort before sibling ones (D9 of
-/// `explicit-library`).
+/// The text an import is printed and sorted by: what is written after `import`, in canonical
+/// spacing, a root-anchored path with its leading `/`, so root-anchored imports sort first (D9
+/// of `explicit-library`), and a package import with its dots, its `.*` or its alias (D2 of
+/// `packages-and-imports`).
 pub(crate) fn import_text(import: &ImportDecl) -> String {
-    format!(
-        "{}{}",
-        if import.is_root { "/" } else { "" },
-        import.path.join("/")
-    )
+    import.path_string()
 }
 
 impl<'a> Printer<'a> {

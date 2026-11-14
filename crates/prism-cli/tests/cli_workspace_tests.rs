@@ -740,13 +740,6 @@ fn test_cli_binary_annotations_nested_to_any_depth_are_one_annotation() {
         ),
     )
     .unwrap();
-    let open = temp.join("open.prism");
-    fs::write(
-        &open,
-        format!("{}\nfun f(): Int = 1\n", "@Suppress(".repeat(depth)),
-    )
-    .unwrap();
-
     let output = prism()
         .arg("check")
         .arg(&nested)
@@ -754,6 +747,15 @@ fn test_cli_binary_annotations_nested_to_any_depth_are_one_annotation() {
         .expect("failed to execute prism CLI");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{}", stderr);
+
+    // Written after the check above: a file of the package that cannot be outlined fails
+    // every program of its package (`package-resolution`).
+    let open = temp.join("open.prism");
+    fs::write(
+        &open,
+        format!("{}\nfun f(): Int = 1\n", "@Suppress(".repeat(depth)),
+    )
+    .unwrap();
 
     let output = prism()
         .arg("check")

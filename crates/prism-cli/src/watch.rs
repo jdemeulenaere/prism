@@ -904,7 +904,7 @@ fn affected_bodies(graph: &DependencyGraph, build: &Build) -> Vec<u64> {
     let imports: Vec<(&Path, &[PathBuf])> = graph
         .nodes
         .iter()
-        .map(|(path, node)| (path.as_path(), node.direct_imports.as_slice()))
+        .map(|(path, node)| (path.as_path(), node.dependencies.as_slice()))
         .collect();
     composable_bodies(&imports, &build.kept, &reloaded, &generics)
 }
@@ -979,7 +979,9 @@ fn error_file(error: &ResolveError) -> Option<&Path> {
         ResolveError::PackagePathMismatch { file, .. }
         | ResolveError::PackageHeterogeneity { file, .. }
         | ResolveError::InconsistentWorkspaceRoot { file, .. }
-        | ResolveError::ReservedPackage { file, .. } => Some(file),
+        | ResolveError::ReservedPackage { file, .. }
+        | ResolveError::UnresolvedImport { file, .. } => Some(file),
+        ResolveError::ConflictingPackageDeclarations { second, .. } => Some(second),
         ResolveError::FileNotFound { target_path, .. } => Some(target_path),
         ResolveError::Io { path, .. } | ResolveError::Parse { path, .. } => Some(path),
         ResolveError::WorkspaceBoundaryViolation { .. }

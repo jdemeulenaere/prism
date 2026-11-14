@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+
+import /prism/core
+
+fun main() {
+    val c: Color = Color.Red
+    println(if (c == Color.Red) 1 else 2)
+    println(when (pick()) { Red -> 3; Green -> 4 })
+}

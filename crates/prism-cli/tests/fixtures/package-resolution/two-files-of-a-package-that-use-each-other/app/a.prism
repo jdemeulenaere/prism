@@ -1,0 +1,5 @@
+// expect: ok
+// entry: app
+package app
+
+package fun ping(n: Int): Int = if (n == 0) 0 else pong(n - 1)

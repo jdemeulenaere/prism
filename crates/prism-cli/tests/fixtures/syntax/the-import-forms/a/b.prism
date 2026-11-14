@@ -1,0 +1,3 @@
+package a
+
+public fun fromFile(): Int = 1

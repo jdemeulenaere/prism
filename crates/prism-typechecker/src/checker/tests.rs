@@ -712,6 +712,7 @@ fn test_cross_module_abi_ingestion_and_package_visibility() {
         package: Some("core.math".to_string()),
         module: "core/math/math".to_string(),
         in_library: false,
+        names: Default::default(),
         type_definitions: Vec::new(),
         symbols: vec![
             ExportedSymbol::Function {

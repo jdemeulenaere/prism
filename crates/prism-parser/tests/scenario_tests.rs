@@ -2932,3 +2932,141 @@ fn const_on_another_declaration_rejected() {
         "E2001"
     );
 }
+
+/// syntax: "The import forms" (D2 of `packages-and-imports`).
+#[test]
+fn the_import_forms() {
+    let file = parse(
+        "import a.b.C\nimport a.b.*\nimport a.b.C as D\nimport /a/b\nimport b\nfun main() {}",
+    );
+    let path = |segments: &[&str]| segments.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let forms: Vec<(ImportKind, Vec<String>)> = file
+        .imports
+        .iter()
+        .map(|import| (import.kind.clone(), import.path.clone()))
+        .collect();
+    assert_eq!(
+        forms,
+        vec![
+            (ImportKind::Package { alias: None }, path(&["a", "b", "C"])),
+            (ImportKind::Star, path(&["a", "b"])),
+            (
+                ImportKind::Package {
+                    alias: Some("D".to_string())
+                },
+                path(&["a", "b", "C"])
+            ),
+            (ImportKind::Root, path(&["a", "b"])),
+            (ImportKind::Sibling, path(&["b"])),
+        ]
+    );
+    // A package import names a package and a name; an alias is the name the file sees.
+    let (package, name, visible) = file.imports[2].imported_name().expect("a package import");
+    assert_eq!((package, name, visible), (&path(&["a", "b"])[..], "C", "D"));
+    assert_eq!(file.imports[0].imported_name().map(|n| n.2), Some("C"));
+    assert!(file.imports[3].imported_name().is_none() && file.imports[3].names_file());
+    // Each prints as it is written, in canonical spacing.
+    let printed: Vec<String> = file.imports.iter().map(ImportDecl::path_string).collect();
+    assert_eq!(printed, ["a.b.C", "a.b.*", "a.b.C as D", "/a/b", "b"]);
+    // Spaces around the separators change nothing, and a one-segment package may be starred.
+    let spaced = parse("import a . b . *\nimport  a.b.C  as  D\nimport a.*\nfun main() {}");
+    assert_eq!(spaced.imports[0].path_string(), "a.b.*");
+    assert_eq!(spaced.imports[1].path_string(), "a.b.C as D");
+    assert_eq!(spaced.imports[2].kind, ImportKind::Star);
+}
+
+/// syntax: "Malformed imports rejected".
+#[test]
+fn malformed_imports_rejected() {
+    for source in [
+        "import /a.b",
+        "import a/b",
+        "import a.*.b",
+        "import a.b.* as c",
+        "import a.b as",
+        "import a.b as\nfun f() {}",
+        "import b as c",
+        "import /a/b as c",
+        "import a.b.**",
+        "import *",
+        "import a.b.",
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+    }
+}
+
+/// syntax: "The word as stays an identifier": it is a word of the import grammar only, and
+/// only on the line of its import.
+#[test]
+fn the_word_as_stays_an_identifier() {
+    let file = parse("fun f(as: Int): Int = as + 1");
+    let Declaration::Function(function) = &file.declarations[0] else {
+        panic!("a function");
+    };
+    assert_eq!(function.params[0].name, "as");
+    let file = parse("import a.b.C\nval as: Int = 1");
+    assert_eq!(file.imports[0].kind, ImportKind::Package { alias: None });
+    assert_eq!(file.declarations.len(), 1);
+}
+
+/// syntax: "Internal declarations and fields" (D14 of `packages-and-imports`).
+#[test]
+fn internal_declarations_and_fields() {
+    let file = parse(
+        "internal fun helper(): Int = 1\ninternal val limit: Int = 3\n\
+         internal struct NodeId : Copy { internal val word: Int }\n\
+         internal enum Mode { On }\ninternal val Int.twice: Int get() = this * 2\n\
+         struct Short(internal val n: Int, internal var m: Int)",
+    );
+    for declaration in &file.declarations[..5] {
+        assert_eq!(declaration.visibility(), Visibility::Internal);
+    }
+    let Declaration::Struct(node) = &file.declarations[2] else {
+        panic!("a struct");
+    };
+    assert_eq!(node.fields[0].visibility, Some(Visibility::Internal));
+    let Declaration::Struct(short) = &file.declarations[5] else {
+        panic!("a struct");
+    };
+    assert_eq!(short.visibility, Visibility::Private);
+    assert!(short
+        .fields
+        .iter()
+        .all(|field| field.visibility == Some(Visibility::Internal)));
+    assert_eq!(Visibility::Internal.to_string(), "internal");
+}
+
+/// syntax: "The word internal stays an identifier".
+#[test]
+fn the_word_internal_stays_an_identifier() {
+    let file = parse(
+        "fun f(internal: Int): Int = internal + 1\nstruct Flags(internal: Int)\n\
+         struct Wide { val internal: Int }",
+    );
+    let Declaration::Function(function) = &file.declarations[0] else {
+        panic!("a function");
+    };
+    assert_eq!(function.params[0].name, "internal");
+    let Declaration::Struct(flags) = &file.declarations[1] else {
+        panic!("a struct");
+    };
+    assert_eq!(flags.fields[0].name, "internal");
+    assert_eq!(flags.fields[0].visibility, None);
+}
+
+/// syntax: "Two visibility modifiers rejected".
+#[test]
+fn two_visibility_modifiers_rejected() {
+    for source in [
+        "public internal fun f(): Int = 1",
+        "internal public fun f(): Int = 1",
+        "internal internal fun f(): Int = 1",
+        "private internal val x: Int = 1",
+        "struct S(internal private val n: Int)",
+        "struct S(public internal val n: Int)",
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+    }
+}

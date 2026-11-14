@@ -1,0 +1,4 @@
+// expect: ok
+package shop
+
+public fun first(): Order = Order(1)

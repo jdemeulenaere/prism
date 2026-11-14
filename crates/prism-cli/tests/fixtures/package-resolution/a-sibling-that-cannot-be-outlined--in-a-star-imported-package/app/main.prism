@@ -1,0 +1,6 @@
+// expect: E2001
+package app
+
+import lib.*
+
+fun main(): Int = shout()

@@ -35,12 +35,12 @@ mod tests {
     fn test_import_decl() {
         let dummy = Span::dummy();
         let root_import = ImportDecl {
-            is_root: true,
+            kind: ImportKind::Root,
             path: vec!["core".to_string(), "fmt".to_string()],
             span: dummy,
         };
         let sibling_import = ImportDecl {
-            is_root: false,
+            kind: ImportKind::Sibling,
             path: vec!["doo".to_string()],
             span: dummy,
         };

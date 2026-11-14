@@ -1,0 +1,5 @@
+// expect: E1009
+// entry: app
+package app
+
+package struct Gap : Copy { val size: Int }

@@ -165,6 +165,45 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
                 import_path, reason
             ));
         }
+        ResolveError::ConflictingPackageDeclarations {
+            name,
+            package,
+            extension_of,
+            first,
+            second,
+        } => {
+            out.push_str(&format!(
+                "error[{}]: a name declared by two files of a package\n",
+                code
+            ));
+            out.push_str(&format!("  --> {}:1:1\n", display_path(second)));
+            out.push_str(&format!(
+                "   = note: '{}' and '{}', files of {}, both declare {}\n",
+                display_path(first),
+                display_path(second),
+                prism_resolver::error::package_name(package),
+                prism_resolver::error::declared_name(name, extension_of.as_deref())
+            ));
+        }
+        ResolveError::UnresolvedImport {
+            file,
+            line,
+            column,
+            import_path,
+            reason,
+        } => {
+            out.push_str(&format!("error[{}]: unresolved import\n", code));
+            out.push_str(&format!(
+                "  --> {}:{}:{}\n",
+                display_path(file),
+                line,
+                column
+            ));
+            out.push_str(&format!(
+                "   = note: cannot resolve import '{}': {}\n",
+                import_path, reason
+            ));
+        }
         ResolveError::Io { path, message } => {
             out.push_str(&format!("error[{}]: IO error\n", code));
             out.push_str(&format!("  --> {}: {}\n", display_path(path), message));
@@ -330,6 +369,27 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             }
             out.push_str(&format!("   = note: {}\n", refusal.note(name)));
             out.push_str(&format!("   = help: {}\n", help));
+        }
+        // The assignment is a related location (D12 of `smart-casts`).
+        TypeError::SmartCastImpossible {
+            name, assignment, ..
+        } => {
+            out.push_str(&format!(
+                "  --> {}:{}:{}\n",
+                display_path(path),
+                assignment.line,
+                assignment.column
+            ));
+            let label = format!("'{}' is assigned here", name);
+            if let Some(snippet) =
+                source.and_then(|src| render_labelled_snippet(src, *assignment, &label))
+            {
+                out.push_str(&format!("{}\n", snippet));
+            }
+            out.push_str(&format!(
+                "   = help: read it into a 'val' and test that, as in 'val current = {}'\n",
+                name
+            ));
         }
         TypeError::ArgumentDoesNotOutliveComposable {
             label,

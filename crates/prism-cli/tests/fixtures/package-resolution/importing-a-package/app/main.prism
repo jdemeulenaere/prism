@@ -1,0 +1,6 @@
+// expect: ok
+package app
+
+import lib.*
+
+fun f(): String = shout("a") + whisper("a")

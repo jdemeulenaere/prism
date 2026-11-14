@@ -3,7 +3,7 @@
 //! Conforms strictly to `openspec/specs/package-resolution/spec.md` and
 //! `openspec/specs/system-invariants/spec.md`.
 
-use prism_ast::{ImportDecl, Span};
+use prism_ast::{ImportDecl, ImportKind, Span};
 use prism_resolver::{
     candidate_target_path, discover_root, discover_root_from_segments, scan_directory,
     DependencyGraph, ResolveError,
@@ -206,8 +206,9 @@ fn test_fixture_5_directory_mismatch_disk() {
 
 #[test]
 fn test_fixture_6_import_directed_isolation() {
-    // Scenario "Unimported sibling files ignored": Compiling /demo/app/main.prism which only imports widgets.prism
-    // ignores unimported /demo/app/draft.prism (even if draft.prism contains syntax errors)
+    // Scenario "Unimported sibling files ignored": compiling /demo/app/main.prism, which only
+    // imports widgets.prism, outlines the unimported /demo/app/draft.prism for its package's
+    // index and does not parse it: the error in its body is not reported.
     let ws = TestWorkspace::new("fixture6");
     let main = ws.write_file(
         "app/main.prism",
@@ -215,10 +216,10 @@ fn test_fixture_6_import_directed_isolation() {
     );
     let widgets = ws.write_file("app/widgets.prism", "package app\nfun button() {}\n");
 
-    // Unimported draft file with broken syntax that would fail parsing
+    // An unimported draft whose body does not parse, but whose declarations are delimited.
     let draft = ws.write_file(
         "app/draft.prism",
-        "!!! THIS IS COMPLETELY BROKEN SYNTAX &&& !!!",
+        "package app\npackage fun draft(): Int { return 1 + }\n",
     );
 
     let graph = DependencyGraph::from_entry(&main).expect("graph build should succeed");
@@ -227,6 +228,366 @@ fn test_fixture_6_import_directed_isolation() {
     assert!(graph.get_node(&main).is_some());
     assert!(graph.get_node(&widgets).is_some());
     assert!(graph.get_node(&draft).is_none());
+    let outlined: Vec<&Path> = graph.outlined_files().collect();
+    assert_eq!(outlined, vec![draft.as_path()]);
+}
+
+/// package-resolution: "A sibling that cannot be outlined": a file of a referenced package
+/// whose declarations cannot be delimited fails every program that references the package.
+#[test]
+fn a_sibling_that_cannot_be_outlined() {
+    let ws = TestWorkspace::new("unoutlined");
+    let main = ws.write_file("app/main.prism", "package app\nfun main(): Int = 1\n");
+    let draft = ws.write_file(
+        "app/draft.prism",
+        "!!! THIS IS COMPLETELY BROKEN SYNTAX &&& !!!",
+    );
+    match DependencyGraph::from_entry(&main).expect_err("the package does not outline") {
+        ResolveError::Parse { path, error, .. } => {
+            assert_eq!(path, draft);
+            assert_eq!(error.code, "E2001");
+        }
+        other => panic!("{}", other),
+    }
+}
+
+/// package-resolution: "A declaration of another file of the package" and "A file is reached
+/// through a name": a name resolves into the file of the package that declares it, which is
+/// reached; a file none of whose names is mentioned is outlined only.
+#[test]
+fn a_file_is_reached_through_a_name() {
+    let ws = TestWorkspace::new("reached_by_name");
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\nfun main(): Int = button()\n",
+    );
+    let widgets = ws.write_file(
+        "app/widgets.prism",
+        "package app\npackage fun button(): Int = 1\nfun secret(): Int = 2\n",
+    );
+    let extra = ws.write_file(
+        "app/extra.prism",
+        "package app\npackage fun unused(): Int = 2\n",
+    );
+    let graph = DependencyGraph::from_entry(&main).unwrap();
+    assert_eq!(workspace_len(&graph), 2);
+    let node = graph.get_node(&main).unwrap();
+    assert_eq!(node.dependencies, vec![widgets.clone()]);
+    assert!(node.path_imports.is_empty());
+    let button = node.candidates("button");
+    assert_eq!(button.len(), 1);
+    assert_eq!(button[0].level, prism_resolver::LEVEL_PACKAGE);
+    assert_eq!(button[0].file, widgets);
+    // A private name is no candidate, and a name nothing declares has none.
+    assert!(node.candidates("secret").is_empty());
+    assert!(node.candidates("main").is_empty());
+    assert!(graph.get_node(&extra).is_none());
+}
+
+/// package-resolution: "Two files of a package that use each other": the files form one
+/// cluster, with no import.
+#[test]
+fn two_files_of_a_package_that_use_each_other() {
+    let ws = TestWorkspace::new("package_cycle");
+    let a = ws.write_file(
+        "app/a.prism",
+        "package app\npackage fun ping(n: Int): Int = if (n == 0) 0 else pong(n - 1)\n",
+    );
+    let b = ws.write_file(
+        "app/b.prism",
+        "package app\npackage fun pong(n: Int): Int = ping(n)\n",
+    );
+    let graph = DependencyGraph::from_entry(&a).unwrap();
+    assert!(graph.is_cyclic());
+    let sccs = workspace_sccs(&graph);
+    assert_eq!(sccs.len(), 1);
+    assert_eq!(sccs[0].files, vec![a, b]);
+}
+
+/// package-resolution: "Unreferenced packages are not read": building the graph of a file
+/// lists the directories of the packages it references once each, reads each of their files
+/// once, and never lists another package's directory.
+#[test]
+fn unreferenced_packages_are_not_read() {
+    let ws = TestWorkspace::new("directory_reads");
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\nimport lib.shout\nfun f(): Int = shout() + shout() + local()\n\
+         fun local(): Int = shout()\n",
+    );
+    let text = ws.write_file(
+        "lib/text.prism",
+        "package lib\npublic fun shout(): Int = 1\n",
+    );
+    for index in 0..1000 {
+        ws.write_file(
+            &format!("big/file{}.prism", index),
+            "package big\npublic fun shout(): Int = 2\n",
+        );
+    }
+    let mut store = prism_resolver::SourceStore::new();
+    let graph = DependencyGraph::from_entry_with(&main, &mut store).unwrap();
+    assert_eq!(workspace_len(&graph), 2);
+    assert_eq!(graph.get_node(&main).unwrap().dependencies, vec![text]);
+    let listed = store.directories_read();
+    let count = |directory: &str| {
+        listed
+            .iter()
+            .filter(|path| **path == ws.root.join(directory))
+            .count()
+    };
+    assert_eq!(count("app"), 1, "{:?}", listed);
+    assert_eq!(count("lib"), 1, "{:?}", listed);
+    assert_eq!(count("big"), 0, "{:?}", listed);
+    // The two files are read once each and parsed once each. `lib/text.prism` was outlined
+    // for the index of `lib` before the name resolved into it; its content was read once.
+    assert_eq!(store.reads(), 2);
+    assert_eq!(store.parses(), 2);
+    assert_eq!(store.outlines(), 1);
+}
+
+/// The files of a referenced package that the program does not reach are read and outlined
+/// once each, whatever the number of names that resolve into the package.
+#[test]
+fn the_files_of_a_referenced_package_are_outlined_once() {
+    let ws = TestWorkspace::new("outline_reads");
+    let mut body = String::from("package app\nimport lib.*\nfun f(): Int = 0");
+    for index in 0..8 {
+        body.push_str(&format!(" + name{}()", index));
+    }
+    let main = ws.write_file("app/main.prism", &format!("{}\n", body));
+    for index in 0..40 {
+        ws.write_file(
+            &format!("lib/file{}.prism", index),
+            &format!("package lib\npublic fun name{}(): Int = 1\n", index),
+        );
+    }
+    let mut store = prism_resolver::SourceStore::new();
+    let graph = DependencyGraph::from_entry_with(&main, &mut store).unwrap();
+    // The entry and the eight files it mentions a name of.
+    assert_eq!(workspace_len(&graph), 9);
+    assert_eq!(graph.outlined_files().count(), 32);
+    assert_eq!(store.reads(), 41, "each file is read once");
+    assert_eq!(store.parses(), 9);
+    assert_eq!(
+        store.outlines(),
+        40,
+        "the entry is parsed before its package is indexed"
+    );
+    assert_eq!(store.directories_read().len(), 3, "the root, app and lib");
+}
+
+/// The error of the graph of `entry`, with its code.
+fn graph_error(entry: &Path) -> (String, String) {
+    let error = DependencyGraph::from_entry(entry).expect_err("the graph does not build");
+    (error.code().to_string(), error.to_string())
+}
+
+/// package-resolution: "A name declared by two files", in each form: a function, a value, a
+/// type, and an extension of one receiver.
+#[test]
+fn a_name_declared_by_two_files() {
+    for (form, first, second) in [
+        (
+            "function",
+            "package fun helper(): Int = 1",
+            "package fun helper(): Int = 1",
+        ),
+        (
+            "value",
+            "public val helper: Int = 1",
+            "package fun helper(): Int = 1",
+        ),
+        (
+            "type",
+            "public struct helper { val n: Int }",
+            "public enum helper { A }",
+        ),
+        (
+            "extension",
+            "package fun Int.helper(): Int = 1",
+            "package fun Int.helper(): Int = 2",
+        ),
+    ] {
+        let ws = TestWorkspace::new(&format!("two_files_{}", form));
+        ws.write_file("app/a.prism", &format!("package app\n{}\n", first));
+        ws.write_file("app/b.prism", &format!("package app\n{}\n", second));
+        let main = ws.write_file("app/main.prism", "package app\nfun main() {}\n");
+        let (code, message) = graph_error(&main);
+        assert_eq!(code, "E1009", "{}: {}", form, message);
+        for part in ["helper", "a.prism", "b.prism", "the package 'app'"] {
+            assert!(message.contains(part), "{}: {}", form, message);
+        }
+    }
+}
+
+/// package-resolution: "Private names and extensions of different receivers do not clash".
+#[test]
+fn private_names_and_extensions_of_different_receivers_do_not_clash() {
+    let ws = TestWorkspace::new("no_clash");
+    let a = ws.write_file(
+        "app/a.prism",
+        "package app\nfun helper(): Int = 1\npackage fun Int.label(): String = \"i\"\n",
+    );
+    let b = ws.write_file(
+        "app/b.prism",
+        "package app\nfun helper(): Int = 2\npackage fun String.label(): String = \"s\"\n",
+    );
+    let graph = DependencyGraph::from_entries(&[&a, &b]).unwrap();
+    assert_eq!(workspace_len(&graph), 2);
+}
+
+/// package-resolution: "A struct and a value of one name in two files": a companion value is
+/// declared in its struct's file.
+#[test]
+fn a_struct_and_a_value_of_one_name_in_two_files() {
+    let ws = TestWorkspace::new("split_companion");
+    let a = ws.write_file(
+        "app/a.prism",
+        "package app\npackage struct Gap : Copy { val size: Int }\n",
+    );
+    let b = ws.write_file("app/b.prism", "package app\npackage val Gap: Int = 0\n");
+    let error = DependencyGraph::from_entries(&[&a, &b]).expect_err("a clash");
+    assert_eq!(error.code(), "E1009");
+    // In one file they are a struct and its companion value.
+    let ws = TestWorkspace::new("companion");
+    let both = ws.write_file(
+        "app/a.prism",
+        "package app\npackage struct Gap : Copy { val size: Int }\npackage val Gap: Int = 0\n",
+    );
+    DependencyGraph::from_entry(&both).unwrap();
+}
+
+/// package-resolution: "A stray file in a referenced package": a file of a referenced
+/// directory that declares another package fails the program, whether or not it is used.
+#[test]
+fn a_stray_file_in_a_referenced_package() {
+    let ws = TestWorkspace::new("stray");
+    let main = ws.write_file("app/main.prism", "package app\nfun main() {}\n");
+    let old = ws.write_file("app/old.prism", "package legacy\nfun f() {}\n");
+    match DependencyGraph::from_entry(&main).expect_err("a stray file") {
+        ResolveError::PackageHeterogeneity {
+            file,
+            declared_package,
+            expected_package,
+            ..
+        } => {
+            assert_eq!(file, old);
+            assert_eq!(declared_package, "legacy");
+            assert_eq!(expected_package, "app");
+        }
+        other => panic!("{}", other),
+    }
+}
+
+/// package-resolution: "Importing one name", "Importing a package", "An aliased import" and
+/// "An import that names nothing": what each form brings, by level.
+#[test]
+fn package_imports_resolve_by_level() {
+    let ws = TestWorkspace::new("import_forms");
+    let text = ws.write_file(
+        "lib/text.prism",
+        "package lib\npublic fun shout(): Int = 1\npublic fun whisper(): Int = 2\n\
+         fun hidden(): Int = 3\n",
+    );
+    let names = ws.write_file(
+        "app/names.prism",
+        "package app\npackage fun shout(): Int = 4\n",
+    );
+    let levels = |imports: &str, mention: &str| -> Vec<(u8, PathBuf, String)> {
+        let main = ws.write_file(
+            "app/main.prism",
+            &format!("package app\n{}\nfun f(): Int = {}()\n", imports, mention),
+        );
+        let graph = DependencyGraph::from_entry(&main).unwrap();
+        graph
+            .get_node(&main)
+            .unwrap()
+            .candidates(mention)
+            .iter()
+            .map(|c| (c.level, c.file.clone(), c.declared.clone()))
+            .collect()
+    };
+    // One name: the import, then the package's own declaration of it.
+    assert_eq!(
+        levels("import lib.shout", "shout"),
+        vec![
+            (1, text.clone(), "shout".to_string()),
+            (2, names.clone(), "shout".to_string())
+        ]
+    );
+    assert!(levels("import lib.shout", "whisper").is_empty());
+    // A star import brings every name, below the package.
+    assert_eq!(
+        levels("import lib.*", "shout"),
+        vec![
+            (2, names.clone(), "shout".to_string()),
+            (3, text.clone(), "shout".to_string())
+        ]
+    );
+    assert_eq!(
+        levels("import lib.*", "whisper"),
+        vec![(3, text.clone(), "whisper".to_string())]
+    );
+    // An alias brings the name under the alias alone.
+    assert_eq!(
+        levels("import lib.whisper as yell", "yell"),
+        vec![(1, text.clone(), "whisper".to_string())]
+    );
+    assert!(levels("import lib.whisper as yell", "whisper").is_empty());
+
+    for (import, part) in [
+        (
+            "import lib.nothing",
+            "the package 'lib' declares no 'nothing'",
+        ),
+        ("import nowhere.thing", "there is no package 'nowhere'"),
+        ("import nowhere.*", "there is no package 'nowhere'"),
+        (
+            "import lib.hidden",
+            "'hidden' is private to 'lib/text.prism'",
+        ),
+    ] {
+        let main = ws.write_file(
+            "app/main.prism",
+            &format!("package app\n{}\nfun f(): Int = 1\n", import),
+        );
+        let (code, message) = graph_error(&main);
+        assert_eq!(code, "E1010", "{}: {}", import, message);
+        assert!(message.contains(part), "{}: {}", import, message);
+    }
+}
+
+/// package-resolution: "A root-anchored import beside a package import" and "An unused
+/// root-anchored import still checks its file": a path import is an edge whether or not a name
+/// of its file is mentioned.
+#[test]
+fn a_path_import_is_an_edge_without_a_mention() {
+    let ws = TestWorkspace::new("path_edge");
+    let text = ws.write_file(
+        "lib/text.prism",
+        "package lib\npublic fun shout(): Int = 1\n",
+    );
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\nimport /lib/text\nimport lib.shout\nfun f(): Int = 1\n",
+    );
+    let graph = DependencyGraph::from_entry(&main).unwrap();
+    let node = graph.get_node(&main).unwrap();
+    assert_eq!(node.path_imports, vec![text.clone()]);
+    assert_eq!(node.dependencies, vec![text]);
+    assert!(node.resolved.is_empty(), "no name of the file is mentioned");
+}
+
+/// package-resolution: "Files of the root package": the files directly in the root share a
+/// namespace, with no package declaration.
+#[test]
+fn files_of_the_root_package() {
+    let ws = TestWorkspace::new("root_package");
+    let util = ws.write_file("util.prism", "public fun twice(n: Int): Int = n * 2\n");
+    let main = ws.write_file("main.prism", "fun main(): Int = twice(2)\n");
+    let graph = DependencyGraph::from_entry(&main).unwrap();
+    assert_eq!(graph.get_node(&main).unwrap().dependencies, vec![util]);
 }
 
 // ---------------------------------------------------------------------------
@@ -306,7 +667,7 @@ fn test_fixture_9_workspace_jail_relative_traversal() {
     let dummy_root = Path::new("/demo");
 
     let invalid_import = ImportDecl {
-        is_root: true,
+        kind: ImportKind::Root,
         path: vec!["..".to_string(), "etc".to_string(), "passwd".to_string()],
         span: Span::dummy(),
     };
@@ -468,7 +829,7 @@ fn test_sibling_import_multi_identifier_rejected() {
     let dummy_root = Path::new("/demo");
 
     let invalid_sibling = ImportDecl {
-        is_root: false,
+        kind: ImportKind::Sibling,
         path: vec!["foo".to_string(), "bar".to_string()],
         span: Span::dummy(),
     };
@@ -485,7 +846,7 @@ fn test_candidate_target_path_helper() {
     let root = Path::new("/demo");
 
     let root_import = ImportDecl {
-        is_root: true,
+        kind: ImportKind::Root,
         path: vec!["core".to_string(), "fmt".to_string()],
         span: Span::dummy(),
     };
@@ -493,7 +854,7 @@ fn test_candidate_target_path_helper() {
     assert_eq!(candidate, Path::new("/demo/core/fmt.prism"));
 
     let sibling_import = ImportDecl {
-        is_root: false,
+        kind: ImportKind::Sibling,
         path: vec!["widgets".to_string()],
         span: Span::dummy(),
     };
@@ -525,7 +886,7 @@ fn test_adv01_relative_path_case_sensitivity() {
     // Sibling import from relative single-file
     let sibling_file = Path::new("views.prism");
     let import_decl = ImportDecl {
-        is_root: false,
+        kind: ImportKind::Sibling,
         path: vec!["helper".to_string()],
         span: Span::dummy(),
     };
@@ -592,7 +953,7 @@ fn test_adv05_empty_import_path_component_rejected() {
     let dummy_root = Path::new("/demo");
 
     let invalid_import = ImportDecl {
-        is_root: true,
+        kind: ImportKind::Root,
         path: vec!["core".to_string(), "".to_string(), "fmt".to_string()],
         span: Span::dummy(),
     };
@@ -760,7 +1121,7 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
     );
     let graph = DependencyGraph::from_entry(&main).unwrap();
     let node = graph.get_node(&main).unwrap();
-    assert!(node.direct_imports.is_empty());
+    assert!(node.dependencies.is_empty());
     // `/prism/core` is the one member module (D3 of `core-library-in-prism`), so a file without
     // imports reaches no other library module.
     assert_eq!(node.member_imports, vec![PathBuf::from("prism/core.prism")]);
@@ -821,7 +1182,7 @@ fn a_library_subdirectory_resolves_sibling_imports() {
         .get_node(Path::new("prism/compose/extra.prism"))
         .expect("the injected module");
     assert_eq!(
-        extra.direct_imports,
+        extra.dependencies,
         vec![PathBuf::from("prism/compose/runtime.prism")]
     );
     assert_eq!(

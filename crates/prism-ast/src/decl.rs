@@ -54,22 +54,64 @@ impl PackageDecl {
     }
 }
 
-/// Import declaration (e.g. `import /core/fmt` or `import doo`).
+/// The form of an import (D2 of `packages-and-imports`), told from its shape alone.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ImportKind {
+    /// `import a.b.C` or `import a.b.C as D`: the declarations named by the last segment of
+    /// the path in the package the other segments name, under `alias` when one is written.
+    Package { alias: Option<String> },
+    /// `import a.b.*`: every declaration of the package the path names.
+    Star,
+    /// `import /a/b`: the file `a/b.prism` under the workspace root, or a former module of
+    /// the bundled library.
+    Root,
+    /// `import b`: the file `b.prism` of the importing file's directory.
+    Sibling,
+}
+
+/// Import declaration: `import a.b.C`, `import a.b.*`, `import a.b.C as D`, `import /core/fmt`
+/// or `import doo`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImportDecl {
-    /// True if anchored to workspace root (`/`), e.g. `/core/fmt`.
-    pub is_root: bool,
-    /// The import path components, e.g. `["core", "fmt"]` or `["doo"]`.
+    pub kind: ImportKind,
+    /// The import path components: `["a", "b", "C"]` for a package import, the name included;
+    /// `["a", "b"]` for a star import; `["core", "fmt"]` or `["doo"]` for the path forms.
     pub path: Vec<String>,
     pub span: Span,
 }
 
 impl ImportDecl {
+    /// Whether the import is anchored to the workspace root (`import /core/fmt`).
+    pub fn is_root(&self) -> bool {
+        self.kind == ImportKind::Root
+    }
+
+    /// Whether the import names a file by its path: a root-anchored or a sibling import.
+    pub fn names_file(&self) -> bool {
+        matches!(self.kind, ImportKind::Root | ImportKind::Sibling)
+    }
+
+    /// For a package import, the segments of its package, the name it imports and the name
+    /// the file sees it under (its alias, else the name itself).
+    pub fn imported_name(&self) -> Option<(&[String], &str, &str)> {
+        let ImportKind::Package { alias } = &self.kind else {
+            return None;
+        };
+        let (name, package) = self.path.split_last()?;
+        Some((package, name, alias.as_deref().unwrap_or(name)))
+    }
+
+    /// The import as written after `import`, in canonical spacing: what the formatter prints
+    /// and sorts by, and what diagnostics quote.
     pub fn path_string(&self) -> String {
-        if self.is_root {
-            format!("/{}", self.path.join("/"))
-        } else {
-            self.path.join("/")
+        match &self.kind {
+            ImportKind::Package { alias: None } => self.path.join("."),
+            ImportKind::Package { alias: Some(alias) } => {
+                format!("{} as {}", self.path.join("."), alias)
+            }
+            ImportKind::Star => format!("{}.*", self.path.join(".")),
+            ImportKind::Root => format!("/{}", self.path.join("/")),
+            ImportKind::Sibling => self.path.join("/"),
         }
     }
 }

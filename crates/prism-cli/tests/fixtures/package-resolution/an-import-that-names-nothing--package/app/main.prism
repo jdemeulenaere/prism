@@ -1,0 +1,6 @@
+// expect: E1010
+package app
+
+import nowhere.thing
+
+fun f(): Int = 1

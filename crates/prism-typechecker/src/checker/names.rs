@@ -11,7 +11,7 @@ use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::ownership::{peel_indirection, peel_references, HEAP, RC};
 use super::{TypeChecker, IMPLICIT_PARAMETER, LIST, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
-use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};
+use crate::scope::{Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeParameter, BUILTIN_MODULE};
 use prism_abi::AbiType;
 use prism_ast::expr::{Expr, ExprKind};
@@ -62,8 +62,10 @@ impl TypeChecker {
         let ExprKind::Ident(name) = &callee.kind else {
             return None;
         };
-        match &self.env.lookup(name)?.kind {
-            SymbolKind::Function { module, .. } => self.intrinsic_function(module, name),
+        // The symbol's own name: an aliased import gives it another one here.
+        let symbol = self.env.lookup(name)?;
+        match &symbol.kind {
+            SymbolKind::Function { module, .. } => self.intrinsic_function(module, &symbol.name),
             _ => None,
         }
     }
@@ -76,8 +78,8 @@ impl TypeChecker {
         if let Some(sym) = self.env.lookup_type(name) {
             return Some(sym.ty());
         }
-        match self.env.lookup_import(name, is_type_symbol) {
-            ImportLookup::Ambiguous(_) => Some(Type::Error),
+        match self.env.ambiguous_type(name) {
+            Some(_) => Some(Type::Error),
             _ if name == "Range" => Some(Type::plain_struct(NominalId::builtin_range())),
             // Reported as `E4014` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
             _ if self.unimported_type_named(name).is_some() => Some(Type::Error),
@@ -481,9 +483,7 @@ impl TypeChecker {
                 } else {
                     if let Some(sym) = self.env.lookup_type(name).cloned() {
                         self.check_visibility(&sym, ast_ty.span);
-                    } else if let ImportLookup::Ambiguous(modules) =
-                        self.env.lookup_import(name, is_type_symbol)
-                    {
+                    } else if let Some(modules) = self.env.ambiguous_type(name) {
                         self.errors.push(TypeError::AmbiguousImport {
                             name: name.clone(),
                             modules,
@@ -604,7 +604,12 @@ impl TypeChecker {
     /// Types an identifier read as a value.
     pub(super) fn infer_ident(&mut self, name: &str, span: Span) -> ExpressionId {
         match self.resolve_ident(name, span) {
-            Some(sym) => self.symbol_node(&sym, name, span),
+            // The node names the declaration, which an aliased import (`import a.b.C as D`)
+            // gives another name in this file.
+            Some(sym) => {
+                let declared = sym.name.clone();
+                self.symbol_node(&sym, &declared, span)
+            }
             None => self.error_node(Vec::new(), span),
         }
     }

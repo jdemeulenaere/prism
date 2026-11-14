@@ -1,0 +1,3 @@
+package lib
+
+public fun bad(): Int = "s"

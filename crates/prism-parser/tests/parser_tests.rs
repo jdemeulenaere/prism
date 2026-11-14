@@ -37,7 +37,7 @@ mod tests {
         // Verify imports
         assert_eq!(file.imports.len(), 1);
         assert_eq!(file.imports[0].path_string(), "/core/fmt");
-        assert!(file.imports[0].is_root);
+        assert!(file.imports[0].is_root());
 
         // Verify declarations
         assert_eq!(file.declarations.len(), 4);

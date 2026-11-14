@@ -1,0 +1,3 @@
+package b
+
+public fun helper(): Int = 1

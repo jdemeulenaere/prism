@@ -2,15 +2,19 @@
 
 #![allow(clippy::result_large_err)]
 
-use crate::cache::{BuildCache, EntryKind};
+use crate::cache::{BuildCache, CheckInputs, EntryKind, InputCandidate};
 use crate::diagnostics;
 use crate::plan::{instance_code_key, planned_display, DefinitionsHasher, ProgramDefinitions};
 use prism_abi::{declared_types, type_definitions, AbiError, ContentHash, FileAbi, NominalHeader};
 use prism_codegen::{InstanceError, PlannedInstance};
 use prism_library::Library;
 use prism_mir::{FileSummary, GenericRecord, MirFile};
+use prism_parser::OutlineKind;
 use prism_parser::ParseError;
-use prism_resolver::{scan_directory, DependencyGraph, ResolveError, SourceNode};
+use prism_resolver::{
+    scan_directory, DependencyGraph, ResolveError, SourceNode, SourceOrigin, LEVEL_DEFAULT,
+    LEVEL_EXPLICIT, LEVEL_STAR,
+};
 use prism_typechecker::{MemberScope, TypedFile};
 use std::collections::HashMap;
 use std::fs;
@@ -24,6 +28,8 @@ pub(crate) struct ProgramAbis {
     pub files: HashMap<PathBuf, FileAbi>,
     /// `None` when the graph has no workspace file, as the library's own graph.
     pub members: Option<Arc<MemberScope>>,
+    /// [`CheckOptions::narrow_path_imports`].
+    pub narrow_path_imports: bool,
 }
 
 impl std::ops::Deref for ProgramAbis {
@@ -79,6 +85,11 @@ pub struct CheckOptions {
     /// The bundled library, which tests replace to add modules to it (D13 of
     /// `standard-library`). The command line never does.
     pub library: Arc<Library>,
+    /// Gives each file only the names it mentions of the files it imports by path, as it is
+    /// given those of its package and of its star imports, instead of everything they export.
+    /// The corpus check `mentions_cover_what_files_use` sets it; the command line never does.
+    #[doc(hidden)]
+    pub narrow_path_imports: bool,
 }
 
 impl Default for CheckOptions {
@@ -87,6 +98,7 @@ impl Default for CheckOptions {
             cache: None,
             explain_cache: false,
             library: Library::shared(),
+            narrow_path_imports: false,
         }
     }
 }
@@ -447,7 +459,8 @@ fn validate_and_extract_abi(
     graph: &DependencyGraph,
     options: &CheckOptions,
 ) -> Result<CheckReport, WorkspaceError> {
-    let (abis, definitions) = extract_abis(graph)?;
+    let (mut abis, definitions) = extract_abis(graph)?;
+    abis.narrow_path_imports = options.narrow_path_imports;
     let cache = options.cache.as_ref();
 
     // Phase 2: Typecheck function bodies and expressions in topological SCC order
@@ -512,10 +525,12 @@ fn validate_and_extract_abi(
     })
 }
 
-/// The key of the check entry of the file at `file_path`: its module path, its source and its
-/// direct imports' ABI hashes, which cover no body (D3 of `instance-cache`), then for a
-/// workspace file the member modules' (D14 of `explicit-library`). A library module is keyed
-/// by the same inputs, so its entries are shared by every workspace.
+/// The key of the check entry of the file at `file_path`: its module path, its source and what
+/// its check reads of other files (D8 of `packages-and-imports`): the declaring file and ABI
+/// hash of each candidate of each name it mentions, then those of its root-anchored and sibling
+/// imports, which cover no body (D3 of `instance-cache`), then for a workspace file the member
+/// modules' (D14 of `explicit-library`). A library module is keyed by the same inputs, so its
+/// entries are shared by every workspace.
 pub(crate) fn file_check_key(
     keys: &crate::cache::CacheKeys,
     graph: &DependencyGraph,
@@ -523,12 +538,48 @@ pub(crate) fn file_check_key(
     file_path: &Path,
 ) -> ContentHash {
     let node = graph.get_node(file_path).expect("node must exist in graph");
-    let import_hashes: Vec<ContentHash> = node
-        .imports_with_member_modules()
-        .filter_map(|dep| abis.get(dep))
-        .map(|abi| abi.abi_hash)
+    // The module path and ABI hash of each file the node reads; a file without an ABI is one
+    // whose Phase 1 failed, which ends the check before any key is used.
+    let unit = |path: &Path| {
+        abis.get(path)
+            .map(|abi| (abi.module.as_str(), abi.abi_hash))
+    };
+    let names = node
+        .resolved
+        .iter()
+        .map(|resolved| {
+            let candidates = resolved
+                .candidates
+                .iter()
+                .filter_map(|candidate| {
+                    let (module, abi_hash) = unit(&candidate.file)?;
+                    Some(InputCandidate {
+                        level: candidate.level,
+                        in_library: candidate.origin == SourceOrigin::Library,
+                        unit: module,
+                        declared: &candidate.declared,
+                        abi_hash,
+                    })
+                })
+                .collect();
+            (resolved.name.as_str(), candidates)
+        })
         .collect();
-    keys.check_key(&module_path(node), &node.source, &import_hashes)
+    let inputs = CheckInputs {
+        names,
+        path_imports: node
+            .path_imports
+            .iter()
+            .filter_map(|path| unit(path))
+            .collect(),
+        members: node
+            .member_imports
+            .iter()
+            .filter_map(|path| unit(path))
+            .map(|(_, hash)| hash)
+            .collect(),
+    };
+    keys.check_key(&module_path(node), &node.source, &inputs)
 }
 
 /// The source of the file at `path` as `graph` read it, which diagnostics show: under a watch
@@ -743,22 +794,46 @@ pub(crate) fn extract_abis(
         .map(|(path, node)| (path.as_path(), declared_types(&node.source_file, true)))
         .collect();
 
-    // The binder of each file: its type names bound to the one direct import that exports them
-    // (no library module is an implicit import, D1 of `explicit-library`).
-    let bind_from = |imports: &[PathBuf], name: &str| {
-        let mut found = imports.iter().filter_map(|dep| {
-            let header = exported_types.get(dep.as_path())?.get(name)?;
-            Some((header.clone(), module_path(graph.get_node(dep)?)))
-        });
-        match (found.next(), found.next()) {
-            // A name exported by several imports stays unbound; Phase 2 reports `E4012`.
-            (Some(binding), None) => Some(Ok(binding)),
-            (Some(_), Some(_)) => Some(Err(())),
-            _ => None,
+    // The binder of each file: a type name is bound to the one file that declares a type of
+    // that name at the first level of the file's scope that has one (D7 of
+    // `packages-and-imports`): its package imports of the name, its package, its star imports
+    // and its root-anchored and sibling imports, the default imports. The header comes from
+    // the declaring file, which is in the graph because the name is mentioned.
+    let bind_import = |node: &SourceNode, name: &str| {
+        let candidates = node.candidates(name);
+        for level in LEVEL_EXPLICIT..=LEVEL_DEFAULT {
+            // The files giving a type of the name at this level, each with the name it
+            // declares it under.
+            let mut found: Vec<(&Path, &str)> = candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate.level == level && candidate.kinds.has(OutlineKind::Type)
+                })
+                .map(|candidate| (candidate.file.as_path(), candidate.declared.as_str()))
+                .collect();
+            if level == LEVEL_STAR {
+                for import in &node.path_imports {
+                    let exports = exported_types
+                        .get(import.as_path())
+                        .is_some_and(|types| types.contains_key(name));
+                    if exports && !found.iter().any(|(file, _)| *file == import.as_path()) {
+                        found.push((import.as_path(), name));
+                    }
+                }
+            }
+            match found.as_slice() {
+                [] => continue,
+                [(file, declared)] => {
+                    let header = exported_types.get(file)?.get(declared)?;
+                    return Some((header.clone(), module_path(graph.get_node(file)?)));
+                }
+                // A name several files of one level give stays unbound; Phase 2 reports
+                // `E4012`.
+                _ => return None,
+            }
         }
+        None
     };
-    let bind_import =
-        |node: &SourceNode, name: &str| bind_from(&node.direct_imports, name).and_then(Result::ok);
 
     // Phase 1a, continued: the definition of every struct and enum of every file, private ones
     // included, bound as Phase 1b binds signature types (D3 of `codegen-aggregates`).
@@ -818,14 +893,16 @@ pub(crate) fn extract_abis(
         ProgramAbis {
             files: abis,
             members,
+            narrow_path_imports: false,
         },
         definitions,
     ))
 }
 
-/// Phase 2 of one file: checks the file at `file_path` of `graph` against the ABIs of its direct
-/// imports only, never another file's body or typed tree (the deterministic hermetic builds
-/// invariant), returning its typed tree and its type errors.
+/// Phase 2 of one file: checks the file at `file_path` of `graph` against the ABIs of the files
+/// that declare the names it mentions and of the files it imports by path, never another
+/// file's body or typed tree (the deterministic hermetic builds invariant), returning its typed
+/// tree and its type errors.
 fn typecheck_file(
     graph: &DependencyGraph,
     abis: &ProgramAbis,
@@ -848,10 +925,37 @@ fn typecheck_file(
         }
     }
 
-    // Ingest FileAbi of all direct dependencies
-    for dep_path in &node.direct_imports {
-        if let Some(dep_abi) = abis.get(dep_path) {
-            checker.ingest_file_abi(dep_abi);
+    // A file imported by its path brings every name it exports, at the level of star imports.
+    for import in &node.path_imports {
+        match abis.get(import) {
+            Some(abi) if abis.narrow_path_imports && !node.is_library() => {
+                checker.ingest_mentioned(abi, &node.mentions)
+            }
+            Some(abi) => checker.ingest_file_abi(abi),
+            None => {}
+        }
+    }
+    // Then, level by level, the declarations the names the file mentions resolve to, and
+    // nothing else of any file (D6 and D7 of `packages-and-imports`): the candidates of each
+    // level and file, in the order of the names.
+    type Names<'a> = Vec<(&'a str, &'a str)>;
+    let mut groups: Vec<((u8, &Path), Names)> = Vec::new();
+    let mut group_of: HashMap<(u8, &Path), usize> = HashMap::new();
+    for resolved in &node.resolved {
+        for candidate in &resolved.candidates {
+            let key = (candidate.level, candidate.file.as_path());
+            let group = *group_of.entry(key).or_insert_with(|| {
+                groups.push((key, Vec::new()));
+                groups.len() - 1
+            });
+            groups[group]
+                .1
+                .push((candidate.declared.as_str(), resolved.name.as_str()));
+        }
+    }
+    for ((level, file), names) in &groups {
+        if let Some(abi) = abis.get(*file) {
+            checker.ingest_candidates(prism_typechecker::ImportLevel::numbered(*level), abi, names);
         }
     }
 
@@ -1175,14 +1279,29 @@ mod tests {
         let main = pkg_dir.join("main.prism");
         fs::write(&main, "package pkg\nfun main(): Int = 0\n").unwrap();
 
-        // Sibling file that has a syntax error and is NOT imported
+        // A file of the package with a syntax error in a body and a type error, none of whose
+        // names `main` mentions.
         let draft = pkg_dir.join("draft.prism");
-        fs::write(&draft, "THIS IS TOTAL INVALID SYNTAX !!!@@@\n").unwrap();
+        fs::write(
+            &draft,
+            "package pkg\npackage fun draft(): Int { return 1 + }\nfun bad(): Int = \"s\"\n",
+        )
+        .unwrap();
 
-        // check_file(main) must succeed because draft is unimported
+        // check_file(main) must succeed because draft is outlined and never parsed
         let report = check_file(&main).unwrap();
         assert_eq!(report.total_files, 1);
         assert_eq!(report.checked_files[0].path, main);
+
+        // A file whose declarations cannot be delimited fails its package (`E2001`).
+        fs::write(&draft, "THIS IS TOTAL INVALID SYNTAX !!!@@@\n").unwrap();
+        let error = check_file(&main).unwrap_err();
+        assert!(
+            error.render().contains("error[E2001]"),
+            "{}",
+            error.render()
+        );
+        assert!(error.render().contains("draft.prism"), "{}", error.render());
 
         fs::remove_dir_all(&temp).ok();
     }
@@ -1352,6 +1471,76 @@ mod tests {
         fs::remove_dir_all(&temp).ok();
     }
 
+    /// The module the return type of the function `name` of `abi` is bound to.
+    fn return_type_module(abi: &FileAbi, name: &str) -> Option<String> {
+        abi.symbols_named(name).find_map(|symbol| match symbol {
+            prism_abi::ExportedSymbol::Function {
+                return_type: prism_abi::AbiType::Nominal { module, .. },
+                ..
+            } => Some(module.clone()),
+            _ => None,
+        })
+    }
+
+    /// compilation-and-abi: "A type of another file of the package is bound to its file", and
+    /// the levels a type name is bound through (D7 of `packages-and-imports`): a package
+    /// import of the name, the package, a star import, each before the next; two files of one
+    /// level leave the name unbound.
+    #[test]
+    fn type_names_are_bound_through_the_scope() {
+        let temp = create_temp_dir("bound_types");
+        let write = |path: &str, source: &str| {
+            let path = temp.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        let order = |package: &str| {
+            format!(
+                "package {}\npublic struct Order {{ val price: Int }}\n",
+                package
+            )
+        };
+        write("shop/models.prism", &order("shop"));
+        write("old/models.prism", &order("old"));
+        write("other/models.prism", &order("other"));
+        let bound = |api: &str| {
+            write("shop/api.prism", api);
+            let entry = temp.join("shop/api.prism");
+            let graph = DependencyGraph::from_entry(&entry).unwrap();
+            let (abis, _) = extract_abis(&graph).unwrap();
+            return_type_module(abis.get(&entry).unwrap(), "first")
+        };
+        // The package, with no import.
+        assert_eq!(
+            bound("package shop\npublic fun first(): Order = Order(1)\n").as_deref(),
+            Some("shop/models")
+        );
+        // The package before a star import and a root-anchored import.
+        assert_eq!(
+            bound("package shop\nimport old.*\nimport /other/models\npublic fun first(): Order = Order(1)\n")
+                .as_deref(),
+            Some("shop/models")
+        );
+        // A package import of the name before the package, under an alias too.
+        assert_eq!(
+            bound("package shop\nimport old.Order\npublic fun first(): Order = Order(1)\n")
+                .as_deref(),
+            Some("old/models")
+        );
+        assert_eq!(
+            bound("package shop\nimport old.Order as Old\npublic fun first(): Old = Old(1)\n")
+                .as_deref(),
+            Some("old/models")
+        );
+        // Two files of one level: unbound, which Phase 2 reports (`E4012`).
+        fs::remove_file(temp.join("shop/models.prism")).unwrap();
+        assert_eq!(
+            bound("package shop\nimport old.*\nimport /other/models\npublic fun first(): Order = Order(1)\n"),
+            None
+        );
+        fs::remove_dir_all(&temp).ok();
+    }
+
     /// build-cache: "Cache Keys Cover Exactly the Compilation Inputs": a workspace file's key
     /// covers the member module's ABI hash after its imports', and a library module's key its
     /// own inputs only (D3 of `standard-library`, D14 of `explicit-library`). `/prism/collections`
@@ -1468,6 +1657,7 @@ mod tests {
                 cache: None,
                 explain_cache: true,
                 library: Arc::clone(&options.library),
+                narrow_path_imports: false,
             },
         )
         .unwrap();

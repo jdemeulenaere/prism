@@ -1,0 +1,4 @@
+// expect: E4001
+package app
+
+fun main(): Int = secret()

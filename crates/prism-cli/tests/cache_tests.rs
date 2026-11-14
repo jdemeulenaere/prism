@@ -128,7 +128,12 @@ impl Workspace {
     fn all_entries(&self) -> BTreeSet<PathBuf> {
         let mut paths = BTreeSet::new();
         if self.cache.is_dir() {
-            collect(&self.cache.join("v2"), &mut paths);
+            collect(
+                &self
+                    .cache
+                    .join(format!("v{}", prism_cli::cache::FORMAT_VERSION)),
+                &mut paths,
+            );
         }
         paths.into_iter().filter(|p| p.is_file()).collect()
     }
@@ -1532,10 +1537,11 @@ fn a_missing_record_is_rebuilt_from_its_file() {
     workspace.run_explain("app/main.prism");
     let mut removed = 0;
     for entry in workspace.entries() {
-        if fs::read(&entry)
-            .unwrap()
-            .starts_with(b"prism-cache 2\nkind record\n")
-        {
+        let header = format!(
+            "prism-cache {}\nkind record\n",
+            prism_cli::cache::FORMAT_VERSION
+        );
+        if fs::read(&entry).unwrap().starts_with(header.as_bytes()) {
             fs::remove_file(entry).unwrap();
             removed += 1;
         }
@@ -2206,5 +2212,241 @@ fn the_abi_shows_field_modifiers() {
         ),
         "{}",
         stdout
+    );
+}
+
+// --- Packages: dependencies by mentioned name (`packages-and-imports`)
+
+/// The workspace of "A declaration added to a package re-checks the files that mention its
+/// name" (`compilation-and-abi`): two files of `app` star-import `lib`, and one mentions
+/// `shout`.
+fn package_workspace(name: &str) -> Workspace {
+    Workspace::new(
+        name,
+        &[
+            (
+                "lib/text.prism",
+                "package lib\npublic fun shout(): Int = 1\n",
+            ),
+            (
+                "app/a.prism",
+                "package app\nimport lib.*\npackage fun f(): Int = shout()\n",
+            ),
+            (
+                "app/b.prism",
+                "package app\nimport lib.*\npackage fun g(): Int = 2\n",
+            ),
+            (
+                "app/main.prism",
+                "package app\nimport /prism/core\nfun main() { println(f() + g()) }\n",
+            ),
+        ],
+    )
+}
+
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort();
+    lines
+}
+
+/// compilation-and-abi: "A declaration added to a package re-checks the files that mention its
+/// name": a file added to the package that declares `shout` re-checks the one file that
+/// mentions the name, where it now resolves in the package, and nothing else.
+#[test]
+fn a_declaration_added_to_a_package_re_checks_the_files_that_mention_its_name() {
+    let workspace = package_workspace("added-declaration");
+    assert_eq!(
+        sorted(workspace.explain("app/main.prism")),
+        lines(&[
+            "checked app/a.prism",
+            "checked app/b.prism",
+            "checked app/main.prism",
+            "checked lib/text.prism",
+        ])
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "3\n");
+    workspace.write("app/c.prism", "package app\npackage fun shout(): Int = 3\n");
+    assert_eq!(
+        sorted(workspace.explain("app/main.prism")),
+        lines(&[
+            "checked app/a.prism",
+            "checked app/c.prism",
+            "reused app/b.prism",
+            "reused app/main.prism",
+            "reused lib/text.prism",
+        ])
+    );
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert_eq!(
+        stdout, "5\n",
+        "the package's 'shout' wins over the star import's"
+    );
+    // The run compiles the two files it checked again and nothing else.
+    assert!(
+        explained.contains(&"reused app/b.prism".to_string())
+            && explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}
+
+/// compilation-and-abi: "A new file that declares nothing mentioned re-checks nothing": the
+/// file is outlined for its package's index, is not listed, and changes no key.
+#[test]
+fn a_new_file_that_declares_nothing_mentioned_re_checks_nothing() {
+    let workspace = package_workspace("unmentioned-file");
+    workspace.explain("app/main.prism");
+    workspace.write(
+        "app/d.prism",
+        "package app\npackage fun unused(): Int = 0\n",
+    );
+    assert_eq!(
+        sorted(workspace.explain("app/main.prism")),
+        lines(&[
+            "reused app/a.prism",
+            "reused app/b.prism",
+            "reused app/main.prism",
+            "reused lib/text.prism",
+        ])
+    );
+}
+
+/// compilation-and-abi: "Modifying non-generic function body", for a file reached through a
+/// name: editing the body of a declaration of another file of the package re-checks that file
+/// alone.
+#[test]
+fn a_body_edit_in_a_package_re_checks_its_file_alone() {
+    let workspace = package_workspace("package-body");
+    workspace.explain("app/main.prism");
+    workspace.write(
+        "app/a.prism",
+        "package app\nimport lib.*\npackage fun f(): Int {\n    val n = shout()\n    return n\n}\n",
+    );
+    workspace.write(
+        "lib/text.prism",
+        "package lib\npublic fun shout(): Int = 1 + 0\n",
+    );
+    assert_eq!(
+        sorted(workspace.explain("app/main.prism")),
+        lines(&[
+            "checked app/a.prism",
+            "checked lib/text.prism",
+            "reused app/b.prism",
+            "reused app/main.prism",
+        ])
+    );
+    // A signature change re-checks the files that mention a name of the file, and no other.
+    workspace.write(
+        "app/a.prism",
+        "package app\nimport lib.*\npackage fun f(extra: Int = 0): Int = shout() + extra\n",
+    );
+    assert_eq!(
+        sorted(workspace.explain("app/main.prism")),
+        lines(&[
+            "checked app/a.prism",
+            "checked app/main.prism",
+            "reused app/b.prism",
+            "reused lib/text.prism",
+        ])
+    );
+}
+
+/// build-cache: "A name that starts to resolve changes the key": a local shadows the new
+/// declaration, so the program means the same, but the file mentions the name and is checked
+/// again against what it now resolves to.
+#[test]
+fn a_name_that_starts_to_resolve_changes_the_key() {
+    let workspace = Workspace::new(
+        "starts-to-resolve",
+        &[(
+            "app/main.prism",
+            "package app\nimport /prism/core\nfun main() { val helper = 1; println(helper) }\n",
+        )],
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked app/main.prism"])
+    );
+    workspace.write(
+        "app/util.prism",
+        "package app\npackage fun helper(): Int = 2\n",
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked app/util.prism", "checked app/main.prism"])
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "1\n");
+    // Removing the declaration changes the key back: the first entry is reused.
+    fs::remove_file(workspace.root.join("app/util.prism")).unwrap();
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["reused app/main.prism"])
+    );
+}
+
+/// build-cache: "An edit to an outlined file changes no key", and package-resolution: "An
+/// outlined file's bodies are not read": a file of the package none of whose names the program
+/// mentions is never listed, whatever its bodies hold.
+#[test]
+fn an_edit_to_an_outlined_file_changes_no_key() {
+    let workspace = Workspace::new(
+        "outlined-edit",
+        &[
+            ("app/main.prism", "package app\nfun main(): Int = 1\n"),
+            (
+                "app/draft.prism",
+                "package app\npackage fun draft(): Int = \"not an int\"\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked app/main.prism"])
+    );
+    workspace.write(
+        "app/draft.prism",
+        "package app\npackage fun draft(): Int = \"still not an int\" + 1\n",
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["reused app/main.prism"])
+    );
+    // A change of its declarations that the program does not mention changes none either.
+    workspace.write(
+        "app/draft.prism",
+        "package app\npackage fun draft(): Int = 0\npackage fun more(): Int = 1\n",
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["reused app/main.prism"])
+    );
+}
+
+/// package-resolution: "A file is reached through a name": the file that declares a mentioned
+/// name is listed, and the package's other file is not.
+#[test]
+fn a_file_is_reached_through_a_name() {
+    let workspace = Workspace::new(
+        "reached",
+        &[
+            (
+                "app/main.prism",
+                "package app\nfun main(): Int = button()\n",
+            ),
+            (
+                "app/widgets.prism",
+                "package app\npackage fun button(): Int = 1\n",
+            ),
+            (
+                "app/extra.prism",
+                "package app\npackage fun unused(): Int = 2\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["checked app/widgets.prism", "checked app/main.prism"])
     );
 }

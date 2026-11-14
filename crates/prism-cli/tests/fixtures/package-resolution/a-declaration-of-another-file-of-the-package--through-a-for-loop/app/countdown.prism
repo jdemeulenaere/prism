@@ -1,0 +1,15 @@
+package app
+
+package struct Countdown : Copy { val from: Int }
+
+package operator fun Countdown.iterator(): Int = from
+
+package operator fun Countdown.hasNext(cursor: &Int): Boolean = cursor > 0
+
+package operator fun Countdown.next(cursor: &mut Int): Int {
+    val value: Int = cursor
+    *cursor = value - 1
+    return value
+}
+
+package fun three(): Countdown = Countdown(3)

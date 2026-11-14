@@ -1,0 +1,3 @@
+package app
+
+package fun b(n: Int): Int = if (n == 0) 2 else c(n - 1) + a(n - 1)

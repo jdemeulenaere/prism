@@ -1,0 +1,3 @@
+package lib
+
+public fun shout(): Int = 1

@@ -1,0 +1,4 @@
+// expect: E2001
+package app
+
+fun main(): Int = 1

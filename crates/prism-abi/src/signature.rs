@@ -537,6 +537,17 @@ impl ExportedSymbol {
         }
     }
 
+    /// The name the symbol is declared under.
+    pub fn name(&self) -> &str {
+        match self {
+            ExportedSymbol::Var { name, .. }
+            | ExportedSymbol::Struct { name, .. }
+            | ExportedSymbol::Enum { name, .. }
+            | ExportedSymbol::Function { name, .. }
+            | ExportedSymbol::ExtensionProperty { name, .. } => name,
+        }
+    }
+
     /// The key symbols are sorted by: kind, name, then a function's receiver type, qualified by
     /// its module (empty for a plain function), then its context type, qualified the same way
     /// (empty without one), then its receiver mode, so extensions sharing a name keep a fixed
@@ -1110,6 +1121,20 @@ fn reachable_definitions(
     found
 }
 
+/// The positions of an ABI's symbols by name, built the first time a name is looked up
+/// ([`FileAbi::symbols_named`]). It is derived from the symbols, so it takes no part in
+/// comparing two ABIs.
+#[derive(Debug, Clone, Default)]
+pub struct SymbolNames(std::sync::OnceLock<HashMap<String, Vec<u32>>>);
+
+impl PartialEq for SymbolNames {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SymbolNames {}
+
 /// The exported ABI boundary of a Prism source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileAbi {
@@ -1124,6 +1149,8 @@ pub struct FileAbi {
     pub in_library: bool,
     /// All exported (`public`, `internal` and `package`) symbols.
     pub symbols: Vec<ExportedSymbol>,
+    /// The symbols' positions by name ([`FileAbi::symbols_named`]).
+    pub names: SymbolNames,
     /// The definitions of the structs and enums reachable from the symbols, other than the
     /// file's own exported ones, sorted by module and name (D2 of `codegen-aggregates`).
     pub type_definitions: Vec<AbiTypeDefinition>,
@@ -1433,9 +1460,32 @@ impl FileAbi {
             module: module.to_string(),
             in_library,
             symbols,
+            names: SymbolNames::default(),
             type_definitions,
             abi_hash,
         })
+    }
+
+    /// The symbols declared under `name`, in the ABI's order: a function and the extensions
+    /// named like it, a struct and its companion value. One hash lookup, after an index of the
+    /// symbols built once per ABI, so that a file that takes a few names of a large ABI does
+    /// not walk it (D7 of `packages-and-imports`).
+    pub fn symbols_named<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a ExportedSymbol> {
+        let names = self.names.0.get_or_init(|| {
+            let mut names: HashMap<String, Vec<u32>> = HashMap::new();
+            for (position, symbol) in self.symbols.iter().enumerate() {
+                names
+                    .entry(symbol.name().to_string())
+                    .or_default()
+                    .push(position as u32);
+            }
+            names
+        });
+        names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|position| &self.symbols[*position as usize])
     }
 
     /// The ABI hash of `symbols` and `definitions`: every symbol in order, then every reachable

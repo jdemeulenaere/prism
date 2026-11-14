@@ -29,7 +29,7 @@ pub use members::MemberScope;
 #[cfg(any(test, feature = "test-support"))]
 pub use members::{test_library_imports, test_members};
 pub use prism_typed_tree::TypedFile;
-pub use scope::{Mutability, ScopeStack, Symbol, SymbolKind};
+pub use scope::{ImportLevel, Mutability, ScopeStack, Symbol, SymbolKind};
 pub use types::{
     type_from_abi, type_parameters_from_abi, NominalId, Type, TypeDef, TypeParameter,
     TypeRelations, BUILTIN_MODULE,

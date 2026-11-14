@@ -1,0 +1,5 @@
+package shop
+
+public struct Order { val price: Int }
+
+package fun Order.total(): Int = price

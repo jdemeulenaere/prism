@@ -426,36 +426,101 @@ impl Parser {
         })
     }
 
+    /// An import (D2 of `packages-and-imports`), its form told from its shape: a leading `/`
+    /// is a root-anchored import of segments separated by `/`; one segment alone is a sibling
+    /// import; two or more segments separated by dots are a package import, which may end in
+    /// `.*` or be followed by `as` and a name. `as` is a word of the language only there.
     fn parse_import_decl(&mut self) -> Result<ImportDecl, ParseError> {
         let start_span = self.expect(TokenKind::Import)?.span;
-        let mut is_root = false;
         let mut path = Vec::new();
 
-        // Check if leading slash for root-anchored import: import /core/fmt
-        if self.peek_kind() == &TokenKind::Slash {
+        // A leading slash anchors the import to the root: `import /core/fmt`.
+        let is_root = self.peek_kind() == &TokenKind::Slash;
+        if is_root {
             self.bump(); // '/'
-            is_root = true;
         }
 
         self.reject_relative_import_segment()?;
         let (first, mut end_span) = self.expect_ident()?;
         path.push(first);
 
-        // Either slash-separated (/core/fmt) or dot-separated (doo.util)
-        while self.peek_kind() == &TokenKind::Slash || self.peek_kind() == &TokenKind::Dot {
-            self.bump();
-            self.reject_relative_import_segment()?;
-            let (part, s) = self.expect_ident()?;
-            path.push(part);
-            end_span = s;
+        let mut kind = if is_root {
+            ImportKind::Root
+        } else {
+            ImportKind::Sibling
+        };
+        loop {
+            match self.peek_kind() {
+                TokenKind::Slash if is_root => {
+                    self.bump();
+                    self.reject_relative_import_segment()?;
+                    let (part, span) = self.expect_ident()?;
+                    path.push(part);
+                    end_span = span;
+                }
+                TokenKind::Dot if !is_root => {
+                    self.bump();
+                    if self.peek_kind() == &TokenKind::Star {
+                        end_span = self.bump().span;
+                        kind = ImportKind::Star;
+                        break;
+                    }
+                    self.reject_relative_import_segment()?;
+                    let (part, span) = self.expect_ident()?;
+                    path.push(part);
+                    end_span = span;
+                    kind = ImportKind::Package { alias: None };
+                }
+                TokenKind::Slash | TokenKind::Dot => {
+                    return Err(ParseError::new(
+                        "An import is a package import with dots ('import a.b.C'), or a root-anchored import with slashes ('import /a/b'); the two separators are not mixed",
+                        self.peek().span,
+                    ));
+                }
+                // `import a..b`: the lexer reads `..` as one token right after a segment.
+                TokenKind::DotDot => self.reject_relative_import_segment()?,
+                _ => break,
+            }
         }
-        if self.peek_kind() == &TokenKind::DotDot {
-            // `import a..b`: the lexer reads `..` as one token right after a segment.
-            self.reject_relative_import_segment()?;
+        match self.peek_kind() {
+            // `import a.b.*.c`, `import a.b.* as c`: nothing follows the star on its line.
+            TokenKind::Dot | TokenKind::Slash | TokenKind::Star if kind == ImportKind::Star => {
+                return Err(ParseError::new(
+                    "A star import ends at its '*', as in 'import a.b.*'",
+                    self.peek().span,
+                ));
+            }
+            TokenKind::Star => {
+                return Err(ParseError::new(
+                    "A star import names a package and ends in '.*', as in 'import a.b.*'",
+                    self.peek().span,
+                ));
+            }
+            TokenKind::Ident(word) if word == "as" && !self.peek().is_preceded_by_newline => {
+                let as_span = self.bump().span;
+                if !matches!(kind, ImportKind::Package { .. }) {
+                    return Err(ParseError::new(
+                        "Only a package import of one name takes an alias, as in 'import a.b.C as D'",
+                        as_span,
+                    ));
+                }
+                if self.peek().is_preceded_by_newline
+                    || !matches!(self.peek_kind(), TokenKind::Ident(_))
+                {
+                    return Err(ParseError::new(
+                        "Expected a name after 'as', as in 'import a.b.C as D'",
+                        as_span,
+                    ));
+                }
+                let (alias, span) = self.expect_ident()?;
+                end_span = span;
+                kind = ImportKind::Package { alias: Some(alias) };
+            }
+            _ => {}
         }
 
         Ok(ImportDecl {
-            is_root,
+            kind,
             path,
             span: start_span.merge(end_span),
         })

@@ -49,6 +49,28 @@ pub enum ResolveError {
     /// E1008: A workspace file declares the package `prism`, or one below it, which names the
     /// bundled library (D2 of `standard-library`).
     ReservedPackage { file: PathBuf, package: String },
+    /// E1009: Two files of a package declare one name that is not private (D17 of
+    /// `packages-and-imports`): a function, value or type, or an extension of one receiver
+    /// type name (`extension_of`) and context.
+    ConflictingPackageDeclarations {
+        name: String,
+        /// The package, with dots; empty for the root package.
+        package: String,
+        extension_of: Option<String>,
+        first: PathBuf,
+        second: PathBuf,
+    },
+    /// E1010: A package import or a star import names nothing (D2 of `packages-and-imports`):
+    /// no such package, no such name in it, or a name private to its file. `reason` says
+    /// which.
+    UnresolvedImport {
+        file: PathBuf,
+        /// The line and column of the import in `file`.
+        line: u32,
+        column: u32,
+        import_path: String,
+        reason: String,
+    },
     /// E1000: IO error during resolution.
     Io { path: PathBuf, message: String },
     /// E2xxx: Lexer or parser error in a file; the code comes from `error`. `source` is the
@@ -73,6 +95,8 @@ impl ResolveError {
             ResolveError::InvalidImportPath { .. } => "E1006",
             ResolveError::LibraryImportNotFound { .. } => "E1002",
             ResolveError::ReservedPackage { .. } => "E1008",
+            ResolveError::ConflictingPackageDeclarations { .. } => "E1009",
+            ResolveError::UnresolvedImport { .. } => "E1010",
             ResolveError::Io { .. } => "E1000",
             ResolveError::Parse { error, .. } => error.code,
         }
@@ -99,6 +123,9 @@ impl ResolveError {
             ResolveError::InvalidImportPath { .. } => {
                 Some("Use sibling import 'name' or root-anchored import '/path'.")
             }
+            ResolveError::ConflictingPackageDeclarations { .. } => Some(
+                "Rename one of the two, or make one private: the files of a package share its names.",
+            ),
             ResolveError::ReservedPackage { .. } => {
                 Some("Rename the package: the root package 'prism' names the bundled library.")
             }
@@ -215,6 +242,38 @@ impl fmt::Display for ResolveError {
                     package
                 )
             }
+            ResolveError::ConflictingPackageDeclarations {
+                name,
+                package,
+                extension_of,
+                first,
+                second,
+            } => {
+                write!(
+                    f,
+                    "{}: '{}' and '{}', files of {}, both declare {}",
+                    self.code(),
+                    first.display(),
+                    second.display(),
+                    package_name(package),
+                    declared_name(name, extension_of.as_deref())
+                )
+            }
+            ResolveError::UnresolvedImport {
+                file,
+                import_path,
+                reason,
+                ..
+            } => {
+                write!(
+                    f,
+                    "{}: Cannot resolve import '{}' in '{}': {}",
+                    self.code(),
+                    import_path,
+                    file.display(),
+                    reason
+                )
+            }
             ResolveError::Io { path, message } => {
                 write!(
                     f,
@@ -240,3 +299,21 @@ impl fmt::Display for ResolveError {
 }
 
 impl std::error::Error for ResolveError {}
+
+/// How a message names the package `package`, written with dots.
+pub fn package_name(package: &str) -> String {
+    if package.is_empty() {
+        "the root package".to_string()
+    } else {
+        format!("the package '{}'", package)
+    }
+}
+
+/// How a message names a declaration two files share: `'helper'`, or an extension by its
+/// receiver.
+pub fn declared_name(name: &str, extension_of: Option<&str>) -> String {
+    match extension_of {
+        Some(receiver) => format!("the extension '{}' of '{}'", name, receiver),
+        None => format!("'{}'", name),
+    }
+}

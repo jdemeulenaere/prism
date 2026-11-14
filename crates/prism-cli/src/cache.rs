@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 /// The version of the entry format and key derivation. A new version uses a new `v<N>`
 /// directory, so compilers of different versions never read each other's entries.
-pub const FORMAT_VERSION: u64 = 2;
+pub const FORMAT_VERSION: u64 = 3;
 
 /// The environment variable naming the cache directory, or `off` to disable the cache.
 pub const CACHE_VARIABLE: &str = "PRISM_CACHE";
@@ -63,6 +63,37 @@ impl EntryKind {
     }
 }
 
+/// One declaration a name of a file resolves to, as its check key covers it (D8 of
+/// `packages-and-imports`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputCandidate<'a> {
+    /// The level of the file's scope that gives the name, 1 to 4.
+    pub level: u8,
+    /// The kind of provider: a file of the bundled library, or one of the workspace.
+    pub in_library: bool,
+    /// The declaring unit: the file's module path.
+    pub unit: &'a str,
+    /// The name it is declared under there, which an aliased import renames.
+    pub declared: &'a str,
+    /// The declaring unit's ABI hash.
+    pub abi_hash: ContentHash,
+}
+
+/// What the check of a file reads of other files, which its key covers and nothing else does
+/// (D8 of `packages-and-imports`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckInputs<'a> {
+    /// Each name the file mentions that resolves, in name order, with its candidates in level
+    /// and path order. A name that resolves nowhere is not listed, so a declaration added
+    /// somewhere changes the key of the files that mention its name and have it in scope.
+    pub names: Vec<(&'a str, Vec<InputCandidate<'a>>)>,
+    /// The files of the file's root-anchored and sibling imports, in import order: module path
+    /// and ABI hash.
+    pub path_imports: Vec<(&'a str, ContentHash)>,
+    /// The ABI hashes of the member modules a workspace file sees without an import.
+    pub members: Vec<ContentHash>,
+}
+
 /// The keys of build cache entries for one compiler (D3 and D8 of `instance-cache`), apart from
 /// any cache directory: a watch session without a cache (`--no-cache`) decides what to check
 /// and compile again with the same keys (D9 of `hot-reload`).
@@ -86,19 +117,34 @@ impl CacheKeys {
     }
 
     /// The key of a file's check entry: the format version, the compiler, the file's module
-    /// path and exact source text, and its direct imports' ABI hashes in import order (D5 of
-    /// `abi-cache`, D3 of `instance-cache`).
-    pub fn check_key(
-        &self,
-        module: &str,
-        source: &str,
-        import_hashes: &[ContentHash],
-    ) -> ContentHash {
+    /// path and exact source text, and what its check reads of other files (D5 of `abi-cache`,
+    /// D3 of `instance-cache`, D8 of `packages-and-imports`): for each name it mentions that
+    /// resolves, in name order, the name and each of its candidates in level and path order;
+    /// then the files of its root-anchored and sibling imports, in import order; each with
+    /// its ABI hash, which covers no body.
+    pub fn check_key(&self, module: &str, source: &str, inputs: &CheckInputs) -> ContentHash {
         let mut hasher = self.hasher(EntryKind::Check);
         hasher.write_str(module);
         hasher.write_hash(&ContentHash::of(source.as_bytes()));
-        hasher.write_u64(import_hashes.len() as u64);
-        for hash in import_hashes {
+        hasher.write_u64(inputs.names.len() as u64);
+        for (name, candidates) in &inputs.names {
+            hasher.write_str(name);
+            hasher.write_u64(candidates.len() as u64);
+            for candidate in candidates {
+                hasher.write_u8(candidate.level);
+                hasher.write_u8(u8::from(candidate.in_library));
+                hasher.write_str(candidate.unit);
+                hasher.write_str(candidate.declared);
+                hasher.write_hash(&candidate.abi_hash);
+            }
+        }
+        hasher.write_u64(inputs.path_imports.len() as u64);
+        for (unit, hash) in &inputs.path_imports {
+            hasher.write_str(unit);
+            hasher.write_hash(hash);
+        }
+        hasher.write_u64(inputs.members.len() as u64);
+        for hash in &inputs.members {
             hasher.write_hash(hash);
         }
         hasher.finish()
@@ -197,13 +243,8 @@ impl BuildCache {
     }
 
     /// The key of a file's check entry ([`CacheKeys::check_key`]).
-    pub fn check_key(
-        &self,
-        module: &str,
-        source: &str,
-        import_hashes: &[ContentHash],
-    ) -> ContentHash {
-        self.keys.check_key(module, source, import_hashes)
+    pub fn check_key(&self, module: &str, source: &str, inputs: &CheckInputs) -> ContentHash {
+        self.keys.check_key(module, source, inputs)
     }
 
     /// The key of a record entry ([`CacheKeys::record_key`]).
@@ -587,7 +628,7 @@ mod tests {
     #[test]
     fn a_check_entry_round_trips() {
         let (directory, cache) = temporary_cache("round_trip");
-        let key = cache.check_key("app/main", "fun main() {}\n", &[ContentHash([1; 32])]);
+        let key = cache.check_key("app/main", "fun main() {}\n", &imports(&[[1; 32]]));
         assert_eq!(cache.read_check(&key), None);
         cache.write_check(&key, &summary());
         assert_eq!(cache.read_check(&key), Some(summary()));
@@ -598,7 +639,8 @@ mod tests {
             .starts_with(directory.join(format!("v{}", FORMAT_VERSION))));
         // The header stays readable text.
         let text = fs::read(cache.entry_path(&key)).unwrap();
-        assert!(text.starts_with(b"prism-cache 2\nkind check\nkey "));
+        let header = format!("prism-cache {}\nkind check\nkey ", FORMAT_VERSION);
+        assert!(text.starts_with(header.as_bytes()));
         fs::remove_dir_all(&directory).ok();
     }
 
@@ -656,7 +698,7 @@ mod tests {
     #[test]
     fn invalid_entries_are_misses() {
         let (directory, cache) = temporary_cache("invalid");
-        let key = cache.check_key("app/main", "", &[]);
+        let key = cache.check_key("app/main", "", &CheckInputs::default());
         cache.write_check(&key, &summary());
         let path = cache.entry_path(&key);
         let valid = fs::read(&path).unwrap();
@@ -669,7 +711,11 @@ mod tests {
         let mut flipped = valid.clone();
         flipped[body_start + 2] ^= 0x40;
         let other_version = text
-            .replacen("prism-cache 2", "prism-cache 1", 1)
+            .replacen(
+                &format!("prism-cache {}", FORMAT_VERSION),
+                &format!("prism-cache {}", FORMAT_VERSION - 1),
+                1,
+            )
             .into_bytes();
         let other_length = {
             let length = valid.len() - body_start - CHECKSUM_LINE_LENGTH;
@@ -733,7 +779,7 @@ mod tests {
         let (directory, _) = temporary_cache("unwritable");
         fs::write(&directory, "a regular file").unwrap();
         let cache = BuildCache::open(&directory, ContentHash([1; 32]));
-        let key = cache.check_key("app/main", "", &[]);
+        let key = cache.check_key("app/main", "", &CheckInputs::default());
         cache.write_check(&key, &summary());
         cache.write_code(EntryKind::Unit, &key, &[1]);
         cache.write_record(&key, &[1]);
@@ -748,14 +794,14 @@ mod tests {
     #[test]
     fn a_different_compiler_re_checks_everything() {
         let (directory, cache) = temporary_cache("compilers");
-        let key = cache.check_key("app/main", "fun main() {}\n", &[]);
+        let key = cache.check_key("app/main", "fun main() {}\n", &CheckInputs::default());
         cache.write_check(&key, &summary());
         for other_compiler in [
             identity_of("0.0.0", &ContentHash([8; 32])),
             identity_of("0.0.1", &ContentHash([7; 32])),
         ] {
             let other = BuildCache::open(&directory, other_compiler);
-            let other_key = other.check_key("app/main", "fun main() {}\n", &[]);
+            let other_key = other.check_key("app/main", "fun main() {}\n", &CheckInputs::default());
             assert_ne!(key, other_key);
             assert_eq!(other.read_check(&other_key), None);
             assert_ne!(cache.unit_key(&key, "t"), other.unit_key(&key, "t"));
@@ -768,26 +814,79 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
     }
 
+    /// The inputs of a file whose path imports have the ABI hashes `hashes`.
+    fn imports(hashes: &[[u8; 32]]) -> CheckInputs<'static> {
+        CheckInputs {
+            path_imports: hashes
+                .iter()
+                .map(|hash| ("lib/text", ContentHash(*hash)))
+                .collect(),
+            ..CheckInputs::default()
+        }
+    }
+
+    /// The inputs of a file that mentions `name`, declared under `declared` by `unit`, whose
+    /// ABI hash is `hash`, at `level`.
+    fn named(
+        name: &'static str,
+        level: u8,
+        unit: &'static str,
+        declared: &'static str,
+        hash: u8,
+    ) -> CheckInputs<'static> {
+        CheckInputs {
+            names: vec![(
+                name,
+                vec![InputCandidate {
+                    level,
+                    in_library: false,
+                    unit,
+                    declared,
+                    abi_hash: ContentHash([hash; 32]),
+                }],
+            )],
+            ..CheckInputs::default()
+        }
+    }
+
     #[test]
     fn keys_cover_every_input() {
         let (_, cache) = temporary_cache("keys");
-        let base = cache.check_key("app/main", "a", &[ContentHash([1; 32])]);
-        assert_eq!(
-            base,
-            cache.check_key("app/main", "a", &[ContentHash([1; 32])])
-        );
+        let base = cache.check_key("app/main", "a", &imports(&[[1; 32]]));
+        assert_eq!(base, cache.check_key("app/main", "a", &imports(&[[1; 32]])));
         for other in [
-            cache.check_key("app/other", "a", &[ContentHash([1; 32])]),
-            cache.check_key("app/main", "b", &[ContentHash([1; 32])]),
-            cache.check_key("app/main", "a", &[ContentHash([2; 32])]),
-            cache.check_key("app/main", "a", &[]),
-            cache.check_key(
-                "app/main",
-                "a",
-                &[ContentHash([1; 32]), ContentHash([1; 32])],
-            ),
+            cache.check_key("app/other", "a", &imports(&[[1; 32]])),
+            cache.check_key("app/main", "b", &imports(&[[1; 32]])),
+            cache.check_key("app/main", "a", &imports(&[[2; 32]])),
+            cache.check_key("app/main", "a", &CheckInputs::default()),
+            cache.check_key("app/main", "a", &imports(&[[1; 32], [1; 32]])),
         ] {
             assert_ne!(base, other);
+        }
+        // build-cache: "Check Keys Name What Each Mentioned Name Resolves To": the name, and
+        // each candidate's level, provider kind, declaring unit, declared name and ABI hash.
+        let resolved = named("helper", 2, "app/util", "helper", 1);
+        let key = cache.check_key("app/main", "a", &resolved);
+        assert_eq!(key, cache.check_key("app/main", "a", &resolved));
+        let mut library = resolved.clone();
+        library.names[0].1[0].in_library = true;
+        let mut two = resolved.clone();
+        let again = two.names[0].1[0].clone();
+        two.names[0].1.push(again);
+        let mut member = resolved.clone();
+        member.members.push(ContentHash([1; 32]));
+        for other in [
+            CheckInputs::default(),
+            named("other", 2, "app/util", "helper", 1),
+            named("helper", 3, "app/util", "helper", 1),
+            named("helper", 2, "app/other", "helper", 1),
+            named("helper", 2, "app/util", "renamed", 1),
+            named("helper", 2, "app/util", "helper", 2),
+            library,
+            two,
+            member,
+        ] {
+            assert_ne!(key, cache.check_key("app/main", "a", &other));
         }
 
         let unit = cache.unit_key(&base, "aarch64 flags");

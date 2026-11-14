@@ -1,0 +1,4 @@
+// expect: E2001
+import a.*.b
+
+fun main() {}

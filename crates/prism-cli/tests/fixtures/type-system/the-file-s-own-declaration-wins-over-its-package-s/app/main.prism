@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+
+import /prism/core
+
+fun label(): Int = 3
+
+fun main() {
+    println(label())
+}

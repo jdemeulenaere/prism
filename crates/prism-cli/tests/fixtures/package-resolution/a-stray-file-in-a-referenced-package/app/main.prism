@@ -1,0 +1,4 @@
+// expect: E1003
+package app
+
+fun main() {}

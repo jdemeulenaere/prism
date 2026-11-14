@@ -19,6 +19,13 @@ A name that no local scope declares MUST resolve in the first of these levels th
 - **WHEN** `a/lib.prism` and `b/lib.prism` each declare `public fun helper(): Int = 1`, and a file declares `import a.*`, `import b.*` and `fun f(): Int = helper()`
 - **THEN** the type checker emits `E4012` naming `a/lib` and `b/lib`, and the file typechecks when `helper` is never used
 
+### Requirement: Variants Are Named Through Their Enum
+The bare name of a variant MUST be in scope only in the file that declares its enum and in a file that imports that file by a root-anchored or sibling import. Anywhere else a variant MUST be written `Enum.Variant`, its enum being in scope as any type name is; a `when` pattern over a value of the enum MUST still accept its bare variant names.
+
+#### Scenario: A variant of an enum of another file of the package
+- **WHEN** `app/colors.prism` declares `package app`, `package enum Color : Copy { Red, Green }` and `package fun pick(): Color = Color.Green`, and `app/main.prism`, of the same package and with no import, declares `val c: Color = Color.Red` and `when (pick()) { Red -> 3; Green -> 4 }`, or declares `fun f(): Color = Red`, or declares that `f` after `import colors`
+- **THEN** the first typechecks, the second is rejected with `E4001` for `Red`, and the third typechecks, the sibling import bringing every name of its file
+
 ### Requirement: Internal Visibility
 A declaration or field marked `internal` MUST be visible in every file of the workspace when a workspace file declares it, and in every file of the bundled library when a library file does, whatever their packages; a use from the other side MUST be `E4007`. It MUST be exported as a `public` one is: in the ABI and its hash, with its types written (`E3001`).
 

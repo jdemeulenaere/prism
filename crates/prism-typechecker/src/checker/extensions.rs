@@ -44,6 +44,10 @@ pub(crate) struct Extension {
     /// Whether the extension is declared `operator`, so operator syntax may call it (D1 of
     /// `operator-conventions`).
     pub(crate) is_operator: bool,
+    /// The name the extension is declared under, when an aliased import gives it another one
+    /// in this file (`import a.b.shout as yell`): its path is the declared one (D2 of
+    /// `packages-and-imports`). `None` for every other extension.
+    pub(crate) alias_of: Option<String>,
 }
 
 /// The extensions of one receiver type constructor and name in one layer (the file's own, the
@@ -100,8 +104,9 @@ impl ExtensionsOfName {
 }
 
 impl Extension {
-    /// The extension's declaration path.
+    /// The extension's declaration path, when it is called or read under the name `name`.
     pub(super) fn path(&self, name: &str) -> DeclarationPath {
+        let name = self.alias_of.as_deref().unwrap_or(name);
         let name = operator_declarations::extension_name(
             name.trim_end_matches(operator_declarations::MUTABLE_ACCESSOR_SUFFIX),
             self.mode,
@@ -187,20 +192,36 @@ pub(super) enum ContextSource {
 }
 
 impl TypeChecker {
-    /// The extension named `name` on receiver type `receiver` visible in this file: its own one,
-    /// which shadows imported ones, else the single import exporting one.
+    /// The extension named `name` on receiver type `receiver` visible in this file: the one of
+    /// the first layer of [`Self::extension_layer`] that declares one, the file's own
+    /// shadowing those of its package and of its star, path and default imports.
     /// Within the first of these layers that declares an extension of the key, the one whose
     /// context is a candidate of the current context is chosen, else the one without a context
     /// (D8 of `receiver-lambdas`).
     pub(super) fn find_extension(&self, receiver: &Type, name: &str) -> ExtensionLookup {
         let key = (ReceiverKey::of(receiver), name.to_string());
-        if let Some(extensions) = self.own_extensions.get(&key) {
-            return self.choose_by_context(extensions, true);
-        }
-        match self.imported_extensions.get(&key) {
-            Some(extensions) => self.choose_by_context(extensions, false),
+        match self.extension_layer(&key) {
+            Some((extensions, own)) => self.choose_by_context(extensions, own),
             None => ExtensionLookup::None,
         }
+    }
+
+    /// The first layer that declares an extension of `key`, and whether it is the file's own:
+    /// the file's package imports of the name, the file itself, then its package, its star
+    /// and path imports and the default imports (D3 of `packages-and-imports`). One hash
+    /// lookup per layer.
+    fn extension_layer(&self, key: &(ReceiverKey, String)) -> Option<(&ExtensionsOfName, bool)> {
+        let (explicit, others) = self.imported_extensions.split_at(1);
+        if let Some(extensions) = explicit[0].get(key) {
+            return Some((extensions, false));
+        }
+        if let Some(extensions) = self.own_extensions.get(key) {
+            return Some((extensions, true));
+        }
+        others
+            .iter()
+            .find_map(|level| level.get(key))
+            .map(|extensions| (extensions, false))
     }
 
     /// The context of the current position, for `E4034`: what its candidates are, or that it
@@ -366,10 +387,8 @@ impl TypeChecker {
     /// it, and a call calls the value read (D6 of `core-library-in-prism`).
     pub(super) fn names_extension_property(&self, reached: &Type, member: &str) -> bool {
         let key = (ReceiverKey::of(reached), member.to_string());
-        self.own_extensions
-            .get(&key)
-            .or_else(|| self.imported_extensions.get(&key))
-            .is_some_and(|extensions| {
+        self.extension_layer(&key)
+            .is_some_and(|(extensions, _)| {
                 extensions
                     .by_context
                     .values()
