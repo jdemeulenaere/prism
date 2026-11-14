@@ -118,3 +118,7 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **Observation records in the allocation check** (D9): the runtime's live observation records are reported where state cells were, and a value kept for readers is dropped by its compositions' next pass or their disposal, so a program that disposes its compositions leaves none.
+
+Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 of `docs/decision-log.md`: where Prism spelled something differently from Kotlin for no gain it takes Kotlin's spelling, and the old spellings stay accepted until `old-surface-removal`; decided while proposing, implementing and reviewing the change):
+
+- **A constant runs as the top-level value it is** (D9): initialized on first read and read through its storage by every file, never compiled into its readers, so editing one recompiles no dependent.

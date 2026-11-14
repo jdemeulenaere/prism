@@ -38,3 +38,7 @@ Decisions from `escaping-closures` (planned autonomously, revised for compile sp
 Decisions from `explicit-library` (planned and implemented on 2026-10-20, and logged in `docs/decisions-for-review.md`):
 
 - **Import help, not new codes** (D8, D15). A missing library import is an unresolved name (`E4001`) or member (`E4006`) like any other, so it keeps those codes and gains a help line naming the import, filled by the driver from a library index built only on that error path. A library type named in an annotation without its import is `E4001` under a new kind, `UnresolvedTypeName`, because it was accepted as an opaque type before; the kind will also serve when every unknown type name is rejected. Rejected: a dedicated "missing library import" code, which would make the code depend on whether the library happens to declare the name.
+
+Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 of `docs/decision-log.md`: where Prism spelled something differently from Kotlin for no gain it takes Kotlin's spelling, and the old spellings stay accepted until `old-surface-removal`; decided while proposing, implementing and reviewing the change):
+
+- **One new code** (D8, D9, D10): `E4038` for a `const val` that holds no constant. An unknown annotation reuses `E4001`, an increment of another type `E4002`, and the value of an increment of a computed target `E4003`.

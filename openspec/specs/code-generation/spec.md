@@ -158,7 +158,7 @@ A generic struct or enum used at concrete type arguments outside a generic body 
 
 #### Scenario: A generic struct at concrete types
 - **WHEN** `struct Pair<A, B>(val a: A, val b: B)` is declared and `fun main() { val p = Pair(1, true); println(p.b) }` runs
-- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Bool>` with size 16, `a` at 0 and `b` at 8, and the program prints `true`
+- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Boolean>` with size 16, `a` at 0 and `b` at 8, and the program prints `true`
 
 ### Requirement: Layouts of Types From Modules Not Imported
 A file MUST lay out every value it can hold, including values of private types and of types defined in modules it does not import, from its own declarations and the ABIs of its direct imports alone.

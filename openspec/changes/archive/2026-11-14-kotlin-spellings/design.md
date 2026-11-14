@@ -165,3 +165,20 @@ One line for the orchestrator, since it changes what users read: **the compiler 
 - [`Type::annotations` on every type node costs memory] → 24 bytes per written type; the timing suite's parse shapes guard it.
 - [The unit expression of D10 reaching a place that does not know it] → it resolves as the `Int` literal `1` anywhere else, so the worst case is today's `E4002` wording for a `Double`.
 - [A lexer that lexes inside itself] → bounded by the argument's length, one level deep (an annotation inside an annotation's arguments is plain text to the outer one).
+
+## Review (2026-11-14)
+
+A fresh reviewer probed the change with about 200 small programs before archiving it. Fixed, each with its tests:
+
+- **The lexer overflowed its stack on nested annotations.** D4's lexer read an annotation met inside an argument list by calling itself, so the risk noted above ("one level deep") did not hold: 100,000 annotations nested in one another's arguments aborted `prism check`. An annotation inside a list is now its name alone, and its own list is counted with the outer list's brackets: a loop, and the text copied once. *Rejected:* a depth limit like the parser's 256 (a second limit to document, for text that is never parsed).
+- **An error inside an argument list was reported at the annotation.** A string or a comment left open inside a list is now reported where it is; a list left open is still reported at its `@`.
+- **A postfix increment read its target twice** when it was written through a setter or a `set` operator (D10). It now writes the value it read plus the unit, so the getter or `get` runs once, as in Kotlin. A prefix operator still writes and then reads its target again for its value, which is what Kotlin's first compiler did; Kotlin's specification gives the value written. The two differ only for a setter that does not store what it is given, and the question returns with `inc` in packet 13.
+- **A scenario of the `standard-library` delta was stale.** The MODIFIED block of "Annotation Rules in the Library" carried an older THEN for "A default content of a function driving a composition" (`E4029`); the main spec and the fixture say the declaration typechecks. The delta was corrected before the sync.
+
+Confirmed and left as they are:
+
+- The 89 blessed snapshots were compared mechanically: 223 changed lines, each differing only by `Bool` to `Boolean`, a `compose` type prefix to `@Composable`, or the wording of `E4008` and `E6003`.
+- The whole `compile_timing` suite ran with `PRISM_ASSERT_TIMING=1`. Two shapes failed in the full run while another build loaded the machine (`field-visibility` and `kotlin-spellings`, every stage of their largest size about twice as slow) and passed when rerun alone: `kotlin-spellings` lexes in 0.6, 2.4 and 9.5 ms and grows at most x5.8 per x4 in any stage.
+- Hot reload between the two spellings keeps remembered state; a file rewritten from `compose fun` to `@Composable fun` keeps its ABI hash, and its importers are reused from the cache. Editing a constant's initializer rechecks its file only.
+- An increment whose value is used binds an index only when it is not a name or a literal, so a name that is a property with a getter is read by each use of the index. Compound assignment through `set` moves an index that is not `Copy` (`m[key] += 1`), and so does an increment. Both wait for the memory model and packet 13.
+- `struct Boolean`, like `struct Int`, is accepted and then hidden by the built-in type wherever a type is written. Only `Heap`, `List` and `Rc` are reserved for declarations today; the rule for the other built-in names is packet 4's.

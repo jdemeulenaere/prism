@@ -505,7 +505,7 @@ In an instance where a type parameter `T` has a nullable argument, `T?` is that 
 
 #### Scenario: Dumping the instances of a program
 - **WHEN** `lib/box.prism` declares `public fun <T> keep(x: T): T = x`, and `app/main.prism` imports `/lib/box` and declares `fun main() { println(keep(1)); println(keep(true)) }`
-- **THEN** `prism dump-mir --instances app/main.prism` prints the bodies `fun lib/box::keep<Bool>(_1: Bool): Bool` and then `fun lib/box::keep<Int>(_1: Int): Int`, the same text on every run, and exits with status 0
+- **THEN** `prism dump-mir --instances app/main.prism` prints the bodies `fun lib/box::keep<Boolean>(_1: Boolean): Boolean` and then `fun lib/box::keep<Int>(_1: Int): Int`, the same text on every run, and exits with status 0
 
 ### Requirement: Function Names and Variant Constructors as Values Are Adapter Closures
 A top-level function or a variant constructor read as a value MUST be lowered as a closure without captures, the next closure of the enclosing body. Its arguments MUST have the parameter types of the value's function type, and its body MUST call the function, or build the variant, with each argument converted to the declared parameter type, returning the result converted to the value's result type. MIR MUST hold no other function value.
@@ -646,7 +646,7 @@ A generic composable MUST be composed once, in its polymorphic MIR, and its reco
 
 #### Scenario: Instances of a generic composable
 - **WHEN** `compose fun <T : Copy> Show(x: T) { }` is declared and `fun main() { val c = composition { Show(1); Show(true) } }` runs through `prism dump-mir --instances main.prism`
-- **THEN** it prints `main::Show<Bool>` and `main::Show<Int>`, each keeping its argument in a slot of its own type argument, each with its restart closure
+- **THEN** it prints `main::Show<Boolean>` and `main::Show<Int>`, each keeping its argument in a slot of its own type argument, each with its restart closure
 
 ### Requirement: Composed MIR Marks Remember Windows and Side Effects
 In composed MIR, the calculation of a `remember` that misses its slot MUST run between a `begin_remember` and an `end_remember` composer operation, the end after the result's slot is written, and `remember` of a non-`Copy` type MUST give a shared reference to the slot's value. A call of `SideEffect` MUST be a call of its declaration, which queues the effect through the compose runtime.

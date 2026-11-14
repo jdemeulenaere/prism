@@ -219,6 +219,12 @@ Follow-ups of `payload-patterns`:
 - [x] Report `E4014`, with the import to add, when an annotation names a type known only through an import's signature; such a name is currently an opaque type, so its first member access reports `E4006` (follow-up from `typechecker-soundness`, D9). Decided and done in `shadowing-and-import-paths`.
 - [ ] A warnings channel for diagnostics that are not errors, such as `?:` on a non-nullable left side; Prism reports only errors today (non-goal of `typechecker-soundness`).
 
+Follow-ups of `kotlin-spellings` (the packets of [`docs/design/surface.md`](docs/design/surface.md) §8 hold the planned ones: annotation classes, imports of annotations, `inc` and `dec`, the old spellings' removal):
+- [ ] More of Compose's annotations in the ignored set, if the ports need them before annotation classes exist: `@ReadOnlyComposable` and `@NonRestartableComposable`, and opt-in markers written as annotations (`@ExperimentalMaterial3Api`), are `E4001` today. Also an annotation before a loop or an assignment (`@Suppress("x") for (...)`), `E2001` today (D5).
+- [ ] The value of `++c.p` through a setter: Prism writes and then reads `p` again, as Kotlin's first compiler did, where Kotlin's specification gives the value written; decide with `inc` and `dec` (packet 13). With it, bind an index that is a name when that name is a property with a getter, which a used increment reads at each use of the index today (found by the review).
+- [ ] Decide whether a struct, enum, function or `val` may take the name of a built-in type other than `Heap`, `List` and `Rc`: `struct Boolean` and `struct Int` are accepted and then hidden by the built-in type wherever a type is written (found by the review; packet 4 moves the built-in names into packages).
+- [ ] Type-check a name declared many times in one scope in linear time: 16,000 lines `val x = 1` in one body take 2.4 s in the type checker and 100,000 take minutes, where distinct names take 0.02 s (found by the review of `kotlin-spellings`, older than it; a `compile_timing` shape with it).
+
 ---
 
 ## Phase 3: Tier 1 Native Execution & Hot Reload (Cranelift JIT)
@@ -595,7 +601,7 @@ Follow-ups of `library-state`:
 - [ ] `val c = build(s.value, tick)` with `fun build(v: &T, ...): Composition` is `E5006`: an argument's access ends with its statement even when the binding it initializes holds a keeper that borrows it; keep such accesses for the binding's block, as a returned reference's are (found in the review of `library-state`).
 
 Follow-ups of `examples-with-model-objects`:
-- [ ] Model objects closer to Kotlin's classes, for the user (D6): field types inferred from their defaults (`val count = mutableStateOf(0)` is `E2001`), methods declared in the struct body (`fun inc()` there is `E2001`), and `++`/`--` (reserved and rejected since `compound-assignment`); delegated properties are the C3 item above.
+- [ ] Model objects closer to Kotlin's classes, for the user (D6): field types inferred from their defaults (`val count = mutableStateOf(0)` is `E2001`), methods declared in the struct body (`fun inc()` there is `E2001`); delegated properties are the C3 item above. `++` and `--` are done in `kotlin-spellings`.
 - [ ] New example apps (non-goal of the change).
 
 Follow-ups of `pool-allocator`:

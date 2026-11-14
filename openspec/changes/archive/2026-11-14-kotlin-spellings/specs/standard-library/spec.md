@@ -22,7 +22,7 @@ In a library module, one of the library's annotations on a kind of declaration i
 
 #### Scenario: A default content of a function driving a composition
 - **WHEN** a library test module declares `@DrivesComposition public fun drive(content: compose () -> Unit = { }): Unit {}`
-- **THEN** the type checker emits `E4029`, saying that a function that drives a composition cannot have a default content: the default would be composed where the call is written
+- **THEN** the declaration typechecks: the default content is an owned function value, moved like an argument
 
 ## ADDED Requirements
 

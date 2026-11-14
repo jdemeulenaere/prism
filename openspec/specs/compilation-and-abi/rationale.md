@@ -107,3 +107,7 @@ Decisions from `writable-extension-properties` (C9, agreed with the user on 2026
 Decisions from `library-state` (C9's sixth packet, user direction 2026-10-21 in `docs/milestone-2-review-notes.md`: "I just want `MutableState` to be in a pure separate library that the compiler isn't aware of"; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **Annotations in the ABI** (D6, D7, D13). `@TrackCaller` and `@ObservableRead` are flags of a function's or property's ABI entry and `@Embedded` the embedded field's index in a struct's entry, all covered by the hash, so callers decide hidden arguments and durability from the ABI alone. Compile-time cost: one flag per call.
+
+Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 of `docs/decision-log.md`: where Prism spelled something differently from Kotlin for no gain it takes Kotlin's spelling, and the old spellings stay accepted until `old-surface-removal`; decided while proposing, implementing and reviewing the change):
+
+- **Spellings and ignored annotations are outside the ABI; constness and composable getters inside** (D1, D7, D9). `const` and `compose_getter` are hashed only when set, so every other entry keeps the hash it had. A constant's initializer is in no hash: other files read its storage, and editing it rechecks its own file only.

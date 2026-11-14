@@ -205,7 +205,7 @@ A call whose callee is a value whose type, after its `&`, `&mut` and `Heap<T>` l
 
 #### Scenario: A missing part of the protocol
 - **WHEN** `struct Bag { var items: List<Int> }` and `operator fun Bag.iterator(): Int = 0` are declared and `fun f(b: &Bag) { for (x in b) {} }` is checked
-- **THEN** the type checker emits `E4002` at `b`, saying that iterating a `Bag` needs `operator fun Bag.hasNext(cursor: &Int): Bool` and `operator fun Bag.next(cursor: &mut Int)`
+- **THEN** the type checker emits `E4002` at `b`, saying that iterating a `Bag` needs `operator fun Bag.hasNext(cursor: &Int): Boolean` and `operator fun Bag.next(cursor: &mut Int)`
 
 ### Requirement: Loop Variables Are What next Returns
 The loop variable MUST be a fresh immutable binding of `next`'s result type in each iteration: a `&E` borrows an element, a value is owned and dropped at the end of the iteration. Iterating a `&mut` iterable (`for (x in &mut y)`, or `y` of a `&mut` type, as for lists) MUST call a `mut` `next` returning `&mut E`, a second `next` of the receiver; with none, a written `&mut y` MUST be `E4003`, naming it, and a `y` of a `&mut` type iterates shared. The cursor MUST be dropped when the loop ends.

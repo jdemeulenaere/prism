@@ -49,7 +49,7 @@ The language MUST guarantee memory safety through single-owner value semantics a
 - **THEN** it is freed deterministically with zero GC pauses and zero reference-counter increments or decrements
 
 ### Requirement: First-Class Compose Primitives and Native Hot Reload
-The language and runtime MUST provide native support for declarative UI via the `compose` keyword and state objects (`MutableState<T>`), ordinary library values owned like any value, whose observation the compose runtime keeps through ordinary entry points; the compiler MUST know nothing of state.
+The language and runtime MUST provide native support for declarative UI via composable functions, declared `@Composable fun` as in Kotlin (`compose fun`, the earlier spelling, means the same until it is removed), and state objects (`MutableState<T>`), ordinary library values owned like any value, whose observation the compose runtime keeps through ordinary entry points; the compiler MUST know nothing of state.
 
 #### Scenario: Hot reload function pointer swapping
 - **WHEN** a composable function body is edited during development

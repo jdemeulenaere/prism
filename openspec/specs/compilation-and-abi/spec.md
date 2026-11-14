@@ -389,7 +389,7 @@ Phase 1 MUST extract and hash a library module's ABI as a workspace file's, from
 
 #### Scenario: The ABI of a library module
 - **WHEN** the ABI of `/prism/core` is extracted
-- **THEN** it holds `public intrinsic mut fun <T> List<T>.add(element: T): Unit`, `public intrinsic val <T> List<T>.size: Int`, the ordinary `public fun <T> List<T>.isEmpty(): Bool` and the property `public val <T> List<T>.indices: Range`, and changing an entry from intrinsic to ordinary changes the module's ABI hash
+- **THEN** it holds `public intrinsic mut fun <T> List<T>.add(element: T): Unit`, `public intrinsic val <T> List<T>.size: Int`, the ordinary `public fun <T> List<T>.isEmpty(): Boolean` and the property `public val <T> List<T>.indices: Range`, and changing an entry from intrinsic to ordinary changes the module's ABI hash
 
 #### Scenario: Editing a getter recompiles nothing downstream
 - **WHEN** `lib/geo.prism` exports `public struct Box : Copy { val w: Int }` and `public val Box.twice: Int get() = w * 2`, `app/main.prism` imports `/lib/geo` and prints `Box(3).twice`, the program has been run, and the getter's body becomes `w + w + 1`
@@ -490,7 +490,7 @@ Each file's summary MUST request the drop hook instance of every generic type wi
 
 #### Scenario: A hook instance requested inside a generic
 - **WHEN** `app/main.prism` declares `struct Owned<T>(val v: T)`, `operator mut fun <T> Owned<T>.drop() { println("drop owned") }`, `fun <T> wrap(x: T) { val o = Owned(x) }` and `fun main() { wrap(true) }`
-- **THEN** `prism check --explain-cache app/main.prism` lists `  instantiate app/main::wrap<Bool>` and `  instantiate app/main::Owned.drop<Bool>`, and running it prints `drop owned`
+- **THEN** `prism check --explain-cache app/main.prism` lists `  instantiate app/main::wrap<Boolean>` and `  instantiate app/main::Owned.drop<Boolean>`, and running it prints `drop owned`
 
 #### Scenario: Hook requests join the polymorphic recursion check
 - **WHEN** `app/main.prism` declares `struct Owned<T>(val v: T)`, `operator mut fun <T> Owned<T>.drop() { val deeper = Owned(listOf<T>()) }` and `fun main() { val o = Owned(1) }`, and `prism check app/main.prism` runs
@@ -535,3 +535,25 @@ An exported function or property accessor annotated `@TrackCaller` MUST record i
 #### Scenario: Adding caller tracking changes the ABI
 - **WHEN** a library test module's exported `public fun f(): Int` gains `@TrackCaller`
 - **THEN** the module's ABI hash changes, and `prism abi` prints `@TrackCaller` before the declaration
+
+### Requirement: Spellings Stay Out of the ABI
+A file's ABI and its ABI hash MUST NOT depend on which accepted spelling the file uses, `@Composable` or `compose`, `Boolean` or `Bool`, nor on the annotations the compiler ignores and their arguments (`standard-library`). An ABI's text MUST print types in Kotlin's spelling (`Boolean`, `@Composable () -> Unit`).
+
+#### Scenario: Two spellings, one ABI hash
+- **WHEN** one file exports `@Composable public fun Row(on: Boolean, content: @Composable RowScope.() -> Unit) { }` with `public struct RowScope : Copy {}`, and another the same declarations written `public compose fun Row(on: Bool, content: compose RowScope.() -> Unit) { }`
+- **THEN** the two files have the same ABI hash
+
+#### Scenario: Ignored annotations are no part of the ABI
+- **WHEN** `public fun area(w: Int, h: Int): Int = w * h` gains `@Deprecated("Use size")` and `@Suppress("unused")`, and its parameter `w` gains `@Suppress("x")`
+- **THEN** the file's ABI hash is unchanged
+
+### Requirement: Constants and Composable Getters in the ABI
+The entry of an exported `const val` MUST record that it is constant, and the entry of an exported extension property that its getter is composable. The ABI hash MUST cover both, and an entry that is neither MUST keep the hash it had.
+
+#### Scenario: Constness changes the ABI hash
+- **WHEN** `public val Limit: Int = 30` becomes `public const val Limit: Int = 30`
+- **THEN** the file's ABI hash changes, and editing the constant's initializer afterwards does not change it
+
+#### Scenario: A composable getter changes the ABI hash
+- **WHEN** `public val Theme.accent: Int get() = base` becomes `public val Theme.accent: Int @Composable get() = base`
+- **THEN** the file's ABI hash changes, and an importer reading `theme.accent` outside a composable context reports `E4008`
