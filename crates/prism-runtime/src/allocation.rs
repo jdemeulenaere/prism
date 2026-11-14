@@ -884,15 +884,25 @@ mod tests {
     fn the_quarantine_is_bounded() {
         let _lock = test_lock();
         start_tracking(true);
-        let chunks = pool::chunk_bytes();
-        for _ in 0..5000 {
-            let pointer = prism_rt_allocate(64, 8);
-            // SAFETY: allocated above with this size and alignment.
-            unsafe { prism_rt_free(pointer, 64, 8) };
-        }
-        let obtained = pool::chunk_bytes() - chunks;
+        // The pool's chunk count is the process's: the tests of this binary that allocate
+        // without the lock (the pool's own, the strings') take chunks at the same time, which
+        // can only add to what a round sees. The bound holds for the quietest of a few rounds;
+        // without it one round alone would take 320 KiB.
+        const ROUNDS: u64 = 4;
+        let obtained = (0..ROUNDS)
+            .map(|_| {
+                let chunks = pool::chunk_bytes();
+                for _ in 0..5000 {
+                    let pointer = prism_rt_allocate(64, 8);
+                    // SAFETY: allocated above with this size and alignment.
+                    unsafe { prism_rt_free(pointer, 64, 8) };
+                }
+                pool::chunk_bytes() - chunks
+            })
+            .min()
+            .unwrap();
         assert!(obtained <= 128 * 1024, "{} bytes of chunks", obtained);
-        assert_eq!(allocation_statistics().allocations_made, 5000);
+        assert_eq!(allocation_statistics().allocations_made, 5000 * ROUNDS);
         assert_eq!(allocation_statistics().live_allocations, 0);
         assert_eq!(finish_tracking(), None);
         // An allocation larger than the quarantine is freed at once, and one that fills it
