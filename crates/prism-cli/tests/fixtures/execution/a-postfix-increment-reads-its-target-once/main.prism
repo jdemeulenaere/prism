@@ -1,0 +1,37 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Counter { var count: Int }
+
+var Counter.twice: Int
+    get() {
+        println("get")
+        return count * 2
+    }
+    set(value) {
+        println("set $value")
+        count = value / 2
+    }
+
+struct Row { var cells: List<Int> }
+
+operator fun Row.get(index: Int): Int {
+    println("get")
+    return cells[index]
+}
+
+operator fun Row.set(index: Int, value: Int) {
+    println("set $value")
+    cells[index] = value
+}
+
+fun main() {
+    val c = Counter(1)
+    val a = c.twice++
+    val row = Row(listOf(5))
+    val b = row[0]++
+    val d = ++c.twice
+    println("$a $b $d")
+}

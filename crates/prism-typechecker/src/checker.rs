@@ -6636,7 +6636,7 @@ impl TypeChecker {
             let reported = self.errors.len();
             statements.push(self.check_statement(&read));
             let read_errors = self.errors.split_off(reported);
-            statements.push(self.check_increment(&stable, decrement, span));
+            statements.push(self.check_increment_from(&stable, &name, decrement, span));
             if self.errors.len() == reported {
                 self.errors.extend(read_errors);
             }
@@ -6654,6 +6654,57 @@ impl TypeChecker {
             close_brace: span,
         };
         self.add(kind, ty, span)
+    }
+
+    /// The change of a postfix increment or decrement of `target` whose value before it is
+    /// held by the local `old`. A target written through a setter or a `set` operator is
+    /// written `old + unit`, so that its getter or its `get`, which gave `old`, runs once, as
+    /// in Kotlin; any other target is a place, changed by its compound assignment.
+    fn check_increment_from(
+        &mut self,
+        target: &Expr,
+        old: &str,
+        decrement: bool,
+        span: Span,
+    ) -> StatementId {
+        if let Some(field) = self.implicit_this_field(target) {
+            return self.check_increment_from(&field, old, decrement, span);
+        }
+        let operand = |name: &str| Box::new(Expr::new(ExprKind::Ident(name.to_string()), span));
+        let changed = Expr::new(
+            ExprKind::Binary {
+                op: if decrement {
+                    BinaryOp::Sub
+                } else {
+                    BinaryOp::Add
+                },
+                left: operand(old),
+                right: operand(INCREMENT_UNIT),
+            },
+            span,
+        );
+        let spelled = prism_ast::ExprKind::increment_operator(decrement);
+        let outer = self.increment_operator.replace(spelled);
+        let written = match &target.kind {
+            ExprKind::Index {
+                target: indexed,
+                indices,
+            } => self.check_indexed_set(indexed, indices, None, &changed, span),
+            ExprKind::MemberAccess {
+                target: base,
+                member,
+                is_safe_nav: false,
+            } => self.check_property_write(base, member, None, &changed, span),
+            _ => None,
+        };
+        self.increment_operator = outer;
+        match written {
+            Some(statement) => {
+                self.preinferred_places.clear();
+                statement
+            }
+            None => self.check_increment(target, decrement, span),
+        }
     }
 
     /// The target of an increment whose value is used, in a form that reads the same place

@@ -1,0 +1,39 @@
+module main
+struct main::Counter @2:1
+  field 0 var count: Int
+fun main::Counter.twice(this): Int @4:1
+  local %0 this: &Counter (receiver)
+  binary *: Int @5:13
+    field 0 count: Int @5:13
+      deref: Counter @5:13
+        local %0 this: &Counter @5:13
+    literal 2: Int @5:21
+fun main::Counter.twice#set(this, value: Int): Unit @6:5
+  local %0 this: &Counter (receiver)
+  local %1 value: Int (parameter)
+  block: Unit @6:16
+    assign @6:18
+      target: field 0 count: Int @6:18
+        deref: Counter @6:18
+          local %0 this: &Counter @6:18
+      value: binary /: Int @6:26
+        local %1 value: Int @6:26
+        literal 2: Int @6:34
+fun main::f(c: &Counter): Int @8:1
+  local %0 c: &Counter (parameter)
+  local %1 old#1: Int (val)
+  block: Int @8:27
+    let %1 old#1 @8:27
+      call main::Counter.twice: Int @8:27
+        receiver: borrow (receiver): &Counter @8:27
+          deref: Counter @8:27
+            local %0 c: &Counter @8:27
+    expression @8:27
+      call operator = main::Counter.twice#set: Unit @8:27
+        receiver: borrow (receiver): &Counter @8:27
+          deref: Counter @8:27
+            local %0 c: &Counter @8:27
+        argument value: binary +: Int @8:27
+          local %1 old#1: Int @8:27
+          literal 1: Int @8:27
+    tail: local %1 old#1: Int @8:27

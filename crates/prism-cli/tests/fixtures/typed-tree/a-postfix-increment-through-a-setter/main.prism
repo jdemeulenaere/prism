@@ -1,0 +1,8 @@
+// expect: ok
+struct Counter { var count: Int }
+
+var Counter.twice: Int
+    get() = count * 2
+    set(value) { count = value / 2 }
+
+fun f(c: &Counter): Int = c.twice++

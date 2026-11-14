@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Increments and Decrements Run as in Kotlin
-`x++` and `x--` MUST leave `x` one more or one less and give the value it had; `++x` and `--x` MUST give its new value. The target's place and its indices MUST be evaluated once, whether the target is a local, a field, a list element, an element written through `set`, or a property written through its setter.
+`x++` and `x--` MUST leave `x` one more or one less and give the value it had; `++x` and `--x` MUST give its new value. The target's place and its indices MUST be evaluated once, whether the target is a local, a field, a list element, an element written through `set`, or a property written through its setter. A postfix operator MUST read its target once: a property's getter, or the `get` of an element written through `set`, runs once.
 
 #### Scenario: Postfix and prefix values
 - **WHEN** `fun main() { var id = 0; val a = id++; val b = id++; val c = ++id; var d = 1.5; val e = d--; println("$a $b $c $id"); println("$e $d ${--d}"); var n = 3; while (n-- > 0) print(n); println("") }` runs
@@ -16,6 +16,10 @@
 #### Scenario: An index is evaluated once
 - **WHEN** `fun next(): Int { println("next"); return 0 }` is declared and `fun main() { var xs = listOf(10); xs[next()]++; val old = xs[next()]++; println("$old ${xs[0]}") }` runs
 - **THEN** stdout is `next`, `next` and `11 12`: each increment calls `next` once
+
+#### Scenario: A postfix increment reads its target once
+- **WHEN** `struct Counter { var count: Int }`, `var Counter.twice: Int get() { println("get"); return count * 2 } set(value) { println("set $value"); count = value / 2 }`, `struct Row { var cells: List<Int> }` with `get` and `set` operators over `cells` that print `get` and `set` with their value, and `fun main()` runs `val c = Counter(1); val a = c.twice++; val row = Row(listOf(5)); val b = row[0]++; val d = ++c.twice` and prints `a`, `b` and `d`
+- **THEN** stdout is `get`, `set 3`, `get`, `set 6`, then `get`, `set 3` and `get` for the prefix operator, which reads its target again for its value, and `2 5 2`
 
 ### Requirement: Constants Run as Top-Level Values
 A `const val` MUST run as the top-level `val` it is: initialized on its first read, read through its storage by every file that reads it, and nothing of it compiled into its readers.
