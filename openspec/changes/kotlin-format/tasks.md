@@ -30,11 +30,11 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 
 ## 6. Examples and library
 
-- [ ] 6.1 Run `prism fmt examples/ library/`, read the diff, and commit it on its own. Verify `prism fmt --check examples/ library/` prints nothing, and that `openspec/config.yaml` and `.github/scripts/check-examples.sh` still run `prism fmt --check examples/`.
+- [x] 6.1 Run `prism fmt examples/ library/`, read the diff, and commit it on its own. Verify `prism fmt --check examples/ library/` prints nothing, and that `openspec/config.yaml` and `.github/scripts/check-examples.sh` still run `prism fmt --check examples/`. Done: `prism fmt examples/ library/` rewrites none of the 24 files, so there is no commit. What the reflowing formatter wrote is a fixed point of the new one: its lists are on one line or already carry a trailing comma, and its breaks are kept. Restoring Compose's hand layout is a follow-up in `ROADMAP.md`.
 
 ## 7. Documents and checks
 
-- [ ] 7.1 Update the crate documentation of `crates/prism-formatter/src/lib.rs`, `document.rs` and `printer.rs` to the kept-break model; add the follow-ups worth doing to `ROADMAP.md` (one line each).
+- [x] 7.1 Update the crate documentation of `crates/prism-formatter/src/lib.rs`, `document.rs` and `printer.rs` to the kept-break model; add the follow-ups worth doing to `ROADMAP.md` (one line each).
 - [ ] 7.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` (read the `test result:` lines), `openspec validate kotlin-format --strict`, and `bash .github/scripts/check-examples.sh`.
 
 ## Workflow follow-up

@@ -180,6 +180,8 @@ Rejected:
 
 None: no compiler stage, key or artifact changes, and the lexer and parser are read as they are. No shape is added to `compile_timing.rs`. The formatter stays one printing pass and one rendering pass; D4 gives the only new work in the renderer.
 
+Measured on `format_source` alone (release build, best of five, the machine not idle but both versions run back to back), on generated files of closures over lines, chains with kept breaks, lists with trailing commas and operator runs: 8,000 lines take 13.7 ms before this change and 13.5 ms after, 32,000 lines 58.5 and 58.8 ms, 128,000 lines 240.2 and 241.1 ms, so about ×4.2 per ×4 in both. A call nested 200 deep around a closure over lines, the shape where D4's walk and D6's are repeated per level, takes 0.8 ms in both.
+
 ## Risks / Trade-offs
 
 - **Idempotency of kept breaks.** A break the formatter adds becomes a written break on the next run. Every place therefore prints the same layout from a `line` that broke as from a hard break: the corpus tests (every fixture and example, and their variants with comments before every token, a trailing comment on every line, squeezed whitespace and long names) run with the new rules. → Fix any difference in the printer, never by relaxing the tests.
@@ -191,3 +193,12 @@ None: no compiler stage, key or artifact changes, and the lexer and parser are r
 ## Migration Plan
 
 `prism fmt examples/ library/` in a commit of its own, after the formatter changes, with the diff read. `prism fmt --check examples/` stays the gate of `openspec/config.yaml` and of `.github/scripts/check-examples.sh`. Reverting is reverting the commits: the formatter has no state.
+
+Done while applying: the command rewrites none of the 24 files, so there is no such commit. The reflowing formatter's output is a fixed point of the new one, as the last risk above expected.
+
+## Notes from applying
+
+- **Existing scenarios changed: two.** "Short call stays on one line" took a list with a trailing comma as its input; under D3 that list stays broken, so its input is now the same list without the comma. "Getters formatted" took a getter written on the line after its header and joined it; under D11 that getter stays, so its first input is now written on one line, and the new scenario "A getter on its own line stays there" holds the old input with its new result. `fmt_cli_tests.rs` follows.
+- **Golden outputs changed without a scenario changing: three.** `patterns-guards-and-destructuring--breaking-lists` keeps the destructuring it wrote with a trailing comma one entry per line (D3). `comments-inside-lists-and-expressions` and `line-comment-inside-an-expression-or-type` keep `val y = 1 + // plus` and `val y = - // negated` on the line of their `=` (D4, D8); their scenarios' THEN clauses hold as written.
+- **Requirements left as they were.** "Breaking Chains and Operators" and "Breaking After Equals and Arrows" still state what a break forced by the width does; "Rows Between Written Breaks", "A Line That Fits Is Not Broken" and "Written Line Breaks Are Kept" say when it applies and what is kept.
+- **`kotlin-spellings` was editing the same printer files while this change was applied.** Its hunks (annotations, `const`, increments) were left alone: this change's last commits were staged from patches built on the committed files, and tested against the committed syntax crates while the shared tree did not build.

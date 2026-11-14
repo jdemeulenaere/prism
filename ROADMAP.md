@@ -31,7 +31,7 @@ Following the **Elephant-Goldfish model** via OpenSpec, this roadmap represents 
 - [x] CLI multi-file workspace and package checking (`prism check`).
 - [x] Parsing and AST validation test suite.
 - [x] Code formatting command (`prism fmt`). Done in `prism-fmt` ([`formatting`](openspec/specs/formatting/spec.md)).
-- [ ] Sort imports in `prism fmt` (deferred by `prism-fmt`).
+- [x] Sort imports in `prism fmt` (deferred by `prism-fmt`). Sorted by `explicit-library`, one block without blank lines by `kotlin-format`.
 - [ ] Align consecutive trailing comments in `prism fmt`; each gets one space today (deferred by `prism-fmt`, D6).
 - [ ] Re-indent the inner lines of a multi-line block comment when `prism fmt` moves it; they keep their written indentation today (deferred by `prism-fmt`).
 - [ ] Format files with syntax errors, and ranges of lines, once the parser recovers from errors; `prism fmt` refuses such files today (deferred by `prism-fmt`, D10).
@@ -39,6 +39,10 @@ Following the **Elephant-Goldfish model** via OpenSpec, this roadmap represents 
 - [ ] Decide whether `prism check` should warn about unformatted files, as `cargo fmt --check` does in CI (open question of `prism-fmt`).
 - [ ] Possible addition: break a chain of field accesses that does not fit before its `.`s; `prism fmt` breaks chains only before calls, so a long `a.b.c` initializer exceeds 100 columns (found while reviewing `prism-fmt`).
 - [ ] Decide whether the line width counts display columns (an East Asian wide character or emoji as two), as rustfmt does; `prism fmt` counts Unicode scalar values (found while reviewing `prism-fmt`).
+- [ ] `prism fmt`: break a chain or an operator run when a line after its first exceeds 100 columns; a group that holds several lines measures only its first line (`kotlin-format`, D4).
+- [ ] `prism fmt`: decide whether one-line top-level declarations written on adjacent lines stay adjacent, as Android Studio leaves them; a blank line is added between them unless both are `val`s (`kotlin-format`, D9).
+- [ ] `prism fmt`: check the Kotlin originals of `docs/design/studies/user-code-samples/` directly as they start to parse, shrinking `SKIPPED_SAMPLES` in `crates/prism-formatter/tests/kotlin_layout_tests.rs`, and delete each file of `tests/kotlin-layouts/` its original replaces (`kotlin-format`, D12).
+- [ ] Restore Compose's hand layout in `examples/` (one argument per line with a trailing comma), which the reflowing formatter joined and `kotlin-format` now keeps as written; with `toolkit-as-compose`.
 
 ---
 
