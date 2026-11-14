@@ -7,7 +7,9 @@
 //! and the names under which the `mut` accessors (`get`, `next`) are kept beside the shared
 //! ones. Each check is a fixed amount of work per declaration.
 
-use super::{ExtensionLookup, FoundExtension, MethodCall, Origin, ReceiverKey, TypeChecker};
+use super::extensions::{ExtensionLookup, ReceiverKey};
+use super::method_calls::{FoundExtension, MethodCall};
+use super::{Origin, TypeChecker};
 use crate::error::TypeError;
 use crate::scope::SymbolKind;
 use crate::types::Type;
@@ -1609,7 +1611,7 @@ impl TypeChecker {
             self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
                 .map(|normalized| (normalized, params.clone(), ret.clone(), Vec::new()))
         } else {
-            let signature = super::GenericSignature {
+            let signature = super::arguments::GenericSignature {
                 owner: format!("extension '{}.{}'", extension.receiver, name),
                 type_parameters,
                 params: params.clone(),
@@ -1668,7 +1670,7 @@ impl TypeChecker {
             ReceiverMode::Consuming => extension.receiver.clone(),
         };
         let mut parameters = vec![(Some(super::THIS.to_string()), this_ty)];
-        parameters.extend(super::parameter_list(&param_names, &params));
+        parameters.extend(super::arguments::parameter_list(&param_names, &params));
         Ok((
             value_node,
             prism_typed_tree::CompoundFunction {
@@ -1936,7 +1938,7 @@ impl TypeChecker {
                 inner: Box::new(extension.receiver.clone()),
             },
         )];
-        parameters.extend(super::parameter_list(param_names, params));
+        parameters.extend(super::arguments::parameter_list(param_names, params));
         (
             Some(crate::builder::MutableAccessor {
                 path: extension.path("get"),
@@ -2358,7 +2360,7 @@ impl TypeChecker {
         ty: &Type,
         name: &str,
         span: Span,
-    ) -> Result<(Box<super::Extension>, Type), OperatorMiss> {
+    ) -> Result<(Box<super::extensions::Extension>, Type), OperatorMiss> {
         let mut layers = Vec::new();
         let (lookup, reached) =
             self.find_extension_through_indirection(ty.clone(), name, &mut layers);
@@ -2392,7 +2394,7 @@ impl TypeChecker {
     /// result.
     fn protocol_call(
         &self,
-        extension: &super::Extension,
+        extension: &super::extensions::Extension,
         name: &str,
         reached: &Type,
     ) -> Option<(prism_typed_tree::ProtocolCall, Type)> {
@@ -2417,7 +2419,7 @@ impl TypeChecker {
             inner: Box::new(extension.receiver.clone()),
         };
         let mut parameters = vec![(Some(super::THIS.to_string()), this_ty)];
-        parameters.extend(super::parameter_list(param_names, params));
+        parameters.extend(super::arguments::parameter_list(param_names, params));
         let result = ret.substitute(&type_arguments);
         Some((
             prism_typed_tree::ProtocolCall {

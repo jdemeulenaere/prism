@@ -7,7 +7,9 @@
 //! cost one lookup of the setter's name per assignment target that is not a field, and nothing
 //! else per use.
 
-use super::{peel_indirection, ExtensionLookup, MethodCall, TypeChecker};
+use super::extensions::ExtensionLookup;
+use super::method_calls::MethodCall;
+use super::{peel_indirection, TypeChecker};
 use crate::error::TypeError;
 use crate::scope::Mutability;
 use crate::types::Type;
@@ -127,7 +129,11 @@ impl TypeChecker {
     /// that name has one: a member property of a built-in type, else an extension property of
     /// the file or of an import, whose setter is declared by the getter's module. `None` for a
     /// field, a variant, a state's value, a property without a setter or an unknown name.
-    fn property_setter(&mut self, reached: &Type, member: &str) -> Option<super::Extension> {
+    fn property_setter(
+        &mut self,
+        reached: &Type,
+        member: &str,
+    ) -> Option<super::extensions::Extension> {
         let field_or_variant = match reached {
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
             Type::Enum { id, .. } => self.variant_index(id, member).is_some(),
@@ -169,7 +175,7 @@ impl TypeChecker {
     /// borrow `receiver` and `value`, marked as an assignment.
     fn call_setter(
         &mut self,
-        setter: &super::Extension,
+        setter: &super::extensions::Extension,
         setter_member: &str,
         reached: &Type,
         receiver: ExpressionId,

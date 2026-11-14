@@ -7,9 +7,9 @@
 //! (`E4007`), exported by several imports (`E4012`) or defined in a module the file does not
 //! import (`E4014`), with their help; and it binds the locals of the body being checked.
 
+use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::{
-    peel_indirection, peel_references, Extension, ExtensionLookup, ReceiverKey, TypeChecker, HEAP,
-    IMPLICIT_PARAMETER, LIST, RC, THIS,
+    peel_indirection, peel_references, TypeChecker, HEAP, IMPLICIT_PARAMETER, LIST, RC, THIS,
 };
 use crate::error::{MissingImplicitParameter, TypeError};
 use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};

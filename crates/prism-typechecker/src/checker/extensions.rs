@@ -1,0 +1,401 @@
+//! Extension tables and lookup: which extension a receiver type and a name resolve to.
+//!
+//! Extensions are kept apart from the name scopes, by the type constructor of their receiver
+//! and their name ([`ReceiverKey`]): the file's own, which shadow those of its imports. A
+//! lookup also chooses among extensions that differ by context parameter, from the context
+//! candidates of the position (D7 and D8 of `receiver-lambdas`).
+
+use super::{operators, peel_references, Layer, TypeChecker};
+use crate::error::TypeError;
+use crate::scope::{Symbol, SymbolKind};
+use crate::types::{NominalId, Type};
+use prism_ast::decl::ReceiverMode;
+use prism_ast::Span;
+use prism_typed_tree::{
+    BorrowOrigin, BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind,
+};
+use std::collections::HashMap;
+
+/// An extension function known to the file (the `extension-functions` spec): declared in it, or
+/// exported by a direct import. Extensions live in their own tables, keyed
+/// by receiver type and name, apart from the name scopes, so `fun greet()` and
+/// `fun User.greet()` coexist. An intrinsic extension of the bundled library is a member of its
+/// receiver type instead (D7 of `standard-library`), in the members table.
+#[derive(Debug, Clone)]
+pub(crate) struct Extension {
+    pub(crate) mode: ReceiverMode,
+    /// The declared receiver type, which may mention the extension's type parameters
+    /// (`Box<T>` in `fun <T> Box<T>.get()`).
+    pub(crate) receiver: Type,
+    /// The defining module.
+    pub(crate) module: String,
+    /// The function's signature, parameter names, defaults and visibility. Its name is the
+    /// method's name. An intrinsic property's symbol is a function of no parameters returning
+    /// the property's type.
+    pub(crate) symbol: Symbol,
+    /// The built-in function an intrinsic member is a call of (D6 of `standard-library`);
+    /// `None` for a declared extension.
+    pub(crate) builtin: Option<BuiltinFunction>,
+    /// Whether the member is an intrinsic property, read without parentheses (`s.length`).
+    pub(crate) property: bool,
+    /// The type of the extension's context parameter, if it has one (D8 of `receiver-lambdas`).
+    pub(crate) context: Option<Type>,
+    /// Whether the extension is declared `operator`, so operator syntax may call it (D1 of
+    /// `operator-conventions`).
+    pub(crate) is_operator: bool,
+}
+
+/// The extensions of one receiver type constructor and name in one layer (the file's own, the
+/// imports'), by context type, `None` for the one without a context, each with
+/// the modules declaring it (D8 of `receiver-lambdas`). A call finds its extension with one map
+/// lookup per context candidate, whatever the number of contexts.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ExtensionsOfName {
+    by_context: HashMap<Option<Type>, Vec<(String, Extension)>>,
+    /// The contexts in the order they were first declared, for diagnostics.
+    order: Vec<Option<Type>>,
+}
+
+impl ExtensionsOfName {
+    /// Adds `extension` of `module`, unless that module already declares one of its context;
+    /// returns whether it was added.
+    pub(crate) fn insert(&mut self, module: &str, extension: Extension) -> bool {
+        if !self.by_context.contains_key(&extension.context) {
+            self.order.push(extension.context.clone());
+        }
+        let declared = self
+            .by_context
+            .entry(extension.context.clone())
+            .or_default();
+        if declared.iter().any(|(m, _)| m == module) {
+            return false;
+        }
+        declared.push((module.to_string(), extension));
+        true
+    }
+
+    /// Whether an extension of the context `context` is declared.
+    pub(super) fn declares(&self, context: &Option<Type>) -> bool {
+        self.by_context.contains_key(context)
+    }
+
+    /// The extensions of the context `context`, with their modules.
+    pub(super) fn of_context(&self, context: &Option<Type>) -> &[(String, Extension)] {
+        self.by_context.get(context).map_or(&[], Vec::as_slice)
+    }
+
+    /// The extension of the context `context`, mutably, when one module declares it.
+    pub(super) fn of_context_mut(&mut self, context: &Option<Type>) -> Option<&mut Extension> {
+        match self.by_context.get_mut(context)?.as_mut_slice() {
+            [(_, extension)] => Some(extension),
+            _ => None,
+        }
+    }
+
+    /// The context types declared, in the order they were first declared.
+    fn contexts(&self) -> Vec<Type> {
+        self.order.iter().flatten().cloned().collect()
+    }
+}
+
+impl Extension {
+    /// The extension's declaration path.
+    pub(super) fn path(&self, name: &str) -> DeclarationPath {
+        let name = operators::extension_name(
+            name.trim_end_matches(operators::MUTABLE_ACCESSOR_SUFFIX),
+            self.mode,
+            self.is_operator,
+        );
+        DeclarationPath::extension(self.module.clone(), self.receiver.clone(), name)
+            .with_context(self.context.clone())
+    }
+
+    /// The name the extension is kept under in an extension table: `name`, or the `mut`
+    /// accessor's own name (D9 of `operator-conventions`).
+    pub(super) fn table_name(&self, name: &str) -> String {
+        operators::extension_name(
+            name.trim_end_matches(operators::MUTABLE_ACCESSOR_SUFFIX),
+            self.mode,
+            self.is_operator,
+        )
+    }
+}
+
+/// What extensions are keyed by: the type constructor of their receiver, without type arguments
+/// (D10 of `generics`), so `fun Box<Int>.sum()` and `fun <T> Box<T>.sum()` share a key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ReceiverKey {
+    /// A struct or enum, by identity.
+    Nominal(NominalId),
+    /// Any list, whatever its element type (D2 of `collections`).
+    List,
+    /// Any other receiver type, as it is.
+    Other(Type),
+}
+
+impl ReceiverKey {
+    pub(crate) fn of(ty: &Type) -> Self {
+        match ty {
+            Type::List(_) => ReceiverKey::List,
+            _ => match ty.nominal_id() {
+                Some(id) => ReceiverKey::Nominal(id.clone()),
+                None => ReceiverKey::Other(ty.clone()),
+            },
+        }
+    }
+}
+
+/// The result of looking an extension up by receiver type and name.
+pub(super) enum ExtensionLookup {
+    /// No visible extension matches.
+    None,
+    /// The file's own extension, or the single import exporting one.
+    Found {
+        extension: Box<Extension>,
+        /// Whether the extension is the file's own, whose type may be inferred on demand.
+        own: bool,
+    },
+    /// Several imports export a matching extension; holds their module paths (`E4012`).
+    Ambiguous(Vec<String>),
+    /// The first layer declaring an extension of the receiver and name declares it only for
+    /// contexts the call does not have; holds those context types (`E4034`, D8 of
+    /// `receiver-lambdas`).
+    MissingContext(Vec<Type>),
+}
+
+/// A candidate of a position's context (D7 of `receiver-lambdas`): a binding, its type (a
+/// borrow of the receiver or context, or an owned `consuming` receiver), the type it refers
+/// to, and where it comes from, for diagnostics.
+#[derive(Debug, Clone)]
+pub(super) struct ContextCandidate {
+    local: prism_typed_tree::LocalId,
+    ty: Type,
+    referent: Type,
+    source: ContextSource,
+}
+
+/// Where a context candidate comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ContextSource {
+    /// The `this` of the innermost lambda with a receiver.
+    LambdaReceiver,
+    /// The receiver of the enclosing extension.
+    ExtensionReceiver,
+    /// The context parameter of the enclosing function, by name.
+    ContextParameter(String),
+}
+
+impl TypeChecker {
+    /// The extension named `name` on receiver type `receiver` visible in this file: its own one,
+    /// which shadows imported ones, else the single import exporting one.
+    /// Within the first of these layers that declares an extension of the key, the one whose
+    /// context is a candidate of the current context is chosen, else the one without a context
+    /// (D8 of `receiver-lambdas`).
+    pub(super) fn find_extension(&self, receiver: &Type, name: &str) -> ExtensionLookup {
+        let key = (ReceiverKey::of(receiver), name.to_string());
+        if let Some(extensions) = self.own_extensions.get(&key) {
+            return self.choose_by_context(extensions, true);
+        }
+        match self.imported_extensions.get(&key) {
+            Some(extensions) => self.choose_by_context(extensions, false),
+            None => ExtensionLookup::None,
+        }
+    }
+
+    /// The context of the current position, for `E4034`: what its candidates are, or that it
+    /// has none.
+    pub(super) fn describe_context(&self) -> String {
+        let Some(first) = self.context_candidates.first() else {
+            return "this position has no receiver".to_string();
+        };
+        if first.source == ContextSource::LambdaReceiver {
+            return format!(
+                "the innermost receiver here is '{}', the receiver of this lambda",
+                first.referent
+            );
+        }
+        let described: Vec<String> = self
+            .context_candidates
+            .iter()
+            .map(|candidate| match &candidate.source {
+                ContextSource::ContextParameter(name) => format!(
+                    "the context parameter '{}' has type '{}'",
+                    name, candidate.referent
+                ),
+                _ => format!(
+                    "the receiver of the enclosing extension is '{}'",
+                    candidate.referent
+                ),
+            })
+            .collect();
+        described.join(" and ")
+    }
+
+    /// The context argument of a call of `function`, whose context parameter has type
+    /// `context`: a shared borrow of the referent of the first context candidate of that type
+    /// (D7 of `receiver-lambdas`), or `None` after reporting `E4034`.
+    pub(super) fn context_argument(
+        &mut self,
+        function: &str,
+        context: &Type,
+        span: Span,
+    ) -> Option<ExpressionId> {
+        let candidate = self
+            .context_candidates
+            .iter()
+            .find(|candidate| &candidate.referent == context)
+            .cloned();
+        let Some(candidate) = candidate else {
+            let found = self.describe_context();
+            self.errors.push(TypeError::MissingContext {
+                function: function.to_string(),
+                needed: vec![context.clone()],
+                found,
+                span,
+            });
+            return None;
+        };
+        self.builder.use_local(candidate.local, span);
+        let node = self.add(ExpressionKind::Local(candidate.local), candidate.ty, span);
+        let place = self.deref_until(node, &candidate.referent);
+        Some(self.borrow(false, BorrowOrigin::Argument, place))
+    }
+
+    /// The context candidate of the binding `symbol`, a receiver or context parameter.
+    pub(super) fn context_candidate(
+        symbol: &Symbol,
+        source: ContextSource,
+    ) -> Option<ContextCandidate> {
+        let SymbolKind::Variable {
+            ty,
+            local: Some(local),
+            ..
+        } = &symbol.kind
+        else {
+            return None;
+        };
+        Some(ContextCandidate {
+            local: *local,
+            ty: ty.clone(),
+            referent: peel_references(ty).clone(),
+            source,
+        })
+    }
+
+    /// The extension of one layer's `extensions` that a call in the current context resolves
+    /// to: the one whose context type is the referent of the first context candidate that has
+    /// one, else the one without a context, else none, naming the layer's contexts. A context
+    /// several modules declare is an ambiguity (`E4012`).
+    fn choose_by_context(&self, extensions: &ExtensionsOfName, own: bool) -> ExtensionLookup {
+        let chosen = self
+            .context_candidates
+            .iter()
+            .map(|candidate| extensions.of_context(&Some(candidate.referent.clone())))
+            .find(|declared| !declared.is_empty())
+            .unwrap_or_else(|| extensions.of_context(&None));
+        match chosen {
+            [] => ExtensionLookup::MissingContext(extensions.contexts()),
+            [(_, extension)] => ExtensionLookup::Found {
+                extension: Box::new(extension.clone()),
+                own,
+            },
+            many => ExtensionLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect()),
+        }
+    }
+
+    // Also ownership: the reference, box and share layers looked through.
+    /// The extension `member` of `reached` or of what it reaches through its `&`, `&mut` and
+    /// `Heap<T>` layers, the outermost first, with the type it was found on; each layer looked
+    /// through is pushed onto `layers`.
+    pub(super) fn find_extension_through_indirection(
+        &self,
+        mut reached: Type,
+        member: &str,
+        layers: &mut Vec<Layer>,
+    ) -> (ExtensionLookup, Type) {
+        loop {
+            // An intrinsic member takes precedence over every extension (D7 of
+            // `standard-library`): the list members.
+            if let Some(extension) = self.member(&reached, member).filter(|m| !m.property) {
+                let found = ExtensionLookup::Found {
+                    extension: Box::new(extension.clone()),
+                    own: false,
+                };
+                return (found, reached);
+            }
+            match self.find_extension(&reached, member) {
+                ExtensionLookup::None => {}
+                found => return (found, reached),
+            }
+            // The members and extensions of an embedded field's type apply to its struct, whose
+            // receiver converts to the field (D7 of `library-state`).
+            if let Some((_, _, field_ty)) = self.embedded_field(&reached) {
+                if let Some(extension) = self.member(&field_ty, member).filter(|m| !m.property) {
+                    let found = ExtensionLookup::Found {
+                        extension: Box::new(extension.clone()),
+                        own: false,
+                    };
+                    return (found, field_ty);
+                }
+                match self.find_extension(&field_ty, member) {
+                    ExtensionLookup::None => {}
+                    found => return (found, field_ty),
+                }
+            }
+            match reached {
+                Type::Reference { mutable, inner } => {
+                    layers.push(Layer::Reference { mutable });
+                    reached = *inner;
+                }
+                Type::Heap(inner) => {
+                    layers.push(Layer::Heap);
+                    reached = *inner;
+                }
+                Type::Rc(inner) => {
+                    layers.push(Layer::Rc);
+                    reached = *inner;
+                }
+                _ => return (ExtensionLookup::None, reached),
+            }
+        }
+    }
+
+    /// Whether the extensions named `member` on the type constructor of `reached` that the file
+    /// sees, its own or else its imports', include a property: a read of the name then reads
+    /// it, and a call calls the value read (D6 of `core-library-in-prism`).
+    pub(super) fn names_extension_property(&self, reached: &Type, member: &str) -> bool {
+        let key = (ReceiverKey::of(reached), member.to_string());
+        self.own_extensions
+            .get(&key)
+            .or_else(|| self.imported_extensions.get(&key))
+            .is_some_and(|extensions| {
+                extensions
+                    .by_context
+                    .values()
+                    .flatten()
+                    .any(|(_, extension)| extension.property)
+            })
+    }
+
+    /// Whether an extension named `name` is visible on the type behind `ty`, at any layer of
+    /// references, `Heap<T>` and `?`.
+    pub(super) fn extension_named(&self, ty: &Type, name: &str) -> bool {
+        let mut ty = ty;
+        loop {
+            // A property is read like a field (D6 of `core-library-in-prism`).
+            if self.names_extension_property(ty, name) {
+                return false;
+            }
+            if !matches!(self.find_extension(ty, name), ExtensionLookup::None) {
+                return true;
+            }
+            match ty {
+                Type::Reference { inner, .. }
+                | Type::Heap(inner)
+                | Type::Rc(inner)
+                | Type::Nullable(inner) => ty = inner,
+                _ => return false,
+            }
+        }
+    }
+}

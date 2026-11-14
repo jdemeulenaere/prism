@@ -1,0 +1,1041 @@
+//! Method calls: `target.member(args)` on a value.
+//!
+//! The member resolves, in the order of D6 of `extension-methods`, to a field of function
+//! type, a built-in member, an extension of the receiver's type or of a type it reaches, or
+//! a function value with a receiver. This module finds it, has the receiver passed and
+//! builds the call; reads of extension properties, calls of their getters, are here too.
+
+use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
+use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
+use super::{
+    clone_target, contents_writable, operators, peel_indirection, peel_references, InferenceKey,
+    Layer, Origin, ReceiverSite, TypeChecker, UnboxCall, THIS, UNBOX,
+};
+use crate::error::TypeError;
+use crate::inference::Unknowns;
+use crate::scope::SymbolKind;
+use crate::types::{Type, TypeRelations};
+use prism_ast::decl::ReceiverMode;
+use prism_ast::expr::{CallArg, Expr, ExprKind};
+use prism_ast::Span;
+use prism_typed_tree::{
+    Argument, BorrowOrigin, BuiltinFunction, Call, Callee, ExpressionId, ExpressionKind,
+    ParameterKind, SafeNavigationOrigin,
+};
+
+/// A call `target.member<type_arguments>(args)` whose target is a value, checked against
+/// `expected` when the call is checked against a type.
+pub(super) struct MethodCall<'a> {
+    pub(super) callee: &'a Expr,
+    pub(super) target: &'a Expr,
+    pub(super) member: &'a str,
+    pub(super) is_safe_nav: bool,
+    pub(super) type_arguments: &'a [prism_ast::types::Type],
+    pub(super) args: &'a [CallArg],
+    pub(super) expected: Option<&'a Type>,
+}
+
+/// An extension found for a method call, with what the call passes its receiver from.
+pub(super) struct FoundExtension<'a> {
+    pub(super) extension: Box<Extension>,
+    /// Whether it is the file's own extension, whose type may still be inferred.
+    pub(super) own: bool,
+    /// The type the extension was found on, at the layer whose type constructor has it.
+    pub(super) reached: Type,
+    /// The receiver's node, a place read in place or a consumed temporary.
+    pub(super) receiver: ExpressionId,
+    pub(super) receiver_ty: Type,
+    pub(super) is_place: bool,
+    pub(super) writable: bool,
+    /// The layers looked through to reach `reached`, outermost first.
+    pub(super) layers: &'a [Layer],
+    /// Whether the extension is called on the payload of a nullable.
+    pub(super) through_nullable: bool,
+}
+
+/// A function value with a receiver that a call passes a receiver to (D5 of
+/// `receiver-lambdas`): whether its receiver is mutable, the layers looked through to reach the
+/// receiver's type, and that type.
+struct ReceiverValue {
+    mutable: bool,
+    layers: Vec<Layer>,
+    reached: Type,
+}
+
+impl TypeChecker {
+    /// Checks a call `target.member(args)` (or `target?.member(args)`) whose target is a value,
+    /// resolving `member` in the order of D6 of `extension-methods`: a field of the receiver's
+    /// struct, the built-in `clone()` of a `Clone` type, the built-in `toString()` of a scalar
+    /// and `unbox()` of a box (D6 of `heap-boxes`), the file's own extension, the single
+    /// import exporting one, and otherwise the built-in `clone()` (`E4018`) or an unknown member
+    /// (`E4006`).
+    ///
+    /// The receiver is classified like an argument before its type is known: a place, or a `?.`
+    /// chain of fields over one, is read in place, and anything else is evaluated into a consumed
+    /// temporary.
+    pub(super) fn infer_method_call(&mut self, call: MethodCall, span: Span) -> ExpressionId {
+        let MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        } = call;
+        let is_place = self.is_place(target) || self.is_optional_place(target);
+        let (receiver, writable) = self.with_origin(Origin::Value, |c| {
+            if is_place {
+                c.infer_place(target)
+            } else {
+                (c.with_consuming(true, |c| c.infer_expr(target)), true)
+            }
+        });
+        let call = MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        };
+        self.method_call_on(call, receiver, is_place, writable, span)
+    }
+
+    // Also ownership: `clone()`, `unbox()` and the layers of the receiver.
+    /// Types the method call `call` on `receiver`, the node of its already inferred target, a
+    /// place (`is_place`) that may be written (`writable`) or a value: a field of function type
+    /// first, then the built-ins, then an extension (the `extension-functions` spec). A string
+    /// template's `toString()` part is resolved here too (D6 of `string-templates`).
+    pub(super) fn method_call_on(
+        &mut self,
+        call: MethodCall,
+        receiver: ExpressionId,
+        is_place: bool,
+        writable: bool,
+        span: Span,
+    ) -> ExpressionId {
+        let MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        } = call;
+        let receiver_ty = self.ty(receiver);
+        if receiver_ty == Type::Error {
+            return self.give_up_call(receiver, args, span);
+        }
+
+        // 1. A field takes precedence over everything else.
+        if self.has_field(&receiver_ty, member) {
+            let (field, is_var) =
+                self.build_member_access(receiver, member, is_safe_nav, callee.span);
+            let field_ty = self.ty(field);
+            // A field of a type that is not a function type calls its `invoke` (D12 of
+            // `operator-conventions`).
+            if !is_safe_nav && operators::calls_invoke(&field_ty) {
+                let writable = match is_var {
+                    // A `var` field is a mutable place whatever its path (D1 of
+                    // `mutable-fields-through-references`).
+                    Some(is_var) => is_var,
+                    None => contents_writable(&receiver_ty, writable),
+                };
+                return self.invoke_value(callee, field, true, writable, args, expected, span);
+            }
+            return self.call_with_type(
+                callee,
+                Some(field),
+                field_ty,
+                false,
+                type_arguments,
+                args,
+                expected,
+                span,
+            );
+        }
+
+        // A drop hook is a member of its type that is never called by name (D3 of
+        // `drop-and-clone-hooks`), through any `&`, `&mut`, `Heap<T>` or `?.`.
+        if member == "drop" {
+            let target_ty = clone_target(&receiver_ty, is_safe_nav).0;
+            if let Some(id) = peel_indirection(&target_ty).nominal_id() {
+                if self.types.has_drop_hook(id) {
+                    let type_name = peel_indirection(&target_ty).to_string();
+                    let call = self.give_up_call(receiver, args, span);
+                    self.errors.push(TypeError::DropHookCalled {
+                        type_name,
+                        span: callee.span,
+                    });
+                    return call;
+                }
+            }
+        }
+
+        // 2. The built-in `clone()` of a `Clone` type. A scalar's `toString()` is a member of
+        // `/prism/core`, called as any member (D4 of `core-library-in-prism`).
+        if member == "clone" && self.is_clone(&clone_target(&receiver_ty, is_safe_nav).0) {
+            return self.infer_clone_call(receiver, is_safe_nav, args, span);
+        }
+        // The built-in `unbox()` of a box behind references (D6 of `heap-boxes`).
+        if member == UNBOX && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Heap(_)) {
+            let call = UnboxCall {
+                target,
+                receiver,
+                is_place,
+                is_safe_nav,
+                type_arguments,
+                args,
+            };
+            return self.infer_unbox_call(call, span);
+        }
+
+        // 3. A local or parameter of a function type with a receiver of the receiver's type,
+        // behind any `&`, `&mut` and `Heap<T>` (D5 of `receiver-lambdas`).
+        if !is_safe_nav {
+            if let Some(value) = self.receiver_value(member, &receiver_ty) {
+                let site = ReceiverSite {
+                    expr: target,
+                    ty: &receiver_ty,
+                    is_place,
+                    writable,
+                    layers: &value.layers,
+                    through_nullable: false,
+                };
+                let argument = self.pass_value_receiver(&site, receiver, &value, member);
+                let name = Expr::new(ExprKind::Ident(member.to_string()), callee.span);
+                let callee_node = self.infer_expr(&name);
+                return self.call_receiver_value(
+                    callee,
+                    callee_node,
+                    argument,
+                    type_arguments,
+                    args,
+                    true,
+                    span,
+                );
+            }
+        }
+
+        // 4. An extension on the receiver's type, behind any `&`, `&mut` and `Heap<T>`.
+        let (payload, through_nullable) = match peel_references(&receiver_ty) {
+            Type::Nullable(inner) => (inner.as_ref().clone(), true),
+            other => (other.clone(), false),
+        };
+        let mut layers = Vec::new();
+        let start = if through_nullable {
+            // The references around the nullable are looked through too.
+            let mut outer = &receiver_ty;
+            while let Type::Reference { mutable, inner } = outer {
+                layers.push(Layer::Reference { mutable: *mutable });
+                outer = inner;
+            }
+            payload
+        } else {
+            receiver_ty.clone()
+        };
+        let (mut lookup, mut reached) =
+            self.find_extension_through_indirection(start.clone(), member, &mut layers);
+        // A type with only a `mut` accessor is called by its name too (D9 of
+        // `operator-conventions`).
+        if matches!(lookup, ExtensionLookup::None) && (member == "get" || member == "next") {
+            layers.clear();
+            if through_nullable {
+                let mut outer = &receiver_ty;
+                while let Type::Reference { mutable, inner } = outer {
+                    layers.push(Layer::Reference { mutable: *mutable });
+                    outer = inner;
+                }
+            }
+            let mutable = operators::mutable_accessor_name(member);
+            (lookup, reached) =
+                self.find_extension_through_indirection(start, &mutable, &mut layers);
+        }
+        // A property is read, and the value read is called, as for a field (D6 of
+        // `core-library-in-prism`).
+        if self.names_extension_property(&reached, member) {
+            lookup = ExtensionLookup::None;
+        }
+        match lookup {
+            ExtensionLookup::Ambiguous(modules) => {
+                let call = self.give_up_call(receiver, args, span);
+                self.errors.push(TypeError::AmbiguousImport {
+                    name: format!("{}.{}", reached, member),
+                    modules,
+                    span: callee.span,
+                });
+                call
+            }
+            ExtensionLookup::MissingContext(needed) => {
+                let call = self.give_up_call(receiver, args, span);
+                let found = self.describe_context();
+                self.errors.push(TypeError::MissingContext {
+                    function: member.to_string(),
+                    needed,
+                    found,
+                    span: callee.span,
+                });
+                call
+            }
+            ExtensionLookup::Found { .. } if through_nullable && !is_safe_nav => {
+                let call = self.give_up_call(receiver, args, span);
+                self.errors.push(TypeError::UnknownField {
+                    target_type: receiver_ty.clone(),
+                    field_name: member.to_string(),
+                    span: callee.span,
+                    help: Some(format!(
+                        "'{}' may be null: call the extension with a safe call, '{}?.{}()'",
+                        target, target, member
+                    )),
+                    import_suggestions: Vec::new(),
+                });
+                call
+            }
+            ExtensionLookup::Found { extension, own } => self.call_found_extension(
+                MethodCall {
+                    callee,
+                    target,
+                    member,
+                    is_safe_nav,
+                    type_arguments,
+                    args,
+                    expected,
+                },
+                FoundExtension {
+                    extension,
+                    own,
+                    reached,
+                    receiver,
+                    receiver_ty,
+                    is_place,
+                    writable,
+                    layers: &layers,
+                    through_nullable,
+                },
+                span,
+            ),
+            // 5. Nothing matched.
+            ExtensionLookup::None if member == "clone" => {
+                self.infer_clone_call(receiver, is_safe_nav, args, span)
+            }
+            ExtensionLookup::None => {
+                let errors_before = self.errors.len();
+                let (member_node, _) =
+                    self.build_member_access(receiver, member, is_safe_nav, callee.span);
+                if self.errors.len() > errors_before {
+                    if let Some(TypeError::UnknownField {
+                        help: help @ None, ..
+                    }) = self.errors.last_mut()
+                    {
+                        *help = Some(format!(
+                            "no field or extension function '{}' is declared on '{}' in this file or exported by its imports",
+                            member,
+                            peel_indirection(&reached)
+                        ));
+                    }
+                }
+                let member_ty = self.ty(member_node);
+                self.call_with_type(
+                    callee,
+                    Some(member_node),
+                    member_ty,
+                    false,
+                    type_arguments,
+                    args,
+                    expected,
+                    span,
+                )
+            }
+        }
+    }
+
+    /// Calls the extension `found` found for the method call `call` on its receiver: refines an
+    /// own extension's inferred type, checks visibility and the receiver's type, passes the
+    /// receiver by its mode and checks the arguments (`call_extension`), inside the `?.` chain
+    /// of a safe call.
+    pub(super) fn call_found_extension(
+        &mut self,
+        call: MethodCall,
+        found: FoundExtension,
+        span: Span,
+    ) -> ExpressionId {
+        let MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        } = call;
+        let FoundExtension {
+            extension,
+            own,
+            reached,
+            receiver,
+            receiver_ty,
+            is_place,
+            writable,
+            layers,
+            through_nullable,
+        } = found;
+        let extension = if own {
+            let name = extension.table_name(member);
+            let key = InferenceKey::Extension {
+                receiver: ReceiverKey::of(&reached),
+                name: name.clone(),
+                context: extension.context.clone(),
+            };
+            self.ensure_key_inferred(&key, callee.span);
+            // Inference may have refined the return type.
+            match self.find_extension(&reached, &name) {
+                ExtensionLookup::Found { extension, .. } => extension,
+                _ => extension,
+            }
+        } else {
+            extension
+        };
+        if !self.check_visibility(&extension.symbol, callee.span) {
+            return self.give_up_call(receiver, args, span);
+        }
+        // The receiver must match the declared one, at the layer whose type constructor
+        // has the extension (D10 of `generics`).
+        if !self.receiver_matches(&extension, &reached) {
+            let call = self.give_up_call(receiver, args, span);
+            self.errors.push(TypeError::UnknownField {
+                target_type: reached.clone(),
+                field_name: member.to_string(),
+                span: callee.span,
+                help: Some(format!(
+                    "the extension '{}' is declared on '{}', not on '{}'",
+                    member, extension.receiver, reached
+                )),
+                import_suggestions: Vec::new(),
+            });
+            return call;
+        }
+        let receiver_site = ReceiverSite {
+            expr: target,
+            ty: &receiver_ty,
+            is_place,
+            writable,
+            layers,
+            through_nullable,
+        };
+        let reported = self.errors.len();
+        let adjustment = self.pass_receiver(
+            &receiver_site,
+            extension.mode,
+            extension.builtin.is_some(),
+            member,
+        );
+        if self.errors.len() > reported {
+            self.explain_accessor_write(receiver);
+        }
+        let (joined, receiver_argument) =
+            self.apply_receiver_adjustment(receiver, adjustment, &reached);
+        let call = self.call_extension(
+            MethodCall {
+                callee,
+                target,
+                member,
+                is_safe_nav,
+                type_arguments,
+                args,
+                expected,
+            },
+            &extension,
+            &reached,
+            receiver_argument,
+            span,
+        );
+        if through_nullable {
+            // A safe call evaluates its arguments inside the chain (D7 of `typed-tree`).
+            self.close_chain(joined, call, SafeNavigationOrigin::Written, span)
+        } else {
+            call
+        }
+    }
+
+    /// Gives up on a call whose callee cannot be resolved: its arguments are still checked, and
+    /// the call is an error node keeping the receiver and them.
+    pub(super) fn give_up_call(
+        &mut self,
+        receiver: ExpressionId,
+        args: &[CallArg],
+        span: Span,
+    ) -> ExpressionId {
+        let mut children = vec![receiver];
+        for arg in args {
+            let child = match self.take_preinferred(&arg.value) {
+                Some((child, _)) => child,
+                None => self.infer_expr(&arg.value),
+            };
+            children.push(child);
+        }
+        self.error_node(children, span)
+    }
+
+    // Also ownership: the layers looked through to the receiver's type.
+    /// The local or parameter `name` that a method call `value.name(...)` on a value of type
+    /// `receiver_ty` calls (D5 of `receiver-lambdas`): the innermost binding of `name`, when it
+    /// has a function type with a receiver whose type is `receiver_ty` behind its `&`, `&mut`
+    /// and `Heap<T>` layers. An intrinsic member found on the way wins over it.
+    fn receiver_value(&self, name: &str, receiver_ty: &Type) -> Option<ReceiverValue> {
+        if !self.env.resolves_to_local(name) {
+            return None;
+        }
+        let SymbolKind::Variable { ty, .. } = &self.env.lookup(name)?.kind else {
+            return None;
+        };
+        let Type::Fn {
+            receiver: true,
+            params,
+            ..
+        } = peel_indirection(ty)
+        else {
+            return None;
+        };
+        let Some(Type::Reference { mutable, inner }) = params.first() else {
+            return None;
+        };
+        let mut layers = Vec::new();
+        let mut reached = receiver_ty.clone();
+        loop {
+            if self.member(&reached, name).is_some_and(|m| !m.property) {
+                return None;
+            }
+            if reached.is_assignable_to(inner) && inner.is_assignable_to(&reached) {
+                return Some(ReceiverValue {
+                    mutable: *mutable,
+                    layers,
+                    reached,
+                });
+            }
+            match reached {
+                Type::Reference { mutable, inner } => {
+                    layers.push(Layer::Reference { mutable });
+                    reached = *inner;
+                }
+                Type::Heap(inner) => {
+                    layers.push(Layer::Heap);
+                    reached = *inner;
+                }
+                Type::Rc(inner) => {
+                    layers.push(Layer::Rc);
+                    reached = *inner;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    // Also ownership: the receiver is borrowed as the function type's receiver mode says.
+    /// The receiver argument of a call of a function value with a receiver: `receiver`, the
+    /// node of `site`, borrowed as a `fun` or `mut fun` extension's receiver is, through its
+    /// layers (`references`, "Receivers of Function Values Are Borrowed Like Extension
+    /// Receivers"), reporting a mutable receiver that is no mutable place (`E4003`).
+    fn pass_value_receiver(
+        &mut self,
+        site: &ReceiverSite,
+        receiver: ExpressionId,
+        value: &ReceiverValue,
+        name: &str,
+    ) -> ExpressionId {
+        let mode = if value.mutable {
+            ReceiverMode::Mutable
+        } else {
+            ReceiverMode::Shared
+        };
+        self.pass_receiver(site, mode, false, name);
+        let place = self.deref_until(receiver, &value.reached);
+        self.borrow(value.mutable, BorrowOrigin::Receiver, place)
+    }
+
+    // Also compose: the composable context of the call (`E4008`).
+    /// The call of the function value `callee_node` (written `callee`), of a type with a
+    /// receiver, with `receiver_argument` as its receiver and `args` as its other arguments
+    /// (D9 of `receiver-lambdas`): a call of the value whose first argument is the receiver.
+    /// The composable context is checked unless the caller did (`check_compose`).
+    #[allow(clippy::too_many_arguments)]
+    fn call_receiver_value(
+        &mut self,
+        callee: &Expr,
+        callee_node: ExpressionId,
+        receiver_argument: ExpressionId,
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        check_compose: bool,
+        span: Span,
+    ) -> ExpressionId {
+        let callee_node = self.peel_indirection_nodes(callee_node);
+        let Type::Fn {
+            is_compose,
+            params,
+            kinds: parameter_kinds,
+            ret,
+            ..
+        } = self.ty(callee_node)
+        else {
+            return self.error_node(vec![callee_node, receiver_argument], span);
+        };
+        if check_compose && is_compose && !self.is_in_compose() {
+            self.report_compose_context(callee.to_string(), span);
+        }
+        self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        match self.check_call_arguments(&params[1..], &[], &[], None, args, span) {
+            Err(CheckedArguments(children)) => {
+                let mut all = vec![callee_node, receiver_argument];
+                all.extend(children);
+                self.error_node(all, span)
+            }
+            Ok(NormalizedArguments {
+                arguments,
+                evaluation_order,
+            }) => {
+                // The receiver is the first argument, evaluated first.
+                let mut all_arguments = vec![Argument::Written(receiver_argument)];
+                all_arguments.extend(arguments);
+                let mut order = vec![0];
+                order.extend(evaluation_order.iter().map(|index| index + 1));
+                let parameters = parameter_list(&[], &params);
+                self.build_call(
+                    callee_node,
+                    all_arguments,
+                    parameters,
+                    parameter_kinds,
+                    Vec::new(),
+                    order,
+                    is_compose,
+                    *ret,
+                    span,
+                )
+            }
+        }
+    }
+
+    // Also ownership: `this` is reborrowed as the receiver.
+    /// A call `f(a)` of the function value `callee_node`, of a type with a receiver, written
+    /// without its receiver (D5 of `receiver-lambdas`): the innermost `this`, when its type is
+    /// the receiver's, is passed as a reborrow; otherwise the call is `E4004`, saying how to
+    /// pass one.
+    pub(super) fn call_receiver_value_with_this(
+        &mut self,
+        callee: &Expr,
+        callee_node: ExpressionId,
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> ExpressionId {
+        let receiver_parameter = match peel_indirection(&self.ty(callee_node)) {
+            Type::Fn { params, .. } => params.first().cloned(),
+            _ => None,
+        };
+        let Some(Type::Reference {
+            mutable,
+            inner: receiver_ty,
+        }) = receiver_parameter
+        else {
+            return self.error_node(vec![callee_node], span);
+        };
+        let this_type = match self.env.lookup(THIS).map(|sym| &sym.kind) {
+            Some(SymbolKind::Variable { ty, .. }) => Some(ty.clone()),
+            _ => None,
+        };
+        let reached = this_type.as_ref().map(|ty| peel_references(ty).clone());
+        let matches = reached.as_ref().is_some_and(|reached| {
+            reached.is_assignable_to(&receiver_ty) && receiver_ty.is_assignable_to(reached)
+        });
+        if !matches {
+            self.errors.push(TypeError::MissingFunctionValueReceiver {
+                callee: callee.to_string(),
+                receiver: (*receiver_ty).clone(),
+                mutable,
+                innermost: reached.clone(),
+                span,
+            });
+            let mut children = vec![callee_node];
+            for arg in args {
+                children.push(self.infer_expr(&arg.value));
+            }
+            return self.error_node(children, span);
+        }
+        let this_expr = Expr::new(ExprKind::This, callee.span);
+        let (this_node, writable) = self.with_origin(Origin::Value, |c| c.infer_place(&this_expr));
+        let this_ty = self.ty(this_node);
+        let mut layers = Vec::new();
+        let mut layer = &this_ty;
+        while let Type::Reference { mutable, inner } = layer {
+            layers.push(Layer::Reference { mutable: *mutable });
+            layer = inner;
+        }
+        let value = ReceiverValue {
+            mutable,
+            layers,
+            reached: reached.expect("matched above"),
+        };
+        let site = ReceiverSite {
+            expr: &this_expr,
+            ty: &this_ty,
+            is_place: true,
+            writable,
+            layers: &value.layers,
+            through_nullable: false,
+        };
+        let mode = if mutable {
+            ReceiverMode::Mutable
+        } else {
+            ReceiverMode::Shared
+        };
+        self.pass_receiver(&site, mode, false, &callee.to_string());
+        let place = self.deref_until(this_node, &value.reached);
+        let argument = self.borrow(mutable, BorrowOrigin::Argument, place);
+        // The composable context was checked with the callee.
+        self.call_receiver_value(
+            callee,
+            callee_node,
+            argument,
+            type_arguments,
+            args,
+            false,
+            span,
+        )
+    }
+
+    /// Whether `reached`, the type an extension call reaches, matches the extension's declared
+    /// receiver: equals it, for a concrete receiver, or instantiates it, for a generic one.
+    pub(super) fn receiver_matches(&self, extension: &Extension, reached: &Type) -> bool {
+        let type_parameters = extension.symbol.type_parameters();
+        let declared = if type_parameters.is_empty() {
+            extension.receiver.clone()
+        } else {
+            let mut unknowns = Unknowns::new(type_parameters.len());
+            unknowns.match_exact(&extension.receiver, reached);
+            extension.receiver.substitute(&unknowns.partial())
+        };
+        reached.is_assignable_to(&declared) && declared.is_assignable_to(reached)
+    }
+
+    // Also ownership (the type of `this` by receiver mode) and compose (`E4008`).
+    /// Checks the arguments of a call of `extension` against its parameters, and its compose
+    /// context (`E4008`), building the call with `receiver_argument` as its first argument. A
+    /// generic extension's type arguments are inferred from the receiver first (D8 of
+    /// `generics`).
+    pub(super) fn call_extension(
+        &mut self,
+        call: MethodCall,
+        extension: &Extension,
+        reached: &Type,
+        receiver_argument: ExpressionId,
+        span: Span,
+    ) -> ExpressionId {
+        let MethodCall {
+            callee,
+            member,
+            type_arguments,
+            args,
+            expected,
+            ..
+        } = call;
+        let SymbolKind::Function {
+            fn_type:
+                Type::Fn {
+                    is_compose,
+                    params,
+                    kinds: parameter_kinds,
+                    ret,
+                    ..
+                },
+            param_names,
+            defaults,
+            type_parameters,
+            vararg,
+            ..
+        } = &extension.symbol.kind
+        else {
+            return self.error_node(vec![receiver_argument], span);
+        };
+        if *is_compose && !self.is_in_compose() {
+            self.report_compose_context(callee.to_string(), span);
+        }
+        // An extension with a context parameter takes its context argument first (D7 of
+        // `receiver-lambdas`).
+        let context = match &extension.context {
+            Some(context_ty) => match self.context_argument(member, context_ty, callee.span) {
+                Some(argument) => Some((argument, context_ty.clone())),
+                None => {
+                    let mut children = vec![receiver_argument];
+                    for arg in args {
+                        children.push(self.infer_expr(&arg.value));
+                    }
+                    return self.error_node(children, span);
+                }
+            },
+            None => None,
+        };
+        // The receiver is never `escaping`.
+        let parameter_kinds: Vec<ParameterKind> = std::iter::once(ParameterKind::Plain)
+            .chain(parameter_kinds.iter().copied())
+            .collect();
+        let (is_compose, params, param_names, defaults, ret, vararg) = (
+            *is_compose,
+            params.clone(),
+            param_names.clone(),
+            defaults.clone(),
+            (**ret).clone(),
+            *vararg,
+        );
+        // The declared type of `this`, which the call records like every declared parameter type.
+        let declared_receiver = extension.receiver.clone();
+        let this_ty = match extension.mode {
+            ReceiverMode::Shared => Type::Reference {
+                mutable: false,
+                inner: Box::new(declared_receiver),
+            },
+            ReceiverMode::Mutable => Type::Reference {
+                mutable: true,
+                inner: Box::new(declared_receiver),
+            },
+            ReceiverMode::Consuming => declared_receiver,
+        };
+        let checked = if type_parameters.is_empty() {
+            self.reject_type_arguments(&format!("extension '{}'", member), type_arguments);
+            self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
+                .map(|normalized| (normalized, params, ret, Vec::new()))
+        } else {
+            let signature = GenericSignature {
+                owner: format!("extension '{}.{}'", extension.receiver, member),
+                type_parameters: type_parameters.clone(),
+                params,
+                ret,
+                receiver: Some((extension.receiver.clone(), reached.clone())),
+            };
+            self.check_generic_call_arguments(
+                &signature,
+                type_arguments,
+                expected,
+                &param_names,
+                &defaults,
+                vararg,
+                args,
+                span,
+            )
+            .map(|(normalized, solution)| {
+                let ret = signature.ret.substitute(&solution);
+                (normalized, signature.params, ret, solution)
+            })
+        };
+        match checked {
+            Err(CheckedArguments(children)) => {
+                let mut all = vec![receiver_argument];
+                all.extend(children);
+                self.error_node(all, span)
+            }
+            Ok((
+                NormalizedArguments {
+                    arguments,
+                    evaluation_order,
+                },
+                params,
+                ret,
+                type_arguments,
+            )) => {
+                // The receiver is the first argument, evaluated first (D8 of `typed-tree`).
+                let mut all_arguments = vec![Argument::Written(receiver_argument)];
+                all_arguments.extend(arguments);
+                let mut order = vec![0];
+                order.extend(evaluation_order.iter().map(|index| index + 1));
+                let mut parameters = vec![(Some(THIS.to_string()), this_ty)];
+                parameters.extend(parameter_list(&param_names, &params));
+                // Searching compares elements with `==`, which a type parameter lacks (D12 of
+                // `collections`).
+                if let (
+                    Some(BuiltinFunction::ListContains | BuiltinFunction::ListIndexOf),
+                    Some(element),
+                ) = (extension.builtin, type_arguments.first())
+                {
+                    if element.mentions_parameter_outside_functions() {
+                        self.errors.push(TypeError::OperatorMismatch {
+                            operator: "==".to_string(),
+                            left: element.clone(),
+                            right: element.clone(),
+                            span,
+                            help: Some(format!(
+                                "'{}' compares the elements with '==', and type parameters have no equality, with or without a bound, until traits exist",
+                                member
+                            )),
+                        });
+                    }
+                }
+                let callee = match extension.builtin {
+                    Some(builtin) => Callee::Builtin(builtin),
+                    None => {
+                        let path = extension.path(member);
+                        if self.drives_composition.contains(&path) {
+                            self.reject_driving_call(&path, span);
+                        }
+                        Callee::Function(path)
+                    }
+                };
+                let has_context = context.is_some();
+                let mut parameter_kinds = parameter_kinds;
+                if let Some(context) = context {
+                    Self::prepend_context(
+                        context,
+                        &mut all_arguments,
+                        &mut parameters,
+                        &mut parameter_kinds,
+                        &mut order,
+                    );
+                }
+                let call = Call {
+                    callee,
+                    arguments: all_arguments,
+                    parameters,
+                    parameter_kinds,
+                    type_arguments,
+                    evaluation_order: order,
+                    has_receiver: true,
+                    has_context,
+                    is_compose,
+                    operator: None,
+                    keeps: Vec::new(),
+                };
+                self.add(ExpressionKind::Call(call), ret, span)
+            }
+        }
+    }
+
+    /// Whether `expr` was checked as a read of an extension property, a call of its getter.
+    pub(super) fn is_property_read(&self, expr: &Expr) -> bool {
+        matches!(expr.kind, ExprKind::MemberAccess { .. })
+            && self.builder.property_read_spans.contains(&expr.span)
+    }
+
+    // Also ownership: the receiver is read through its layers and borrowed.
+    /// A read of the property `member` with a getter on `target` (D6 of
+    /// `core-library-in-prism`): a member property of a built-in type that `/prism/core` writes
+    /// in Prism, else an extension property of the file or of an import, on the type reached
+    /// through every `&`, `&mut` and `Heap<T>` layer, and through a nullable with `?.`. The read
+    /// is a call of the getter with a shared receiver borrow, whose type arguments the receiver
+    /// solves, inside the chain of a `?.`. `None` when `member` names no such property: a field,
+    /// a variant, a state's value, a built-in property or an unknown name, which
+    /// [`Self::member_type`] types or reports.
+    pub(super) fn extension_property_read(
+        &mut self,
+        target: ExpressionId,
+        member: &str,
+        is_safe_nav: bool,
+        span: Span,
+    ) -> Option<ExpressionId> {
+        let target_ty = self.ty(target);
+        let navigated = match peel_references(&target_ty) {
+            nullable @ Type::Nullable(_) if is_safe_nav => nullable,
+            _ => &target_ty,
+        };
+        let (base_ty, through_nullable) = match navigated {
+            Type::Nullable(inner) => (inner.as_ref(), true),
+            other => (other, false),
+        };
+        // Borrowed until a property is found, so a field read pays no clone.
+        let mut reached = peel_indirection(base_ty);
+        let field_or_variant = match reached {
+            // A hidden field leaves the name to properties (D5 of `field-visibility`).
+            Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
+            Type::Enum { id, .. } => self.variant_index(id, member).is_some(),
+            Type::Error | Type::Nullable(_) => true,
+            _ => false,
+        };
+        if field_or_variant {
+            return None;
+        }
+        // A property the struct lacks is read on its embedded field (D7 of `library-state`).
+        let embedded_ty;
+        let mut through_embedded = false;
+        if self.member(reached, member).is_none() && !self.names_extension_property(reached, member)
+        {
+            match self.embedded_field(reached) {
+                Some((_, _, field_ty)) if self.names_extension_property(&field_ty, member) => {
+                    embedded_ty = field_ty;
+                    reached = &embedded_ty;
+                    through_embedded = true;
+                }
+                _ => return None,
+            }
+        }
+        let extension = match self.member(reached, member) {
+            Some(found) if found.property && found.builtin.is_none() => found.clone(),
+            Some(_) => return None,
+            None => {
+                if !self.names_extension_property(reached, member) {
+                    return None;
+                }
+                match self.find_extension(reached, member) {
+                    ExtensionLookup::Found { extension, .. } if extension.property => *extension,
+                    ExtensionLookup::Ambiguous(modules) => {
+                        self.errors.push(TypeError::AmbiguousImport {
+                            name: format!("{}.{}", reached, member),
+                            modules,
+                            span,
+                        });
+                        return Some(self.error_node(vec![target], span));
+                    }
+                    _ => return None,
+                }
+            }
+        };
+        let reached = reached.clone();
+        if self.reject_unimported_members(&reached, span)
+            || !self.check_visibility(&extension.symbol, span)
+        {
+            return Some(self.error_node(vec![target], span));
+        }
+        if !self.receiver_matches(&extension, &reached) {
+            self.errors.push(TypeError::UnknownField {
+                target_type: reached.clone(),
+                field_name: member.to_string(),
+                span,
+                help: Some(format!(
+                    "the extension property '{}' is declared on '{}', not on '{}'",
+                    member, extension.receiver, reached
+                )),
+                import_suggestions: Vec::new(),
+            });
+            return Some(self.error_node(vec![target], span));
+        }
+        let (joined, base) = if through_nullable {
+            self.open_chain(target)
+        } else {
+            (None, target)
+        };
+        let base = self.peel_indirection_nodes(base);
+        let base = if through_embedded {
+            self.embedded_place(base)
+        } else {
+            base
+        };
+        let receiver = self.borrow(false, BorrowOrigin::Receiver, base);
+        // The getter takes no argument, no type argument and no context, so the call's
+        // written parts are empty.
+        let name = Expr::new(ExprKind::Ident(member.to_string()), span);
+        let call = MethodCall {
+            callee: &name,
+            target: &name,
+            member,
+            is_safe_nav,
+            type_arguments: &[],
+            args: &[],
+            expected: None,
+        };
+        let read = self.call_extension(call, &extension, &reached, receiver, span);
+        self.builder.property_read_spans.insert(span);
+        Some(if through_nullable {
+            self.close_chain(joined, read, SafeNavigationOrigin::Written, span)
+        } else {
+            read
+        })
+    }
+}
