@@ -10,7 +10,8 @@
 //! and range patterns look through boxes, matching their contents in the same mode, while
 //! wildcards and bindings take the box itself (D9 of `heap-boxes`).
 
-use super::{binding_name, TypeChecker, THIS};
+use super::names::binding_name;
+use super::{TypeChecker, THIS};
 use crate::error::{HiddenFieldUse, TypeError};
 use crate::scope::{Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type};

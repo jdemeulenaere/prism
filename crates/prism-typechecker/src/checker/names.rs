@@ -1,0 +1,781 @@
+//! Names: how an identifier, a written type and a member of a built-in type are resolved.
+//!
+//! Value names resolve through the scopes of [`crate::scope::ScopeStack`] (locals, the module,
+//! then the import layer) to typed-tree nodes; written types are lowered by binding each name
+//! they mention; the members of the built-in types come from the file's imports, then from
+//! the member modules. This module also reports the names a file may not use: hidden
+//! (`E4007`), exported by several imports (`E4012`) or defined in a module the file does not
+//! import (`E4014`), with their help; and it binds the locals of the body being checked.
+
+use super::{
+    peel_indirection, peel_references, Extension, ExtensionLookup, ReceiverKey, TypeChecker, HEAP,
+    IMPLICIT_PARAMETER, LIST, RC, THIS,
+};
+use crate::error::{MissingImplicitParameter, TypeError};
+use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};
+use crate::types::{NominalId, Type, TypeParameter, BUILTIN_MODULE};
+use prism_abi::AbiType;
+use prism_ast::expr::{Expr, ExprKind};
+use prism_ast::{Span, Visibility};
+use prism_typed_tree::{
+    BuiltinFunction, DeclarationPath, ExpressionId, ExpressionKind, Local, LocalKind, ParameterKind,
+};
+
+impl TypeChecker {
+    /// The intrinsic member named `name` of the type constructor of `receiver`, declared or
+    /// imported by the file, else of the member modules (D2 of `explicit-library`).
+    pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
+        let key = (ReceiverKey::of(receiver), name.to_string());
+        self.members
+            .get(&key)
+            .or_else(|| self.member_scope.as_ref()?.member(&key))
+    }
+
+    /// Whether `receiver` has a member property named `name` (`length` of `String`, `size`
+    /// and `indices` of `List<T>`), which reads like a field.
+    pub(super) fn has_member_property(&self, receiver: &Type, name: &str) -> bool {
+        self.member(receiver, name)
+            .is_some_and(|member| member.property)
+    }
+
+    /// Whether `receiver` has a member function named `name`, intrinsic or written in Prism.
+    fn has_member_function(&self, receiver: &Type, name: &str) -> bool {
+        self.member(receiver, name)
+            .is_some_and(|member| !member.property)
+    }
+
+    /// The built-in a call of the plain function `module::name` lowers to, when that function
+    /// is an intrinsic the file declares or imports.
+    pub(super) fn intrinsic_function(&self, module: &str, name: &str) -> Option<BuiltinFunction> {
+        let key = (module.to_string(), name.to_string());
+        self.intrinsic_functions.get(&key).copied()
+    }
+
+    /// Whether the plain function `path` is an external function the file declares or imports.
+    pub(super) fn is_external(&self, path: &DeclarationPath) -> bool {
+        self.externals.contains(path)
+    }
+
+    /// The built-in a bare callee names when it resolves to an intrinsic function, the file's
+    /// own or an import's, found as any name is, so a local or parameter of the name shadows
+    /// it.
+    pub(super) fn intrinsic_callee(&self, callee: &Expr) -> Option<BuiltinFunction> {
+        let ExprKind::Ident(name) = &callee.kind else {
+            return None;
+        };
+        match &self.env.lookup(name)?.kind {
+            SymbolKind::Function { module, .. } => self.intrinsic_function(module, name),
+            _ => None,
+        }
+    }
+
+    /// Binds a type name in the current scope: a declared or imported struct or enum gives its
+    /// identity, and `Range` with no user declaration gives the built-in range type.
+    /// An ambiguous imported type name gives the error type (`E4012` is reported by
+    /// [`Self::check_annotation_names`]).
+    fn bind_type_name(&self, name: &str) -> Option<Type> {
+        if let Some(sym) = self.env.lookup_type(name) {
+            return Some(sym.ty());
+        }
+        match self.env.lookup_import(name, is_type_symbol) {
+            ImportLookup::Ambiguous(_) => Some(Type::Error),
+            _ if name == "Range" => Some(Type::plain_struct(NominalId::builtin_range())),
+            // Reported as `E4014` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
+            _ if self.unimported_type_named(name).is_some() => Some(Type::Error),
+            _ => None,
+        }
+    }
+
+    // Also ownership: the reference, `Heap<T>` and `Rc<T>` forms of a written type.
+    /// Lowers an annotation to a semantic type, binding each name where the annotation appears:
+    /// first to a type parameter in scope, then to a declared or imported struct or enum, with
+    /// its type arguments (D12 of `generics`). Names with no declaration stay opaque, and
+    /// [`Self::check_annotation_names`] records them (D15 of `explicit-library`). A type
+    /// written with the wrong number of type arguments is the error type; that and the other
+    /// annotation errors are reported once, by [`Self::check_annotation_names`].
+    pub fn lower_type(&self, ast_ty: &prism_ast::types::Type) -> Type {
+        use prism_ast::types::TypeKind;
+        match &ast_ty.kind {
+            TypeKind::Named { name, type_args } => {
+                if let Some(parameter) = self.scoped_type_parameter(name) {
+                    return if type_args.is_empty() {
+                        parameter.as_type()
+                    } else {
+                        Type::Error
+                    };
+                }
+                match name.as_str() {
+                    "Int" => return Type::Int,
+                    "Float" | "Double" => return Type::Float,
+                    "Bool" | "Boolean" => return Type::Bool,
+                    "Char" => return Type::Char,
+                    "String" => return Type::String,
+                    "Unit" => return Type::Unit,
+                    "Nothing" => return Type::Nothing,
+                    "Heap" => {
+                        return match type_args.as_slice() {
+                            [inner] => Type::Heap(Box::new(self.lower_type(inner))),
+                            _ => Type::Error,
+                        }
+                    }
+                    LIST => {
+                        return match type_args.as_slice() {
+                            [inner] => Type::List(Box::new(self.lower_type(inner))),
+                            _ => Type::Error,
+                        }
+                    }
+                    RC => {
+                        return match type_args.as_slice() {
+                            [inner] => Type::Rc(Box::new(self.lower_type(inner))),
+                            _ => Type::Error,
+                        }
+                    }
+                    _ => {}
+                }
+                let arguments: Vec<Type> = type_args.iter().map(|a| self.lower_type(a)).collect();
+                match self.bind_type_name(name) {
+                    Some(Type::Struct { id, .. }) => {
+                        if self.types.parameters(&id).len() != arguments.len() {
+                            return Type::Error;
+                        }
+                        Type::Struct { id, arguments }
+                    }
+                    Some(Type::Enum { id, .. }) => {
+                        if self.types.parameters(&id).len() != arguments.len() {
+                            return Type::Error;
+                        }
+                        Type::Enum { id, arguments }
+                    }
+                    Some(other) => other,
+                    None => Type::Opaque(name.clone()),
+                }
+            }
+            TypeKind::Nullable(inner) => Type::Nullable(Box::new(self.lower_type(inner))),
+            TypeKind::Reference { mutable, inner } => Type::Reference {
+                mutable: *mutable,
+                inner: Box::new(self.lower_type(inner)),
+            },
+            TypeKind::Unit => Type::Unit,
+            TypeKind::Function {
+                is_compose,
+                receiver,
+                params,
+                parameter_kinds,
+                return_type,
+            } => {
+                // The receiver is the first parameter, a borrow of its type.
+                let mut lowered = Vec::with_capacity(params.len() + 1);
+                let mut flags = Vec::with_capacity(params.len() + 1);
+                if let Some(receiver) = receiver {
+                    lowered.push(Type::Reference {
+                        mutable: receiver.mutable,
+                        inner: Box::new(self.lower_type(&receiver.ty)),
+                    });
+                    flags.push(ParameterKind::Plain);
+                }
+                lowered.extend(
+                    params
+                        .iter()
+                        .zip(parameter_kinds)
+                        .map(|(p, _)| self.lower_type(p)),
+                );
+                flags.extend(parameter_kinds.iter().copied());
+                Type::Fn {
+                    is_compose: *is_compose,
+                    receiver: receiver.is_some(),
+                    params: lowered,
+                    kinds: flags,
+                    ret: Box::new(self.lower_type(return_type)),
+                }
+            }
+        }
+    }
+
+    /// The type parameter named `name` in scope, if any.
+    fn scoped_type_parameter(&self, name: &str) -> Option<&TypeParameter> {
+        self.type_parameter_scope.iter().find(|p| p.name == name)
+    }
+
+    /// Runs `f` with `parameters` as the type parameters in scope, restoring the outer scope
+    /// afterwards. Generic declarations do not nest, so the scope is replaced, not extended.
+    pub(super) fn with_type_parameters<T>(
+        &mut self,
+        parameters: Vec<TypeParameter>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.type_parameter_scope, parameters);
+        let result = f(self);
+        self.type_parameter_scope = outer;
+        result
+    }
+
+    /// Resolves an identifier, reporting `E4001` when it is unknown and `E4007` when it names a
+    /// `package` symbol of another package.
+    pub(super) fn resolve_ident(&mut self, name: &str, span: Span) -> Option<Symbol> {
+        match self.env.resolve(name, span) {
+            Ok(sym) => {
+                let sym = sym.clone();
+                self.check_visibility(&sym, span);
+                Some(sym)
+            }
+            Err(TypeError::UnresolvedSymbol { .. })
+                if name == HEAP || name == LIST || name == RC =>
+            {
+                // The box constructor can only be called, and `List` is a type.
+                self.errors.push(TypeError::BuiltinFunctionAsValue {
+                    name: name.to_string(),
+                    span,
+                });
+                None
+            }
+            Err(TypeError::UnresolvedSymbol { .. }) if name == IMPLICIT_PARAMETER => {
+                // No closure around this use binds `it`: say why the innermost one has none (D6
+                // of `implicit-it`).
+                let missing = match self
+                    .missing_implicit_parameter
+                    .clone()
+                    .unwrap_or(MissingImplicitParameter::OutsideClosures)
+                {
+                    // Name the closure's type, from the return type and compose flag its body is
+                    // checked with, rather than keep it for every closure.
+                    MissingImplicitParameter::NoExpectedParameters {
+                        receiver,
+                        function_type: None,
+                    } => {
+                        let function_type = self.current_expected_return.clone().map(|ret| {
+                            let params: Vec<Type> = receiver.iter().cloned().collect();
+                            Type::Fn {
+                                is_compose: self.is_in_compose(),
+                                receiver: receiver.is_some(),
+                                kinds: vec![ParameterKind::Plain; params.len()],
+                                params,
+                                ret: Box::new(ret),
+                            }
+                        });
+                        MissingImplicitParameter::NoExpectedParameters {
+                            receiver,
+                            function_type,
+                        }
+                    }
+                    other => other,
+                };
+                self.errors
+                    .push(TypeError::UnresolvedImplicitParameter { missing, span });
+                None
+            }
+            Err(TypeError::UnresolvedSymbol { .. })
+                if self.hidden_receiver_field(name, span).is_some() =>
+            {
+                // Nothing else resolves a bare name that a hidden field of the receiver has (D3
+                // of `field-visibility`).
+                let error = self
+                    .hidden_receiver_field(name, span)
+                    .expect("checked above");
+                self.errors.push(error);
+                None
+            }
+            Err(TypeError::UnresolvedSymbol { .. }) if self.outer_receiver_with(name).is_some() => {
+                // Only the innermost receiver is implicit (D4 of `receiver-lambdas`): say which
+                // outer one has the name, computed on this error path only.
+                let (receiver, field) = self.outer_receiver_with(name).expect("checked above");
+                self.errors.push(TypeError::OuterReceiverName {
+                    name: name.to_string(),
+                    receiver,
+                    field,
+                    span,
+                });
+                None
+            }
+            Err(TypeError::UnresolvedSymbol { .. })
+                if self.unimported_type_named(name).is_some() =>
+            {
+                // The name is a type that reached this file through an import's signature: to
+                // construct it or name its variants, the file must import its module.
+                let id = self.unimported_type_named(name).expect("checked above");
+                self.errors.push(TypeError::MemberOfUnimportedType {
+                    type_name: id.name,
+                    module: id.module,
+                    span,
+                });
+                None
+            }
+            Err(err) => {
+                self.errors.push(err);
+                None
+            }
+        }
+    }
+
+    /// The first receiver of an enclosing extension or lambda, hidden by an inner lambda with a
+    /// receiver, that has a field (`true`) or an extension (`false`) named `name`.
+    fn outer_receiver_with(&self, name: &str) -> Option<(Type, bool)> {
+        self.env.shadowed(THIS).find_map(|symbol| {
+            let SymbolKind::Variable { ty, .. } = &symbol.kind else {
+                return None;
+            };
+            let receiver = peel_references(ty).clone();
+            if self.has_field(&receiver, name) {
+                return Some((receiver, true));
+            }
+            let extension = self.has_member_function(&receiver, name)
+                || !matches!(self.find_extension(&receiver, name), ExtensionLookup::None);
+            extension.then_some((receiver, false))
+        })
+    }
+
+    /// Records every struct and enum `ty` names, so `E4014` can name types that reached this
+    /// file through an import's signature.
+    pub(super) fn record_nominals(&mut self, ty: &AbiType) {
+        match ty {
+            AbiType::Nominal {
+                module,
+                name,
+                args,
+                marker,
+                marker_parameters,
+                ..
+            } => {
+                let id = NominalId::new(module.clone(), name.clone());
+                self.types
+                    .insert_marker(id.clone(), *marker, marker_parameters.clone());
+                let ids = self.seen_nominals.entry(name.clone()).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                args.iter().for_each(|a| self.record_nominals(a));
+            }
+            AbiType::Unbound { args, .. } => args.iter().for_each(|a| self.record_nominals(a)),
+            AbiType::Nullable(inner)
+            | AbiType::Heap(inner)
+            | AbiType::Rc(inner)
+            | AbiType::List(inner)
+            | AbiType::Ref { inner, .. } => self.record_nominals(inner),
+            AbiType::Fn { params, ret, .. } => {
+                params.iter().for_each(|p| self.record_nominals(p));
+                self.record_nominals(ret);
+            }
+            AbiType::Prim(_) | AbiType::Unit | AbiType::Range | AbiType::Parameter { .. } => {}
+        }
+    }
+
+    /// Whether the module defining `id` is out of this file's reach: neither the file itself,
+    /// the built-in module, nor a direct import (D9 of `typechecker-soundness`).
+    fn is_unimported(&self, id: &NominalId) -> bool {
+        id.module != self.module_path
+            && id.module != BUILTIN_MODULE
+            && !self.direct_imports.contains(&id.module)
+    }
+
+    /// The help clause pointing at the module of `ty`, a struct or enum read through its `&`,
+    /// `&mut` and `Heap<T>` layers, when the file does not import that module, whose operator
+    /// functions it then cannot see (D3 of `operator-conventions`): `'Vector2' is defined in
+    /// module 'geometry/vector', which this file does not import: add 'import /geometry/vector'`.
+    /// Computed on error paths only.
+    pub(super) fn unimported_module_help(&self, ty: &Type) -> Option<String> {
+        match peel_indirection(ty) {
+            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
+                Some(format!(
+                    "'{}' is defined in module '{}', which this file does not import: add 'import /{}'",
+                    id.name, id.module, id.module
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The single type named `name` that reached this file through an import's signature but is
+    /// defined in a module the file does not import.
+    pub(super) fn unimported_type_named(&self, name: &str) -> Option<NominalId> {
+        let ids: Vec<&NominalId> = self
+            .seen_nominals
+            .get(name)?
+            .iter()
+            .filter(|id| self.is_unimported(id))
+            .collect();
+        match ids.as_slice() {
+            [id] => Some((*id).clone()),
+            _ => None,
+        }
+    }
+
+    /// Reports `E4014` and returns `true` if `ty` is a struct or enum whose defining module is
+    /// not a direct import, so its members cannot be used.
+    pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {
+        match ty {
+            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
+                self.errors.push(TypeError::MemberOfUnimportedType {
+                    type_name: id.name.clone(),
+                    module: id.module.clone(),
+                    span,
+                });
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reports `E4007` if `sym` has `package` visibility and is defined in another package
+    /// (single-file compilation unit invariant). Returns whether the symbol is visible.
+    pub(super) fn check_visibility(&mut self, sym: &Symbol, span: Span) -> bool {
+        if sym.visibility() == Visibility::Package {
+            let def_pkg = sym.defining_package().unwrap_or("");
+            let curr_pkg = self.current_package.as_deref().unwrap_or("");
+            if def_pkg != curr_pkg {
+                self.errors.push(TypeError::VisibilityViolation {
+                    symbol: sym.name.clone(),
+                    defining_package: def_pkg.to_string(),
+                    accessing_package: curr_pkg.to_string(),
+                    span,
+                });
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Reports the errors of an annotation, which [`Self::lower_type`] lowers silently: `E4012`
+    /// for every nominal type name that several imports export, `E4007` for every one that has
+    /// `package` visibility in another package, `E4014` for one only an import's signature
+    /// names, `E4020` for a generic type, `Heap` or type parameter written with the wrong number
+    /// of type arguments, and `E4022` for a type argument holding a borrow (D7 of `generics`).
+    /// A name nothing declares is recorded in [`Self::unknown_type_names`].
+    pub(super) fn check_annotation_names(&mut self, ast_ty: &prism_ast::types::Type) {
+        use prism_ast::types::TypeKind;
+        match &ast_ty.kind {
+            TypeKind::Named { name, type_args } => {
+                let expected_arguments = if self.scoped_type_parameter(name).is_some() {
+                    Some((format!("type parameter '{}'", name), 0))
+                } else if name == "Heap" {
+                    Some(("'Heap'".to_string(), 1))
+                } else if name == RC {
+                    Some(("'Rc'".to_string(), 1))
+                } else if name == LIST {
+                    Some(("'List'".to_string(), 1))
+                } else if is_primitive_name(name) {
+                    None
+                } else {
+                    if let Some(sym) = self.env.lookup_type(name).cloned() {
+                        self.check_visibility(&sym, ast_ty.span);
+                    } else if let ImportLookup::Ambiguous(modules) =
+                        self.env.lookup_import(name, is_type_symbol)
+                    {
+                        self.errors.push(TypeError::AmbiguousImport {
+                            name: name.clone(),
+                            modules,
+                            span: ast_ty.span,
+                        });
+                    } else if let Some(id) = self.unimported_type_named(name) {
+                        // The name is a type this file only knows through an import's
+                        // signature: naming it requires importing its module, like using its
+                        // members.
+                        self.errors.push(TypeError::MemberOfUnimportedType {
+                            type_name: id.name,
+                            module: id.module,
+                            span: ast_ty.span,
+                        });
+                    } else if self.bind_type_name(name).is_none() {
+                        // Neither built in, declared, imported nor seen in an import's
+                        // signature: an opaque type, unless the driver finds a library type of
+                        // that name, named without its import (D15 of `explicit-library`).
+                        self.unknown_type_names.push((name.clone(), ast_ty.span));
+                    }
+                    match self.bind_type_name(name) {
+                        Some(Type::Struct { id, .. }) | Some(Type::Enum { id, .. }) => {
+                            Some((format!("type '{}'", name), self.types.parameters(&id).len()))
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some((owner, expected)) = expected_arguments {
+                    if expected != type_args.len() {
+                        self.errors.push(TypeError::WrongTypeArgumentCount {
+                            owner,
+                            expected,
+                            found: type_args.len(),
+                            span: ast_ty.span,
+                        });
+                    } else {
+                        for arg in type_args {
+                            self.check_borrow_free_annotation(arg, name);
+                        }
+                    }
+                }
+                for arg in type_args {
+                    self.check_annotation_names(arg);
+                }
+            }
+            TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => {
+                self.check_annotation_names(inner)
+            }
+            TypeKind::Function {
+                receiver,
+                params,
+                return_type,
+                ..
+            } => {
+                if let Some(receiver) = receiver {
+                    self.check_annotation_names(&receiver.ty);
+                }
+                for param in params {
+                    self.check_annotation_names(param);
+                }
+                self.check_annotation_names(return_type);
+            }
+            TypeKind::Unit => {}
+        }
+    }
+
+    /// Returns the struct or enum symbol `expr` names, if `expr` is an identifier whose innermost
+    /// binding is a type declaration rather than a value.
+    pub(super) fn type_name_symbol(&self, expr: &Expr) -> Option<Symbol> {
+        if let ExprKind::Ident(name) = &expr.kind {
+            if let Some(sym) = self.env.lookup(name) {
+                if matches!(
+                    sym.kind,
+                    SymbolKind::Struct { .. } | SymbolKind::Enum { .. }
+                ) {
+                    return Some(sym.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// Adds a binding to the body being built, returning the symbol that resolves to it.
+    pub(super) fn bind_local(
+        &mut self,
+        name: &str,
+        ty: Type,
+        mutability: Mutability,
+        kind: LocalKind,
+        span: Span,
+    ) -> Symbol {
+        let local = self.builder.add_local(Local {
+            name: name.to_string(),
+            ty: ty.clone(),
+            mutable: mutability == Mutability::Var,
+            kind,
+            parameter_kind: ParameterKind::Plain,
+            span,
+        });
+        Symbol::variable(name, ty, mutability, span).with_local(local)
+    }
+
+    /// Defines `symbol` in the current scope, reporting a duplicate (`E4010`).
+    pub(super) fn define_local(&mut self, symbol: Symbol) {
+        if let Err(err) = self.env.define(symbol) {
+            self.errors.push(err);
+        }
+    }
+
+    /// The binding a local symbol resolves to.
+    pub(super) fn local_of(symbol: &Symbol) -> Option<prism_typed_tree::LocalId> {
+        match &symbol.kind {
+            SymbolKind::Variable { local, .. } => *local,
+            _ => None,
+        }
+    }
+
+    /// Types an identifier read as a value.
+    pub(super) fn infer_ident(&mut self, name: &str, span: Span) -> ExpressionId {
+        match self.resolve_ident(name, span) {
+            Some(sym) => self.symbol_node(&sym, name, span),
+            None => self.error_node(Vec::new(), span),
+        }
+    }
+
+    /// The node of a name that resolved to `sym` (D4 of `typed-tree`): a binding of the body, a
+    /// top-level value or function by its path, or a variant of an enum.
+    pub(super) fn symbol_node(&mut self, sym: &Symbol, name: &str, span: Span) -> ExpressionId {
+        let generic_callee = std::mem::take(&mut self.generic_callee);
+        let intrinsic_call = std::mem::take(&mut self.intrinsic_call);
+        // An intrinsic has no code to name: its calls are lowered where they are written (D6
+        // of `standard-library`).
+        if let SymbolKind::Function { module, .. } = &sym.kind {
+            if self.intrinsic_function(module, name).is_some() && !intrinsic_call {
+                self.errors.push(TypeError::CannotInferType {
+                    help: Some(format!(
+                        "call it, or wrap the call in a closure, as in '{{ x -> {}(x) }}'",
+                        name
+                    )),
+                    message: format!(
+                        "the intrinsic '{}' of '/{}' cannot be used as a value: it can only be called",
+                        name, module
+                    ),
+                    span,
+                });
+                return self.error_node(Vec::new(), span);
+            }
+        }
+        if !generic_callee && !sym.type_parameters().is_empty() {
+            // A generic function or variant constructor named outside a call: nothing gives its
+            // type arguments (D8 of `generics`).
+            self.errors.push(TypeError::CannotInferType {
+                help: Some(format!(
+                    "call it, or wrap the call in a closure, as in '{{ x -> {}(x) }}'",
+                    name
+                )),
+                message: format!(
+                    "cannot infer the type arguments of the generic '{}' used as a value",
+                    name
+                ),
+                span,
+            });
+            return self.error_node(Vec::new(), span);
+        }
+        match &sym.kind {
+            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => {
+                self.errors.push(TypeError::TypeNameAsValue {
+                    name: name.to_string(),
+                    span,
+                });
+                self.error_node(Vec::new(), span)
+            }
+            SymbolKind::Variable {
+                ty,
+                local: Some(local),
+                ..
+            } => {
+                self.builder.use_local(*local, span);
+                self.add(ExpressionKind::Local(*local), ty.clone(), span)
+            }
+            SymbolKind::Variable { ty, module, .. } => {
+                if self.variant_owners.contains_key(name) {
+                    if ty.mentions_parameter() {
+                        return self.uninferred_unit_variant(name, span);
+                    }
+                    return self.variant_node(ty, name, ty.clone(), span);
+                }
+                let module = module.clone().unwrap_or_else(|| self.module_path.clone());
+                let path = DeclarationPath::new(module, name);
+                self.add(ExpressionKind::TopLevelValue(path), ty.clone(), span)
+            }
+            SymbolKind::Function {
+                context: Some(context),
+                ..
+            } if !generic_callee => {
+                // Its value would need its context (D10 of `receiver-lambdas`).
+                self.errors.push(TypeError::MissingContext {
+                    function: name.to_string(),
+                    needed: vec![context.clone()],
+                    found: "a function with a context parameter can only be called, not used as a value".to_string(),
+                    span,
+                });
+                self.error_node(Vec::new(), span)
+            }
+            SymbolKind::Function {
+                fn_type, module, ..
+            } => {
+                if self.variant_owners.contains_key(name) {
+                    if let Type::Fn { ret, .. } = fn_type {
+                        return self.variant_node(ret, name, fn_type.clone(), span);
+                    }
+                }
+                let path = DeclarationPath::new(module.clone(), name);
+                self.add(
+                    ExpressionKind::FunctionReference(path),
+                    fn_type.clone(),
+                    span,
+                )
+            }
+        }
+    }
+
+    /// In an extension body, the member access `this.name` that a bare name `name` stands for:
+    /// a name that is no local or parameter, and that names a field of the receiver's struct (D5
+    /// of `extension-methods`), a member property of a built-in type or an extension property
+    /// of the receiver's type (D6 of `core-library-in-prism`).
+    pub(super) fn implicit_this_field(&self, expr: &Expr) -> Option<Expr> {
+        let ExprKind::Ident(name) = &expr.kind else {
+            return None;
+        };
+        if self.env.resolves_to_local(name) {
+            return None;
+        }
+        let receiver = self.current_receiver()?;
+        // An extension property of the receiver reads like a field (D6 of
+        // `core-library-in-prism`).
+        (self.has_field(&receiver, name) || self.names_extension_property(&receiver, name))
+            .then(|| this_member(name, expr.span))
+    }
+
+    /// In an extension body, the member access `this.name` that the callee `name` of a call
+    /// stands for: a name that is no local or parameter, and that names a field of the
+    /// receiver's struct or an extension on the receiver's type (D5 of `extension-methods`).
+    pub(super) fn implicit_this_callee(&self, callee: &Expr) -> Option<Expr> {
+        if let Some(field) = self.implicit_this_field(callee) {
+            return Some(field);
+        }
+        let ExprKind::Ident(name) = &callee.kind else {
+            return None;
+        };
+        if self.env.resolves_to_local(name) {
+            return None;
+        }
+        let receiver = self.current_receiver()?;
+        // An intrinsic member wins over declared extensions (D7 of `standard-library`), so a
+        // bare call of one in an extension on its receiver type is a call on `this` too.
+        if self.has_member_function(&receiver, name) {
+            return Some(this_member(name, callee.span));
+        }
+        match self.find_extension(&receiver, name) {
+            ExtensionLookup::None => None,
+            _ => Some(this_member(name, callee.span)),
+        }
+    }
+
+    /// The receiver type `T` of the extension whose body is being checked, where `this` is a
+    /// `&T`, `&mut T` or `T`.
+    pub(super) fn current_receiver(&self) -> Option<Type> {
+        match &self.env.lookup(THIS)?.kind {
+            SymbolKind::Variable { ty, .. } => Some(peel_references(ty).clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The binding `expr` names: a variable for an identifier, the receiver for `this`.
+pub(super) fn binding_name(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Ident(name) => Some(name),
+        ExprKind::This => Some(THIS),
+        _ => None,
+    }
+}
+
+/// `this.member`, the member access an implicit `this` stands for (D5 of `extension-methods`).
+fn this_member(member: &str, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::MemberAccess {
+            target: Box::new(Expr::new(ExprKind::This, span)),
+            member: member.to_string(),
+            is_safe_nav: false,
+        },
+        span,
+    )
+}
+
+/// Whether `name` is a built-in type name the lowering fixes, which takes no type arguments.
+fn is_primitive_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Int" | "Float" | "Double" | "Bool" | "Boolean" | "Char" | "String" | "Unit" | "Nothing"
+    )
+}
+
+/// Whether `ty` is one of the built-in types, whose members `/prism/core` declares (D3 of
+/// `core-library-in-prism`): the scalars, `String`, `Unit`, `List<T>`, `Heap<T>` and `Range`.
+pub(crate) fn is_built_in_type(ty: &Type) -> bool {
+    match ty {
+        Type::Int
+        | Type::Float
+        | Type::Bool
+        | Type::Char
+        | Type::String
+        | Type::Unit
+        | Type::List(_)
+        | Type::Heap(_) => true,
+        Type::Struct { id, .. } => *id == NominalId::builtin_range(),
+        _ => false,
+    }
+}
