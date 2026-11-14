@@ -61,6 +61,9 @@ impl TypeChecker {
     /// converted as they are.
     pub fn ingest_file_abi(&mut self, abi: &FileAbi) {
         self.direct_imports.insert(abi.module.clone());
+        if abi.in_library {
+            self.library_modules.insert(abi.module.clone());
+        }
         // The definitions of the types the import's exports reach are recorded for layout only
         // (D4 of `codegen-aggregates`): no name is defined, so a private type stays unnameable,
         // and using a member still needs its module imported (`E4014`).

@@ -16,6 +16,10 @@ pub enum Visibility {
     Private,
     /// Accessible to any file in the same package directory (`package`).
     Package,
+    /// Accessible to any file of the same origin (`internal`): the whole workspace for a
+    /// workspace file's declaration, the whole bundled library for a library file's (D14 of
+    /// `packages-and-imports`).
+    Internal,
     /// Accessible across any package via imports (`public`).
     Public,
 }
@@ -25,6 +29,7 @@ impl Visibility {
         match self {
             Visibility::Private => "private",
             Visibility::Package => "package",
+            Visibility::Internal => "internal",
             Visibility::Public => "public",
         }
     }

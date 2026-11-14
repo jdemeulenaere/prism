@@ -309,6 +309,7 @@ impl ExportedSymbol {
                         Visibility::Public => 0,
                         Visibility::Private => 1,
                         Visibility::Package => 2,
+                        Visibility::Internal => 3,
                     };
                     hasher.write_u8(u8::from(*is_var) | hidden << 1);
                     fty.hash_into(hasher);
@@ -1117,7 +1118,11 @@ pub struct FileAbi {
     /// Module path: the file's root-relative path without extension (e.g. `demo/math/math`).
     /// It is the defining module of every struct and enum the file exports.
     pub module: String,
-    /// All exported (`public` and `package`) symbols.
+    /// Whether the file is one of the bundled library: the origin its `internal` declarations
+    /// are visible in (D14 of `packages-and-imports`). The module path already determines it,
+    /// so the hash does not cover it.
+    pub in_library: bool,
+    /// All exported (`public`, `internal` and `package`) symbols.
     pub symbols: Vec<ExportedSymbol>,
     /// The definitions of the structs and enums reachable from the symbols, other than the
     /// file's own exported ones, sorted by module and name (D2 of `codegen-aggregates`).
@@ -1426,6 +1431,7 @@ impl FileAbi {
         Ok(FileAbi {
             package,
             module: module.to_string(),
+            in_library,
             symbols,
             type_definitions,
             abi_hash,

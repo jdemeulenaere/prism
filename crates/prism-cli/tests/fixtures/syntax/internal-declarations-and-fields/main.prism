@@ -1,0 +1,8 @@
+// expect: ok
+internal fun helper(): Int = 1
+
+internal val limit: Int = 3
+
+internal struct NodeId : Copy { internal val word: Int }
+
+fun main(): Int = helper() + limit + NodeId(1).word

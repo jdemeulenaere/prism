@@ -1,0 +1,16 @@
+module main
+internal fun main::helper(): Int @2:1
+  literal 1: Int @2:30
+internal val main::limit: Int @4:1
+  literal 3: Int @4:27
+internal struct main::NodeId : Copy @6:1
+  field 0 val word: Int
+fun main::main(): Int @8:1
+  binary +: Int @8:19
+    binary +: Int @8:19
+      call main::helper: Int @8:19
+      value main::limit: Int @8:30
+    field 0 word: Int @8:38
+      temporary: NodeId @8:38
+        construct main::NodeId: NodeId @8:38
+          field word: literal 1: Int @8:45

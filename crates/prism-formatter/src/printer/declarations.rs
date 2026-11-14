@@ -269,11 +269,12 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// The visibility modifier and its space: `public` and `package` always, `private` only
-    /// when written (D5), since it is the default.
+    /// The visibility modifier and its space: `public`, `internal` and `package` always,
+    /// `private` only when written (D5), since it is the default.
     fn visibility(&self, visibility: Visibility, span: Span) -> Document {
         match visibility {
             Visibility::Public => text("public "),
+            Visibility::Internal => text("internal "),
             Visibility::Package => text("package "),
             Visibility::Private if self.kind_at(span.start) == Some(&TokenKind::Private) => {
                 text("private ")

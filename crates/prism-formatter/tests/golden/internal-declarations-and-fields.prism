@@ -1,0 +1,2 @@
+internal   fun f(): Int = 1
+struct S { internal  val n: Int }

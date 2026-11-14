@@ -57,6 +57,10 @@ fn is_assignment_operator(kind: &TokenKind) -> bool {
 /// The use-site target of a file's annotations (`@file:JvmName("Utils")`).
 const FILE_TARGET: &str = "file";
 
+/// The visibility modifier `internal`, a word of the language only where a visibility modifier
+/// may stand (D14 of `packages-and-imports`).
+const INTERNAL: &str = "internal";
+
 /// Where an annotation stands (D5 of `kotlin-spellings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnnotationPlace {
@@ -100,6 +104,17 @@ pub struct Parser {
     split_log: Vec<(usize, Token)>,
     /// Every annotation taken so far, in source order ([`SourceFile::annotation_uses`]).
     annotation_uses: Vec<AnnotationUse>,
+    /// Whether to collect [`Self::mentions`] when the header has been read.
+    collect_mentions: bool,
+    /// The names the file's declarations mention, when collected.
+    mentions: Vec<String>,
+}
+
+/// A file's header ([`Parser::parse_header`]).
+pub(crate) struct FileHeader {
+    pub(crate) annotations: Vec<Annotation>,
+    pub(crate) package: Option<PackageDecl>,
+    pub(crate) imports: Vec<ImportDecl>,
 }
 
 impl Parser {
@@ -121,6 +136,8 @@ impl Parser {
             speculating: false,
             split_log: Vec::new(),
             annotation_uses: Vec::new(),
+            collect_mentions: false,
+            mentions: Vec::new(),
         }
     }
 
@@ -285,6 +302,17 @@ impl Parser {
             .map_err(|err| self.surface_lexer_error(err))
     }
 
+    /// [`Self::parse_source_file`], also giving the names the file's declarations mention
+    /// ([`crate::outline::mentions_of`]), read from the tokens after the header before they
+    /// are parsed.
+    pub fn parse_source_file_with_mentions(
+        &mut self,
+    ) -> Result<(SourceFile, Vec<String>), ParseError> {
+        self.collect_mentions = true;
+        let file = self.parse_source_file()?;
+        Ok((file, std::mem::take(&mut self.mentions)))
+    }
+
     /// The parser never consumes a lexer `Error` token, so a syntax error
     /// raised while one is current is caused by it: report the lexer's own
     /// message and span instead of "unexpected token '<Error: ...>'".
@@ -297,12 +325,10 @@ impl Parser {
         }
     }
 
-    fn parse_source_file_inner(&mut self) -> Result<SourceFile, ParseError> {
-        let start_span = self.peek().span;
-        let mut package = None;
-        let mut imports = Vec::new();
-        let mut declarations = Vec::new();
-
+    /// The file's header, read the same way for a parse and for an outline (D4 of
+    /// `packages-and-imports`): its `@file:` annotations, its package declaration and its
+    /// imports. The cursor is left at the first declaration.
+    pub(crate) fn parse_header(&mut self) -> Result<FileHeader, ParseError> {
         // 0. The file's annotations, `@file:Name(...)`, before everything else.
         let mut annotations = Vec::new();
         while matches!(self.peek_kind(), TokenKind::Annotation { target: Some(target), .. } if target == FILE_TARGET)
@@ -311,13 +337,48 @@ impl Parser {
         }
 
         // 1. Check optional package declaration (only at file top)
+        let mut package = None;
         if self.peek_kind() == &TokenKind::Package && self.is_package_decl_ahead() {
             package = Some(self.parse_package_decl()?);
         }
 
         // 2. Parse imports
+        let mut imports = Vec::new();
         while self.peek_kind() == &TokenKind::Import {
             imports.push(self.parse_import_decl()?);
+        }
+        Ok(FileHeader {
+            annotations,
+            package,
+            imports,
+        })
+    }
+
+    /// The tokens from the cursor on, the closing `Eof` included.
+    pub(crate) fn remaining_tokens(&self) -> &[Token] {
+        &self.tokens[self.cursor.min(self.tokens.len() - 1)..]
+    }
+
+    /// [`Self::surface_lexer_error`] for the outline, whose scan stops at the token it cannot
+    /// place.
+    pub(crate) fn surface_lexer_error_at(token: &Token, err: ParseError) -> ParseError {
+        match &token.kind {
+            TokenKind::Error(message) => ParseError::new(message.clone(), token.span),
+            _ => err,
+        }
+    }
+
+    fn parse_source_file_inner(&mut self) -> Result<SourceFile, ParseError> {
+        let start_span = self.peek().span;
+        let mut declarations = Vec::new();
+
+        let FileHeader {
+            annotations,
+            package,
+            imports,
+        } = self.parse_header()?;
+        if self.collect_mentions {
+            self.mentions = crate::outline::mentions_of(self.remaining_tokens());
         }
 
         // 3. Parse declarations until EOF
@@ -584,6 +645,7 @@ impl Parser {
         // Parse visibility: default is Private (single-file compilation unit invariant)
         let mut visibility = Visibility::Private;
         let mut start_span = self.peek().span;
+        let unmarked = self.cursor;
 
         match self.peek_kind() {
             TokenKind::Public => {
@@ -598,7 +660,19 @@ impl Parser {
                 start_span = self.bump().span;
                 visibility = Visibility::Private;
             }
+            // `internal` (D14 of `packages-and-imports`): no declaration starts with a name,
+            // so the word is the modifier here and a name everywhere else.
+            TokenKind::Ident(word) if word == INTERNAL => {
+                start_span = self.bump().span;
+                visibility = Visibility::Internal;
+            }
             _ => {}
+        }
+        if self.cursor != unmarked && self.at_visibility_modifier().is_some() {
+            return Err(ParseError::new(
+                "A declaration takes one visibility modifier: 'public', 'internal', 'package' or 'private'",
+                self.peek().span,
+            ));
         }
         if matches!(self.peek_kind(), TokenKind::Annotation { .. }) {
             return Err(ParseError::new(
@@ -1604,7 +1678,8 @@ impl Parser {
         Ok(params)
     }
 
-    /// The visibility a modifier token names, if it is one.
+    /// The visibility a keyword names, if it is one. `internal` is no keyword: see
+    /// [`Self::at_visibility_modifier`].
     fn visibility_of(kind: &TokenKind) -> Option<Visibility> {
         match kind {
             TokenKind::Private => Some(Visibility::Private),
@@ -1614,10 +1689,40 @@ impl Parser {
         }
     }
 
+    /// The visibility modifier at the cursor, if one stands there: a keyword, or the word
+    /// `internal` directly before a token that continues a declaration or a field (`val`,
+    /// `fun`, another modifier), so that it stays a name everywhere else (D14 of
+    /// `packages-and-imports`).
+    fn at_visibility_modifier(&self) -> Option<Visibility> {
+        match self.peek_kind() {
+            TokenKind::Ident(word) if word == INTERNAL => {
+                let continues = match self.peek_ahead(1) {
+                    TokenKind::Val
+                    | TokenKind::Var
+                    | TokenKind::Fun
+                    | TokenKind::Struct
+                    | TokenKind::Enum
+                    | TokenKind::Compose
+                    | TokenKind::Mut
+                    | TokenKind::Private
+                    | TokenKind::Package
+                    | TokenKind::Public => true,
+                    TokenKind::Ident(word) => matches!(
+                        word.as_str(),
+                        "const" | "external" | "intrinsic" | "operator" | "consuming" | INTERNAL
+                    ),
+                    _ => false,
+                };
+                continues.then_some(Visibility::Internal)
+            }
+            other => Self::visibility_of(other),
+        }
+    }
+
     /// A struct field's optional visibility modifier, which `val` or `var` must follow (D1 of
     /// `field-visibility`).
     fn parse_field_visibility(&mut self) -> Result<Option<Visibility>, ParseError> {
-        let Some(visibility) = Self::visibility_of(self.peek_kind()) else {
+        let Some(visibility) = self.at_visibility_modifier() else {
             return Ok(None);
         };
         self.bump();

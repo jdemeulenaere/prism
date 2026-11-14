@@ -1,0 +1,9 @@
+// expect: ok
+struct Flags(internal: Int)
+
+fun f(internal: Int): Int = internal + 1
+
+fun g(flags: Flags): Int {
+    val internal = flags.internal
+    return f(internal = internal)
+}

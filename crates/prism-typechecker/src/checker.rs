@@ -174,6 +174,11 @@ pub struct TypeChecker {
     member_scope: Option<std::sync::Arc<crate::members::MemberScope>>,
     /// Module paths of the file's direct imports, whose ABIs this checker has ingested.
     direct_imports: HashSet<String>,
+    /// Whether the file is one of the bundled library, the origin `internal` declarations are
+    /// compared by (D14 of `packages-and-imports`).
+    in_library: bool,
+    /// The ingested modules that are files of the bundled library.
+    library_modules: HashSet<String>,
     /// Every struct and enum named by an ingested ABI, by bare name. Some are defined in modules
     /// the file does not import, which can be named in an `E4014` hint.
     seen_nominals: HashMap<String, Vec<NominalId>>,
@@ -290,6 +295,8 @@ impl TypeChecker {
             increment_operator: None,
             member_scope: None,
             direct_imports: HashSet::new(),
+            in_library: false,
+            library_modules: HashSet::new(),
             seen_nominals: HashMap::new(),
             exported_nominals: HashSet::new(),
             field_visibilities: HashMap::new(),
@@ -317,6 +324,14 @@ impl TypeChecker {
             guard_bindings: Vec::new(),
             shared_loop_variables: HashMap::new(),
         }
+    }
+
+    /// The checker of a file of the bundled library when `in_library`, of a workspace file
+    /// otherwise: what `internal` declarations are visible to (D14 of
+    /// `packages-and-imports`).
+    pub fn with_library_origin(mut self, in_library: bool) -> Self {
+        self.in_library = in_library;
+        self
     }
 
     /// The checker, with the members of the built-in types in `members` in scope after the

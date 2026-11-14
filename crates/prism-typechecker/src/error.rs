@@ -176,16 +176,28 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4007: An `internal` declaration is used from the other origin: one of the bundled
+    /// library from the workspace, or the reverse (D14 of `packages-and-imports`).
+    InternalDeclaration {
+        symbol: String,
+        /// The declaring module.
+        module: String,
+        /// Whether the declaration is the bundled library's.
+        in_library: bool,
+        span: Span,
+    },
+
     /// E4007: A field not visible in this file is read, written or borrowed, given by a
     /// construction, or named by a pattern or destructuring entry (D2 to D4 of
     /// `field-visibility`).
     HiddenField {
         field: String,
         struct_name: String,
-        /// `Private` or `Package`.
+        /// `Private`, `Package` or `Internal`.
         visibility: Visibility,
         /// Where the field is visible: the struct's module for a `private` field, its package
-        /// for a `package` one.
+        /// for a `package` one, and for an `internal` one the struct's module, which stands
+        /// for its origin.
         owner: String,
         usage: HiddenFieldUse,
         span: Span,
@@ -485,6 +497,15 @@ pub enum TypeError {
 }
 
 /// The types `types`, quoted and joined: `'A'`, `'A' and 'B'`, `'A', 'B' and 'C'`.
+/// How a message names an origin (D14 of `packages-and-imports`).
+fn origin_name(in_library: bool) -> &'static str {
+    if in_library {
+        "the bundled library"
+    } else {
+        "the workspace"
+    }
+}
+
 fn quoted_list(types: &[Type]) -> String {
     let quoted: Vec<String> = types.iter().map(|ty| format!("'{}'", ty)).collect();
     match quoted.split_last() {
@@ -704,7 +725,9 @@ impl TypeError {
             TypeError::ArgumentTypeMismatch { .. } => "E4004",
             TypeError::ReturnTypeMismatch { .. } => "E4005",
             TypeError::UnknownField { .. } => "E4006",
-            TypeError::VisibilityViolation { .. } | TypeError::HiddenField { .. } => "E4007",
+            TypeError::VisibilityViolation { .. }
+            | TypeError::InternalDeclaration { .. }
+            | TypeError::HiddenField { .. } => "E4007",
             TypeError::InvalidComposeContext { .. } => "E4008",
             TypeError::CompositionInComposable { .. } => "E4030",
             TypeError::NonExhaustiveWhen { .. } => "E4009",
@@ -768,9 +791,9 @@ impl TypeError {
             TypeError::ArgumentTypeMismatch { span, .. } => *span,
             TypeError::ReturnTypeMismatch { span, .. } => *span,
             TypeError::UnknownField { span, .. } => *span,
-            TypeError::VisibilityViolation { span, .. } | TypeError::HiddenField { span, .. } => {
-                *span
-            }
+            TypeError::VisibilityViolation { span, .. }
+            | TypeError::InternalDeclaration { span, .. }
+            | TypeError::HiddenField { span, .. } => *span,
             TypeError::InvalidComposeContext { span, .. } => *span,
             TypeError::CompositionInComposable { span, .. } => *span,
             TypeError::NonExhaustiveWhen { span, .. } => *span,
@@ -971,6 +994,20 @@ impl TypeError {
                     symbol, defining_package, accessing_package
                 )
             }
+            TypeError::InternalDeclaration {
+                symbol,
+                module,
+                in_library,
+                ..
+            } => {
+                format!(
+                    "'{}' is internal to {}: '{}' declares it for {} alone",
+                    symbol,
+                    origin_name(*in_library),
+                    module,
+                    origin_name(*in_library)
+                )
+            }
             TypeError::HiddenField {
                 field,
                 struct_name,
@@ -980,6 +1017,10 @@ impl TypeError {
                 ..
             } => {
                 let hidden = match visibility {
+                    Visibility::Internal => format!(
+                        "the field '{}' of '{}' is internal: only the files that are, like '{}', of the bundled library or of one workspace see it",
+                        field, struct_name, owner
+                    ),
                     Visibility::Package => format!(
                         "the field '{}' of '{}' is package-visible, in package '{}' only",
                         field, struct_name, owner

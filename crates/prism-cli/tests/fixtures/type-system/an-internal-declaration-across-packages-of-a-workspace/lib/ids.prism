@@ -1,0 +1,7 @@
+package lib
+
+internal struct Id : Copy { internal val word: Int }
+
+internal fun next(): Int = 1
+
+internal fun first(): Id = Id(1)

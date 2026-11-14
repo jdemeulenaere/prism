@@ -38,7 +38,8 @@ impl FieldVisibilities {
         let rank = |visibility: Visibility| match visibility {
             Visibility::Private => 0,
             Visibility::Package => 1,
-            Visibility::Public => 2,
+            Visibility::Internal => 2,
+            Visibility::Public => 3,
         };
         let mut marked = false;
         let fields: Vec<Visibility> = fields
@@ -84,7 +85,7 @@ impl TypeChecker {
 
     /// The visibility of field `index` of struct `id` when this file cannot see it: `private`
     /// outside the struct's file, `package` outside its package (D1 and D3 of
-    /// `field-visibility`). `None` for a visible field, at the cost of one table lookup.
+    /// `field-visibility`), `internal` outside its origin (D14 of `packages-and-imports`). `None` for a visible field, at the cost of one table lookup.
     pub(super) fn hidden_field(&self, id: &NominalId, index: usize) -> Option<Visibility> {
         let record = self.field_visibilities.get(id)?;
         match record.fields.get(index)? {
@@ -95,6 +96,7 @@ impl TypeChecker {
                 (package != self.current_package.as_deref().unwrap_or(""))
                     .then_some(Visibility::Package)
             }
+            Visibility::Internal => (!self.same_origin(&id.module)).then_some(Visibility::Internal),
         }
     }
 
@@ -144,6 +146,7 @@ impl TypeChecker {
                 .get(id)
                 .and_then(|record| record.package.clone())
                 .unwrap_or_default(),
+            // The struct's module, for a `private` field and for an `internal` one.
             _ => id.module.clone(),
         };
         TypeError::HiddenField {

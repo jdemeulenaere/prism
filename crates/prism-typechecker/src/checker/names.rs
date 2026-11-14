@@ -413,9 +413,35 @@ impl TypeChecker {
         }
     }
 
+    /// Whether the module `module` is of this file's origin: the workspace, or the bundled
+    /// library (D14 of `packages-and-imports`).
+    pub(super) fn same_origin(&self, module: &str) -> bool {
+        module.is_empty()
+            || module == self.module_path
+            || self.library_modules.contains(module) == self.in_library
+    }
+
     /// Reports `E4007` if `sym` has `package` visibility and is defined in another package
-    /// (single-file compilation unit invariant). Returns whether the symbol is visible.
+    /// (single-file compilation unit invariant), or `internal` visibility and is defined on the
+    /// other side of the workspace and the bundled library. Returns whether the symbol is
+    /// visible.
     pub(super) fn check_visibility(&mut self, sym: &Symbol, span: Span) -> bool {
+        if sym.visibility() == Visibility::Internal {
+            let module = match &sym.kind {
+                SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => Some(&id.module),
+                SymbolKind::Function { module, .. } => Some(module),
+                SymbolKind::Variable { module, .. } => module.as_ref(),
+            };
+            if let Some(module) = module.filter(|module| !self.same_origin(module)).cloned() {
+                self.errors.push(TypeError::InternalDeclaration {
+                    symbol: sym.name.clone(),
+                    module,
+                    in_library: !self.in_library,
+                    span,
+                });
+                return false;
+            }
+        }
         if sym.visibility() == Visibility::Package {
             let def_pkg = sym.defining_package().unwrap_or("");
             let curr_pkg = self.current_package.as_deref().unwrap_or("");

@@ -1,0 +1,6 @@
+// expect: ok
+package app
+
+import /lib/ids
+
+fun f(): Int = next() + first().word + Id(2).word

@@ -1,0 +1,2 @@
+// expect: E3001
+internal fun twice(n: Int) = n * 2

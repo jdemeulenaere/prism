@@ -838,7 +838,8 @@ fn typecheck_file(
         Some(node.package.join("."))
     };
 
-    let mut checker = prism_typechecker::TypeChecker::new(package_name, module_path(node));
+    let mut checker = prism_typechecker::TypeChecker::new(package_name, module_path(node))
+        .with_library_origin(node.is_library());
     // A workspace file sees the members of the built-in types without an import; a library
     // file imports what it uses (D2 and D7 of `explicit-library`).
     if !node.is_library() {
