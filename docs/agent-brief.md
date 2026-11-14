@@ -21,13 +21,12 @@ Read this fully before starting. You are one step of a long, owner-led effort to
 
 ## Working in a worktree
 
-When the orchestrator starts you in your own git worktree (your prompt says so), the shared checkout at `/Users/jdemeulenaere/Development/lang` is only where finished work is merged:
+When the orchestrator starts you in your own git worktree (your prompt says so), you work only there. The harness does not let a worktree agent run git in the shared checkout, and you must not work around that: the orchestrator merges.
 
 - Commit on the worktree's branch and build in the worktree's own `target/`. Build only what you need (the debug tests, and a release binary when you measure).
-- **Merge after each task group that is green, not only at the end**, so that others meet your changes early: `git rebase main` in the worktree (resolve conflicts, rerun `cargo test --workspace`), then `git -C /Users/jdemeulenaere/Development/lang merge --ff-only <your branch>`.
-- If the merge is refused because `main` moved, rebase and test again. If it is refused because the shared checkout has local changes to the same files (another agent's uncommitted work), wait a few minutes and retry; never stash, restore or discard them.
-- Rebasing your own unmerged branch is not rewriting history. Never rebase or amend what is already on `main`.
-- When your last merge is in, delete your worktree's `target/` directory to free the disk.
+- After each task group that is green, `git rebase main` in the worktree (resolve conflicts, rerun `cargo test --workspace`), so that your branch is always a fast-forward of `main`. Rebasing your own unmerged branch is not rewriting history.
+- Tell the orchestrator when a group is ready to merge if others are waiting on it; otherwise say in your final report which commit is the tested head of the branch.
+- When you are done, delete your worktree's `target/` directory to free the disk.
 
 ## Decisions
 
