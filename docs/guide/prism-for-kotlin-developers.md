@@ -2,13 +2,13 @@
 
 > **This guide describes the target language** (the design in [`../design/surface.md`](../design/surface.md), 2026-11-14), not what today's compiler accepts.
 
-Prism is Kotlin's language with Jetpack Compose's toolkit, compiled to native code. Write the Kotlin you would write for Compose Desktop: classes, data classes, sealed interfaces, generics, null safety and smart casts, lambdas, extensions, delegates (`by remember { mutableStateOf(0) }`), coroutines and flows. Compose's functions have the same names, parameters and defaults, and the same imports (`androidx.compose.…`, `androidx.lifecycle.…`, `kotlinx.coroutines.…`).
+Prism is Kotlin's language with Jetpack Compose's toolkit, compiled to native code. Write the Kotlin you would write for Compose Desktop: classes, data classes, sealed interfaces, generics, null safety and smart casts, lambdas, extensions, delegates (`by remember { mutableStateOf(0) }`), exceptions, coroutines and flows. Compose's functions have the same names, parameters and defaults, and the same imports (`androidx.compose.…`, `androidx.lifecycle.…`, `kotlinx.coroutines.…`).
 
 This page lists only what differs.
 
 ## Files and commands
 
-- Source files end in `.prism`. There is no Gradle and no build file.
+- Source files end in `.prism`; a `.kt` file that follows this page is accepted too. There is no Gradle and no build file.
 - A file's folder must match its package: `package app.ui` lives in `…/app/ui/`. The folder that contains `app` is the project; nothing marks it.
 - `prism run app/Main.prism` runs that file's `main`. `prism check <path>` reports errors. `prism fmt <path>` formats in Kotlin's style and keeps your line breaks.
 
@@ -34,7 +34,7 @@ class TodoItem(val title: String) {
 fun refresh(): Job = viewModelScope.launch { load() }   // not: fun refresh() = …
 ```
 
-You need no type for a function with a block body (it returns `Unit`), a property initialized with a literal (`val retries = 3`), an `override`, anything `private`, or anything used only in its own file. If you forget one, the error at the use tells you the type to write.
+You need no type for a function with a block body (it returns `Unit`), a property initialized with a literal (`val retries = 3`), an `override`, anything `private`, or anything used only in its own file. If you forget one, the error at the use gives the text to write.
 
 ## 2. No JVM and no Android
 
@@ -49,43 +49,61 @@ You need no type for a function with a block body (it returns `Unit`), a propert
 | `R.string.title`, `stringResource(…)` | a string in code |
 | Coil's `AsyncImage` | `prism.compose.image.AsyncImage`, with the same parameters |
 
-`String.format` accepts `%d`, `%s`, `%f` and widths. The only libraries are the bundled ones: Kotlin's standard library, coroutines, Compose, lifecycle's `ViewModel` and navigation.
+`String.format` accepts `%d`, `%s`, `%f` and widths. The only Kotlin libraries are the bundled ones: the standard library, coroutines, Compose, lifecycle's `ViewModel` and navigation. For anything else, use a Rust crate (section 7).
 
 ## 3. One thread
 
-All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are the same loop: `withContext(Dispatchers.IO) { … }` and `flowOn(…)` are accepted and switch nothing, so you can leave them. `delay` and the library's network, file and image calls suspend without blocking. A long computation does block frames: split it with `yield()`.
+All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are the same loop, so `withContext(Dispatchers.IO) { … }` and `flowOn(…)` switch nothing: leave them in. `delay` and the library's network, file and image calls suspend without blocking. A long computation does block frames: split it with `yield()`.
 
 ## 4. No reflection and no code generators
 
-- No `::class.java`, and no listing of members or annotations. `Foo::class` is only a key with a `simpleName`. Function references work as in Kotlin: `::exitApplication`, `viewModel::add`, `Post::id`.
+- No `::class.java`, and no listing of members or annotations. `Foo::class` is only a key with a `simpleName`. Function references (`::exitApplication`, `viewModel::add`, `Post::id`) work as in Kotlin.
 - No kapt, KSP, Hilt, Room or Parcelize. Pass dependencies to constructors.
 - Annotations such as `@OptIn`, `@Stable`, `@Immutable`, `@Preview`, `@JvmInline` and `@Suppress` are accepted and ignored. Leave them in.
-- In a custom delegate, `property: KProperty<*>` has `name` and nothing else.
+- A delegate's `KProperty<*>` has `name` and nothing else.
 
 ## 5. Classes
 
 - **Sealed types.** Declare the subclasses in the same file as the sealed class or interface.
-- **Constructors.** While an object is being created, in property initializers and `init` blocks, you may read the properties already initialized and call inherited members such as `viewModelScope`. Until the last property is initialized you may not call the class's own methods, pass `this`, or write a lambda that uses the class's members. So put `init { … }` blocks after the properties, declare a property such as `val results = query.map { search(it) }` last, and write `private val size = computeSize()` as `private val size by lazy { computeSize() }`.
 - **Not supported.** Class delegation (`class A(b: B) : I by b`): write the forwarding methods. A named class inside a function: declare it `private` in the file. Also `contract { }`, `provideDelegate` and `expect`/`actual`.
 
 ## 6. Generics
 
 - When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`.
 - `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`.
-- A `List<Int>` is not a `List<Any>`; the same holds for the other number types, `Boolean` and `Char`. Convert it: `ints.map<Int, Any> { it }`.
+
+## 7. Using a Rust crate
+
+A folder with a `Cargo.toml` is a package named after the folder. Mark what the app uses with `#[prism::export]` and import it like Kotlin code; `prism run` builds the crate.
+
+```rust
+// core/src/lib.rs
+#[prism::export]
+impl TodoStore {
+    pub fn open(path: &str) -> Result<TodoStore, StoreError> { … }
+}
+```
+
+```kotlin
+import core.TodoStore
+
+val store = TodoStore.open("todos.db")     // throws StoreError
+```
+
+`prism bindings core` prints what you see: a struct as a data class, an enum as an enum or sealed class, a trait as an interface, `Option<T>` as `T?`, `Vec<T>` as `List<T>`, a closure as a lambda, `async fn` as `suspend fun`, a `Stream` as a `Flow`. A Rust function runs on the UI thread unless it is exported with `#[prism::export(background)]`, which makes it a `suspend fun`. Use a crates.io crate through a crate of your own.
 
 ## The same as Kotlin, in case you wonder
 
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
 - Declarations are public by default. `internal` means the project.
-- `==` compares contents and `===` identity. For a data class whose properties are all `val`, `===` gives the same answer as `==`.
-- `return` in a lambda follows Kotlin: plain `return` only inside inline functions such as `forEach`, `return@label` elsewhere.
-- Errors are Kotlin's exceptions. One that escapes an event handler is reported, and the app keeps running.
-- Close resources with `use { }`, `onDispose` and `onCleared`. There are no finalizers.
+- Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
+- `==` compares contents and `===` identity, except that `===` means `==` for a data class whose properties are all `val`.
+- Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running.
+- There are no finalizers: close resources with `use { }`, `onDispose` and `onCleared`.
 
 ## Porting a Kotlin file
 
 1. Copy each `.kt` file to a `.prism` file in the folder of its package.
 2. Keep the imports. Replace those of `java.*`, `android.*` and third-party libraries (section 2).
-3. Run `prism check`. Add the types it asks for (section 1), and reorder subclasses, properties and `init` blocks where it asks (section 5).
+3. Run `prism check`. Add the types it asks for (section 1), and move sealed subclasses into their parent's file (section 5).
 4. Run `prism run` on the file that has `main`.
