@@ -145,7 +145,7 @@ unsafe fn allocate_slowly(descriptor: *const TypeDescriptor, site: *const Locati
     let record = &*descriptor;
     let alignment = record.object_alignment();
     // A size that cannot be added to is one no allocation can have: "out of memory".
-    let size = alignment.checked_add(record.size).unwrap_or(usize::MAX);
+    let size = alignment.saturating_add(record.size);
     let allocation = prism_rt_allocate(size, alignment);
     let reference = write_header(allocation.add(alignment), descriptor);
     if checking() {
