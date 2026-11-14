@@ -45,3 +45,7 @@ Under `prism run --watch`, a run that a runtime error or `exitProcess` stopped M
 #### Scenario: A run after a runtime error passes the allocation check
 - **WHEN** `fun zero(): Int = 0` and `fun main() { var kept = listOf<String>(); for (i in 0..<2000) { kept.add("item " + i.toString()) }; println(kept.size); println(1 / zero()) }` run with `--check-allocations` under `after exit: edit main.prism main.prism.v2`, where `zero` returns `1`
 - **THEN** stdout is `2000`, then `2000` and `1`, and stderr holds the runtime error, then `watch: the program stopped with a runtime error; waiting for changes`, `watch: running main again` and `watch: main returned with status 0; waiting for changes`
+
+#### Scenario: An app's run after a runtime error passes the allocation check
+- **WHEN** an app whose `Screen` remembers `mutableStateListOf<String>()` and shows, in a `Column`, three buttons and a `Text` per name (`fill` adds 300 names, `go` adds `"last " + (10 / zero()).toString()` and `count` prints the list's size), with `fun zero(): Int = 0`, runs headless with `--check-allocations` and the script `click "fill"`, `click "count"`, `click "go"`, `click "fill"` and `click "count"`, under `after exit: edit main.prism main.prism.v2`, where `zero` returns `1`
+- **THEN** stdout is `300`, then `300` and `601`, and stderr holds the runtime error, then `watch: the program stopped with a runtime error; waiting for changes`, `watch: running main again` and `watch: main returned with status 0; waiting for changes`
