@@ -50,6 +50,10 @@ When a thread ends, its free blocks and the unused end of its chunk MUST go to t
 - **WHEN** a Rust test of `prism-runtime` runs, one after another, ten threads that each allocate 10,000 blocks of 64 bytes, free them and end
 - **THEN** the pool obtains chunks for the first thread only
 
+#### Scenario: A parked thread's memory serves the next run
+- **WHEN** a Rust test of `prism-runtime` runs a thread that allocates 10,000 blocks of 64 bytes, frees them, releases its cache as the program's thread does before it parks, and stays alive, and then a second thread that allocates 10,000 blocks of 64 bytes
+- **THEN** the pool obtains no chunk for the second thread, and the first thread still allocates and frees afterwards
+
 #### Scenario: A destructor allocates after the pool's own
 - **WHEN** a Rust test of `prism-runtime` runs a thread whose thread-local value, registered before the thread's first allocation, frees a pooled block and allocates another in its destructor
 - **THEN** the destructor's free and allocation work from the shared pool, and a block of that size allocated afterwards on another thread obtains no chunk

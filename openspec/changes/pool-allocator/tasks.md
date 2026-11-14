@@ -5,7 +5,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 ## 1. The pool (D1, D2, D4, D5)
 
 - [x] 1.1 Add `crates/prism-runtime/src/pool.rs`: size classes and their table, the thread cache (lists, limits, region), carving from 64 KiB chunks of `std::alloc::System`, the shared pool of chains under a spin lock, the exit guard, `release_thread_cache`, `allocate`, `free`, `reallocate`, `chunk_bytes`, and `PoolAllocator` as a `GlobalAlloc`.
-- [x] 1.2 Rust tests in `crates/prism-runtime/tests/pool.rs`, serialized: "Requests map to size classes", "Blocks have no header", "A loop reuses one block", "A reallocation within a class keeps the address", "A block freed on another thread is reused", "A thread that only frees keeps a bounded list", "A thread's memory serves the next thread", "A destructor allocates after the pool's own", "Freed memory serves the next allocations".
+- [x] 1.2 Rust tests in `crates/prism-runtime/tests/pool.rs`, serialized: "Requests map to size classes", "Blocks have no header", "A loop reuses one block", "A reallocation within a class keeps the address", "A block freed on another thread is reused", "A thread that only frees keeps a bounded list", "A thread's memory serves the next thread", "A parked thread's memory serves the next run", "A destructor allocates after the pool's own", "Freed memory serves the next allocations"; unit tests of the shared pool's chains and regions on a pool of their own in `pool.rs`.
 
 ## 2. The runtime's entry points and the counter (D1, D3, D7)
 
@@ -20,7 +20,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 4. Threads and stopped runs (D4)
 
-- [x] 4.1 In `crates/prism-runtime/src/panic.rs`, release the thread's cache before the program's thread parks under watch mode.
+- [x] 4.1 In `crates/prism-runtime/src/panic.rs`, release the thread's cache before the program's thread parks under watch mode; its test checks that the next allocation gets the parked thread's block.
 - [x] 4.2 Watch fixture "A run after a runtime error passes the allocation check" (`execution`).
 
 ## 5. Programs

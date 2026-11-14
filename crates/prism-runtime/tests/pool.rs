@@ -6,8 +6,9 @@
 //! below reach the pool.
 
 use prism_runtime::pool::{
-    allocate, chunk_bytes, class_size, free, is_pooled, list_limit, reallocate, size_class,
-    thread_cache_ended, BLOCK_ALIGNMENT, CHUNK_SIZE, CLASSES, SMALL_LIMIT,
+    allocate, chunk_bytes, class_size, free, is_pooled, list_limit, reallocate,
+    release_thread_cache, size_class, thread_cache_ended, BLOCK_ALIGNMENT, CHUNK_SIZE, CLASSES,
+    SMALL_LIMIT,
 };
 use std::cell::Cell;
 use std::process::Command;
@@ -245,6 +246,32 @@ fn a_threads_memory_serves_the_next_thread() {
     assert_eq!(chunk_bytes(), after_first);
 }
 
+/// code-generation: "A parked thread's memory serves the next run". The thread releases its
+/// cache as the program's thread does before it parks under a watch session.
+#[test]
+fn a_parked_threads_memory_serves_the_next_run() {
+    let _lock = lock();
+    let (released, wait_for_released) = std::sync::mpsc::channel();
+    let (go_on, wait_to_go_on) = std::sync::mpsc::channel::<()>();
+    let parked = std::thread::spawn(move || {
+        check_and_free(allocate_filled(10_000, 64), 64);
+        release_thread_cache();
+        released.send(()).unwrap();
+        wait_to_go_on.recv().unwrap();
+        // A thread that released its cache may still allocate: its cache starts anew.
+        check_and_free(allocate_filled(100, 64), 64);
+    });
+    wait_for_released.recv().unwrap();
+    let chunks = chunk_bytes();
+    std::thread::spawn(|| check_and_free(allocate_filled(10_000, 64), 64))
+        .join()
+        .unwrap();
+    assert_eq!(chunk_bytes(), chunks, "the next run obtained chunks");
+    go_on.send(()).unwrap();
+    parked.join().unwrap();
+    assert_eq!(chunk_bytes(), chunks);
+}
+
 thread_local! {
     /// A block the thread's destructor frees, and what the destructor saw.
     static LATE: Late = const { Late(Cell::new(std::ptr::null_mut())) };
@@ -339,6 +366,23 @@ fn blocks_of_every_size_are_apart() {
                 size
             );
             free(block, size, 16);
+        }
+    }
+    // An alignment over the pool's goes to the system allocator, whatever the size.
+    for alignment in [32usize, 64, 4096] {
+        for size in [8usize, 64, 1024, 5000] {
+            // SAFETY: a positive size and a power-of-two alignment; freed once.
+            unsafe {
+                let block = allocate(size, alignment);
+                assert_eq!(block as usize % alignment, 0);
+                block.write_bytes(1, size);
+                let grown = reallocate(block, size, size * 3, alignment);
+                assert_eq!(grown as usize % alignment, 0);
+                assert!(std::slice::from_raw_parts(grown, size)
+                    .iter()
+                    .all(|byte| *byte == 1));
+                free(grown, size * 3, alignment);
+            }
         }
     }
 }

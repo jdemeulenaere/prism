@@ -455,7 +455,13 @@ mod tests {
         set_watch_mode(Some(Arc::new(move |status, _| {
             let _ = sender.lock().unwrap().send(status);
         })));
-        let thread = std::thread::spawn(|| {
+        let (block_sender, block_receiver) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            // A block the thread frees before its error, in a class nothing else here uses.
+            let block = crate::prism_rt_allocate(900, 8);
+            // SAFETY: allocated above with this size and alignment.
+            unsafe { crate::prism_rt_free(block, 900, 8) };
+            block_sender.send(block as usize).unwrap();
             panic_without_location(PanicKind::DivisionByZero, "");
         });
         let status = receiver
@@ -465,6 +471,13 @@ mod tests {
         set_watch_mode(None);
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(!thread.is_finished(), "the thread stays parked");
+        // The parked thread gave its free memory to the shared pool (D4 of `pool-allocator`):
+        // the next thread to allocate in that class gets the block.
+        let freed = block_receiver.recv().unwrap();
+        let block = crate::prism_rt_allocate(900, 8);
+        assert_eq!(block as usize, freed);
+        // SAFETY: allocated above with this size and alignment.
+        unsafe { crate::prism_rt_free(block, 900, 8) };
     }
 
     #[test]
