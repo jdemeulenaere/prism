@@ -38,6 +38,13 @@
 //! ignores the flags. Counting never changes a flag. The word is read and written only on the
 //! thread that allocated the object.
 //!
+//! # Words
+//!
+//! A value whose type is not known where it is used (an `Any`, later a type parameter) is a
+//! 64-bit word ([`word`]): 0 for `null`, a reference, or a narrow immediate, which carries a
+//! 32-bit value and the id of its type. The module holds the encoding's constants, which
+//! generated code, the runtime crates and bindings all take from here.
+//!
 //! # Versions
 //!
 //! [`OBJECT_LAYOUT_VERSION`] changes whenever the header, the count word or an existing field
@@ -51,7 +58,7 @@
 /// The version of the object layout: the header, the count word and the fields of
 /// [`TypeDescriptor`], [`Location`] and [`RuntimeTable`] that exist. It changes with any
 /// incompatible change to one of them.
-pub const OBJECT_LAYOUT_VERSION: u32 = 1;
+pub const OBJECT_LAYOUT_VERSION: u32 = 2;
 
 /// The version of the [`RuntimeTable`]: it rises by one with each entry appended.
 pub const RUNTIME_TABLE_VERSION: u32 = 1;
@@ -151,9 +158,22 @@ pub type TraceEntry =
 /// The type's `==` on the two values at `left` and `right`: 1 when they are equal, else 0.
 pub type EqualsEntry = unsafe extern "C" fn(left: *const u8, right: *const u8) -> u8;
 
+/// The type's `hashCode()` of the value at `value`, in the low 32 bits of the result: an entry
+/// may be compiled code that returns a wider integer holding the hash.
+pub type HashEntry = unsafe extern "C" fn(value: *const u8) -> i32;
+
+/// Writes the text of the value at `value` to `result` as an owned string of the runtime (its
+/// four-word `String`), which the caller then owns: the machine signature of a compiled
+/// function from a borrowed value to a `String`.
+pub type TextEntry = unsafe extern "C" fn(result: *mut u8, value: *const u8);
+
 /// The flag of a descriptor whose values can be part of no reference cycle: they hold neither
-/// a reference nor a function value, so nothing needs to trace them.
+/// a reference, a word nor a function value, so nothing needs to trace them.
 pub const NO_CYCLE_FLAG: u32 = 1 << 0;
+
+/// The flag of a descriptor of boxes: objects that stand for a value (a 64-bit number) and
+/// have no identity.
+pub const BOX_FLAG: u32 = 1 << 1;
 
 /// The static, read-only description of a type to the runtime: of an object's contents, in the
 /// object's header, or of a value kept in a slot of the compose runtime.
@@ -170,7 +190,7 @@ pub struct TypeDescriptor {
     pub size: usize,
     /// The alignment of a value of the type, a power of two.
     pub alignment: u32,
-    /// [`NO_CYCLE_FLAG`]; the other bits are zero, reserved.
+    /// [`NO_CYCLE_FLAG`] and [`BOX_FLAG`]; the other bits are zero, reserved.
     pub flags: u32,
     /// Drops a value in place; `None` when the type needs no drop.
     pub drop: Option<DropEntry>,
@@ -178,10 +198,10 @@ pub struct TypeDescriptor {
     pub trace: Option<TraceEntry>,
     /// The type's `==`; `None` when its definer needs none.
     pub equals: Option<EqualsEntry>,
-    /// Reserved for a hash entry: null.
-    pub hash: *const (),
-    /// Reserved for a text entry: null.
-    pub text: *const (),
+    /// The type's `hashCode()`; `None` when it has none of its own.
+    pub hash: Option<HashEntry>,
+    /// The type's `toString()`; `None` when it has none of its own.
+    pub text: Option<TextEntry>,
     /// Reserved for method tables: null.
     pub methods: *const (),
     /// The type's name as dumps and reports print it, UTF-8, and its length in bytes.
@@ -190,6 +210,13 @@ pub struct TypeDescriptor {
     /// The 256-bit fingerprint of the type: the same in every unit and every load that uses the
     /// type, and another when the type's definition changes.
     pub fingerprint: [u8; 32],
+    /// The tag of the type's values as narrow immediates ([`word::tag`] of the type's id), or
+    /// 0 for a type whose values are not narrow immediates. A constant for the runtime's own
+    /// kinds; for a type whose id the registry assigns, zero in an artifact and written when
+    /// the unit is linked.
+    pub tag: u32,
+    /// Zero, reserved.
+    pub reserved: u32,
 }
 
 // SAFETY: a descriptor is static, read-only data.
@@ -212,12 +239,14 @@ impl TypeDescriptor {
             drop: None,
             trace: None,
             equals: None,
-            hash: core::ptr::null(),
-            text: core::ptr::null(),
+            hash: None,
+            text: None,
             methods: core::ptr::null(),
             name: name.as_ptr(),
             name_length: name.len(),
             fingerprint,
+            tag: 0,
+            reserved: 0,
         }
     }
 
@@ -262,6 +291,104 @@ impl TypeDescriptor {
     #[inline(always)]
     pub const fn object_size(&self) -> usize {
         self.object_alignment() + self.size
+    }
+}
+
+/// The uniform word (D1 and D2 of `uniform-words`): how a value sits in 64 bits where its type
+/// is not known.
+///
+/// ```text
+/// 63              32 31               2  1  0
+/// [ payload, 32 bits ][ type id, 30 bits ][0][1]   narrow immediate
+/// [ reserved                             ][1][1]   wide immediate (never built)
+/// [ address, low four bits zero             ]      reference to an object; 0 is null
+/// ```
+///
+/// - 0 is `null`.
+/// - A **reference** is the address of an object's contents, a non-zero multiple of
+///   [`OBJECT_ALIGNMENT`](crate::OBJECT_ALIGNMENT).
+/// - A **narrow immediate** has bit 0 set and bit 1 clear. Its low half is its **tag**,
+///   `id << 2 | 1`, and its high half its value in canonical form: a `Boolean` as 0 or 1, a
+///   `Char` zero-extended, an integer of at most 32 bits sign-extended to 32, the bits of a
+///   `Float`. So a type test is one 32-bit comparison of the low half with a constant, an
+///   untag one shift, and a tag one shift and one or.
+/// - Bit 1 is reserved for immediates of more than 32 bits. Nothing builds such a word; what
+///   reads words treats one as an immediate that owns nothing.
+///
+/// Type ids 1 to 15 are the runtime's; ids from [`FIRST_ASSIGNED_ID`] are assigned by the
+/// runtime's registry, by type fingerprint, when a unit is linked. An id is never stored in an
+/// artifact, a cache key or an ABI hash.
+pub mod word {
+    /// Bit 0 of a word: set for an immediate, clear for a reference and for `null`.
+    pub const IMMEDIATE_BIT: u64 = 1 << 0;
+
+    /// Bit 1 of a word, reserved: set, with bit 0, for a wide immediate, which nothing builds.
+    pub const WIDE_BIT: u64 = 1 << 1;
+
+    /// How far a type id is shifted in a tag.
+    pub const TAG_SHIFT: u32 = 2;
+
+    /// How far a narrow immediate's payload is shifted: it is the word's high half.
+    pub const PAYLOAD_SHIFT: u32 = 32;
+
+    /// The type id of a `Boolean`, whose payload is 0 or 1.
+    pub const BOOLEAN: u32 = 1;
+    /// The type id of a `Byte`, whose payload is sign-extended to 32 bits.
+    pub const BYTE: u32 = 2;
+    /// The type id of a `Short`, whose payload is sign-extended to 32 bits.
+    pub const SHORT: u32 = 3;
+    /// The type id of a `Char`, whose payload is its scalar value.
+    pub const CHAR: u32 = 4;
+    /// The type id of a 32-bit `Int`.
+    pub const INT: u32 = 5;
+    /// The type id of a 32-bit `Float`, whose payload is its bits.
+    pub const FLOAT: u32 = 6;
+
+    /// The first id the registry assigns; 7 to 15 are reserved for the runtime.
+    pub const FIRST_ASSIGNED_ID: u32 = 16;
+
+    /// One more than the largest id a tag can hold: an id is 30 bits.
+    pub const ID_LIMIT: u32 = 1 << 30;
+
+    /// The tag of the type of id `id`: the low half of each of its narrow immediates.
+    pub const fn tag(id: u32) -> u32 {
+        (id << TAG_SHIFT) | IMMEDIATE_BIT as u32
+    }
+
+    /// The type id in `tag`.
+    pub const fn id_of(tag: u32) -> u32 {
+        tag >> TAG_SHIFT
+    }
+
+    /// The narrow immediate of the type of id `id` whose value is `payload`, in canonical form.
+    pub const fn narrow(id: u32, payload: u32) -> u64 {
+        ((payload as u64) << PAYLOAD_SHIFT) | tag(id) as u64
+    }
+
+    /// The low half of a word: the tag, when the word is a narrow immediate.
+    pub const fn tag_of(word: u64) -> u32 {
+        word as u32
+    }
+
+    /// The high half of a word: the payload, when the word is a narrow immediate.
+    pub const fn payload(word: u64) -> u32 {
+        (word >> PAYLOAD_SHIFT) as u32
+    }
+
+    /// Whether `word` is a reference to an object: not `null` and not an immediate. Only then
+    /// may anything be loaded through it.
+    pub const fn is_reference(word: u64) -> bool {
+        word != 0 && word & IMMEDIATE_BIT == 0
+    }
+
+    /// Whether `word` is an immediate, narrow or wide: it is no address and owns nothing.
+    pub const fn is_immediate(word: u64) -> bool {
+        word & IMMEDIATE_BIT != 0
+    }
+
+    /// Whether `word` is a narrow immediate, whose tag and payload can be read.
+    pub const fn is_narrow(word: u64) -> bool {
+        word & (IMMEDIATE_BIT | WIDE_BIT) == IMMEDIATE_BIT
     }
 }
 
@@ -357,7 +484,7 @@ mod tests {
         assert_eq!(offset_of!(ObjectHeader, descriptor), 8);
 
         // The offsets of "Type Descriptors Describe a Type to the Runtime".
-        assert_eq!(size_of::<TypeDescriptor>(), 112);
+        assert_eq!(size_of::<TypeDescriptor>(), 120);
         assert_eq!(align_of::<TypeDescriptor>(), 8);
         assert_eq!(offset_of!(TypeDescriptor, size), 0);
         assert_eq!(offset_of!(TypeDescriptor, alignment), 8);
@@ -371,10 +498,16 @@ mod tests {
         assert_eq!(offset_of!(TypeDescriptor, name), 64);
         assert_eq!(offset_of!(TypeDescriptor, name_length), 72);
         assert_eq!(offset_of!(TypeDescriptor, fingerprint), 80);
+        assert_eq!(offset_of!(TypeDescriptor, tag), 112);
+        assert_eq!(offset_of!(TypeDescriptor, reserved), 116);
         // An absent entry is a null word.
         assert_eq!(size_of::<Option<DropEntry>>(), 8);
         assert_eq!(size_of::<Option<TraceEntry>>(), 8);
         assert_eq!(size_of::<Option<EqualsEntry>>(), 8);
+        assert_eq!(size_of::<Option<HashEntry>>(), 8);
+        assert_eq!(size_of::<Option<TextEntry>>(), 8);
+        // The flags are distinct bits.
+        assert_eq!((NO_CYCLE_FLAG, BOX_FLAG), (1, 2));
 
         assert_eq!(size_of::<Location>(), 24);
         assert_eq!(offset_of!(Location, file), 0);
@@ -391,7 +524,7 @@ mod tests {
         assert_eq!(offset_of!(RuntimeTable, unhold), 40);
         assert_eq!(size_of::<RuntimeTable>(), 48);
 
-        assert_eq!(OBJECT_LAYOUT_VERSION, 1);
+        assert_eq!(OBJECT_LAYOUT_VERSION, 2);
         assert_eq!(RUNTIME_TABLE_VERSION, 1);
 
         // The manifest lists no dependency of any kind.
@@ -410,6 +543,41 @@ mod tests {
             }
         }
         assert_eq!(section, "[dependencies]");
+    }
+
+    /// `code-generation`, "The word's constants".
+    #[test]
+    fn the_words_constants() {
+        use word::*;
+        assert_eq!([BOOLEAN, BYTE, SHORT, CHAR, INT, FLOAT], [1, 2, 3, 4, 5, 6]);
+        assert_eq!(FIRST_ASSIGNED_ID, 16);
+        assert_eq!(tag(BOOLEAN), 5);
+        assert_eq!(tag(CHAR), 17);
+        assert_eq!(id_of(tag(CHAR)), CHAR);
+        assert_eq!(narrow(CHAR, 97), 0x0000_0061_0000_0011);
+        assert_eq!(narrow(BOOLEAN, 1), 0x0000_0001_0000_0005);
+        assert_eq!(narrow(BOOLEAN, 0), 0x0000_0000_0000_0005);
+        assert_eq!(tag_of(narrow(CHAR, 97)), 17);
+        assert_eq!(payload(narrow(CHAR, 97)), 97);
+        // A sign-extended payload keeps its 32 bits.
+        assert_eq!(payload(narrow(INT, -7i32 as u32)) as i32, -7);
+        // Of these words only 16 is a reference.
+        assert_eq!(
+            [0, 5, 16, 0x0000_0061_0000_0011].map(is_reference),
+            [false, false, true, false]
+        );
+        assert!(!is_immediate(0) && !is_immediate(16) && is_immediate(5));
+        // A word with bit 1 set is an immediate that is not narrow: nothing reads its tag.
+        assert!(is_immediate(0b111) && !is_narrow(0b111) && !is_reference(0b111));
+        assert!(is_narrow(5));
+        assert_eq!(
+            (IMMEDIATE_BIT, WIDE_BIT, TAG_SHIFT, PAYLOAD_SHIFT),
+            (1, 2, 2, 32)
+        );
+        // The largest id fits a tag, and a tag is always odd, so no tag is the low half of
+        // a reference.
+        assert_eq!(id_of(tag(ID_LIMIT - 1)), ID_LIMIT - 1);
+        assert_eq!(tag(ID_LIMIT - 1) & 3, 1);
     }
 
     #[test]
@@ -444,7 +612,8 @@ mod tests {
         assert_eq!(store.name(), "demo::Store");
         assert_eq!(store.flags, 0);
         assert!(store.drop.is_none() && store.trace.is_none() && store.equals.is_none());
-        assert!(store.hash.is_null() && store.text.is_null() && store.methods.is_null());
+        assert!(store.hash.is_none() && store.text.is_none() && store.methods.is_null());
+        assert_eq!((store.tag, store.reserved), (0, 0));
         // An object of it: 16 bytes of header, then the contents.
         assert_eq!(store.object_alignment(), 16);
         assert_eq!(store.object_size(), 40);
@@ -509,16 +678,17 @@ mod tests {
         unsafe extern "C" fn label(_: *mut u8, _: *const u8, _: usize) {}
         let table = RuntimeTable {
             version: 3,
-            object_layout: 1,
+            object_layout: OBJECT_LAYOUT_VERSION,
             allocate,
             retain: count,
             release: count,
             hold: label,
             unhold: label,
         };
-        assert!(table.is_compatible(1, 1));
-        assert!(table.is_compatible(3, 1));
-        assert!(!table.is_compatible(4, 1));
-        assert!(!table.is_compatible(1, 2));
+        assert!(table.is_compatible(1, OBJECT_LAYOUT_VERSION));
+        assert!(table.is_compatible(3, OBJECT_LAYOUT_VERSION));
+        assert!(!table.is_compatible(4, OBJECT_LAYOUT_VERSION));
+        assert!(!table.is_compatible(1, OBJECT_LAYOUT_VERSION + 1));
+        assert!(!table.is_compatible(1, OBJECT_LAYOUT_VERSION - 1));
     }
 }

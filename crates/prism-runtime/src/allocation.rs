@@ -73,6 +73,14 @@ pub(crate) fn is_checking() -> bool {
     CHECKING.load(Ordering::Relaxed)
 }
 
+/// Whether allocations are instrumented: tracked by the allocation check or counted for frame
+/// statistics. What [`crate::object`] reads to know whether it counts the boxes it makes (D16
+/// of `uniform-words`).
+#[inline(always)]
+pub(crate) fn is_instrumented() -> bool {
+    INSTRUMENTED.load(Ordering::Relaxed)
+}
+
 /// Records that allocations are counted from now on (`allocation_counter::enable`).
 pub(crate) fn counting_enabled() {
     INSTRUMENTED.store(true, Ordering::Relaxed);

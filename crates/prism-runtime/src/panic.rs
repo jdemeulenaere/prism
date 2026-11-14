@@ -121,11 +121,15 @@ pub enum PanicKind {
     /// another borrow's access holds, one of the two exclusively (D3 of
     /// `mutable-fields-through-references`). Reported at the access that failed.
     FieldAccessedWhileBorrowed = 20,
+    /// A cast `e as T` of a word that does not hold a `T`; the detail is `<found> cannot be
+    /// cast to <type>` (D7 of `uniform-words`). Reported at the cast. It becomes Kotlin's
+    /// `ClassCastException` when errors become exceptions.
+    ClassCast = 21,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 18] = [
+    pub const ALL: [PanicKind; 19] = [
         PanicKind::IntegerOverflow,
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
@@ -144,6 +148,7 @@ impl PanicKind {
         PanicKind::DisplayFailed,
         PanicKind::TopLevelValueDropped,
         PanicKind::FieldAccessedWhileBorrowed,
+        PanicKind::ClassCast,
     ];
 
     /// The kind with code `code`.
@@ -185,6 +190,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
             detail
         ),
         PanicKind::FieldAccessedWhileBorrowed => "field accessed while borrowed".to_string(),
+        PanicKind::ClassCast => format!("class cast: {}", detail),
     }
 }
 
@@ -392,6 +398,11 @@ mod tests {
                 PanicKind::FieldAccessedWhileBorrowed,
                 "",
                 "field accessed while borrowed",
+            ),
+            (
+                PanicKind::ClassCast,
+                "Char cannot be cast to Double",
+                "class cast: Char cannot be cast to Double",
             ),
         ];
         assert_eq!(cases.len(), PanicKind::ALL.len());

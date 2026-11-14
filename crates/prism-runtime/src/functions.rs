@@ -32,6 +32,11 @@ use crate::string::{
     prism_rt_string_clone, prism_rt_string_concatenate, prism_rt_string_drop,
     prism_rt_string_equals, prism_rt_string_template,
 };
+use crate::word::{
+    prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_word_clone_at,
+    prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_is,
+    prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string,
+};
 
 /// The type of a runtime function's parameter or result, as the code generator maps it to a
 /// machine type.
@@ -369,6 +374,90 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: false,
     },
     RuntimeFunction {
+        name: "prism_rt_box_long",
+        address: RuntimeAddress(prism_rt_box_long as *const u8),
+        parameters: &[I64, Pointer],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_box_double",
+        address: RuntimeAddress(prism_rt_box_double as *const u8),
+        parameters: &[F64, Pointer],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_retain",
+        address: RuntimeAddress(prism_rt_word_retain as *const u8),
+        parameters: &[I64],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_release",
+        address: RuntimeAddress(prism_rt_word_release as *const u8),
+        parameters: &[I64],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_release_at",
+        address: RuntimeAddress(prism_rt_word_release_at as *const u8),
+        parameters: &[Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_clone_at",
+        address: RuntimeAddress(prism_rt_word_clone_at as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_equals",
+        address: RuntimeAddress(prism_rt_word_equals as *const u8),
+        parameters: &[I64, I64],
+        result: Some(I8),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_equals_at",
+        address: RuntimeAddress(prism_rt_word_equals_at as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(I8),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_hash",
+        address: RuntimeAddress(prism_rt_word_hash as *const u8),
+        parameters: &[Pointer],
+        result: Some(I64),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_to_string",
+        address: RuntimeAddress(prism_rt_word_to_string as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_word_is",
+        address: RuntimeAddress(prism_rt_word_is as *const u8),
+        parameters: &[I64, Pointer],
+        result: Some(I8),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_class_cast_failed",
+        address: RuntimeAddress(prism_rt_class_cast_failed as *const u8),
+        parameters: &[I64, Pointer, Pointer, Pointer, Pointer, Pointer, I32, I32],
+        result: None,
+        never_returns: true,
+    },
+    RuntimeFunction {
         name: "prism_rt_object_release_at",
         address: RuntimeAddress(prism_rt_object_release_at as *const u8),
         parameters: &[Pointer],
@@ -421,6 +510,7 @@ mod tests {
             include_str!("process.rs"),
             include_str!("function_value.rs"),
             include_str!("object.rs"),
+            include_str!("word.rs"),
         ];
         let mut names = HashSet::new();
         for source in sources {

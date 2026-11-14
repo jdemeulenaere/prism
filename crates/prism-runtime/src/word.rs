@@ -1,0 +1,754 @@
+//! Words: values whose type the code that holds them does not know (`uniform-words`).
+//!
+//! A word is 64 bits ([`prism_object::word`]): 0 for `null`, a reference to an object, or a
+//! narrow immediate, a 32-bit value with the id of its type. This module is what the runtime
+//! does with a word without being told its type:
+//!
+//! - **Boxes** (D3). A 64-bit number has no room in a word beside a type id, so it is an
+//!   object: its 8 bytes behind a header that names one of two descriptors this module owns,
+//!   [`LONG_DESCRIPTOR`] and [`DOUBLE_DESCRIPTOR`]. Only [`prism_rt_box_long`] and
+//!   [`prism_rt_box_double`] allocate with them, so "is this word a `Double`" is: a reference
+//!   whose header holds the address of [`DOUBLE_DESCRIPTOR`]. Generated code tests that in
+//!   place.
+//! - **Counts** (D10). [`prism_rt_word_retain`] and [`prism_rt_word_release`] count a word as
+//!   a reference when it is one, and do nothing for `null` and for an immediate, testing the
+//!   word before they load anything through it.
+//! - **`==`, `hashCode()` and `toString()`** (D11), answered from the word alone for the
+//!   immediates the runtime knows, through the descriptor in the header for an object, and
+//!   through the registry's descriptor ([`crate::type_registry`]) for an immediate of an
+//!   assigned id.
+//! - **Type tests** that generated code cannot decide by comparing two addresses
+//!   ([`prism_rt_word_is`]), and the error of a failed cast
+//!   ([`prism_rt_class_cast_failed`]).
+//! - **Box counts** (D16): while allocations are instrumented, how many boxes of each
+//!   descriptor the calling thread made ([`box_counts`]).
+//!
+//! No function here trusts a word: each tests for 0 and for bit 0 before it reads a header.
+
+use crate::object;
+use crate::panic::{panic_at, text, PanicKind};
+use crate::string::PrismString;
+use crate::type_registry;
+use prism_object::word::{
+    id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, CHAR, FIRST_ASSIGNED_ID,
+};
+use prism_object::{Location, ObjectHeader, TypeDescriptor, BOX_FLAG, NO_CYCLE_FLAG};
+use std::cell::Cell;
+
+/// The fingerprint of a type the runtime defines: the text `prism-runtime:` and the type's
+/// name, zero padded. No type fingerprint of a compiled type has this form, since those are
+/// hashes.
+const fn runtime_fingerprint(name: &str) -> [u8; 32] {
+    let prefix = b"prism-runtime:";
+    let name = name.as_bytes();
+    assert!(prefix.len() + name.len() <= 32);
+    let mut bytes = [0u8; 32];
+    let mut index = 0;
+    while index < prefix.len() {
+        bytes[index] = prefix[index];
+        index += 1;
+    }
+    let mut offset = 0;
+    while offset < name.len() {
+        bytes[index + offset] = name[offset];
+        offset += 1;
+    }
+    bytes
+}
+
+/// The name of the box of 64-bit integers in reports and cast errors: the name of the 64-bit
+/// integer type, `Int` until `numeric-tower` makes it `Long`.
+const LONG_NAME: &str = "Int";
+
+/// The descriptor of every box of a 64-bit integer: 8 bytes, no drop and no trace entry, a
+/// leaf and a box. One per process; its address is what tells such a box from any other
+/// object.
+#[export_name = "prism_rt_long_descriptor"]
+pub static LONG_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG | BOX_FLAG,
+    equals: Some(long_equals),
+    hash: Some(long_hash),
+    text: Some(long_text),
+    ..TypeDescriptor::new(LONG_NAME, 8, 8, runtime_fingerprint(LONG_NAME))
+};
+
+/// The descriptor of every box of a `Double`, as [`LONG_DESCRIPTOR`] is of an integer's.
+#[export_name = "prism_rt_double_descriptor"]
+pub static DOUBLE_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG | BOX_FLAG,
+    equals: Some(double_equals),
+    hash: Some(double_hash),
+    text: Some(double_text),
+    ..TypeDescriptor::new("Double", 8, 8, runtime_fingerprint("Double"))
+};
+
+/// The symbol under which generated code imports [`LONG_DESCRIPTOR`].
+pub const LONG_DESCRIPTOR_SYMBOL: &str = "prism_rt_long_descriptor";
+
+/// The symbol under which generated code imports [`DOUBLE_DESCRIPTOR`].
+pub const DOUBLE_DESCRIPTOR_SYMBOL: &str = "prism_rt_double_descriptor";
+
+/// The descriptor of the immediates of id [`BOOLEAN`]: one byte, 0 or 1.
+static BOOLEAN_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG,
+    equals: Some(boolean_equals),
+    hash: Some(boolean_hash),
+    text: Some(boolean_text),
+    tag: tag(BOOLEAN),
+    ..TypeDescriptor::new("Boolean", 1, 1, runtime_fingerprint("Boolean"))
+};
+
+/// The descriptor of the immediates of id [`CHAR`]: a Unicode scalar value in four bytes.
+static CHAR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG,
+    equals: Some(char_equals),
+    hash: Some(char_hash),
+    text: Some(char_text),
+    tag: tag(CHAR),
+    ..TypeDescriptor::new("Char", 4, 4, runtime_fingerprint("Char"))
+};
+
+/// The runtime's own descriptor of the immediates of `id`, for the ids below
+/// [`FIRST_ASSIGNED_ID`] whose kinds exist: what the registry publishes for them from the
+/// start. `Byte`, `Short`, the 32-bit `Int` and `Float` get theirs with `numeric-tower`.
+pub(crate) fn built_in_descriptor(id: u32) -> Option<&'static TypeDescriptor> {
+    match id {
+        BOOLEAN => Some(&BOOLEAN_DESCRIPTOR),
+        CHAR => Some(&CHAR_DESCRIPTOR),
+        _ => None,
+    }
+}
+
+// The entries of the runtime's descriptors. Each takes the address of a value of its type: of
+// a box's 8 bytes, or of an immediate's payload.
+
+unsafe extern "C" fn long_equals(left: *const u8, right: *const u8) -> u8 {
+    u8::from(*(left as *const i64) == *(right as *const i64))
+}
+
+/// Kotlin's `Long.hashCode()`: the two halves folded.
+fn fold(bits: u64) -> i32 {
+    (bits ^ (bits >> 32)) as i32
+}
+
+unsafe extern "C" fn long_hash(value: *const u8) -> i32 {
+    fold(*(value as *const u64))
+}
+
+unsafe extern "C" fn long_text(result: *mut u8, value: *const u8) {
+    write_text(result, &crate::output::format_int(*(value as *const i64)))
+}
+
+/// The bits of `value` as Kotlin's boxed `equals` and `hashCode()` see them: every NaN is one
+/// value, and the two zeros are two.
+fn double_bits(value: f64) -> u64 {
+    if value.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
+/// Kotlin's `Double.equals`: the same bits, every NaN counting as one value, so a NaN equals
+/// itself and `0.0` differs from `-0.0`, unlike `==` on two typed `Double`s.
+unsafe extern "C" fn double_equals(left: *const u8, right: *const u8) -> u8 {
+    u8::from(double_bits(*(left as *const f64)) == double_bits(*(right as *const f64)))
+}
+
+unsafe extern "C" fn double_hash(value: *const u8) -> i32 {
+    fold(double_bits(*(value as *const f64)))
+}
+
+unsafe extern "C" fn double_text(result: *mut u8, value: *const u8) {
+    write_text(
+        result,
+        &crate::double::format_double(*(value as *const f64)),
+    )
+}
+
+unsafe extern "C" fn boolean_equals(left: *const u8, right: *const u8) -> u8 {
+    u8::from((*left != 0) == (*right != 0))
+}
+
+/// Kotlin's `Boolean.hashCode()`.
+fn hash_of_boolean(value: bool) -> i32 {
+    if value {
+        1231
+    } else {
+        1237
+    }
+}
+
+unsafe extern "C" fn boolean_hash(value: *const u8) -> i32 {
+    hash_of_boolean(*value != 0)
+}
+
+unsafe extern "C" fn boolean_text(result: *mut u8, value: *const u8) {
+    (result as *mut PrismString).write(PrismString::of_static(crate::output::format_bool(
+        *value != 0,
+    )))
+}
+
+unsafe extern "C" fn char_equals(left: *const u8, right: *const u8) -> u8 {
+    u8::from(*(left as *const u32) == *(right as *const u32))
+}
+
+unsafe extern "C" fn char_hash(value: *const u8) -> i32 {
+    *(value as *const u32) as i32
+}
+
+unsafe extern "C" fn char_text(result: *mut u8, value: *const u8) {
+    write_text(result, &crate::output::format_char(*(value as *const u32)))
+}
+
+/// Writes an owned string holding `text` to `result`.
+unsafe fn write_text(result: *mut u8, text: &str) {
+    (result as *mut PrismString).write(PrismString::owned(text))
+}
+
+// Boxes.
+
+/// A box of the 64-bit integer `value`: a new object of [`LONG_DESCRIPTOR`], counted once,
+/// whose reference is the word. `site` is where the program converts the number, a caller
+/// location record or null, for the report of the objects still live when `main` returns.
+///
+/// # Safety
+///
+/// `site` must point at a location record that stays valid for the run, or be null.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_box_long(value: i64, site: *const Location) -> u64 {
+    let reference = object::allocate(&LONG_DESCRIPTOR, site);
+    (reference as *mut i64).write(value);
+    reference as u64
+}
+
+/// A box of the `Double` `value`, as [`prism_rt_box_long`] makes one of an integer.
+///
+/// # Safety
+///
+/// As [`prism_rt_box_long`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_box_double(value: f64, site: *const Location) -> u64 {
+    let reference = object::allocate(&DOUBLE_DESCRIPTOR, site);
+    (reference as *mut f64).write(value);
+    reference as u64
+}
+
+// Counts.
+
+/// Takes one more reference to the object `word` refers to, if it refers to one: nothing for
+/// `null` and for an immediate.
+///
+/// # Safety
+///
+/// `word` must be a word: 0, an immediate, or a reference to a live object, on the thread that
+/// allocated it.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_retain(word: u64) {
+    if is_reference(word) {
+        object::prism_rt_object_retain(word as *mut u8)
+    }
+}
+
+/// Gives up the reference `word` holds, if it holds one: the drop of an `Any` or an `Any?`
+/// held in a variable. Nothing for `null` and for an immediate; for a reference, what
+/// [`object::prism_rt_object_release`] does.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, the caller holds, on the thread that
+/// allocated its object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_release(word: u64) {
+    // The word is tested before anything is loaded through it.
+    if is_reference(word) {
+        object::release(word as *mut u8)
+    }
+}
+
+/// [`prism_rt_word_release`] of the word the place at `place` holds: the drop glue of the
+/// types `Any` and `Any?`.
+///
+/// # Safety
+///
+/// `place` must hold a word [`prism_rt_word_release`] accepts.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_release_at(place: *mut u64) {
+    prism_rt_word_release(*place)
+}
+
+/// Writes to `destination` a copy of the word at `source` that owns what it holds: the clone
+/// glue of the types `Any` and `Any?`. A reference is counted once more; `null` and an
+/// immediate are copied.
+///
+/// # Safety
+///
+/// `source` must hold a word [`prism_rt_word_retain`] accepts, and `destination` must be valid
+/// for a write of a word.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_clone_at(destination: *mut u64, source: *const u64) {
+    let word = *source;
+    prism_rt_word_retain(word);
+    destination.write(word)
+}
+
+// Equality, hash and text.
+
+/// `==` on two words (D11): Kotlin's `equals` on the values they hold. 1 when they are equal,
+/// else 0.
+///
+/// 1. Identical words are equal: two `null`s, an immediate and itself, an object and itself.
+/// 2. Otherwise `null` equals nothing, an immediate never equals an object, and two
+///    immediates of different types differ. Two immediates of one type differ too, their
+///    payloads being different, unless their type's equality says otherwise (a NaN and
+///    another NaN of a type over `Float`).
+/// 3. Two objects are equal when their descriptors match and the equality entry of the left
+///    one says so: a box compares its number, an integer by value and a `Double` by its bits
+///    with every NaN one value; a share compares its contents. So a box never equals a share,
+///    nor a box of the other number type.
+/// 4. An object whose descriptor has no equality entry equals only itself.
+///
+/// # Safety
+///
+/// Both must be words whose references, if they are references, are to live objects.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_equals(left: u64, right: u64) -> u8 {
+    if left == right {
+        return 1;
+    }
+    u8::from(different_words_equal(left, right))
+}
+
+/// [`prism_rt_word_equals`] of two words that are not identical.
+unsafe fn different_words_equal(left: u64, right: u64) -> bool {
+    if is_reference(left) && is_reference(right) {
+        let left_descriptor = &*(*ObjectHeader::of(left as *mut u8)).descriptor;
+        let right_descriptor = &*(*ObjectHeader::of(right as *mut u8)).descriptor;
+        if !left_descriptor.matches(right_descriptor) {
+            return false;
+        }
+        return match left_descriptor.equals {
+            Some(equals) => equals(left as *const u8, right as *const u8) != 0,
+            // Identity, and the two are not identical.
+            None => false,
+        };
+    }
+    if is_narrow(left) && is_narrow(right) && tag_of(left) == tag_of(right) {
+        let id = id_of(tag_of(left));
+        // The runtime's own kinds are compared by value: two different payloads differ. (The
+        // 32-bit `Float`, whose NaNs are all one value, arrives with `numeric-tower`.)
+        if id < FIRST_ASSIGNED_ID {
+            return false;
+        }
+        // An assigned type says itself whether two different payloads are one value.
+        if let Some(equals) = type_registry::descriptor(id).and_then(|record| (*record).equals) {
+            let (left, right) = (payload(left), payload(right));
+            return equals(
+                (&left as *const u32).cast::<u8>(),
+                (&right as *const u32).cast::<u8>(),
+            ) != 0;
+        }
+    }
+    false
+}
+
+/// [`prism_rt_word_equals`] of the words at `left` and `right`: the equality glue of the types
+/// `Any` and `Any?`.
+///
+/// # Safety
+///
+/// Both must hold words [`prism_rt_word_equals`] accepts.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const u64) -> u8 {
+    prism_rt_word_equals(*left, *right)
+}
+
+/// `hashCode()` of the word at `value` (D11), sign-extended to 64 bits, the width of an `Int`
+/// until `numeric-tower`:
+///
+/// - 1231 or 1237 for a `Boolean` and the code for a `Char`, as Kotlin; the payload for the
+///   other kinds of the runtime; through the hash entry of the registry's descriptor for an
+///   immediate of an assigned id;
+/// - through the hash entry of its descriptor for an object, which for a box is Kotlin's hash
+///   of the number;
+/// - for an object without a hash entry: a hash of its type's fingerprint when the descriptor
+///   has an equality entry, so that two equal values have the same hash whatever the entry
+///   compares, and otherwise a hash of its address, the identity hash;
+/// - 0 for `null`.
+///
+/// # Safety
+///
+/// `value` must hold a word whose reference, if it is one, is to a live object.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i64 {
+    i64::from(hash_of(*value))
+}
+
+unsafe fn hash_of(word: u64) -> i32 {
+    if is_reference(word) {
+        let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+        return match descriptor.hash {
+            Some(hash) => hash(word as *const u8),
+            None if descriptor.equals.is_some() => hash_of_fingerprint(&descriptor.fingerprint),
+            None => fold(word),
+        };
+    }
+    if word == 0 {
+        return 0;
+    }
+    if !is_narrow(word) {
+        return fold(word);
+    }
+    let value = payload(word);
+    match id_of(tag_of(word)) {
+        BOOLEAN => hash_of_boolean(value != 0),
+        id if id < FIRST_ASSIGNED_ID => value as i32,
+        id => match type_registry::descriptor(id).and_then(|record| (*record).hash) {
+            Some(hash) => hash((&value as *const u32).cast::<u8>()),
+            None => value as i32,
+        },
+    }
+}
+
+/// A hash of a type's fingerprint: its first four bytes, which are as good as any four of a
+/// cryptographic hash.
+fn hash_of_fingerprint(fingerprint: &[u8; 32]) -> i32 {
+    i32::from_le_bytes([
+        fingerprint[0],
+        fingerprint[1],
+        fingerprint[2],
+        fingerprint[3],
+    ])
+}
+
+/// Writes to `result` the text of the word at `value` (D11), `toString()`, as an owned string:
+///
+/// - the text `print` writes for a `Boolean`, a `Char` and a boxed number;
+/// - through the text entry of its descriptor for an object, and of the registry's descriptor
+///   for an immediate of an assigned id;
+/// - without a text entry, the descriptor's name, `@` and the hash in hexadecimal, Kotlin's
+///   default;
+/// - `null` for `null`.
+///
+/// # Safety
+///
+/// `value` must hold a word whose reference, if it is one, is to a live object, and `result`
+/// must be valid for a write of a string.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_to_string(result: *mut PrismString, value: *const u64) {
+    let word = *value;
+    if is_reference(word) {
+        let descriptor = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+        return match descriptor.text {
+            Some(text) => text(result.cast::<u8>(), word as *const u8),
+            None => result.write(default_text(descriptor.name(), hash_of(word))),
+        };
+    }
+    if word == 0 {
+        return result.write(PrismString::of_static("null"));
+    }
+    if !is_narrow(word) {
+        return result.write(default_text("?", fold(word)));
+    }
+    let value = payload(word);
+    let id = id_of(tag_of(word));
+    match id {
+        BOOLEAN => result.write(PrismString::of_static(crate::output::format_bool(
+            value != 0,
+        ))),
+        CHAR => result.write(PrismString::owned(&crate::output::format_char(value))),
+        _ => match type_registry::descriptor(id) {
+            Some(record) => match (*record).text {
+                Some(text) => text(result.cast::<u8>(), (&value as *const u32).cast::<u8>()),
+                None => result.write(default_text((*record).name(), hash_of(word))),
+            },
+            None => result.write(default_text("?", value as i32)),
+        },
+    }
+}
+
+/// Kotlin's default `toString()`: the type's name, `@` and the hash in hexadecimal.
+fn default_text(name: &str, hash: i32) -> PrismString {
+    PrismString::owned(&format!("{}@{:x}", name, hash as u32))
+}
+
+// Type tests and the cast error.
+
+/// Whether `word` holds an object of the type `descriptor` describes (D7): a reference whose
+/// header's descriptor is `descriptor` or matches it, as the records of one type in two units,
+/// or in two loads of a unit, do. 1 when it does, else 0. Generated code calls this when the
+/// two addresses differ.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, is to a live object, and `descriptor`
+/// must point at a type descriptor.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_word_is(word: u64, descriptor: *const TypeDescriptor) -> u8 {
+    if !is_reference(word) {
+        return 0;
+    }
+    let found = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+    u8::from(found.matches(&*descriptor))
+}
+
+/// What a word holds, as the cast error names it: `null`, the name of the type of an
+/// immediate, or the name in an object's descriptor.
+unsafe fn held_name(word: u64) -> String {
+    if is_reference(word) {
+        return (*(*ObjectHeader::of(word as *mut u8)).descriptor)
+            .name()
+            .to_string();
+    }
+    if word == 0 {
+        return "null".to_string();
+    }
+    let record = if is_narrow(word) {
+        type_registry::descriptor(id_of(tag_of(word)))
+    } else {
+        None
+    };
+    match record {
+        Some(record) => (*record).name().to_string(),
+        None => "an unknown value".to_string(),
+    }
+}
+
+/// The detail of the error of a cast of `word` to the type named `target`, which was tested
+/// against `descriptor` (null for a type tested without one): `<found> cannot be cast to
+/// <type>`. An object whose descriptor has the name of the one tested for, and did not match
+/// it, is of another definition of the type: one a hot reload replaced.
+unsafe fn class_cast_detail(word: u64, descriptor: *const TypeDescriptor, target: &str) -> String {
+    let mut found = held_name(word);
+    if is_reference(word) && !descriptor.is_null() {
+        let held = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
+        let tested = &*descriptor;
+        // A box is no definition of the type it has the name of (`Int` against `Rc<Int>`).
+        if held.flags & BOX_FLAG == 0
+            && tested.flags & BOX_FLAG == 0
+            && held.name() == tested.name()
+        {
+            found.push_str(" of another definition");
+        }
+    }
+    format!("{} cannot be cast to {}", found, target)
+}
+
+/// Ends the program with the error of a failed cast (D7): `class cast: <found> cannot be cast
+/// to <type>`, at `file:line:column`, the cast's location. `word` is the word that was cast,
+/// `descriptor` the descriptor it was tested against or null, and `name` the cast's type as
+/// written. Called by generated code from a cold block.
+///
+/// # Safety
+///
+/// `word` must be a word whose reference, if it is one, is to a live object; `descriptor` must
+/// point at a type descriptor or be null; `name` and `file` must point at `name_length` and
+/// `file_length` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_class_cast_failed(
+    word: u64,
+    descriptor: *const TypeDescriptor,
+    name: *const u8,
+    name_length: usize,
+    file: *const u8,
+    file_length: usize,
+    line: u32,
+    column: u32,
+) -> ! {
+    let detail = class_cast_detail(word, descriptor, &text(name, name_length));
+    panic_at(
+        PanicKind::ClassCast,
+        &detail,
+        &text(file, file_length),
+        line,
+        column,
+    )
+}
+
+// Box counts (D16).
+
+/// How many box descriptors a thread counts apart; the boxes of any other go to one row.
+const COUNTED_DESCRIPTORS: usize = 64;
+
+/// The boxes a thread made while allocations were instrumented, per descriptor: a fixed
+/// table, so that counting allocates nothing.
+struct BoxCounts {
+    rows: [(Cell<*const TypeDescriptor>, Cell<u64>); COUNTED_DESCRIPTORS],
+    other: Cell<u64>,
+}
+
+thread_local! {
+    static BOX_COUNTS: BoxCounts = const {
+        BoxCounts {
+            rows: [const { (Cell::new(std::ptr::null()), Cell::new(0)) }; COUNTED_DESCRIPTORS],
+            other: Cell::new(0),
+        }
+    };
+}
+
+/// Counts one box of `descriptor` made by the calling thread. Called where an object is
+/// allocated while allocations are instrumented (`--check-allocations`, `--frame-stats`), for
+/// a descriptor with the box flag.
+pub(crate) fn count_box(descriptor: *const TypeDescriptor) {
+    // A thread that is ending has no table left: its boxes are not counted.
+    let _ = BOX_COUNTS.try_with(|counts| {
+        for (counted, count) in &counts.rows {
+            if counted.get() == descriptor {
+                return count.set(count.get() + 1);
+            }
+            if counted.get().is_null() {
+                counted.set(descriptor);
+                return count.set(1);
+            }
+        }
+        counts.other.set(counts.other.get() + 1)
+    });
+}
+
+/// The name of the row of boxes whose descriptors a thread's table had no room for.
+pub const OTHER_BOXES: &str = "other";
+
+/// The boxes the calling thread made since [`reset_box_counts`], while `--check-allocations`
+/// or `--frame-stats` was on: the name of each number type and how many boxes of it were
+/// made, sorted by name. Empty when none was made, or neither option was on. Descriptors
+/// beyond the table's room are counted together as [`OTHER_BOXES`].
+pub fn box_counts() -> Vec<(String, u64)> {
+    let mut counts: Vec<(String, u64)> = Vec::new();
+    BOX_COUNTS.with(|table| {
+        for (counted, count) in &table.rows {
+            if counted.get().is_null() {
+                break;
+            }
+            if count.get() == 0 {
+                continue;
+            }
+            // SAFETY: a counted descriptor is one an object was allocated with; the runtime's
+            // are statics, and a unit's stay mapped while its program is.
+            let name = unsafe { (*counted.get()).name() }.to_string();
+            match counts.iter_mut().find(|(counted, _)| *counted == name) {
+                Some((_, total)) => *total += count.get(),
+                None => counts.push((name, count.get())),
+            }
+        }
+        if table.other.get() > 0 {
+            counts.push((OTHER_BOXES.to_string(), table.other.get()));
+        }
+    });
+    counts.sort();
+    counts
+}
+
+/// Forgets the boxes the calling thread counted.
+pub fn reset_box_counts() {
+    BOX_COUNTS.with(|table| {
+        for (counted, count) in &table.rows {
+            counted.set(std::ptr::null());
+            count.set(0);
+        }
+        table.other.set(0);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_fingerprints_are_the_padded_names() {
+        let fingerprint = runtime_fingerprint("Double");
+        assert_eq!(&fingerprint[..20], b"prism-runtime:Double");
+        assert!(fingerprint[20..].iter().all(|byte| *byte == 0));
+        assert_ne!(LONG_DESCRIPTOR.fingerprint, DOUBLE_DESCRIPTOR.fingerprint);
+        assert!(!LONG_DESCRIPTOR.matches(&DOUBLE_DESCRIPTOR));
+    }
+
+    #[test]
+    fn hashes_of_numbers_are_kotlins() {
+        // `1.5.hashCode()`, `7L.hashCode()`, `(-1L).hashCode()` and `Double.NaN.hashCode()`.
+        let (one_and_a_half, seven, minus_one, nan) = (1.5f64, 7i64, -1i64, -f64::NAN);
+        // SAFETY: each entry is given the address of a value of its type.
+        unsafe {
+            assert_eq!(
+                double_hash((&one_and_a_half as *const f64).cast()),
+                1073217536
+            );
+            assert_eq!(long_hash((&seven as *const i64).cast()), 7);
+            assert_eq!(long_hash((&minus_one as *const i64).cast()), 0);
+            assert_eq!(double_hash((&nan as *const f64).cast()), 2146959360);
+        }
+        assert_eq!(hash_of_boolean(true), 1231);
+        assert_eq!(hash_of_boolean(false), 1237);
+    }
+
+    /// The detail of the cast error (D7), for each kind of word.
+    #[test]
+    fn the_cast_error_names_what_it_found() {
+        static TICKET: TypeDescriptor = TypeDescriptor::new("main::Ticket", 8, 8, [1; 32]);
+        static CHANGED_TICKET: TypeDescriptor = TypeDescriptor::new("main::Ticket", 16, 8, [2; 32]);
+        static INT_CONTENTS: TypeDescriptor = TypeDescriptor::new("Int", 8, 8, [3; 32]);
+        let _lock = crate::allocation::test_lock();
+        let null: *const TypeDescriptor = std::ptr::null();
+        let no_site: *const Location = std::ptr::null();
+        // SAFETY: the references are to live objects, released below.
+        unsafe {
+            assert_eq!(
+                class_cast_detail(0, null, "Char"),
+                "null cannot be cast to Char"
+            );
+            assert_eq!(
+                class_cast_detail(prism_object::word::narrow(CHAR, 99), null, "Double"),
+                "Char cannot be cast to Double"
+            );
+            assert_eq!(
+                class_cast_detail(
+                    prism_object::word::narrow(BOOLEAN, 1),
+                    &TICKET,
+                    "Rc<main::Ticket>"
+                ),
+                "Boolean cannot be cast to Rc<main::Ticket>"
+            );
+            let double = prism_rt_box_double(1.5, no_site);
+            assert_eq!(
+                class_cast_detail(double, &TICKET, "Rc<main::Ticket>"),
+                "Double cannot be cast to Rc<main::Ticket>"
+            );
+            let ticket = object::allocate(&TICKET, no_site) as u64;
+            assert_eq!(
+                class_cast_detail(ticket, null, "Double"),
+                "main::Ticket cannot be cast to Double"
+            );
+            // An object of a type a reload changed: the same name, another definition.
+            assert_eq!(
+                class_cast_detail(ticket, &CHANGED_TICKET, "Rc<main::Ticket>"),
+                "main::Ticket of another definition cannot be cast to Rc<main::Ticket>"
+            );
+            // A box is not another definition of the share's contents that has its name.
+            let integer = prism_rt_box_long(7, no_site);
+            assert_eq!(
+                class_cast_detail(integer, &INT_CONTENTS, "Rc<Int>"),
+                "Int cannot be cast to Rc<Int>"
+            );
+            // An immediate of an id nothing is published for, and a wide immediate.
+            assert_eq!(
+                class_cast_detail(prism_object::word::narrow(9, 1), null, "Char"),
+                "an unknown value cannot be cast to Char"
+            );
+            assert_eq!(
+                class_cast_detail(0b111, null, "Char"),
+                "an unknown value cannot be cast to Char"
+            );
+            for word in [double, ticket, integer] {
+                prism_rt_word_release(word);
+            }
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_default_object() {
+        let _lock = crate::allocation::test_lock();
+        let text = default_text("demo::Handle", -1);
+        assert_eq!(text.bytes(), b"demo::Handle@ffffffff");
+        // SAFETY: the string owns its buffer.
+        unsafe { crate::string::prism_rt_string_drop(&text as *const _ as *mut PrismString) };
+    }
+}

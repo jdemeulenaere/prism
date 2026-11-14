@@ -60,9 +60,9 @@
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free};
 use prism_object::{
-    Location, ObjectHeader, RuntimeTable, TypeDescriptor, DESTROYING_COUNT_WORD, HEADER_SIZE,
-    NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION,
-    STATIC_BIT,
+    Location, ObjectHeader, RuntimeTable, TypeDescriptor, BOX_FLAG, DESTROYING_COUNT_WORD,
+    HEADER_SIZE, NEW_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE,
+    RUNTIME_TABLE_VERSION, STATIC_BIT,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -114,6 +114,18 @@ pub unsafe extern "C" fn prism_rt_object_allocate(
     descriptor: *const TypeDescriptor,
     site: *const Location,
 ) -> *mut u8 {
+    allocate(descriptor, site)
+}
+
+/// [`prism_rt_object_allocate`], in its caller's own code: what an entry point that allocates
+/// with a descriptor it knows (a box, `crate::word`) is built from, so that the descriptor's
+/// size is a constant there.
+///
+/// # Safety
+///
+/// As [`prism_rt_object_allocate`].
+#[inline(always)]
+pub(crate) unsafe fn allocate(descriptor: *const TypeDescriptor, site: *const Location) -> *mut u8 {
     let record = &*descriptor;
     // The path of every run without the allocation check: a block of the thread's pool, which
     // nothing records, and the header.
@@ -151,6 +163,12 @@ unsafe fn allocate_slowly(descriptor: *const TypeDescriptor, site: *const Locati
     if checking() {
         record_object(reference, descriptor, site);
     }
+    // Boxes are counted per descriptor while allocations are instrumented (D16 of
+    // `uniform-words`). This path is also the one of an empty list of the pool, so the flag is
+    // read here: nothing is counted when no option asked for it.
+    if record.flags & BOX_FLAG != 0 && crate::allocation::is_instrumented() {
+        crate::word::count_box(descriptor);
+    }
     reference
 }
 
@@ -187,6 +205,17 @@ pub unsafe extern "C" fn prism_rt_object_retain(reference: *mut u8) {
 /// that allocated it.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_object_release(reference: *mut u8) {
+    release(reference)
+}
+
+/// [`prism_rt_object_release`], in its caller's own code: what the release of a word that
+/// turned out to be a reference does (`crate::word`), after its test and with no second call.
+///
+/// # Safety
+///
+/// As [`prism_rt_object_release`].
+#[inline(always)]
+pub(crate) unsafe fn release(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
     // One unsigned comparison that ignores the flags: they are below the count.
     let count = (*header).count.wrapping_sub(ONE_REFERENCE);

@@ -43,6 +43,8 @@ mod process;
 pub mod reload;
 mod stack;
 mod string;
+pub mod type_registry;
+mod word;
 
 pub use access::{
     held_accesses, prism_rt_access_begin, prism_rt_access_depth, prism_rt_access_end,
@@ -79,10 +81,12 @@ pub use panic::{
     prism_rt_unlinked_function, set_watch_mode, CallerLocation, PanicKind, StopHandler,
     PANIC_EXIT_STATUS,
 };
+/// The uniform word's encoding: `prism-object`'s constants (D1 and D2 of `uniform-words`).
+pub use prism_object::word as word_layout;
 pub use prism_object::{
-    reference_count, DropEntry, EqualsEntry, Location, ObjectHeader, RuntimeTable, TraceEntry,
-    TypeDescriptor, VisitFunction, COLLECTOR_MASK, COUNT_SHIFT, DESTROYING_BIT,
-    DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
+    reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader, RuntimeTable,
+    TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, COLLECTOR_MASK, COUNT_SHIFT,
+    DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
     OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT,
     STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
@@ -97,4 +101,11 @@ pub use string::{
     prism_rt_string_clone, prism_rt_string_concatenate, prism_rt_string_drop,
     prism_rt_string_equals, prism_rt_string_template, PrismString, TemplatePart, TEMPLATE_BOOL,
     TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_INT, TEMPLATE_STRING, TEMPLATE_TEXT,
+};
+pub use word::{
+    box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed,
+    prism_rt_word_clone_at, prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash,
+    prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at, prism_rt_word_retain,
+    prism_rt_word_to_string, reset_box_counts, DOUBLE_DESCRIPTOR, DOUBLE_DESCRIPTOR_SYMBOL,
+    LONG_DESCRIPTOR, LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES,
 };

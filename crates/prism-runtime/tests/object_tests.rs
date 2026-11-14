@@ -514,10 +514,10 @@ fn an_object_made_and_released_through_the_table() {
     start_checked();
     // SAFETY: the table is a static of the runtime.
     let table = unsafe { &*prism_runtime::prism_rt_runtime_table() };
-    assert_eq!((table.version, table.object_layout), (1, 1));
+    assert_eq!((table.version, table.object_layout), (1, 2));
     assert_eq!(table.version, prism_runtime::RUNTIME_TABLE_VERSION);
     assert_eq!(table.object_layout, prism_runtime::OBJECT_LAYOUT_VERSION);
-    assert!(table.is_compatible(1, 1));
+    assert!(table.is_compatible(1, 2));
     let (name, length) = label("demo::Handle");
     // SAFETY: three references are taken, by the allocation, `retain` and `hold`, and three
     // given up, on this thread.
@@ -569,12 +569,14 @@ static STORE: TypeDescriptor = TypeDescriptor {
     drop: Some(drop_store),
     trace: None,
     equals: None,
-    hash: std::ptr::null(),
-    text: std::ptr::null(),
+    hash: None,
+    text: None,
     methods: std::ptr::null(),
     name: "demo::Store".as_ptr(),
     name_length: "demo::Store".len(),
     fingerprint: *b"rust:demo::Store\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+    tag: 0,
+    reserved: 0,
 };
 
 /// `code-generation`, "An object of a descriptor defined in Rust".

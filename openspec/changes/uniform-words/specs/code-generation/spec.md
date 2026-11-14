@@ -186,3 +186,10 @@ The trace entry of a type that can hold a share or a word, and of no other type,
 #### Scenario: Tracing visits words that are references
 - **WHEN** a Rust test compiles `struct Slot { val a: Any, val b: Any?, val c: Any, val d: List<Any> }` and `fun build(t: Rc<Int>): Rc<Slot> = Rc(Slot(true, null, 1.5, listOf('x', t)))`, calls `build` with a share, and calls the trace entry of the result's descriptor on the result with a visitor that records its arguments
 - **THEN** the visitor is called twice: with the box of `c`, then with the share that is the second element of `d`; it is never called with an immediate or with 0
+
+### Requirement: The Runtime Table Gives Foreign Code the Object Entry Points
+`prism_rt_runtime_table` MUST return the runtime table: a `#[repr(C)]` struct that starts with its version and the object layout's version, followed by C function pointers that are only ever appended, each append raising the version: `allocate` (descriptor, site), `retain`, `release`, and `hold` and `unhold` (reference, label). Each MUST have the effect of the object entry point it stands for, `hold` that of a retain and `unhold` that of a release.
+
+#### Scenario: An object made and released through the table
+- **WHEN** a Rust test of the runtime takes the table, allocates an object whose descriptor has a recording drop entry through `allocate` with a null site, calls `retain`, `hold` with the label `demo::Handle`, `release` and `unhold` with the same label, and then `release`
+- **THEN** the table's version is 1 and its object layout's version is 2, the drop entry runs once, during the last call, and under the allocation check no allocation is live

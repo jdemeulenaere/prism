@@ -254,7 +254,12 @@ const DESCRIPTOR_NAME_LENGTH_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, name_length);
 const DESCRIPTOR_FINGERPRINT_OFFSET: usize =
     std::mem::offset_of!(prism_runtime::TypeDescriptor, fingerprint);
-const _: () = assert!(DESCRIPTOR_SIZE == 112 && DESCRIPTOR_FINGERPRINT_OFFSET + 32 == 112);
+const DESCRIPTOR_TAG_OFFSET: usize = std::mem::offset_of!(prism_runtime::TypeDescriptor, tag);
+const _: () = assert!(
+    DESCRIPTOR_SIZE == 120
+        && DESCRIPTOR_FINGERPRINT_OFFSET + 32 == 112
+        && DESCRIPTOR_TAG_OFFSET == 112
+);
 
 /// What lowering the bodies of one file shares: the module it declares into, and the unit's
 /// data objects and imports, each declared once.
