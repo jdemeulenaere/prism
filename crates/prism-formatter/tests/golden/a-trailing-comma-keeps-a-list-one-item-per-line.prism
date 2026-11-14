@@ -1,0 +1,38 @@
+fun Counter(
+    count: Int,
+    onReset: () -> Unit,
+) {}
+
+struct Point(
+    x: Int,
+    y: Int,
+)
+
+enum Shape {
+    Rect(
+        Int,
+        Int,
+    )
+}
+
+fun f(point: Point, shape: Shape, grid: Grid): Int {
+    Counter(
+        count = count,
+        onIncrement = { count += 1 },
+        onReset = { count = 0 },
+    )
+    val (
+        x,
+        y,
+    ) = point
+    grid[
+        x,
+        y,
+    ] = 0
+    return when (shape) {
+        Shape.Rect(
+            val w,
+            _,
+        ) -> w
+    }
+}

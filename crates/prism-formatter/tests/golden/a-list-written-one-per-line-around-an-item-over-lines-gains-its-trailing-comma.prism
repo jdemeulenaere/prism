@@ -1,0 +1,19 @@
+fun f() {
+    Scaffold(
+        topBar = {
+            TopBar()
+            Divider()
+        },
+        floating = true
+    )
+    combine(first + // the first line ends with this comment
+        second, {
+        work()
+        done()
+    })
+    launch(context, // the list's own comment
+        block = {
+            work()
+            done()
+        })
+}

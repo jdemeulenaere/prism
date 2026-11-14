@@ -8,8 +8,8 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 
 ## 2. Lists (D3, D6)
 
-- [ ] 2.1 In `printer.rs`, make `comma_list` read the trailing comma from the token before the closing delimiter and print such a list as a `broken_group`; build the others with `indent_if_break`; lay out a list holding an item over lines as a loose group when its first item's first token has no newline before it and none of the list's own comments forces a break, and as a broken list otherwise. Add `Printer::breaks_before(offset)` (D1): the newline flag of the token at an offset.
-- [ ] 2.2 Golden files: "A trailing comma keeps a list one item per line", "A trailing comma breaks a list written on one line", "An argument over lines stays on the line of the parenthesis", "A list written one per line around an item over lines gains its trailing comma", "A list without a trailing comma is joined"; change the input of "Short call stays on one line"; re-bless the golden files whose inputs carry a trailing comma and read each diff against its scenario.
+- [x] 2.1 In `printer.rs`, make `comma_list` read the trailing comma from the token before the closing delimiter and print such a list as a `broken_group`; build the others with `indent_if_break`; lay out a list holding an item over lines as a loose group when its first item's first token has no newline before it and none of the list's own comments forces a break, and as a broken list otherwise. Add `Printer::breaks_before(offset)` (D1): the newline flag of the token at an offset.
+- [x] 2.2 Golden files: "A trailing comma keeps a list one item per line", "A trailing comma breaks a list written on one line", "An argument over lines stays on the line of the parenthesis", "A list written one per line around an item over lines gains its trailing comma", "A list without a trailing comma is joined"; change the input of "Short call stays on one line"; re-bless the golden files whose inputs carry a trailing comma and read each diff against its scenario.
 
 ## 3. Kept breaks and rows (D1, D2, D5, D7, D8, D11)
 

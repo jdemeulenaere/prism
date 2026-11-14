@@ -1,0 +1,18 @@
+fun f() {
+    Text(buildString {
+        append("a")
+        append("b")
+    })
+    launch(context, block = {
+        work()
+        done()
+    })
+    assertEquals(expected, compute(input) {
+        // The comment is inside the closure: the list's first line does not end with it.
+        step()
+    }, "message")
+    draw(Rect(
+        left,
+        top,
+    ), paint)
+}

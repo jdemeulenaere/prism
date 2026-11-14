@@ -179,6 +179,58 @@ impl Document {
     }
 }
 
+impl Document {
+    /// Whether the first line of this document, which forces a line break, ends with a
+    /// comment: the first break is a comment's, or follows one. The walk stops at that break.
+    pub(crate) fn first_line_ends_with_comment(&self) -> bool {
+        let mut after_comment = false;
+        self.first_break(false, &mut after_comment) == Some(true)
+    }
+
+    /// Walks to the first forced line break, in a broken group or not, and says whether a
+    /// comment ends the line there. `after_comment` is whether the last thing printed so far
+    /// is a comment.
+    fn first_break(&self, in_broken_group: bool, after_comment: &mut bool) -> Option<bool> {
+        match self {
+            Document::Empty => None,
+            Document::Text(value) => {
+                if !value.trim().is_empty() {
+                    *after_comment = false;
+                }
+                None
+            }
+            Document::Line | Document::SoftLine => in_broken_group.then_some(*after_comment),
+            Document::HardLine => Some(*after_comment),
+            Document::Indent(contents) | Document::IndentIfBreak(contents) => {
+                contents.first_break(in_broken_group, after_comment)
+            }
+            Document::Flat(contents) => contents.first_break(false, after_comment),
+            Document::Verbatim(value) => {
+                *after_comment = false;
+                value.contains('\n').then_some(false)
+            }
+            Document::Group {
+                contents, broken, ..
+            } => contents.first_break(*broken, after_comment),
+            Document::IfBreak { broken, flat } => {
+                let chosen = if in_broken_group { broken } else { flat };
+                chosen.first_break(in_broken_group, after_comment)
+            }
+            Document::Concat(parts) => parts
+                .iter()
+                .find_map(|part| part.first_break(in_broken_group, after_comment)),
+            Document::Comment {
+                newline_before,
+                newline_after,
+                ..
+            } => {
+                *after_comment = true;
+                (*newline_before || *newline_after).then_some(true)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// Every line of the group is a space or nothing, and so are its nested groups' lines.

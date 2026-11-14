@@ -1,0 +1,15 @@
+fun f(
+    a: Int,
+    b: Int
+) {
+    Row(
+        modifier = modifier,
+        spacing = 8
+    ) {
+        Text("a")
+    }
+    val p = Point(1,
+                  2)
+    val (x,
+         y) = p
+}

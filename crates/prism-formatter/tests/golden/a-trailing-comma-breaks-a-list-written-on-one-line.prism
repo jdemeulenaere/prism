@@ -1,0 +1,7 @@
+fun f(a: Int, b: Int,) {}
+
+fun g() {
+    val p = Point(1, 2,)
+    val q = single(argument,)
+    run(first, { second() },) { third() }
+}

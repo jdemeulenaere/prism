@@ -1,5 +1,9 @@
 fun f(e: Event, account: Account): Int {
-    var (name as accountName, email as accountEmail, identifier as accountIdentifier) = account
+    var (
+        name as accountName,
+        email as accountEmail,
+        identifier as accountIdentifier,
+    ) = account
     return when (e) {
         Event.Pointer(
             Position(horizontal = val horizontal, vertical = 0),

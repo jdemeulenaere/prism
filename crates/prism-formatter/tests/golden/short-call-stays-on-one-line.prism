@@ -1,6 +1,6 @@
 fun f() {
     foo(
       a,
-      b,
+      b
     )
 }

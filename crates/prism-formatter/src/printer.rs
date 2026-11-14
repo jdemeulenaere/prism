@@ -95,6 +95,14 @@ impl<'a> Printer<'a> {
             .find(|token| &token.kind == kind)
     }
 
+    /// Whether the author wrote a line break before the first token starting at or after
+    /// `offset`: the lexer's newline flag, set when a newline lies between the previous token
+    /// and that one, comments included (D1 of `kotlin-format`).
+    pub(crate) fn breaks_before(&self, offset: usize) -> bool {
+        self.token_at(offset)
+            .is_some_and(|token| token.is_preceded_by_newline)
+    }
+
     /// The source text of `span`.
     pub(crate) fn slice(&self, span: Span) -> &'a str {
         &self.source[span.start.min(self.source.len())..span.end.min(self.source.len())]
@@ -363,8 +371,12 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// A delimited, comma-separated list (parameters, arguments, shorthand fields, payloads):
-    /// flat when it fits, otherwise one item per line, with comments kept beside their items.
+    /// A delimited, comma-separated list (parameters, arguments, shorthand fields, payloads),
+    /// with comments kept beside their items. Its trailing comma decides its layout (D3 of
+    /// `kotlin-format`): written with one, it is one item per line; without one, it is flat
+    /// when it fits and otherwise one item per line, with a trailing comma. A list without one
+    /// that holds an item over several lines stays on the line of its opening delimiter when
+    /// its first item was written there, and is otherwise one item per line (D6).
     pub(crate) fn comma_list<T>(
         &mut self,
         items: &[T],
@@ -372,13 +384,29 @@ impl<'a> Printer<'a> {
         mut print_item: impl FnMut(&mut Self, &T) -> Document,
         list: CommaList,
     ) -> Document {
+        let has_trailing_comma = !items.is_empty()
+            && self
+                .token_before(list.close_offset)
+                .is_some_and(|token| token.kind == TokenKind::Comma);
+        let starts_on_open_line = items
+            .first()
+            .is_some_and(|first| !self.breaks_before(span_of(first).start));
+        // Whether one of the list's own comments forces a line break, or a comment ends the
+        // list's first line, and whether one of its items forces one.
+        let mut comment_breaks = false;
+        let mut item_breaks = false;
         let mut parts = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let span = span_of(item);
             let is_last = index + 1 == items.len();
             let leading = self.comments_before(span.start);
+            comment_breaks |= leading.forces_break();
             parts.push(leading);
             let document = print_item(self, item);
+            if !item_breaks && document.forces_break() {
+                item_breaks = true;
+                comment_breaks |= document.first_line_ends_with_comment();
+            }
             parts.push(document);
             if !is_last {
                 parts.push(text(","));
@@ -388,11 +416,13 @@ impl<'a> Printer<'a> {
             // Comments inside the item that its printing did not place, and comments after it
             // on its line, follow the separator, where a second formatting finds them again.
             let leftovers = self.comments_at_end(span.end);
+            comment_breaks |= leftovers.forces_break();
             parts.push(leftovers);
             let limit = items
                 .get(index + 1)
                 .map_or(list.close_offset, |next| span_of(next).start);
             let trailing = self.comments_on_line(span.end, limit);
+            comment_breaks |= trailing.forces_break();
             parts.push(trailing);
             if !is_last {
                 parts.push(line());
@@ -402,13 +432,21 @@ impl<'a> Printer<'a> {
         if items.is_empty() && dangling.is_empty() {
             return text(format!("{}{}", list.open, list.close));
         }
+        comment_breaks |= dangling.forces_break();
         parts.push(dangling);
-        group(concat(vec![
+        let contents = concat(vec![
             text(list.open),
-            indent(concat(vec![soft_line(), concat(parts)])),
+            indent_if_break(concat(vec![soft_line(), concat(parts)])),
             soft_line(),
             text(list.close),
-        ]))
+        ]);
+        if has_trailing_comma {
+            broken_group(contents)
+        } else if item_breaks && !comment_breaks && starts_on_open_line {
+            loose_group(contents)
+        } else {
+            group(contents)
+        }
     }
 
     /// `{` and `}` around a vertical list, or `{}` when it is empty.
