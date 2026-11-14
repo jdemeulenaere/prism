@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+// Under the allocation check, fresh memory holds `0xAA` and freed memory `0xDD`: a program
+// that read a list's spare capacity, a removed element or a moved buffer would print neither
+// of these numbers.
+struct Pair { val a: Int, val label: String }
+
+fun main() {
+    var xs = listOf<Pair>()
+    for (i in 0..<100) {
+        xs.add(Pair(i, "p" + i.toString()))
+    }
+    xs.removeAt(0)
+    val h = Heap(Pair(xs[0].a, xs[0].label.clone()))
+    val r = Rc(xs[1].label.clone())
+    var sum = 0
+    for (x in xs) sum += x.a + x.label.length
+    println(sum)
+    println(h.a + h.label.length)
+    println(r.length)
+}

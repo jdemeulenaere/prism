@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+// Strings of every length from 1 to 1,100 bytes, all live at once: every size class of the
+// pool and the sizes just above its limit, which the system allocator serves.
+fun main() {
+    var kept = listOf<String>()
+    var s = ""
+    for (i in 0..<1100) {
+        s = s + "x"
+        kept.add(s.clone())
+    }
+    var total = 0
+    for (k in kept) total += k.length
+    println(total)
+    println(kept[15].length + kept[16].length + kept[1023].length + kept[1024].length)
+}

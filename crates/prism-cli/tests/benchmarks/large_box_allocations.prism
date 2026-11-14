@@ -1,0 +1,30 @@
+import /prism/core
+
+// A 128-byte box allocated and freed per iteration, 10 million times.
+struct Block {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    val m: Int
+    val n: Int
+    val o: Int
+    val p: Int
+}
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val h = Heap(Block(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
+        total += h.b
+    }
+    println(total)
+}

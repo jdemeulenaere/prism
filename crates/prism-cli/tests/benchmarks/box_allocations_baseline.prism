@@ -1,0 +1,15 @@
+import /prism/core
+
+// The loop of box_allocations.prism with the value on the stack: its baseline.
+struct Block { val a: Int, val b: Int, val c: Int, val d: Int }
+
+fun second(block: &Block): Int = block.b
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val h = Block(i, 1, 2, 3)
+        total += second(h)
+    }
+    println(total)
+}

@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/collections
+import /prism/core
+
+// The first run stops on a runtime error with 2,000 strings and their list live, which no
+// drop frees; the second run allocates as many and passes the allocation check.
+fun zero(): Int = 0
+
+fun main() {
+    var kept = listOf<String>()
+    for (i in 0..<2000) {
+        kept.add("item " + i.toString())
+    }
+    println(kept.size)
+    println(1 / zero())
+}

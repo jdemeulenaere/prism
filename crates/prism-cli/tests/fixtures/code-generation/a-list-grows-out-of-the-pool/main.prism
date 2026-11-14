@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+// A list of 5,000 `Int`s grows from 32 bytes to 65,536: through the pool's classes, then out
+// of the pool. A list of strings does the same with elements that own memory.
+fun main() {
+    var xs = listOf<Int>()
+    for (i in 0..<5000) {
+        xs.add(i)
+    }
+    var sum = 0
+    for (x in xs) sum += x
+    println(sum)
+    var ys = listOf<String>()
+    for (i in 0..<300) {
+        ys.add(i.toString())
+    }
+    println(ys[299])
+}

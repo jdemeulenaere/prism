@@ -1,0 +1,15 @@
+import /prism/collections
+import /prism/core
+
+// The loops of allocation_bursts.prism holding the values in the list itself: its baseline.
+struct Block { val a: Int, val b: Int, val c: Int, val d: Int }
+
+fun main() {
+    var total = 0
+    for (round in 0..<10000) {
+        var held = listOf<Block>()
+        for (i in 0..<1000) held.add(Block(i, 1, 2, 3))
+        total += held.size
+    }
+    println(total)
+}

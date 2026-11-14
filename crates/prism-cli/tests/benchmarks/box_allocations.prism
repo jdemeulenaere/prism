@@ -1,0 +1,14 @@
+import /prism/core
+
+// A 32-byte box allocated and freed per iteration, 10 million times: one allocation and its
+// free (`allocation_timing.rs`, D7 of `pool-allocator`).
+struct Block { val a: Int, val b: Int, val c: Int, val d: Int }
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val h = Heap(Block(i, 1, 2, 3))
+        total += h.b
+    }
+    println(total)
+}
