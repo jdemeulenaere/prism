@@ -123,6 +123,8 @@ Rejected:
 
 This is the one place where a newline outside D2's table changes the output; it is read by D1's flag, on the first token of the first item.
 
+A comment that ends the list's first line also breaks it one per line: `foo(named = // why` followed by its value on the next line reads better as an item on its own line, and it is what the list's own comments do. The printer decides this on the document, by walking the first item that forces a break up to that break (`Document::first_line_ends_with_comment`); the walk stops at the break, so its cost is bounded by one line. A comment that merely precedes the break counts too: a block comment before a break that the width forces ends its line in the output, so the next run sees a line-ending comment, and both runs must agree.
+
 ### D7. Unbraced `if` and loop bodies
 
 An unbraced `if` is one loose group with three places: before the then body, before `else`, before the else body. Each is a hard break where the author wrote one (D2) and a `line` otherwise, so `if (c) a⏎else b` stays, the one-line form stays when it fits, and an `if` whose first line does not fit breaks at all three, as today. `else` stays at the indentation of the line its `if` starts. An unbraced loop body is a loose group with one place. The spec gains the requirement that describes this layout, which only `prism-fmt`'s rationale stated.
@@ -134,7 +136,7 @@ Rejected: rows for `if` (D5). Its three places are not alike, and the fully brok
 Placement is unchanged (D3 of `prism-fmt`): comments are taken in source order, and the meaning check compares them in order on every run. What this change adds is what happens at a kept break:
 
 - A comment that ends a line (a line comment, or a block comment alone at the end of its line) already forces a newline in the output. Since a newline then lies between the two tokens around the place, D1 sees a written break there, so the layout and the comment agree.
-- A comment after the token before the place, on that token's line, stays at the end of that line; a comment on its own line stays on its own line after the break, before what follows. Chains used to move the first kind to its own line; they no longer do.
+- A comment after the token before the place, on that token's line, stays at the end of that line when nothing but comments follows it there (`Printer::comments_ending_line`); a comment on its own line stays on its own line after the break, before what follows. Chains and the right side of `=` used to move the first kind to its own line; they no longer do (`val y = 1 + // plus` keeps its line).
 - A comment no longer breaks more than its own line: `a + b + // why⏎c + d` keeps `a + b +` and `c + d` as its two rows, where today every operator would break.
 - A list one of whose own comments ends a line is still one item per line (D6).
 

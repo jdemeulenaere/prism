@@ -165,22 +165,27 @@ impl<'a> Printer<'a> {
                 parts.push(self.ty(&property.ty));
                 // The getter (D13 of `core-library-in-prism`): an expression getter on the
                 // header's line when the declaration fits, else on the next line, indented one
-                // level, as Kotlin writes it; a block getter on the header's line.
+                // level, as Kotlin writes it; a block getter on the header's line. A getter
+                // written on the line after its header stays there (D11 of `kotlin-format`).
                 if let Some(getter) = &property.getter {
+                    let on_its_line = self.breaks_before(getter.span.start);
                     let comments = self.comments_before(getter.span.start);
                     match &getter.body {
                         FunctionBody::Expr(body) => {
-                            let body = self.expression(body);
-                            parts.push(group(indent(concat(vec![
-                                line(),
+                            let accessor = concat(vec![
                                 comments,
-                                text("get() = "),
-                                body,
-                            ]))));
+                                text("get() ="),
+                                self.value_after_equals(body),
+                            ]);
+                            parts.push(if on_its_line {
+                                indent(concat(vec![hard_line(), accessor]))
+                            } else {
+                                loose_group(indent_if_break(concat(vec![line(), accessor])))
+                            });
                         }
                         // Beside a setter, a block getter goes on the next line, indented as the
                         // setter is, as Kotlin writes both accessors.
-                        FunctionBody::Block(block) if property.setter.is_some() => {
+                        FunctionBody::Block(block) if property.setter.is_some() || on_its_line => {
                             let block = self.block(block);
                             parts.push(indent(concat(vec![
                                 hard_line(),
@@ -213,8 +218,8 @@ impl<'a> Printer<'a> {
                     header.push(text(")"));
                     match &setter.body {
                         FunctionBody::Expr(body) => {
-                            header.push(text(" = "));
-                            header.push(self.expression(body));
+                            header.push(text(" ="));
+                            header.push(self.value_after_equals(body));
                         }
                         FunctionBody::Block(block) => {
                             header.push(text(" "));
@@ -354,8 +359,8 @@ impl<'a> Printer<'a> {
         parts.push(text(parameter.kind.to_string()));
         parts.push(self.ty(&parameter.ty));
         if let Some(default) = &parameter.default_value {
-            parts.push(text(" = "));
-            parts.push(self.expression(default));
+            parts.push(text(" ="));
+            parts.push(self.value_after_equals(default));
         }
         concat(parts)
     }
@@ -449,8 +454,8 @@ impl<'a> Printer<'a> {
         // A default is printed after the type, as a parameter's is (D5 of
         // `struct-field-defaults`).
         if let Some(default) = &field.default {
-            parts.push(text(" = "));
-            parts.push(self.expression(default));
+            parts.push(text(" ="));
+            parts.push(self.value_after_equals(default));
         }
         concat(parts)
     }

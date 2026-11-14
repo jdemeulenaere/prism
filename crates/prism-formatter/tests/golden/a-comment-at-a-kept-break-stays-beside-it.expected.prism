@@ -1,0 +1,16 @@
+fun f() {
+    val total = first + // the base
+        second
+    val name = user
+        // the display name
+        .profile
+        .name
+    val title = post.title // never blank
+        .trim()
+    val count = // how many
+        items.size
+    val label = if (count == 0) "none" // nothing yet
+    else "some"
+    while (index < size) // every item
+        index += 1
+}

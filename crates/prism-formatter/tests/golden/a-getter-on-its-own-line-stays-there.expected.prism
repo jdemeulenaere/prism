@@ -1,0 +1,22 @@
+public val Int.dp: Dp
+    get() = Dp(this)
+
+val Form.nameError: String?
+    get() = when {
+        name.isBlank() -> "Enter a name"
+        else -> null
+    }
+
+val Box.area: Int
+    get() {
+        return w * h
+    }
+
+val Chat.counts: List<Count>
+    get() = messages.groupingBy { it.author }.eachCount()
+        .toList()
+
+var Counter.count: Int
+    get() = n
+    set(value) =
+        store(value)

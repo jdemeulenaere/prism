@@ -1,0 +1,16 @@
+fun f() {
+    val names = items.filter {
+        it.isActive
+    }.map {
+        it.name
+    }
+    val messages = flow {
+        emit(next())
+    }.flowOn(background)
+    val ready = loaded && items.all {
+        it.isReady
+    }
+    items.forEach { item ->
+        show(item)
+    }
+}

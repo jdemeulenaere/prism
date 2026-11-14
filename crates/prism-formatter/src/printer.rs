@@ -5,6 +5,14 @@
 //! source positions, so the output always holds them in source order. Lists (declarations,
 //! members, statements, branches, parameters, arguments) place the comments before, after and
 //! between their items; any other comment is printed before the next node that starts after it.
+//!
+//! Line breaks the author wrote are kept where the conventions allow one (`kotlin-format`). The
+//! printer asks [`Printer::breaks_before`] at each such place: the lexer's newline flag of the
+//! token after it (D1). A kept break is a hard line; the pieces between two kept breaks of a
+//! chain or of a run of operators are a row, laid out on its own ([`Printer::rows`], D5). What
+//! holds several lines is a loose group, which breaks only when its first line does not fit
+//! (D4), and a comma list reads its layout from its trailing comma ([`Printer::comma_list`],
+//! D3).
 
 pub(crate) mod declarations;
 mod expressions;
@@ -101,6 +109,17 @@ impl<'a> Printer<'a> {
     pub(crate) fn breaks_before(&self, offset: usize) -> bool {
         self.token_at(offset)
             .is_some_and(|token| token.is_preceded_by_newline)
+    }
+
+    /// Whether the author wrote a line break between `start` and the first token starting at
+    /// or after `end`, on either side of the tokens between them (an operator).
+    pub(crate) fn breaks_between(&self, start: usize, end: usize) -> bool {
+        let first = self.token_index_at(start);
+        let last = self.token_index_at(end).min(self.tokens.len() - 1);
+        (first..=last).any(|index| {
+            let token = &self.tokens[index];
+            token.kind != TokenKind::Eof && token.is_preceded_by_newline
+        })
     }
 
     /// The source text of `span`.
@@ -288,6 +307,40 @@ impl<'a> Printer<'a> {
         concat(parts)
     }
 
+    /// The comments between `end` and `limit` (the next token) that end the line `end` is on,
+    /// each after a space: all of them when nothing but comments follows `end` on its line,
+    /// and none when the next token is on that line. Used at a line break the author wrote,
+    /// where they stay at the end of the line the break follows.
+    pub(crate) fn comments_ending_line(&mut self, end: usize, limit: usize) -> Document {
+        let mut count = 0;
+        let mut ends_line = false;
+        for comment in &self.comments[self.next_comment..] {
+            let start = comment.span.start;
+            if start < end || start >= limit || !self.same_line(end, start) {
+                break;
+            }
+            count += 1;
+            if self.ends_line(comment) {
+                ends_line = true;
+                break;
+            }
+        }
+        if !ends_line {
+            return Document::Empty;
+        }
+        let mut parts = Vec::new();
+        for _ in 0..count {
+            let comment = self.take_comment();
+            parts.push(text(" "));
+            parts.push(document::comment(
+                self.comment_text(comment),
+                false,
+                self.ends_line(comment),
+            ));
+        }
+        concat(parts)
+    }
+
     /// The comments that start on the line where an item ends (at `end`) and before `limit`,
     /// whatever follows them, each after a space.
     fn comments_on_line(&mut self, end: usize, limit: usize) -> Document {
@@ -447,6 +500,45 @@ impl<'a> Printer<'a> {
         } else {
             group(contents)
         }
+    }
+
+    /// Rows of cells (D5 of `kotlin-format`): what a chain or a run of operators becomes once
+    /// the line breaks the author wrote are kept. The cells of a row are joined by `separator`
+    /// (a `line` or a `soft_line`) in a loose group, so a row breaks at each of its own places
+    /// when its first line does not fit and stays on its line otherwise; rows are joined by
+    /// the written line breaks. Every line after the first is one level deeper than the first.
+    pub(crate) fn rows(rows: Vec<Vec<Document>>, separator: fn() -> Document) -> Document {
+        let mut parts = Vec::new();
+        let mut later = Vec::new();
+        for (row_index, row) in rows.into_iter().enumerate() {
+            let mut cells = row.into_iter();
+            let Some(first) = cells.next() else {
+                continue;
+            };
+            let mut rest = Vec::new();
+            for cell in cells {
+                rest.push(separator());
+                rest.push(cell);
+            }
+            if row_index == 0 {
+                parts.push(if rest.is_empty() {
+                    first
+                } else {
+                    loose_group(concat(vec![first, indent_if_break(concat(rest))]))
+                });
+            } else {
+                later.push(hard_line());
+                later.push(if rest.is_empty() {
+                    first
+                } else {
+                    loose_group(concat(vec![first, concat(rest)]))
+                });
+            }
+        }
+        if !later.is_empty() {
+            parts.push(indent(concat(later)));
+        }
+        concat(parts)
     }
 
     /// `{` and `}` around a vertical list, or `{}` when it is empty.

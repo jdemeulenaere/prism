@@ -1,0 +1,22 @@
+fun f(a: Int,
+      b: List<
+          Int>) {
+    val total
+        = items.
+        size
+    x[
+        0
+    ] = 1
+    val sum = (
+        a + b
+    )
+    if (
+        ready
+    ) {
+        start()
+    }
+    else {
+        wait()
+    }
+    return
+}

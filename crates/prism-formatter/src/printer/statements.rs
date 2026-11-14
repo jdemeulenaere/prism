@@ -167,24 +167,91 @@ impl<'a> Printer<'a> {
     }
 
     /// A loop body after its header: ` { ... }`, or an unbraced item on the line when it fits,
-    /// otherwise on the next line, indented.
+    /// otherwise on the next line, indented; a line break written before it is kept.
     fn loop_body(&mut self, body: &Block) -> Document {
         if self.is_braced(body) {
             return concat(vec![text(" "), self.block(body)]);
         }
-        let item = self.unbraced_body(body);
-        group(indent(concat(vec![line(), item])))
+        let item = self.body_after_header(body.span.start, |printer| printer.unbraced_body(body));
+        loose_group(item)
     }
 
-    /// The right side of `=`, `op=` or a `when` branch's `->`, after the operator: on the same
-    /// line for a call, closure, block, `when` or `if` with a braced branch, which break inside
-    /// themselves; anything else moves to the next line, indented, when it does not fit (D6).
-    pub(crate) fn right_side(&mut self, value: &Expr) -> Document {
-        if self.stays_on_operator_line(value) && !self.has_comment_before(value.span.start) {
-            concat(vec![text(" "), self.expression(value)])
-        } else {
-            group(indent(concat(vec![line(), self.expression(value)])))
+    /// The unbraced body of a branch or loop, starting at `start`, after its header (`if (c)`,
+    /// `else`, `while (c)`): on the next line, one level deeper, when the author wrote a line
+    /// break before it, and otherwise after a `line` that breaks with the enclosing group (D7
+    /// of `kotlin-format`). A comment that ends the header's line stays there.
+    pub(crate) fn body_after_header(
+        &mut self,
+        start: usize,
+        print_body: impl FnOnce(&mut Self) -> Document,
+    ) -> Document {
+        if !self.breaks_before(start) {
+            return indent_if_break(concat(vec![line(), print_body(self)]));
         }
+        let header_end = self
+            .token_before(start)
+            .map_or(start, |token| token.span.end);
+        let trailing = self.comments_ending_line(header_end, start);
+        let body = print_body(self);
+        concat(vec![trailing, indent(concat(vec![hard_line(), body]))])
+    }
+
+    /// The right side of `=`, `op=` or a `when` branch's `->`, after the operator. A line
+    /// break written after the operator is kept (D2 of `kotlin-format`). Otherwise a call,
+    /// closure, block, `when` or `if` with a braced branch stays on the line and breaks
+    /// inside itself, and anything else moves to the next line, indented, when its first line
+    /// does not fit (D6 of `prism-fmt`, D4 of `kotlin-format`).
+    pub(crate) fn right_side(&mut self, value: &Expr) -> Document {
+        if let Some(kept) = self.kept_break_before(value) {
+            kept
+        } else if self.stays_on_operator_line(value) && !self.has_comment_before(value.span.start) {
+            concat(vec![text(" "), self.expression(value)])
+        } else if self.breaks_before(value.span.start) {
+            // A template over lines that a comment on its own line keeps off the operator's
+            // line: the comment and the template go below the operator, one level deeper.
+            group(indent(concat(vec![line(), self.expression(value)])))
+        } else {
+            loose_group(indent_if_break(concat(vec![
+                line(),
+                self.expression(value),
+            ])))
+        }
+    }
+
+    /// The value after the `=` of a named argument, a default value or an accessor, where the
+    /// formatter never breaks by itself: on the line of the `=`, or on the next line, one
+    /// level deeper, when the author wrote a line break there.
+    pub(crate) fn value_after_equals(&mut self, value: &Expr) -> Document {
+        match self.kept_break_before(value) {
+            Some(kept) => kept,
+            None => concat(vec![text(" "), self.expression(value)]),
+        }
+    }
+
+    /// `value` on the line after its operator, one level deeper, when the author wrote a line
+    /// break between the two; a comment that ends the operator's line stays there. A template
+    /// written over lines stays on the operator's line, since its later lines are printed as
+    /// written (D16 of `string-templates`).
+    fn kept_break_before(&mut self, value: &Expr) -> Option<Document> {
+        let start = value.span.start;
+        if !self.breaks_before(start) {
+            return None;
+        }
+        if matches!(value.kind, ExprKind::Template(_))
+            && !self.is_parenthesized(value)
+            && self.is_multiline_template(value)
+        {
+            return None;
+        }
+        let operator_end = self
+            .token_before(start)
+            .map_or(start, |token| token.span.end);
+        let trailing = self.comments_ending_line(operator_end, start);
+        let value = self.expression(value);
+        Some(concat(vec![
+            trailing,
+            indent(concat(vec![hard_line(), value])),
+        ]))
     }
 
     fn stays_on_operator_line(&self, value: &Expr) -> bool {

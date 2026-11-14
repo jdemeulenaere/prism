@@ -1,0 +1,25 @@
+fun f() {
+    val counts = messages.groupingBy { it.author }.eachCount()
+        .toList()
+        .sortedByDescending { it.second }
+    val modifier = Modifier
+        .widthIn(max = 280.dp)
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+    val size = window
+        .bounds
+        ?.size
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title)
+    }
+    return items
+        .first()
+}

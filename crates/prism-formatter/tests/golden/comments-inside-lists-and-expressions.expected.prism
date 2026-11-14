@@ -4,10 +4,8 @@ fun f() {
         b, // second
     )
     val x = a + /* c */ b
-    val y =
-        1 + // plus
-            2
-    val z = a
-        // trailing
+    val y = 1 + // plus
+        2
+    val z = a // trailing
         .b()
 }

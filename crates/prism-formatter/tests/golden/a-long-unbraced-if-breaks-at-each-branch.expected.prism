@@ -1,0 +1,13 @@
+fun f() {
+    if (condition)
+        firstFunctionWithALongName(firstArgument, secondArgument)
+    else
+        secondFunctionWithALongName(firstArgument)
+    Text(
+        text = if (count == 0) "No clicks yet" else "You clicked $count times",
+        style = MaterialTheme.typography.titleLarge,
+    )
+    while (theConditionOfThisLoopIsLong && itHasASecondPartAsLongAsTheFirst)
+        theBodyOfThisLoopIsLongToo(argument)
+    if (pos < length) fail("Unexpected", pos)
+}

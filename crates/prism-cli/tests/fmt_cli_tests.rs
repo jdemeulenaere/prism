@@ -264,7 +264,7 @@ fn library_declarations_formatted() {
 fn getters_formatted() {
     let output = prism_with_input(
         &["fmt", "-"],
-        "public  val   Int.dp :Dp\n  get( )=Dp( this )\nval <T> List<T>.someVeryLongPropertyName: Range get() = computeTheRangeOfThisListFromItsElements(this, 0)\n",
+        "public  val   Int.dp :Dp  get( )=Dp( this )\nval <T> List<T>.someVeryLongPropertyName: Range get() = computeTheRangeOfThisListFromItsElements(this, 0)\n",
     );
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
@@ -272,6 +272,23 @@ fn getters_formatted() {
         "public val Int.dp: Dp get() = Dp(this)\n\nval <T> List<T>.someVeryLongPropertyName: Range\n    get() = computeTheRangeOfThisListFromItsElements(this, 0)\n"
     );
     // Formatting the result again changes nothing.
+    let again = prism_with_input(&["fmt", "-"], &stdout(&output));
+    assert_eq!(stdout(&again), stdout(&output));
+}
+
+/// formatting: "A getter on its own line stays there" (D11 of `kotlin-format`): the line break
+/// written before `get` is kept, although the getter would fit on its header's line.
+#[test]
+fn a_getter_on_its_own_line_stays_there() {
+    let output = prism_with_input(
+        &["fmt", "-"],
+        "public  val   Int.dp :Dp\n  get( )=Dp( this )\nval Box.area:Int\nget(){ return w*h }\n",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "public val Int.dp: Dp\n    get() = Dp(this)\n\nval Box.area: Int\n    get() {\n        return w * h\n    }\n"
+    );
     let again = prism_with_input(&["fmt", "-"], &stdout(&output));
     assert_eq!(stdout(&again), stdout(&output));
 }

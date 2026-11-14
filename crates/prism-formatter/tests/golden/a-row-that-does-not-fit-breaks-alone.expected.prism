@@ -1,0 +1,12 @@
+fun f() {
+    val names = repository
+        .loadEveryMessage(conversation)
+        .filter { message -> message.author == me }
+        .map { message -> message.text }
+        .toList()
+    val valid =
+        displayName.isNotBlank() &&
+            displayName.length <= maximumNameLength &&
+            emailPattern.matches(email) &&
+            accepted
+}

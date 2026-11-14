@@ -45,6 +45,32 @@ enum Link<'e> {
     Index(&'e Expr),
 }
 
+/// A member access of a chain with the calls and indexes after it.
+struct Segment {
+    has_call: bool,
+    /// The author wrote a line break before its `.` or `?.`.
+    starts_row: bool,
+    parts: Vec<Document>,
+}
+
+/// What a chain prints between two of its break places.
+struct Cell {
+    parts: Vec<Document>,
+    /// The chain's receiver, with the field accesses after it.
+    is_receiver: bool,
+    has_call: bool,
+}
+
+impl Cell {
+    fn member(segment: Segment) -> Self {
+        Cell {
+            parts: segment.parts,
+            is_receiver: false,
+            has_call: segment.has_call,
+        }
+    }
+}
+
 /// Whether an expression extends as far to the right as it can (an `if` whose last branch is
 /// unbraced, a `return` with a value), so that an operator after it would be absorbed.
 fn is_open_ended(expression: &Expr) -> bool {
@@ -287,8 +313,9 @@ impl<'a> Printer<'a> {
 
     // --- Operators ---
 
-    /// A binary expression and the operators of its precedence chained to its left, as one
-    /// group breaking after each operator, or before `?:` (D6). Ranges never break.
+    /// A binary expression and the operators of its precedence chained to its left, in rows
+    /// (D5 of `kotlin-format`): a row breaks after each of its operators, or before `?:`, when
+    /// it does not fit (D6 of `prism-fmt`). Ranges never break.
     fn binary(&mut self, expression: &Expr) -> Document {
         let ExprKind::Binary { op, .. } = &expression.kind else {
             unreachable!("binary is only called on binary expressions");
@@ -310,35 +337,45 @@ impl<'a> Printer<'a> {
             unreachable!("a binary expression has a left operand");
         }
         let first_document = self.operand(first, level, Side::Left);
-        let mut tail = Vec::new();
-        let is_range = matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange);
-        let mut previous_end = first.span.end;
-        for (operator, right) in rest {
-            if is_range {
-                tail.push(text(operator.as_str()));
-                tail.push(self.operand(right, level, Side::Right));
-            } else if operator == BinaryOp::Elvis {
-                tail.push(self.comments_before_token_after(previous_end));
-                tail.push(line());
-                tail.push(text("?: "));
-                tail.push(self.operand(right, level, Side::Right));
-            } else {
-                // A comment between the operand and the operator stays before the operator.
-                tail.push(self.comments_before_token_after(previous_end));
-                tail.push(text(format!(" {}", operator.as_str())));
-                // A comment after the operator, on its line, stays there.
-                tail.push(self.trailing_comments(previous_end, right.span.start));
-                tail.push(line());
-                tail.push(self.operand(right, level, Side::Right));
-            }
-            previous_end = right.span.end;
-        }
-        if is_range {
+        if matches!(op, BinaryOp::Range | BinaryOp::HalfOpenRange) {
             let mut parts = vec![first_document];
-            parts.extend(tail);
+            for (operator, right) in rest {
+                parts.push(text(operator.as_str()));
+                parts.push(self.operand(right, level, Side::Right));
+            }
             return concat(parts);
         }
-        group(concat(vec![first_document, indent(concat(tail))]))
+        // Each operand is a cell, with the operator that follows it, or after the `?:` that
+        // precedes it. A line break written on either side of an operator starts a row.
+        let mut rows: Vec<Vec<Document>> = vec![Vec::new()];
+        let mut cell = vec![first_document];
+        let mut previous_end = first.span.end;
+        for (operator, right) in rest {
+            let starts_row = self.breaks_between(previous_end, right.span.start);
+            // A comment between the operand and the operator stays before the operator.
+            cell.push(self.comments_before_token_after(previous_end));
+            if operator != BinaryOp::Elvis {
+                cell.push(text(format!(" {}", operator.as_str())));
+                // A comment after the operator, on its line, stays there.
+                cell.push(self.trailing_comments(previous_end, right.span.start));
+            }
+            let finished = std::mem::take(&mut cell);
+            rows.last_mut()
+                .expect("there is always a row")
+                .push(concat(finished));
+            if starts_row {
+                rows.push(Vec::new());
+            }
+            if operator == BinaryOp::Elvis {
+                cell.push(text("?: "));
+            }
+            cell.push(self.operand(right, level, Side::Right));
+            previous_end = right.span.end;
+        }
+        rows.last_mut()
+            .expect("there is always a row")
+            .push(concat(cell));
+        Self::rows(rows, line)
     }
 
     /// An operand of a binary operator of precedence `level`, in parentheses where the
@@ -358,9 +395,10 @@ impl<'a> Printer<'a> {
 
     // --- Calls and chains ---
 
-    /// A chain of member accesses, calls and indexes. With two or more calls it is a group
-    /// that breaks before each `.` or `?.` starting a call, keeping the receiver and its field
-    /// accesses on the first line (D6); otherwise it is printed in one piece.
+    /// A chain of member accesses, calls and indexes, in rows (D5 of `kotlin-format`): a line
+    /// break written before a `.` or `?.` is kept, and a row of a chain with two or more calls
+    /// that does not fit breaks before each `.` or `?.` starting a call, keeping the receiver
+    /// and its field accesses on the first line (D6 of `prism-fmt`).
     fn chain(&mut self, expression: &Expr) -> Document {
         let mut links = Vec::new();
         let mut root = expression;
@@ -408,9 +446,7 @@ impl<'a> Printer<'a> {
         // Segments: the links before the first member access belong to the head; each member
         // access starts a segment holding the calls and indexes after it.
         let mut head = vec![root_document];
-        let mut segments: Vec<(bool, Vec<Document>)> = Vec::new();
-        // A comment before a `.` breaks the chain there, so it stays before that member.
-        let mut has_comments = false;
+        let mut segments: Vec<Segment> = Vec::new();
         for link in &links {
             match link {
                 Link::Member {
@@ -418,21 +454,32 @@ impl<'a> Printer<'a> {
                     is_safe_navigation,
                     target_end,
                 } => {
-                    let dot_offset = self.tokens[self.token_index_at(*target_end)..]
+                    let dot_token = self.tokens[self.token_index_at(*target_end)..]
                         .iter()
-                        .find(|t| matches!(t.kind, TokenKind::Dot | TokenKind::QuestionDot))
-                        .map_or(*target_end, |t| t.span.start);
-                    has_comments |= self.has_comment_before(dot_offset);
+                        .find(|t| matches!(t.kind, TokenKind::Dot | TokenKind::QuestionDot));
+                    let dot_offset = dot_token.map_or(*target_end, |t| t.span.start);
+                    // A comment that ends the line of what precedes the member stays there;
+                    // any other stays before the member.
+                    let trailing = self.comments_ending_line(*target_end, dot_offset);
+                    match segments.last_mut() {
+                        Some(segment) => segment.parts.push(trailing),
+                        None => head.push(trailing),
+                    }
                     let leading = self.comments_before(dot_offset);
                     let dot = if *is_safe_navigation { "?." } else { "." };
-                    segments.push((false, vec![leading, text(format!("{}{}", dot, name))]));
+                    segments.push(Segment {
+                        has_call: false,
+                        // The author wrote a line break before the `.` (D1 of `kotlin-format`).
+                        starts_row: dot_token.is_some_and(|t| t.is_preceded_by_newline),
+                        parts: vec![leading, text(format!("{}{}", dot, name))],
+                    });
                 }
                 Link::Call(call) => {
                     let suffix = self.call_suffix(call);
                     match segments.last_mut() {
-                        Some((has_call, parts)) => {
-                            *has_call = true;
-                            parts.push(suffix);
+                        Some(segment) => {
+                            segment.has_call = true;
+                            segment.parts.push(suffix);
                         }
                         None => head.push(suffix),
                     }
@@ -440,56 +487,57 @@ impl<'a> Printer<'a> {
                 Link::Index(index_expression) => {
                     let suffix = self.index_suffix(index_expression);
                     match segments.last_mut() {
-                        Some((_, parts)) => parts.push(suffix),
+                        Some(segment) => segment.parts.push(suffix),
                         None => head.push(suffix),
                     }
                 }
             }
         }
-        let calls = segments.iter().filter(|(has_call, _)| *has_call).count();
-        if calls < 2 && !has_comments {
-            for (_, parts) in segments {
-                head.extend(parts);
-            }
-            return concat(head);
-        }
-        let mut groups: Vec<Vec<Document>> = Vec::new();
-        if has_comments {
-            groups.extend(segments.into_iter().map(|(_, parts)| parts));
-            let mut broken = Vec::new();
-            for parts in groups {
-                broken.push(soft_line());
-                broken.push(concat(parts));
-            }
-            return group(concat(vec![concat(head), indent(concat(broken))]));
-        }
-        // The field accesses before the first call stay in the head; after it, each run of
-        // field accesses joins the call that ends it.
+        // Cells: a chain of two calls or more may break before each `.` that starts a call, so
+        // the field accesses before the first call stay with the receiver and, after it, each
+        // run of field accesses joins the call that ends it, or the last call. A member
+        // written at the start of a line starts a row, and a cell of its own.
+        let breakable = segments.iter().filter(|segment| segment.has_call).count() >= 2;
+        let mut rows: Vec<Vec<Document>> = vec![Vec::new()];
+        let mut cell = Cell {
+            parts: head,
+            is_receiver: true,
+            has_call: false,
+        };
+        // Field accesses after a call, until the call that ends them or the end of the row.
         let mut pending: Vec<Document> = Vec::new();
-        let mut seen_call = false;
-        for (has_call, parts) in segments {
-            if !seen_call && !has_call {
-                head.extend(parts);
-                continue;
-            }
-            pending.extend(parts);
-            if has_call {
-                seen_call = true;
-                groups.push(std::mem::take(&mut pending));
+        for segment in segments {
+            if segment.starts_row {
+                cell.parts.append(&mut pending);
+                let finished = std::mem::replace(&mut cell, Cell::member(segment));
+                let row = rows.last_mut().expect("there is always a row");
+                row.push(concat(finished.parts));
+                rows.push(Vec::new());
+            } else if !breakable {
+                cell.parts.extend(segment.parts);
+            } else if !segment.has_call {
+                if cell.has_call {
+                    pending.extend(segment.parts);
+                } else {
+                    cell.parts.extend(segment.parts);
+                }
+            } else if cell.has_call || cell.is_receiver {
+                let mut next = Cell::member(segment);
+                pending.append(&mut next.parts);
+                next.parts = std::mem::take(&mut pending);
+                let finished = std::mem::replace(&mut cell, next);
+                let row = rows.last_mut().expect("there is always a row");
+                row.push(concat(finished.parts));
+            } else {
+                cell.has_call = true;
+                cell.parts.extend(segment.parts);
             }
         }
-        if !pending.is_empty() {
-            match groups.last_mut() {
-                Some(last) => last.extend(pending),
-                None => groups.push(pending),
-            }
-        }
-        let mut broken = Vec::new();
-        for parts in groups {
-            broken.push(soft_line());
-            broken.push(concat(parts));
-        }
-        group(concat(vec![concat(head), indent(concat(broken))]))
+        cell.parts.append(&mut pending);
+        rows.last_mut()
+            .expect("there is always a row")
+            .push(concat(cell.parts));
+        Self::rows(rows, soft_line)
     }
 
     /// A call's type arguments, argument list and trailing lambda. An empty argument list
@@ -565,9 +613,14 @@ impl<'a> Printer<'a> {
         // of `vararg`).
         let spread = if argument.is_spread { "*" } else { "" };
         match &argument.name {
-            Some(name) => concat(vec![
+            Some(name) if argument.is_spread => concat(vec![
                 text(format!("{} = {}", name, spread)),
                 self.expression(&argument.value),
+            ]),
+            // A line break written after the `=` is kept.
+            Some(name) => concat(vec![
+                text(format!("{} =", name)),
+                self.value_after_equals(&argument.value),
             ]),
             None if argument.is_spread => {
                 concat(vec![text(spread), self.expression(&argument.value)])
@@ -593,8 +646,15 @@ impl<'a> Printer<'a> {
             && !self.is_parenthesized(branch)
     }
 
+    /// An unbraced branch after `if (c)` or `else`.
+    fn unbraced_branch(&mut self, branch: &Expr) -> Document {
+        self.body_after_header(branch.span.start, |printer| printer.branch_body(branch))
+    }
+
     /// `if (c) { ... } else { ... }`, or with unbraced branches on one line when they fit,
-    /// otherwise each on its own indented line after `if (c)` and `else` (D6).
+    /// otherwise each on its own indented line after `if (c)` and `else` (D6 of `prism-fmt`).
+    /// A line break written before an unbraced branch or before its `else` is kept (D7 of
+    /// `kotlin-format`).
     fn if_expression(
         &mut self,
         condition: &Expr,
@@ -613,21 +673,30 @@ impl<'a> Printer<'a> {
                     parts.push(self.expression(else_branch));
                 } else {
                     parts.push(text(" else"));
-                    let body = self.branch_body(else_branch);
-                    parts.push(group(indent(concat(vec![line(), body]))));
+                    let body = self.unbraced_branch(else_branch);
+                    parts.push(loose_group(body));
                 }
             }
             return concat(parts);
         }
-        let then_document = self.branch_body(then_branch);
-        let mut parts = vec![head, indent(concat(vec![line(), then_document]))];
+        let mut parts = vec![head, self.unbraced_branch(then_branch)];
         let Some(else_branch) = else_branch else {
-            return group(concat(parts));
+            return loose_group(concat(parts));
         };
-        parts.push(line());
+        // The comments before `else` stay before it.
+        let else_token = self.find_token(then_branch.span.end, &TokenKind::Else);
+        if let Some(token) = else_token {
+            let start = token.span.start;
+            parts.push(self.comments_at_end(start));
+        }
+        parts.push(if else_token.is_some_and(|t| t.is_preceded_by_newline) {
+            hard_line()
+        } else {
+            line()
+        });
         if self.is_braced_branch(else_branch) {
             parts.push(text("else"));
-            let header = group(concat(parts));
+            let header = loose_group(concat(parts));
             return concat(vec![header, text(" "), self.expression(else_branch)]);
         }
         if matches!(else_branch.kind, ExprKind::If { .. }) && !self.is_parenthesized(else_branch) {
@@ -635,10 +704,9 @@ impl<'a> Printer<'a> {
             parts.push(self.expression(else_branch));
         } else {
             parts.push(text("else"));
-            let body = self.branch_body(else_branch);
-            parts.push(indent(concat(vec![line(), body])));
+            parts.push(self.unbraced_branch(else_branch));
         }
-        group(concat(parts))
+        loose_group(concat(parts))
     }
 
     /// `when (subject) { ... }` with one branch per line (D6).

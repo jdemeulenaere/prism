@@ -10,9 +10,8 @@ fun f(
         named = // value
             1,
     )
-    val y =
-        - // negated
-            1
+    val y = - // negated
+        1
 }
 
 fun h(a: Int): // result

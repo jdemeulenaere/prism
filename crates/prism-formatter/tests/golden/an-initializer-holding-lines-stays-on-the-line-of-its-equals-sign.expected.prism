@@ -1,0 +1,26 @@
+fun f() {
+    val area = width * scale(
+        factor,
+    )
+    val label = if (done) strike {
+        title
+    } else title
+    val cell = grid[
+        x,
+        y,
+    ]
+    total += width * scale(
+        factor,
+    )
+    while (running) step {
+        advance()
+    }
+}
+
+val Box.area: Int get() = width * scale(
+    factor,
+)
+
+fun area(box: Box): Int = box.width * scale(
+    factor,
+)

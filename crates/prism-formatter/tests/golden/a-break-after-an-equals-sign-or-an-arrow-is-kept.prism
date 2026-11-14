@@ -1,0 +1,34 @@
+fun findPost(id: Int): Post? =
+    posts.firstOrNull { it.id == id }
+
+val Limit: Int =
+    30
+
+struct Options(
+    val limit: Int =
+        30,
+)
+
+fun f(
+    post: Post?,
+    limit: Int =
+        30,
+) {
+    val title =
+        post?.title ?: "Post"
+    var count =
+        compute(post)
+    count =
+        count + 1
+    count +=
+        limit
+    Text(
+        text =
+            post.title,
+    )
+    val label = when (count) {
+        0 ->
+            "zero"
+        else -> "many"
+    }
+}
