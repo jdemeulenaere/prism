@@ -17,6 +17,20 @@ Constraints: the memory model is being replaced ([`memory-model.md`](../../../do
 
 Baselines assumed: `kotlin-spellings` and `kotlin-format` have landed; `object-headers` is landing; `numeric-tower`, `packages-and-imports` and `uniform-words` are proposed. None changes what this design relies on. `uniform-words` takes `E4039`, so this change takes `E4040`; the first task reconciles.
 
+## Reconciliation (2026-11-14, at apply)
+
+Checked against `main` at `48db8358`, with `kotlin-spellings`, `kotlin-format` and `pool-allocator` archived and the type checker split into `checker/*.rs` (`crates/prism-typechecker/README.md`). `numeric-tower`, `uniform-words` and `overloads` have not landed, so `is` and `as` do not exist; `packages-and-imports` is being applied beside this change (it owns `imports.rs`, `names.rs`, `declarations.rs`, the resolver and `prism-cli`'s workspace and cache code).
+
+- **Specs.** The three MODIFIED blocks ("Safe-Navigation Calls", "Nullable Subjects Match Patterns of Their Payload", "Library Annotations") still sit on the main text they were written against: each keeps every scenario of its requirement, and "Library Annotations" counts six annotations in main, eight here. No ADDED requirement exists in main. `openspec validate smart-casts --strict` prints `Change 'smart-casts' is valid` and nothing else.
+- **`E4040`.** `E4038` is the last code of the catalog; `E4039` is reserved by `uniform-words` (proposed), `E4041` by `overloads`. This change keeps `E4040` and leaves `E4039` unused until `uniform-words` lands.
+- **Functions.** Every function the tasks name exists under the name given: `symbol_node`, `bind_local` (`checker/names.rs`), `build_member_access`, `member_type` (`checker/structs.rs`), `infer_binary_op`, `infer_expr_expecting`, `check_expr` (`checker/expressions.rs`), `infer_when_expr`, `check_statement`, `check_local`, `check_block` (`checker/statements.rs`), `check_closure`, `enter_closure`, `exit_closure` (`checker/closures.rs`), `check_assignment`, `assignment_target` (`checker/assignments.rs`), `borrow`, `write_through`, `pass_receiver`, `infer_unary_op`, `check_move_source` (`checker/ownership.rs`), `fit` (`checker/coercions.rs`), `infer_operator_unary` (`checker/operators.rs`), `call_found_extension`, `call_extension`, `method_call_on` (`checker/method_calls.rs`), `build_call_with_context` (`checker/calls.rs`), `bind_pattern_name` (`checker/patterns.rs`), `start_body`, `finish_body` (`checker/bodies.rs`), `check_annotations`, `register_function_decl`, `register_extension_decl` (`checker/declarations.rs`), `ingest_file_abi` (`checker/imports.rs`), `parse_when`, `when_subject`, `hash_expr_span_free`, `is_library_annotation`, `FORMAT_VERSION`, `CORPUS_CHECKS`, `LINEAR_DEPTH` and `DEPTHS`.
+- **What moved, and what this apply does differently from the task list.**
+  - *Three `if` sites, not two.* An `if`/`else` whose value is discarded is checked by `infer_discarded_expr` (`checker/statements.rs`), beside `check_expr_kind` and `infer_expr_kind`. All three open, end and join the branches' scopes through one helper.
+  - *`FlowFacts` lives in `BodyBuilder`* (`builder.rs`), not in a field of `TypeChecker` saved by `BodyContext`. The builder is already the value `start_body` replaces and `infer_declaration` swaps, so the facts of a body are reset and swapped with its arenas, no mode field is added to the list of the crate's README, and the checker struct, which `packages-and-imports` edits, is not touched.
+  - *Reads are narrowed in `infer_expr_kind`* (the `Ident` and `This` arms), not inside `symbol_node`: `names.rs` belongs to the other implementer, and `assignment_target`'s binding arm calls `symbol_node` directly, so the place an assignment replaces keeps its declared type without a flag. `infer_unary_op`'s `BorrowMut` arm unwraps the smart cast its operand may be.
+  - *The lambda depth of a local* is not recorded in `bind_local`: `BodyBuilder` already knows whether a local is older than the innermost open closure (`is_capture`), which is the question D7 asks.
+- **Two rules the design did not state, found while reconciling** (D15 and D16 below): an operand compared with `null` is read at its declared type, and a narrowed argument that fits its parameter only at its declared type is passed at that type.
+
 ## Goals / Non-Goals
 
 **Goals:** Kotlin's smart casts for null facts, by the rules of `surface.md` §2; a fact representation and a pass that `is` facts enter without change; a cost linear in the body; no change to the borrow checker or the backend; no change to a body that tests nothing.
@@ -286,6 +300,34 @@ Each group is one commit with `cargo test --workspace` green.
 6. **Annotations**: `@Asserts`, `@TrueForNull`, the ABI flags.
 7. **Timing and the differential test's full run.**
 8. **Documents and final checks.**
+
+### D15. An operand compared with `null` is read at its declared type (added at apply)
+
+`p == null` and `p != null` read `p` without narrowing: the node is the place, not a smart cast of it, and the read is not recorded as a narrowed one.
+
+- *Why.* Comparing a value of a non-null type with `null` is `E4002` today, so a narrowed operand would turn every test Kotlin calls redundant into an error: `if (x == null) return` followed by `if (x != null) { … }`, and above all `if (node == null) return; while (node != null) { …; node = node.next }`, whose condition would otherwise read `node` under the fact from before the loop and be `E4040` at the loop's end. Kotlin accepts both, with a warning for the first.
+- The lists such a test gives are those of D2 either way.
+- *Compile time:* none; one test of the other operand's syntax.
+- *Rejected:* accepting `T == null` for every non-null `T` (it hides real mistakes on values that were never nullable, and changes an existing error).
+
+### D16. A narrowed argument that only fits at its declared type is passed at that type (added at apply)
+
+References are invariant, so a narrowed place of type `String` does not fit a parameter of type `&String?`, which the same place fitted before the test (`show(s)` in the scenario "Moving a narrowed parameter moves the parameter"). When a smart cast does not fit its expected type, `fit` tries the place under it, at its declared type, and uses it if it fits; the smart cast is dropped and the read is not a narrowed one. A program accepted without the test is therefore accepted after it.
+
+- *Compile time:* one more `coerce` on a path that was an error.
+- *Rejected:* a conversion from `&T` to `&T?` (unsound for `&mut`, and a new coercion in a model that is being replaced).
+
+### D17. What ends a local's facts, stated on the place (added at apply)
+
+D5 lists the checker's functions that call `assigned`. The rule they implement is stated on the place written or mutably borrowed: when its node is reached from a local through dereferences, payloads, smart casts and `val` fields only, every fact of the local ends. A place reached through a `var` field or an element ends nothing, since no stable path goes through either. This is D5's list ("a local or reached from one through dereferences alone") widened to `val` fields, which a `val` field of mutable-reference type would otherwise escape.
+
+- *Compile time:* a walk of the place's own nodes at each write and mutable borrow, which the checker has just built.
+
+### D18. The writes of a branch that exits inside a loop are a list, not a hidden scope (added at apply)
+
+D6 keeps the writes of a `break` or `continue` branch in a scope of the loop, hidden from the rest of the body. Hidden entries would stay on each local's stack of writes until the loop ends, under every later write of the body, and a join that looks for a branch's own write would walk over them. Instead each scope keeps the list of the locals it assigned (cells in the arena, concatenated in constant time); a branch that exits inside a loop hands its list to the loop and dies, and the loop's end assigns each local of the list once, in the scope around the loop. The effect is D6's: the rest of the body does not see those writes, the code after the loop does.
+
+- *Compile time:* one step per local assigned in an exiting branch, at the end of each loop the branch leaves.
 
 ## Where this differs from Kotlin
 
