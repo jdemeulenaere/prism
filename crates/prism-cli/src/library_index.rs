@@ -198,6 +198,7 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
 /// only when the file names an unknown type.
 pub(crate) fn reject_unimported_library_types(
     library: &Library,
+    packages: &HashMap<String, std::sync::Arc<prism_resolver::PackageIndex>>,
     unknown: &[(String, Span)],
     errors: &mut Vec<TypeError>,
 ) {
@@ -208,13 +209,18 @@ pub(crate) fn reject_unimported_library_types(
     let mut rejected: HashSet<&str> = HashSet::new();
     let mut reported: HashSet<Span> = HashSet::new();
     for (name, span) in unknown {
-        if index.modules_declaring_type(name).is_empty() || !reported.insert(*span) {
+        // A type of a package the run indexed, which a package import would bring (D15 of
+        // `packages-and-imports`).
+        let indexed = indexed_type_imports(packages, name);
+        if (indexed.is_empty() && index.modules_declaring_type(name).is_empty())
+            || !reported.insert(*span)
+        {
             continue;
         }
         errors.push(TypeError::UnresolvedTypeName {
             name: name.clone(),
             span: *span,
-            import_suggestions: Vec::new(),
+            import_suggestions: indexed,
         });
         rejected.insert(name);
     }
@@ -231,6 +237,32 @@ pub(crate) fn reject_unimported_library_types(
         let span = error.span();
         (span.line, span.column)
     });
+}
+
+/// The package imports that would bring a public type named `name` of a workspace package the
+/// run indexed, in package order: `shop.Order`. A scan of the indexed packages, done on an
+/// error path only.
+fn indexed_type_imports(
+    packages: &HashMap<String, std::sync::Arc<prism_resolver::PackageIndex>>,
+    name: &str,
+) -> Vec<String> {
+    let mut imports: Vec<String> = packages
+        .values()
+        .filter(|package| package.origin == prism_resolver::SourceOrigin::Workspace)
+        .filter(|package| !package.package.is_empty())
+        .filter(|package| {
+            package.declarations(name).any(|(_, declaration)| {
+                declaration.kind == prism_parser::OutlineKind::Type
+                    && matches!(
+                        declaration.visibility,
+                        Visibility::Public | Visibility::Internal
+                    )
+            })
+        })
+        .map(|package| format!("{}.{}", package.package, name))
+        .collect();
+    imports.sort();
+    imports
 }
 
 /// The name of the opaque type `ty` is, after references, boxes and nullables.
@@ -276,14 +308,14 @@ pub(crate) fn suggest_library_imports(library: &Library, errors: &mut [TypeError
                 name,
                 import_suggestions,
                 ..
-            } => {
+            } if import_suggestions.is_empty() => {
                 *import_suggestions = index.modules_declaring(name);
             }
             TypeError::UnresolvedTypeName {
                 name,
                 import_suggestions,
                 ..
-            } => {
+            } if import_suggestions.is_empty() => {
                 *import_suggestions = index.modules_declaring_type(name);
             }
             TypeError::UnknownField {
@@ -493,7 +525,7 @@ mod tests {
             import_suggestions: Vec::new(),
         };
         let mut errors = vec![member_of("RecomposeScope", 1), member_of("Missing", 2)];
-        reject_unimported_library_types(Library::bundled(), &unknown, &mut errors);
+        reject_unimported_library_types(Library::bundled(), &HashMap::new(), &unknown, &mut errors);
         assert_eq!(
             errors,
             vec![

@@ -4,8 +4,9 @@
 //! then the import layer) to typed-tree nodes; written types are lowered by binding each name
 //! they mention; the members of the built-in types come from the file's imports, then from
 //! the member modules. This module also reports the names a file may not use: hidden
-//! (`E4007`), exported by several imports (`E4012`) or defined in a module the file does not
-//! import (`E4014`), with their help; and it binds the locals of the body being checked.
+//! (`E4007`), given by several files of one level (`E4012`) or known to the file but not in
+//! its scope (`E4001`, with help naming the import); and it binds the locals of the body being
+//! checked.
 
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::ownership::{peel_indirection, peel_references, HEAP, RC};
@@ -76,12 +77,18 @@ impl TypeChecker {
     /// [`Self::check_annotation_names`]).
     fn bind_type_name(&self, name: &str) -> Option<Type> {
         if let Some(sym) = self.env.lookup_type(name) {
-            return Some(sym.ty());
+            // A type this file may not use is reported by `check_annotation_names` (`E4007`);
+            // the error type avoids an `E4006` for each use of a value annotated with it,
+            // whose fields the file does not see.
+            return Some(match self.visibility_error(sym, Span::dummy()) {
+                Some(_) => Type::Error,
+                None => sym.ty(),
+            });
         }
         match self.env.ambiguous_type(name) {
             Some(_) => Some(Type::Error),
             _ if name == "Range" => Some(Type::plain_struct(NominalId::builtin_range())),
-            // Reported as `E4014` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
+            // Reported as `E4001` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
             _ if self.unimported_type_named(name).is_some() => Some(Type::Error),
             _ => None,
         }
@@ -290,13 +297,14 @@ impl TypeChecker {
             Err(TypeError::UnresolvedSymbol { .. })
                 if self.unimported_type_named(name).is_some() =>
             {
-                // The name is a type that reached this file through an import's signature: to
-                // construct it or name its variants, the file must import its module.
+                // The name is a type the file knows through a signature or a definition, but
+                // that is not in its scope: to construct it or name its variants, the file
+                // imports it, like any name (D7 of `packages-and-imports`).
                 let id = self.unimported_type_named(name).expect("checked above");
-                self.errors.push(TypeError::MemberOfUnimportedType {
-                    type_name: id.name,
-                    module: id.module,
+                self.errors.push(TypeError::UnresolvedSymbol {
+                    name: name.to_string(),
                     span,
+                    import_suggestions: self.import_of(&id).into_iter().collect(),
                 });
                 None
             }
@@ -324,8 +332,8 @@ impl TypeChecker {
         })
     }
 
-    /// Records every struct and enum `ty` names, so `E4014` can name types that reached this
-    /// file through an import's signature.
+    /// Records every struct and enum `ty` names, so the help of an `E4001` can name the import
+    /// of a type that reached this file through a signature.
     pub(super) fn record_nominals(&mut self, ty: &AbiType) {
         match ty {
             AbiType::Nominal {
@@ -384,14 +392,15 @@ impl TypeChecker {
         }
     }
 
-    /// The single type named `name` that reached this file through an import's signature but is
-    /// defined in a module the file does not import.
+    /// The single type named `name` that this file knows, through a signature or a definition
+    /// of the ABIs it was given, but that its scope does not give: a type of another file. The
+    /// callers have looked the name up in the scope first.
     pub(super) fn unimported_type_named(&self, name: &str) -> Option<NominalId> {
         let ids: Vec<&NominalId> = self
             .seen_nominals
             .get(name)?
             .iter()
-            .filter(|id| self.is_unimported(id))
+            .filter(|id| id.module != self.module_path && id.module != BUILTIN_MODULE)
             .collect();
         match ids.as_slice() {
             [id] => Some((*id).clone()),
@@ -399,20 +408,18 @@ impl TypeChecker {
         }
     }
 
-    /// Reports `E4014` and returns `true` if `ty` is a struct or enum whose defining module is
-    /// not a direct import, so its members cannot be used.
-    pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {
-        match ty {
-            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
-                self.errors.push(TypeError::MemberOfUnimportedType {
-                    type_name: id.name.clone(),
-                    module: id.module.clone(),
-                    span,
-                });
-                true
-            }
-            _ => false,
+    /// The import that brings the type `id` into scope, for the help of a use of its name
+    /// (D15 and D17 of `packages-and-imports`): a package import of the name, or, for a type
+    /// of a file of the root package, a root-anchored import of its file. `None` for a type
+    /// the file may not use, which an import would not make usable.
+    fn import_of(&self, id: &NominalId) -> Option<String> {
+        if !self.exported_nominals.contains(id) {
+            return None;
         }
+        Some(match id.module.rsplit_once('/') {
+            Some((directory, _)) => format!("{}.{}", directory.replace('/', "."), id.name),
+            None => format!("/{}", id.module),
+        })
     }
 
     /// Whether the module `module` is of this file's origin: the workspace, or the bundled
@@ -428,42 +435,51 @@ impl TypeChecker {
     /// other side of the workspace and the bundled library. Returns whether the symbol is
     /// visible.
     pub(super) fn check_visibility(&mut self, sym: &Symbol, span: Span) -> bool {
+        match self.visibility_error(sym, span) {
+            Some(error) => {
+                self.errors.push(error);
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// The `E4007` of a use of `sym` at `span`, when this file may not use it.
+    fn visibility_error(&self, sym: &Symbol, span: Span) -> Option<TypeError> {
         if sym.visibility() == Visibility::Internal {
             let module = match &sym.kind {
                 SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => Some(&id.module),
                 SymbolKind::Function { module, .. } => Some(module),
                 SymbolKind::Variable { module, .. } => module.as_ref(),
             };
-            if let Some(module) = module.filter(|module| !self.same_origin(module)).cloned() {
-                self.errors.push(TypeError::InternalDeclaration {
+            if let Some(module) = module.filter(|module| !self.same_origin(module)) {
+                return Some(TypeError::InternalDeclaration {
                     symbol: sym.name.clone(),
-                    module,
+                    module: module.clone(),
                     in_library: !self.in_library,
                     span,
                 });
-                return false;
             }
         }
         if sym.visibility() == Visibility::Package {
             let def_pkg = sym.defining_package().unwrap_or("");
             let curr_pkg = self.current_package.as_deref().unwrap_or("");
             if def_pkg != curr_pkg {
-                self.errors.push(TypeError::VisibilityViolation {
+                return Some(TypeError::VisibilityViolation {
                     symbol: sym.name.clone(),
                     defining_package: def_pkg.to_string(),
                     accessing_package: curr_pkg.to_string(),
                     span,
                 });
-                return false;
             }
         }
-        true
+        None
     }
 
     /// Reports the errors of an annotation, which [`Self::lower_type`] lowers silently: `E4012`
     /// for every nominal type name that several imports export, `E4007` for every one that has
-    /// `package` visibility in another package, `E4014` for one only an import's signature
-    /// names, `E4020` for a generic type, `Heap` or type parameter written with the wrong number
+    /// `package` visibility in another package, `E4001` for one the file knows but does not
+    /// have in scope, `E4020` for a generic type, `Heap` or type parameter written with the wrong number
     /// of type arguments, and `E4022` for a type argument holding a borrow (D7 of `generics`).
     /// A name nothing declares is recorded in [`Self::unknown_type_names`].
     pub(super) fn check_annotation_names(&mut self, ast_ty: &prism_ast::types::Type) {
@@ -490,13 +506,13 @@ impl TypeChecker {
                             span: ast_ty.span,
                         });
                     } else if let Some(id) = self.unimported_type_named(name) {
-                        // The name is a type this file only knows through an import's
-                        // signature: naming it requires importing its module, like using its
-                        // members.
-                        self.errors.push(TypeError::MemberOfUnimportedType {
-                            type_name: id.name,
-                            module: id.module,
+                        // The name is a type this file knows but does not have in scope:
+                        // naming it needs it imported, like any name (D7 of
+                        // `packages-and-imports`).
+                        self.errors.push(TypeError::UnresolvedTypeName {
+                            name: name.clone(),
                             span: ast_ty.span,
+                            import_suggestions: self.import_of(&id).into_iter().collect(),
                         });
                     } else if self.bind_type_name(name).is_none() {
                         // Neither built in, declared, imported nor seen in an import's

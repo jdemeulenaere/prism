@@ -2017,7 +2017,7 @@ fn a_reachable_type_s_hook_is_recorded() {
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("  struct lib/a::Secret { val k: Int } with a drop hook\n"),
+        stdout.contains("  private struct lib/a::Secret { val k: Int } with a drop hook\n"),
         "{}",
         stdout
     );
@@ -2448,5 +2448,72 @@ fn a_file_is_reached_through_a_name() {
     assert_eq!(
         workspace.explain("app/main.prism"),
         lines(&["checked app/widgets.prism", "checked app/main.prism"])
+    );
+}
+
+/// compilation-and-abi: "Hiding a reached type re-checks its users": a file that reads a field
+/// of a type it reaches through another file's function depends on that type's visibility,
+/// which the ABI hash of the file giving the value covers.
+#[test]
+fn hiding_a_reached_type_re_checks_its_users() {
+    let models = "package shop\npublic struct Order { val price: Int }\n";
+    let workspace = Workspace::new(
+        "hidden-type",
+        &[
+            ("shop/models.prism", models),
+            (
+                "shop/api.prism",
+                "package shop\npublic fun first(): Order = Order(1)\n",
+            ),
+            (
+                "app/main.prism",
+                "package app\nimport shop.first\nfun f(): Int = first().price\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&[
+            "checked shop/models.prism",
+            "checked shop/api.prism",
+            "checked app/main.prism"
+        ])
+    );
+    let hash = |file: &str| {
+        let output = workspace.run(&["abi", file]);
+        assert_success(&output);
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find(|line| line.starts_with("ABI Hash: "))
+            .expect("the hash line")
+            .to_string()
+    };
+    let before = hash("shop/api.prism");
+    // Hiding a field re-checks the users too, and changes no other file's source.
+    workspace.write(
+        "shop/models.prism",
+        "package shop\npublic struct Order { private val price: Int }\n",
+    );
+    assert_ne!(before, hash("shop/api.prism"));
+    workspace.write(
+        "shop/models.prism",
+        &models.replace("public struct", "package struct"),
+    );
+    assert_ne!(before, hash("shop/api.prism"));
+    let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error[E4006]"), "{}", stderr);
+    assert!(stderr.contains("app/main.prism"), "{}", stderr);
+    assert!(stderr.contains("price"), "{}", stderr);
+    // Made public again, the first entries are reused: the keys are those of the first check.
+    workspace.write("shop/models.prism", models);
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&[
+            "reused shop/models.prism",
+            "reused shop/api.prism",
+            "reused app/main.prism"
+        ])
     );
 }

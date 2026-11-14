@@ -1,0 +1,5 @@
+package app
+
+import shop.first
+
+fun f(): Int = first().price

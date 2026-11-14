@@ -1,0 +1,9 @@
+// expect: E4001
+// run: 1
+package app
+
+import shop.first
+
+fun total(o: Order): Int = o.price
+
+fun main() {}

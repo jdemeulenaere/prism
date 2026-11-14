@@ -994,9 +994,7 @@ impl TypeChecker {
             }
         };
         let reached = reached.clone();
-        if self.reject_unimported_members(&reached, span)
-            || !self.check_visibility(&extension.symbol, span)
-        {
+        if !self.check_visibility(&extension.symbol, span) {
             return Some(self.error_node(vec![target], span));
         }
         if !self.receiver_matches(&extension, &reached) {

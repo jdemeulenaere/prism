@@ -184,13 +184,15 @@ pub struct TypeChecker {
     in_library: bool,
     /// The ingested modules that are files of the bundled library.
     library_modules: HashSet<String>,
-    /// Every struct and enum named by an ingested ABI, by bare name. Some are defined in modules
-    /// the file does not import, which can be named in an `E4014` hint.
+    /// Every struct and enum named by a signature or a definition of an ingested ABI, by bare
+    /// name. Those the file's scope does not give can be named in the help of an `E4001` (D7
+    /// of `packages-and-imports`).
     seen_nominals: HashMap<String, Vec<NominalId>>,
-    /// Every struct and enum an ingested ABI exports as a symbol. A definition an ABI records
-    /// only because its exports reach the type (a private type of the import, or a type of a
-    /// module it imports) is in the type table for layout only, and its members stay hidden
-    /// (D4 of `codegen-aggregates`).
+    /// Every struct and enum whose fields and variants this file may use: those an ingested
+    /// ABI exports as a symbol, and those of the reachable definitions whose type the file can
+    /// see (D7 of `packages-and-imports`). Any other definition an ABI records (a private type
+    /// of a file, a `package` type of another package) is in the type table for layout only,
+    /// and its members stay hidden (D4 of `codegen-aggregates`).
     exported_nominals: HashSet<NominalId>,
     /// The structs, the file's own and imported, with a field marked `private` or `package`:
     /// each field's effective visibility, the narrower of its own and its struct's, and the

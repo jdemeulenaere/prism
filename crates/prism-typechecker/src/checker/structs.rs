@@ -1015,9 +1015,6 @@ impl TypeChecker {
         let wrap = |ty: Type| if is_nullable { ty.nullable() } else { ty };
 
         let peeled_ty = peel_indirection(base_ty).clone();
-        if self.reject_unimported_members(&peeled_ty, span) {
-            return (Type::Error, None);
-        }
         match &peeled_ty {
             Type::Struct { id, arguments } if self.members_visible(id) => {
                 // Fields have their declared types with the type arguments substituted.

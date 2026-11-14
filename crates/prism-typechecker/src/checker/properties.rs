@@ -52,9 +52,7 @@ impl TypeChecker {
                 .insert(base as *const Expr as usize, (base_id, true, writable));
             return None;
         };
-        if self.reject_unimported_members(&reached, span)
-            || !self.check_visibility(&setter.symbol, span)
-        {
+        if !self.check_visibility(&setter.symbol, span) {
             let error = self.error_node(vec![base_id], span);
             let kind = TreeStatementKind::Expression { value: error };
             return Some(self.builder.add_statement(kind, span));

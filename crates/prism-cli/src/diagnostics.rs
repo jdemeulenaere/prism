@@ -544,12 +544,6 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::AmbiguousImport { .. } => {
             out.push_str("   = help: import only one of the modules that export this name\n");
         }
-        TypeError::MemberOfUnimportedType { module, .. } => {
-            out.push_str(&format!(
-                "   = help: add 'import /{}' to this file\n",
-                module
-            ));
-        }
         TypeError::CannotInferType { .. } => {
             out.push_str("   = help: add an explicit type annotation, or pass the closure where a function type is expected\n");
         }
@@ -815,11 +809,25 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         } => (field_name, import_suggestions),
         _ => return out,
     };
-    for module in modules {
-        out.push_str(&format!(
-            "   = help: '{}' is declared by the library module '/{}': add 'import /{}'\n",
-            name, module, module
-        ));
+    for suggestion in modules {
+        out.push_str(&match suggestion.rsplit_once('.') {
+            // A package import of the name (D15 of `packages-and-imports`).
+            Some((package, _)) => format!(
+                "   = help: '{}' is declared in '{}': add 'import {}'\n",
+                name, package, suggestion
+            ),
+            // A file of the root package, which only a root-anchored import names.
+            None if suggestion.starts_with('/') => format!(
+                "   = help: '{}' is declared in '{}.prism': add 'import {}'\n",
+                name,
+                &suggestion[1..],
+                suggestion
+            ),
+            None => format!(
+                "   = help: '{}' is declared by the library module '/{}': add 'import /{}'\n",
+                name, suggestion, suggestion
+            ),
+        });
     }
     out
 }

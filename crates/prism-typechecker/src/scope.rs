@@ -1102,10 +1102,25 @@ mod tests {
     #[test]
     fn two_candidates_of_the_deciding_level_are_ambiguous() {
         let mut env = ScopeStack::new();
-        env.define_import_at(ImportLevel::Star, "a/lib", "helper", function("helper", "a/lib"));
-        env.define_import_at(ImportLevel::Star, "b/lib", "helper", function("helper", "b/lib"));
+        env.define_import_at(
+            ImportLevel::Star,
+            "a/lib",
+            "helper",
+            function("helper", "a/lib"),
+        );
+        env.define_import_at(
+            ImportLevel::Star,
+            "b/lib",
+            "helper",
+            function("helper", "b/lib"),
+        );
         // The same file reached twice at one level is one candidate.
-        env.define_import_at(ImportLevel::Star, "b/lib", "helper", function("helper", "b/lib"));
+        env.define_import_at(
+            ImportLevel::Star,
+            "b/lib",
+            "helper",
+            function("helper", "b/lib"),
+        );
         assert!(env.lookup("helper").is_none());
         let error = env.resolve("helper", Span::dummy()).unwrap_err();
         assert_eq!(error.code(), "E4012");
@@ -1123,9 +1138,22 @@ mod tests {
         assert_eq!(module_of(env.lookup("helper").unwrap()), "app/names");
         // Two package imports of one name are ambiguous, whatever the file declares.
         env.define(function("helper", "app/main")).unwrap();
-        env.define_import_at(ImportLevel::Explicit, "x/a", "helper", function("helper", "x/a"));
-        env.define_import_at(ImportLevel::Explicit, "x/b", "helper", function("helper", "x/b"));
-        assert_eq!(env.resolve("helper", Span::dummy()).unwrap_err().code(), "E4012");
+        env.define_import_at(
+            ImportLevel::Explicit,
+            "x/a",
+            "helper",
+            function("helper", "x/a"),
+        );
+        env.define_import_at(
+            ImportLevel::Explicit,
+            "x/b",
+            "helper",
+            function("helper", "x/b"),
+        );
+        assert_eq!(
+            env.resolve("helper", Span::dummy()).unwrap_err().code(),
+            "E4012"
+        );
     }
 
     /// A type and a value of one name are looked up apart, each in its first level, and an
@@ -1142,32 +1170,63 @@ mod tests {
             )
         };
         // A function of the package and a type of a star import share a name.
-        env.define_import_at(ImportLevel::Package, "app/names", "Order", function("Order", "app/names"));
-        env.define_import_at(ImportLevel::Star, "shop/models", "Order", order("shop/models"));
+        env.define_import_at(
+            ImportLevel::Package,
+            "app/names",
+            "Order",
+            function("Order", "app/names"),
+        );
+        env.define_import_at(
+            ImportLevel::Star,
+            "shop/models",
+            "Order",
+            order("shop/models"),
+        );
         assert_eq!(module_of(env.lookup("Order").unwrap()), "app/names");
         assert_eq!(module_of(env.lookup_type("Order").unwrap()), "shop/models");
         assert!(env.ambiguous_type("Order").is_none());
-        env.define_import_at(ImportLevel::Star, "old/models", "Order", order("old/models"));
+        env.define_import_at(
+            ImportLevel::Star,
+            "old/models",
+            "Order",
+            order("old/models"),
+        );
         assert!(env.lookup_type("Order").is_none());
         assert_eq!(
             env.ambiguous_type("Order"),
             Some(vec!["shop/models".to_string(), "old/models".to_string()])
         );
         // An aliased package import: found under the alias, declared under its own name.
-        env.define_import_at(ImportLevel::Explicit, "shop/models", "O", order("shop/models"));
+        env.define_import_at(
+            ImportLevel::Explicit,
+            "shop/models",
+            "O",
+            order("shop/models"),
+        );
         let aliased = env.lookup_type("O").unwrap();
         assert_eq!(aliased.name, "Order");
         assert!(matches!(
             env.lookup_constructor("O").unwrap().kind,
             SymbolKind::Struct { .. }
         ));
-        assert!(env.lookup_constructor("Order").is_none(), "ambiguous at its level");
+        assert!(
+            env.lookup_constructor("Order").is_none(),
+            "ambiguous at its level"
+        );
         // A package import of a type wins over the file's own type of the name.
         env.define(order("app/main")).unwrap();
         assert_eq!(module_of(env.lookup_type("Order").unwrap()), "app/main");
-        env.define_import_at(ImportLevel::Explicit, "x/models", "Order", order("x/models"));
+        env.define_import_at(
+            ImportLevel::Explicit,
+            "x/models",
+            "Order",
+            order("x/models"),
+        );
         assert_eq!(module_of(env.lookup_type("Order").unwrap()), "x/models");
-        assert_eq!(module_of(env.lookup_constructor("Order").unwrap()), "x/models");
+        assert_eq!(
+            module_of(env.lookup_constructor("Order").unwrap()),
+            "x/models"
+        );
     }
 
     #[test]

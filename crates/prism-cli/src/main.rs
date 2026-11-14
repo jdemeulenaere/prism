@@ -516,24 +516,44 @@ fn run_abi(path: &str) {
         .package
         .as_ref()
         .is_some_and(|package| package.path.first().map(String::as_str) == Some("prism"));
-    // The reachable definitions are the file's own, as `FileAbi::extract` finds them.
-    let own = prism_abi::type_definitions(&ast, &module, &prism_abi::no_imports);
-    let definition = |type_module: &str, name: &str| {
-        own.iter()
-            .find(|d| d.module == type_module && d.name == name)
-            .cloned()
+    // A file of a workspace is shown as a check of its program extracts it: its type names
+    // bound through its scope, with the definitions its exports reach in other files (D7 of
+    // `packages-and-imports`). A source of the library, or a file whose program does not
+    // resolve, is shown alone, its type names bound to its own declarations.
+    let in_workspace = match in_library {
+        true => None,
+        false => match prism_cli::file_abi(std::path::Path::new(path)) {
+            Ok(abi) => Some(abi),
+            Err(prism_cli::WorkspaceError::Abi { error, .. }) => {
+                eprintln!("ABI Error: {}", error);
+                process::exit(1);
+            }
+            Err(_) => None,
+        },
     };
-    let abi = match FileAbi::extract_with_origin(
-        &ast,
-        &module,
-        &prism_abi::no_imports,
-        &definition,
-        in_library,
-    ) {
-        Ok(abi) => abi,
-        Err(err) => {
-            eprintln!("ABI Error: {}", err);
-            process::exit(1);
+    let abi = match in_workspace {
+        Some(abi) => abi,
+        None => {
+            // The reachable definitions are the file's own, as `FileAbi::extract` finds them.
+            let own = prism_abi::type_definitions(&ast, &module, &prism_abi::no_imports);
+            let definition = |type_module: &str, name: &str| {
+                own.iter()
+                    .find(|d| d.module == type_module && d.name == name)
+                    .cloned()
+            };
+            match FileAbi::extract_with_origin(
+                &ast,
+                &module,
+                &prism_abi::no_imports,
+                &definition,
+                in_library,
+            ) {
+                Ok(abi) => abi,
+                Err(err) => {
+                    eprintln!("ABI Error: {}", err);
+                    process::exit(1);
+                }
+            }
         }
     };
 
@@ -718,8 +738,16 @@ fn run_abi(path: &str) {
         let members = match &definition.members {
             prism_abi::AbiTypeMembers::Fields(fields) => fields
                 .iter()
-                .map(|(f, is_var, t)| {
-                    format!("{} {}: {}", if *is_var { "var" } else { "val" }, f, t)
+                .zip(&definition.field_visibilities)
+                .map(|((f, is_var, t), visibility)| {
+                    // An unmarked field and an explicit `public` print alike, as a struct
+                    // symbol's fields do.
+                    let modifier = match visibility {
+                        prism_ast::Visibility::Public => String::new(),
+                        hidden => format!("{} ", hidden),
+                    };
+                    let keyword = if *is_var { "var" } else { "val" };
+                    format!("{}{} {}: {}", modifier, keyword, f, t)
                 })
                 .collect::<Vec<_>>(),
             prism_abi::AbiTypeMembers::Variants(variants) => variants
@@ -740,8 +768,9 @@ fn run_abi(path: &str) {
             prism_abi::NominalKind::Enum => "enum",
         };
         println!(
-            "  {}{} {}::{}{}{} {{ {} }}{}",
+            "  {}{} {} {}::{}{}{} {{ {} }}{}",
             if definition.keeper { "@Keeper " } else { "" },
+            definition.visibility,
             kind,
             definition.module,
             definition.name,

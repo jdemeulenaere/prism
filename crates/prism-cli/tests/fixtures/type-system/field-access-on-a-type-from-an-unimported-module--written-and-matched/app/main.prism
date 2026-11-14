@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+package app
+
+import /prism/core
+import shop.first
+import shop.kind
+
+fun main() {
+    val order = first()
+    order.price = order.price + 2
+    println(order.price)
+    println(when (kind()) { Retail -> 0; Bulk(val n) -> n })
+}

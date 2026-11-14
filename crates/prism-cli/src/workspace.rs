@@ -840,7 +840,8 @@ pub(crate) fn extract_abis(
     let mut definitions: ProgramDefinitions = HashMap::new();
     for node in graph.nodes.values() {
         let bind = |name: &str| bind_import(node, name);
-        for definition in type_definitions(&node.source_file, &module_path(node), &bind) {
+        for mut definition in type_definitions(&node.source_file, &module_path(node), &bind) {
+            definition.in_library = node.is_library();
             definitions
                 .entry((definition.module.clone(), definition.name.clone()))
                 .or_insert(definition);
@@ -966,6 +967,7 @@ fn typecheck_file(
     // (D15 of `explicit-library`).
     crate::library_index::reject_unimported_library_types(
         &graph.library,
+        &graph.packages,
         &checker.unknown_type_names,
         &mut errors,
     );
@@ -975,6 +977,21 @@ fn typecheck_file(
         crate::library_index::suggest_library_imports(&graph.library, &mut errors);
     }
     (tree, errors)
+}
+
+/// The Phase 1 ABI of the entry file `entry`, as a check of its program extracts it: its type
+/// names bound through its scope, and the definitions its exports reach in other files (D7 of
+/// `packages-and-imports`). What `prism abi` prints for a file of a workspace.
+pub fn file_abi(entry: &Path) -> Result<FileAbi, WorkspaceError> {
+    validate_entry_file(entry)?;
+    let graph = DependencyGraph::from_entry(entry)?;
+    assert_workspace_boundary(&graph)?;
+    let (mut abis, _) = extract_abis(&graph)?;
+    let entry = prism_resolver::absolute_path(entry);
+    abis.files.remove(&entry).ok_or_else(|| WorkspaceError::Io {
+        path: entry,
+        message: "the entry file is not in its own dependency graph".to_string(),
+    })
 }
 
 /// The typed tree of one file, as `prism dump-typed-tree` prints it.

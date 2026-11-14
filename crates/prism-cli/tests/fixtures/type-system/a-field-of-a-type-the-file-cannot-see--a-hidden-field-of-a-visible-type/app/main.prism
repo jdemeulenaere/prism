@@ -1,0 +1,6 @@
+// expect: E4007
+package app
+
+import shop.last
+
+fun f(): Int = last().total + last().secret + last().note

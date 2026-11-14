@@ -492,13 +492,7 @@ impl TypeChecker {
                 layers.push(*mutable);
                 id = self.deref(id);
             }
-            let ty = self.ty(id);
-            // Matching on variants needs the enum's definition, which needs its module.
-            if self.reject_unimported_members(&ty, t.span) {
-                self.wrap_error(id)
-            } else {
-                id
-            }
+            id
         });
         let mode = Self::subject_mode(&layers);
         let subject_ty = subject.map(|id| self.ty(id));

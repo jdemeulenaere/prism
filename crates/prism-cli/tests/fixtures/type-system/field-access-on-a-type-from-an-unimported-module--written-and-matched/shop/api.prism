@@ -1,0 +1,5 @@
+package shop
+
+public fun first(): Order = Order(1)
+
+public fun kind(): Kind = Kind.Bulk(4)

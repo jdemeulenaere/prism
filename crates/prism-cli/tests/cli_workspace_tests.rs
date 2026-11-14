@@ -816,9 +816,12 @@ fn test_cli_binary_imported_signatures_keep_their_declared_types() {
     fs::remove_dir_all(&temp).ok();
 }
 
+/// type-system: "Members Need No Import, Names Do": a field of a value is read without an
+/// import of its type, and naming the type needs it in scope (`E4001`, with help naming its
+/// import). `E4014` is retired.
 #[test]
-fn test_cli_binary_member_of_unimported_type_e4014() {
-    let temp = create_temp_dir("member_of_unimported_type_e4014");
+fn test_cli_binary_members_need_no_import_names_do() {
+    let temp = create_temp_dir("members_need_no_import");
     for dir in ["model", "svc", "app"] {
         fs::create_dir_all(temp.join(dir)).unwrap();
     }
@@ -844,11 +847,27 @@ fn test_cli_binary_member_of_unimported_type_e4014() {
         .arg(&main)
         .output()
         .expect("failed to execute prism CLI");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{}", stderr);
 
+    fs::write(
+        &main,
+        "package app\nimport /svc/api\nfun total(i: Item): Int = i.price\n",
+    )
+    .unwrap();
+    let output = prism()
+        .arg("check")
+        .arg(&main)
+        .output()
+        .expect("failed to execute prism CLI");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("error[E4014]"), "{}", stderr);
-    assert!(stderr.contains("add 'import /model/types'"), "{}", stderr);
+    assert!(stderr.contains("error[E4001]"), "{}", stderr);
+    assert!(
+        stderr.contains("'Item' is declared in 'model': add 'import model.Item'"),
+        "{}",
+        stderr
+    );
     assert_eq!(stderr.matches("error[").count(), 1, "{}", stderr);
 
     fs::remove_dir_all(&temp).ok();
@@ -1330,7 +1349,7 @@ fn a_private_field_type_is_recorded_by_prism_abi() {
             "Exported Symbols (1):",
             "  public struct Outer : Copy { val s: Secret, val n: Int }",
             "Reachable Types (1):",
-            "  struct lib/a::Secret : Copy { val k: Int }",
+            "  private struct lib/a::Secret : Copy { val k: Int }",
         ],
         "{}",
         stdout

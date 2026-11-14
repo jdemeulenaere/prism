@@ -770,6 +770,18 @@ pub struct AbiTypeDefinition {
     pub keeper: bool,
     /// The index of the struct's field annotated `@Embedded` (D7 of `library-state`).
     pub embedded: Option<usize>,
+    /// The visibility the type is declared with, which says whether a file that reads the
+    /// definition may use the type's fields and variants or only lay its values out (D7 of
+    /// `packages-and-imports`). The ABI hash covers it; the definition's own hash, which
+    /// keys instances, does not, since it changes no layout.
+    pub visibility: Visibility,
+    /// The declared visibility of each field of a struct, `public` for an unmarked one, in
+    /// declaration order; empty for an enum. Covered as `visibility` is.
+    pub field_visibilities: Vec<Visibility>,
+    /// Whether the defining file is one of the bundled library, the origin an `internal` type
+    /// is visible in. The driver sets it from the file's origin; the module path determines
+    /// it, so no hash covers it.
+    pub in_library: bool,
 }
 
 impl AbiTypeDefinition {
@@ -797,6 +809,26 @@ impl AbiTypeDefinition {
         let mut hasher = DeterministicHasher::new();
         self.hash_into(&mut hasher);
         hasher.finish()
+    }
+
+    /// The package of the defining file, with dots: its module path without its last segment,
+    /// since a file's directory is its package. Empty for a file of the root package.
+    pub fn package(&self) -> String {
+        match self.module.rsplit_once('/') {
+            Some((directory, _)) => directory.replace('/', "."),
+            None => String::new(),
+        }
+    }
+
+    /// Feeds what the definition says of visibility into `hasher`: what the ABI hash covers
+    /// besides [`Self::hash`], so that hiding a type or a field re-checks the files that reach
+    /// it and changes no layout, slot contract or type fingerprint.
+    fn hash_visibility_into(&self, hasher: &mut DeterministicHasher) {
+        hasher.write_str(self.visibility.as_str());
+        hasher.write_u64(self.field_visibilities.len() as u64);
+        for visibility in &self.field_visibilities {
+            hasher.write_str(visibility.as_str());
+        }
     }
 
     /// The defining module and name of every struct and enum its fields or payloads mention.
@@ -904,6 +936,13 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(s.name.as_str()),
                 keeper: s.is_keeper(),
                 embedded: s.fields.iter().position(|field| field.is_embedded()),
+                visibility: s.visibility,
+                field_visibilities: s
+                    .fields
+                    .iter()
+                    .map(|field| field.visibility.unwrap_or(Visibility::Public))
+                    .collect(),
+                in_library: false,
             }),
             Declaration::Enum(e) => Some(AbiTypeDefinition {
                 module: module.to_string(),
@@ -917,6 +956,9 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(e.name.as_str()),
                 keeper: false,
                 embedded: None,
+                visibility: e.visibility,
+                field_visibilities: Vec::new(),
+                in_library: false,
             }),
             _ => None,
         })
@@ -1514,6 +1556,7 @@ impl FileAbi {
         hasher.write_u64(definitions.len() as u64);
         for definition in definitions {
             definition.hash_into(&mut hasher);
+            definition.hash_visibility_into(&mut hasher);
         }
         hasher.finish()
     }
@@ -1785,8 +1828,25 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
                 hasher.write_u8(0);
             }
         }
-        ExprKind::When { target, branches } => {
+        ExprKind::When {
+            subject,
+            target,
+            branches,
+        } => {
             hasher.write_u8(19);
+            // A declared subject (`smart-casts` D9), as a local's declaration is hashed.
+            if let Some(subject) = subject {
+                hasher.write_u8(1);
+                hasher.write_str(&subject.name);
+                if let Some(ty) = &subject.ty {
+                    hasher.write_u8(1);
+                    hasher.write_str(&ty.to_string());
+                } else {
+                    hasher.write_u8(0);
+                }
+            } else {
+                hasher.write_u8(0);
+            }
             if let Some(t) = target {
                 hasher.write_u8(1);
                 hash_expr_span_free(t, hasher);

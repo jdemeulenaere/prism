@@ -1,0 +1,6 @@
+// expect: E4006
+package app
+
+import shop.last
+
+fun f(): Int = last().total

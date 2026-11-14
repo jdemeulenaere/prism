@@ -1,4 +1,4 @@
-// expect: E4014
+// expect: E4006
 // run: 1
 package app
 

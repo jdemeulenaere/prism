@@ -20,7 +20,7 @@ use crate::scope::{ImportLevel, Mutability, Symbol};
 use crate::types::{type_from_abi, type_parameters_from_abi, NominalId, Type, TypeDef};
 use prism_abi::{AbiType, ExportedSymbol, FileAbi, FunctionKind};
 use prism_ast::decl::ReceiverMode;
-use prism_ast::Span;
+use prism_ast::{Span, Visibility};
 use prism_typed_tree::DeclarationPath;
 
 /// The type constructor of an ABI receiver type, as the intrinsic catalog names receivers:
@@ -78,12 +78,7 @@ impl TypeChecker {
     /// `packages-and-imports`). Nothing else of the file is brought: no other name, and no bare
     /// name of a variant. Its cost is that of the symbols named, after the ABI's types, which
     /// are recorded once per file.
-    pub fn ingest_candidates(
-        &mut self,
-        level: ImportLevel,
-        abi: &FileAbi,
-        names: &[(&str, &str)],
-    ) {
+    pub fn ingest_candidates(&mut self, level: ImportLevel, abi: &FileAbi, names: &[(&str, &str)]) {
         self.ingest_types(abi);
         for (declared, visible) in names {
             for symbol in abi.symbols_named(declared) {
@@ -131,11 +126,33 @@ impl TypeChecker {
         if abi.in_library {
             self.library_modules.insert(abi.module.clone());
         }
-        // The definitions of the types the import's exports reach are recorded for layout only
-        // (D4 of `codegen-aggregates`): no name is defined, so a private type stays unnameable,
-        // and using a member still needs its module imported (`E4014`).
+        // The definitions of the types the file's exports reach (D4 of `codegen-aggregates`):
+        // no name is defined, so naming such a type still needs it in scope. The definition of
+        // a type this file can see also gives its fields and variants, under each field's own
+        // visibility; that of a type hidden from it serves layout alone (D7 of
+        // `packages-and-imports`).
         for definition in &abi.type_definitions {
             let (id, type_definition, marker) = crate::types::type_definition_from_abi(definition);
+            let known = self.seen_nominals.entry(id.name.clone()).or_default();
+            if !known.contains(&id) {
+                known.push(id.clone());
+            }
+            if self.sees_type(
+                definition.visibility,
+                &definition.package(),
+                definition.in_library,
+            ) {
+                self.exported_nominals.insert(id.clone());
+                if let Some(visibilities) = FieldVisibilities::of(
+                    definition.visibility,
+                    Some(definition.package()).filter(|package| !package.is_empty()),
+                    definition.field_visibilities.iter().copied(),
+                ) {
+                    self.field_visibilities
+                        .entry(id.clone())
+                        .or_insert(visibilities);
+                }
+            }
             // A type's `equals` operator is part of its definition (D6 of
             // `operator-conventions`).
             if definition.equality {
@@ -181,6 +198,7 @@ impl TypeChecker {
                     .insert_embedded(NominalId::new(abi.module.clone(), name.clone()), *index);
             }
             if let ExportedSymbol::Struct {
+                visibility,
                 name,
                 marker,
                 marker_parameters,
@@ -190,6 +208,7 @@ impl TypeChecker {
                 ..
             }
             | ExportedSymbol::Enum {
+                visibility,
                 name,
                 marker,
                 marker_parameters,
@@ -214,7 +233,11 @@ impl TypeChecker {
                 }
                 self.types
                     .insert_marker(id.clone(), *marker, marker_parameters.clone());
-                self.exported_nominals.insert(id);
+                // Its fields and variants are this file's to use when it can see the type.
+                let package = abi.package.as_deref().unwrap_or("");
+                if self.sees_type(*visibility, package, abi.in_library) {
+                    self.exported_nominals.insert(id);
+                }
             }
             match sym {
                 ExportedSymbol::Struct {
@@ -283,6 +306,21 @@ impl TypeChecker {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Whether this file can see a type declared with `visibility` in the package `package`
+    /// (with dots) of the workspace or, with `in_library`, of the bundled library: a public
+    /// type; an `internal` one of this file's origin; a `package` one of this file's package.
+    /// A private type is seen in its own file only. A type the file cannot see gives it no
+    /// field and no variant: its definition serves layout alone (D7 of
+    /// `packages-and-imports`).
+    fn sees_type(&self, visibility: Visibility, package: &str, in_library: bool) -> bool {
+        match visibility {
+            Visibility::Public => true,
+            Visibility::Internal => in_library == self.in_library,
+            Visibility::Package => package == self.current_package.as_deref().unwrap_or(""),
+            Visibility::Private => false,
         }
     }
 

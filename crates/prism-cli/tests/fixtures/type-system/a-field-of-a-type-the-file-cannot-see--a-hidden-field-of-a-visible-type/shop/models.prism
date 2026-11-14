@@ -1,0 +1,5 @@
+package shop
+
+public struct Receipt { val total: Int, private val secret: Int, package val note: Int }
+
+public fun fresh(): Receipt = Receipt(1, 2, 3)
