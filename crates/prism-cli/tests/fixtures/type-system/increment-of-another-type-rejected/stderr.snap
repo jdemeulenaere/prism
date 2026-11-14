@@ -1,0 +1,20 @@
+error[E4002]: operator '++' cannot be applied to 'String'
+  --> main.prism:9:5
+    9 |     s++
+      |     ^
+   = help: '++' and '--' apply to 'Int' and 'Double'; write the new value out, as in 'x = ...', for a 'String'
+error[E4002]: operator '--' cannot be applied to 'Boolean'
+  --> main.prism:11:5
+   11 |     b--
+      |     ^
+   = help: '++' and '--' apply to 'Int' and 'Double'; write the new value out, as in 'x = ...', for a 'Boolean'
+error[E4002]: operator '++' cannot be applied to 'Int?'
+  --> main.prism:13:5
+   13 |     m++
+      |     ^
+   = help: '++' and '--' apply to 'Int' and 'Double'; write the new value out, as in 'x = ...', for a 'Int?'
+error[E4002]: operator '++' cannot be applied to 'V'
+  --> main.prism:15:5
+   15 |     v++
+      |     ^
+   = help: '++' and '--' apply to 'Int' and 'Double'; write the new value out, as in 'x = ...', for a 'V'

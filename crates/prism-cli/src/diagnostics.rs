@@ -393,6 +393,9 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::ImmutabilityViolation { .. } => {
             out.push_str("   = help: use 'var' to declare a mutable binding or field\n");
         }
+        TypeError::IncrementMismatch { help, .. } => {
+            out.push_str(&format!("   = help: {}\n", help));
+        }
         TypeError::NotAConstant { .. } => {
             out.push_str("   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else\n");
         }

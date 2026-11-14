@@ -37,21 +37,6 @@ const NO_SUBJECT_PATTERN: &str = "A branch of a 'when' without a subject is a co
 /// The error for a reference written as a function type's receiver (`&User.() -> Unit`).
 const RECEIVER_REFERENCE: &str = "A function type's receiver cannot be a reference: write 'User.() -> Unit' for a shared receiver or 'mut User.() -> Unit' for a mutable one";
 
-/// The error for a prefix `*` anywhere but at the start of an assignment target.
-/// The message for `++` or `--` (`operator`) anywhere: Prism has no increment or decrement
-/// operators (D8 of `compound-assignment`).
-fn no_increment_message(operator: &TokenKind) -> String {
-    let compound = if operator == &TokenKind::PlusPlus {
-        "+="
-    } else {
-        "-="
-    };
-    format!(
-        "Prism has no '{}' operator; write 'x {} 1' as a statement instead",
-        operator, compound
-    )
-}
-
 /// The arithmetic operator of a compound assignment token (`+=` is `Add`), if `kind` is one.
 fn compound_operator(kind: &TokenKind) -> Option<BinaryOp> {
     match kind {
@@ -93,6 +78,7 @@ enum AnnotationPlace {
     Accessor,
 }
 
+/// The error for a prefix `*` anywhere but at the start of an assignment target.
 const DEREF_OUTSIDE_TARGET: &str = "A prefix '*' writes through a reference and is only allowed on the left of '=', as in '*r = v'; reads through references are implicit";
 
 pub struct Parser {
@@ -2545,10 +2531,8 @@ impl Parser {
                 self.parse_unary()
             }
 
-            TokenKind::PlusPlus | TokenKind::MinusMinus => Err(ParseError::new(
-                no_increment_message(self.peek_kind()),
-                self.peek().span,
-            )),
+            // Prefix increment and decrement: `++x`, `--x` (D10 of `kotlin-spellings`).
+            TokenKind::PlusPlus | TokenKind::MinusMinus => self.parse_prefix_increment(),
 
             // `*` only writes through a reference, as an assignment target, which
             // `parse_assignment_or_expression` parses before reaching here.
@@ -2704,6 +2688,43 @@ impl Parser {
     }
 
     /// Prefix operators: `-`, `!`, `&` and `&mut`.
+    /// `++x` or `--x`: the operand binds as a prefix operator's does, so `++a.b[i]` increments
+    /// `a.b[i]`.
+    fn parse_prefix_increment(&mut self) -> Result<Expr, ParseError> {
+        let operator = self.bump();
+        let target = self.parse_expr(Precedence::Prefix)?;
+        Self::increment(target, operator, true)
+    }
+
+    /// The increment or decrement of `target` by the token `operator`, before or after it
+    /// (D10 of `kotlin-spellings`). The target is one `=` accepts: a variable, a field access
+    /// or an index expression.
+    fn increment(target: Expr, operator: Token, prefix: bool) -> Result<Expr, ParseError> {
+        let is_place = match &target.kind {
+            ExprKind::Ident(_) | ExprKind::Index { .. } => true,
+            ExprKind::MemberAccess { is_safe_nav, .. } => !is_safe_nav,
+            _ => false,
+        };
+        if !is_place {
+            return Err(ParseError::new(
+                format!(
+                    "Invalid target of '{}'; expected a variable, field access or index expression",
+                    operator.kind
+                ),
+                target.span,
+            ));
+        }
+        let span = target.span.merge(operator.span);
+        Ok(Expr::new(
+            ExprKind::Increment {
+                target: Box::new(target),
+                decrement: operator.kind == TokenKind::MinusMinus,
+                prefix,
+            },
+            span,
+        ))
+    }
+
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
         if let Some(min) = self.try_parse_int_min() {
             return Ok(min);
@@ -2878,10 +2899,12 @@ impl Parser {
             TokenKind::LBrace => self.parse_trailing_lambda_call(left, Vec::new()),
             // Indexing: target[index]
             TokenKind::LBracket => self.parse_index(left),
-            TokenKind::PlusPlus | TokenKind::MinusMinus => Err(ParseError::new(
-                no_increment_message(self.peek_kind()),
-                self.peek().span,
-            )),
+            // Postfix increment and decrement: `x++`, `x--`. After a line break the token
+            // starts a prefix expression instead (`current_precedence`).
+            TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                let operator = self.bump();
+                Self::increment(left, operator, false)
+            }
             // Assignments are statements, parsed by `parse_statement_or_expression`.
             kind if is_assignment_operator(kind) => Err(ParseError::new(
                 "An assignment is a statement, not an expression; it cannot be used as a value",

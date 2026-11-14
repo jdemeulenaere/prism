@@ -1,0 +1,11 @@
+// expect: E4003
+// run: 1
+struct Counter { var count: Int }
+
+fun make(): Counter = Counter(0)
+
+fun f(): Int = make().count++
+
+fun g() { make().count++ }
+
+fun main() { }

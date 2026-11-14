@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    var id = 0
+    val a = id++
+    val b = id++
+    val c = ++id
+    var d = 1.5
+    val e = d--
+    println("$a $b $c $id")
+    println("$e $d ${--d}")
+    var n = 3
+    while (n-- > 0) print(n)
+    println("")
+}

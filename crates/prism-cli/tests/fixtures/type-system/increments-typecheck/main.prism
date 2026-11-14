@@ -1,0 +1,15 @@
+// expect: ok
+struct Counter { var count: Int }
+
+fun f(c: &Counter, xs: &mut List<Int>, i: Int) {
+    var n = 0
+    n++
+    ++n
+    n--
+    --n
+    var d = 1.5
+    d++
+    --d
+    c.count++
+    xs[i]--
+}

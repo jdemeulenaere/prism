@@ -1107,6 +1107,19 @@ impl TypeChecker {
     ) -> ExpressionId {
         let (left_raw, left_in_place) = self.infer_operator_operand(left);
         let left_ty = super::peel_indirection(&self.ty(left_raw)).clone();
+        // The unit of an increment through `get` and `set` or through a setter, added to the
+        // element or the property read (D10 of `kotlin-spellings`): typed by it, and never an
+        // argument of an operator function.
+        if super::is_increment_unit(right) {
+            let left_id = self.peel_indirection_nodes(left_raw);
+            return match self.increment_unit(&left_ty, right.span) {
+                Some(unit) => self.builtin_binary(op, left_id, unit, span),
+                None => {
+                    self.report_increment_mismatch(&left_ty, None, span);
+                    self.error_node(vec![left_id], span)
+                }
+            };
+        }
         let name = match op {
             BinaryOp::Add => "plus",
             BinaryOp::Sub => "minus",

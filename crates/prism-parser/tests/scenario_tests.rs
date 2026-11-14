@@ -1359,30 +1359,143 @@ fn a_newline_before_a_compound_operator_ends_the_expression() {
     assert_eq!((err.span.line, err.span.column), (4, 1));
 }
 
-// --- No Increment or Decrement Operators (`compound-assignment`)
+// --- Increment and Decrement Operators (`kotlin-spellings`, D10)
 
+/// The increment `expr` is: its target as text, whether it is a decrement, whether prefix.
+#[track_caller]
+fn increment_of(expr: &Expr) -> (String, bool, bool) {
+    match &expr.kind {
+        ExprKind::Increment {
+            target,
+            decrement,
+            prefix,
+        } => (target.to_string(), *decrement, *prefix),
+        other => panic!("expected an increment, got {:?}", other),
+    }
+}
+
+/// Scenario "Increment and decrement parse".
 #[test]
-fn increment_and_decrement_rejected() {
-    for (statement, operator, help) in [
-        ("x++", "++", "x += 1"),
-        ("x--", "--", "x -= 1"),
-        ("++x", "++", "x += 1"),
-        ("--x", "--", "x -= 1"),
+fn increment_and_decrement_parse() {
+    let statements = block_stmts(
+        "fun f() {\n    x++\n    x--\n    ++x\n    --x\n    u.count++\n    xs[i]--\n    ++this.n\n    g(id++)\n}\n",
+    );
+    let increments: Vec<(String, bool, bool)> = statements[..7]
+        .iter()
+        .map(|statement| increment_of(expr_of(statement)))
+        .collect();
+    assert_eq!(
+        increments,
+        [
+            ("x".to_string(), false, false),
+            ("x".to_string(), true, false),
+            ("x".to_string(), false, true),
+            ("x".to_string(), true, true),
+            ("u.count".to_string(), false, false),
+            ("xs[i]".to_string(), true, false),
+            ("this.n".to_string(), false, true),
+        ]
+    );
+    let ExprKind::Call { args, .. } = &expr_of(&statements[7]).kind else {
+        panic!("expected a call");
+    };
+    assert_eq!(
+        increment_of(&args[0].value),
+        ("id".to_string(), false, false)
+    );
+    // Unbraced bodies, and the increment's span, which covers its operator.
+    let loops = block_stmts("fun f() {\n    while (c) pos++\n    if (c) n++ else n--\n}\n");
+    let StatementKind::While { body, .. } = &loops[0].kind else {
+        panic!("expected a loop");
+    };
+    let increment = body.tail.as_ref().expect("the body's expression");
+    assert_eq!(increment_of(increment), ("pos".to_string(), false, false));
+    assert_eq!(increment.span.end - increment.span.start, "pos++".len());
+    let ExprKind::If {
+        then_branch,
+        else_branch,
+        ..
+    } = &expr_of(&loops[1]).kind
+    else {
+        panic!("expected an if");
+    };
+    assert_eq!(increment_of(then_branch), ("n".to_string(), false, false));
+    assert_eq!(
+        increment_of(else_branch.as_ref().expect("an else")),
+        ("n".to_string(), true, false)
+    );
+    // The printed form puts the operator where it was written.
+    assert_eq!(expr_body("fun f() = x++").to_string(), "x++");
+    assert_eq!(expr_body("fun f() = --x.y").to_string(), "--x.y");
+}
+
+/// Scenario "Postfix binds tighter than prefix and binary operators".
+#[test]
+fn postfix_binds_tighter_than_prefix_and_binary_operators() {
+    assert_eq!(expr_body("fun f() = -x++").to_string(), "(-x++)");
+    assert_eq!(expr_body("fun f() = a + b++").to_string(), "(a + b++)");
+    assert_eq!(
+        expr_body("fun f() = !done && n-- > 0").to_string(),
+        "((!done) && (n-- > 0))"
+    );
+    assert_eq!(
+        expr_body("fun f() = ++a.b[i] * 2").to_string(),
+        "(++a.b[i] * 2)"
+    );
+    assert_eq!(expr_body("fun f() = a++ + ++b").to_string(), "(a++ + ++b)");
+}
+
+/// Scenario "A newline before an increment starts a prefix expression".
+#[test]
+fn a_newline_before_an_increment_starts_a_prefix_expression() {
+    let statements = block_stmts("fun f() {\nvar x = 0\nvar y = 0\nx\n++y\n}");
+    assert_eq!(statements.len(), 4);
+    assert!(matches!(&expr_of(&statements[2]).kind, ExprKind::Ident(name) if name == "x"));
+    assert_eq!(
+        increment_of(expr_of(&statements[3])),
+        ("y".to_string(), false, true)
+    );
+}
+
+/// Scenario "Invalid increment operand rejected".
+#[test]
+fn invalid_increment_operand_rejected() {
+    for (statement, operand) in [
+        ("1++", "1"),
+        ("g()++", "g()"),
+        ("(a + b)--", "(a + b)"),
+        ("++1", "1"),
+        ("a?.b++", "a?.b"),
+        ("x++ ++", "x++"),
+        ("--this", "this"),
+        ("++x++", "x++"),
     ] {
         let src = format!("fun f() {{\n    {}\n}}\n", statement);
         let err = parse_source(&src).expect_err(&src);
         assert_eq!(err.code, "E2001", "{}", src);
-        assert_eq!(&src[err.span.start..err.span.end], operator, "{}", src);
-        assert!(err.message.contains(help), "{}: {}", src, err);
+        assert_eq!(&src[err.span.start..err.span.end], operand, "{}", src);
+        assert!(
+            err.message.contains("Invalid target of"),
+            "{}: {}",
+            src,
+            err
+        );
+    }
+    // An increment is no assignment target, and takes no assignment.
+    for statement in ["x++ = 1", "x++ += 1"] {
+        let src = format!("fun f() {{\n    {}\n}}\n", statement);
+        assert_eq!(parse_source(&src).expect_err(&src).code, "E2001", "{}", src);
     }
 }
 
+/// Scenario "Double minus needs a space".
 #[test]
 fn double_minus_needs_a_space() {
     let src = "fun f(a: Int, b: Int): Int = a--b";
     let err = parse_source(src).expect_err(src);
     assert_eq!(err.code, "E2001");
-    assert_eq!(&src[err.span.start..err.span.end], "--");
+    // `a--` is a decrement, which `b` cannot follow.
+    assert_eq!(&src[err.span.start..err.span.end], "b");
     assert_eq!(
         expr_body("fun g(a: Int, b: Int): Int = a - -b").to_string(),
         "(a - (-b))"

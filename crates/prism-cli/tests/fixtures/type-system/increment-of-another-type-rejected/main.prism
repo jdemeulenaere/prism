@@ -1,0 +1,18 @@
+// expect: E4002
+// run: 1
+struct V : Copy { val x: Int }
+
+operator fun V.plus(k: Int): V = V(x + k)
+
+fun f() {
+    var s = "a"
+    s++
+    var b = true
+    b--
+    var m: Int? = 1
+    m++
+    var v = V(1)
+    v++
+}
+
+fun main() { }

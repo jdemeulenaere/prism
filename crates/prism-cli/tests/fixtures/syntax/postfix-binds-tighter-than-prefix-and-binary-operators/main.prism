@@ -1,0 +1,10 @@
+// expect: ok
+fun f(done: Boolean): Int {
+    var x = 1
+    var b = 2
+    var n = 3
+    val a = -x++
+    val sum = a + b++
+    val more = !done && n-- > 0
+    return if (more) sum else x
+}

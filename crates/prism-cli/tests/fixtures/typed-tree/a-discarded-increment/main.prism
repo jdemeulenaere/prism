@@ -1,0 +1,14 @@
+// expect: ok
+fun f(xs: &mut List<Int>, i: Int) {
+    var n = 0
+    n++
+    --n
+    xs[i]++
+}
+
+fun g(xs: &mut List<Int>, i: Int) {
+    var n = 0
+    n += 1
+    n -= 1
+    xs[i] += 1
+}

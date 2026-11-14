@@ -1,0 +1,11 @@
+// expect: ok
+struct Counter { var count: Int }
+
+fun next(c: &Counter): Int = c.count++
+
+fun f(): Double {
+    var d = 0.5
+    return ++d
+}
+
+fun g(xs: &mut List<Int>, i: Int): Int = --xs[i]

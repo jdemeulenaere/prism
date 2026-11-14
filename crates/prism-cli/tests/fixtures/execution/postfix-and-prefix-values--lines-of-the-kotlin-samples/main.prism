@@ -1,0 +1,53 @@
+// expect: ok
+// run: 0
+// The lines marked with a file's name are taken unchanged from that file of
+// docs/design/studies/user-code-samples/.
+import /prism/collections
+import /prism/core
+
+struct TodoItem(val id: Int, val title: String)
+
+struct TodoList { var _todos: List<TodoItem>, var nextId: Int }
+
+mut fun TodoList.addTodo(title: String) {
+    val trimmed = title
+    // todo.kt
+        _todos.add(TodoItem(nextId++, trimmed))
+}
+
+struct Scanner { val source: String, var pos: Int, var requests: Int }
+
+mut fun Scanner.skip(c: Char) {
+    while (pos < source.length && source[pos] == c) {
+        // calc.kt
+                pos++
+    }
+    // feed.kt
+        requests++
+}
+
+fun Counter(count: Int, onIncrement: () -> Unit, onReset: () -> Unit) {
+    println(count)
+    onIncrement()
+    onIncrement()
+}
+
+fun main() {
+    var todos = TodoList(listOf(), 1)
+    todos.addTodo("Write")
+    todos.addTodo("Ship")
+    println("${todos._todos[0].id} ${todos._todos[1].id} ${todos.nextId}")
+
+    var scanner = Scanner("  x", 0, 0)
+    scanner.skip(' ')
+    println("${scanner.pos} ${scanner.requests}")
+
+    var count = 0
+    Counter(
+        count = count,
+        // counter.kt
+        onIncrement = { count++ },
+        onReset = { },
+    )
+    println(count)
+}

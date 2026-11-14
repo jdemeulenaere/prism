@@ -1,0 +1,25 @@
+// expect: ok
+struct Counter { var count: Int, var n: Int }
+
+fun g(id: Int): Int = id
+
+mut fun Counter.bump(): Int {
+    ++this.n
+    return n
+}
+
+fun f(u: &Counter, xs: &mut List<Int>, i: Int, c: Boolean): Int {
+    var x = 0
+    x++
+    x--
+    ++x
+    --x
+    u.count++
+    xs[i]--
+    var id = 0
+    var pos = 0
+    var n = 2
+    while (c && pos < 3) pos++
+    if (c) n++ else n--
+    return g(id++) + x + pos + n
+}

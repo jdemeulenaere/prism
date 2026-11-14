@@ -56,9 +56,9 @@ pub enum TokenKind {
     StarEqual,    // *=
     SlashEqual,   // /=
     PercentEqual, // %=
-    /// `++`, reserved: Prism has no increment operator, and the parser rejects it.
+    /// `++`, the increment operator, before or after its operand.
     PlusPlus,
-    /// `--`, reserved: Prism has no decrement operator, and the parser rejects it.
+    /// `--`, the decrement operator, before or after its operand.
     MinusMinus,
     Eq,       // =
     EqEq,     // ==

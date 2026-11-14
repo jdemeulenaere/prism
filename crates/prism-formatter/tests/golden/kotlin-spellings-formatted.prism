@@ -8,3 +8,13 @@ private fun Field(label: @Composable (()->Unit)?   = null, slot: (@Composable ()
 private   const val Me="You"
 
 const val   MaxNameLength   = 30
+
+fun count(xs: &mut List<Int>, c: Boolean): Int {
+    var n = 0
+    n ++
+    -- n
+    xs[0] ++
+    if (c) n ++ else n --
+    val old = n ++ + ++ n
+    return - -- n + old
+}

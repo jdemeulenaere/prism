@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+fun next(): Int {
+    println("next")
+    return 0
+}
+
+fun main() {
+    var xs = listOf(10)
+    xs[next()]++
+    val old = xs[next()]++
+    println("$old ${xs[0]}")
+}

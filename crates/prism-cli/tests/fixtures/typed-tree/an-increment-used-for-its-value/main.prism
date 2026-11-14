@@ -1,0 +1,7 @@
+// expect: ok
+fun f(xs: &mut List<Int>, i: Int): Int {
+    var n = 0
+    val a = n++
+    val b = ++n
+    return a + b + xs[i + 1]--
+}

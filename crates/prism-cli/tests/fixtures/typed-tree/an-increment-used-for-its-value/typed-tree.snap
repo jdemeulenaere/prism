@@ -1,0 +1,52 @@
+module main
+fun main::f(xs: &mut List<Int>, i: Int): Int @2:1
+  local %0 xs: &mut List<Int> (parameter)
+  local %1 i: Int (parameter)
+  local %2 n: Int (var)
+  local %3 old#1: Int (val)
+  local %4 a: Int (val)
+  local %5 b: Int (val)
+  local %6 index#2: Int (val)
+  local %7 old#3: Int (val)
+  block: Int @2:40
+    let %2 n @3:5
+      literal 0: Int @3:13
+    let %4 a @4:5
+      block: Int @4:13
+        let %3 old#1 @4:13
+          copy: Int @4:13
+            local %2 n: Int @4:13
+        compound-assign + @4:13
+          target: local %2 n: Int @4:13
+          value: literal 1: Int @4:13
+        tail: local %3 old#1: Int @4:13
+    let %5 b @5:5
+      block: Int @5:13
+        compound-assign + @5:13
+          target: local %2 n: Int @5:15
+          value: literal 1: Int @5:13
+        tail: local %2 n: Int @5:15
+    tail: coerce diverge: Int @6:5
+      return: Nothing @6:5
+        binary +: Int @6:12
+          binary +: Int @6:12
+            local %4 a: Int @6:12
+            local %5 b: Int @6:16
+          block: Int @6:20
+            let %6 index#2 @6:23
+              binary +: Int @6:23
+                local %1 i: Int @6:23
+                literal 1: Int @6:27
+            let %7 old#3 @6:20
+              copy: Int @6:20
+                index: Int @6:20
+                  base: deref: List<Int> @6:20
+                    local %0 xs: &mut List<Int> @6:20
+                  index: local %6 index#2: Int @6:23
+            compound-assign - @6:20
+              target: index: Int @6:20
+                base: deref: List<Int> @6:20
+                  local %0 xs: &mut List<Int> @6:20
+                index: local %6 index#2: Int @6:23
+              value: literal 1: Int @6:20
+            tail: local %7 old#3: Int @6:20

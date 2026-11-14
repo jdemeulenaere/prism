@@ -734,6 +734,9 @@ pub struct TypeChecker {
     /// The `const val`s the file declares or imports, which a constant expression may name
     /// (D9 of `kotlin-spellings`).
     constants: HashSet<DeclarationPath>,
+    /// `++` or `--` while the compound assignment an increment or a decrement is checked as
+    /// is being checked, for its messages (D10 of `kotlin-spellings`).
+    increment_operator: Option<&'static str>,
     /// The members of the built-in types the member modules declare, which every workspace
     /// file sees without an import, consulted after the file's own and imported members (D2 of
     /// `explicit-library`); `None` for a library file.
@@ -853,6 +856,7 @@ impl TypeChecker {
             track_caller: HashSet::new(),
             observable_read: HashSet::new(),
             constants: HashSet::new(),
+            increment_operator: None,
             member_scope: None,
             direct_imports: HashSet::new(),
             seen_nominals: HashMap::new(),
@@ -5379,8 +5383,11 @@ impl TypeChecker {
 
             ExprKind::Template(parts) => self.infer_template(parts, expr.span),
 
-            // The parser builds no increment yet (group 5 of `kotlin-spellings`).
-            ExprKind::Increment { .. } => self.error_node(Vec::new(), expr.span),
+            ExprKind::Increment {
+                target,
+                decrement,
+                prefix,
+            } => self.infer_increment_value(target, *decrement, *prefix, expr.span),
 
             ExprKind::Closure {
                 params,
@@ -6383,6 +6390,46 @@ impl TypeChecker {
             }
         }
         let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
+        // `x++` and `x--`: the unit is typed by the target, and only numbers have one (D10 of
+        // `kotlin-spellings`).
+        if is_increment_unit(value) {
+            let value_id = match self.increment_unit(&target_ty, value.span) {
+                Some(unit) => {
+                    if !is_mutable {
+                        if let Some(name) = binding_name(target) {
+                            self.errors.push(TypeError::ImmutabilityViolation {
+                                message: format!(
+                                    "cannot reassign to immutable 'val' binding '{}'",
+                                    name
+                                ),
+                                span,
+                                help: None,
+                            });
+                        }
+                    }
+                    unit
+                }
+                None => {
+                    let help = match (binding_name(target), &target_ty) {
+                        (Some(name), Type::Reference { mutable: true, .. }) => Some(format!(
+                            "to write through the reference, use '*{} {}= 1'",
+                            name,
+                            operator.as_str()
+                        )),
+                        _ => None,
+                    };
+                    self.report_increment_mismatch(&target_ty, help, span);
+                    self.error_node(Vec::new(), value.span)
+                }
+            };
+            let kind = TreeStatementKind::CompoundAssign {
+                operator: binary_operator(operator),
+                target: target_id,
+                value: value_id,
+                function: None,
+            };
+            return self.builder.add_statement(kind, span);
+        }
         let compound = format!("{}=", operator.as_str());
         // A target of a type without built-in operators calls an operator function (D13 of
         // `operator-conventions`).
@@ -6471,6 +6518,205 @@ impl TypeChecker {
             function: None,
         };
         self.builder.add_statement(kind, span)
+    }
+
+    /// The unit of an increment of a value of type `ty`, as a literal node at `span`: `1` for
+    /// an `Int`, `1.0` for a `Double`. `None` for any other type, which has no increment.
+    pub(crate) fn increment_unit(&mut self, ty: &Type, span: Span) -> Option<ExpressionId> {
+        let literal = match ty {
+            Type::Int => Literal::Int(1),
+            Type::Float => Literal::Float(1.0),
+            _ => return None,
+        };
+        Some(self.add(ExpressionKind::Literal(literal), ty.clone(), span))
+    }
+
+    /// Reports `E4002` for `++` or `--` on a target of type `ty`, which is neither an `Int`
+    /// nor a `Double`; nothing for the error type, already reported.
+    pub(crate) fn report_increment_mismatch(
+        &mut self,
+        ty: &Type,
+        help: Option<String>,
+        span: Span,
+    ) {
+        if *ty == Type::Error {
+            return;
+        }
+        let operator = self.increment_operator.unwrap_or("++");
+        self.errors.push(TypeError::IncrementMismatch {
+            operator,
+            ty: ty.clone(),
+            help: help.unwrap_or_else(|| {
+                format!(
+                    "'++' and '--' apply to 'Int' and 'Double'; write the new value out, as in 'x = ...', for a '{}'",
+                    ty
+                )
+            }),
+            span,
+        });
+    }
+
+    /// `target++`, `++target`, `target--` or `--target` whose value is discarded (D10 of
+    /// `kotlin-spellings`): the compound assignment `target += unit` or `target -= unit`,
+    /// under every rule of compound assignment.
+    fn check_increment(&mut self, target: &Expr, decrement: bool, span: Span) -> StatementId {
+        let operator = if decrement {
+            BinaryOp::Sub
+        } else {
+            BinaryOp::Add
+        };
+        let unit = Expr::new(ExprKind::Ident(INCREMENT_UNIT.to_string()), span);
+        let spelled = prism_ast::ExprKind::increment_operator(decrement);
+        let outer = self.increment_operator.replace(spelled);
+        let statement = self.check_compound_assignment(operator, target, &unit, span);
+        self.increment_operator = outer;
+        self.preinferred_places.clear();
+        statement
+    }
+
+    /// An increment or a decrement whose value is used (D10 of `kotlin-spellings`): a block.
+    /// For a postfix operator it binds the target's value, changes the target and gives the
+    /// binding; for a prefix operator it changes the target and reads it. The target is
+    /// evaluated twice, so it must read the same place both times: a variable, a field path or
+    /// an element of one, whose indices are bound first, once each. A computed target is
+    /// `E4003`.
+    fn infer_increment_value(
+        &mut self,
+        target: &Expr,
+        decrement: bool,
+        prefix: bool,
+        span: Span,
+    ) -> ExpressionId {
+        let operator = prism_ast::ExprKind::increment_operator(decrement);
+        self.env.enter_scope();
+        let mut statements = Vec::new();
+        let Some(stable) = self.stable_increment_target(target, &mut statements) else {
+            self.env.exit_scope();
+            self.errors.push(TypeError::ImmutabilityViolation {
+                message: format!(
+                    "cannot use the value of '{}' on '{}': the target is computed, and '{}' reads and writes it in two steps",
+                    operator, target, operator
+                ),
+                span,
+                help: Some(format!(
+                    "hold the target in a local first, or write '{}' as a statement of its own",
+                    if prefix {
+                        format!("{}{}", operator, target)
+                    } else {
+                        format!("{}{}", target, operator)
+                    }
+                )),
+            });
+            let operand = self.infer_operand(target);
+            return self.error_node(vec![operand], span);
+        };
+        let tail = if prefix {
+            let reported = self.errors.len();
+            statements.push(self.check_increment(&stable, decrement, span));
+            if self.errors.len() > reported {
+                self.error_node(Vec::new(), span)
+            } else {
+                self.infer_expr(&stable)
+            }
+        } else {
+            // The value before the change. When reading it fails (a value that cannot be
+            // copied out, a name that does not resolve), the change reports why the target has
+            // no increment, and the read's own errors are kept only if it reports nothing.
+            self.synthesized_names += 1;
+            let name = format!("old#{}", self.synthesized_names);
+            let read = prism_ast::statement::Statement::new(
+                prism_ast::statement::StatementKind::Local {
+                    is_var: false,
+                    name: name.clone(),
+                    ty: None,
+                    initializer: stable.clone(),
+                },
+                span,
+            );
+            let reported = self.errors.len();
+            statements.push(self.check_statement(&read));
+            let read_errors = self.errors.split_off(reported);
+            statements.push(self.check_increment(&stable, decrement, span));
+            if self.errors.len() == reported {
+                self.errors.extend(read_errors);
+            }
+            if self.errors.len() > reported {
+                self.error_node(Vec::new(), span)
+            } else {
+                self.infer_expr(&Expr::new(ExprKind::Ident(name), span))
+            }
+        };
+        self.env.exit_scope();
+        let ty = self.ty(tail);
+        let kind = ExpressionKind::Block {
+            statements,
+            tail: Some(tail),
+            close_brace: span,
+        };
+        self.add(kind, ty, span)
+    }
+
+    /// The target of an increment whose value is used, in a form that reads the same place
+    /// each time it is evaluated: a variable, `this`, a field of such a target, or an element
+    /// of one, each index that is not a name or a literal bound to a local first (its
+    /// declaration pushed onto `statements`). `None` for a computed target.
+    fn stable_increment_target(
+        &mut self,
+        target: &Expr,
+        statements: &mut Vec<StatementId>,
+    ) -> Option<Expr> {
+        match &target.kind {
+            ExprKind::Ident(_) | ExprKind::This => Some(target.clone()),
+            ExprKind::MemberAccess {
+                target: base,
+                member,
+                is_safe_nav: false,
+            } => {
+                let base = self.stable_increment_target(base, statements)?;
+                Some(Expr::new(
+                    ExprKind::MemberAccess {
+                        target: Box::new(base),
+                        member: member.clone(),
+                        is_safe_nav: false,
+                    },
+                    target.span,
+                ))
+            }
+            ExprKind::Index {
+                target: base,
+                indices,
+            } => {
+                let base = self.stable_increment_target(base, statements)?;
+                let mut bound = Vec::new();
+                for index in indices {
+                    if matches!(index.kind, ExprKind::Ident(_) | ExprKind::Literal(_)) {
+                        bound.push(index.clone());
+                        continue;
+                    }
+                    self.synthesized_names += 1;
+                    let name = format!("index#{}", self.synthesized_names);
+                    let local = prism_ast::statement::Statement::new(
+                        prism_ast::statement::StatementKind::Local {
+                            is_var: false,
+                            name: name.clone(),
+                            ty: None,
+                            initializer: index.clone(),
+                        },
+                        index.span,
+                    );
+                    statements.push(self.check_statement(&local));
+                    bound.push(Expr::new(ExprKind::Ident(name), index.span));
+                }
+                Some(Expr::new(
+                    ExprKind::Index {
+                        target: Box::new(base),
+                        indices: bound,
+                    },
+                    target.span,
+                ))
+            }
+            _ => None,
+        }
     }
 
     /// Whether the type `ty` has an operator function `name`, as an operator use finds it.
@@ -6865,6 +7111,15 @@ impl TypeChecker {
                 self.preinferred_places.clear();
                 checked
             }
+            // `x++` as a statement is the compound assignment `x += 1` (D10 of
+            // `kotlin-spellings`).
+            StatementKind::Expression(Expr {
+                kind:
+                    ExprKind::Increment {
+                        target, decrement, ..
+                    },
+                ..
+            }) => self.check_increment(target, *decrement, statement.span),
             StatementKind::Expression(expr) => {
                 let value = self.infer_discarded_expr(expr);
                 self.builder
@@ -6888,11 +7143,7 @@ impl TypeChecker {
                     statements.push(self.check_statement(statement));
                 }
                 if let Some(tail) = &body.tail {
-                    let value = self.infer_discarded_expr(tail);
-                    statements.push(
-                        self.builder
-                            .add_statement(TreeStatementKind::Expression { value }, tail.span),
-                    );
+                    statements.push(self.check_discarded_tail(tail));
                 }
                 self.builder.loops.pop();
                 let kind = ExpressionKind::Block {
@@ -7012,11 +7263,40 @@ impl TypeChecker {
         body
     }
 
+    /// The last expression of a block whose value is discarded, as the statement it then is:
+    /// an increment is its compound assignment (D10 of `kotlin-spellings`), and anything else
+    /// an expression statement.
+    fn check_discarded_tail(&mut self, tail: &Expr) -> StatementId {
+        if let ExprKind::Increment {
+            target, decrement, ..
+        } = &tail.kind
+        {
+            return self.check_increment(target, *decrement, tail.span);
+        }
+        let value = self.infer_discarded_expr(tail);
+        self.builder
+            .add_statement(TreeStatementKind::Expression { value }, tail.span)
+    }
+
     /// Typechecks an expression whose value is discarded. Only `when` and `if`/`else` differ
     /// from value position: a `when` needs no `else`, and neither needs a common branch type,
     /// as in Kotlin, where `if (c) xs.removeAt(i) else i += 1` is a statement.
     fn infer_discarded_expr(&mut self, expr: &Expr) -> ExpressionId {
         match &expr.kind {
+            // An increment whose value nothing uses is its compound assignment alone (D10 of
+            // `kotlin-spellings`): the last expression of a lambda expected to give `Unit`, a
+            // branch of an `if` used as a statement, an unbraced loop body.
+            ExprKind::Increment {
+                target, decrement, ..
+            } => {
+                let statement = self.check_increment(target, *decrement, expr.span);
+                let kind = ExpressionKind::Block {
+                    statements: vec![statement],
+                    tail: None,
+                    close_brace: expr.span,
+                };
+                self.add(kind, Type::Unit, expr.span)
+            }
             ExprKind::When { target, branches } => {
                 self.infer_when_expr(target.as_deref(), branches, WhenUse::Statement, expr.span)
             }
@@ -7072,11 +7352,7 @@ impl TypeChecker {
         // produces the block's value, so it keeps the expectation origin.
         let (tail, result_ty) = match (&block.tail, expected) {
             (Some(tail), Some(Type::Unit)) => {
-                let value = self.with_origin(Origin::Value, |c| c.infer_discarded_expr(tail));
-                statements.push(
-                    self.builder
-                        .add_statement(TreeStatementKind::Expression { value }, tail.span),
-                );
+                statements.push(self.with_origin(Origin::Value, |c| c.check_discarded_tail(tail)));
                 (None, Type::Unit)
             }
             (Some(tail), Some(exp)) => {
@@ -12740,6 +13016,17 @@ fn type_parameter_operator_help(op: BinaryOp, left: &Type, right: &Type) -> Opti
         "type parameters have no {}, with or without a bound, until traits exist",
         what
     ))
+}
+
+/// The name of the *unit* of an increment or a decrement (D10 of `kotlin-spellings`): the
+/// value `x++` adds to `x`, written as a name no source can spell. `x++` is checked as
+/// `x += unit`, and the unit becomes the literal `1` or `1.0` where the type of what it is
+/// added to is known ([`TypeChecker::increment_unit`]).
+pub(crate) const INCREMENT_UNIT: &str = "1#";
+
+/// Whether `expr` is the unit of an increment or a decrement.
+pub(crate) fn is_increment_unit(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Ident(name) if name == INCREMENT_UNIT)
 }
 
 /// Whether `name` is a built-in type name the lowering fixes, which takes no type arguments.

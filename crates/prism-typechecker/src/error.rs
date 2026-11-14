@@ -26,6 +26,15 @@ pub enum TypeError {
         import_suggestions: Vec<String>,
     },
 
+    /// E4002: `++` or `--` on a target that is neither an `Int` nor a `Double` (D10 of
+    /// `kotlin-spellings`).
+    IncrementMismatch {
+        operator: &'static str,
+        ty: Type,
+        help: String,
+        span: Span,
+    },
+
     /// E4038: A `const val` whose type is not one a constant may have, or whose initializer
     /// is not a constant expression (D9 of `kotlin-spellings`). `message` says which.
     NotAConstant { message: String, span: Span },
@@ -679,6 +688,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { .. } => "E4001",
             TypeError::UnresolvedAnnotation { .. } => "E4001",
             TypeError::NotAConstant { .. } => "E4038",
+            TypeError::IncrementMismatch { .. } => "E4002",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
             TypeError::ThisOutsideExtension { .. } => "E4001",
@@ -740,6 +750,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { span, .. } => *span,
             TypeError::UnresolvedAnnotation { span, .. } => *span,
             TypeError::NotAConstant { span, .. } => *span,
+            TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
             TypeError::CannotTakeApart { span, .. } => *span,
@@ -809,6 +820,9 @@ impl TypeError {
                 format!("unresolved annotation '@{}'", name)
             }
             TypeError::NotAConstant { message, .. } => message.clone(),
+            TypeError::IncrementMismatch { operator, ty, .. } => {
+                format!("operator '{}' cannot be applied to '{}'", operator, ty)
+            }
             TypeError::MissingContext {
                 function,
                 needed,

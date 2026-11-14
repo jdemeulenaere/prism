@@ -1,0 +1,11 @@
+// expect: E4003
+// run: 1
+struct P { val x: Int }
+
+fun f(p: P) {
+    val n = 1
+    n++
+    p.x--
+}
+
+fun main() { }
