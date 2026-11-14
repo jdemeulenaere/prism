@@ -189,3 +189,36 @@ The formatter MUST print an extension property's header (`val`, type parameters,
 #### Scenario: A getter on its own line stays there
 - **WHEN** formatting `public  val   Int.dp :Dp\n  get( )=Dp( this )` and `val Form.nameError: String?\n    get() = when {\n        name.isBlank() -> "Enter a name"\n        else -> null\n    }`
 - **THEN** the first becomes `public val Int.dp: Dp\n    get() = Dp(this)` and the second is identical to its input, although `get() = when {` would fit on the header's line
+
+### Requirement: Blocks and Closures
+Blocks (function bodies, braced branches, loop bodies and statement-position scopes) MUST be broken over lines, an empty block being `{}`. A closure whose body is a single statement or expression, written on one line, MUST stay on one line when it fits (`{ x -> x + 1 }`); any other closure is broken, its parameters staying after the `{`. An empty argument list before a trailing lambda MUST be dropped, unless a comment lies between its `(` and the lambda ("Comments Before Closing Parentheses").
+
+#### Scenario: Closures and trailing lambdas
+- **WHEN** formatting `val f = { x -> x+1 }`, `run() { compute() }` and `items.forEach { x -> total += x; count += 1 }` inside a function
+- **THEN** the results are `val f = { x -> x + 1 }`, `run { compute() }` and `items.forEach { x ->` followed by the two statements on their own lines and `}`
+
+#### Scenario: Closure written over lines stays broken
+- **WHEN** formatting `Column(padding = 16) {\n    Text("Hello")\n}` and `button(onClick = { count += 1 })` inside a function
+- **THEN** the first keeps its closure broken over three lines and the second stays on one line
+
+#### Scenario: Loops, references and write-through
+- **WHEN** formatting `for(i in 0..<n){*r+=i}`, `do{n-=1}while(n>0)` and `val r=&mut x` inside a function
+- **THEN** the results are `for (i in 0..<n) {\n    *r += i\n}`, `do {\n    n -= 1\n} while (n > 0)` and `val r = &mut x`
+
+### Requirement: Formatting Preserves Meaning
+The formatted source MUST parse to the same syntax tree as the input, ignoring source positions and the order of imports ("Imports Are Sorted"), and MUST contain the same comments, with the same text and in the same order. The formatter MUST verify both on every run by parsing its own output; on any difference it MUST leave the file untouched, report an internal error (a formatter bug, which carries no catalog code), and exit with a non-zero status.
+
+#### Scenario: Every fixture and example keeps its meaning
+- **WHEN** formatting every `.prism` file that parses under `crates/prism-cli/tests/fixtures/`, `examples/`, `library/` and `docs/design/studies/`, as written and with its layout changed (a line break at every place where a written one is kept and around every list item, a trailing comma on every list, comments at those places, before every token and at the end of every line, long names, and seeded mixes of these)
+- **THEN** each output parses to the input's syntax tree, ignoring positions and the order of imports, and holds the input's comments in order and its tokens, apart from the commas, semicolons and parentheses the layout rules add or remove
+
+#### Scenario: Line breaks are only added where they keep the parse
+- **WHEN** formatting a statement whose expression is too long for one line, inside a block where a line break ends an expression
+- **THEN** the formatter breaks only inside parentheses or brackets, after a binary operator, `=` or `->`, or before `.`, `?.` or `?:`, so the statement parses as before
+
+### Requirement: Formatting Is Idempotent
+Formatting the output of the formatter MUST return it unchanged.
+
+#### Scenario: Formatting formatted code
+- **WHEN** formatting the formatted form of every file and layout variant of "Every fixture and example keeps its meaning"
+- **THEN** the result is identical to its input

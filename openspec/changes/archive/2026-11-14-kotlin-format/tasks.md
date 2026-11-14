@@ -37,6 +37,8 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 - [x] 7.1 Update the crate documentation of `crates/prism-formatter/src/lib.rs`, `document.rs` and `printer.rs` to the kept-break model; add the follow-ups worth doing to `ROADMAP.md` (one line each).
 - [x] 7.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` (read the `test result:` lines), `openspec validate kotlin-format --strict`, and `bash .github/scripts/check-examples.sh`. Done on the shared tree, with `kotlin-spellings` in progress in it: 96 `test result:` lines, 4,468 passed, 0 failed, 21 ignored; `examples: ok`; the change validates; the formatter crate is clean under rustfmt and clippy, and what both still report is in files of `kotlin-spellings` (an import order in `printer/expressions.rs`, `prism-ast`, `prism-abi`, `prism-typechecker`, one clippy warning in `prism-lexer`).
 
-## Workflow follow-up
+## 8. Review
 
-- A fresh reviewer probes the change against the delta spec, then archives it and promotes D1 to D7 to `openspec/specs/formatting/rationale.md`.
+- [x] 8.1 Attack the change with layout variants of every file of the corpus rather than a reread of the diff, and keep the variants as tests in `crates/prism-formatter/tests/corpus_tests.rs` with a comparison of tokens and comments that does not use the parser.
+- [x] 8.2 Fix what they find, each with golden files named after a new scenario: comments that reach a kept break (D14), breaks before annotated values, trailing commas of parenthesized calls, and closing parentheses written on their own line (D15, D16).
+- [x] 8.3 Archive: sync the delta into `openspec/specs/formatting/spec.md`, promote the decisions to `rationale.md`, and keep in `ROADMAP.md` the follow-ups worth doing.

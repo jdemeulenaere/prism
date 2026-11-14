@@ -72,7 +72,7 @@ What is implemented and what is planned live in different places. Never treat a 
   - [`desktop`](openspec/specs/desktop/spec.md): apps in a native window: lifecycle, rasterization, text, input.
   - [`example-apps`](openspec/specs/example-apps/spec.md): the reference apps under `examples/`, their sessions and targets.
   - [`build-cache`](openspec/specs/build-cache/spec.md): the content-addressed cache behind `prism check` and `prism run`.
-  - [`formatting`](openspec/specs/formatting/spec.md): `prism fmt`: canonical layout, comments kept, idempotency.
+  - [`formatting`](openspec/specs/formatting/spec.md): `prism fmt`: the Kotlin conventions with the author's line breaks kept (a trailing comma keeps a list broken), comments kept, idempotency.
   - [`diagnostics`](openspec/specs/diagnostics/spec.md): the catalog of every compiler error code; a change that adds an error adds its code here.
   - [`system-invariants`](openspec/specs/system-invariants/spec.md): the 6 invariants, normative; design constraints that also cover subsystems not built yet.
 - **Planned design: [`docs/architecture.md`](docs/architecture.md)**: parallel Phase 2 compilation, Tier 2, and the rest of the memory model (typed handles for graphs); its compose section is implemented and keeps the engine's design notes, with what lies beyond Milestone 2. A change that implements an item moves its requirements into `openspec/specs/` as delta specs and removes them from this document.
