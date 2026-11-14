@@ -4,7 +4,7 @@
 
 It combines:
 - The **ergonomics and readability of Kotlin** (`fun`, `val`/`var`, `when`, expression bodies, null safety).
-- The **zero-cost safety and native performance of Rust** (value ownership, deterministic destruction, zero GC, zero hidden ARC, C++/Rust execution speed).
+- **Memory safety with no memory management in app code, at native speed** (objects shared and counted by the compiler and freed deterministically with their last reference, cycles collected between frames, no tracing garbage collector, no lifetime annotations).
 - The **developer velocity of zero-config conventions and instant hot reload**.
 - Native, first-class compiler integration for **declarative tree transformations (Compose-style)** via the `compose` keyword and a slot-table runtime.
 
@@ -39,10 +39,11 @@ See [`AGENTS.md`](AGENTS.md) for contributor and agent workflow guidelines.
 - Modifying private symbols or non-generic function bodies produces **zero downstream recompilations**.
 - Generic functions record a Monomorphization Hash of their body; downstream files re-monomorphize only when generic bodies change.
 
-### 3. Pure Zero-Cost Memory: Value Ownership, Zero GC, Zero Hidden ARC
-- **No Garbage Collector & No Hidden ARC**: Memory is freed deterministically with zero runtime pauses and zero atomic counter overhead.
-- **No Lifetime Syntax (`'a`)**: Structs own their data by value, use `Heap<T>` for recursive types, and use typed IDs/handles for graph topologies (data-oriented design).
-- **Stack-Scoped Borrows**: References (`&T`, `&mut T`) are strictly scoped to function arguments and local calls, with automatic lifetime elision for returning borrows.
+### 3. Memory Safety by Automatic Sharing
+The model was decided on 2026-11-14 ([`docs/design/memory-model.md`](docs/design/memory-model.md), decision D-004 of [`docs/decision-log.md`](docs/decision-log.md)); the compiler migrates to it in stages.
+- **No memory management in app code**: a value is either immutable and copied, or an object that is shared. The compiler counts the references to each object and frees it when the last one goes away, deterministically; a collector that runs between frames frees cycles. Counts are plain, not atomic: objects belong to one thread.
+- **Ownership and borrowing stay inside the compiler**, as the analysis that removes counting. There is no tracing garbage collector and no lifetime syntax (`'a`).
+- **Implemented today**: the earlier single-owner language. A value has one owner, references (`&T`, `&mut T`) are checked by a borrow checker without lifetime annotations, recursive types use `Heap<T>`, and sharing is written out as `Rc<T>` and `.clone()`. Stage 1 of the migration is in: every share is an object with a 16-byte header (a count word and a type descriptor), released through its descriptor without recursion, and a leak is reported with its type, where it was created and the reference cycle it is part of. `class`, the cycle collector and the removal of the ownership syntax come with the later stages.
 
 ### 4. First-Class `compose` Primitives & Hot Reload
 - Composable functions are native, declared `@Composable fun` as in Kotlin, with no compiler plugin (`compose fun`, the earlier spelling, means the same until the old surface is removed).
@@ -59,8 +60,8 @@ See [`AGENTS.md`](AGENTS.md) for contributor and agent workflow guidelines.
 
 Milestones 1 and 2 are complete (2026-10-19). The bootstrap compiler, written in Rust, checks, formats and runs Prism programs, and runs reactive UI apps written as Jetpack Compose code, in a native window or headless, with hot reload that keeps their state:
 
-- **The language** of [`syntax`](openspec/specs/syntax/spec.md) and [`type-system`](openspec/specs/type-system/spec.md): structs with field defaults and `var` fields writable through any reference, enums with payloads and `when` patterns, nullables, generics, extension functions and properties, closures that own their captures, `Rc<T>` shared references, strings and templates, `Heap<T>` and `List<T>`, with value ownership checked by a borrow checker without lifetime annotations ([`ownership`](openspec/specs/ownership/spec.md), [`references`](openspec/specs/references/spec.md)).
-- **The tools:** `prism check` (with a per-user build cache), `prism fmt`, and `prism run`, which compiles a program with Cranelift in memory and reaches `main` in about 11 ms cold and 2 ms warm on a release build ([`execution`](openspec/specs/execution/spec.md), [`build-cache`](openspec/specs/build-cache/spec.md)); `--check-allocations` checks that every allocation, observation record, group and node is freed, and `--frame-stats` reports an app's frame times and allocations.
+- **The language** of [`syntax`](openspec/specs/syntax/spec.md) and [`type-system`](openspec/specs/type-system/spec.md): structs with field defaults and `var` fields writable through any reference, enums with payloads and `when` patterns, nullables, generics, extension functions and properties, closures that own their captures, `Rc<T>` shared references, strings and templates, `Heap<T>` and `List<T>`. Memory is still the single-owner model of before the decision for automatic sharing: one owner per value, checked by a borrow checker without lifetime annotations, and sharing written as `Rc<T>` ([`ownership`](openspec/specs/ownership/spec.md), [`references`](openspec/specs/references/spec.md)); a share is already a counted object with a header and a type descriptor ([`code-generation`](openspec/specs/code-generation/spec.md)).
+- **The tools:** `prism check` (with a per-user build cache), `prism fmt`, and `prism run`, which compiles a program with Cranelift in memory and reaches `main` in about 11 ms cold and 2 ms warm on a release build ([`execution`](openspec/specs/execution/spec.md), [`build-cache`](openspec/specs/build-cache/spec.md)); `--check-allocations` checks that every allocation, observation record, group and node is freed, names the type and creation site of each leaked object and the reference cycles among them, and `--frame-stats` reports an app's frame times and allocations.
 - **The library** in [`library/prism`](library/prism): `/prism/core`, `/prism/collections`, `/prism/system`, the compose runtime and the UI toolkit, as ordinary Prism files that the `prism` executable embeds and any workspace imports as `/prism/...`. There is no prelude: a file imports every library function it uses (`import /prism/core` for `println`, `import /prism/collections` for `listOf` and `map`), and only the built-in types and their members (`42.toString()`, `s.length`, `xs.size`) need no import; an unresolved library name gets help naming its import ([`standard-library`](openspec/specs/standard-library/spec.md)).
 - **Compose:** `@Composable fun`, `remember`, `key`, `mutableStateOf` and `mutableStateListOf` (written in Prism), model objects remembered and passed by reference, callbacks as function references, skipping of composables whose arguments did not change (references compared by address), and a toolkit after Compose's artifacts (`/prism/compose/ui`, `foundation`, `layout`, `material3`: `Column`, `Row`, `Box`, `Text`, `Button`, `Checkbox`, `TextField`, `Surface`, ordered `Modifier` chains, `16.dp`) ([`compose`](openspec/specs/compose/spec.md), [`ui`](openspec/specs/ui/spec.md), [`desktop`](openspec/specs/desktop/spec.md)).
 - **Hot reload:** `prism run --watch` applies an edit at the program's next call or the app's next frame; a composable edit keeps every remembered value whose type did not change ([`hot-reload`](openspec/specs/hot-reload/spec.md)).
@@ -114,13 +115,13 @@ Frame times and allocations of the 1,000-item list:
 
 Plain programs run the same way, for example `./target/release/prism run examples/run/main.prism`. The other commands are `prism check <path>` and `prism fmt <path>`; `prism help` lists them all.
 
-Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Model objects are structs whose methods are extension functions (no `class`, no member functions, field types written out), there are no delegated properties (`var count by remember { ... }`), and a cycle of `Rc` shares leaks (the allocation check reports it; no `Weak<T>` yet). The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
+Known limits: no scrolling or lazy lists, no effects, timers or animation, one window at a time, CPU rendering without text shaping (no kerning or ligatures), Tier 1 (JIT) only with no `prism build`, and no traits yet. Model objects are structs whose methods are extension functions (no `class`, no member functions, field types written out), there are no delegated properties (`var count by remember { ... }`), and a cycle of `Rc` shares leaks (the allocation check reports it with its objects' types and creation sites; no cycle collector and no weak references yet). The follow-ups are in [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
 ## Specifications & Invariants
 
-Implemented behavior is specified in [`openspec/specs/`](openspec/specs). Planned subsystems (parallel compilation, the Tier 2 backend and the rest of the memory model) are designed in [`docs/architecture.md`](docs/architecture.md), which also keeps the design notes of the compose engine. The tenets above are the vision; see [`ROADMAP.md`](ROADMAP.md) for what exists today.
+Implemented behavior is specified in [`openspec/specs/`](openspec/specs). The memory model being migrated to is [`docs/design/memory-model.md`](docs/design/memory-model.md); the other planned subsystems (parallel compilation, the Tier 2 backend) are designed in [`docs/architecture.md`](docs/architecture.md), which also keeps the design notes of the compose engine. The tenets above are the vision; see [`ROADMAP.md`](ROADMAP.md) for what exists today.
 - [`system-invariants`](openspec/specs/system-invariants/spec.md): The 6 non-negotiable architectural rules.
 - [`package-resolution`](openspec/specs/package-resolution/spec.md): Zero-marker discovery and import resolution.
 - [`syntax`](openspec/specs/syntax/spec.md): Concrete grammar, tokens, and language constructs.
