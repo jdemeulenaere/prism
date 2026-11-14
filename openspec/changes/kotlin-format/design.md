@@ -227,3 +227,7 @@ Rejected:
 Fixed with it, because the same variants found them and the main spec already implied the behaviour ("A comment before a closing brace or parenthesis MUST stay on its own line before it"): a comment before the `)` of a parenthesized expression was printed after it, which ended the expression before the operator that followed (an internal error, the file refused); so was one between the empty parentheses of a call with a trailing lambda, and one before the type of an `escaping` parameter; and block comments on their own lines before a block's `{` put the `{` on another line than its header on one run and moved inside the block on the next.
 
 Cost: one scan of the comments not printed yet before the place, per place; they are the comments the node at that place prints next, so the printer stays linear.
+
+### Review notes: annotated values
+
+`kotlin-spellings` added annotations before expressions (`@Composable { ... }`) after D1 was written, and the tree's span of an annotated expression starts after its annotations. A place of D2 read the newline flag of the expression's own first token, so `val content =⏎    @Composable { Item() }` was joined, and `val content = @Composable⏎    { Item() }` moved its break before the annotation on one run and joined it on the next. `Printer::annotated_start` gives the first of the annotation tokens written directly before an offset, and `breaks_before` reads the flag there: the break before an annotated value is the one before its first annotation.

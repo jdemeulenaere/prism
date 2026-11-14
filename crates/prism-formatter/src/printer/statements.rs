@@ -203,6 +203,7 @@ impl<'a> Printer<'a> {
         if !self.breaks_before(start) {
             return indent_if_break(concat(vec![line(), print_body(self)]));
         }
+        let start = self.annotated_start(start);
         let header_end = self
             .token_before(start)
             .map_or(start, |token| token.span.end);
@@ -244,8 +245,7 @@ impl<'a> Printer<'a> {
     /// written over lines stays on the operator's line, since its later lines are printed as
     /// written (D16 of `string-templates`).
     fn kept_break_before(&mut self, value: &Expr) -> Option<Document> {
-        let start = value.span.start;
-        if !self.breaks_before(start) {
+        if !self.breaks_before(value.span.start) {
             return None;
         }
         if matches!(value.kind, ExprKind::Template(_))
@@ -254,6 +254,7 @@ impl<'a> Printer<'a> {
         {
             return None;
         }
+        let start = self.annotated_start(value.span.start);
         let operator_end = self
             .token_before(start)
             .map_or(start, |token| token.span.end);

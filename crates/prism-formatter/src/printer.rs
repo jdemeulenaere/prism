@@ -133,13 +133,26 @@ impl<'a> Printer<'a> {
     /// `offset`: the lexer's newline flag, set when a newline lies between the previous token
     /// and that one, comments included (D1 of `kotlin-format`).
     ///
+    /// What starts at `offset` starts at its annotations when it has some (`@Composable {`),
+    /// which the tree's spans leave out: the line break is the one before the first of them.
     /// A comment not printed yet that starts or ends a line counts too, wherever it was
     /// written: it is printed before that token, so the token starts a line in the output,
     /// which is where the next run reads a written break.
     pub(crate) fn breaks_before(&self, offset: usize) -> bool {
-        self.token_at(offset)
+        self.token_at(self.annotated_start(offset))
             .is_some_and(|token| token.is_preceded_by_newline)
             || self.comments_break_a_line_before(offset)
+    }
+
+    /// Where what starts at `offset` starts with the annotations written directly before it.
+    pub(crate) fn annotated_start(&self, offset: usize) -> usize {
+        let mut index = self.token_index_at(offset);
+        while index > 0 && matches!(self.tokens[index - 1].kind, TokenKind::Annotation { .. }) {
+            index -= 1;
+        }
+        self.tokens
+            .get(index)
+            .map_or(offset, |token| token.span.start)
     }
 
     /// Whether the author wrote a line break between `start` and the first token starting at

@@ -1,0 +1,16 @@
+@Composable
+fun Screen(ready: Boolean) {
+    val content =
+        @Composable { Item() }
+    val joined = @Composable { Item() }
+    Scaffold(
+        topBar =
+            @Composable { TopBar() },
+    )
+    if (ready)
+        @Suppress("unused") start()
+    else
+        @Suppress("unused") stop()
+    val both = first &&
+        @Suppress("unused") second
+}

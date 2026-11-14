@@ -45,6 +45,10 @@ A line break the author wrote MUST be kept at each of these places, and at no ot
 - **WHEN** formatting `val total\n    = items.\n    size` and `x[\n    0\n] = 1` inside a function
 - **THEN** the results are `val total = items.size` and `x[0] = 1`
 
+#### Scenario: A break before an annotated value is kept
+- **WHEN** formatting `val content =\n    @Composable { Item() }`, `if (ready)\n    @Suppress("unused") start()` and `val joined = @Composable\n    { Item() }` inside a function
+- **THEN** the first two results are identical to their inputs, the break being the one before the value's first annotation, and the third is `val joined = @Composable { Item() }`: the annotation stays on the line of what it annotates
+
 ### Requirement: What Counts as a Written Break
 The author wrote a break at a place of "Written Line Breaks Are Kept" when a newline lies between the two tokens around it, whether or not comments lie between them too. A break written on the other side of an operator MUST be kept at the operator's place: after a binary operator and before `?:`. The formatter MUST NOT read the columns or the spaces of the input: of its layout, only line breaks and trailing commas matter, where this spec says so.
 

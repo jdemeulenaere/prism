@@ -663,9 +663,10 @@ impl<'a> Printer<'a> {
             trailing.is_some_and(|lambda| self.has_comment_before(lambda.value.span.start));
         if trailing.is_none() || !regular.is_empty() || holds_comment {
             let close_offset = match trailing {
-                Some(lambda) => self
-                    .token_before(lambda.value.span.start)
-                    .map_or(lambda.value.span.start, |t| t.span.start),
+                Some(lambda) => {
+                    let start = self.annotated_start(lambda.value.span.start);
+                    self.token_before(start).map_or(start, |t| t.span.start)
+                }
                 None => call.span.end.saturating_sub(1),
             };
             parts.push(self.comma_list(
