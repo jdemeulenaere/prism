@@ -11,7 +11,7 @@ Why: Compose's design assumes shared ownership (the composition keeps arguments 
 ### What the user sees
 
 1. **Classes are shared objects**, with Kotlin's syntax. Anyone holding one can change its `var` properties.
-2. **There are no mutable value types.** A data class with only `val` properties is a value: the compiler may store it inline or box it, and nobody can tell. A data class with a `var` is an object, as in Kotlin.
+2. **There are no mutable value types.** A data class with only `val` properties is a value: the compiler may store it inline or box it, and nobody can tell (it boxes for now). A data class with a `var` is an object, as in Kotlin. A value class is its underlying value.
 3. **Strings are immutable. Collections are Kotlin's:** `List`, `Map` and `Set` are read-only views of shared objects; `MutableList` and the others change in place. Changing a collection while iterating over it raises Kotlin's `ConcurrentModificationException`.
 4. **Lambdas capture by sharing.** A captured `var` is shared between the lambda and its scope. `inline fun`, as in Kotlin, says a lambda parameter is called but not stored.
 5. **Equality is Kotlin's:** `==` calls `equals` (generated for data classes, identity by default for classes), `===` is identity.
@@ -29,7 +29,7 @@ Why: Compose's design assumes shared ownership (the composition keeps arguments 
 - **No interior pointer outlives a statement.** Reading a property copies a value or shares an object. Writes store the new value before releasing the old one. Release is iterative.
 - **Objects have a 16-byte header:** a count word (with bits reserved for weak references and for sharing immutable data across threads later) and a pointer to a static type descriptor (fingerprint, size, drop, equality, hash, text, trace, and method tables for interfaces).
 - **Function values stay two words** (code descriptor and environment). An environment is built in the frame and promoted to a counted object when the function value is stored.
-- **Generic code** is instantiated once per representation class: one instance for all object types, one per inline value type.
+- **Generic code is compiled once**, over a uniform 64-bit word ([D-009](../decision-log.md), [`generics.md`](generics.md)): null, a pointer to an object, or a tagged immediate carrying a 32-bit value (`Int`, `Float`, `Char`, `Boolean`, a value class over one) with its type. `Long` and `Double` are boxed in generic positions, as on the JVM. Typed code keeps primitives raw; `inline` functions are expanded at their calls, which is where collection operators specialize, as in Kotlin. Data classes are objects for now; unboxing them later is invisible.
 - **The compose runtime keeps what it is given by sharing.** Skipping compares objects by identity and values and strings by `==`, as Compose's strong skipping does.
 - **The allocator** is a per-thread size-class pool (1.5 ns per allocate and free pair against 14.5 ns for the system allocator).
 - **The cycle collector** is trial deletion over candidate roots of types that can be cyclic, run between frames with a time budget. Its tracer is built first, as the leak report.
@@ -42,11 +42,11 @@ One pipeline, additive stages first, the deletion last ([study](studies/migratio
 |---|---|
 | 0 | The pool allocator; spikes that retire the cycle, skipping and error-convention risks |
 | 1 | Object headers and type descriptors under today's `Rc`; leak reports that name the type |
-| 2 | `class`; function values that can be shared; the fixture codemod |
-| 3 | Strings and collections as objects; maps and sets |
+| 2 | Uniform words (`Any`, boxing, the type-id registry); `class`, with generic classes and interfaces compiled once; function values that can be shared; the fixture codemod |
+| 3 | Strings as objects; one collections runtime over words behind Kotlin's interfaces; primitive arrays; `inline` and the operators; immutable structs become data classes |
 | 4 | Compose keeps by sharing; the state library, toolkit signatures and apps ported, so gate 1 can be measured |
 | 5 | The count optimizer |
-| 6 | Shared generic instances |
+| 6 | Generic functions compiled once: instances, their planning and their cache are deleted (possible right after stage 3) |
 | 7 | The deletion, in five steps: about 12,000 lines of Rust, two specs, twelve error codes |
 
 The cycle collector follows the tracer of stage 1 and must be in place before gate 2 is claimed. Kotlin's spellings and the rest of the surface are a separate design, [`surface.md`](surface.md).

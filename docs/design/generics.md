@@ -1,6 +1,6 @@
 # Generics over a Uniform Representation
 
-**Status: designed on 2026-11-14 for the owner's decision. Recommendation: (U), generic code compiled once.** It answers the question D-007 left open and replaces "one instance per representation class" in [`memory-model.md`](memory-model.md). `openspec/specs/` describes what is implemented: one instance per generic and list of type arguments.
+**Status: accepted on 2026-11-14** ([D-009](../decision-log.md)).
 
 - **(U), compiled once.** Type arguments are erased, as on the JVM. A generic function, class or interface has one compiled body over a 64-bit word: null, an object pointer, or a tagged immediate with a 32-bit payload. `Long`, `Double` and value classes over them are boxed in generic positions. `inline` functions are expanded at the call.
 - **(R), one instance per representation class.** One instance for all object types and one per primitive or inline value type, unboxed storage, primitive type arguments invariant: .NET's shape, and `memory-model.md` as written.

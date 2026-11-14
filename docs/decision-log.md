@@ -4,6 +4,19 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-009 (2026-11-14): Generic code is compiled once, over a uniform word
+
+Type arguments are erased, as on the JVM. Every generic function, class and interface has one compiled body. A value in a generic position is a 64-bit word: null, a pointer to an object, or a tagged immediate that carries a 32-bit value (`Int`, `Float`, `Char`, `Boolean`, `Byte`, `Short`, or a value class over one) together with its type. `Long`, `Double` and value classes over them are boxed there. Typed code keeps primitives raw, `inline` functions are expanded at their calls, and the library provides Kotlin's primitive arrays and Compose's primitive state holders. Data classes are objects for now. The design is [`design/generics.md`](design/generics.md).
+
+Why:
+- Kotlin's collections are interfaces, and a member of a generic interface has one table slot, so most generic code needs a uniform form whatever else is chosen. One instance per kind of type argument would add a second regime and a rule Kotlin does not have (a `List<Int>` not being a `List<Any>`).
+- Measured on the reference machine: tagging costs 0.01 to 0.18 ns per value and a 64-bit box 1.0 to 1.6 ns. An `Int` meeting `Any?` (`key(id)`, `remember(count)`) allocates nothing, where the alternative would box.
+- Instances are 57% to 76% of a cold build in generic-heavy programs today. Compiled once, a generic body edit regenerates one unit, library generics are compiled once per machine, and about 2,100 lines of instance machinery, fifteen spec requirements and two error codes are deleted.
+
+Rejected: one instance per representation class (.NET's shape; it also removes the build-time growth, but keeps instance planning and the invariance rule); a hybrid specializing chosen library generics now (it keeps all the machinery; specialization can be added later, invisibly).
+
+Would reverse it: a frame gate spending more than 5% in boxes, tags and checks after the primitive holders and wide immediates; or Cranelift generating the coercions more than twice as slowly as measured with no fix. The first step back is specialized copies of hot generics, which is invisible, not per-type instances.
+
 ## D-008 (2026-11-14): Rust interoperability is native, direct and written once in Rust
 
 The design of [`design/interop.md`](design/interop.md) is accepted. A directory with a `Cargo.toml` is a Prism package; `#[prism::export]` on Rust items generates a C shim and a metadata record that the compiler reads from the built library as the package's ABI; calls are direct C calls with strings lent and no serialization; a Rust value held by Prism lives inside a Prism object and is dropped when its last reference goes; callbacks that are `Send` are posted to the UI loop; `Result` and panics become Kotlin exceptions; `async fn` is `suspend fun` and a `Stream` is a `Flow`. Foreign calls run on the calling thread unless marked `background`. `#[prism::export(uniffi)]` also exports the crate through UniFFI, which is how one Rust core serves a Prism UI and a Kotlin UI.
