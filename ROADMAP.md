@@ -228,6 +228,10 @@ Follow-ups of `kotlin-spellings` (the packets of [`docs/design/surface.md`](docs
 - [ ] Decide whether a struct, enum, function or `val` may take the name of a built-in type other than `Heap`, `List` and `Rc`: `struct Boolean` and `struct Int` are accepted and then hidden by the built-in type wherever a type is written (found by the review; packet 4 moves the built-in names into packages).
 - [ ] Type-check a name declared many times in one scope in linear time: 16,000 lines `val x = 1` in one body take 2.4 s in the type checker and 100,000 take minutes, where distinct names take 0.02 s (found by the review of `kotlin-spellings`, older than it; a `compile_timing` shape with it).
 
+Follow-ups of the type checker's split into modules ([`crates/prism-typechecker/README.md`](crates/prism-typechecker/README.md) lists its mode fields):
+- [ ] Fix: a declaration inferred on demand is checked with the guard bindings and the default inputs of the body that first uses it, since `infer_declaration` saves neither `guard_bindings`, `default_inputs`, `in_default` nor `in_field_defaults`. An unannotated private function first used in a `when` guard is refused `E4003` for assigning its own local (`private fun bump(start: Int) = if (start > 0) { var k = start; k = k + 1; k } else { 0 }`), and one first used in a default value `E4017` for moving its own parameter (`private fun make(seed: Name) = seed`); both are accepted once they declare their return type. A plain fix, with a fixture for each.
+- [ ] Make the checker's mode fields explicit: an expectation passed to `check_expr` and `fit` instead of `origin`, how a name is used instead of `generic_callee` and `intrinsic_call`, typed operands and targets passed on instead of the `preinferred_*` tables keyed by address, and one body context swapped as a whole.
+
 ---
 
 ## Phase 3: Tier 1 Native Execution & Hot Reload (Cranelift JIT)
