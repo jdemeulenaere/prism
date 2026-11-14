@@ -25,8 +25,8 @@ Layout scenarios are golden files in `crates/prism-formatter/tests/golden/`, `<s
 
 ## 5. The Kotlin layouts (D12)
 
-- [ ] 5.1 Write `crates/prism-formatter/tests/kotlin-layouts/{counter,todo,feed,chat,settings,calc}.prism`: the constructs of each `.kt` sample of `docs/design/studies/user-code-samples/` in today's syntax, with the original's layout, each headed by a comment naming its original and what was respelled.
-- [ ] 5.2 Add `crates/prism-formatter/tests/kotlin_layout_tests.rs`: "The layouts of the Kotlin samples are fixed points" over that directory, and "Samples, examples and the library are fixed points" over the `.kt` and `.prism` samples, `examples/` and `library/`, with the list of skipped samples and its ratchet. Add `kotlin-layouts` to the corpus of `corpus_tests.rs`.
+- [x] 5.1 Write `crates/prism-formatter/tests/kotlin-layouts/{counter,todo,feed,chat,settings,calc}.prism`: the constructs of each `.kt` sample of `docs/design/studies/user-code-samples/` in today's syntax, with the original's layout, each headed by a comment naming its original and what was respelled.
+- [x] 5.2 Add `crates/prism-formatter/tests/kotlin_layout_tests.rs`: "The layouts of the Kotlin samples are fixed points" over that directory, and "Samples, examples and the library are fixed points" over the `.kt` and `.prism` samples, `examples/` and `library/`, with the list of skipped samples and its ratchet. Add `kotlin-layouts` to the corpus of `corpus_tests.rs`.
 
 ## 6. Examples and library
 

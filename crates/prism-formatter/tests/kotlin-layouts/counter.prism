@@ -1,0 +1,54 @@
+// The layout of docs/design/studies/user-code-samples/counter.kt in today's syntax: every
+// list, lambda and block is laid out as in the original. Respelled: `compose fun` for
+// `@Composable fun`, `=` for `by`, `+= 1` for `++`, a closure for `::exitApplication`, and
+// Prism's imports.
+package samples.counter
+
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+
+// Stateful: owns the count.
+compose fun CounterScreen() {
+    var count = remember { mutableIntStateOf(0) }
+    Counter(
+        count = count,
+        onIncrement = { count += 1 },
+        onReset = { count = 0 },
+    )
+}
+
+// Stateless: shows the count it is given and reports clicks.
+compose fun Counter(
+    count: Int,
+    onIncrement: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = if (count == 0) "No clicks yet" else "You clicked $count times",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onIncrement) {
+                Text("Count")
+            }
+            OutlinedButton(onClick = onReset, enabled = count > 0) {
+                Text("Reset")
+            }
+        }
+    }
+}
+
+fun main() = application {
+    Window(onCloseRequest = { exitApplication() }, title = "Counter") {
+        MaterialTheme {
+            CounterScreen()
+        }
+    }
+}

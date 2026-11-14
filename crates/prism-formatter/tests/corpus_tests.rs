@@ -1,6 +1,6 @@
 //! "Formatting Preserves Meaning" and "Formatting Is Idempotent" (`openspec/specs/formatting`)
 //! over every `.prism` file in the repository: the `prism check` fixtures, the examples and the
-//! formatter's golden files.
+//! formatter's golden files and Kotlin layouts.
 //!
 //! `format_source` itself checks that its output parses to the input's tree and keeps its
 //! comments, so a file that formats without an internal error keeps its meaning; this test adds
@@ -39,6 +39,7 @@ fn corpus() -> Vec<PathBuf> {
         "crates/prism-cli/tests/fixtures",
         "examples",
         "crates/prism-formatter/tests/golden",
+        "crates/prism-formatter/tests/kotlin-layouts",
     ] {
         prism_files(&root.join(directory), &mut files);
     }

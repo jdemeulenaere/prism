@@ -1,0 +1,224 @@
+// The layout of docs/design/studies/user-code-samples/chat.kt in today's syntax. Respelled:
+// structs and extension functions for the classes, an extension property for each property
+// with a getter, `compose fun` for `@Composable fun` (and no `@OptIn`), `val` for `const val`,
+// `=` for `by`, closures for the function references, `1.0` for `1f`, and Prism's imports. A
+// name is shortened where the longer spellings would push a line of the original past 100
+// columns.
+package samples.chat
+
+import /prism/collections
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+
+struct Message(val id: Int, val author: String, val text: String, val sentAt: Int)
+
+private val Me = "You"
+private val Contact = "Ada"
+private val Replies = listOf("Sounds good!", "Tell me more.", "On my way.", "Can we talk tomorrow?")
+
+// The background source: a contact who writes every few seconds.
+struct ChatRepository {}
+
+fun ChatRepository.incomingMessages(): Flow<Message> = flow {
+    var id = 1000
+    while (true) {
+        delay(Random.nextLong(1500, 4000))
+        emit(Message(id, Contact, Replies.random(), System.currentTimeMillis()))
+    }
+}.flowOn(Dispatchers.Default)
+
+struct ChatViewModel {
+    private val repository: ChatRepository
+    private val _messages: SnapshotStateList<Message> = mutableStateListOf()
+    var draft: String = ""
+
+    private var nextId: Int = 1
+}
+
+val ChatViewModel.messages: &SnapshotStateList<Message> get() = _messages
+
+// How many messages each participant sent, the most talkative first.
+val ChatViewModel.messageCounts: List<Pair<String, Int>>
+    get() = _messages.groupingBy { it.author }.eachCount()
+        .toList()
+        .sortedByDescending { it.second }
+
+fun ChatViewModel.start() {
+    viewModelScope.launch {
+        repository.incomingMessages().collect { message -> _messages.add(message) }
+    }
+}
+
+fun ChatViewModel.onDraftChange(text: String) {
+    draft = text
+}
+
+fun ChatViewModel.send() {
+    val text = draft.trim()
+    if (text.isEmpty()) return
+    _messages.add(Message(nextId, Me, text, System.currentTimeMillis()))
+    draft = ""
+}
+
+compose fun ChatApp(viewModel: ChatViewModel = viewModel { ChatViewModel(ChatRepository()) }) {
+    var showInfo = remember { mutableStateOf(false) }
+    if (showInfo) {
+        ChatInfo(viewModel = viewModel, onBack = { showInfo = false })
+    } else {
+        ConversationScreen(viewModel = viewModel, onShowInfo = { showInfo = true })
+    }
+}
+
+compose fun ConversationScreen(
+    viewModel: &ChatViewModel,
+    onShowInfo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val messages = viewModel.messages
+    val listState = rememberLazyListState()
+
+    // Scroll to the newest message whenever one arrives.
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text(Contact) },
+                actions = {
+                    IconButton(onClick = onShowInfo) {
+                        Icon(Icons.Default.Info, contentDescription = "Conversation info")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            MessageInput(
+                draft = viewModel.draft,
+                onDraftChange = { viewModel.onDraftChange(it) },
+                onSend = { viewModel.send() },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(messages, key = { it.id }) { message ->
+                MessageBubble(message = message, isMine = message.author == Me)
+            }
+        }
+    }
+}
+
+compose fun MessageBubble(message: Message, isMine: Bool, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            color = if (isMine) colors.primaryContainer else colors.surfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(message.text)
+                Text(
+                    text = formatTime(message.sentAt),
+                    modifier = Modifier.align(Alignment.End),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+compose fun MessageInput(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            modifier = Modifier.weight(1.0),
+            placeholder = { Text("Message") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            singleLine = true,
+        )
+        IconButton(onClick = onSend, enabled = draft.isNotBlank()) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+        }
+    }
+}
+
+compose fun ChatInfo(viewModel: ChatViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text("Conversation info") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "${viewModel.messages.size} messages",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            viewModel.messageCounts.forEach { entry ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(entry.first, modifier = Modifier.weight(1.0))
+                    Text("${entry.second}")
+                }
+            }
+            val latest = viewModel.messages.lastOrNull()
+            if (latest != null) {
+                Text(
+                    text = "Last message at ${formatTime(latest.sentAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+// `sentAt` as hours and minutes of the day (UTC), such as 09:05.
+fun formatTime(sentAt: Int): String {
+    val minutes = sentAt / 60000 % (24 * 60)
+    val hh = (minutes / 60).toString().padStart(2, '0')
+    val mm = (minutes % 60).toString().padStart(2, '0')
+    return "$hh:$mm"
+}
+
+fun main() = application {
+    Window(onCloseRequest = { exitApplication() }, title = "Chat") {
+        MaterialTheme {
+            ChatApp()
+        }
+    }
+}
