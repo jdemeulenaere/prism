@@ -1,0 +1,187 @@
+# Design: kotlin-format
+
+## Context
+
+`prism fmt` (`crates/prism-formatter`) parses a file, prints its syntax tree into a Wadler/Prettier document (`document.rs`: text, `line`, `soft_line`, hard line, indentation, `group`, `if_break`, comments) and renders it at 100 columns with Prettier's `fits` rule. A group is flat when it fits, broken otherwise, and broken whenever its contents hold a forced line break. The printer (`printer.rs`, `printer/*.rs`) already reads from the lexed tokens what the tree does not record (literal spellings, parentheses, braces), and places comments from a cursor that only moves forward. `format_source` checks on every run that its output parses to the input's tree with the input's comments.
+
+That design reflows on purpose: the only things it keeps of the author's layout are blank lines, the one-line form of a closure or of a struct or enum body, and the braces. Three of its rules are what make Kotlin's layout unstable under it:
+
+1. A list that fits is joined and loses its trailing comma (D7 of `prism-fmt`).
+2. A group holding a forced line break is broken, so one closure over lines breaks its chain before every call, its operator run after every operator, and its argument list one per line.
+3. Nothing reads a line break the author wrote inside an expression.
+
+Constraints: the decision of `docs/design/surface.md` §6 (accepted as D-007); the guarantees of the `formatting` spec (meaning checked on every run, idempotency, comments kept in order); the single-file compilation unit invariant (formatting reads the file's own text only); no formatting option, since a configuration file would be a build file. `kotlin-spellings` is being implemented at the same time and edits the lexer, the parser and a few printer lines for `@Composable`, `++` and annotations.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Code laid out as Android Studio lays out Kotlin (official conventions, 100 columns) is a fixed point.
+- The formatter still normalizes indentation, spacing, brace placement, `;`, trailing whitespace and lines over 100 columns, and still has one output for a given input.
+- One pass: the printer builds one document and the renderer lays it out once.
+
+**Non-Goals:**
+- Reproducing every layout Android Studio leaves alone. A break is kept only where the conventions put one (D2); a one-line block is still broken (D9).
+- New syntax. Annotations on types, parameters and lambdas arrive with `kotlin-spellings`, printed inline by that change.
+- A lossless syntax tree (D13 of `prism-fmt` stands).
+
+## Decisions
+
+### D1. "The author wrote a break here" is the lexer's newline flag on the token after a break place
+
+The lexer already gives every token `is_preceded_by_newline`: a newline lies somewhere between the previous token and this one, in whitespace or inside a comment. The parser uses that flag for its newline rules; the formatter kept the tokens but ignored it.
+
+A **break place** is a position between two adjacent tokens where D2 allows a kept break. Each is found from a span the tree records: the `.` or `?.` after a member access's target, the operator after a left operand, the token before a value (`=`, `->`), the token after a condition's `)`, the `else` after a then branch, the `get` of a getter. The author wrote a break there when the flag is set on the token after the place: on the `.` itself, on the first token of the right operand or on the operator (D4), on the first token of a value, a body or an `else`.
+
+So the decision uses nothing the lexer does not already produce, costs one array lookup per place, and cannot disagree with the parser about what a line break is. It ignores columns and every other space of the input.
+
+Rejected:
+- **Recording line breaks in the syntax tree.** Every compile would carry layout it never reads, and every stage's exhaustive walks would grow.
+- **Comparing source offsets with `source[a..b].contains('\n')`.** Same answer, one scan per place instead of a flag read, and a second definition of "newline" beside the lexer's.
+- **A token-stream reindenter**, which is how IntelliJ keeps breaks: it cannot break a line that is too long or add a trailing comma without becoming a second formatter, and `prism-fmt` D1 rejected it for that reason.
+- **A lossless syntax tree** (rowan): the right long-term base for the formatter and the language server, but it replaces the parser's output type for every stage. It stays the follow-up `ROADMAP.md` lists.
+
+Cost: none for the compiler. For the formatter, one flag read per break place.
+
+### D2. Where a written break is kept
+
+Exactly where the formatter may itself break a line, plus three places where Kotlin code breaks by hand:
+
+| Place | Printed as |
+|---|---|
+| before `.` or `?.` of a chain (any member, a field included) | the member starts a line |
+| after a binary operator; before `?:` | the operator ends the line, `?:` starts one |
+| after `=` of a declaration, an assignment or an expression body; after a `when` branch's `->` | the value starts the next line |
+| after `=` of a named argument, a default value, a getter or a setter | same; the formatter never breaks there by itself |
+| before the body of an unbraced `if` branch or loop | the body starts the next line |
+| before an `else` that follows an unbraced branch | `else` starts a line |
+| before a property's `get` | the getter starts the next line |
+
+Everything else is joined: a newline after a `.`, before `=`, inside a type, around the single index of `x[i]`, between the items of a list without a trailing comma (D3).
+
+A line break is never kept between `}` and `else`: `} else {` is brace placement, which the formatter normalizes. A string template written over lines stays verbatim on the line of its `=` (D16 of `string-templates`), since its later lines are printed as written and moving its first line would misalign them.
+
+Rejected:
+- **Keeping every written line break** (a reindenter's behaviour). The output would depend on breaks no convention places, such as `foo.⏎bar` or `val x⏎= 1`, and two authors' files would not converge.
+- **Only the three places §6 names** (chains, `=` and `->`, `else`). `calc.kt` breaks before `?:` and Kotlin code breaks `&&` runs by hand; leaving operators out would join them whenever they fit.
+- **Keeping the side of an operator** the author chose (`a⏎&& b`). The Android guide puts the break after an operator; one form keeps diffs quiet. The break is kept, the operator moves to the end of the line.
+
+### D3. The trailing comma decides a list's layout
+
+A list with a comma after its last item is printed one item per line. A list without one is flat when it fits, whatever breaks it was written with, and otherwise broken one per line with a trailing comma, which makes that layout stable. This is Black's "magic trailing comma", and what ktfmt's Kotlin style does. It applies to every comma list the formatter breaks: parameters, arguments, shorthand fields, payloads, constructor patterns, destructuring entries and index lists. The parser already accepts the trailing comma in each.
+
+The printer reads it from the tokens: the token before the list's closing delimiter is a `,`.
+
+Rejected:
+- **Keeping a list broken when the author broke after its `(`** (what Android Studio does). Two lists with the same items would have two stable layouts with no visible mark of which is meant, and §6 decides the comma is the mark.
+- **Joining lists that fit even with a trailing comma** (today, D7 of `prism-fmt`). It is the 36.6%.
+- **Removing a trailing comma when the author's list was on one line** (`f(a, b,)`). The formatter would have to guess whether the comma or the line is the mistake; the comma wins, as in Black.
+
+### D4. Loose groups: a construct fits when its first line fits
+
+A new kind of group. A **loose** group holds a forced line break and is still laid out without breaking its own `line`s when its text up to that first forced break fits in the rest of the line. Its nested groups then decide for themselves, since the lines after the first were not measured. `loose_group(contents)` builds one when the contents force a break, and an ordinary group otherwise. The renderer gets a third mode beside flat and broken; `fits` already stops at the first forced break, so it needs only to walk a loose group in flat mode.
+
+An `indent_if_break` document goes with it: contents indented one level when their group is broken, and not otherwise. Without it a closure over lines inside a group laid out loose would be indented one level too deep (`Text(buildString {` followed by a body at eight spaces).
+
+Chains, operator runs, the right side of `=` and `->`, unbraced branches and loop bodies become loose groups. This is what makes "a line that fits is never broken" true around closures over lines and kept breaks: `items.filter {` ... `}.map {` ... `}` stays, and so does `val x = a + f(` ... `)`.
+
+Rejected:
+- **Prettier's `conditionalGroup`** (try several complete layouts in order). It lays a subtree out more than once, which is where Prettier's worst-case cost comes from, and needs each candidate built as a separate document.
+- **Measuring every line of the kept layout**, falling back to the fully broken one when any is too long. A nested group's own layout is not known while its parent is measured, so the measure would have to lay it out: super-linear. The price of the first-line rule is that a line after the first can exceed 100 columns when nothing inside it can break; `Indentation and Line Width` already allows a line the rules cannot break.
+- **Keeping today's rule and special-casing closures.** Kept breaks (D2) and trailing commas (D3) force line breaks too; every one would need its exception.
+
+Cost: one more `fits` per nested group of a group laid out loose, each bounded by the line width. Rendering stays linear in the size of the file.
+
+### D5. Rows
+
+The kept breaks of a chain or of a run of operators of one precedence cut it into rows. Each row is its own loose group whose break places are the ones today's rules give (before each `.` or `?.` that starts a call when the chain has two calls or more; after each operator, before `?:`), and rows are joined by hard line breaks, every line after the first one level deeper than the first. So a row that fits stays, a row that does not breaks at each of its own places, and the other rows are untouched.
+
+`chat.kt` needs this: `_messages.groupingBy { it.author }.eachCount()` then `.toList()` then `.sortedByDescending { ... }` is three rows.
+
+Rejected:
+- **All or nothing** (ktfmt, Prettier): one written break breaks before every call. It rewrites that sample.
+- **One loose group with hard breaks at the kept places.** Only its first row would be measured; a later row that is too long could not break.
+- **Never breaking a chain that has a kept break.** A long row would stay over 100 columns with break places available.
+
+### D6. A list that holds an item over lines
+
+Today such a list is always broken one per line, because the item forces its group. Under D3 a list without a trailing comma should be joined "when it fits", and D4 says what that means around several lines. But joining blindly would collapse a list written one per line before trailing commas were allowed:
+
+```
+Scaffold(
+    topBar = {
+        TopBar()
+    },
+    floating = true
+)
+```
+
+So the first item's line decides. When the author wrote the first item on the line of the opening delimiter (`Text(buildString {`), the list is a loose group: it stays on that line, and the closing delimiter follows the last item. Otherwise it is broken one per line and gains its trailing comma, as today. A list one of whose own comments ends a line is broken one per line, as today.
+
+Rejected:
+- **Always one per line** (today): rewrites `Text(buildAnnotatedString {` ... `})`, `launch(context, block = {` and every call that hugs a closure.
+- **Always on the opening line**: collapses the `Scaffold` above into `Scaffold(topBar = {` ... `}, floating = true)`.
+
+This is the one place where a newline outside D2's table changes the output; it is read by D1's flag, on the first token of the first item.
+
+### D7. Unbraced `if` and loop bodies
+
+An unbraced `if` is one loose group with three places: before the then body, before `else`, before the else body. Each is a hard break where the author wrote one (D2) and a `line` otherwise, so `if (c) a⏎else b` stays, the one-line form stays when it fits, and an `if` whose first line does not fit breaks at all three, as today. `else` stays at the indentation of the line its `if` starts. An unbraced loop body is a loose group with one place. The spec gains the requirement that describes this layout, which only `prism-fmt`'s rationale stated.
+
+Rejected: rows for `if` (D5). Its three places are not alike, and the fully broken form is the only one the conventions show for an `if` that does not fit.
+
+### D8. Comments
+
+Placement is unchanged (D3 of `prism-fmt`): comments are taken in source order, and the meaning check compares them in order on every run. What this change adds is what happens at a kept break:
+
+- A comment that ends a line (a line comment, or a block comment alone at the end of its line) already forces a newline in the output. Since a newline then lies between the two tokens around the place, D1 sees a written break there, so the layout and the comment agree.
+- A comment after the token before the place, on that token's line, stays at the end of that line; a comment on its own line stays on its own line after the break, before what follows. Chains used to move the first kind to its own line; they no longer do.
+- A comment no longer breaks more than its own line: `a + b + // why⏎c + d` keeps `a + b +` and `c + d` as its two rows, where today every operator would break.
+- A list one of whose own comments ends a line is still one item per line (D6).
+
+### D9. What is still normalized
+
+Blocks stay broken over lines, an empty one `{}`, with one statement per line; `when` keeps one branch per line; a closure keeps its rule (one item written on one line stays when it fits; anything else is broken). Blank lines keep their rule, one blank line between top-level declarations included. Annotations and context parameters stay on their own lines.
+
+Rejected:
+- **Keeping a one-line block** (`if (x) { return }`), which Android Studio leaves alone. The conventions' own examples put a block's statements on their own lines, none of the six samples has one, and a formatter that keeps both forms has to keep `{ a; b }` too.
+- **No longer adding a blank line between top-level declarations.** Android Studio adds one only before a declaration with a comment or annotation above it. The samples never put two declarations other than `val`s on adjacent lines, the line diff of gate 1 ignores blank lines, and ktlint's `blank-line-before-declarations` asks for this. Revisit if a port shows adjacent one-line functions.
+
+### D10. Imports are one block
+
+Blank lines between imports are removed, as the Android guide and ktlint's import ordering require; the order stays the byte order of the path text, which is ASCII order. When a comment lies among the imports the written order is kept (D9 of `explicit-library`), and so are the written blank lines, so that no comment changes neighbours. Unused imports stay: finding one needs name resolution, which formatting never does.
+
+`vertical_list` takes, per item, whether the blank line after it is kept as written, always printed, or never printed, in place of today's "always" flag.
+
+### D11. A getter keeps its line
+
+A getter written on the line after its header stays there, block getters included; one written on the header's line keeps today's rule. Rejected: today's joining of every expression getter that fits, which rewrites `settings.kt`'s `val displayNameError: String?` followed by `get() = when {`.
+
+### D12. The acceptance test
+
+No sample of `docs/design/studies/user-code-samples/` parses today (classes, `by`, dotted imports), so the test has two parts.
+
+1. `crates/prism-formatter/tests/kotlin-layouts/`: one file per Kotlin original, writing its constructs in today's syntax with the original's layout (`compose fun` for `@Composable fun`, a struct and extension functions for a class, a call for `throw`). Each must format to itself. These files are what "the Kotlin originals are fixed points" means until the originals parse; a file is deleted when its sample does.
+2. A harness over every `.kt` and `.prism` file of the samples folder, and every file of `examples/` and `library/`. A file that parses must format to itself. A sample that does not parse must be on a list in the test, with the construct that stops the parser; a listed sample that parses fails the test. The list therefore shrinks as packets land, and never hides a sample that could be checked.
+
+Both run in `crates/prism-formatter/tests/kotlin_layout_tests.rs`. The new scenarios also get golden files named after them, as every layout scenario does.
+
+Rejected:
+- **Only idempotency for the samples** (`format(format(x)) == format(x)`): the corpus tests already check that, and it says nothing about Kotlin's layout.
+- **Printing the skipped samples without checking the list**: the test would stay green and empty forever.
+- **A Kotlin-to-Prism rewrite of the originals inside the test**: a second, lossy parser.
+
+### D13. Compile-time cost
+
+None: no compiler stage, key or artifact changes, and the lexer and parser are read as they are. No shape is added to `compile_timing.rs`. The formatter stays one printing pass and one rendering pass; D4 gives the only new work in the renderer.
+
+## Risks / Trade-offs
+
+- **Idempotency of kept breaks.** A break the formatter adds becomes a written break on the next run. Every place therefore prints the same layout from a `line` that broke as from a hard break: the corpus tests (every fixture and example, and their variants with comments before every token, a trailing comment on every line, squeezed whitespace and long names) run with the new rules. → Fix any difference in the printer, never by relaxing the tests.
+- **A line after the first can exceed 100 columns** inside a loose group when nothing in it can break (D4). → Allowed by `Indentation and Line Width`; seen only with a long tail after a closure over lines.
+- **Pre-1.4 Kotlin without trailing commas** is joined when its lists fit (D3). → Decided in §6; a port that keeps one item per line writes the comma, as the Compose samples do.
+- **`kotlin-spellings` edits the same crate.** → This change does not touch the lines that print `compose`, annotations or compound assignment operators; conflicts are rebased around that agent's edits.
+- **`examples/` were formatted by the reflowing formatter**, so their lists are already joined or already carry a trailing comma. → Reformatting them changes little; restoring Compose's hand layout is packet 16 (`toolkit-as-compose`).
+
+## Migration Plan
+
+`prism fmt examples/ library/` in a commit of its own, after the formatter changes, with the diff read. `prism fmt --check examples/` stays the gate of `openspec/config.yaml` and of `.github/scripts/check-examples.sh`. Reverting is reverting the commits: the formatter has no state.
