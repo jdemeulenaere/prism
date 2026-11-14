@@ -86,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-14, designs accepted.** The surface (D-007: Kotlin's rules, a written type on what other files use, UTF-8 strings with Kotlin's semantics) and Rust interoperability (D-008: native, direct calls, `#[prism::export]`). The generics representation is under study. The `object-headers` packet (stage 1) is proposed.
 - **2026-11-14, new requirement.** The user asked for interoperability with Rust in both directions (business logic in Rust), and optionally with Kotlin without bending the design. Added as gate 7 and phase I (D-006). An interop study started; its constraints were passed to the agents designing object headers and the surface.
 - **2026-11-14, phase 0 done.** `cargo test --workspace` runs in about 27 s instead of 105 s (one test per fixture, 4,400 tests); CI workflows exist but have never run. `app_frame_timing` missed three targets under load and needs a check on a quiet machine.
 - **2026-11-14, later.** The three studies confirmed the hypothesis with changes; the memory model is decided (D-004: automatic sharing, with a cycle collector, fixed calling conventions and no mutable value types) and so are Kotlin's spellings (D-005). Documents were slimmed (`AGENTS.md` 37 KB to 13 KB, spec rationale moved to `rationale.md`). Next: stage 0 (pool allocator and three spikes), the surface design, and the guide for Kotlin developers.

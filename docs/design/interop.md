@@ -1,6 +1,8 @@
 # Interoperability with Rust and Kotlin
 
-**Status: designed on 2026-11-14 for the owner's review** ([D-006](../decision-log.md), gate 7 of [`north-star.md`](../north-star.md)). Nothing here is implemented. It is designed against the decided [memory model](memory-model.md) and [surface](surface.md); section 9 lists what it asks of the stages still open.
+**Status: accepted on 2026-11-14 with one amendment** ([D-008](../decision-log.md)). **Amendment: strings are stored as UTF-8** (surface.md, amendment 2), so a `&str` is lent from any Prism string whose bytes are valid UTF-8, which is every string without a lone surrogate, not only from ASCII text; the "one-byte form is ASCII only" request of sections 2 and 9 is replaced by "a flag for valid UTF-8". Its stage 1 requests are folded into the `object-headers` packet.
+
+**Designed on 2026-11-14** ([D-006](../decision-log.md), gate 7 of [`north-star.md`](../north-star.md)). Nothing here is implemented. It is designed against the decided [memory model](memory-model.md) and [surface](surface.md); section 9 lists what it asks of the stages still open.
 
 How to read it: claims about other systems carry links, defined at the end. Nothing was measured on Prism. "Cost" means compile-time cost unless it says otherwise.
 

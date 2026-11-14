@@ -1,6 +1,14 @@
 # The Surface
 
-**Status: designed on 2026-11-14 for the owner's review.** This is the target language; `openspec/specs/` describes what the compiler accepts today. It completes [D-005](../decision-log.md) (Kotlin's spellings) under the memory model of [D-004](memory-model.md), and is judged by gate 1: idiomatic Kotlin/Compose ports with at most 10% of lines changed, by a developer who has read only [the guide](../guide/prism-for-kotlin-developers.md).
+**Status: accepted on 2026-11-14 with the amendments below** ([D-007](../decision-log.md)). Where an amendment and the text disagree, the amendment wins; the text will be revised when the first packet of each area is proposed.
+
+> **Owner's amendments.**
+> 1. **Construction follows Kotlin, with no restriction** (replaces "Construction" in §1 and difference 5 of the list below). Initializers and `init` blocks may call the class's own methods and capture `this`, and a superclass constructor calls overrides, as in Kotlin. A non-null reference property read before it is initialized throws `UninitializedPropertyAccessException`, the exception Kotlin has for `lateinit`; numbers read as zero, as in Kotlin. The compiler removes the check wherever the read is provably after initialization. Reason: lambdas that use `this` in property initializers are how view models are written (`val results = query.map { search(it) }`).
+> 2. **Strings are stored as UTF-8 and observed as Kotlin's UTF-16** (refines "Strings and characters" in §2). `length`, indexing, `substring` and `Char` mean what they mean in Kotlin. The bytes are UTF-8 (generalized to hold a lone surrogate), with an ASCII flag that makes every operation constant-time for ASCII text and an index structure built on demand for the rest, as Swift's native strings do for UTF-16 offsets. Reason: Rust borrows a Prism string as `&str` without a copy ([interop](interop.md)), and the runtime's files, network and text shaping are UTF-8.
+> 3. **The invariance of primitive type arguments (§2, difference 7) is under study** in [`generics.md`](generics.md): if generic code is compiled once over a uniform word, a `List<Int>` is a `List<Any>` as in Kotlin and the rule goes.
+> 4. The written-type rule (§4) and the library's package names (§4) are accepted as designed. The rule's error must quote the exact text to write; the blind porting test decides whether it stays.
+
+**Designed on 2026-11-14.** This is the target language; `openspec/specs/` describes what the compiler accepts today. It completes [D-005](../decision-log.md) (Kotlin's spellings) under the memory model of [D-004](memory-model.md), and is judged by gate 1: idiomatic Kotlin/Compose ports with at most 10% of lines changed, by a developer who has read only [the guide](../guide/prism-for-kotlin-developers.md).
 
 ## The rule behind every decision
 

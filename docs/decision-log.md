@@ -4,6 +4,30 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-008 (2026-11-14): Rust interoperability is native, direct and written once in Rust
+
+The design of [`design/interop.md`](design/interop.md) is accepted. A directory with a `Cargo.toml` is a Prism package; `#[prism::export]` on Rust items generates a C shim and a metadata record that the compiler reads from the built library as the package's ABI; calls are direct C calls with strings lent and no serialization; a Rust value held by Prism lives inside a Prism object and is dropped when its last reference goes; callbacks that are `Send` are posted to the UI loop; `Result` and panics become Kotlin exceptions; `async fn` is `suspend fun` and a `Stream` is a `Flow`. Foreign calls run on the calling thread unless marked `background`. `#[prism::export(uniffi)]` also exports the crate through UniFFI, which is how one Rust core serves a Prism UI and a Kotlin UI.
+
+Kotlin: `.kt` files of the supported subset are accepted as sources of a package, and the shared Rust core above. A Kotlin/Native library behind the boundary and Prism inside a JVM app are not planned.
+
+Rejected: building on UniFFI (every string, record and list serialized; objects forced to be `Arc`, `Send + Sync` and without `&mut self`); `external` declarations written in Prism (every item twice); a thread pool by default (every call asynchronous, every argument copied).
+
+Would reverse the native choice: the macro crate's conversions costing as much to maintain as a UniFFI generator, or demand for unmodified UniFFI crates (then the optional UniFFI consumer packet comes first).
+
+## D-007 (2026-11-14): The surface is Kotlin's, with a written type on what other files use
+
+The design of [`design/surface.md`](design/surface.md) is accepted with amendments. Prism takes Kotlin's rule everywhere except where it would make a file's interface depend on bodies: classes with full inheritance, data, enum, sealed and value classes, interfaces, overloading, smart casts, property delegation with `by`, Kotlin's packages and imports with the directory required to match, `public` by default with `internal` for the workspace, and the bundled library under Kotlin's and Compose's package names (`kotlin.*`, `kotlinx.*`, `androidx.compose.*`). `prism fmt` follows the Kotlin conventions and keeps the author's line breaks.
+
+What differs from Kotlin: a declaration is usable from another file only if its type is written (Kotlin's explicit API rule, applied at the first use from another file); sealed subtypes live in the sealed type's file; type arguments are inferred in one pass; no reflection, JVM library, threads, annotation processors, class delegation or local classes.
+
+Amendments to the design as first written:
+- **Construction follows Kotlin with no restriction.** The design forbade using `this` before every property is initialized, which rejects how view models are written. Instead a too-early read of a non-null reference property throws Kotlin's `UninitializedPropertyAccessException`.
+- **Strings are stored as UTF-8 and observed as Kotlin's UTF-16**, so that Rust borrows them as `&str` and the runtime's I/O and text shaping need no transcoding, while `length`, indexing and `Char` keep Kotlin's meaning. ASCII text is constant-time; other text gets an index built on demand, as in Swift.
+
+Rejected: Kotlin's inference of exported types from bodies (a file's interface would depend on other files' bodies; revisit if the blind porting test fails mostly on the written-type error); private by default; the library under `prism.*` names (every import line of a port would change); compact UTF-16 storage (every non-ASCII string transcoded at each Rust call, file and text layout).
+
+Open: whether generic code is compiled once over a uniform word (then `List<Int>` is a `List<Any>` as in Kotlin), studied in `design/generics.md`.
+
 ## D-006 (2026-11-14): Rust interoperability is a gate; Kotlin's is opportunistic
 
 The user asked that Prism call into and be called from Rust, so that business logic can live in Rust, and, optionally, that it interoperate with Kotlin as long as that needs no big redesign. Rust interoperability becomes gate 7 of `north-star.md`. Its design is studied now rather than after the migration, because it constrains things being decided: the object header and release as a runtime interface foreign code can use, a string layout Rust can borrow as `&str`, how Rust's `Result` and panics meet Prism's errors, and how callbacks from Rust threads reach thread-confined objects.
