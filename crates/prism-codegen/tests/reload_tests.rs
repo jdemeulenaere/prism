@@ -298,3 +298,56 @@ fn a_changed_composable_signature_retires_its_restart_function_too() {
     let retired: std::collections::BTreeSet<usize> = prepared.retired_slots().into_iter().collect();
     assert_eq!(retired, old);
 }
+
+/// hot-reload: "A release by code that does not know the type" (D10 of `object-headers`): an
+/// object made before a reload that changes its type is destroyed, by the runtime's release
+/// entry, with the drop entry and the size of the descriptor it was made with.
+#[test]
+fn a_release_by_code_that_does_not_know_the_type() {
+    use prism_runtime::{allocation_statistics, prism_rt_object_release, ObjectHeader};
+    let _lock = prism_runtime::test_lock();
+    let mut program =
+        compile("struct T { val name: String }\nfun make(): Rc<T> = Rc(T(\"a\" + \"b\"))\n");
+    prism_runtime::start(Vec::new(), true);
+    let make = |program: &Program| -> *mut u8 {
+        let address = program.function_address("main::make").unwrap();
+        // SAFETY: `main::make` takes nothing and returns a share.
+        let make: extern "C" fn() -> *mut u8 = unsafe { std::mem::transmute(address) };
+        make()
+    };
+    let old = make(&program);
+    // The object, a header and a `String`, and the string's buffer.
+    let made = allocation_statistics();
+    assert_eq!(made.live_allocations, 2);
+    let buffer = made.live_bytes - 48;
+
+    let file = lowered(
+        "struct T { val id: Int, val name: String }\n\
+         fun make(): Rc<T> = Rc(T(1, \"a\" + \"b\"))\n",
+    );
+    request_reload(&mut program, &file, || {});
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    let new = make(&program);
+    assert_eq!(allocation_statistics().live_bytes, 48 + 56 + 2 * buffer);
+    // SAFETY: both references are live, and each object's descriptor lives with its module,
+    // which stays mapped.
+    unsafe {
+        let old_type = &*(*ObjectHeader::of(old)).descriptor;
+        let new_type = &*(*ObjectHeader::of(new)).descriptor;
+        assert_eq!((old_type.name(), old_type.size), ("main::T", 32));
+        assert_eq!((new_type.name(), new_type.size), ("main::T", 40));
+        assert!(!old_type.matches(new_type), "another definition");
+        // The release knows neither layout: the old object's own descriptor drops one string
+        // at offset 0 and frees 48 bytes; the glue of the new layout would drop the word at
+        // offset 8 as a string and free 56.
+        prism_rt_object_release(old);
+        let left = allocation_statistics();
+        assert_eq!((left.live_allocations, left.live_bytes), (2, 56 + buffer));
+        prism_rt_object_release(new);
+    }
+    // No allocation is live, and an invalid free would have ended the process.
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::finish(), 0);
+    prism_runtime::clear_stack_limit();
+}

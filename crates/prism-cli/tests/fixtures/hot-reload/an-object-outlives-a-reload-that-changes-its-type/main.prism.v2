@@ -1,0 +1,11 @@
+import /prism/core
+
+struct Ticket { val id: Int, val name: String }
+
+operator mut fun Ticket.drop() { println("hook") }
+
+fun main() {
+    val t = Rc(Ticket(1, "a" + "b"))
+    println("made")
+    println(t.name)
+}

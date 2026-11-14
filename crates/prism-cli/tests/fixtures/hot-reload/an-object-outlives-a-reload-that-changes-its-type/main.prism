@@ -1,0 +1,12 @@
+import /prism/core
+
+struct Ticket { val name: String }
+
+fun main() {
+    val t = Rc(Ticket("a" + "b"))
+    println("made")
+    println(t.name)
+}
+// expect: ok
+// run: 0
+// watch: edits

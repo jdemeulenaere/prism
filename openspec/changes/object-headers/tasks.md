@@ -47,7 +47,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 8. Hot reload (D10)
 
-- [ ] 8.1 Fixture `hot-reload/an-object-outlives-a-reload-that-changes-its-type` (with its `edits` and `main.prism.v2`), and the Rust test of "A release by code that does not know the type" in `crates/prism-codegen/tests/reload_tests.rs` (`compile`, `request_reload`, then `prism_rt_object_release` under the allocation check). Verify with `cargo test -p prism-codegen --test reload_tests` and `cargo test -p prism-cli --test fixture_tests hot-reload/`.
+- [x] 8.1 Fixture `hot-reload/an-object-outlives-a-reload-that-changes-its-type` (with its `edits` and `main.prism.v2`), and the Rust test of "A release by code that does not know the type" in `crates/prism-codegen/tests/reload_tests.rs` (`compile`, `request_reload`, then `prism_rt_object_release` under the allocation check). Verify with `cargo test -p prism-codegen --test reload_tests` and `cargo test -p prism-cli --test fixture_tests hot-reload/`.
 
 ## 9. Timing
 
