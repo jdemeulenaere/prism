@@ -1339,9 +1339,54 @@ fn emitted_descriptor(artifact: &crate::UnitArtifact, symbol: &str) -> Option<Em
 
 /// code-generation: "The record matches the runtime's" (D3 and D4 of `object-headers`): the
 /// bytes and relocations a unit emits for a type are the runtime's `TypeDescriptor`, field by
-/// field. Here the record of a remembered value, a slot type.
+/// field. Here the record of the contents of a share the unit constructs, which the header of
+/// each of its objects points at.
 #[test]
 fn the_record_matches_the_runtimes() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file =
+        lower_source("struct Todo { val title: String }\nfun make(): Rc<Todo> = Rc(Todo(\"a\"))\n");
+    let artifact = unit_artifact(&file);
+    let todo = emitted_descriptor(&artifact, "main#type(main::Todo)").expect("a descriptor");
+    assert_eq!(todo.length, 112);
+    assert_eq!(todo.record.size, 32);
+    assert_eq!(todo.record.alignment, 8);
+    // A struct of a `String` holds neither a share nor a function value.
+    assert_eq!(todo.record.flags, 1);
+    assert_eq!(todo.name, b"main::Todo");
+    assert_eq!(todo.record.name_length, "main::Todo".len());
+    let ty = prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Todo"));
+    let fingerprint = crate::contract::TypeFingerprints::new(&file.types).fingerprint(&ty);
+    assert_eq!(todo.record.fingerprint, fingerprint.0);
+    // The drop entry is the unit's drop glue of the contents; the trace, equality, hash, text
+    // and method-table words are null, and nothing relocates them.
+    assert_eq!(
+        todo.entry(offset_of!(TypeDescriptor, drop)),
+        Some("main#drop(main::Todo)")
+    );
+    for (word, offset) in [
+        ("trace", offset_of!(TypeDescriptor, trace)),
+        ("equals", offset_of!(TypeDescriptor, equals)),
+        ("hash", offset_of!(TypeDescriptor, hash)),
+        ("text", offset_of!(TypeDescriptor, text)),
+        ("methods", offset_of!(TypeDescriptor, methods)),
+    ] {
+        assert_eq!(todo.entry(offset), None, "the {} word", word);
+    }
+    assert!(todo.record.trace.is_none() && todo.record.equals.is_none());
+    assert!(todo.record.hash.is_null());
+    assert!(todo.record.text.is_null());
+    assert!(todo.record.methods.is_null());
+    assert_eq!(todo.relocations.len(), 2, "{:?}", todo.relocations);
+    // The unit defines no record of the share type itself: nothing keeps an `Rc<Todo>`.
+    assert!(emitted_descriptor(&artifact, "main#type(Rc<main::Todo>)").is_none());
+}
+
+/// The record of a remembered value, a slot type (D4 of `object-headers`): the same format,
+/// with the equality entry a slot needs.
+#[test]
+fn the_record_of_a_remembered_value() {
     use prism_runtime::TypeDescriptor;
     use std::mem::offset_of;
     let file = lower_files(&[
@@ -1359,29 +1404,16 @@ fn the_record_matches_the_runtimes() {
     .remove(1);
     let artifact = unit_artifact(&file);
     let point = emitted_descriptor(&artifact, "main#type(main::Point)").expect("a descriptor");
-    assert_eq!(point.length, 112);
-    assert_eq!(point.record.size, 8);
-    assert_eq!(point.record.alignment, 8);
-    // A `Copy` struct of an `Int` holds neither a share nor a function value.
+    assert_eq!((point.record.size, point.record.alignment), (8, 8));
     assert_eq!(point.record.flags, prism_runtime::NO_CYCLE_FLAG);
     assert_eq!(point.name, b"main::Point");
-    assert_eq!(point.record.name_length, "main::Point".len());
-    let ty =
-        prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Point"));
-    let fingerprint = crate::contract::TypeFingerprints::new(&file.types).fingerprint(&ty);
-    assert_eq!(point.record.fingerprint, fingerprint.0);
-    // The entries: no drop for a `Copy` value, no trace, the type's equality glue; the
-    // reserved words are null and nothing relocates them.
+    // No drop for a `Copy` value, no trace, the type's equality glue.
     assert_eq!(point.entry(offset_of!(TypeDescriptor, drop)), None);
     assert_eq!(point.entry(offset_of!(TypeDescriptor, trace)), None);
     assert_eq!(
         point.entry(offset_of!(TypeDescriptor, equals)),
         Some("main#equals(main::Point)")
     );
-    assert!(point.record.drop.is_none() && point.record.trace.is_none());
-    assert!(point.record.hash.is_null());
-    assert!(point.record.text.is_null());
-    assert!(point.record.methods.is_null());
     assert_eq!(point.relocations.len(), 2, "{:?}", point.relocations);
     // The record of the `Int` the composable keeps, beside it.
     let int = emitted_descriptor(&artifact, "main#type(Int)").expect("a descriptor");
@@ -1390,5 +1422,43 @@ fn the_record_matches_the_runtimes() {
     assert_eq!(
         int.entry(offset_of!(TypeDescriptor, equals)),
         Some("main#equals(Int)")
+    );
+}
+
+/// A unit that both constructs shares of a type and remembers values of it has one record of
+/// the type, with the union of the entries the two uses need (D4 of `object-headers`).
+#[test]
+fn one_record_per_type_with_the_union_of_its_entries() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        (
+            "main",
+            "import /prism/compose/runtime\n\
+             struct Label { val text: String }\n\
+             fun share(): Rc<Label> = Rc(Label(\"a\"))\n\
+             compose fun P(n: Int) { val l = remember { Label(\"b\") } }\n",
+        ),
+    ])
+    .remove(1);
+    let artifact = unit_artifact(&file);
+    let records = artifact
+        .data
+        .iter()
+        .filter(|object| object.name == "main#type(main::Label)")
+        .count();
+    assert_eq!(records, 1);
+    let label = emitted_descriptor(&artifact, "main#type(main::Label)").expect("a descriptor");
+    assert_eq!(
+        label.entry(offset_of!(TypeDescriptor, drop)),
+        Some("main#drop(main::Label)")
+    );
+    assert_eq!(
+        label.entry(offset_of!(TypeDescriptor, equals)),
+        Some("main#equals(main::Label)")
     );
 }

@@ -1,1 +1,1 @@
-allocation check: allocations still live at exit: 1 (16 bytes)
+allocation check: allocations still live at exit: 1 (24 bytes)

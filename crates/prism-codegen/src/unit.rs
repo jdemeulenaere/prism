@@ -202,7 +202,6 @@ pub(crate) struct DescriptorEntries {
 
 impl DescriptorEntries {
     /// What the header of an object needs: how to drop its contents and how to trace them.
-    #[allow(dead_code)]
     pub const OBJECT: DescriptorEntries = DescriptorEntries {
         drop: true,
         trace: true,

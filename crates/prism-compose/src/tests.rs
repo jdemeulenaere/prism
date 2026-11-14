@@ -1320,6 +1320,51 @@ fn a_drop_entry_may_dispose_another_composition() {
     assert_eq!(crate::live_compositions_report(), None);
 }
 
+/// compose: "A kept share is released through its descriptor" (D11 of `object-headers`): the
+/// composition counts the share it keeps through the runtime's entry points, and gives it up
+/// through its slot type's drop entry, the runtime's release, which destroys the object by the
+/// descriptor in its header.
+#[test]
+fn a_kept_share_is_released_through_its_descriptor() {
+    use crate::SlotType;
+    unsafe extern "C" fn drop_model(_: *mut u8) {
+        record_drop("drop model".to_string());
+    }
+    // The descriptor in the object's header, and the slot type of a share of it.
+    static MODEL: SlotType = SlotType {
+        drop: Some(drop_model),
+        ..SlotType::new("Model", 8, 8, fingerprint([0x0b, 0x5107_7e57, 0, 0]))
+    };
+    static SHARE: SlotType = SlotType {
+        drop: Some(prism_runtime::prism_rt_object_release_at),
+        ..SlotType::new("Rc<Model>", 8, 8, fingerprint([0x0c, 0x5107_7e57, 0, 0]))
+    };
+    // SAFETY: the object is live while the test or the composition holds a reference.
+    let object = unsafe { prism_runtime::prism_rt_object_allocate(&MODEL, std::ptr::null()) };
+    let count = || unsafe { (*prism_runtime::ObjectHeader::of(object)).count };
+    let share = object as usize;
+    let c = Composition::start(
+        tree(),
+        content(move |k| unsafe { k.keep_share(&SHARE, share as *mut u8).unwrap() }),
+    )
+    .unwrap();
+    assert_eq!(
+        count(),
+        2 * prism_runtime::ONE_REFERENCE,
+        "the test's and the slot's"
+    );
+    // The same share kept again by a second pass is not counted again.
+    invalidate(Composition::root_scope(c).unwrap());
+    Composition::recompose(c).unwrap();
+    assert_eq!(count(), 2 * prism_runtime::ONE_REFERENCE);
+    // SAFETY: the test gives up its own reference; the composition's keeps the object live.
+    unsafe { prism_runtime::prism_rt_object_release(object) };
+    assert_eq!(count(), prism_runtime::ONE_REFERENCE);
+    assert!(drops().is_empty(), "not before the disposal");
+    Composition::dispose(c).unwrap();
+    assert_eq!(drops(), ["drop model"], "exactly once after it");
+}
+
 #[derive(PartialEq)]
 struct Disposer(Handle);
 

@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Node { val name: String, val first: Rc<Node>?, val second: Rc<Node>? }
+
+operator mut fun Node.drop() { println("drop $name") }
+
+fun main() {
+    val d = Rc(Node("d", null, null))
+    val b = Rc(Node("b", d, null))
+    val c = Rc(Node("c", null, null))
+    val a = Rc(Node("a", b, c))
+    println("end")
+}

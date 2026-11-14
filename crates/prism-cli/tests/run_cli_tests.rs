@@ -757,7 +757,10 @@ fn box_clone_glue_in_the_ir_dump() {
     fs::remove_dir_all(&directory).ok();
 }
 
-/// code-generation: "Share glue in the IR dump" (D5 of `shared-references`).
+/// code-generation: "Share glue in the IR dump" (D6 of `object-headers`): a clone adds one
+/// reference to the count word in place, a drop is the runtime's release, and no share type
+/// has glue of its own, nor does a unit that only clones and drops shares of a type have the
+/// drop glue of their contents.
 #[test]
 fn share_glue_in_the_ir_dump() {
     let directory = single_file(
@@ -769,32 +772,144 @@ fn share_glue_in_the_ir_dump() {
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
     let headers = function_headers(&dump);
-    assert!(
-        headers.contains(&"main#drop(Rc<main::Todo>)"),
-        "no drop glue in {:?}",
-        headers
+    for glue in [
+        "main#clone(Rc<main::Todo>)",
+        "main#drop(Rc<main::Todo>)",
+        "main#drop(main::Todo)",
+    ] {
+        assert!(!headers.contains(&glue), "{} in {:?}", glue, headers);
+    }
+    // A clone adds 65536, one reference, to the count word 16 bytes before the contents, in
+    // place: no call, no allocation.
+    let f = function_ir(&dump, "main::f");
+    let count = f
+        .lines()
+        .find(|line| line.contains("load.i64") && line.trim_end().ends_with("-16"))
+        .unwrap_or_else(|| panic!("no load of the count word in\n{}", f));
+    let count = count.trim().split(' ').next().unwrap();
+    assert!(f.contains("iconst.i64 0x0001_0000"), "{}", f);
+    assert!(f.contains(&format!("iadd {}, ", count)), "{}", f);
+    let stored = f
+        .lines()
+        .filter(|line| line.contains("store") && line.trim_end().ends_with("-16"))
+        .count();
+    assert_eq!(stored, 1, "{}", f);
+    assert!(!f.contains("prism_rt_allocate"), "{}", f);
+    assert!(!f.contains("prism_rt_object_allocate"), "{}", f);
+    // The parameter is dropped by the runtime's release, by its reference or its place.
+    let releases = calls_of(f, "prism_rt_object_release").len()
+        + calls_of(f, "prism_rt_object_release_at").len();
+    assert_eq!(releases, 1, "{}", f);
+    fs::remove_dir_all(&directory).ok();
+}
+
+/// code-generation: "Constructing a share in the IR dump" (D5 of `object-headers`): one call of
+/// the runtime with the descriptor of the contents and a location record of the file; the
+/// header is the runtime's to write.
+#[test]
+fn constructing_a_share_in_the_ir_dump() {
+    let dump = clif_of(
+        "share_construction",
+        &[],
+        "struct Todo { val title: String }\nfun make(): Rc<Todo> = Rc(Todo(\"a\"))\n",
     );
-    // A clone increments the count, the word before the contents, in place: no clone glue,
-    // and no allocation (`library-state`'s review).
+    let make = function_ir(&dump, "main::make");
+    let calls = calls_of(make, "prism_rt_object_allocate");
+    assert_eq!(calls.len(), 1, "{}", make);
+    assert!(calls_of(make, "prism_rt_allocate").is_empty(), "{}", make);
+    // Its two arguments are the addresses of the descriptor and of a location record.
+    let global_of = |symbol: &str| -> String {
+        let declaration = make
+            .lines()
+            .find(|line| line.contains(&format!("= symbol %\"{}\"", symbol)))
+            .unwrap_or_else(|| panic!("no {} in\n{}", symbol, make));
+        declaration.trim().split(' ').next().unwrap().to_string()
+    };
+    let value_of = |global: &str| -> String {
+        let definition = make
+            .lines()
+            .find(|line| {
+                line.trim_end()
+                    .ends_with(&format!("symbol_value.i64 {}", global))
+            })
+            .unwrap_or_else(|| panic!("no address of {} in\n{}", global, make));
+        definition.trim().split(' ').next().unwrap().to_string()
+    };
+    let descriptor = value_of(&global_of("main#type(main::Todo)"));
+    let location = make
+        .lines()
+        .find(|line| line.contains("= symbol %\"main#location"))
+        .unwrap_or_else(|| panic!("no location record in\n{}", make));
+    let location = value_of(location.trim().split(' ').next().unwrap());
     assert!(
-        !headers.contains(&"main#clone(Rc<main::Todo>)"),
-        "clone glue in {:?}",
-        headers
+        calls[0].contains(&format!("({}, {})", descriptor, location)),
+        "{} called with the descriptor {} and the location {}",
+        calls[0],
+        descriptor,
+        location
     );
-    let clone = function_ir(&dump, "main::f");
-    assert!(clone.contains("iadd") && clone.contains("-8"), "{}", clone);
-    assert!(!clone.contains("prism_rt_allocate"), "{}", clone);
-    // A drop decrements it and, only where it reached zero, drops the contents, then frees.
-    let drop = function_ir(&dump, "main#drop(Rc<main::Todo>)");
-    let contents = calls_of(drop, "main#drop(main::Todo)");
-    let frees = calls_of(drop, "prism_rt_free");
-    assert_eq!((contents.len(), frees.len()), (1, 1), "{}", drop);
-    let test = drop.rfind("brif").expect("a test of the decremented count");
+    // The header is not written here: no store before the contents.
     assert!(
-        test < drop.find(contents[0]).unwrap() && drop.find(contents[0]) < drop.find(frees[0]),
-        "the contents are dropped and freed after the count's test:\n{}",
-        drop
+        !make
+            .lines()
+            .any(|line| line.contains("store") && line.contains("-16")),
+        "{}",
+        make
     );
+    // The unit that constructs the share has the drop glue of its contents.
+    assert!(
+        function_headers(&dump).contains(&"main#drop(main::Todo)"),
+        "{}",
+        dump
+    );
+}
+
+/// code-generation: "A unit that only drops a share has no glue for its contents" (D4 of
+/// `object-headers`): release goes through the object's own descriptor, so the unit that
+/// clones and drops a share defines neither a descriptor nor drop glue of the contents, and the
+/// unit that constructs it does.
+#[test]
+fn a_unit_that_only_drops_a_share_has_no_glue_for_its_contents() {
+    let directory = temporary_directory("share_user");
+    write(
+        &directory.join("lib/user.prism"),
+        "package lib\npublic struct User { val name: String }\n\
+         public fun make(): Rc<User> = Rc(User(\"a\" + \"b\"))\n",
+    );
+    write(
+        &directory.join("app/main.prism"),
+        "package app\nimport /prism/core\nimport /lib/user\n\
+         fun main() { val u = make(); val v = u.clone(); println(v.name) }\n",
+    );
+    let run = prism(
+        &["run", "--check-allocations", "app/main.prism"],
+        &directory,
+    );
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "ab\n");
+    assert_eq!(stderr(&run), "");
+    let library = prism(&["dump-clif", "lib/user.prism"], &directory);
+    assert_eq!(library.status.code(), Some(0), "{}", stderr(&library));
+    let library = stdout(&library);
+    assert!(
+        function_headers(&library).contains(&"lib/user#drop(lib/user::User)"),
+        "{}",
+        library
+    );
+    assert!(library.contains("\"lib/user#type(lib/user::User)\""));
+    let main = prism(&["dump-clif", "app/main.prism"], &directory);
+    assert_eq!(main.status.code(), Some(0), "{}", stderr(&main));
+    let main = stdout(&main);
+    assert!(
+        !function_headers(&main)
+            .iter()
+            .any(|header| header.contains("#drop(")),
+        "{}",
+        main
+    );
+    assert!(!main.contains("app/main#drop(lib/user::User)"), "{}", main);
+    assert!(!main.contains("app/main#type(lib/user::User)"), "{}", main);
+    assert!(!main.contains("#type("), "{}", main);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -1503,7 +1618,8 @@ fn a_handler_capturing_one_handle_allocates_nothing() {
 }
 
 /// code-generation: "A handler sharing one value allocates nothing" (D5 of
-/// `shared-references`): the share is the environment word, which the drop entry drops.
+/// `shared-references`, D6 of `object-headers`): the share is the environment word, which the
+/// drop entry releases through the runtime, with no glue of the share's type.
 #[test]
 fn a_handler_sharing_one_value_allocates_nothing() {
     let source = "import /prism/core\nstruct Todo { val n: Int }\n\
@@ -1515,11 +1631,18 @@ fn a_handler_sharing_one_value_allocates_nothing() {
     assert!(!button.contains("prism_rt_allocate"), "{}", button);
     let drop = function_ir(&dump, "main::button#closure0#drop-environment");
     assert!(
-        calls_directly(drop, "main#drop(Rc<main::Todo>)"),
+        calls_directly(drop, "prism_rt_object_release")
+            || calls_directly(drop, "prism_rt_object_release_at"),
         "{}",
         drop
     );
+    assert!(!drop.contains("#drop("), "it calls no glue:\n{}", drop);
     assert!(!drop.contains("prism_rt_free"), "{}", drop);
+    assert!(
+        !function_headers(&dump).contains(&"main#drop(Rc<main::Todo>)"),
+        "{}",
+        dump
+    );
     let directory = single_file("inline_share_environment_run", source);
     let run = prism(&["run", "--check-allocations", "main.prism"], &directory);
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
@@ -2077,11 +2200,7 @@ fn the_record_of_a_kept_borrow() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let dump = stdout(&output);
     let show = function_ir(&dump, "main::Show");
-    assert!(
-        show.contains("symbol %\"main#type(&String)\""),
-        "{}",
-        show
-    );
+    assert!(show.contains("symbol %\"main#type(&String)\""), "{}", show);
     let identity = function_ir(&dump, "main#identity(&String)");
     // Each value's one word, the kept address, and nothing else but the stack check every
     // glue starts with.
@@ -2120,17 +2239,9 @@ fn restart_groups_and_slot_type_records_in_the_ir_dump() {
         badge
     );
     assert!(start > 0);
-    assert!(
-        badge.contains("symbol %\"main#type(Int)\""),
-        "{}",
-        badge
-    );
+    assert!(badge.contains("symbol %\"main#type(Int)\""), "{}", badge);
     let p = clif_function(&directory, "main::P");
-    assert!(
-        p.contains("symbol %\"main#type(main::Point)\""),
-        "{}",
-        p
-    );
+    assert!(p.contains("symbol %\"main#type(main::Point)\""), "{}", p);
 }
 
 /// code-generation: "Entries of closures" (`compose-transform`): a closure owning only `Copy`

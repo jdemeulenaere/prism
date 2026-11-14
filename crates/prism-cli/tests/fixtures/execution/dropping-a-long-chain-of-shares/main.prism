@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Node { val next: Rc<Node>? }
+
+fun main() {
+    var list: Rc<Node>? = null
+    var i = 0
+    while (i < 1000000) {
+        list = Rc(Node(list))
+        i += 1
+    }
+    println(i)
+}

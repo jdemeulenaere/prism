@@ -393,13 +393,15 @@ impl Composer {
 
     /// Keeps a share of the `Rc` whose contents are at `share`, of `slot_type`, in the slot at
     /// the cursor of the group open at a call (D3 of `composable-arguments-outlive`): the same
-    /// share as the one kept there stays as it is; another one is counted, one more share of its
-    /// allocation, and stored in a new block, the old one released at the end of the pass.
+    /// share as the one kept there stays as it is; another one is counted, one more reference
+    /// to its object taken through the runtime's entry point, and stored in a new block, the
+    /// old one released at the end of the pass. This crate never reads or writes an object's
+    /// header (D11 of `object-headers`).
     ///
     /// # Safety
     ///
-    /// `slot_type` must be the record of an `Rc` type, whose value is the contents' address
-    /// with the count in the word before them, and `share` a live share's contents.
+    /// `slot_type` must be the record of an `Rc` type, whose value is a reference to an
+    /// object, and `share` a reference to a live object.
     pub unsafe fn keep_share(
         self,
         slot_type: *const SlotType,
@@ -416,8 +418,7 @@ impl Composer {
                 advance(state);
                 return Ok(());
             }
-            let count = share.cast::<usize>().sub(1);
-            count.write(count.read() + 1);
+            prism_runtime::prism_rt_object_retain(share);
             let word = share;
             store_new(
                 state,

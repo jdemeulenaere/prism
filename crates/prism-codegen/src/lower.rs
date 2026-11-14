@@ -29,7 +29,7 @@
 
 use crate::equality::{Compared, Comparison};
 use crate::error::BackendError;
-use crate::glue::{allocate_box, allocate_share, drop_list_elements, free_box, Glue, GlueKind};
+use crate::glue::{allocate_box, drop_list_elements, free_box, Glue, GlueKind};
 use crate::layout::{
     EnvironmentKind, EnvironmentLayout, FunctionField, Layout, ListField, Member, Shape,
     StringField,
@@ -636,6 +636,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             return Ok(false);
         };
         let old = self.read_location(Location::Memory(address), ty)?;
+        // A replaced share is one reference, kept in a variable and given up after the write.
+        if let (Type::Rc(_), Lowered::Scalar(shared)) = (ty, old) {
+            self.span = statement.span;
+            self.assign(written, rvalue, statement.span)?;
+            self.call_runtime(crate::glue::RELEASE, &[shared])?;
+            self.replaced.insert(target);
+            return Ok(true);
+        }
         let temporary = self.temporary(ty)?;
         self.write_location(Location::Memory(temporary), ty, old, false)?;
         self.span = statement.span;
@@ -1932,9 +1940,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.write_place(destination, Lowered::Memory(temporary), false)?;
                 }
             }
+            // One more share: the count word plus one reference, in place, and the same
+            // reference (D6 of `object-headers`).
+            Callee::Builtin(BuiltinFunction::Clone) if matches!(result_type, Type::Rc(_)) => {
+                let receiver = self.receiver(arguments, span)?;
+                let pointer = self.pointer();
+                let shared = self.builder.ins().load(pointer, aligned(), receiver, 0);
+                crate::glue::retain_share(&mut self.builder, shared);
+                self.write_place(destination, Lowered::Scalar(shared), false)?;
+            }
             Callee::Builtin(BuiltinFunction::Clone)
-                if matches!(result_type, Type::Rc(_))
-                    || self.context.glue(GlueKind::Clone, &result_type)?.is_some() =>
+                if self.context.glue(GlueKind::Clone, &result_type)?.is_some() =>
             {
                 // A value that owns storage is cloned by its glue, into the destination, or into
                 // memory copied to it when it is a variable (a box).
@@ -2045,8 +2061,11 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_location(Location::Memory(address), contents, value, false)?;
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }
-            // The argument is evaluated, then the share's counted allocation made and the value
-            // moved into it (D5 of `shared-references`).
+            // The argument is evaluated, then the runtime makes the object, counted once, from
+            // the descriptor of the contents and the place of the construction, and the value
+            // moves into it (D5 of `object-headers`). A body with a caller location passes the
+            // one it received, so that a state is created where the program calls
+            // `mutableStateOf`, not in the library.
             Callee::Builtin(BuiltinFunction::RcAllocate) => {
                 let Type::Rc(contents) = &result_type else {
                     return Err(BackendError::new(format!(
@@ -2058,8 +2077,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .first()
                     .ok_or_else(|| BackendError::new("Rc(...) without an argument"))?;
                 let value = self.operand(argument, span)?;
-                let layout = self.layout(contents)?;
-                let address = allocate_share(self.context, &mut self.builder, &layout)?;
+                let descriptor = self
+                    .context
+                    .type_descriptor(contents, DescriptorEntries::OBJECT)?;
+                let descriptor = self.data(descriptor);
+                let site = match self.caller_location()? {
+                    Some(location) => location,
+                    None => {
+                        let record = self.context.caller_location(span.line, span.column)?;
+                        self.data(record)
+                    }
+                };
+                let address =
+                    self.call_runtime(crate::glue::ALLOCATE_OBJECT, &[descriptor, site])?[0];
                 self.write_location(Location::Memory(address), contents, value, false)?;
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }
@@ -2808,9 +2838,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     return Ok(());
                 }
                 if self.context.glue(GlueKind::Drop, &ty)?.is_some() {
-                    // Glue takes the value's address: a box in a variable is spilled first.
+                    // Glue takes the value's address: a box in a variable is spilled first. A
+                    // share in a variable is released by its reference, without a spill (D6 of
+                    // `object-headers`).
                     let address = match self.location(place)? {
                         Location::Memory(address) => address,
+                        location if matches!(ty, Type::Rc(_)) => {
+                            let shared = self.read_location(location, &ty)?.scalar()?;
+                            self.call_runtime(crate::glue::RELEASE, &[shared])?;
+                            self.go_to(*target);
+                            return Ok(());
+                        }
                         location => {
                             let value = self.read_location(location, &ty)?;
                             let temporary = self.temporary(&ty)?;
