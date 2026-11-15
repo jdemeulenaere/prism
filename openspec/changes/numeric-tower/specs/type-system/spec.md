@@ -74,11 +74,11 @@ A literal with a fraction or an exponent MUST be a `Double`, and a literal endin
 `<`, `<=`, `>` and `>=` MUST accept any two numbers, compared at the higher rank of "Arithmetic on Number Types". `==` and `!=` MUST need both operands of one number type (`E4002` otherwise), where an unsuffixed integer literal takes the other operand's integer type when its value fits; the literal of a `when` branch takes its subject's type likewise.
 
 #### Scenario: Ordering across number types
-- **WHEN** `fun f(i: Int, l: Long, d: Double, b: Byte): Bool = i < l && l <= d && b > 1.5f && 1 < 2.0` is checked
+- **WHEN** `fun f(i: Int, l: Long, d: Double, b: Byte): Boolean = i < l && l <= d && b > 1.5f && 1 < 2.0` is checked
 - **THEN** the file typechecks
 
 #### Scenario: Equality needs one number type
-- **WHEN** `fun f(i: Int, l: Long): Bool = i == l`, `fun g(l: Long): Bool = l == 0 && 0 != l` and `fun h(l: Long): Int = when (l) { 0 -> 1, else -> 2 }` are checked
+- **WHEN** `fun f(i: Int, l: Long): Boolean = i == l`, `fun g(l: Long): Boolean = l == 0 && 0 != l` and `fun h(l: Long): Int = when (l) { 0 -> 1, else -> 2 }` are checked
 - **THEN** the type checker emits `E4002` for `f`, saying that `==` cannot be applied to `Int` and `Long`, and accepts `g` and `h`
 
 ### Requirement: Number Conversions Are Members
@@ -93,10 +93,10 @@ Every integer type MUST have `toByte()`, `toShort()`, `toInt()`, `toLong()`, `to
 - **THEN** the type checker emits `E4006` for `toByte`, with help naming `d.toInt().toByte()`
 
 ### Requirement: Bit Functions
-`Int` and `Long` MUST have `shl`, `shr` and `ushr`, taking an `Int` count, `and`, `or` and `xor`, taking the receiver's type, and `inv()`, each returning the receiver's type; `Bool` MUST have `and`, `or` and `xor`. A call written infix MUST be checked as the method call it stands for. On `Byte`, `Short`, `Float` and `Double` these MUST be `E4006`.
+`Int` and `Long` MUST have `shl`, `shr` and `ushr`, taking an `Int` count, `and`, `or` and `xor`, taking the receiver's type, and `inv()`, each returning the receiver's type; `Boolean` MUST have `and`, `or` and `xor`. A call written infix MUST be checked as the method call it stands for. On `Byte`, `Short`, `Float` and `Double` these MUST be `E4006`.
 
 #### Scenario: Bit functions on Int, Long and Bool
-- **WHEN** `fun f(i: Int, l: Long, p: Bool, q: Bool): Long = (i shl 2 or 1).toLong() + (l ushr i) + l.inv() + (l and 0xFF) + (if (p xor q) 1 else 0)` is checked
+- **WHEN** `fun f(i: Int, l: Long, p: Boolean, q: Boolean): Long = (i shl 2 or 1).toLong() + (l ushr i) + l.inv() + (l and 0xFF) + (if (p xor q) 1 else 0)` is checked
 - **THEN** the file typechecks
 
 #### Scenario: A shift count is an Int
@@ -132,7 +132,7 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 
 #### Scenario: Primitive type inference
 - **WHEN** `val x = 42`, `val c = 'a'`, or `val b = true` is declared without an explicit type annotation
-- **THEN** the type checker infers `Int`, `Char`, and `Bool` respectively
+- **THEN** the type checker infers `Int`, `Char`, and `Boolean` respectively
 
 #### Scenario: Mismatched type assignment rejected
 - **WHEN** a variable declared as `Int` is assigned an expression of type `String`
@@ -147,8 +147,8 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 - **THEN** the type checker emits `E4004` twice, saying `type 'Float' cannot be called as a function` and `type 'Double' cannot be called as a function`: each type is named as it is written
 
 #### Scenario: Ordering comparison needs Int, Double or Char
-- **WHEN** `<`, `<=`, `>` or `>=` compares two numbers, of one type or of two (`1 < 2.0`), or two `Char`s, it has type `Bool`; when it compares two `Bool`s (`false < true`), two `String`s, a number with a `Char` (`1 < 'a'`), or any other type, and no `compareTo` operator function of the left operand's type applies (`operators`)
-- **THEN** the type checker rejects it with `E4002` through `OperatorMismatch`, whose message names the operator and both operand types (`operator '<' cannot be applied to 'Bool' and 'Bool'`) and whose help names the accepted types, rather than a mismatch between two identical types
+- **WHEN** `<`, `<=`, `>` or `>=` compares two numbers, of one type or of two (`1 < 2.0`), or two `Char`s, it has type `Boolean`; when it compares two `Boolean`s (`false < true`), two `String`s, a number with a `Char` (`1 < 'a'`), or any other type, and no `compareTo` operator function of the left operand's type applies (`operators`)
+- **THEN** the type checker rejects it with `E4002` through `OperatorMismatch`, whose message names the operator and both operand types (`operator '<' cannot be applied to 'Boolean' and 'Boolean'`) and whose help names the accepted types, rather than a mismatch between two identical types
 
 #### Scenario: Reassignment to immutable val rejected
 - **WHEN** code attempts to reassign to a variable declared with `val`
@@ -210,8 +210,8 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 - **THEN** the type checker emits `E4003` for each but `q.y += 1`, as it does for `=`: `y` is a `var` field, writable through any path, the `val` parameter `q` included (references, "Var Fields Are Writable Through Any Path")
 
 #### Scenario: Compound operator not applicable rejected
-- **WHEN** a body runs `var n = 1; n += "a"`, `var s = "a"; s -= "b"`, `var m: Int? = 1; m += 1`, `var x = 1; x += 1.0` or `var b = true; b += true`
-- **THEN** the type checker emits `E4002` for each, with help saying which operand types the operator accepts
+- **WHEN** a body of `fun f(a: Int?)` runs `var n = 1; n += "a"`, `var s = "a"; s -= "b"`, `var m = a; m += 1`, `var x = 1; x += 1.0` or `var b = true; b += true`
+- **THEN** the type checker emits `E4002` for each, with help saying which operand types the operator accepts; `var m: Int? = 1; m += 1` typechecks, `m` being narrowed by its initializer ("Facts About Var Locals")
 
 #### Scenario: Compound assignment does not consume its value
 - **WHEN** `fun take(s: String) {}` is declared and `fun f(t: String) { var s = "a"; s += t; take(t) }` is checked
@@ -220,3 +220,37 @@ The type checker MUST infer types for unannotated `val` and `var` bindings, enfo
 #### Scenario: Compound assignment across number types
 - **WHEN** a body runs `var l = 0L; l += 1; var d = 0.5; d *= 2; var x = 1f; x -= l`, and another runs `var b: Byte = 1; b += 1` or `var i = 0; i += 1L`
 - **THEN** the first typechecks, and the type checker emits `E4002` for `b += 1`, whose sum is an `Int`, and for `i += 1L`, whose sum is a `Long`
+
+### Requirement: The Most Specific Candidate Wins
+Among the candidates that accept a call, the one whose parameter types are each the other's, assignable to them, or met by a type parameter of the other MUST be chosen, an integer literal expression ("Literal-Only Expressions Take the Expected Type") preferring `Int`, then `Long`. Ties MUST be broken, in order, by a candidate that is not generic, by the fewest parameters left to their defaults, and by having no `vararg`.
+
+#### Scenario: A subtype before its supertype
+- **WHEN** `fun show(x: Int): Int = 1`, `fun show(x: Int?): Int = 2`, `fun pass(n: Int?): Int = show(n)` and a `main` that prints `show(1)`, `pass(3)` and `show(null)` run
+- **THEN** it prints `1`, `2` and `2`
+
+#### Scenario: A function that is not generic first
+- **WHEN** `fun <T> pick(x: &T): Int = 1`, `fun pick(x: &String): Int = 2` and a `main` that prints `pick("a")` and `pick(7)` run
+- **THEN** it prints `2` and `1`
+
+#### Scenario: An integer literal among overloads
+- **WHEN** `fun f(x: Long): Int = 1`, `fun f(x: Int): Int = 2`, `fun g(x: Long): Int = 3`, `fun g(x: String): Int = 4`, `fun h(x: Int): Int = 5`, `fun h(x: Long): Int = 6` and a `main` that prints `f(1)`, `g(1)`, `g(2 * 3)`, `h(3000000000)` and `f(1L)` run
+- **THEN** it prints `2`, `3`, `3`, `6` and `1`
+
+### Requirement: Each Argument Is Checked Once
+Each argument expression MUST be checked once, whatever the number of candidates: against the parameter type that the candidates left (those of the call's shape that accept the arguments before it) agree on; otherwise alone, with no expected type, then fitted to the chosen parameter; a lambda, `null` and an integer literal expression after the choice. An error inside an argument MUST be reported once. An argument checked alone that needs its expected type MUST be `E4013`, with help saying what to write.
+
+#### Scenario: An error in an argument is reported once
+- **WHEN** `fun log(x: Int, tag: String): Int = 1` and `fun log(x: Double, tag: String): Int = 2` are declared and `fun f(): Int = log(1, missing)` is checked
+- **THEN** the type checker emits `E4001` for `missing` exactly once, and no other error
+
+#### Scenario: An agreed parameter gives its expected type
+- **WHEN** `enum Option<T> { Some(T), None }`, `fun put(o: Option<Int>, at: Int): Int = 1` and `fun put(o: Option<Int>, at: String): Int = 2` are declared and `fun f(): Int = put(Option.None, 1) + put(Option.None, "a")` is checked
+- **THEN** the file typechecks: both candidates give the first argument the type `Option<Int>`, against which it is checked
+
+#### Scenario: An argument alone needs its type written
+- **WHEN** with that `Option`, `fun take(o: Option<Int>): Int = 1` and `fun take(n: Int): Int = 2` are declared and `fun f(): Int = take(Option.None)` and `fun g(): Int = take(Option.Some(1)) + take(2)` are checked
+- **THEN** the type checker emits `E4013` for `Option.None` in `f`, with help saying that the overloads of `take` give this argument no single type and suggesting a typed `val`, and accepts `g`
+
+#### Scenario: Arguments are checked the same number of times
+- **WHEN** a test of the type checker checks one call with four arguments against one function, and against that function among sixteen overloads
+- **THEN** the checker builds the same expression nodes for the arguments in both, each argument expression having been checked once

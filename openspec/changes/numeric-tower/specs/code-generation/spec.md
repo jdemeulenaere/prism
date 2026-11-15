@@ -21,7 +21,7 @@ An `external fun` MUST pass a `Byte` as an 8-bit integer, a `Short` as 16 bits, 
 ## MODIFIED Requirements
 
 ### Requirement: Scalar Values Are Represented Natively
-A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Bool` a byte holding 0 or 1, a `Char` a 32-bit Unicode scalar value, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
+A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit Unicode scalar value, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
 
 #### Scenario: Signatures of scalar functions
 - **WHEN** `fun f(n: Int, b: Bool, c: Char, d: Double, r: &Int): Double = d` and `fun g(n: Int) {}` are declared and `prism dump-clif main.prism` runs
@@ -77,7 +77,7 @@ A generic struct or enum used at concrete type arguments outside a generic body 
 
 #### Scenario: A generic struct at concrete types
 - **WHEN** `struct Pair<A, B>(val a: A, val b: B)` is declared and `fun main() { val p = Pair(1, true); println(p.b) }` runs
-- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Bool>` with size 8, `a` at 0 and `b` at 4, and the program prints `true`
+- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Boolean>` with size 8, `a` at 0 and `b` at 4, and the program prints `true`
 
 ### Requirement: Layouts of Types From Modules Not Imported
 A file MUST lay out every value it can hold, including values of private types and of types defined in modules it does not import, from its own declarations and the ABIs of its direct imports alone.
@@ -192,3 +192,47 @@ The machine signature of a composable function, and the signature of the code of
 #### Scenario: The drop glue of a composition calls its hook
 - **WHEN** `prism dump-clif` runs on `struct Screen { val c: Composition }` and `fun f(s: Screen) {}`
 - **THEN** the drop glue of `Screen` calls that of `prism/compose/runtime::Composition`, which calls the hook `prism/compose/runtime::Composition.drop` through its slot, and nothing in the unit calls `prism_compose_dispose` directly
+
+### Requirement: A Box Is a Pointer to an Exactly Sized Allocation
+A `Heap<T>` value MUST be a non-null pointer to its contents, held in an allocation of exactly the size and alignment of `T` made through the runtime. Constructing a box MUST evaluate its argument before allocating. A box of a zero-sized `T` MUST allocate nothing and hold a non-null address aligned for `T`. A `Heap<T>?` MUST stay one pointer, `null` being 0.
+
+#### Scenario: Constructing a box allocates its contents' size
+- **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point): Heap<Point> = Heap(p)` are declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `f` calls the runtime's allocation function with size 8 and alignment 4 and writes `p` into the allocation
+
+#### Scenario: A box of a zero-sized value allocates nothing
+- **WHEN** `struct Marker : Copy {}` is declared and `fun main() { val h = Heap(Marker()); val g = h.clone(); println(1) }` runs
+- **THEN** it prints `1`, and the program makes no allocation
+
+### Requirement: Objects Have a Sixteen-Byte Header
+The allocation of a share MUST be an object: its contents preceded by a 16-byte header, the count word at the contents' address minus 16 and the address of a type descriptor of the contents' type at minus 8. The allocation MUST be aligned to the larger of 16 and the contents' alignment, so that a reference is a non-zero multiple of 16, and hold nothing else but padding before the header. The descriptor word MUST NOT change while the object lives.
+
+#### Scenario: The header of a new object
+- **WHEN** a Rust test compiles `fun make(): Rc<Int> = Rc(7)`, calls it and reads the 16 bytes before the address it returns
+- **THEN** the address is a multiple of 16, the count word is 65536, and the other word points at a descriptor with the name `Int`, the size 4 and the alignment 4
+
+### Requirement: Scalars Have One Word Form, Fixed by Their Width
+Converting a scalar to a word MUST depend on its type alone. A `Boolean`, a `Char` or a number of at most 32 bits MUST become the narrow immediate of its type's id, built in place with no call. A 64-bit number MUST become a reference to a box, made by one call of the runtime. An `Rc<T>` or an `Any` MUST be the word unchanged, and a `null` MUST be 0.
+
+#### Scenario: Boxing in the IR dump
+- **WHEN** `fun b(x: Boolean): Any = x`, `fun c(x: Char): Any = x`, `fun d(x: Double): Any = x`, `fun s(x: Rc<Double>): Any = x` and `fun n(x: Char?): Any? = x` are declared and `prism dump-clif main.prism` runs
+- **THEN** `b` and `c` call nothing and combine their parameter, shifted left by 32, with the constants 5 and 17; `d` calls `prism_rt_box_double` once, with its parameter and the address of a location record; `s` returns its parameter; and `n` gives 0 on the path where the tag byte of its parameter is 0
+
+#### Scenario: A 64-bit integer is a box
+- **WHEN** a Rust test compiles `fun box(n: Long): Any = n`, calls it with 7, and reads the word and the 16 bytes before the address it holds
+- **THEN** the word is a non-zero multiple of 16, the count word is 65536, the other word is the address of the runtime's descriptor of 64-bit integers, whose name is `Long`, and the 8 bytes at the address hold 7
+
+#### Scenario: An Int is an immediate
+- **WHEN** a Rust test compiles `fun word(n: Int): Any = n` and calls it with 7 under the allocation check
+- **THEN** it returns the word `0x0000000700000015`, and no allocation is made
+
+### Requirement: Every Unbox Checks the Word Before Reading It
+An unbox or a type test MUST decide from the word alone, and MUST load nothing through a word that is 0 or has bit 0 set. It MUST test an immediate kind by comparing the word's low 32 bits with the kind's tag, a 64-bit number by the header's descriptor word being the address of the runtime's descriptor, `Any` by the word not being 0, and a nullable type by 0 or its payload's test. A passing unbox MUST give the high 32 bits, or the box's contents.
+
+#### Scenario: Unboxing in the IR dump
+- **WHEN** `fun c(x: Any): Char = x as Char` and `fun d(x: &Any?): Double = x as Double` are declared and `prism dump-clif main.prism` runs
+- **THEN** `c` compares the low 32 bits of the word with 17 and returns the word shifted right by 32; `d` tests the word for 0 and for bit 0 before it loads the 8 bytes before the address, compares them with the address of `prism_rt_double_descriptor`, and returns the 8 bytes at the address; and each calls `prism_rt_class_cast_failed` only from a block of its own
+
+#### Scenario: Every kind of word against every kind of type
+- **WHEN** a Rust test compiles `fun isBoolean(x: &Any?): Boolean = x is Boolean` and its likes for `Char`, `Double`, `Int`, `Long`, `Rc<Int>`, `Any` and `Double?`, and calls each with 0, the words of `true` and of `'a'`, a boxed 1.5, the immediate 7, a boxed `7L` and a share of 7, under the allocation check
+- **THEN** each test of a type passes for the one word of that type and no other, the test for `Any` passes for every word but 0, the test for `Double?` passes for 0 and the boxed 1.5, no count word changes, and no free is invalid

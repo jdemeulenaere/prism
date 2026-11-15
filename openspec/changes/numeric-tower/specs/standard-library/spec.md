@@ -30,3 +30,17 @@
 #### Scenario: Protocol calls inside a composable
 - **WHEN** `compose fun Cell(n: Int) { val k = currentComposer(); val v = rememberInt(k, 7) { println("computed"); 42 }; println(v) }` and `fun main() { val n = mutableStateOf(1); val c = composition { Cell(n.value) }; n.value = 2; c.recompose() }` run with `import /prism/composer`, `import /prism/compose/runtime` and `import /prism/core`, under `--check-allocations`
 - **THEN** stdout is `computed`, `42` and `42`, one per line: the word slot was kept in `Cell`'s group across the passes
+
+### Requirement: Values Crossing an External Call
+An external's machine signature MUST be the one a Prism function of the same signature has. Number, `Bool` and `Char` parameters MUST be passed by value, each at its width (code-generation, "Externals Pass Numbers at Their Width"). Any other value, held in memory (strings, structs, enums, nullables, lists, boxes, function values), and any reference MUST be passed by address, with the ownership a Prism callee would take. A result held in memory MUST be written through an address passed first, and a `Nothing` result means the function never returns.
+
+#### Scenario: A string result through an address
+- **WHEN** a library test module declares `external fun prism_rt_int_to_string(value: Int): String` and `public fun text(n: Int): String = prism_rt_int_to_string(n)`, and its unit is compiled
+- **THEN** the external is declared with an address parameter followed by a 32-bit integer and no result, which matches the runtime's entry, and `text` passes the address of its own result first
+
+### Requirement: Externals Take Composable Content
+An external MAY take a parameter of composable function type, passed by address and moved like any function value. `/prism/compose/runtime`'s `composition` and `setContent` and `/prism/compose/ui`'s `runApp` MUST give their content to the runtime this way, and the runtime MUST run such content as a composition's root (compose, "Root Content Is Called With the Force Bit").
+
+#### Scenario: Content given to an external
+- **WHEN** a library test module declares `private external fun prism_compose_start_composable(content: compose () -> Unit): Long` and `public fun start(content: compose () -> Unit): Long = prism_compose_start_composable(content)`, and its unit is compiled
+- **THEN** the external is declared with one address parameter and a 64-bit result, which matches the runtime's entry, and `start` passes it the address of its content, moved

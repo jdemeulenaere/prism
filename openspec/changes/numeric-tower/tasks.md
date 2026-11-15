@@ -4,7 +4,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read the main specs this change modifies (`syntax`, `type-system`, `execution`, `code-generation`, `collections`, `loops`, `standard-library`, `compose`, `mir`, `typed-tree`, `ui`) and what `kotlin-spellings`, `object-headers` and `packages-and-imports` changed in them (`Boolean` printed for `Bool`, `++` and `--`, `const val`, type descriptors, library paths). Re-base each MODIFIED block on the current text, write the new fixtures with the spellings that have landed, check every function this file names, take note of the next free codes, and record what moved in a "Reconciliation" paragraph of `design.md`. Verify that `openspec validate numeric-tower --strict` prints no error and no INFO line.
+- [x] 1.1 Re-read the main specs this change modifies (`syntax`, `type-system`, `execution`, `code-generation`, `collections`, `loops`, `standard-library`, `compose`, `mir`, `typed-tree`, `ui`) and what `kotlin-spellings`, `object-headers` and `packages-and-imports` changed in them (`Boolean` printed for `Bool`, `++` and `--`, `const val`, type descriptors, library paths). Re-base each MODIFIED block on the current text, write the new fixtures with the spellings that have landed, check every function this file names, take note of the next free codes, and record what moved in a "Reconciliation" paragraph of `design.md`. Verify that `openspec validate numeric-tower --strict` prints no error and no INFO line.
+
+Paths as reconciled (design.md, "Reconciliation"): the core members go in `library/prism/core/primitives.prism` and the member modules `library/prism/core/conversions.prism` and `library/prism/core/bits.prism` (D16), not `library/prism/core.prism`; `/prism/compose/runtime` and `/prism/compose/ui` are directories of small files.
 
 ## 2. Renames (D1, D3)
 

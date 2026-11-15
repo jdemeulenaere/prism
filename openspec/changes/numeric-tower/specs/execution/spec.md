@@ -33,14 +33,14 @@ A `Float` MUST be written as Kotlin writes it (Java's `Float.toString`): the sho
 - **THEN** stdout holds the lines `1.0`, `0.1`, `1.1`, `1.0E7`, `1.0E-4`, `3.4028235E38`, `1.4E-45` and `-0.0`
 
 ### Requirement: Bit Operations
-`and`, `or` and `xor` MUST combine the bits of their operands, and `inv()` MUST flip every bit. `shl` MUST shift left, `shr` right copying the sign bit, and `ushr` right filling with zeros, by the low 5 bits of the count for an `Int` and the low 6 for a `Long`. On `Bool`s, `and`, `or` and `xor` MUST evaluate both operands.
+`and`, `or` and `xor` MUST combine the bits of their operands, and `inv()` MUST flip every bit. `shl` MUST shift left, `shr` right copying the sign bit, and `ushr` right filling with zeros, by the low 5 bits of the count for an `Int` and the low 6 for a `Long`. On `Boolean`s, `and`, `or` and `xor` MUST evaluate both operands.
 
 #### Scenario: Bit functions
 - **WHEN** `fun main() { println(1 shl 33); println(1L shl 33); println(-8 shr 1); println(-8 ushr 28); println(-1L ushr 60); println(0xFF and 0x0F); println(1 or 6 xor 2); println(0.inv()); println(5.shl(1)) }` runs
 - **THEN** stdout is `2`, `8589934592`, `-4`, `15`, `15`, `15`, `5`, `-1` and `10`, one per line
 
 #### Scenario: Boolean bit functions evaluate both sides
-- **WHEN** `fun t(): Bool { println("t"); return true }` is declared and `fun main() { println(false and t()); println(true or t()); println(true xor t()) }` runs
+- **WHEN** `fun t(): Boolean { println("t"); return true }` is declared and `fun main() { println(false and t()); println(true or t()); println(true xor t()) }` runs
 - **THEN** stdout is `t`, `false`, `t`, `true`, `t` and `false`, one per line
 
 ### Requirement: Character Codes
@@ -103,3 +103,52 @@ A runtime error raised by code of a library module MUST name its location by the
 #### Scenario: A division by zero inside a library module
 - **WHEN** a Rust test adds the library module `prism/test`, whose line 3 declares `public fun half(n: Int, d: Int): Int = n / d`, and a program importing `/prism/test` runs `fun main() { println(half(1, 0)) }`
 - **THEN** stderr holds `panic: division by zero` and `  at prism/test.prism:3:<column>`, the column of the division, and the exit status is 101
+
+### Requirement: Type Tests Tell What a Word Holds
+`e is T` MUST be `true` exactly when the word holds a value of the type `T`: a boolean, a character or a number of exactly that type, a share of exactly that contents type, for `Any` any value but `null`, and for a nullable type also `null`. `e !is T` MUST be its negation. A test MUST change nothing: no count, no value.
+
+#### Scenario: Telling words apart
+- **WHEN** `struct Todo { val id: Int }` and `fun kind(x: Any?): String = if (x is Boolean) "boolean" else if (x is Char) "char" else if (x is Double) "double" else if (x is Rc<Todo>) "todo" else if (x !is Any) "null" else "other"` are declared and `fun main() { println(kind(true)); println(kind('c')); println(kind(1.5)); println(kind(Rc(Todo(1)))); println(kind(null)); println(kind(Rc(1.5))) }` runs with `--check-allocations`
+- **THEN** stdout is `boolean`, `char`, `double`, `todo`, `null` and `other`, one per line, and the exit status is 0
+
+#### Scenario: A share of a number is not a number
+- **WHEN** `fun main() { val boxed: Any = 7; val shared: Any = Rc(7); println(boxed is Int); println(shared is Int); println(boxed is Rc<Int>); println(shared is Rc<Int>); println(boxed == shared) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `false`, `false`, `true` and `false`, one per line, and the exit status is 0
+
+#### Scenario: An Int and a Long are different words
+- **WHEN** `fun main() { val i: Any = 7; val l: Any = 7L; println(i is Int); println(i is Long); println(l is Long); println(l is Int); println(i == l) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `false`, `true`, `false` and `false`, one per line, and the exit status is 0
+
+### Requirement: Words Compare as the Values They Hold
+`==` on two words MUST be `true` exactly when both are `null`, or both hold values of one type that are equal: two booleans, characters or integers of the same value; two `Float`s or two `Double`s with the same bits, every NaN counting as one value; two shares whose contents are equal by their type's `==`. Values of different types MUST differ, whatever their values. `!=` MUST be its negation.
+
+#### Scenario: Comparing numbers, characters and null as words
+- **WHEN** `fun same(a: Any?, b: Any?): Boolean = a == b` is declared and `fun main() { println(same(1.5, 1.5)); println(same('a', 'a')); println(same(true, 'a')); println(same(7, 7.0)); println(same(null, null)); println(same(null, false)); val nan = 0.0 / 0.0; println(nan == nan); println(same(nan, nan)); println(0.0 == -0.0); println(same(0.0, -0.0)) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `true`, `false`, `false`, `true`, `false`, `false`, `true`, `true` and `false`, one per line, and the exit status is 0
+
+#### Scenario: Shares compare as words as they compare as shares
+- **WHEN** `struct P { val x: Int, val name: String }` and `fun same(a: Any, b: Any): Boolean = a == b` are declared and `fun main() { println(Rc(P(1, "a")) == Rc(P(1, "a"))); println(same(Rc(P(1, "a")), Rc(P(1, "a")))); println(same(Rc(P(1, "a")), Rc(P(2, "a")))); println(same(Rc(P(1, "a")), Rc(1))) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `true`, `false` and `false`, one per line, and the exit status is 0
+
+#### Scenario: A word compared with a number
+- **WHEN** `fun main() { val x: Any = 1.5; println(x == 1.5); println(x == 2.5); println('c' != x) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `false` and `true`, one per line, and the exit status is 0: each number compared is boxed for the comparison and freed after it
+
+#### Scenario: Floats compare as words by their bits
+- **WHEN** `fun same(a: Any, b: Any): Boolean = a == b` is declared and `fun main() { val nan = 0f / 0f; println(nan == nan); println(same(nan, nan)); println(0f == -0f); println(same(0f, -0f)); println(same(1.5f, 1.5)) }` runs with `--check-allocations`
+- **THEN** stdout is `false`, `true`, `true`, `false` and `false`, one per line, and the exit status is 0
+
+### Requirement: Words Have Kotlin's Hash Codes and Texts
+`hashCode()` of an `Any` MUST be Kotlin's for the value held: 1231 for `true` and 1237 for `false`, the code of a `Char`, an `Int`, `Short` or `Byte` itself, a `Long`'s value folded to 32 bits (`(v xor (v ushr 32)).toInt()`), a `Float`'s bits, a `Double`'s bits folded to 32 bits. Two words that are equal MUST have the same hash. `toString()` MUST be the text `print` writes for a number, character or boolean, and for an object its type's text, by default its name, `@` and its hash in hexadecimal.
+
+#### Scenario: Hash codes and texts of words
+- **WHEN** `fun main() { val xs: List<Any> = listOf(true, false, 'a', 1.5, 7); for (x in xs) println(x.hashCode()); val d: Any = 1.5; println(d.toString() + xs[0].toString() + xs[2].toString()); println("$d") }` runs with `--check-allocations`
+- **THEN** stdout is `1231`, `1237`, `97`, `1073217536`, `7`, `1.5truea` and `1.5`, one per line, and the exit status is 0
+
+#### Scenario: Equal shares have equal hashes
+- **WHEN** `struct P { val x: Int }` is declared and `fun main() { val a: Any = Rc(P(1)); val b: Any = Rc(P(1)); println(a == b); println(a.hashCode() == b.hashCode()); println(a.toString() == b.toString()) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `true` and `true`, one per line, and the exit status is 0
+
+#### Scenario: Hash codes of a Long and a Float
+- **WHEN** `fun main() { val xs: List<Any> = listOf(7L, 8589934593L, -1L, 1.5f, -7); for (x in xs) println(x.hashCode()) }` runs with `--check-allocations`
+- **THEN** stdout is `7`, `3`, `0`, `1069547520` and `-7`, one per line, and the exit status is 0
