@@ -5,9 +5,12 @@
 # compile_timing and runtime_timing assert growth ratios, which do not depend on the machine's
 # speed; a busy machine can still push one over its bound (two shapes of compile_timing failed
 # beside a running test suite and passed alone). app_frame_timing asserts absolute frame
-# budgets set on the reference machine (docs/north-star.md, gate 3): a hosted runner is slower
-# and shared, so a red step here is a number to compare with a local run on a quiet machine,
-# not proof of a regression.
+# budgets set on the reference machine (docs/north-star.md, gate 3). It runs each session ten
+# times and fails only when a target is missed beyond the spread of its runs; a target whose
+# bound lies within that spread is printed as undecided and fails nothing. A hosted runner is
+# slower and shared, and has no instruction counter, so a red step here is still a number to
+# compare with a local run on the reference machine, not proof of a regression: compare the
+# frames' instructions there, which do not depend on the machine's load.
 name: Nightly timing
 
 on:

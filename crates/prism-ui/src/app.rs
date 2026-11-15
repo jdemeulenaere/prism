@@ -170,6 +170,8 @@ fn run_app_from(
     called: Instant,
     element_measurer: HandlerId,
 ) -> UiResult<Counters> {
+    // The thread is the app's UI thread until the app ends ([`crate::platform`]).
+    let _class = crate::platform::user_interactive();
     // Reloads wait for the frame loop's reload point while the app runs, and apply at the
     // program's next call again once it ends, a pending one included (D2 of
     // `compose-hot-reload`).
@@ -332,21 +334,38 @@ impl App {
         }
     }
 
-    /// Runs `f`, which the statistics do not measure: neither its time nor its allocations
-    /// and frees count in the frame or in the live allocations (dumps, edits, waits for
-    /// reloads, and what an event script does for itself).
+    /// Runs `f`, which the statistics do not measure: neither its time, nor what the thread
+    /// used for it, nor its allocations and frees count in the frame or in the live
+    /// allocations (dumps, edits, waits for reloads, pauses, and finding the node a script's
+    /// target names).
     fn unmeasured<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
         let Some(statistics) = self.statistics.take() else {
             return f(self);
         };
         let started = Instant::now();
+        let usage = statistics.usage();
         let (allocations, frees) = thread_counts();
         let result = f(self);
         let mut statistics = statistics;
         let (allocations_after, frees_after) = thread_counts();
         statistics.exclude(allocations_after - allocations, frees_after - frees);
+        statistics.exclude_usage(usage);
         self.excluded += started.elapsed();
         self.statistics = Some(statistics);
+        result
+    }
+
+    /// Runs `f`, whose allocations and frees are not the app's: they count neither in the
+    /// frame nor in the live allocations. Its time, a few nanoseconds, is not taken out, which
+    /// would cost more than it takes (freeing a script's line once it ran).
+    fn uncounted<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let Some(statistics) = self.statistics.as_mut() else {
+            return f();
+        };
+        let (allocations, frees) = thread_counts();
+        let result = f();
+        let (allocations_after, frees_after) = thread_counts();
+        statistics.exclude(allocations_after - allocations, frees_after - frees);
         result
     }
 
@@ -677,7 +696,7 @@ impl App {
         let result = self.run_line(&line);
         // The line's text was allocated for the script, and its free is no free of the app:
         // the live allocations after a frame do not fall with each `click "<text>"`.
-        self.unmeasured(|_| drop(line));
+        self.uncounted(|| drop(line));
         result
     }
 
@@ -713,9 +732,17 @@ impl App {
             }
             ScriptCommand::Resize(width, height) => self.input(HostEvent::Resize(*width, *height)),
             ScriptCommand::Frame => self.handle(HostEvent::Frame)?,
-            // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`).
+            // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`), and
+            // the report says how long it slept (D5 of `frame-measurement`).
             ScriptCommand::Pause(milliseconds) => {
-                self.unmeasured(|_| std::thread::sleep(Duration::from_millis(*milliseconds)))
+                let slept = self.unmeasured(|_| {
+                    let started = Instant::now();
+                    std::thread::sleep(Duration::from_millis(*milliseconds));
+                    started.elapsed()
+                });
+                if let Some(statistics) = self.statistics.as_mut() {
+                    statistics.pause(slept);
+                }
             }
             ScriptCommand::Dump(kind) => self.unmeasured(|app| app.print_dump(*kind)),
             // The session requests the reload, which the loop's reload point applies next
@@ -891,6 +918,46 @@ mod tests {
         })();
         let text = output.borrow().clone();
         (result, text)
+    }
+
+    /// ui: "An app's thread is user-interactive while it runs". The app composes, handles a
+    /// click and presents on a thread of the platform's user-interactive class, and the thread
+    /// has its class of before once the app has ended.
+    #[test]
+    fn an_apps_thread_is_user_interactive_while_it_runs() {
+        use crate::platform::{scheduling_class, USER_INTERACTIVE};
+        // A thread of its own, so that the class of before is a new thread's.
+        std::thread::spawn(|| {
+            let before = scheduling_class();
+            let classes = Rc::new(RefCell::new(Vec::new()));
+            let (composed, clicked) = (classes.clone(), classes.clone());
+            let content = content(move |k| {
+                composed.borrow_mut().push(scheduling_class());
+                let clicked = clicked.clone();
+                button(
+                    k,
+                    10,
+                    "+",
+                    handler("class", move || {
+                        clicked.borrow_mut().push(scheduling_class())
+                    }),
+                );
+            });
+            run_app_with(
+                headless("click \"+\"\nframe"),
+                Box::new(FixedAdvanceMetrics),
+                content,
+            )
+            .unwrap();
+            assert_eq!(*classes.borrow(), [USER_INTERACTIVE, USER_INTERACTIVE]);
+            assert_eq!(scheduling_class(), before);
+            if cfg!(target_os = "macos") {
+                assert_eq!(USER_INTERACTIVE, 0x21);
+                assert_ne!(before, USER_INTERACTIVE);
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

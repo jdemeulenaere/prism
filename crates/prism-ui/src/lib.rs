@@ -40,6 +40,7 @@ pub mod input;
 pub mod layout;
 pub mod modifier;
 pub mod node;
+pub mod platform;
 pub mod properties;
 pub mod runtime;
 pub mod script;
@@ -48,6 +49,7 @@ pub mod statistics;
 pub mod test_support;
 pub mod text;
 pub mod thread;
+pub mod thread_clock;
 pub mod tree;
 
 pub use app::{run_app, App};
