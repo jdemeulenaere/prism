@@ -1,0 +1,12 @@
+// expect: ok
+struct S { val field: Int, val init: Int }
+
+fun init(field: Int): Int = field
+
+fun f(): Int {
+    val constructor = 1
+    val init = constructor
+    return init
+}
+
+fun g(s: &S, class: Int): Int = s.field + s.init + class

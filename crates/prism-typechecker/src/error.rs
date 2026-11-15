@@ -72,6 +72,17 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4044: A class or member declaration that breaks a rule of its form (D23 of
+    /// `classes`): an initializer on a property without a backing field, a setter on a `val`,
+    /// a setter more visible than its property, a secondary constructor that does not
+    /// delegate, a delegation cycle, a member that hides a member of `Any`, a drop or clone
+    /// hook for a class, a receiver mode on an extension of a class.
+    InvalidClassDeclaration {
+        message: String,
+        help: Option<String>,
+        span: Span,
+    },
+
     /// E4001: An annotation whose name is neither `Composable`, one the compiler ignores nor
     /// one of the library's (D8 of `kotlin-spellings`).
     UnresolvedAnnotation { name: String, span: Span },
@@ -788,6 +799,7 @@ impl TypeError {
             TypeError::NotAConstant { .. } => "E4038",
             TypeError::InvalidTypeTest { .. } => "E4039",
             TypeError::SmartCastImpossible { .. } => "E4040",
+            TypeError::InvalidClassDeclaration { .. } => "E4044",
             TypeError::IncrementMismatch { .. } => "E4002",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
@@ -858,6 +870,7 @@ impl TypeError {
             TypeError::NotAConstant { span, .. } => *span,
             TypeError::InvalidTypeTest { span, .. } => *span,
             TypeError::SmartCastImpossible { span, .. } => *span,
+            TypeError::InvalidClassDeclaration { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
@@ -931,6 +944,7 @@ impl TypeError {
                 format!("unresolved annotation '@{}'", name)
             }
             TypeError::NotAConstant { message, .. } => message.clone(),
+            TypeError::InvalidClassDeclaration { message, .. } => message.clone(),
             TypeError::InvalidTypeTest {
                 operator, reason, ..
             } => match reason {

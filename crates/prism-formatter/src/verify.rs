@@ -150,6 +150,7 @@ fn erase_declaration(declaration: &mut Declaration) {
             }
             erase_expression(&mut variable.initializer);
         }
+        Declaration::Class(class) => erase_class(class),
         Declaration::ExtensionProperty(property) => {
             erase(&mut property.span);
             if let Some(library) = &mut property.library {
@@ -178,6 +179,97 @@ fn erase_declaration(declaration: &mut Declaration) {
                     FunctionBody::Expr(expression) => erase_expression(expression),
                 }
             }
+        }
+    }
+}
+
+fn erase_function_body(body: &mut FunctionBody) {
+    match body {
+        FunctionBody::Block(block) => erase_block(block),
+        FunctionBody::Expr(expression) => erase_expression(expression),
+    }
+}
+
+fn erase_parameter(parameter: &mut Param) {
+    erase(&mut parameter.span);
+    erase_annotations(&mut parameter.annotations);
+    erase_type(&mut parameter.ty);
+    if let Some(default) = &mut parameter.default_value {
+        erase_expression(default);
+    }
+}
+
+/// Erases the spans of a class, of its members and of the classes nested in it.
+fn erase_class(class: &mut ClassDecl) {
+    erase(&mut class.span);
+    erase(&mut class.name_span);
+    erase_annotations(&mut class.annotations);
+    if let Some(constructor) = &mut class.constructor {
+        erase(&mut constructor.span);
+        for parameter in &mut constructor.params {
+            erase(&mut parameter.span);
+            erase_parameter(&mut parameter.param);
+        }
+    }
+    for member in &mut class.members {
+        match member {
+            ClassMember::Property(property) => {
+                erase(&mut property.span);
+                erase(&mut property.name_span);
+                erase_annotations(&mut property.annotations);
+                if let Some(ty) = &mut property.ty {
+                    erase_type(ty);
+                }
+                if let Some(initializer) = &mut property.initializer {
+                    erase_expression(initializer);
+                }
+                if let Some(getter) = &mut property.getter {
+                    erase(&mut getter.span);
+                    erase_annotations(&mut getter.annotations);
+                    erase_function_body(&mut getter.body);
+                }
+                if let Some(clause) = &mut property.setter {
+                    erase(&mut clause.span);
+                    if let Some(setter) = &mut clause.setter {
+                        erase(&mut setter.span);
+                        erase_annotations(&mut setter.annotations);
+                        erase(&mut setter.parameter_span);
+                        if let Some(ty) = &mut setter.parameter_type {
+                            erase_type(ty);
+                        }
+                        erase_function_body(&mut setter.body);
+                    }
+                }
+            }
+            ClassMember::Init(init) => {
+                erase(&mut init.span);
+                erase_block(&mut init.block);
+            }
+            ClassMember::Function(member) => {
+                let mut declaration = Declaration::Function(member.function.clone());
+                erase_declaration(&mut declaration);
+                if let Declaration::Function(function) = declaration {
+                    member.function = function;
+                }
+            }
+            ClassMember::Constructor(constructor) => {
+                erase(&mut constructor.span);
+                erase_annotations(&mut constructor.annotations);
+                for parameter in &mut constructor.params {
+                    erase_parameter(parameter);
+                }
+                if let Some((arguments, span)) = &mut constructor.delegation {
+                    erase(span);
+                    for argument in arguments {
+                        erase(&mut argument.span);
+                        erase_expression(&mut argument.value);
+                    }
+                }
+                if let Some(body) = &mut constructor.body {
+                    erase_block(body);
+                }
+            }
+            ClassMember::Class(nested) => erase_class(nested),
         }
     }
 }

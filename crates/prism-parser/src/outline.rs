@@ -127,6 +127,13 @@ fn outlined(declaration: &Declaration) -> OutlinedDeclaration {
             context: None,
             visibility: property.visibility,
         },
+        Declaration::Class(class) => OutlinedDeclaration {
+            name: class.name.clone(),
+            kind: OutlineKind::Type,
+            receiver: None,
+            context: None,
+            visibility: class.visibility,
+        },
     }
 }
 
@@ -261,6 +268,9 @@ pub fn parse_source_with_outline(source: &str) -> Result<OutlinedSource, ParseEr
     })
 }
 
+/// The word that starts a class declaration where a declaration may start (D1 of `classes`).
+const CLASS: &str = "class";
+
 /// The words that are modifiers of a declaration only where one may start.
 fn is_modifier_word(word: &str) -> bool {
     matches!(
@@ -334,6 +344,10 @@ impl Scanner<'_> {
             | TokenKind::Compose
             | TokenKind::Mut => true,
             TokenKind::Ident(word) if word == "context" => self.kind(at + 1) == &TokenKind::LParen,
+            // `class Name` (D1 of `classes`): the word is a name everywhere else.
+            TokenKind::Ident(word) if word == CLASS => {
+                matches!(self.kind(at + 1), TokenKind::Ident(_))
+            }
             TokenKind::Ident(word) => is_modifier_word(word),
             _ => false,
         }
@@ -556,6 +570,21 @@ impl Scanner<'_> {
             TokenKind::Struct | TokenKind::Enum => {
                 self.at += 1;
                 (OutlineKind::Type, None, self.ident("a type name")?)
+            }
+            TokenKind::Ident(word) if word == CLASS => {
+                self.at += 1;
+                let name = self.ident("a class name")?;
+                // `private constructor(...)`: the visibility is the constructor's and starts
+                // no declaration.
+                let visibility = matches!(
+                    self.kind(self.at),
+                    TokenKind::Public | TokenKind::Private | TokenKind::Package
+                ) || matches!(self.kind(self.at), TokenKind::Ident(word) if word == "internal");
+                let word = self.at + usize::from(visibility);
+                if matches!(self.kind(word), TokenKind::Ident(word) if word == "constructor") {
+                    self.at = word + 1;
+                }
+                (OutlineKind::Type, None, name)
             }
             other => {
                 return Err(self.error(

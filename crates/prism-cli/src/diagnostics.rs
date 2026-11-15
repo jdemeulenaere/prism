@@ -503,6 +503,11 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             };
             out.push_str(&format!("   = help: {}\n", help));
         }
+        TypeError::InvalidClassDeclaration {
+            help: Some(help), ..
+        } => {
+            out.push_str(&format!("   = help: {}\n", help));
+        }
         TypeError::NotAConstant { .. } => {
             out.push_str("   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else\n");
         }

@@ -1382,7 +1382,7 @@ impl FileAbi {
                 Declaration::Struct(s) => &s.type_parameters[..],
                 Declaration::Enum(e) => &e.type_parameters[..],
                 Declaration::ExtensionProperty(p) => &p.type_parameters[..],
-                Declaration::Var(_) => &[],
+                Declaration::Var(_) | Declaration::Class(_) => &[],
             }
             .iter()
             .map(|p| p.name.as_str())
@@ -1533,6 +1533,8 @@ impl FileAbi {
                     });
                 }
 
+                // A class has no ABI entry yet (`classes`, task 2.5).
+                Declaration::Class(_) => {}
                 Declaration::Var(v) => {
                     let ty = match &v.ty {
                         Some(t) => lower(t),

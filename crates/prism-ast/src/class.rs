@@ -1,0 +1,307 @@
+//! Class declarations (D1 of `classes`): Kotlin's `class`, with a primary constructor, member
+//! properties and their accessors, `init` blocks, member functions, secondary constructors and
+//! nested classes.
+//!
+//! A member function, a written getter and a written setter are checked and compiled as
+//! functions whose receiver is the class ([`ClassDecl::member_function`],
+//! [`ClassDecl::getter_function`], [`ClassDecl::setter_function`]), as the accessors of an
+//! extension property are.
+
+use crate::decl::{
+    Annotation, FunctionDecl, Getter, Param, Receiver, ReceiverMode, Setter, Visibility,
+    SETTER_SUFFIX,
+};
+use crate::expr::{CallArg, Expr};
+use crate::span::Span;
+use crate::statement::Block;
+use crate::types::{ParameterKind, Type};
+
+/// A class declaration: `class Todo(val id: Int, var title: String) { ... }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClassDecl {
+    /// The annotations written before the declaration, in order.
+    pub annotations: Vec<Annotation>,
+    /// The visibility the class has: the one written, or the default of the place it is
+    /// declared at (a top-level declaration's, or `public` for a nested class).
+    pub visibility: Visibility,
+    /// Whether a visibility modifier is written before `class`.
+    pub visibility_written: bool,
+    /// The name as written (`Inner`).
+    pub name: String,
+    /// The name with the enclosing classes' (`Outer.Inner`), which names the class outside
+    /// the body of the class that declares it (D15 of `classes`).
+    pub qualified_name: String,
+    /// The span of the name, where diagnostics about the declaration as a whole point.
+    pub name_span: Span,
+    /// The primary constructor, when a parameter list is written. A class without one and
+    /// without a secondary constructor has a constructor without parameters.
+    pub constructor: Option<PrimaryConstructor>,
+    /// Whether a body in braces is written, empty or not.
+    pub has_body: bool,
+    pub members: Vec<ClassMember>,
+    pub span: Span,
+}
+
+/// The primary constructor of a class: `private constructor(val id: Int, title: String)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PrimaryConstructor {
+    /// The visibility written before `constructor`.
+    pub visibility: Option<Visibility>,
+    /// Whether the word `constructor` is written before the parameter list.
+    pub has_keyword: bool,
+    pub params: Vec<ConstructorParam>,
+    /// From the visibility or `constructor`, when written, to the closing `)`.
+    pub span: Span,
+}
+
+/// What `val` or `var` before a constructor parameter makes of it: a property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PropertyModifier {
+    pub is_var: bool,
+    /// The visibility written before `val` or `var`.
+    pub visibility: Option<Visibility>,
+}
+
+/// A parameter of a primary constructor: a function parameter, and a property when `val` or
+/// `var` is written before it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConstructorParam {
+    pub property: Option<PropertyModifier>,
+    pub param: Param,
+    /// From the visibility or `val`/`var`, when written, to the end of the parameter.
+    pub span: Span,
+}
+
+/// A member of a class body.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[allow(clippy::large_enum_variant)]
+pub enum ClassMember {
+    Property(PropertyDecl),
+    Init(InitBlock),
+    Function(MemberFunction),
+    Constructor(SecondaryConstructor),
+    Class(ClassDecl),
+}
+
+impl ClassMember {
+    pub fn span(&self) -> Span {
+        match self {
+            ClassMember::Property(property) => property.span,
+            ClassMember::Init(init) => init.span,
+            ClassMember::Function(function) => function.function.span,
+            ClassMember::Constructor(constructor) => constructor.span,
+            ClassMember::Class(class) => class.span,
+        }
+    }
+}
+
+/// An initializer block: `init { ... }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InitBlock {
+    pub block: Block,
+    /// From `init` to the closing brace.
+    pub span: Span,
+}
+
+/// A member function. Its declaration is a function without a receiver, whose visibility is
+/// the one written or `public`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MemberFunction {
+    /// Whether a visibility modifier is written.
+    pub visibility_written: bool,
+    pub function: FunctionDecl,
+}
+
+/// A member property: `private var filter: Int = 0`, with its accessors.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PropertyDecl {
+    /// The annotations written before the property, in order.
+    pub annotations: Vec<Annotation>,
+    /// The visibility written; an unmarked property is visible wherever its class is.
+    pub visibility: Option<Visibility>,
+    pub is_var: bool,
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<Type>,
+    pub initializer: Option<Expr>,
+    /// The written getter, `get() = expression` or `get() { ... }`.
+    pub getter: Option<Getter>,
+    /// The written setter, or the default one with a visibility (`private set`).
+    pub setter: Option<PropertySetter>,
+    /// Whether the getter is written before the setter, for the formatter.
+    pub getter_first: bool,
+    /// Whether a written accessor names `field`, the backing field (D11 of `classes`).
+    pub uses_field: bool,
+    /// From the visibility or `val`/`var` to the end of the last accessor.
+    pub span: Span,
+}
+
+/// The setter clause of a member property: `private set`, or `set(value) { ... }` with an
+/// optional visibility.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PropertySetter {
+    /// The visibility written before `set`.
+    pub visibility: Option<Visibility>,
+    /// The written setter; `None` for the default one, `private set`.
+    pub setter: Option<Setter>,
+    pub span: Span,
+}
+
+/// A secondary constructor: `constructor(n: Int) : this(n, n) { ... }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SecondaryConstructor {
+    /// The annotations written before the constructor, in order.
+    pub annotations: Vec<Annotation>,
+    /// The visibility written before `constructor`.
+    pub visibility: Option<Visibility>,
+    pub params: Vec<Param>,
+    /// The arguments of `: this(...)`, with the span from `this` to the closing `)`.
+    pub delegation: Option<(Vec<CallArg>, Span)>,
+    pub body: Option<Block>,
+    pub span: Span,
+}
+
+impl PropertyDecl {
+    /// Whether the property takes room in its object (D11 of `classes`): one of its accessors
+    /// is the default one, or a written accessor names `field`.
+    pub fn is_stored(&self) -> bool {
+        let default_accessor =
+            self.getter.is_none() || (self.is_var && self.written_setter().is_none());
+        default_accessor || self.uses_field
+    }
+
+    /// Whether neither accessor is written (D11 of `classes`).
+    pub fn has_default_accessors(&self) -> bool {
+        self.getter.is_none() && self.written_setter().is_none()
+    }
+
+    /// The written setter, if there is one.
+    pub fn written_setter(&self) -> Option<&Setter> {
+        self.setter.as_ref().and_then(|s| s.setter.as_ref())
+    }
+
+    /// The visibility of assignments: the setter's when written, else the property's.
+    pub fn setter_visibility(&self) -> Option<Visibility> {
+        self.setter
+            .as_ref()
+            .and_then(|setter| setter.visibility)
+            .or(self.visibility)
+    }
+}
+
+impl ClassDecl {
+    /// The type of the class as written from anywhere in its file: its qualified name.
+    pub fn receiver_type(&self, span: Span) -> Type {
+        Type::named(self.qualified_name.clone(), span)
+    }
+
+    fn receiver(&self, span: Span) -> Option<Box<Receiver>> {
+        Some(Box::new(Receiver {
+            ty: self.receiver_type(span),
+            // A class receiver is the object, passed by value (D5 of `classes`).
+            mode: ReceiverMode::Consuming,
+            span,
+        }))
+    }
+
+    /// The member function `member` as the function it is checked and compiled as: the same
+    /// declaration with the class as its receiver.
+    pub fn member_function(&self, member: &MemberFunction) -> FunctionDecl {
+        let mut function = member.function.clone();
+        function.receiver = self.receiver(self.name_span);
+        function
+    }
+
+    /// The written getter of `property` as a function named like the property, with the class
+    /// as its receiver, no parameter and the property's type as its result, when written.
+    pub fn getter_function(&self, property: &PropertyDecl) -> Option<FunctionDecl> {
+        let getter = property.getter.as_ref()?;
+        Some(FunctionDecl {
+            annotations: getter.annotations.clone(),
+            context: None,
+            visibility: property.visibility.unwrap_or(Visibility::Public),
+            is_compose: getter.is_compose,
+            is_operator: false,
+            receiver: self.receiver(self.name_span),
+            name: property.name.clone(),
+            type_parameters: Vec::new(),
+            params: Vec::new(),
+            return_type: property.ty.clone(),
+            body: Some(getter.body.clone()),
+            library: None,
+            span: property.span,
+        })
+    }
+
+    /// The written setter of `property` as a function named like the property with
+    /// [`SETTER_SUFFIX`], with the class as its receiver, one parameter of the property's type
+    /// `ty` and a `Unit` result.
+    pub fn setter_function(&self, property: &PropertyDecl, ty: &Type) -> Option<FunctionDecl> {
+        let setter = property.written_setter()?;
+        let mut parameter_type = ty.clone();
+        parameter_type.span = setter.parameter_span;
+        Some(FunctionDecl {
+            annotations: setter.annotations.clone(),
+            context: None,
+            visibility: property.setter_visibility().unwrap_or(Visibility::Public),
+            is_compose: false,
+            is_operator: false,
+            receiver: self.receiver(self.name_span),
+            name: format!("{}{}", property.name, SETTER_SUFFIX),
+            type_parameters: Vec::new(),
+            params: vec![Param {
+                annotations: Vec::new(),
+                name: setter.parameter.clone(),
+                ty: parameter_type,
+                kind: ParameterKind::Plain,
+                default_value: None,
+                is_vararg: false,
+                span: setter.parameter_span,
+            }],
+            return_type: Some(Type::unit(setter.span)),
+            body: Some(setter.body.clone()),
+            library: None,
+            span: setter.span,
+        })
+    }
+
+    /// The class and the classes nested in it, at any depth, outermost first.
+    pub fn with_nested(&self) -> Vec<&ClassDecl> {
+        let mut classes = vec![self];
+        let mut next = 0;
+        while next < classes.len() {
+            let class = classes[next];
+            next += 1;
+            for member in &class.members {
+                if let ClassMember::Class(nested) = member {
+                    classes.push(nested);
+                }
+            }
+        }
+        classes
+    }
+
+    /// The member properties of the class body, in declaration order.
+    pub fn properties(&self) -> impl Iterator<Item = &PropertyDecl> {
+        self.members.iter().filter_map(|member| match member {
+            ClassMember::Property(property) => Some(property),
+            _ => None,
+        })
+    }
+
+    /// The member functions of the class body, in declaration order.
+    pub fn functions(&self) -> impl Iterator<Item = &MemberFunction> {
+        self.members.iter().filter_map(|member| match member {
+            ClassMember::Function(function) => Some(function),
+            _ => None,
+        })
+    }
+
+    /// The secondary constructors of the class body, in declaration order.
+    pub fn secondary_constructors(&self) -> impl Iterator<Item = &SecondaryConstructor> {
+        self.members.iter().filter_map(|member| match member {
+            ClassMember::Constructor(constructor) => Some(constructor),
+            _ => None,
+        })
+    }
+}

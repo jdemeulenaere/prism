@@ -1,0 +1,8 @@
+class Model {
+    var filter:Int=0
+    private   set
+    val left :Int get( )=total-done
+    var name:String=""
+    get( )=field
+    set( value ){ field=value }
+}

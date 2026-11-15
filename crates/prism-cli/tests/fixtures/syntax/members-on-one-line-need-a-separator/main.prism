@@ -1,0 +1,2 @@
+// expect: E2001
+class P { val x: Int = 1 val y: Int = 2 }

@@ -17,6 +17,19 @@ What the code does today, where this packet touches it:
 - **Hot reload.** A slot records the contract of its code, built from type fingerprints, which are structural: a struct's covers its fields. Code with another contract gets a new slot, and code compiled before keeps the old one, so old values stay with old code. That works because every unit that mentions a struct is rechecked and regenerated when the struct changes.
 - **Measured for this design** (release `prism` of 2026-11-15 01:58, the reference machine at 91% idle, best of 5 runs of 300 million iterations; programs in the proposer's scratch directory, to be rebuilt as `class_timing`): a loop reading a field through a share costs the same as the empty loop (172 ms each); the same read through a getter declared in another file costs 396 ms, 0.75 ns more per read; a read whose position is loaded from a list through two bounds checks, an upper bound for an offset loaded from memory, costs 277 ms, 0.35 ns more.
 
+## Reconciliation
+
+**2026-11-15, the first task of the apply**, against `main` at `28a9f250` (`uniform-words` archived with its review; `packages-and-imports` and `smart-casts` applied and under review; `overloads`, `public-by-default` and `numeric-tower` not landed).
+
+- **Codes.** `E4041` is `overloads`', and `public-by-default`, which lands first, takes `E4042` for `TypeNotWritten`. This packet therefore takes `E4043` for `PropertyNotInitialized`, keeps `E4044` for `InvalidClassDeclaration`, and its error for a member used from another file without a written type is `public-by-default`'s `TypeNotWritten`, `E4042`, not a code of its own. The artifacts are renumbered (the two codes swapped). Whichever of the two packets reaches group 10 or its own tasks second finds `TypeError::TypeNotWritten` already there and extends it.
+- **Delta specs.** Every block is ADDED but one REMOVED requirement (`extension-functions`, "Only the Innermost Receiver Is Implicit"), which the main spec still holds under that name. No requirement this packet adds exists in a main spec or in a delta of `overloads`, `public-by-default`, `numeric-tower`, `smart-casts` or `packages-and-imports`. `openspec validate classes --strict` is clean.
+- **`uniform-words` as archived.** Its review made `e as? T` a conversion when it cannot fail (R3), so `t as? Todo` on a `Todo` is one here too, and gave the runtime's entry points a path that reaches the program thread's cache without a call (R4): an object constructed and dropped costs 2.6 ns, not the 3.34 ns D12 quotes, and a box 2.3 ns. D12's and D24's targets are differences against `Rc(struct)` and stand. Its R7 lists what is different from Kotlin for shares: the default text of a share is its type's name and a hash of the type; D16 keeps the identity hash for classes, which is one more runtime entry (`prism_rt_object_identity_hash`), and finds the members of `Any` on a class value, which R7 item 6 says no other type has yet.
+- **Bit 3 of `TypeDescriptor::flags`** is free: bits 0 and 1 are `NO_CYCLE_FLAG` and `BOX_FLAG`, bit 2 is reserved by `uniform-words` D12.
+- **Files and functions.** Every function the tasks name exists under that name on `main`; the type checker is split as `crates/prism-typechecker/README.md` says, and the tasks already name its modules. Two differences: the body of a secondary and of a primary constructor is built in `checker/classes.rs`, not in `bodies.rs`; and member functions, getters and setters are checked as the functions `ClassDecl::member_function`, `getter_function` and `setter_function` build (`crates/prism-ast/src/class.rs`), as the accessors of an extension property already are, with the class as a by-value receiver (`ReceiverMode::Consuming`, which no source can write on a class). That is D5 in the terms the checker has, and it puts a member's symbol, slot and default generators where an extension's are.
+- **`smart-casts`** wants the "stored and final" flag of class properties: the ABI entry keeps `default_accessors` per property as D17 says, and group 8.4 reads it.
+- **`overloads` has not landed** (task 1.2): group 9 waits, and until then two members or two constructors of one name are `E4010` (D9). **`public-by-default` has not landed**: group 10.1 adds `TypeNotWritten` with its code if it still has not by then.
+- **Fixtures of group 2.** The parse-only scenarios of the `syntax` delta that declare a class are covered by `crates/prism-parser/tests/class_tests.rs` in group 2 and get their `prism check` fixtures in group 4, when a class checks; the rejected forms and "The words as names" have fixtures from group 2. The Rust test of task 2.5 is not written: the stub it would pin lives for one commit.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -233,8 +246,8 @@ Rejected: **construction in place at the call** (as a struct's): the caller woul
 
 **The pass.** One forward pass over each class body, in the order construction runs it (constructor properties, then initializers and `init` blocks as written, then each constructor body), over a bit set of stored properties:
 
-- a property that is not initialized on every path to the end of construction is `E4042`, at the property;
-- a direct read of a property (`name` or `this.name`) in an initializer or `init` block before it is definitely initialized is `E4042`, at the read, as Kotlin's "must be initialized";
+- a property that is not initialized on every path to the end of construction is `E4043`, at the property;
+- a direct read of a property (`name` or `this.name`) in an initializer or `init` block before it is definitely initialized is `E4043`, at the read, as Kotlin's "must be initialized";
 - an assignment to a `val` that is already or possibly initialized is `E4003`;
 - a direct read after the property is definitely initialized carries no check;
 - the first write of a property, where the pass proves it is the first, stores without dropping an old value; any other write is an ordinary assignment, whose drop of a `null` old value does nothing;
@@ -253,7 +266,7 @@ Rejected:
 
 A member takes the visibility words of declarations. Unmarked, it is visible wherever its class is, as an unmarked struct field is; that is Kotlin's public member, whatever `public-by-default` later does to top-level declarations. `private` is Kotlin's: visible in the class body, its nested classes and the lambdas written there, and nowhere else in the file. A constructor's visibility is written before `constructor`. A use where the member is not visible is `E4007`.
 
-**The written-type rule, for members.** A member's type is written when its text gives it: a written property or return type, `Unit` for a block body, the type of a literal initializer. Any other member (`val items = mutableStateListOf<Todo>()`, `fun count() = items.size`) is inferred in Phase 2, is usable in its file, and is in the ABI by name only. A use from another file is `E4043`, quoting the declaration with the text to write. This is `surface.md` section 4 applied to members now, because today's rule (an exported declaration without a written type is an error where it is declared) would reject most property declarations of a Kotlin class. `public-by-default` extends the same error to top-level declarations.
+**The written-type rule, for members.** A member's type is written when its text gives it: a written property or return type, `Unit` for a block body, the type of a literal initializer. Any other member (`val items = mutableStateListOf<Todo>()`, `fun count() = items.size`) is inferred in Phase 2, is usable in its file, and is in the ABI by name only. A use from another file is `E4042`, quoting the declaration with the text to write. This is `surface.md` section 4 applied to members now, because today's rule (an exported declaration without a written type is an error where it is declared) would reject most property declarations of a Kotlin class. `public-by-default` extends the same error to top-level declarations.
 
 **Compile-time cost.** None: Phase 1 reads the member's own text.
 
@@ -340,8 +353,8 @@ A leaked object of a class is a line `  <module>::<Class>, created at <file>:<li
 
 New codes, the next free of the type checker's range when this was written (`E4041` is `overloads`'); the first task re-checks.
 
-- `E4042` `PropertyNotInitialized`: a stored property that no path of construction initializes, or a direct read of a property in an initializer or `init` block before it is initialized.
-- `E4043` `TypeNotWritten`: a member used from another file whose declaration does not write its type. Help quotes the declaration with the text to add.
+- `E4043` `PropertyNotInitialized`: a stored property that no path of construction initializes, or a direct read of a property in an initializer or `init` block before it is initialized.
+- `E4042` `TypeNotWritten`: a member used from another file whose declaration does not write its type. Help quotes the declaration with the text to add.
 - `E4044` `InvalidClassDeclaration`: a class or member declaration that breaks a rule of its form: an initializer on a computed property, a setter on a `val`, a setter more visible than its property, a secondary constructor that does not delegate to the primary one, a delegation cycle, a member that hides a member of `Any`, a drop or clone hook for a class, `mut fun` or `consuming fun` with a class receiver.
 
 Existing codes gain cases: `E4003` (a `val` property assigned outside its initialization, a hidden setter), `E4007` (a member that is not visible), `E4010` (two members of one name, an extension named like a visible member), `E2001` (the forms D1 rejects). `E4017`, `E4028`, `E4037`, `E5001` and `E5004` get a sentence saying what they no longer cover.

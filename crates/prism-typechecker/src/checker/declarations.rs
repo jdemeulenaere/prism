@@ -338,6 +338,7 @@ impl TypeChecker {
                 Declaration::Struct(s) => (&s.name, s.span),
                 Declaration::Enum(e) => (&e.name, e.span),
                 Declaration::Var(v) => (&v.name, v.span),
+                Declaration::Class(c) => (&c.name, c.span),
                 Declaration::Function(_) | Declaration::ExtensionProperty(_) => continue,
             };
             if name == HEAP || name == LIST || name == RC || name == "Any" {
@@ -531,6 +532,14 @@ impl TypeChecker {
                             self.errors.push(err);
                         }
                     }
+                }
+                // Classes are not checked yet (`classes`, task 2.5).
+                Declaration::Class(c) => {
+                    self.errors.push(TypeError::InvalidClassDeclaration {
+                        message: format!("class '{}': classes are not checked yet", c.name),
+                        help: None,
+                        span: c.name_span,
+                    });
                 }
                 // Extensions are registered once every struct's fields are known (below).
                 Declaration::Function(f) if f.receiver.is_some() => {}

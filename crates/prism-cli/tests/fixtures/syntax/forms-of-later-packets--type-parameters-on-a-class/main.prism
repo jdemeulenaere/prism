@@ -1,0 +1,2 @@
+// expect: E2001
+class Box<T>(val value: T)

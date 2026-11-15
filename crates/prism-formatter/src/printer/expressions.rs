@@ -11,7 +11,7 @@ fn precedence(operator: BinaryOp) -> u8 {
     match operator {
         BinaryOp::Or => 2,
         BinaryOp::And => 3,
-        BinaryOp::Eq | BinaryOp::NotEq => 4,
+        BinaryOp::Eq | BinaryOp::NotEq | BinaryOp::Identical | BinaryOp::NotIdentical => 4,
         BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq => COMPARISON,
         BinaryOp::In | BinaryOp::NotIn => MEMBERSHIP,
         BinaryOp::Elvis => 7,

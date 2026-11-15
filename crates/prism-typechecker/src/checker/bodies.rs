@@ -211,6 +211,7 @@ impl TypeChecker {
                         items.push(item);
                     }
                 }
+                Declaration::Class(_) => {}
                 // A getter is a function item; an intrinsic property has no code: its reads
                 // are lowered where they are.
                 Declaration::ExtensionProperty(p) => {

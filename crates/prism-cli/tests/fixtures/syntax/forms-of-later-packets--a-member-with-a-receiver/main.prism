@@ -1,0 +1,2 @@
+// expect: E2001
+class E { fun Int.twice(): Int = this * 2 }

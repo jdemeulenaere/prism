@@ -20,6 +20,7 @@
 //! a written break ([`Printer::breaks_before`], D14): both runs then build the same document.
 
 mod annotations;
+mod classes;
 pub(crate) mod declarations;
 mod expressions;
 mod statements;

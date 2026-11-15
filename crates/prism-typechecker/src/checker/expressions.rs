@@ -781,6 +781,29 @@ impl TypeChecker {
             | BinaryOp::Gt
             | BinaryOp::GtEq => self.infer_operator_binary(op, left, right, span),
 
+            // Identity is for class values, which the checker does not know yet (D16 of
+            // `classes`).
+            BinaryOp::Identical | BinaryOp::NotIdentical => {
+                let left_id = self.infer_operand(left);
+                let right_id = self.infer_operand(right);
+                let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
+                if left_ty != Type::Error && right_ty != Type::Error {
+                    self.errors.push(TypeError::TypeMismatch {
+                        expected: left_ty,
+                        found: right_ty,
+                        span,
+                        help: Some(format!(
+                            "'{}' compares identities, which only objects have; compare values with '{} {} {}'",
+                            op.as_str(),
+                            left,
+                            if op == BinaryOp::Identical { "==" } else { "!=" },
+                            right
+                        )),
+                    });
+                }
+                self.error_node(vec![left_id, right_id], span)
+            }
+
             BinaryOp::Eq | BinaryOp::NotEq => {
                 // An operand compared with `null` is read at its declared type, so that a test
                 // of a path already narrowed is the test it is in Kotlin (D15 of
@@ -1387,6 +1410,8 @@ pub(super) fn binary_operator(op: BinaryOp) -> BinaryOperator {
         BinaryOp::LtEq => BinaryOperator::LessOrEqual,
         BinaryOp::Gt => BinaryOperator::Greater,
         BinaryOp::GtEq => BinaryOperator::GreaterOrEqual,
+        BinaryOp::Identical => BinaryOperator::Equal,
+        BinaryOp::NotIdentical => BinaryOperator::NotEqual,
         BinaryOp::And
         | BinaryOp::Or
         | BinaryOp::Elvis
