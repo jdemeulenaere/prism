@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+// watch: edits
+// Two properties of one type change places: every offset and storage type is what it was,
+// but `x` is now where `y` was. The object made before the edit is not read by the new code.
+import /prism/core
+
+class Model {
+    var y: Int = 20
+    var x: Int = 10
+}
+
+fun show(m: Model) {
+    println("${m.x} ${m.y}")
+}
+
+fun main() {
+    val m = Model()
+    show(m)
+    m.x = 11
+    show(m)
+}

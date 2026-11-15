@@ -615,9 +615,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
 
     /// The layout of each class the unit's file declares, in class order (D18 and D19 of
     /// `classes`): the offset of each stored property by name, and the layout fingerprint,
-    /// over the size and alignment of the contents and the offset and type fingerprint of
-    /// each stored property in storage order. Names are not part of it: renaming a property
-    /// moves nothing.
+    /// over the size and alignment of the contents and the name, the mutability, the offset
+    /// and the type fingerprint of each stored property in storage order. The name and the
+    /// mutability are part of it, as they are of a struct's type fingerprint: two properties
+    /// of one type that swap their names swap what every offset cell holds, and a `val` made
+    /// a `var` is assigned by new code while code that is still running reads it in place,
+    /// unguarded. Neither may be applied to a program that holds objects (D20).
     fn class_layouts(&mut self) -> Result<Vec<ClassLayout>, BackendError> {
         let mut layouts = Vec::new();
         let classes: Vec<NominalId> = self
@@ -657,7 +660,14 @@ impl<'m, M: Module> UnitContext<'m, M> {
             hasher.write_u64(u64::from(layout.align));
             hasher.write_u64(fields.len() as u64);
             let mut offsets = Vec::with_capacity(fields.len());
+            let declared = self.file.types.struct_fields(&id).unwrap_or(&[]);
             for field in fields {
+                let is_var = declared
+                    .iter()
+                    .find(|(name, _, _)| *name == field.name)
+                    .is_some_and(|(_, is_var, _)| *is_var);
+                hasher.write_str(&field.name);
+                hasher.write_u8(u8::from(is_var));
                 hasher.write_u64(u64::from(field.offset));
                 hasher.write_bytes(&self.fingerprints.fingerprint(&field.ty).0);
                 offsets.push((field.name.clone(), field.offset));

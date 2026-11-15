@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// watch: edits
+// A renamed property is another property: the object made before the edit has none of that
+// name.
+import /prism/core
+
+class Model {
+    var count: Int = 7
+}
+
+fun main() {
+    val m = Model()
+    println(m.count)
+    println(m.count)
+}
