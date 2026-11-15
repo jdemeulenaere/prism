@@ -81,3 +81,10 @@ jobs:
       - name: Class programs against their translations
         if: always()
         run: PRISM_FUZZ_SECONDS=600 cargo test --release -p prism-cli --test class_programs class_programs_behave -- --nocapture
+
+      # The construction generator of `classes`: early reads through members, lambdas and
+      # other references, against the output the generator computes. A failure prints its
+      # seed, which `PRISM_FUZZ_ONE_CONSTRUCTION=<seed>` reproduces.
+      - name: Class construction programs against their computed output
+        if: always()
+        run: PRISM_FUZZ_SECONDS=300 cargo test --release -p prism-cli --test class_programs construction_programs -- --nocapture
