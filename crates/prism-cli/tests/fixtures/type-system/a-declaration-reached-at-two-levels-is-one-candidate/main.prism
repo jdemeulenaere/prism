@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+enum Option<T> { Some(T), None }
+fun main() {
+    val xs: List<Option<Int>> = listOf(Option.None, Option.Some(1))
+    println(xs.size)
+    println(listOf("a", "bc").map { s -> s.length }.size)
+}

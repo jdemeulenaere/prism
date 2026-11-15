@@ -155,6 +155,14 @@ impl Extension {
     }
 }
 
+/// Whether `a` and `b`, extensions one module gives for one receiver and name, are one
+/// declaration: of one context, both properties or neither, with equal parameter types.
+fn same_extension(a: &Extension, b: &Extension) -> bool {
+    a.context == b.context
+        && a.property == b.property
+        && (a.property || a.symbol.same_parameter_types(&b.symbol))
+}
+
 /// What extensions are keyed by: the type constructor of their receiver, without type arguments
 /// (D10 of `generics`), so `fun Box<Int>.sum()` and `fun <T> Box<T>.sum()` share a key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -251,31 +259,73 @@ impl TypeChecker {
     /// that the call's arguments choose (D8 and D9 of `overloads`). The first layer decides
     /// a missing context, as for any name.
     fn overloaded_lookup(&self, key: &(ReceiverKey, String)) -> ExtensionLookup {
-        let mut count = 0;
-        let mut single = None;
-        for (_, extensions, own) in self.extension_layers(key) {
+        // A property is read by name alone, and a missing context is the first layer's to
+        // report: that layer decides, as for any name.
+        if let Some((_, extensions, own)) = self.extension_layers(key).first() {
             let chosen = self.context_choice(extensions);
-            if chosen.is_empty() {
-                if count == 0 {
-                    return ExtensionLookup::MissingContext(extensions.contexts());
-                }
-                break;
+            if chosen.is_empty() || chosen.iter().any(|(_, extension)| extension.property) {
+                return self.choose_by_context(extensions, *own);
             }
-            // A property is read by name alone: the first layer that has it decides.
-            if count == 0 && chosen.iter().any(|(_, extension)| extension.property) {
-                return self.choose_by_context(extensions, own);
-            }
-            count += chosen.len();
-            single = Some((&chosen[0].1, own));
         }
-        match (count, single) {
-            (1, Some((extension, own))) => ExtensionLookup::Found {
-                extension: Box::new(extension.clone()),
-                own,
+        match self.extension_candidates(key).as_slice() {
+            [] => ExtensionLookup::None,
+            [(_, _, extension, own)] => ExtensionLookup::Found {
+                extension: Box::new((*extension).clone()),
+                own: *own,
             },
-            (0, _) | (_, None) => ExtensionLookup::None,
             _ => ExtensionLookup::Overloaded,
         }
+    }
+
+    /// The extensions of `key` that a call in the current context may mean, layer by layer
+    /// in the order names resolve (D8 and D9 of `overloads`): each with its level, its
+    /// module and whether it is the file's own. A layer that has none for the call's context
+    /// ends the list, and a declaration that several layers give (a file reached by its path
+    /// and as a default import) is listed once, at its first.
+    pub(super) fn extension_candidates(
+        &self,
+        key: &(ReceiverKey, String),
+    ) -> Vec<(u8, &str, &Extension, bool)> {
+        let mut found: Vec<(u8, &str, &Extension, bool)> = Vec::new();
+        for (level, extensions, own) in self.extension_layers(key) {
+            let chosen = self.context_choice(extensions);
+            if chosen.is_empty() {
+                break;
+            }
+            for (module, extension) in chosen {
+                let given = found.iter().any(|(_, earlier, declared, _)| {
+                    earlier == module && same_extension(declared, extension)
+                });
+                if !given {
+                    found.push((level, module.as_str(), extension, own));
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether another layer than `level` already gives the extension `extension` of
+    /// `module` for `key`: it is then no second extension of the name.
+    pub(super) fn imported_elsewhere(
+        &self,
+        level: usize,
+        module: &str,
+        key: &(ReceiverKey, String),
+        extension: &Extension,
+    ) -> bool {
+        self.imported_extensions
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != level)
+            .filter_map(|(_, layer)| layer.get(key))
+            .any(|extensions| {
+                extensions
+                    .of_context(&extension.context)
+                    .iter()
+                    .any(|(declaring, declared)| {
+                        declaring == module && same_extension(declared, extension)
+                    })
+            })
     }
 
     /// The layers that declare an extension of `key`, in the order names resolve, each with

@@ -398,25 +398,18 @@ impl TypeChecker {
                 operators,
             } => {
                 let key = (ReceiverKey::of(reached), name.to_string());
-                let mut found = Vec::new();
-                for (level, extensions, own) in self.extension_layers(&key) {
-                    let chosen = self.context_choice(extensions);
-                    if chosen.is_empty() {
-                        break;
-                    }
-                    let served = chosen
-                        .iter()
-                        .filter(|(_, extension)| !*operators || extension.is_operator);
-                    found.extend(served.map(|(module, extension)| Candidate {
+                self.extension_candidates(&key)
+                    .into_iter()
+                    .filter(|(_, _, extension, _)| !*operators || extension.is_operator)
+                    .map(|(level, module, extension, own)| Candidate {
                         level,
-                        module: module.as_str(),
+                        module,
                         symbol: Cow::Borrowed(&extension.symbol),
                         constructor: None,
                         extension: Some((extension, own)),
                         other_receiver: !self.receiver_matches(extension, reached),
-                    }));
-                }
-                found
+                    })
+                    .collect()
             }
         }
     }

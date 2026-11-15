@@ -547,6 +547,17 @@ impl ScopeStack {
         visible: &str,
         symbol: Symbol,
     ) {
+        // A declaration that another level already gives (a file reached by its path and as
+        // a default import, say) is no second callable of the name.
+        let elsewhere = is_callable(&symbol)
+            && self.imports.iter().enumerate().any(|(other, names)| {
+                other != level as usize
+                    && names.get(visible).is_some_and(|given| {
+                        given
+                            .iter()
+                            .any(|(m, other)| m == module && same_declaration(other, &symbol))
+                    })
+            });
         let candidates = self.imports[level as usize]
             .entry(visible.to_string())
             .or_default();
@@ -568,7 +579,7 @@ impl ScopeStack {
         {
             return;
         }
-        let callable = is_callable(&symbol);
+        let callable = is_callable(&symbol) && !elsewhere;
         candidates.push((module.to_string(), symbol));
         if callable {
             let count = self
@@ -659,16 +670,19 @@ impl ScopeStack {
             return false;
         }
         let number = if level == 0 { 0 } else { level as u8 + 1 };
-        found.extend(
-            declared
-                .iter()
-                .filter(|(_, symbol)| is_callable(symbol))
-                .map(|(module, symbol)| Callable {
+        for (module, symbol) in declared.iter().filter(|(_, symbol)| is_callable(symbol)) {
+            // A declaration an earlier level gave already is the same candidate.
+            let given = found.iter().any(|earlier| {
+                earlier.module == Some(module.as_str()) && same_declaration(earlier.symbol, symbol)
+            });
+            if !given {
+                found.push(Callable {
                     level: number,
                     module: Some(module.as_str()),
                     symbol,
-                }),
-        );
+                });
+            }
+        }
         true
     }
 
@@ -1183,6 +1197,16 @@ impl ScopeStack {
             _ => {}
         }
         true
+    }
+}
+
+/// Whether `a` and `b`, callables one module gives under one name, are one declaration: the
+/// same struct, or functions of equal parameter types.
+fn same_declaration(a: &Symbol, b: &Symbol) -> bool {
+    match (&a.kind, &b.kind) {
+        (SymbolKind::Struct { id, .. }, SymbolKind::Struct { id: other, .. }) => id == other,
+        (SymbolKind::Function { .. }, SymbolKind::Function { .. }) => a.same_parameter_types(b),
+        _ => false,
     }
 }
 

@@ -690,11 +690,14 @@ impl TypeChecker {
         {
             self.members.entry(key).or_insert(extension);
         } else {
+            // A declaration another level gives already is no second extension of the name.
+            let elsewhere = self.extension_keys.contains(&key)
+                && self.imported_elsewhere(level as usize, module, &key, &extension);
             let layer = self.imported_extensions[level as usize]
                 .entry(key.clone())
                 .or_default();
             let first_of_layer = layer.count() == 0;
-            if layer.insert(module, extension) {
+            if layer.insert(module, extension) && !elsewhere {
                 self.note_extension(&key, first_of_layer);
             }
         }

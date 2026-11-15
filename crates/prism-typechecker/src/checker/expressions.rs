@@ -273,7 +273,7 @@ impl TypeChecker {
 
         // A name that several functions share is the one whose type is the expected function
         // type (D10 of `overloads`).
-        if let ExprKind::Ident(name) = &expr.kind {
+        if let (ExprKind::Ident(name), true) = (&expr.kind, expects_function(expected)) {
             if self.names_overloaded_value(name) {
                 let function = self.overloaded_value_node(name, Some(expected), expr.span);
                 return self.fit(expr, function, expected, Site::Value, false);
@@ -1423,4 +1423,14 @@ pub(super) fn type_parameter_operator_help(
         "type parameters have no {}, with or without a bound, until traits exist",
         what
     ))
+}
+
+/// Whether `expected` is a function type, through a `?` and a reference: the only expected
+/// types that select one of the functions an overloaded name binds (D10 of `overloads`).
+fn expects_function(expected: &Type) -> bool {
+    match expected {
+        Type::Fn { .. } => true,
+        Type::Nullable(inner) | Type::Reference { inner, .. } => expects_function(inner),
+        _ => false,
+    }
 }

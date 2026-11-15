@@ -620,10 +620,15 @@ impl TypeChecker {
     /// Types an identifier read as a value. A name that several functions share is the one
     /// its expected function type selects (D10 of `overloads`), so with none it is `E4041`.
     pub(super) fn infer_ident(&mut self, name: &str, span: Span) -> ExpressionId {
-        if self.names_overloaded_value(name) {
-            return self.overloaded_value_node(name, None, span);
-        }
         match self.resolve_ident(name, span) {
+            // Only a name that resolves to a function may be one of several: a local, a
+            // value or a type pays nothing for overloading.
+            Some(sym)
+                if matches!(sym.kind, SymbolKind::Function { .. })
+                    && self.names_overloaded_value(name) =>
+            {
+                self.overloaded_value_node(name, None, span)
+            }
             // The node names the declaration, which an aliased import (`import a.b.C as D`)
             // gives another name in this file.
             Some(sym) => {
