@@ -288,6 +288,11 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4010: A function that other files see, named like a private struct of its file: it
+    /// overloads the struct's constructor, and its symbol is told from the constructor's by
+    /// what an importer sees (D13 of `overloads`).
+    MoreVisibleThanStruct { name: String, span: Span },
+
     /// E4041: A call that several overloads accept, none of them most specific, or an
     /// overloaded name read as a value that its expected type does not select (D6, D7 and D10
     /// of `overloads`). `candidates` are the functions left, as `mix(Int, Int?)`, at most
@@ -807,6 +812,7 @@ impl TypeError {
             TypeError::NonExhaustiveWhen { .. } => "E4009",
             TypeError::DuplicateSymbol { .. } => "E4010",
             TypeError::DuplicateOverload { .. } => "E4010",
+            TypeError::MoreVisibleThanStruct { .. } => "E4010",
             TypeError::AmbiguousOverload { .. } => "E4041",
             TypeError::NoMatchingOverload { operator: true, .. } => "E4002",
             TypeError::NoMatchingOverload { .. } => "E4004",
@@ -878,6 +884,7 @@ impl TypeError {
             TypeError::NonExhaustiveWhen { span, .. } => *span,
             TypeError::DuplicateSymbol { span, .. } => *span,
             TypeError::DuplicateOverload { span, .. } => *span,
+            TypeError::MoreVisibleThanStruct { span, .. } => *span,
             TypeError::AmbiguousOverload { span, .. } => *span,
             TypeError::NoMatchingOverload { span, .. } => *span,
             TypeError::BuiltinNameDeclared { span, .. } => *span,
@@ -1258,6 +1265,10 @@ impl TypeError {
                 } else {
                     ""
                 }
+            ),
+            TypeError::MoreVisibleThanStruct { name, .. } => format!(
+                "function '{}' is visible to other files, but the struct '{}' of this file is private: a function named like a struct overloads its constructor, so it cannot be more visible than the struct",
+                name, name
             ),
             TypeError::AmbiguousOverload { name, .. } => format!(
                 "ambiguous use of '{}': several functions of that name fit, and none is more specific than the others",

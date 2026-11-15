@@ -1,0 +1,4 @@
+// expect: ok
+struct Color : Copy { val value: Int }
+fun Color(red: Int, green: Int, blue: Int): Color = Color(red)
+fun f(): Color = Color(1, 2, 3)

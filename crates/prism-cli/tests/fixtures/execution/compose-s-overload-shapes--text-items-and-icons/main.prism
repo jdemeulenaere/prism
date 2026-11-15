@@ -1,0 +1,58 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+struct Dp : Copy { val value: Int }
+val Int.dp: Dp get() = Dp(this)
+struct Color : Copy { val value: Int }
+struct TextStyle : Copy { val size: Int }
+struct AnnotatedString { val text: String, val spans: Int }
+struct ImageVector : Copy { val id: Int }
+struct Painter : Copy { val id: Int }
+struct Brush : Copy { val id: Int }
+struct Shape : Copy { val corner: Int }
+struct Modifier : Copy { val tag: Int }
+struct Message { val id: Int, val text: String }
+
+// `Text(text: String, ...)` and `Text(text: AnnotatedString, ...)`: one parameter differs
+// among parameters every overload agrees on.
+fun Text(text: &String, modifier: Modifier = Modifier(0), color: Color = Color(0), style: TextStyle = TextStyle(14)): Int = text.length + modifier.tag + color.value + style.size
+fun Text(text: &AnnotatedString, modifier: Modifier = Modifier(0), color: Color = Color(0), style: TextStyle = TextStyle(14)): Int = 1000 + text.spans + modifier.tag + color.value + style.size
+
+// `items(count, key, itemContent)` and `items(items, key, itemContent)`.
+fun items(count: Int, key: ((Int) -> Int)? = null, itemContent: (Int) -> Int): Int = itemContent(count - 1)
+fun <T> items(items: &List<T>, key: ((&T) -> Int)? = null, itemContent: (&T) -> Int): Int = itemContent(items[0]) + 100
+
+// `Icon(imageVector, contentDescription, ...)` and `Icon(painter, contentDescription, ...)`.
+fun Icon(imageVector: ImageVector, contentDescription: String?, modifier: Modifier = Modifier(0), tint: Color = Color(0)): Int = imageVector.id
+fun Icon(painter: Painter, contentDescription: String?, modifier: Modifier = Modifier(0), tint: Color = Color(0)): Int = painter.id + 50
+
+// `Modifier.size(size)`, `Modifier.size(width, height)`, `Modifier.background(color, shape)`
+// and `Modifier.background(brush, shape, alpha)`.
+fun Modifier.size(size: Dp): Modifier = Modifier(size.value)
+fun Modifier.size(width: Dp, height: Dp): Modifier = Modifier(width.value * height.value)
+fun Modifier.background(color: Color, shape: Shape = Shape(0)): Modifier = Modifier(tag + color.value)
+fun Modifier.background(brush: Brush, shape: Shape = Shape(0), alpha: Double = 1.0): Modifier = Modifier(tag + brush.id + 500)
+fun Modifier.weight(weight: Double): Modifier = Modifier(tag + 1)
+
+fun main() {
+    val count = 3
+    val error: String? = null
+    val messages = listOf(Message(7, "hello"), Message(8, "bye"))
+    val style = TextStyle(20)
+    // counter.kt, chat.kt, feed.kt, todo.kt, settings.kt
+    println(Text("Count"))
+    println(Text("$count"))
+    println(Text(messages[0].text))
+    println(Text("By ${messages[1].text}", style = style))
+    println(Text(error ?: "Post", color = Color(5)))
+    println(Text("Author", modifier = Modifier(0).weight(1.0)))
+    println(Text(AnnotatedString("rich", 2), style = style))
+    println(items(messages, key = { it.id }) { message -> message.text.length })
+    println(items(3) { index -> index })
+    println(Icon(ImageVector(4), contentDescription = "Send"))
+    println(Icon(Painter(4), contentDescription = null, tint = Color(1)))
+    println(Modifier(0).size(8.dp).tag)
+    println(Modifier(0).size(8.dp, 4.dp).background(Color(3)).tag)
+    println(Modifier(1).background(Brush(2), alpha = 0.5).tag)
+}

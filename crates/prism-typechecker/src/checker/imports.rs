@@ -725,16 +725,23 @@ fn abi_overloaded(abi: &FileAbi, symbol: &ExportedSymbol) -> bool {
         })
     };
     let own = key(receiver, *is_operator);
-    abi.symbols_named(name)
-        .filter(|other| match other {
-            ExportedSymbol::Function {
-                receiver: other_receiver,
-                context: other_context,
-                is_operator: other_operator,
-                ..
-            } => key(other_receiver, *other_operator) == own && other_context == context,
-            _ => false,
-        })
-        .nth(1)
-        .is_some()
+    // A function named like an exported struct overloads its constructor.
+    let constructor = receiver.is_none()
+        && abi
+            .symbols_named(name)
+            .any(|other| matches!(other, ExportedSymbol::Struct { .. }));
+    constructor
+        || abi
+            .symbols_named(name)
+            .filter(|other| match other {
+                ExportedSymbol::Function {
+                    receiver: other_receiver,
+                    context: other_context,
+                    is_operator: other_operator,
+                    ..
+                } => key(other_receiver, *other_operator) == own && other_context == context,
+                _ => false,
+            })
+            .nth(1)
+            .is_some()
 }

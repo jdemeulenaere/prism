@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+struct Dp : Copy { val value: Int }
+struct Modifier : Copy { val tag: Int }
+fun Modifier.padding(all: Dp): Modifier = Modifier(1)
+fun Modifier.padding(horizontal: Dp = Dp(0), vertical: Dp = Dp(0)): Modifier = Modifier(2)
+fun Modifier.padding(start: Dp = Dp(0), top: Dp = Dp(0), end: Dp = Dp(0), bottom: Dp = Dp(0)): Modifier = Modifier(3)
+fun Modifier.padding(values: &List<Dp>): Modifier = Modifier(4)
+struct Color : Copy { val value: Int }
+fun Color(red: Int, green: Int, blue: Int): Color = Color(red * 65536 + green * 256 + blue)
+fun main() {
+    println(Modifier(0).padding(Dp(8)).tag)
+    println(Modifier(0).padding(Dp(8), Dp(4)).tag)
+    println(Modifier(0).padding(top = Dp(4)).tag)
+    println(Modifier(0).padding(listOf(Dp(1))).tag)
+    println(Color(255).value)
+    println(Color(1, 2, 3).value)
+}

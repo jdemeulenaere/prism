@@ -35,9 +35,9 @@ No behaviour changes: nothing sets a signature yet.
 
 ## 6. Values, constructors and the toolkit's shapes (D2, D10, D17)
 
-- [ ] 6.1 An overloaded name as a value: in `check_expr_kind` (`checker/expressions.rs`), a name that binds a set and an expected function type (through `?` and a reference) choose the function whose type is it or `converts_in_place` to it; `symbol_node` (`checker/names.rs`) reports `E4041` for a set read with no such type. Fixture: `type-system/the-expected-type-selects-the-function` (two forms).
-- [ ] 6.2 A struct's constructor as a candidate: `callables` gives it with its fields as parameters and their defaults (`field_defaults`), and `infer_call` hands a chosen constructor to `construct_struct` (`checker/structs.rs`) with the nodes of 4.2. Fixtures: `type-system/a-constructor-among-functions`; `typed-tree/a-constructor-chosen-among-functions`.
-- [ ] 6.3 `execution/compose-s-overload-shapes`, with its `stdout.snap`, and a second case of the same scenario declaring `Text` over two text types and `items` over a count and a list as D17's table gives them. Run `bash .github/scripts/check-examples.sh`: no example changes.
+- [x] 6.1 An overloaded name as a value: in `check_expr_kind` (`checker/expressions.rs`), a name that binds a set and an expected function type (through `?` and a reference) choose the function whose type is it or `converts_in_place` to it; `symbol_node` (`checker/names.rs`) reports `E4041` for a set read with no such type. Fixture: `type-system/the-expected-type-selects-the-function` (two forms).
+- [x] 6.2 A struct's constructor as a candidate: `callables` gives it with its fields as parameters and their defaults (`field_defaults`), and `infer_call` hands a chosen constructor to `construct_struct` (`checker/structs.rs`) with the nodes of 4.2. Fixtures: `type-system/a-constructor-among-functions`; `typed-tree/a-constructor-chosen-among-functions`.
+- [x] 6.3 `execution/compose-s-overload-shapes`, with its `stdout.snap`, and a second case of the same scenario declaring `Text` over two text types and `items` over a count and a list as D17's table gives them. Run `bash .github/scripts/check-examples.sh`: no example changes.
 
 ## 7. Hot reload (D14)
 

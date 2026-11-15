@@ -1,0 +1,4 @@
+// expect: E4041
+fun twice(x: Int): Int = x * 2
+fun twice(x: Double): Double = x * 2.0
+fun h() { val k = twice }

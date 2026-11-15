@@ -1,0 +1,15 @@
+module main
+struct main::Color : Copy @2:1
+  field 0 val value: Int
+fun main::Color(Int, Int, Int)(red: Int, green: Int, blue: Int): Color @3:1
+  local %0 red: Int (parameter)
+  local %1 green: Int (parameter)
+  local %2 blue: Int (parameter)
+  construct main::Color: Color @3:53
+    field value: copy: Int @3:59
+      local %0 red: Int @3:59
+fun main::f(): Color @4:1
+  call main::Color(Int, Int, Int): Color @4:18
+    argument red: literal 1: Int @4:24
+    argument green: literal 2: Int @4:27
+    argument blue: literal 3: Int @4:30

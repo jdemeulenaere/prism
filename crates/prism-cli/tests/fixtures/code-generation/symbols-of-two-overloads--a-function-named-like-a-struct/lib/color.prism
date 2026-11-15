@@ -1,0 +1,4 @@
+package lib
+public struct Color : Copy { val value: Int = 7 }
+public fun Color(red: Int, green: Int, value: Int = 5): Color = Color(red * 100 + green * 10 + value)
+public fun gray(level: Int): Color = Color(level, level, level)

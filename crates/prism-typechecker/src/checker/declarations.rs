@@ -939,6 +939,19 @@ impl TypeChecker {
         {
             return;
         }
+        // The constructor's path is `<module>::<Struct>`, which names the generators of the
+        // field defaults, so a function named like the struct always carries its parameter
+        // types (D13 of `overloads`). An importer knows it from the exported struct, so the
+        // function must be no more visible than the struct.
+        if let Some(symbol) = self.env.own_function_mut(&f.name, f.span) {
+            symbol.set_signature(true);
+        }
+        if f.visibility != Visibility::Private && structure.visibility() == Visibility::Private {
+            self.errors.push(TypeError::MoreVisibleThanStruct {
+                name: f.name.clone(),
+                span: f.span,
+            });
+        }
         let Some(constructor) = self.constructor_signature(&structure) else {
             return;
         };

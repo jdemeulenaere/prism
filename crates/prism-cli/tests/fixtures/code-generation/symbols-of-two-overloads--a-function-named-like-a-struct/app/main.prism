@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+import /lib/color
+fun main() {
+    println(Color(255).value)
+    println(Color().value)
+    println(Color(1, 2).value)
+    println(Color(1, 2, 3).value)
+    println(gray(9).value)
+}
