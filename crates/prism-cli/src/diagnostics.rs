@@ -484,6 +484,17 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }
+        // The exact line to write, when the declaring file's check infers the type.
+        TypeError::TypeNotWritten {
+            class,
+            declaration: Some(declaration),
+            ..
+        } => {
+            out.push_str(&format!(
+                "   = help: write its type where '{}' declares it: '{}'\n",
+                class.module, declaration
+            ));
+        }
         TypeError::TypeNotWritten { member, class, .. } => {
             out.push_str(&format!(
                 "   = help: write the type of '{0}' where the class '{1}' declares it: a property as 'val {0}: Type = ...', a function as 'fun {0}(...): Type = ...'\n",

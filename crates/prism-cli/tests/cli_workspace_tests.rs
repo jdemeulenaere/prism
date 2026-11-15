@@ -1422,3 +1422,97 @@ fn a_check_report_without_library_lines() {
     assert!(!stdout.contains("prism/"), "{}", stdout);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// classes: "An inferred property read in its file and from another". The help of `E4043`
+/// quotes the declaration with the type its own file infers written in: the line to write.
+/// A second run, from the cache, says the same.
+#[test]
+fn test_cli_binary_unwritten_member_help_quotes_the_line_to_write() {
+    let temp = create_temp_dir("unwritten_member_help");
+    let app = temp.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("model.prism"),
+        r#"package app
+
+import /prism/collections/list_of
+
+public class Todo(val id: Int)
+
+public class Model {
+    val items = listOf(1, 2)
+    var count = 0
+    internal var names = listOf("a")
+        private set
+    val maybe = if (count > 0) Todo(2) else null
+
+    fun total() = items.size + count
+    fun pick() =
+        items[0]
+    fun todo(id: Int) = Todo(id)
+
+    class Inner {
+        val made = listOf(true)
+    }
+}
+"#,
+    )
+    .unwrap();
+    let main = app.join("main.prism");
+    fs::write(
+        &main,
+        r#"package app
+
+import /prism/core
+import model
+
+fun main() {
+    val m = Model()
+    println(m.count)
+    println(m.items.size)
+    println(m.names.size)
+    println(m.maybe?.id ?: 0)
+    println(m.total())
+    println(m.pick())
+    println(m.todo(3).id)
+    println(Model.Inner().made.size)
+}
+"#,
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        let output = prism()
+            .arg("check")
+            .arg(&main)
+            .output()
+            .expect("failed to execute prism CLI");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.matches("error[E4043]").count(), 7, "{}", stderr);
+        assert!(
+            stderr.contains("error[E4043]: 'items' of the class 'Model' has no written type, so only its own file, 'app/model', can use it"),
+            "{}",
+            stderr
+        );
+        for line in [
+            "val items: List<Int> = listOf(1, 2)",
+            "internal var names: List<String> = listOf(\"a\")",
+            "val maybe: Todo? = if (count > 0) Todo(2) else null",
+            "fun total(): Int = items.size + count",
+            "fun pick(): Int =",
+            "fun todo(id: Int): Todo = Todo(id)",
+            "val made: List<Boolean> = listOf(true)",
+        ] {
+            let help = format!(
+                "   = help: write its type where 'app/model' declares it: '{}'\n",
+                line
+            );
+            assert!(stderr.contains(&help), "missing {:?} in\n{}", help, stderr);
+        }
+        // `count` has its literal's type: it is not reported.
+        assert!(!stderr.contains("'count'"), "{}", stderr);
+    }
+
+    fs::remove_dir_all(&temp).ok();
+}

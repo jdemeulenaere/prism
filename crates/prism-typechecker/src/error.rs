@@ -105,6 +105,10 @@ pub enum TypeError {
     TypeNotWritten {
         member: String,
         class: crate::types::NominalId,
+        /// The first line of the member's declaration with its inferred type written in:
+        /// what to write. The checker of the using file cannot know it; whoever drives the
+        /// check fills it from the declaring file's own check.
+        declaration: Option<String>,
         span: Span,
     },
 

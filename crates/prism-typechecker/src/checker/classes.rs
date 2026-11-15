@@ -1919,6 +1919,7 @@ impl TypeChecker {
         self.errors.push(TypeError::TypeNotWritten {
             member: member.to_string(),
             class: id.clone(),
+            declaration: None,
             span,
         });
     }

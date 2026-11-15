@@ -923,6 +923,11 @@ fn typecheck_file(
     if !node.is_library() {
         crate::library_index::suggest_library_imports(&graph.library, &mut errors);
     }
+    // A member used here without a written type (`E4043`) is quoted with the type its own
+    // file infers, which takes that file's check: on this error's path only.
+    crate::unwritten_members::quote_unwritten_members(graph, module_path, &mut errors, |path| {
+        typecheck_file(graph, abis, path).0
+    });
     (tree, errors)
 }
 

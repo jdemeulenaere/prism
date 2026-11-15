@@ -5,6 +5,7 @@ pub mod diagnostics;
 mod library_index;
 pub mod plan;
 pub mod run;
+mod unwritten_members;
 pub mod watch;
 #[cfg(feature = "window")]
 pub mod windows;
