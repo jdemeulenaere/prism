@@ -71,7 +71,7 @@ Formatting the output of the formatter MUST return it unchanged.
 - **THEN** the result is identical to its input
 
 ### Requirement: Indentation and Line Width
-The formatter MUST indent with four spaces per level, never with tabs, and MUST keep lines within 100 characters (Unicode scalar values, so a wide character counts as one) wherever the layout rules of this spec provide a break; a line they cannot break MAY exceed it, such as a long string literal or name, or a chain of field accesses, which breaks only before a call ("Breaking Chains and Operators"). A continuation line MUST be one level deeper than the line it continues, except after an operator of a run, which "Operator Runs Are Indented From Their First Line" indents, and in a condition, which "Closing Parentheses on Their Own Line" indents as a whole.
+The formatter MUST indent with four spaces per level, never with tabs, and MUST keep lines within 100 characters (Unicode scalar values, so a wide character counts as one) wherever the rules of this spec provide a break; a line they cannot break MAY exceed it, such as a long string literal or name, or a chain of field accesses. A continuation line MUST be one level deeper than the line it continues, except after an operator of a run and in a condition, which their own requirements indent.
 
 #### Scenario: Short call stays on one line
 - **WHEN** formatting `foo(\n  a,\n  b\n)` as a statement
@@ -130,7 +130,7 @@ A list of "Breaking Lists" written with a comma after its last item MUST be prin
 - **THEN** the results are `val x = (point(\n    1,\n    2,\n))` and `val i = (grid[\n    1,\n    2,\n])`: the list of a call or an index written in parentheses is read up to its own closing delimiter
 
 ### Requirement: Lists Holding an Item Over Lines
-A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter when its first item was written on that line and the text up to the first line break fits; "Closing Parentheses on Their Own Line" places its closing delimiter. Otherwise, or when one of its own comments ends a line, it MUST be broken one item per line, with a trailing comma.
+A list without a trailing comma that holds an item printed over several lines (a closure or block over lines, a list broken by its trailing comma, a kept line break) MUST stay on the line of its opening delimiter when its first item was written on that line and the text up to the first line break fits; "Subjects and Lists Close Where Written" places its closing delimiter. Otherwise, or when one of its own comments ends a line, it MUST be broken one item per line, with a trailing comma.
 
 #### Scenario: An argument over lines stays on the line of the parenthesis
 - **WHEN** formatting `Text(buildString {\n    append("a")\n    append("b")\n})` and `launch(context, block = {\n    work()\n    done()\n})` inside a function
@@ -145,9 +145,7 @@ A list without a trailing comma that holds an item printed over several lines (a
 - **THEN** the pattern is printed one sub-pattern per line, the last being `val modifiers, /* held */`, and formatting the result again changes nothing: the comment is printed after the item it was written in, where it ends a line because the `)` is on the next one, so it breaks the list as a comment written there does
 
 ### Requirement: Closing Parentheses on Their Own Line
-The `)` of the condition of an `if`, a `while` or a `do`/`while` MUST go on a line of its own, at the indentation of its statement, when the condition is printed over several lines, whether the author or the width broke it: Android Studio's formatter closes such a condition so. The lines of a closure do not count, and neither do the lines after a closure that a space or a line break follows, up to the next closure, which that formatter does not count either. Where no line counts, the `)` MUST stay after the condition, or on a line of its own when the author wrote it there and the condition holds lines. The lines of such a condition after its first MUST be indented from one level deeper than the keyword: a run of operators that is the condition continues at that level, and a chain, an argument list or a closure in the condition is indented from it.
-
-The `)` of a `when` subject that is a run of operators and does not fit MUST go on a line of its own. Around a subject printed over several lines, and around a list that stays on the line of its opening delimiter, a closing delimiter MUST stay where it was written: after the last line, or on a line of its own. A comment before the `)` of a condition or of a subject MUST stay before it.
+The `)` of the condition of an `if`, a `while` or a `do`/`while` MUST go on a line of its own, at the indentation of its statement, when the condition is printed over several lines that count, whether the author or the width broke it. The lines of such a condition after its first MUST be indented from one level deeper than the keyword: a run of operators that is the condition continues at that level, and a chain, an argument list or a closure in the condition is indented from it.
 
 #### Scenario: A condition that does not fit closes on its own line
 - **WHEN** formatting, inside a function, an `if` and a `while` followed by a block, whose conditions are runs of `&&` and `||` too long for one line, and an `if` whose condition is one call too long for one line
@@ -161,9 +159,15 @@ The `)` of a `when` subject that is a run of operators and does not fit MUST go 
 - **WHEN** formatting, inside a function, `if (a &&\nb) {\n    println()\n}`, `while (a &&\nb)\n    println()`, `do {\n    println()\n} while (a &&\nb)`, `if (items\n.isEmpty()) {\n    println()\n}`, `if (compute(\nfirst,\n) > 0) {\n    println()\n}`, `if (name\n?: fallback) {\n    println()\n}` and `val x = if (a &&\nb) first else second`
 - **THEN** the results are `if (a &&\n    b\n) {\n    println()\n}`, `while (a &&\n    b\n)\n    println()`, `do {\n    println()\n} while (a &&\n    b\n)`, `if (items\n        .isEmpty()\n) {\n    println()\n}`, `if (compute(\n        first,\n    ) > 0\n) {\n    println()\n}`, `if (name\n        ?: fallback\n) {\n    println()\n}` and `val x = if (a &&\n    b\n) first else second`, as Android Studio's formatter prints each
 
+### Requirement: Lines of Closures Do Not Count in a Condition
+The lines of a closure do not count as lines of a condition for "Closing Parentheses on Their Own Line", and neither do the lines after a closure that a space or a line break follows, up to the next closure: Android Studio's formatter, which closes a condition over lines so, counts neither. Where no line counts, the `)` MUST stay after the condition, or on a line of its own when the author wrote it there and the condition holds lines.
+
 #### Scenario: The lines of a closure do not move the parenthesis of a condition
 - **WHEN** formatting, inside a function, `if (items.any {\n    it > 0\n}) {\n    println()\n}`, `if (a &&\nitems.any {\n    it > 0\n}) {\n    println()\n}`, `if (items.any { it > 0 } &&\nb) {\n    println()\n}` and `if (items.any { it > 0 }.not() &&\nb) {\n    println()\n}`
 - **THEN** the results are `if (items.any {\n        it > 0\n    }) {\n    println()\n}`, `if (a &&\n    items.any {\n        it > 0\n    }\n) {\n    println()\n}`, `if (items.any { it > 0 } &&\n    b) {\n    println()\n}` and `if (items.any { it > 0 }.not() &&\n    b\n) {\n    println()\n}`: the line break after the `&&` of the third follows a closure and a space, so it does not count, and that of the fourth follows `.not()`, so it does
+
+### Requirement: Subjects and Lists Close Where Written
+The `)` of a `when` subject that is a run of operators and does not fit MUST go on a line of its own. Around a subject printed over several lines, and around a list that stays on the line of its opening delimiter, a closing delimiter MUST stay where it was written: after the last line, or on a line of its own. A comment before the `)` of a condition or of a subject MUST stay before it.
 
 #### Scenario: The parenthesis of a when subject stays where written
 - **WHEN** formatting, inside a function, a `when` whose subject is `first +\n        second` closed by `) {` on the line of `second`, the same closed by `) {` on a line of its own, and a `when` whose subject is `items\n    .size` in both forms
@@ -174,7 +178,7 @@ The `)` of a `when` subject that is a run of operators and does not fit MUST go 
 - **THEN** each result is identical to its input
 
 ### Requirement: Written Line Breaks Are Kept
-A line break the author wrote MUST be kept at each of these places, and at no other place inside an expression or a declaration's header: before a `.` or `?.` of a chain; after a binary operator, or before `?:`; after `=` and after a `when` branch's `->`; before the body of an unbraced branch or loop; before an `else` that follows an unbraced branch; before a property's `get`. What follows a kept break is indented one level deeper than the line it continues, except an `else`, and an operand after an operator of a run ("Operator Runs Are Indented From Their First Line").
+A line break the author wrote MUST be kept at each of these places: before a `.` or `?.` of a chain; after a binary operator, or before `?:`; after `=` and after a `when` branch's `->`; before the body of an unbraced branch or loop; before an `else` after an unbraced branch; before a property's `get`. What follows a kept break is indented one level deeper than the line it continues, except an `else`, and an operand after an operator of a run ("Operator Runs Are Indented From Their First Line").
 
 #### Scenario: Breaks before some calls of a chain are kept
 - **WHEN** formatting `val counts = messages.groupingBy { it.author }.eachCount()\n    .toList()\n    .sortedByDescending { it.second }` and `val modifier = Modifier\n    .widthIn(max = 280.dp)\n    .padding(horizontal = 12.dp, vertical = 8.dp)` inside a function
@@ -192,13 +196,16 @@ A line break the author wrote MUST be kept at each of these places, and at no ot
 - **WHEN** formatting, inside a function, `val label = if (count == 0) "none"\nelse "some"`, `if (ready)\n    start()\nelse\n    wait()` and `while (index < size)\n    index += 1`
 - **THEN** each result is identical to its input, the `else` at the indentation of the line its `if` starts
 
-#### Scenario: A break where no rule keeps one is joined
-- **WHEN** formatting `val total\n    = items.\n    size` and `x[\n    0\n] = 1` inside a function
-- **THEN** the results are `val total = items.size` and `x[0] = 1`
-
 #### Scenario: A break before an annotated value is kept
 - **WHEN** formatting `val content =\n    @Composable { Item() }`, `if (ready)\n    @Suppress("unused") start()` and `val joined = @Composable\n    { Item() }` inside a function
 - **THEN** the first two results are identical to their inputs, the break being the one before the value's first annotation, and the third is `val joined = @Composable { Item() }`: the annotation stays on the line of what it annotates
+
+### Requirement: Written Line Breaks Are Kept Nowhere Else
+A line break the author wrote MUST be kept at no place inside an expression or a declaration's header other than those of "Written Line Breaks Are Kept".
+
+#### Scenario: A break where no rule keeps one is joined
+- **WHEN** formatting `val total\n    = items.\n    size` and `x[\n    0\n] = 1` inside a function
+- **THEN** the results are `val total = items.size` and `x[0] = 1`
 
 ### Requirement: What Counts as a Written Break
 The author wrote a break at a place of "Written Line Breaks Are Kept" when a newline lies between the two tokens around it, whether or not comments lie between them too. A break written on the other side of an operator MUST be kept at the operator's place: after a binary operator and before `?:`. The formatter MUST NOT read the columns or the spaces of the input: of its layout, only line breaks and trailing commas matter, where this spec says so.
@@ -208,7 +215,7 @@ The author wrote a break at a place of "Written Line Breaks Are Kept" when a new
 - **THEN** each result is identical to its input
 
 ### Requirement: Operator Runs Are Indented From Their First Line
-Binary operators written with no parentheses between them are one run, whatever their precedences. A line of a run that follows one of its operators MUST be indented two levels deeper than the line the run starts on, as Android Studio's formatter indents it, whichever operand of the run it continues and however the run came to be over lines; a line that starts with a `?:` of the run likewise. Two kinds of run are indented otherwise. In a run that is the condition of an `if`, a `while` or a `do`/`while`, such a line is at the indentation of the condition, one level deeper than the keyword ("Closing Parentheses on Their Own Line"), unless the outermost operator of the run is `?:`. In a run whose outermost operator is `?:`, a line that starts with `?:` is one level deeper than the line the run starts on, and a line after another operator of the run is not indented further: it is at the indentation of the `?:` line it follows, or of the line the run starts on. What an operand opens on a line it does not start (an argument list, a closure) MUST be continued and closed from the indentation of the line the run starts on.
+Binary operators written with no parentheses between them are one run, whatever their precedences. A line of a run that follows one of its operators MUST be indented two levels deeper than the line the run starts on, as Android Studio's formatter indents it, whichever operand of the run it continues and however the run came to be over lines; a line that starts with a `?:` of the run likewise. Two kinds of run are indented otherwise ("Condition Runs and Elvis Runs Are Indented Otherwise").
 
 #### Scenario: An operator run continues two levels deeper
 - **WHEN** formatting, inside a function, `val ok = a &&\nb`, `total += first +\nsecond`, `if (a) return first +\nsecond`, `check(\nvalue = a &&\nb,\n)`, `val text = "one" +\n"two" +\n"three"` and `val below =\nfirst +\nsecond`, each continuation line written without indentation
@@ -218,9 +225,15 @@ Binary operators written with no parentheses between them are one run, whatever 
 - **WHEN** formatting `val q = a &&\nb || c &&\na`, `val deeper = first +\nsecond *\nthird +\nfirst`, `val e3 = first == second\n?: third` and `val nested2 = (first +\nsecond) * third` inside a function
 - **THEN** the results are `val q = a &&\n        b || c &&\n        a`, `val deeper = first +\n        second *\n        third +\n        first`, `val e3 = first == second\n        ?: third` and `val nested2 = (first +\n        second) * third`: no line is indented further for the operator it follows, a `?:` under another operator is indented as that operator's lines are, and a run in parentheses is a run of its own
 
+### Requirement: Condition Runs and Elvis Runs Are Indented Otherwise
+A run that is a condition ("Closing Parentheses on Their Own Line") MUST continue at the indentation of the condition, one level deeper than its keyword, unless the outermost operator of the run is `?:`. In a run whose outermost operator is `?:`, a line that starts with `?:` is one level deeper than the line the run starts on, and a line after another operator of the run is not indented further: it is at the indentation of the `?:` line it follows, or of the line the run starts on.
+
 #### Scenario: An elvis run continues one level deeper
 - **WHEN** formatting `val value3 = name\n?: name\n?: "none"`, `val e2 = name\n?: first +\nsecond` and `val e1 = name ?: first +\nsecond` inside a function
 - **THEN** the results are `val value3 = name\n    ?: name\n    ?: "none"`, `val e2 = name\n    ?: first +\n    second` and `val e1 = name ?: first +\nsecond`, `second` at the indentation of its `val`: a line after an operator under `?:` is not indented for that operator, which is how Android Studio's formatter prints it
+
+### Requirement: Operands of a Run Open From Its First Line
+What an operand of a run of operators opens on a line it does not start (an argument list, a closure) MUST be continued and closed from the indentation of the line the run starts on.
 
 #### Scenario: What an operand opens on its line is laid out from the first line of the run
 - **WHEN** formatting `val c3 = first +\nsecond + compute(\nthird,\n)`, `val c2 = first +\ncompute(\nsecond,\n)` and `val h2 = items\n.map { it }\n.size +\nfirst` inside a function
@@ -548,11 +561,14 @@ The formatter MUST print a writable property as `var` with its header and getter
 - **THEN** the result is `var Counter.count: Int`, then `    get() {`, `        return n`, `    }`, `    set(value) {`, `        n = value` and `    }`, each on its own line, and formatting it again changes nothing
 
 ### Requirement: Kotlin Layouts Are Fixed Points
-Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, MUST format to itself where it follows the rules of this spec that Android Studio does not apply by itself: a trailing comma on each list it breaks, the operator at the end of the line where a run breaks, a condition that starts on the line of its `(`, an empty block written `{}`, and a blank line between two top-level declarations that are not both `val`s. The repository MUST keep this checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
+Source laid out as Android Studio lays out Kotlin under the official coding conventions, at 100 columns, MUST format to itself where it follows the rules of this spec that Android Studio does not apply by itself: a trailing comma on each list it breaks, the operator at the end of the line where a run breaks, a condition that starts on the line of its `(`, an empty block written `{}`, and a blank line between two top-level declarations that are not both `val`s.
 
 #### Scenario: The layouts of the Kotlin samples are fixed points
 - **WHEN** formatting each file of `crates/prism-formatter/tests/kotlin-layouts/`, which write the constructs of `counter.kt`, `todo.kt`, `feed.kt`, `chat.kt`, `settings.kt` and `calc.kt` in today's syntax with the layout of the original
 - **THEN** each result is identical to its input
+
+### Requirement: Kotlin Layouts Are Kept Checked
+The repository MUST keep "Kotlin Layouts Are Fixed Points" checked on files that write the constructs of the Kotlin samples of `docs/design/studies/user-code-samples/` in the syntax the parser accepts, on those samples once they parse, and on every file of `examples/` and `library/`.
 
 #### Scenario: Samples, examples and the library are fixed points
 - **WHEN** formatting every `.kt` and `.prism` file of `docs/design/studies/user-code-samples/`, and every `.prism` file under `examples/` and `library/`

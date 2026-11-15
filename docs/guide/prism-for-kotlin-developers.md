@@ -34,7 +34,7 @@ class TodoItem(val title: String) {
 fun refresh(): Job = viewModelScope.launch { load() }   // not: fun refresh() = …
 ```
 
-You need no type for a function with a block body (it returns `Unit`), a property initialized with a literal (`val retries = 3`), an `override`, anything `private`, or anything used only in its own file. If you forget one, the error at the use gives the text to write.
+You need no type for a function with a block body (it returns `Unit`), a property initialized with a literal (`val retries = 3`), an `override`, anything `private` or unmarked at top level, or a member used only in its own file. If you forget one, the error gives the text to write.
 
 ## 2. No JVM and no Android
 
@@ -95,7 +95,7 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 ## The same as Kotlin, in case you wonder
 
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
-- Declarations are public by default. `internal` means the project.
+- A top-level declaration is private to its file unless you mark it: `internal` for the whole project, `public` across packages. A class's members are as visible as the class, as in Kotlin.
 - Smart casts follow Kotlin's rules, and also reach a `val` property of a class of another module. Three cases ask for a second test or a `val` where Kotlin does not: a `var` that a lambda assigns is never smart cast, even before the lambda is created; what a `do`/`while` body learns does not hold after the loop; and `x == y` with a non-null `y` does not make `x` non-null. A smart cast that cannot be made is reported where the variable is read as non-null, which includes `val t = s`: `t` takes the non-null type.
 - Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
 - `==` compares contents and `===` identity, except that `===` means `==` for a data class whose properties are all `val`.

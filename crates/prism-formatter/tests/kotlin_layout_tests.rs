@@ -1,7 +1,8 @@
-//! "Kotlin Layouts Are Fixed Points" (`openspec/specs/formatting`): source laid out as Android
-//! Studio lays out Kotlin under the official conventions formats to itself. This is the
-//! acceptance test of `docs/design/surface.md` §6, "formatting the Kotlin originals, read as
-//! Prism, changes nothing", in the two parts the parser allows today (D12 of `kotlin-format`):
+//! "Kotlin Layouts Are Fixed Points" and "Kotlin Layouts Are Kept Checked"
+//! (`openspec/specs/formatting`): source laid out as Android Studio lays out Kotlin under the
+//! official conventions formats to itself. This is the acceptance test of
+//! `docs/design/surface.md` §6, "formatting the Kotlin originals, read as Prism, changes
+//! nothing", in the two parts the parser allows today (D12 of `kotlin-format`):
 //!
 //! 1. `tests/kotlin-layouts/<sample>.prism` writes the constructs of
 //!    `docs/design/studies/user-code-samples/<sample>.kt` in the syntax the parser accepts, with

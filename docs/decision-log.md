@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-012 (2026-11-15): Visibility stays private by default (the user's decision)
+
+The user asked why declarations were becoming public by default, and decided to keep Prism's default: a top-level declaration is private to its file unless marked. This reverses that part of D-007. Kotlin's keywords stay for the rest (`internal` for the workspace, `public` across packages, `protected` for classes), `package` stays as a narrower level, and a class's members are as visible as the class.
+
+Why: private by default was a founding invariant with two measured-in-kind benefits. A file's ABI holds only what it exports, so adding or changing an unmarked declaration rechecks no other file; and nothing leaks by accident. The case for Kotlin's default was porting convenience that nobody had measured: the owner had traded a chosen property for an unmeasured one.
+
+Consequences: the `public-by-default` packet is withdrawn. A marked declaration without a readable type is an error at the declaration (`E3001`), as today; the "error at the first use from another file" form remains only for class members (the `classes` packet). A port adds `internal` or `public` to what other files use, and the error for a private use must name the modifier to add.
+
+Lesson for the owner: a founding invariant is not flipped for closeness to Kotlin without a measured benefit, and such a flip is put to the user explicitly rather than recorded among other decisions.
+
 ## D-011 (2026-11-15): A file depends on the names it mentions
 
 With Kotlin's packages (D-007), a file no longer lists the files it uses, so its dependencies are computed: for each name it mentions, the files that could declare it (its package, its imports, the defaults) and their ABI hashes. Adding a declaration to a package rechecks only the files that mention that name. Members need no import (`E4014` is retired), as in Kotlin. A declaration's identity stays the file that declares it, which symbols and hot-reload slots are built from. Rust packages (D-008) will fill the same form: a binding record's items are names with hashes.
@@ -49,7 +59,7 @@ Would reverse the native choice: the macro crate's conversions costing as much t
 
 ## D-007 (2026-11-14): The surface is Kotlin's, with a written type on what other files use
 
-The design of [`design/surface.md`](design/surface.md) is accepted with amendments. Prism takes Kotlin's rule everywhere except where it would make a file's interface depend on bodies: classes with full inheritance, data, enum, sealed and value classes, interfaces, overloading, smart casts, property delegation with `by`, Kotlin's packages and imports with the directory required to match, `public` by default with `internal` for the workspace, and the bundled library under Kotlin's and Compose's package names (`kotlin.*`, `kotlinx.*`, `androidx.compose.*`). `prism fmt` follows the Kotlin conventions and keeps the author's line breaks.
+The design of [`design/surface.md`](design/surface.md) is accepted with amendments. Prism takes Kotlin's rule everywhere except where it would make a file's interface depend on bodies: classes with full inheritance, data, enum, sealed and value classes, interfaces, overloading, smart casts, property delegation with `by`, Kotlin's packages and imports with the directory required to match, Kotlin's visibility keywords (the default itself was reversed by D-012: it stays private), and the bundled library under Kotlin's and Compose's package names (`kotlin.*`, `kotlinx.*`, `androidx.compose.*`). `prism fmt` follows the Kotlin conventions and keeps the author's line breaks.
 
 What differs from Kotlin: a declaration is usable from another file only if its type is written (Kotlin's explicit API rule, applied at the first use from another file); sealed subtypes live in the sealed type's file; type arguments are inferred in one pass; no reflection, JVM library, threads, annotation processors, class delegation or local classes.
 
