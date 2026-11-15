@@ -116,6 +116,10 @@ An artifact MUST hold no type id: a descriptor that asks for one is listed by it
 - **WHEN** a Rust test decodes the encoded artifact of the scenario above in a process whose registry has already assigned 100 other ids, and defines it
 - **THEN** its descriptor is loaded with the tag of the id the registry now gives its fingerprint, which is above 115
 
+#### Scenario: Two processes that number types differently
+- **WHEN** a Rust test runs itself as two child processes, each defining the artifacts of the same two units, whose descriptors ask for an id, in one order and in the other, and printing the encoded artifacts and the tag words loaded
+- **THEN** the unit defined first has the tag of id 16 and the other of id 17 in each process, so the two types have each other's ids, and the encoded artifacts are the same bytes in both
+
 ### Requirement: The Registry Publishes the Descriptor of Each Id
 The registry MUST give, for an id, the descriptor published for it: the runtime's own for ids 1 to 15, and otherwise the descriptor of the load made current last. A load MUST publish its descriptors when it becomes current, never while it is only prepared, and a program MUST retract what it published when its modules are freed. Reading the descriptor of an id MUST take no lock.
 

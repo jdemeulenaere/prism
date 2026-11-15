@@ -388,3 +388,88 @@ fn a_reload_that_is_not_applied_publishes_nothing() {
     drop(program);
     assert!(descriptor(given).is_none());
 }
+
+/// The variable that makes [`two_processes_that_number_types_differently`] play one process:
+/// its value is the order in which that process defines the two units.
+const ORDER_VARIABLE: &str = "PRISM_TYPE_ID_TEST_ORDER";
+
+/// What one process of [`two_processes_that_number_types_differently`] prints: the encoded
+/// artifacts of the two units, after they were linked, and the tag words their descriptors
+/// were loaded with.
+fn define_in_order(order: &str) {
+    let meters = artifact("a", fingerprint("two-processes", 1));
+    let seconds = artifact("b", fingerprint("two-processes", 2));
+    let units: [(&str, &UnitArtifact); 2] = match order {
+        "forward" => [("a", &meters), ("b", &seconds)],
+        _ => [("b", &seconds), ("a", &meters)],
+    };
+    let program = link(&units);
+    let hex =
+        |bytes: Vec<u8>| -> String { bytes.iter().map(|byte| format!("{:02x}", byte)).collect() };
+    // The test harness has written the test's name on the line.
+    println!();
+    println!("artifact a {}", hex(meters.encode().expect("cacheable")));
+    println!("artifact b {}", hex(seconds.encode().expect("cacheable")));
+    for ((unit, _), (_, address)) in units.iter().zip(program.live().published_descriptors()) {
+        // SAFETY: the program is live, so its module is mapped.
+        println!("tag {} {}", unit, unsafe { loaded(*address) }.tag);
+    }
+}
+
+/// code-generation: "Two processes that number types differently": the registry numbers types
+/// in the order a process meets them, so two processes that load the same two units in
+/// opposite orders give the two types each other's ids, and the artifacts, which are what a
+/// build cache holds, are the same bytes in both.
+#[test]
+fn two_processes_that_number_types_differently() {
+    if let Ok(order) = std::env::var(ORDER_VARIABLE) {
+        return define_in_order(&order);
+    }
+    // Each process runs this test alone, so its registry has seen no other fingerprint.
+    let run = |order: &str| -> Vec<String> {
+        let output = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "two_processes_that_number_types_differently",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(ORDER_VARIABLE, order)
+            .output()
+            .expect("the test runs as a child process");
+        assert!(output.status.success(), "{:?}", output);
+        let lines: Vec<String> = String::from_utf8(output.stdout)
+            .expect("text")
+            .lines()
+            .filter(|line| line.starts_with("artifact ") || line.starts_with("tag "))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines.len(), 4, "{:?}", lines);
+        lines
+    };
+    let line = |lines: &[String], prefix: &str| -> String {
+        let found = lines.iter().find(|line| line.starts_with(prefix));
+        found
+            .unwrap_or_else(|| panic!("no line {}", prefix))
+            .clone()
+    };
+    let tag_of = |lines: &[String], unit: &str| -> u32 {
+        let text = line(lines, &format!("tag {} ", unit));
+        text.rsplit(' ').next().unwrap().parse().expect("a tag")
+    };
+    let (forward, backward) = (run("forward"), run("backward"));
+    // The artifacts hold no id: the same bytes whatever the process numbered first.
+    for unit in ["artifact a ", "artifact b "] {
+        assert_eq!(line(&forward, unit), line(&backward, unit));
+    }
+    // The ids are each process's own: the unit defined first got the first id.
+    let (first, second) = (tag(FIRST_ASSIGNED_ID), tag(FIRST_ASSIGNED_ID + 1));
+    assert_eq!(
+        (tag_of(&forward, "a"), tag_of(&forward, "b")),
+        (first, second)
+    );
+    assert_eq!(
+        (tag_of(&backward, "a"), tag_of(&backward, "b")),
+        (second, first)
+    );
+}
