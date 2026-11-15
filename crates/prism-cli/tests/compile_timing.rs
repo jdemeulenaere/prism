@@ -2630,9 +2630,12 @@ fn package_benchmark() {
             // The first resolution with the cache writes the index entries.
             resolve(Some(&cache));
             let (_, _, warm_outlined) = resolve(Some(&cache));
+            // A package of one small file is outlined directly, an entry costing more to read
+            // than the file to lex: the packages of `star-imports` have no entry.
+            let lexed_warm = if name == "star-imports" { outlined } else { 0 };
             assert_eq!(
-                warm_outlined, 0,
-                "{}-{}: a warm index lexes no file",
+                warm_outlined, lexed_warm,
+                "{}-{}: what a warm index lexes",
                 name, size
             );
             let warm = (0..5).map(|_| resolve(Some(&cache)).0).min().unwrap();

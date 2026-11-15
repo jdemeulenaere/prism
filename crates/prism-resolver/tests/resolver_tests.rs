@@ -612,6 +612,65 @@ fn an_entry_given_under_another_case() {
     assert!(node.dependencies.is_empty(), "{:?}", node.dependencies);
 }
 
+/// An outline cache that holds nothing and counts what it is asked.
+#[derive(Default)]
+struct CountingOutlines {
+    reads: std::cell::Cell<usize>,
+    writes: std::cell::Cell<usize>,
+}
+
+impl prism_resolver::OutlineCache for CountingOutlines {
+    fn read(&self, _files: &[(&str, &str)]) -> Option<Vec<prism_parser::Outline>> {
+        self.reads.set(self.reads.get() + 1);
+        None
+    }
+
+    fn write(&self, _files: &[(&str, &str)], _outlines: &[&prism_parser::Outline]) {
+        self.writes.set(self.writes.get() + 1);
+    }
+}
+
+/// build-cache: "A small package has no index entry": the one small file of a star-imported
+/// package is outlined directly, an entry costing more to read than the file to lex; a package
+/// of eight files to outline, or of one file of eight kilobytes, asks for its entry and
+/// records it.
+#[test]
+fn a_small_package_has_no_index_entry() {
+    let build = |ws: &TestWorkspace| {
+        let main = ws.write_file(
+            "app/main.prism",
+            "package app\nimport lib.*\nfun f(): Int = name0()\n",
+        );
+        let cache = CountingOutlines::default();
+        DependencyGraph::from_entries_cached(
+            &[&main],
+            &mut prism_resolver::SourceStore::new(),
+            prism_library::Library::bundled(),
+            Some(&cache),
+        )
+        .unwrap();
+        (cache.reads.get(), cache.writes.get())
+    };
+    let declaration = |index: usize| format!("package lib\npublic fun name{}(): Int = 1\n", index);
+
+    let small = TestWorkspace::new("index_small");
+    small.write_file("lib/file0.prism", &declaration(0));
+    assert_eq!(build(&small), (0, 0), "one small file is lexed");
+
+    let many = TestWorkspace::new("index_many");
+    for index in 0..8 {
+        many.write_file(&format!("lib/file{}.prism", index), &declaration(index));
+    }
+    assert_eq!(build(&many), (1, 1), "eight files to outline");
+
+    let large = TestWorkspace::new("index_large");
+    large.write_file(
+        "lib/file0.prism",
+        &format!("{}// {}\n", declaration(0), "x".repeat(8 * 1024)),
+    );
+    assert_eq!(build(&large), (1, 1), "eight kilobytes to outline");
+}
+
 // ---------------------------------------------------------------------------
 // Acceptance Fixture 7: Mutual Recursion in SCC
 // ---------------------------------------------------------------------------

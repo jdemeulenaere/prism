@@ -12,7 +12,7 @@ The resolved names of a file's check key MUST be, for each name the file mention
 - **THEN** the second check reuses every file
 
 ### Requirement: Package Indexes Are Cached by Content
-The outlines of a package's files MUST be stored in one index entry, keyed by the cache format version, the compiler's identity, and the name and content hash of each `.prism` file of the directory in name order. With a valid entry no file of the package MUST be lexed for its outline. An index entry MUST obey the rules of every entry, and `--explain-cache` MUST NOT list it.
+The outlines of a package's files MUST be stored in one index entry, keyed by the cache format version, the compiler's identity, and the name and content hash of each `.prism` file of the directory in name order. With a valid entry no file of the package MUST be lexed for its outline. A package with fewer than 8 files to outline that hold less than 8 KB of source between them MUST be outlined directly, reading and writing no entry, since an entry then costs more to read than the files to lex. An index entry MUST obey the rules of every entry, and `--explain-cache` MUST NOT list it.
 
 #### Scenario: A warm package index
 - **WHEN** a Rust test of `cache_tests.rs` checks, twice, an entry file whose package has 50 other files it mentions no name of
@@ -21,6 +21,10 @@ The outlines of a package's files MUST be stored in one index entry, keyed by th
 #### Scenario: An edited file misses its package's index entry
 - **WHEN** one of those 50 files is then edited, and the entry file is checked again
 - **THEN** the check outlines the package's files again, writes a new index entry, and prints the same report
+
+#### Scenario: A small package has no index entry
+- **WHEN** a Rust test of the resolver builds, with an outline cache that counts what it is asked, the graph of a file that star-imports a package of one small file, then one of eight small files, then one of a single file of 8 KB
+- **THEN** the cache is asked for no entry and given none for the first package, and is asked for one entry and given one for each of the others
 
 ### Requirement: The Library's Index Is Recorded Once per Compiler
 The outlines of the bundled library's files MUST be stored in one index entry, keyed by the cache format version and the compiler's identity alone, since the library is part of the compiler. A check, a run or a watch session with a cache MUST build the indexes of the library's packages from that entry, lexing no library file for its outline, and MUST write the entry when its cache lacks it, whatever the process did before with another cache. An entry written for another list of library files MUST be a miss. Without a cache, the files of a library package MUST be outlined when a file first references the package.

@@ -936,7 +936,14 @@ fn comment_only_edit_re_checks_the_file_alone() {
 #[test]
 fn corrupt_entry_is_a_miss() {
     let workspace = text_workspace("corrupt");
-    workspace.write("app/draft.prism", "package app\nfun draft(): Int = 1\n");
+    // A file large enough for its package's outlines to be worth an index entry.
+    workspace.write(
+        "app/draft.prism",
+        &format!(
+            "package app\nfun draft(): Int = 1\n// {}\n",
+            "x".repeat(8 * 1024)
+        ),
+    );
     workspace.explain("app/main.prism");
     let entries = workspace.entries();
     assert_eq!(entries.len(), 3);
@@ -988,7 +995,11 @@ fn concurrent_checks_share_a_cache() {
         "concurrent",
         &[
             ("lib/box.prism", BOX),
-            ("lib/text.prism", TEXT),
+            // Large enough for the outlines of `lib` to be worth an index entry.
+            (
+                "lib/text.prism",
+                &format!("{}// {}\n", TEXT, "x".repeat(8 * 1024)),
+            ),
             (
                 "app/main.prism",
                 "package app\nimport /lib/text\nimport /lib/box\nfun f(s: String): String = keep(shout(s))\n",
@@ -2593,9 +2604,13 @@ fn an_unchanged_program_reads_one_entry_per_file() {
                 "lib/text.prism",
                 "package lib\n\npublic fun label(): Int = 1\n",
             ),
+            // Outlined only, and large enough for its package to have an index entry.
             (
                 "lib/unused.prism",
-                "package lib\n\npublic fun unused(): Int = 2\n",
+                &format!(
+                    "package lib\n\npublic fun unused(): Int = 2\n// {}\n",
+                    "x".repeat(8 * 1024)
+                ),
             ),
         ],
     );

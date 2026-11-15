@@ -731,6 +731,12 @@ pub fn library_package_index(
     Ok(index)
 }
 
+/// The fewest files to outline for which a package's index entry is asked for, whatever their
+/// size: each has a cost of its own to outline.
+const INDEX_ENTRY_FILES: usize = 8;
+/// The fewest bytes of source to outline for which a package's index entry is asked for.
+const INDEX_ENTRY_BYTES: usize = 8 * 1024;
+
 /// Outlines kept from one run to the next: the build cache's index entries (D5 of
 /// `packages-and-imports`). An entry holds the outlines of the files of one package directory
 /// and is found by their names and contents, so it can never be stale.
@@ -1025,6 +1031,19 @@ impl SourceStore {
         if outlines.iter().all(Option::is_some) {
             return Ok(outlines.into_iter().flatten().collect());
         }
+        // An index entry is worth asking for only when the outlines that are missing cost
+        // more to make than an entry costs to read: reading one costs what lexing some five
+        // kilobytes does, so a package with a few small files to outline is outlined
+        // directly, and writes no entry.
+        let (missing_files, missing_bytes) = outlines
+            .iter()
+            .zip(&contents)
+            .filter(|(outline, _)| outline.is_none())
+            .fold((0, 0), |(files, bytes), (_, content)| {
+                (files + 1, bytes + content.len())
+            });
+        let cache = cache
+            .filter(|_| missing_files >= INDEX_ENTRY_FILES || missing_bytes >= INDEX_ENTRY_BYTES);
         let names: Vec<String> = paths
             .iter()
             .map(|path| {
