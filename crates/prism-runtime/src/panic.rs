@@ -457,6 +457,11 @@ mod tests {
     #[test]
     fn a_runtime_error_under_watch_mode_parks_the_thread() {
         let _lock = crate::test_lock();
+        // The test before this one under the lock may have left the allocation check on (a
+        // run that was started with it and finished): a block freed under the check waits
+        // in the quarantine instead of going back to the pool, which is what this test
+        // reads.
+        crate::allocation::start_tracking(false);
         let (sender, receiver) = std::sync::mpsc::channel();
         let sender = Mutex::new(sender);
         set_watch_mode(Some(Arc::new(move |status, _| {
