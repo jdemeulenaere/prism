@@ -43,7 +43,9 @@ impl Host for HeadlessHost {
     }
 
     fn next_event(&mut self) -> Option<HostEvent> {
-        self.lines.next().map(HostEvent::Script)
+        let line = self.lines.next()?;
+        crate::host::script_line_taken();
+        Some(HostEvent::Script(line))
     }
 
     fn present(&mut self, _list: &DisplayList) {}

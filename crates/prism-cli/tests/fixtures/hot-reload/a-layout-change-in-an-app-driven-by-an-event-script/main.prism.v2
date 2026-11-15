@@ -1,0 +1,39 @@
+// expect: ok
+// run: 0
+// watch: edits
+// events: events
+// headless: 240x160
+// The app's event script edits the class of the model the app remembers: the layout
+// changes, `main` runs again in a fresh program, and the script goes on with the command
+// after its `edit`. Run again from its first line, it would click twice, edit again and
+// restart without end.
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class CounterModel {
+    var step: Int = 10
+    val count: MutableState<Int> = mutableStateOf(0)
+
+    fun inc() {
+        count.value += step
+    }
+}
+
+@Composable
+fun Counter() {
+    val counter = remember { CounterModel() }
+    Column {
+        Text("Count: ${counter.count.value}")
+        Button(onClick = { counter.inc() }) {
+            Text("Add")
+        }
+    }
+}
+
+fun main() {
+    runApp(title = "Counter", width = 240, height = 160) { Counter() }
+}

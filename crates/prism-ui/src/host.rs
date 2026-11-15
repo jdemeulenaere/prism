@@ -151,11 +151,37 @@ impl std::fmt::Debug for HostConfiguration {
 
 static CONFIGURATION: Mutex<HostConfiguration> = Mutex::new(HostConfiguration::None);
 
+/// How many lines of the configured event script the process's headless hosts have handed
+/// to their apps.
+static SCRIPT_LINES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Sets the host every later `runApp` of the process uses.
 pub fn configure(configuration: HostConfiguration) {
+    SCRIPT_LINES_TAKEN.store(0, std::sync::atomic::Ordering::SeqCst);
     *CONFIGURATION
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = configuration;
+}
+
+/// A headless host handed a line of the event script to its app.
+pub(crate) fn script_line_taken() {
+    SCRIPT_LINES_TAKEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Makes the next `runApp` of the process go on with the event script where the last app
+/// stopped, instead of running it from its first line: the lines already handed out are
+/// dropped from the configured script. A watch session calls it when it runs `main` again
+/// in a fresh program in the middle of a session (D20 of `classes`): the script is the
+/// session's user, who does not start over, and a script whose `edit` command caused the
+/// restart would otherwise cause it again without end.
+pub fn resume_script() {
+    let taken = SCRIPT_LINES_TAKEN.swap(0, std::sync::atomic::Ordering::SeqCst);
+    let mut configuration = CONFIGURATION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let HostConfiguration::Headless { commands, .. } = &mut *configuration {
+        commands.drain(..taken.min(commands.len()));
+    }
 }
 
 /// The configuration set last.

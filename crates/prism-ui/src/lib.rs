@@ -57,7 +57,7 @@ pub use applier::UiApplier;
 pub use error::{UiError, UiResult};
 pub use functions::{ui_function, UI_FUNCTIONS};
 pub use handle::{HandlerId, NodeId};
-pub use host::{configure, Host, HostConfiguration, HostEvent};
+pub use host::{configure, resume_script, Host, HostConfiguration, HostEvent};
 pub use tree::UiTree;
 
 #[cfg(test)]

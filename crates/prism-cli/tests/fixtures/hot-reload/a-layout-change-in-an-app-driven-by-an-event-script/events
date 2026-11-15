@@ -1,0 +1,9 @@
+# Two clicks, then the model's class gains a property: the fresh program shows a count of
+# zero, and the click after the edit adds the new step.
+click "Add"
+click "Add"
+dump
+edit main.prism main.prism.v2
+dump
+click "Add"
+dump

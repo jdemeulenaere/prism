@@ -608,6 +608,9 @@ impl WatchSession {
             if reload::withdraw().is_some() {
                 eprint!("{}", message);
             }
+            // An app's event script goes on where it was: its lines before the reload,
+            // the `edit` that brought it included, do not run again in the fresh program.
+            prism_ui::resume_script();
             self.quiet_start = true;
             self.start();
             return;
