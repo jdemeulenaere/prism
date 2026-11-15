@@ -868,7 +868,11 @@ impl TypeChecker {
         self.receiver_types()
             .enumerate()
             .find_map(|(position, receiver)| {
+                // A member of `Any` (`toString()`, `hashCode()`) is a member of every object
+                // (D9 and D16 of `classes`).
                 let found = self.has_member_function(receiver, name)
+                    || (matches!(receiver, Type::Class { .. })
+                        && self.member(&Type::Any, name).is_some())
                     || !matches!(self.find_extension(receiver, name), ExtensionLookup::None);
                 found.then(|| receiver_member(position, name, callee.span))
             })

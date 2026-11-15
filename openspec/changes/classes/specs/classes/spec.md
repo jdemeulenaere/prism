@@ -217,7 +217,7 @@ A value of class type MUST be assignable to `Any`, and its nullable to `Any?`, w
 - **THEN** stderr is `panic: class cast: main::Other cannot be cast to main::Todo` with its location, and the exit status is 101
 
 ### Requirement: Class Values Have Default Text and Hash
-A class value MUST have the members `toString()`, whose default is the class's qualified name, `@` and the object's hash in hexadecimal, and `hashCode()`, whose default is the same for one object throughout its life. `print`, `println` and string templates MUST accept a class value.
+A class value MUST have the members `toString()`, whose default is the class's qualified name, `@` and the object's hash in hexadecimal, and `hashCode()`, whose default is the same for one object throughout its life. A bare call of either where an object is an implicit receiver MUST be a call on that object, as a bare call of any member is. `print`, `println` and string templates MUST accept a class value.
 
 #### Scenario: The default text and hash
 - **WHEN** `class Todo(val id: Int)` is declared and `fun main() { val t = Todo(1); val u = t; val s = t.toString(); println(s.length > 11); println(t.hashCode() == u.hashCode()); println("$t" == s) }` runs with `--check-allocations`

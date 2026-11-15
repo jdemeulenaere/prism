@@ -1,0 +1,39 @@
+// expect: ok
+// run: 0
+// `toString()` and `hashCode()` are members of every object: a bare call in a member, in an
+// extension and in a lambda nested in receivers is a call on the object, before a function
+// of the file with that name.
+import /prism/core
+
+struct Scope : Copy {}
+
+fun column(content: Scope.() -> Unit) {
+    content(Scope())
+}
+
+fun toString(): String = "a function of the file"
+
+class Todo(val id: Int) {
+    fun text(): String = toString()
+
+    fun hash(): Int = hashCode()
+
+    fun nested(): Boolean {
+        var same = false
+        column {
+            same = toString() == text()
+        }
+        return same
+    }
+}
+
+fun Todo.described(): String = toString()
+
+fun main() {
+    val t = Todo(1)
+    println(t.text() == t.toString())
+    println(t.hash() == t.hashCode())
+    println(t.described() == t.toString())
+    println(t.nested())
+    println(toString())
+}
