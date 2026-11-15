@@ -149,7 +149,7 @@ The second line (the 10,000-item lazy list at 120 Hz in a real window) needs the
 ## Risks / Trade-offs
 
 - **A private kernel entry.** `thread_selfcounts` may change. It is looked up at run time and checked once; without it the report loses three lines, the benchmark their printing, and the back-to-back targets read `frame cpu`, the processor time of all frames, which a loaded machine spreads more.
-- **Undecided is not a failure.** A target that sits on its bound stays undecided for as long as it sits there. The benchmark prints it in capitals; the gate audit of phase 6 should require "met".
+- **Undecided is not a failure.** A target that sits on its bound stays undecided for as long as it sits there. The benchmark prints it in capitals; the gate audit of phase 6 should require "met". Since the review a frame cannot get there unseen: its record misses first (D9).
 - **The 8 ms bound hides a typing frame of 5 or 6 ms on an idle machine.** It is printed with its spread and the frames on efficiency cores, and the instructions say what it costs.
 - **Hosted runners.** A virtual machine has no instruction counter, and its cores are not the reference machine's: the nightly's absolute bounds are still a number to compare, as before.
 
@@ -201,9 +201,92 @@ Not measured with the final benchmark: a whole run on an idle machine. The inves
 
 The tests, on the branch rebased on `0fd7e7e4`: `cargo test --workspace`, 109 `test result:` lines, 5,086 passed, 0 failed, 27 ignored; `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean; `bash .github/scripts/check-examples.sh target/debug/prism` prints `examples: ok`. The Linux branch of `thread_clock.rs` was type-checked by retargeting it once (no Linux machine built it), and the fallback for other systems by `cargo check --target aarch64-linux-android`.
 
+## Review (2026-11-15)
+
+A fresh reviewer attacked the method and the code on the reference machine, with other agents building on it by spells: every figure below has the machine's state beside it (the load average, and what `top` gave as idle when the run started and ended). The scratch data is in `/private/tmp/claude-501/frame-measurement-review-x9r4`. What it found, and what it changed ("Fix ... in frame-measurement", each with tests):
+
+### R1. The benchmark passed a frame made more than twice as heavy
+
+Regressions were injected into a scratch build (never committed) and the whole benchmark run on each, ten runs, with `PRISM_ASSERT_TIMING=1`. The spins are a loop of register arithmetic in every recomposition that ran a pass, sized to take 0.3, 1 and 3 ms on a performance core at full clock (260,000, 860,000 and 2,600,000 iterations of a multiply and an add, 0.78, 2.6 and 7.8 million instructions). The verdicts of the fourteen targets as implemented:
+
+| Injected | Machine | The fourteen targets as implemented | The records (D9 below) |
+|---|---|---|---|
+| 0.3 ms spin | other processes on 35 % of the cores; load average 8 to 20 | **14 met**: the toggle's processor time 0.63 ms (0.59 to 0.66) and typing's 0.89 ms (0.84 to 0.96) against 1 ms | missed: toggle +20.3 %, typing +11.7 % |
+| 0.3 ms spin | loaded: load average 10 to 56, nothing idle at the start | 11 met, **none missed**, 3 undecided (typing's processor time, 1.00 ms with runs from 0.86 to 1.38, and both paced frames) | missed: +20.3 %, +11.7 % |
+| 1 ms spin | others on 41 %; load average 19 to 21 | 8 met, 2 missed (processor time: toggle 1.26 ms, typing 1.54 ms), 4 undecided | missed: +67 %, +39 % |
+| 1 ms spin | loaded: load average 56 to 13 | 8 met, 2 missed (processor time: 1.33 and 1.73 ms), 4 undecided | missed: +67 %, +39 % |
+| 3 ms spin | load average 13 to 14, 79 % idle at the start and 9 % at the end | 5 met, 6 missed, 3 undecided (both paced frames, the cold first frame) | missed: +203 %, +117 % |
+| The 1,000 rows recomposed on a toggle | others on 54 %; load average 20 to 18 | 10 met, 1 missed (the toggle's processor time, 2.7 ms), 3 undecided (its recomposition median, 2.06 ms against 1 ms, by the busy machine's rule of D10; its paced frame; the cold first frame) | missed: toggle +1,148 %, typing +11.5 % |
+| The same | loaded: load average 16 to 8, nothing idle at the start | 10 met, 3 missed (the toggle's recomposition median 2.0 ms, its processor time 2.6 ms, its paced frame 11.6 ms), 1 undecided (the cold first frame) | not judged in that run; a toggle ran 48.1 million instructions for 3.85 |
+| An allocation in every frame | three runs; others on 67 % | 11 met, 2 missed ("frames that change nothing allocate nothing" and the resize frames'), 1 undecided | missed: the allocations of all eight sessions |
+| An allocation in every frame that ran a pass | three runs; others on 27 % | **14 met** | missed: the allocations of the five sessions that compose (5 for 4) |
+
+The rows that give the others' share were run with the benchmark as it is after this review, which measures it; the others with the records added and nothing else changed. The full recomposition is the todo screen passing each row the count of items left, so that a toggle reruns the screen and no row skips: 12 times the toggle's instructions.
+
+So the timed targets catch what crosses a bound, as they should, and nothing below it. With 0.3 ms more in every recomposition the toggle's processor time at the 99th percentile went from 0.21 to 0.31 ms (the five whole runs below, without an injection) to 0.63 ms, two to three times, and met its target on both machines; typing's went from 0.32 to 0.69 ms up to 0.89 and 1.00 ms, met on one machine and undecided on the other; nothing was missed. One more allocation in every frame that composes (five for four per toggle) met all fourteen. The bounds are gate 3's, and a frame within them is within the gate; but a benchmark that is run to learn whether a change made the frames worse said nothing.
+
+**D9. Records are the first targets.** Each session has a record in the benchmark: the instructions of its median frame and the allocations of its median frame, as measured on the reference machine. The median over the runs of each run's median `frame instructions` must be within 2 % of the record, heavier or lighter, and every run's median allocations must equal it. Both are judged on the figure itself, with one run as with ten (`PRISM_FRAME_RUNS=1` takes half a minute), and a paced session shares the record of its back-to-back one, which makes "a paced frame runs the instructions of a back-to-back one" an assertion.
+
+- *Why instructions are the primary assertion.* They are the one figure that the machine does not move: the median over ten runs moved by 0.005 % on a quiet machine and by 0.01 to 0.04 % on a loaded one (the toggle: 3,852,152 quiet, 3,852,644 at a load average of 34), against a factor of two for the same frames' processor time on performance cores (typing: 0.316 ms quiet, 0.637 ms loaded). Every spin and the full recomposition above miss them at any load, by 12 % at the least.
+- *Why 2 %.* A hundred times the back-to-back figures' movement with the machine, and three times the most a paced session read over the record it shares (0.15 to 0.66 %: the two counter readings around each pause, and what the kernel does on the thread's account when it wakes on a busy machine); the smallest session, a click on empty space in the counter (9,815 instructions), read up to 0.5 % over. It is also the most the frames can drift from a record without a miss, however small the steps, since a record moves only when someone writes it. Rejected: 1 % (a paced session read up to two thirds of it over its record, and an update of macOS's allocator could cross the rest); 5 or 10 % (a pass over the 1,000 rows of forty instructions each is 1 % of a toggle); a tolerance one-sided (a frame that got lighter would leave its record loose by as much).
+- *What a miss means.* Heavier: remove what the change added, or write the new count in the benchmark in the commit that explains it. Lighter: write the new count. The records are of arm64 code on macOS, so they are judged there; a virtual machine counts no instructions and judges none (the nightly's hosted runner), and a machine that must count them and whose reports lack them misses, so that a broken counter cannot pass for a machine without one.
+- *What they do not see.* A regression that adds time without instructions: cache misses, or a slow path of the processor. The first spin tried here (a sum kept in memory, six instructions an iteration) ran at two speeds, 4.5 times apart, for the same instructions, by store forwarding. The processor-time targets see those, at their bounds. Cycles on performance cores would see them below the bounds, and are a follow-up.
+- Cost: nothing at compile time or at run time; six constants to keep.
+
+### R2. A loaded machine missed the cold first frame
+
+The second whole run, beside other agents' builds (by `top`, 88 % of the cores busy when it started and 99 % when it ended; load average 34, then 10): 13 of the 14 targets as implemented met, and **first frame cold missed**, 58.0 ms (52.0 to 67.2 in all but ten of the twenty runs) against 50 ms, where a quiet machine gives 40.1 ms (39.9 to 40.5). Two causes. The forty runs that time the first frame were made one after the other at the end, in two seconds, so that one busy moment held them all, against the benchmark's own rule that sessions take turns. And the spread of the runs shows the machine only when its load comes and goes: under a load that lasts, every wall-clock run waits for cores, the runs agree, and they agree on the machine.
+
+**D10. Wall-clock targets are missed only on a machine that was not busy, and the first frames take turns.** Two first frames without the cache and two with it follow each round of the sessions. The benchmark reads the processors' busy and idle time (`host_statistics`) and its children's processor time (`getrusage`) before and after the runs, and prints the share of the cores' time that other processes used; above a third, a wall-clock figure over its bound through the spread is undecided, "the machine was busy", not missed. The thread's processor time, the records and the exact targets are judged at any load. A third is under where the machine began to show in the cold first frame's bracketing runs: with others on 27 and 35 % of the cores they stayed under 45.2 ms, and with others on 41 and 54 % they reached 51.5 ms; the investigation's own classes put "loaded" at over 35 %. Under the rule a full recomposition's recomposition median, 2.06 ms against 1 ms on a machine at 54 %, was undecided where it would have been missed: the frame's processor time and its record missed in the same run. Rejected: the smallest run as the figure (it needs every run slowed to miss, which a lasting load does); judging the first frame on processor time (the cold start is on two threads, and an efficiency core lengthens processor time as it does the wall clock); filtering each run by the load during it (a second figure per run for little more).
+
+### R3. A counter reading that failed was reported as zeros
+
+`ThreadClock::now` ignored whether the kernel answered: a refused reading was a usage of zero, so a frame would have counted no processor time and no instructions, and the next one everything since the thread started. No such failure was seen; it is what a kernel that stops answering would give. A reading is now `None` when the system refuses it, and from the first one the report holds none of the thread's lines ("A reading the system refuses is no reading").
+
+What the counters were checked against, on macOS 27.0 (M4 Pro):
+
+- **The fallback agrees.** Around 65 to 105 ms of work the thread's processor clock and the kernel's counters differ by 2 to 10 µs, and the process's own accounting (`proc_pid_rusage`, one thread) by 0.003 % in instructions; a test now pins the first ("The fallback clock agrees with the kernel's counters").
+- **The record of each kind of core.** A process at background priority, which macOS keeps on the efficiency cores, counted all of its time and instructions in the second record, at 1.0 to 1.2 GHz: the efficiency cores, as `hw.perflevel1.name` says.
+- **A kernel that does not know the call.** An unknown kind returns "not supported" and a null symbol is checked: both fall back to the clock. In a sandbox that denies the system call (`sandbox-exec`, `deny syscall-unix` of number 186) `prism run --frame-stats` exits with status 0 and reports `frame cpu` and none of the three other lines.
+- **Not verified.** An Intel Mac (by reading: one kind of core, the totals record, a timebase of one). Rosetta, which is not installed on the machine: a translated process is told a timebase of one nanosecond per tick while the kernel answers in its own ticks of 125/3 ns, so its times would have read 41 times too short; such a process now falls back to the clock (`sysctl.proc_translated`), by reading only. Linux: its branch was run on macOS with macOS's clock number, where it passes "The thread's counters follow its work"; the clock number 3 and the layout of `timespec` are Linux's by its headers, and nothing was built or run there.
+
+### R4. The scheduling class
+
+- **Only the app's thread.** A thread started by a user-interactive thread has the default class (a probe, and now "Only the app's thread gets the class"); the watch session, the watcher and the compiler run on threads the app's thread did not start. In a window, `ps -M` shows the program thread at priority 47 with the request and 31 without; the others are the window system's and its workers', at 47, 37 or 31 either way.
+- **Once.** One call per `runApp`, given back when it returns; asking twice is accepted and changes nothing.
+- **Idle.** The counter app in a window, ten seconds idle after four to settle, a debug build with the request and one without: 0.63 against 0.49 ms of processor time, four wake-ups by interrupt and none from idle in both, 12.0 against 12.7 mJ billed. An idle app uses no processor either way. Two windows were opened for it, fourteen seconds each, and closed.
+- **Headless and tests.** The class is given back at the end of every app; `cargo test --workspace` passes with it.
+
+### R5. What held
+
+- **`paced_clicks` and the report's tests.** A hundred runs of the five timing-sensitive tests of the report (`paced_clicks`, "The same clicks run the same instructions", "Processor time of a counter's frames", "The lines of a report", "Frame statistics of a headless app") at a load average of 50 falling to 17: none failed.
+- **Exact targets.** An allocation injected into every frame misses "frames that change nothing allocate nothing" with three runs, which miss no timed target: exact targets do not go through the spread (now pinned by "Exact targets hold in every run, whatever their number").
+- **The paced bound.** On the quiet machine the paced toggle read 3.97 ms (3.88 to 4.38) and typing 4.90 ms (4.72 to 4.98) at the 99th percentile, 58 and 48 of 100 frames on an efficiency core: what the implementer expected of an idle machine (3.8 and 5 ms), under the 8 ms of the restated gate with a margin of 1.6 for typing.
+
+### The whole benchmark at different loads
+
+Five whole runs, ten runs of each session in each, with `PRISM_ASSERT_TIMING=1`. A figure is followed by the runs that bracket it (all but two of ten; all but ten of twenty for the first frame).
+
+| Run | Benchmark and build | Machine | Verdicts | Paced toggle, typing (frame p99, bound 8 ms) | Toggle, typing back to back (processor time on performance cores, p99, bound 1 ms) | Cold first frame (bound 50 ms) |
+|---|---|---|---|---|---|---|
+| 1 | as implemented, `39727e5c` | load average 8.9 to 2.2; 83 to 88 % idle | 14 met | 3.97 ms (3.88 to 4.38), 4.90 ms (4.72 to 4.98); 58 and 48 of 100 frames on efficiency cores | 0.206 ms (0.201 to 0.220), 0.316 ms (0.301 to 0.579) | 40.1 ms (39.9 to 40.5) |
+| 2 | with the records, `39727e5c` | load average 34 to 10; 12 % idle, then 1 % | 29 met, **1 missed** (the cold first frame: R2) | 4.86 ms (1.70 to 6.48), 5.01 ms (4.46 to 5.77) | 0.240 ms (0.204 to 0.324), 0.637 ms (0.332 to 0.786) | 58.0 ms (52.0 to 67.2) |
+| 3 | as it is now, `39727e5c` | others on 27 % of the cores; load average 10 to 8.5 | 30 met | 1.44 ms (0.50 to 3.82), 1.73 ms (1.22 to 4.83) | 0.305 ms (0.244 to 0.334), 0.643 ms (0.542 to 0.702) | 44.3 ms (43.8 to 45.1) |
+| 4 | as it is now, rebased on `1e97e5a0` | others on 47 %; load average 12 to 7.7 | 30 met | 3.08 ms (1.93 to 3.53), 3.29 ms (2.27 to 4.58) | 0.300 ms (0.274 to 0.378), 0.692 ms (0.619 to 0.755) | 44.4 ms (43.0 to 46.1) |
+| 5 | the same, beside sixteen processes writing zeros as fast as they can | others on 99 %; load average 9 to 23 | 30 met | 2.01 ms (1.83 to 2.08), 2.26 ms (2.21 to 2.84) | 0.215 ms (0.201 to 0.251), 0.439 ms (0.307 to 0.544) | 42.6 ms (42.0 to 44.7) |
+
+The instructions of the median frame over the five runs: the counter's click 74,817 to 74,874, the toggle 3,852,081 to 3,853,228, typing 6,681,233 to 6,681,364, the resize 17,558,075 to 17,558,954; paced, the toggle 3,857,680 to 3,858,364 and typing 6,692,363 to 6,707,332. The records hold on the rebased branch within 0.03 % (0.39 % for paced typing).
+
+What the runs say. No verdict changed with the load except the one that R2 fixed, and no target was undecided without an injection. The timed figures themselves move with the machine by more than a regression would: typing's processor time on performance cores reads 0.32 ms on the quietest machine and 0.64 to 0.69 ms beside builds, and the paced frames 1.4 to 5.0 ms, lowest when other work keeps the performance cores awake. Run 5 shows that loads differ: sixteen busy processes of the default class took nothing from the runs, while the builds of run 2 slowed the cold start by 45 %. Why was not looked for; the builds use memory and caches as well as cores, which the sixteen do not, so the share of the cores that others use is a sign of such a load and not a measure of it.
+
+### Not verified
+
+A machine with nothing else running (other agents built throughout; the quietest run left them 12 % of the cores); the counters on an Intel Mac, under Rosetta and on Linux (R3); the nightly workflow, which has never run, and which on a hosted runner judges the allocations and the timed targets but no instructions; real mouse and keyboard input in a window, which needs a person.
+
 ## Follow-ups (one line each in `ROADMAP.md`)
 
 - A target in instructions per frame for the 1,000 items, once the frames are lighter than four million.
 - Lighter toggle frames: the dispatch of a press and release and the display list are 1.5 and 1.9 of its 3.85 million instructions.
 - The frames' instructions on Linux (`perf_event_open`), and processor time on Windows.
 - A window with real input measured against delivered events, by a person.
+- From the review: the benchmark every night on the reference machine, since a hosted runner counts no instructions; the frames' cycles on performance cores, for regressions that add time without instructions; the counters on an Intel Mac, under Rosetta and on Linux.

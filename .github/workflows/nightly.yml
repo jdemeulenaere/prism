@@ -4,13 +4,23 @@
 #
 # compile_timing and runtime_timing assert growth ratios, which do not depend on the machine's
 # speed; a busy machine can still push one over its bound (two shapes of compile_timing failed
-# beside a running test suite and passed alone). app_frame_timing asserts absolute frame
-# budgets set on the reference machine (docs/north-star.md, gate 3). It runs each session ten
-# times and fails only when a target is missed beyond the spread of its runs; a target whose
-# bound lies within that spread is printed as undecided and fails nothing. A hosted runner is
-# slower and shared, and has no instruction counter, so a red step here is still a number to
-# compare with a local run on the reference machine, not proof of a regression: compare the
-# frames' instructions there, which do not depend on the machine's load.
+# beside a running test suite and passed alone).
+#
+# app_frame_timing has three kinds of targets (docs/agent-workflow.md, section 5):
+#
+# - Records: the allocations of each session's median frame, exact, and its instructions,
+#   within 2 % of the count written in the test. They do not depend on the machine, so a red
+#   step that names one is a change of the frames' work: fix it, or record the new count in
+#   the commit that explains it. A hosted runner is a virtual machine, whose kernel counts no
+#   instructions: the allocations are judged here, and the instructions only by a run on the
+#   reference machine (the benchmark says when it does not judge them).
+# - Processor time of the frames, and wall-clock times (paced frames, the first frame):
+#   absolute budgets set on the reference machine (docs/north-star.md, gate 3), each the
+#   median of ten runs judged through their spread. A target whose bound lies within the
+#   spread is printed as undecided and fails nothing, and so is a wall-clock figure over its
+#   bound while other processes used more than a third of the cores. A hosted runner is
+#   slower than the reference machine, so a red step that names one of these is a number to
+#   compare with a run there, not proof of a regression.
 name: Nightly timing
 
 on:
@@ -46,7 +56,20 @@ jobs:
       # `if: always()` so that one benchmark over its target does not hide the others.
       - name: Frames of the example apps
         if: always()
-        run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture
+        run: |
+          set -o pipefail
+          PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture | tee frames.log
+
+      # An undecided target fails nothing, so it is shown where a green run is read: the
+      # machine's load, whether the instructions were judged, and every target's verdict.
+      - name: Frame targets in the run's summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -E "machine load|other processes used|are not judged|target:|targets met" frames.log || echo "the frame benchmark printed no target"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Composition runtime
         if: always()
