@@ -116,10 +116,16 @@ impl Workspace {
         paths
     }
 
-    /// Every file under the cache's entry directories, but the library's.
+    /// Every file under the cache's entry directories, but the library's: the entries the
+    /// warm-up wrote, and the program's library entries, which hold library files' entries.
     fn entries(&self) -> BTreeSet<PathBuf> {
         self.all_entries()
             .difference(&self.library_entries)
+            .filter(|path| {
+                let bytes = fs::read(path).unwrap_or_default();
+                let header = String::from_utf8_lossy(&bytes[..bytes.len().min(64)]).into_owned();
+                !header.contains("\nkind library\n")
+            })
             .cloned()
             .collect()
     }
@@ -2546,6 +2552,116 @@ fn a_damaged_library_entry_is_ignored() {
         reads,
         fourth.files.len() - library_files(&fourth) + 1 + fourth.instances.len()
     );
+}
+
+/// build-cache: "A program keeps one library entry" (R2 of `explicit-file-imports`): a program
+/// whose library files change rewrites its library entry instead of adding one, a truncated
+/// entry is read as none, and another program gets one of its own.
+#[test]
+fn a_program_keeps_one_library_entry() {
+    let workspace = unit_entries_workspace("library_entry_per_program");
+    start_in_process(&workspace);
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
+    let main = |imports: &str| {
+        format!(
+            "package app\n\nimport /lib/text\nimport /prism/collections/list_of\nimport /prism/core\n{}\nfun main() {{ println(listOf(label()).size) }}\n",
+            imports
+        )
+    };
+    // The program reaches one library file more, then two more, then one less: each start
+    // compiles nothing of the library it already had and leaves one library entry.
+    for imports in [
+        "import /prism/collections/map\n",
+        "import /prism/collections/map\nimport /prism/collections/fold\nimport /prism/system\n",
+        "import /prism/collections/fold\nimport /prism/system\n",
+    ] {
+        workspace.write("app/main.prism", &main(imports));
+        let (_, _, written) = start_in_process(&workspace);
+        assert!(written > 0);
+        assert_eq!(
+            entries_of_kind(&workspace, "library").len(),
+            1,
+            "{}",
+            imports
+        );
+        let (program, reads, written) = start_in_process(&workspace);
+        assert_eq!((program.compiled_functions, written), (0, 0), "{}", imports);
+        assert_eq!(
+            reads,
+            program.files.len() - library_files(&program) + 1 + program.instances.len(),
+            "{}",
+            imports
+        );
+    }
+    // A truncated library entry is a miss, and the start writes it again.
+    let entry = entries_of_kind(&workspace, "library").remove(0);
+    let bytes = fs::read(&entry).unwrap();
+    fs::write(&entry, &bytes[..bytes.len() / 3]).unwrap();
+    let (program, reads, written) = start_in_process(&workspace);
+    assert_eq!(program.compiled_functions, 0);
+    assert_eq!(reads, program.files.len() + program.instances.len());
+    assert_eq!(written, 1, "the library entry is written again");
+    // Another program of the workspace, with the same library files, has its own entry.
+    workspace.write(
+        "app/other.prism",
+        &main("import /prism/collections/fold\nimport /prism/system\n"),
+    );
+    let options = prism_cli::RunOptions {
+        cache: Some(prism_cli::cache::BuildCache::open(
+            workspace.cache.join("in-process"),
+            prism_abi::ContentHash::of(b"a compiler"),
+        )),
+        ..prism_cli::RunOptions::default()
+    };
+    let other = prism_cli::compile_program_with(&workspace.root.join("app/other.prism"), &options)
+        .unwrap_or_else(|error| panic!("{}", error.render()));
+    assert!(other.compiled_functions > 0, "app/other is a new unit");
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 2);
+}
+
+/// One `prism check` of `workspace`'s program in this process, with its in-process cache: the
+/// report, and what the check read and wrote.
+fn check_in_process(workspace: &Workspace) -> (prism_cli::CheckReport, usize, usize) {
+    let options = prism_cli::CheckOptions {
+        cache: Some(prism_cli::cache::BuildCache::open(
+            workspace.cache.join("in-process"),
+            prism_abi::ContentHash::of(b"a compiler"),
+        )),
+        ..prism_cli::CheckOptions::default()
+    };
+    let report = prism_cli::check_path_with(&workspace.root.join("app/main.prism"), &options)
+        .unwrap_or_else(|error| panic!("{}", error.render()));
+    let cache = options.cache.as_ref().expect("the cache");
+    (report, cache.reads() as usize, cache.writes() as usize)
+}
+
+/// build-cache: "A check reads its library files' check entries together" (R2 of
+/// `explicit-file-imports`): a check that changes nothing reads one entry per workspace file
+/// and one for the library's, and a damaged one is read as none.
+#[test]
+fn a_check_reads_its_library_files_check_entries_together() {
+    let workspace = unit_entries_workspace("library_checks");
+    let (first, _, written) = check_in_process(&workspace);
+    assert!(first.library_files.len() >= 3, "{:?}", first.library_files);
+    // A check entry per file, the records of the library's generics and the library entry.
+    assert!(written > first.library_files.len() + first.checked_files.len());
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
+    let (second, reads, written) = check_in_process(&workspace);
+    assert_eq!(written, 0, "a warm check writes nothing");
+    assert!(second
+        .library_files
+        .iter()
+        .chain(&second.checked_files)
+        .all(|file| file.cache == prism_cli::CacheOutcome::Reused));
+    assert_eq!(reads, second.checked_files.len() + 1);
+    let entry = entries_of_kind(&workspace, "library").remove(0);
+    let mut bytes = fs::read(&entry).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&entry, &bytes).unwrap();
+    let (third, reads, written) = check_in_process(&workspace);
+    assert_eq!(reads, third.checked_files.len() + third.library_files.len());
+    assert_eq!(written, 1, "the library entry is written again");
 }
 
 /// The files of the class scenarios of `compilation-and-abi`: a library exporting a class, and

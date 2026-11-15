@@ -12,7 +12,7 @@
 
 #![allow(clippy::result_large_err)]
 
-use crate::cache::{BuildCache, CacheKeys, EntryKind};
+use crate::cache::{BuildCache, CacheKeys, EntryKind, LibraryBundle};
 use crate::plan::{
     instance_code_key, planned_display, program_types, BuildPlan, DefinitionsHasher,
     PlannedInstanceKey, PlannedUnit, UnitId,
@@ -399,9 +399,10 @@ pub(crate) fn build_program(
         .collect();
     // A program that starts reads the units of its library files with one read.
     let mut library = match (cache, running) {
-        (Some(cache), None) => Some(LibraryUnits::read(
+        (Some(cache), None) => Some(LibraryBundle::read(
             cache,
-            keys,
+            EntryKind::Unit,
+            &crate::workspace::program_identity(graph),
             keyed
                 .iter()
                 .filter(|(_, node, _, _)| node.is_library())
@@ -422,7 +423,7 @@ pub(crate) fn build_program(
         // loads the code of the few units that changed.
         let unit = match (kept, cache, running) {
             (None, Some(cache), None) => match &mut library {
-                Some(library) if node.is_library() => library.unit(cache, &code_key),
+                Some(library) if node.is_library() => library.body(cache, &code_key, decode_unit),
                 _ => read_unit(cache, &code_key),
             },
             _ => None,
@@ -815,101 +816,6 @@ fn decode_unit(bytes: &[u8]) -> Option<(FileSummary, UnitArtifact)> {
     let summary = FileSummary::decode(decoder.bytes()?)?;
     let artifact = UnitArtifact::decode(decoder.bytes()?)?;
     decoder.is_finished().then_some((summary, artifact))
-}
-
-/// The unit entries of the library files a program reaches, read with one read (D9 of
-/// `explicit-file-imports`): the library is many small files, and what each costs a start
-/// that changes nothing is mostly opening its entry. The library entry of a program holds the
-/// bodies of those unit entries, under a key made of their unit keys, so it is exactly as
-/// valid as they are; a start that finds none reads or compiles each unit and writes the
-/// library entry for the next one.
-struct LibraryUnits {
-    key: ContentHash,
-    /// The unit keys of the program's library files, in check order.
-    unit_keys: Vec<ContentHash>,
-    /// The body of each unit entry by its key: what the library entry held, or what this
-    /// start read or wrote one by one.
-    bodies: HashMap<ContentHash, Vec<u8>>,
-    /// Whether the cache held the library entry.
-    found: bool,
-}
-
-impl LibraryUnits {
-    /// The library entry of the program whose library files have the unit keys `unit_keys`,
-    /// when the cache holds a valid one.
-    fn read(cache: &BuildCache, keys: &CacheKeys, unit_keys: Vec<ContentHash>) -> Self {
-        let key = keys.library_key(&unit_keys);
-        let bodies = cache
-            .read_code(EntryKind::Library, &key)
-            .and_then(|bytes| Self::decode(&bytes, &unit_keys));
-        Self {
-            key,
-            unit_keys,
-            found: bodies.is_some(),
-            bodies: bodies.unwrap_or_default(),
-        }
-    }
-
-    /// The bodies a library entry holds, which must be those of `unit_keys`, in order.
-    fn decode(bytes: &[u8], unit_keys: &[ContentHash]) -> Option<HashMap<ContentHash, Vec<u8>>> {
-        let mut decoder = prism_mir::codec::Decoder::new(bytes);
-        if decoder.u64()? != unit_keys.len() as u64 {
-            return None;
-        }
-        let mut bodies = HashMap::with_capacity(unit_keys.len());
-        for key in unit_keys {
-            if decoder.bytes()? != key.0 {
-                return None;
-            }
-            bodies.insert(*key, decoder.bytes()?.to_vec());
-        }
-        decoder.is_finished().then_some(bodies)
-    }
-
-    /// The summary and the code of the library file whose unit key is `key`: from the library
-    /// entry, else from the file's own unit entry.
-    fn unit(
-        &mut self,
-        cache: &BuildCache,
-        key: &ContentHash,
-    ) -> Option<(FileSummary, UnitArtifact)> {
-        if self.found {
-            if let Some(unit) = self.bodies.get(key).and_then(|body| decode_unit(body)) {
-                return Some(unit);
-            }
-        }
-        let body = cache.read_code(EntryKind::Unit, key)?;
-        let unit = decode_unit(&body)?;
-        if !self.found {
-            self.bodies.insert(*key, body);
-        }
-        Some(unit)
-    }
-
-    /// Takes the body of the unit entry `key`, which this start wrote.
-    fn add(&mut self, key: ContentHash, body: Vec<u8>) {
-        if !self.found {
-            self.bodies.insert(key, body);
-        }
-    }
-
-    /// Writes the library entry when the cache had none and this start read or wrote every
-    /// unit entry it is made of.
-    fn record(self, cache: &BuildCache) {
-        if self.found || self.unit_keys.len() < 2 {
-            return;
-        }
-        let mut encoder = prism_mir::codec::Encoder::new();
-        encoder.u64(self.unit_keys.len() as u64);
-        for key in &self.unit_keys {
-            let Some(body) = self.bodies.get(key) else {
-                return;
-            };
-            encoder.bytes(&key.0);
-            encoder.bytes(body);
-        }
-        cache.write_code(EntryKind::Library, &self.key, &encoder.finish());
-    }
 }
 
 /// The entry file's `main`: its summary's when it records one, otherwise `find_main`'s error

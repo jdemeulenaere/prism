@@ -2,7 +2,7 @@
 
 #![allow(clippy::result_large_err)]
 
-use crate::cache::{BuildCache, EntryKind};
+use crate::cache::{BuildCache, EntryKind, LibraryBundle};
 use crate::diagnostics;
 use crate::plan::{instance_code_key, planned_display, DefinitionsHasher, ProgramDefinitions};
 use prism_abi::{declared_types, type_definitions, AbiError, ContentHash, FileAbi, NominalHeader};
@@ -12,7 +12,7 @@ use prism_mir::{FileSummary, GenericRecord, MirFile};
 use prism_parser::ParseError;
 use prism_resolver::{scan_directory, DependencyGraph, ResolveError, SourceNode};
 use prism_typechecker::{MemberScope, TypedFile};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -455,11 +455,35 @@ fn validate_and_extract_abi(
     let mut library_files = Vec::new();
     let mut summaries: Vec<FileSummary> = Vec::new();
 
+    // A check reads the check entries of its library files with one read (R2 of
+    // `explicit-file-imports`), as a start reads their units.
+    let mut library = cache.map(|cache| {
+        let library_keys = graph
+            .topological_order()
+            .iter()
+            .flat_map(|cluster| &cluster.files)
+            .filter(|path| graph.get_node(path).is_some_and(SourceNode::is_library))
+            .map(|path| file_check_key(cache.keys(), graph, &abis, path))
+            .collect();
+        LibraryBundle::read(
+            cache,
+            EntryKind::Check,
+            &program_identity(graph),
+            library_keys,
+        )
+    });
+
     for cluster in graph.topological_order() {
         for file_path in &cluster.files {
             let node = graph.get_node(file_path).expect("node must exist in graph");
             let key = cache.map(|cache| file_check_key(cache.keys(), graph, &abis, file_path));
-            let cached = cache.zip(key.as_ref()).and_then(|(c, k)| c.read_check(k));
+            let cached = match (cache, key.as_ref(), &mut library) {
+                (Some(cache), Some(key), Some(library)) if node.is_library() => {
+                    library.body(cache, key, FileSummary::decode)
+                }
+                (Some(cache), Some(key), _) => cache.read_check(key),
+                _ => None,
+            };
 
             let (outcome, summary) = match cached {
                 Some(summary) => (CacheOutcome::Reused, summary),
@@ -467,6 +491,9 @@ fn validate_and_extract_abi(
                     let file = elaborate_and_summarize(graph, &abis, file_path)?;
                     if let Some((cache, key)) = cache.zip(key.as_ref()) {
                         file.record(cache, key);
+                        if let (Some(library), true) = (&mut library, node.is_library()) {
+                            library.add(*key, file.summary.encode());
+                        }
                     }
                     (CacheOutcome::Checked, file.summary)
                 }
@@ -495,6 +522,10 @@ fn validate_and_extract_abi(
         }
     }
 
+    if let (Some(library), Some(cache)) = (library, cache) {
+        library.record(cache);
+    }
+
     let planned = prism_codegen::plan_instances(&summaries.iter().collect::<Vec<_>>())
         .map_err(|errors| instance_errors(graph, errors))?;
     let instances = instance_outcomes(
@@ -510,6 +541,28 @@ fn validate_and_extract_abi(
         library_files,
         instances,
     })
+}
+
+/// What names a program to the build cache's library entries (R2 of `explicit-file-imports`):
+/// its workspace root and its workspace files that no other workspace file imports, the
+/// entries it was given. A program keeps one library entry of each kind whatever library
+/// files it reaches; this names the slot, never what the slot must hold.
+pub(crate) fn program_identity(graph: &DependencyGraph) -> String {
+    let imported: HashSet<&PathBuf> = graph
+        .nodes
+        .values()
+        .filter(|node| !node.is_library())
+        .flat_map(|node| &node.direct_imports)
+        .collect();
+    let mut entries: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter(|(path, node)| !node.is_library() && !imported.contains(path))
+        .map(|(path, _)| path.to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    let root = std::path::absolute(&graph.workspace_root).unwrap_or(graph.workspace_root.clone());
+    format!("{}\n{}", root.display(), entries.join("\n"))
 }
 
 /// The key of the check entry of the file at `file_path`: its module path, its source and its

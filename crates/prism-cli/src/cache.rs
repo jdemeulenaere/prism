@@ -14,6 +14,7 @@
 use prism_abi::{ContentHash, DeterministicHasher};
 use prism_mir::{FileSummary, GenericRecord};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ use std::sync::OnceLock;
 
 /// The version of the entry format and key derivation. A new version uses a new `v<N>`
 /// directory, so compilers of different versions never read each other's entries.
-pub const FORMAT_VERSION: u64 = 9;
+pub const FORMAT_VERSION: u64 = 10;
 
 /// The environment variable naming the cache directory, or `off` to disable the cache.
 pub const CACHE_VARIABLE: &str = "PRISM_CACHE";
@@ -46,8 +47,8 @@ pub enum EntryKind {
     Unit,
     /// The compiled code of an instance's unit.
     Instance,
-    /// The unit entries of the library files a program reaches, together (D9 of
-    /// `explicit-file-imports`).
+    /// The unit or check entries of the library files a program reaches, together: one slot
+    /// per program ([`LibraryBundle`], D9 and R2 of `explicit-file-imports`).
     Library,
     /// The hash of the compiler executable, keyed by its path and file metadata, so that a
     /// process need not read and hash its whole executable to know its identity.
@@ -143,15 +144,15 @@ impl CacheKeys {
         hasher.finish()
     }
 
-    /// The key of the library entry of a program: the unit keys of the library files it
-    /// reaches, in check order (D9 of `explicit-file-imports`). Two programs that reach the
-    /// same library files share it, and an edit of a workspace file never changes it.
-    pub fn library_key(&self, unit_keys: &[ContentHash]) -> ContentHash {
+    /// The key of the library entry of `program` that holds its library files' entries of
+    /// `kind`: one slot per program, kind and compiler (R2 of `explicit-file-imports`). What the
+    /// slot holds is checked against the keys of the entries the program needs, so a program
+    /// whose library files change rewrites its slot instead of adding one: the cache holds one
+    /// library entry per program, not one per set of library files it ever reached.
+    pub fn library_key(&self, kind: EntryKind, program: &str) -> ContentHash {
         let mut hasher = self.hasher(EntryKind::Library);
-        hasher.write_u64(unit_keys.len() as u64);
-        for key in unit_keys {
-            hasher.write_hash(key);
-        }
+        hasher.write_str(kind.as_str());
+        hasher.write_str(program);
         hasher.finish()
     }
 
@@ -359,6 +360,110 @@ impl BuildCache {
         if write_atomically(&path, &render_entry(kind, key, body)) {
             self.writes.set(self.writes.get() + 1);
         }
+    }
+}
+
+/// The entries of one kind, unit or check, of the library files a program reaches, read with
+/// one read (D9 and R2 of `explicit-file-imports`): the library is many small files, and what
+/// each costs a build that changes nothing is mostly opening its entry. The program's library
+/// entry holds the bodies of those entries with their keys, in check order; it is valid when
+/// they are exactly the keys the program needs, so it is exactly as valid as the entries it
+/// stands for. A build that finds no valid one reads or writes each entry, then writes the
+/// library entry for the next build.
+pub struct LibraryBundle {
+    kind: EntryKind,
+    key: ContentHash,
+    /// The keys of the program's library entries of `kind`, in check order.
+    entry_keys: Vec<ContentHash>,
+    /// The body of each entry by its key: what the library entry held, or what this build read
+    /// or wrote one by one.
+    bodies: HashMap<ContentHash, Vec<u8>>,
+    /// Whether the cache held a valid library entry.
+    found: bool,
+}
+
+impl LibraryBundle {
+    /// The library entry of `program` for its library files' entries of `kind`, whose keys
+    /// are `entry_keys` in check order.
+    pub fn read(
+        cache: &BuildCache,
+        kind: EntryKind,
+        program: &str,
+        entry_keys: Vec<ContentHash>,
+    ) -> Self {
+        let key = cache.keys().library_key(kind, program);
+        let bodies = cache
+            .read_entry(EntryKind::Library, &key)
+            .and_then(|bytes| Self::decode(&bytes, &entry_keys));
+        Self {
+            kind,
+            key,
+            entry_keys,
+            found: bodies.is_some(),
+            bodies: bodies.unwrap_or_default(),
+        }
+    }
+
+    /// The bodies a library entry holds, which must be those of `entry_keys`, in order.
+    fn decode(bytes: &[u8], entry_keys: &[ContentHash]) -> Option<HashMap<ContentHash, Vec<u8>>> {
+        let mut decoder = prism_mir::codec::Decoder::new(bytes);
+        if decoder.u64()? != entry_keys.len() as u64 {
+            return None;
+        }
+        let mut bodies = HashMap::with_capacity(entry_keys.len());
+        for key in entry_keys {
+            if decoder.bytes()? != key.0 {
+                return None;
+            }
+            bodies.insert(*key, decoder.bytes()?.to_vec());
+        }
+        decoder.is_finished().then_some(bodies)
+    }
+
+    /// What `decode` reads from the body of the entry `key`: from the library entry, else from
+    /// the entry itself, whose body is then kept for the library entry this build writes.
+    pub fn body<T>(
+        &mut self,
+        cache: &BuildCache,
+        key: &ContentHash,
+        decode: impl Fn(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        if self.found {
+            if let Some(value) = self.bodies.get(key).and_then(|body| decode(body)) {
+                return Some(value);
+            }
+        }
+        let body = cache.read_entry(self.kind, key)?;
+        let value = decode(&body)?;
+        if !self.found {
+            self.bodies.insert(*key, body);
+        }
+        Some(value)
+    }
+
+    /// Takes the body of the entry `key`, which this build wrote.
+    pub fn add(&mut self, key: ContentHash, body: Vec<u8>) {
+        if !self.found {
+            self.bodies.insert(key, body);
+        }
+    }
+
+    /// Writes the library entry when the cache had no valid one and this build read or wrote
+    /// every entry it is made of.
+    pub fn record(self, cache: &BuildCache) {
+        if self.found || self.entry_keys.len() < 2 {
+            return;
+        }
+        let mut encoder = prism_mir::codec::Encoder::new();
+        encoder.u64(self.entry_keys.len() as u64);
+        for key in &self.entry_keys {
+            let Some(body) = self.bodies.get(key) else {
+                return;
+            };
+            encoder.bytes(&key.0);
+            encoder.bytes(body);
+        }
+        cache.write_entry(EntryKind::Library, &self.key, &encoder.finish());
     }
 }
 
