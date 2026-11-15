@@ -1255,7 +1255,8 @@ impl TypeChecker {
         if prism_ast::has_annotation(&f.annotations, prism_ast::OBSERVABLE_READ_ANNOTATION) {
             self.observable_read.insert(extension.path(&f.name));
         }
-        self.note_extension(&key);
+        let first_of_layer = !self.own_extensions.contains_key(&key);
+        self.note_extension(&key, first_of_layer);
         self.own_extensions
             .entry(key)
             .or_default()

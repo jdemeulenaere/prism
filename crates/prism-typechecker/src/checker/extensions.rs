@@ -59,6 +59,8 @@ pub(crate) struct ExtensionsOfName {
     by_context: HashMap<Option<Type>, Vec<(String, Extension)>>,
     /// The contexts in the order they were first declared, for diagnostics.
     order: Vec<Option<Type>>,
+    /// How many extensions the layer holds for the name, over every context.
+    count: usize,
 }
 
 impl ExtensionsOfName {
@@ -75,7 +77,13 @@ impl ExtensionsOfName {
             .entry(extension.context.clone())
             .or_default()
             .push((module.to_string(), extension));
+        self.count += 1;
         true
+    }
+
+    /// How many extensions the layer holds for the name, over every context.
+    pub(crate) fn count(&self) -> usize {
+        self.count
     }
 
     /// The extension of `module` and of the context of `extension` that `extension` would
@@ -224,8 +232,11 @@ impl TypeChecker {
     pub(super) fn find_extension(&self, receiver: &Type, name: &str) -> ExtensionLookup {
         let key = (ReceiverKey::of(receiver), name.to_string());
         match self.extension_layer(&key) {
-            Some(_)
-                if !self.overloaded_extensions.is_empty()
+            // Several extensions of the receiver and name: in this layer, or over several,
+            // which is asked of the set only when some name is declared in several layers,
+            // so that a file whose extensions are declared once pays no lookup for it.
+            Some((extensions, _))
+                if (extensions.count() > 1 || self.extensions_over_layers)
                     && self.overloaded_extensions.contains(&key) =>
             {
                 self.overloaded_lookup(&key)
@@ -293,10 +304,12 @@ impl TypeChecker {
         layers
     }
 
-    /// Records that an extension is declared for `key`, in any layer and context.
-    pub(super) fn note_extension(&mut self, key: &(ReceiverKey, String)) {
+    /// Records that an extension is declared for `key`, in any layer and context, the first
+    /// of its layer when `first_of_layer`.
+    pub(super) fn note_extension(&mut self, key: &(ReceiverKey, String), first_of_layer: bool) {
         if self.extension_keys.contains(key) {
             self.overloaded_extensions.insert(key.clone());
+            self.extensions_over_layers |= first_of_layer;
         } else {
             self.extension_keys.insert(key.clone());
         }

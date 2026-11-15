@@ -137,6 +137,9 @@ pub struct TypeChecker {
     /// of `overloads`).
     extension_keys: HashSet<(ReceiverKey, String)>,
     overloaded_extensions: HashSet<(ReceiverKey, String)>,
+    /// Whether some receiver and name has extensions in several layers (the file's own and
+    /// an import's, say), so that a layer holding one extension does not settle a lookup.
+    extensions_over_layers: bool,
     /// The arguments of the overloaded calls being resolved, by the address of their
     /// expression, with how many times each was checked and how deep in its own check the
     /// checker is (`overloads::counted`).
@@ -310,6 +313,7 @@ impl TypeChecker {
             finished_arguments: HashMap::new(),
             extension_keys: HashSet::new(),
             overloaded_extensions: HashSet::new(),
+            extensions_over_layers: false,
             #[cfg(debug_assertions)]
             watched_arguments: HashMap::new(),
             #[cfg(debug_assertions)]

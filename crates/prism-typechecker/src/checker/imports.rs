@@ -690,12 +690,12 @@ impl TypeChecker {
         {
             self.members.entry(key).or_insert(extension);
         } else {
-            let added = self.imported_extensions[level as usize]
+            let layer = self.imported_extensions[level as usize]
                 .entry(key.clone())
-                .or_default()
-                .insert(module, extension);
-            if added {
-                self.note_extension(&key);
+                .or_default();
+            let first_of_layer = layer.count() == 0;
+            if layer.insert(module, extension) {
+                self.note_extension(&key, first_of_layer);
             }
         }
     }
