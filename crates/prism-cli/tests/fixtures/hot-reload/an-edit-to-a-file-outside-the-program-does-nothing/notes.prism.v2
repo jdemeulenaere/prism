@@ -1,1 +1,1 @@
-fun main() { println(2) }
+fun note(): Int = 2

@@ -227,12 +227,28 @@ pub fn check_file_with(
     options: &CheckOptions,
 ) -> Result<CheckReport, WorkspaceError> {
     validate_entry_file(entry_file)?;
-    let graph = DependencyGraph::from_entries_with_library(&[entry_file], &options.library)?;
+    let graph = program_graph(&[entry_file], &options.library, options.cache.as_ref())?;
 
     // Assert that all reachable files reside inside the discovered workspace root
     assert_workspace_boundary(&graph)?;
 
     validate_and_extract_abi(&graph, options)
+}
+
+/// The dependency graph of the program of `entries`. With a build cache, the outlines of the
+/// packages the program references come from the cache's index entries when it holds them,
+/// and are recorded there otherwise (D5 of `packages-and-imports`).
+pub(crate) fn program_graph(
+    entries: &[impl AsRef<Path>],
+    library: &Library,
+    cache: Option<&BuildCache>,
+) -> Result<DependencyGraph, ResolveError> {
+    DependencyGraph::from_entries_cached(
+        entries,
+        &mut prism_resolver::SourceStore::new(),
+        library,
+        cache.map(|cache| cache as &dyn prism_resolver::OutlineCache),
+    )
 }
 
 /// Rejects an entry that is not an existing `.prism` file.
@@ -310,7 +326,7 @@ pub fn check_directory_with(
     all_files.sort();
     all_files.dedup();
 
-    let graph = DependencyGraph::from_entries_with_library(&all_files, &options.library)?;
+    let graph = program_graph(&all_files, &options.library, options.cache.as_ref())?;
 
     // Assert that all files reside inside the discovered workspace root
     assert_workspace_boundary(&graph)?;

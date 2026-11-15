@@ -139,8 +139,10 @@ fn a_file_imported_again_is_read_again() {
         ReloadOutcome::Started
     );
     assert_eq!(wait_for_return(&mut session), 0);
-    assert!(!session.watched().contains(&helper));
-    // Not watched, so the session is not told.
+    // The program no longer reaches the file. It still outlines it, a file of the entry's
+    // package, so it stays watched; this test does not tell the session of its change, and
+    // the file is read again all the same when the import comes back.
+    assert!(session.watched().contains(&helper));
     std::fs::write(
         &helper,
         "public fun value(): Int = 1 / zero()\nfun zero(): Int = 0\n",
@@ -155,5 +157,102 @@ fn a_file_imported_again_is_read_again() {
         Some(SessionEvent::Stopped(status)) => session.program_ended(status, true),
         other => panic!("expected the new helper to divide by zero, got {:?}", other),
     }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// hot-reload: "A file created in a referenced package is seen", told to the session directly
+/// (D10 of `packages-and-imports`): a file that joins the entry's package without declaring a
+/// name the program mentions is outlined and watched, and changes nothing; once it declares
+/// such a name, `main` runs again with it.
+#[test]
+fn a_file_that_joins_a_package_is_outlined_before_it_reloads() {
+    let _lock = one_at_a_time();
+    // The second run is told apart by its division by zero.
+    let root = workspace(
+        "joins_a_package",
+        "import /lib/text\nfun zero(): Int = 0\nfun main() { if (label() == 2) { println(1 / zero()) } }\n",
+    );
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    std::fs::write(
+        root.join("lib/text.prism"),
+        "package lib\npublic fun label(): Int = 1\n",
+    )
+    .unwrap();
+    let entry = prism_resolver::absolute_path(&root.join("main.prism"));
+    let created = prism_resolver::absolute_path(&root.join("names.prism"));
+    let mut session = WatchSession::new(&entry, RunOptions::default());
+    session.install_stop_handler();
+    assert_eq!(session.start(), ReloadOutcome::Started);
+    assert_eq!(wait_for_return(&mut session), 0);
+    assert!(session
+        .watched_directories()
+        .contains(&entry.parent().unwrap().to_path_buf()));
+    assert!(!session.watched().contains(&created));
+
+    // Created declaring nothing the program mentions.
+    std::fs::write(&created, "package fun other(): Int = 0\n").unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&created), Instant::now()),
+        ReloadOutcome::Unchanged
+    );
+    assert!(
+        session.watched().contains(&created),
+        "the file was outlined, and is watched from now on"
+    );
+
+    // Saved again declaring `label`, which the path import had been giving: the package's
+    // declaration comes first.
+    std::fs::write(&created, "package fun label(): Int = 2\n").unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&created), Instant::now()),
+        ReloadOutcome::Started
+    );
+    match session.next_event() {
+        Some(SessionEvent::Stopped(status)) => session.program_ended(status, true),
+        other => panic!("expected the package's label to be used, got {:?}", other),
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// hot-reload: "Watching a Running Program" (D10 of `packages-and-imports`): a file the program
+/// only outlines that stops outlining while the program runs fails the reload with `E2001`,
+/// and the program keeps its code; once the file outlines again, declaring nothing the
+/// program mentions, nothing is reloaded.
+#[test]
+fn a_sibling_that_stops_outlining_keeps_the_code() {
+    let _lock = one_at_a_time();
+    let root = workspace("stops_outlining", "fun main() { println(0); println(1) }\n");
+    let draft = prism_resolver::absolute_path(&root.join("draft.prism"));
+    std::fs::write(&draft, "fun draft(): Int = 1\n").unwrap();
+    let entry = prism_resolver::absolute_path(&root.join("main.prism"));
+    let mut session = WatchSession::new(&entry, RunOptions::default());
+    session.install_stop_handler();
+    session.install_line_hook();
+    session.stop_at_line(1);
+    assert_eq!(session.start(), ReloadOutcome::Started);
+    match session.next_event() {
+        Some(SessionEvent::LineWritten(1)) => {}
+        other => panic!("expected the first line, got {:?}", other),
+    }
+    assert!(session.watched().contains(&draft), "an outlined file");
+
+    // Mid-edit: a parenthesis that is never closed.
+    session.overlay(draft.clone(), "fun draft( {\n".to_string());
+    assert_eq!(
+        session.reload(std::slice::from_ref(&draft), Instant::now()),
+        ReloadOutcome::Failed
+    );
+    // The edit finished: the file outlines again, and no name the program mentions moved.
+    session.overlay(draft.clone(), "fun draft(): Int = 2\n".to_string());
+    assert_eq!(
+        session.reload(std::slice::from_ref(&draft), Instant::now()),
+        ReloadOutcome::Unchanged
+    );
+    session.resume();
+    match session.next_event() {
+        Some(SessionEvent::MainReturned(status)) => session.program_ended(status, false),
+        other => panic!("expected main to return, got {:?}", other),
+    }
+    assert_eq!(session.live_modules(), Some(1), "no reload was applied");
     std::fs::remove_dir_all(&root).ok();
 }

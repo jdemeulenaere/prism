@@ -195,6 +195,18 @@ impl DependencyGraph {
         store: &mut SourceStore,
         library: &Library,
     ) -> Result<Self, ResolveError> {
+        Self::from_entries_cached(entry_files, store, library, None)
+    }
+
+    /// [`DependencyGraph::from_entries_with`], taking the outlines of a package's files from
+    /// `outlines` when it holds them and `store` does not, and recording there the ones it
+    /// reads from tokens (D5 of `packages-and-imports`).
+    pub fn from_entries_cached(
+        entry_files: &[impl AsRef<Path>],
+        store: &mut SourceStore,
+        library: &Library,
+        outlines: Option<&dyn OutlineCache>,
+    ) -> Result<Self, ResolveError> {
         if entry_files.is_empty() {
             return Err(ResolveError::Io {
                 path: PathBuf::new(),
@@ -212,6 +224,7 @@ impl DependencyGraph {
         )?;
         let mut builder = Builder {
             store,
+            outlines,
             library,
             workspace_root,
             workspace_packages: HashMap::new(),
@@ -304,6 +317,8 @@ impl DependencyGraph {
 /// referenced.
 struct Builder<'a> {
     store: &'a mut SourceStore,
+    /// The outlines other runs recorded, if a build cache is in use.
+    outlines: Option<&'a dyn OutlineCache>,
     library: &'a Library,
     workspace_root: PathBuf,
     /// The index of each workspace package referenced so far, by its segments; `None` for a
@@ -513,9 +528,9 @@ impl Builder<'_> {
         if paths.is_empty() {
             return Ok(None);
         }
+        let outlines = self.store.outlines_of(&paths, self.outlines)?;
         let mut files = Vec::with_capacity(paths.len());
-        for path in paths {
-            let outline = self.store.outline(&path)?;
+        for (path, outline) in paths.into_iter().zip(outlines) {
             // A directory holds one package (D1): every file declares the one its path gives.
             let declared = outline.package.as_deref().unwrap_or_default();
             if declared != package {
@@ -688,6 +703,18 @@ pub fn library_package_index(
     Ok(index)
 }
 
+/// Outlines kept from one run to the next: the build cache's index entries (D5 of
+/// `packages-and-imports`). An entry holds the outlines of the files of one package directory
+/// and is found by their names and contents, so it can never be stale.
+pub trait OutlineCache {
+    /// The outlines of the files whose names and contents are `files`, in that order, when an
+    /// entry holds them.
+    fn read(&self, files: &[(&str, &str)]) -> Option<Vec<Outline>>;
+
+    /// Records the outlines of `files`, given in the same order.
+    fn write(&self, files: &[(&str, &str)], outlines: &[&Outline]);
+}
+
 /// A file read through a [`SourceStore`] and parsed.
 #[derive(Debug, Clone)]
 pub struct ParsedSource {
@@ -715,6 +742,8 @@ pub struct SourceStore {
     outlines: usize,
     /// The number of times a file's content was read, from the overlay or the disk.
     reads: usize,
+    /// The number of packages whose outlines came from an [`OutlineCache`].
+    index_reads: usize,
     /// The directories the last build listed.
     listings: DirectoryListings,
 }
@@ -768,6 +797,11 @@ impl SourceStore {
     /// The number of times the store read a file's content so far.
     pub fn reads(&self) -> usize {
         self.reads
+    }
+
+    /// The number of packages whose outlines the store took from an [`OutlineCache`] so far.
+    pub fn index_reads(&self) -> usize {
+        self.index_reads
     }
 
     /// The directories the last build listed, each once.
@@ -863,36 +897,93 @@ impl SourceStore {
         Ok(parsed)
     }
 
-    /// The outline of `path`: kept when the content is the one last read, read from its tokens
-    /// otherwise, without parsing a body.
-    fn outline(&mut self, path: &Path) -> Result<Arc<Outline>, ResolveError> {
-        let content = self.fetch(path)?;
-        if let Some(entry) = self.entries.get(path) {
-            if entry.content == content {
-                return Ok(Arc::clone(&entry.outline));
-            }
+    /// The outlines of `paths`, the source files of one package directory in name order (D5
+    /// of `packages-and-imports`). The outline of a file whose content is the one the store
+    /// last read is kept. When one is missing, `cache` is asked for the outlines of the whole
+    /// directory, by its files' names and contents; when it has none, each missing outline
+    /// is read from the file's tokens, without parsing a body, and the directory's outlines
+    /// are recorded there. So a file is lexed for its outline once per content, across runs.
+    fn outlines_of(
+        &mut self,
+        paths: &[PathBuf],
+        cache: Option<&dyn OutlineCache>,
+    ) -> Result<Vec<Arc<Outline>>, ResolveError> {
+        let mut contents = Vec::with_capacity(paths.len());
+        for path in paths {
+            contents.push(self.fetch(path)?);
         }
-        self.outlines += 1;
-        let outline = match prism_parser::outline(&content) {
-            Ok(outline) => Arc::new(outline),
-            Err(error) => {
-                self.forget(path);
-                return Err(ResolveError::Parse {
-                    path: path.to_path_buf(),
-                    source: content,
-                    error,
-                });
+        let mut outlines: Vec<Option<Arc<Outline>>> = paths
+            .iter()
+            .zip(&contents)
+            .map(|(path, content)| {
+                let entry = self.entries.get(path)?;
+                (entry.content == *content).then(|| Arc::clone(&entry.outline))
+            })
+            .collect();
+        if outlines.iter().all(Option::is_some) {
+            return Ok(outlines.into_iter().flatten().collect());
+        }
+        let names: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = names
+            .iter()
+            .map(String::as_str)
+            .zip(contents.iter().map(String::as_str))
+            .collect();
+        let cached = cache
+            .and_then(|cache| cache.read(&files))
+            .filter(|cached| cached.len() == paths.len());
+        let from_cache = cached.is_some();
+        if from_cache {
+            self.index_reads += 1;
+        }
+        let mut cached = cached.map(Vec::into_iter);
+        for (index, path) in paths.iter().enumerate() {
+            let recorded = cached.as_mut().and_then(Iterator::next);
+            if outlines[index].is_some() {
+                continue;
             }
-        };
-        self.entries.insert(
-            path.to_path_buf(),
-            StoredSource {
-                content,
-                outline: Arc::clone(&outline),
-                parsed: None,
-            },
-        );
-        Ok(outline)
+            let outline = match recorded {
+                Some(outline) => outline,
+                None => {
+                    self.outlines += 1;
+                    match prism_parser::outline(&contents[index]) {
+                        Ok(outline) => outline,
+                        Err(error) => {
+                            self.forget(path);
+                            return Err(ResolveError::Parse {
+                                path: path.clone(),
+                                source: contents[index].clone(),
+                                error,
+                            });
+                        }
+                    }
+                }
+            };
+            let outline = Arc::new(outline);
+            self.entries.insert(
+                path.clone(),
+                StoredSource {
+                    content: contents[index].clone(),
+                    outline: Arc::clone(&outline),
+                    parsed: None,
+                },
+            );
+            outlines[index] = Some(outline);
+        }
+        let outlines: Vec<Arc<Outline>> = outlines.into_iter().flatten().collect();
+        if let (Some(cache), false) = (cache, from_cache) {
+            let recorded: Vec<&Outline> = outlines.iter().map(Arc::as_ref).collect();
+            cache.write(&files, &recorded);
+        }
+        Ok(outlines)
     }
 }
 

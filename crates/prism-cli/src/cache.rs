@@ -1,18 +1,23 @@
 //! The build cache (the `build-cache` spec; D3 to D8 of `abi-cache`, D5, D8 and D11 of
 //! `instance-cache`).
 //!
-//! A per-user, content-addressed store of entries of four kinds. A **check** entry records that
-//! a file passes Phase 2 against its direct imports' ABI hashes, with the file's summary
+//! A per-user, content-addressed store of entries of five kinds. A **check** entry records that
+//! a file passes Phase 2 against what the names it mentions resolve to, with the file's summary
 //! ([`FileSummary`]). A **record** entry holds a generic record, addressed by its
 //! Monomorphization Hash. A **unit** entry holds the compiled code of a file's unit and an
 //! **instance** entry that of an instance, both as relocatable artifacts keyed by everything
-//! their code depends on and the target. Entries live under
+//! their code depends on and the target. An **index** entry holds the outlines of the files of
+//! one package directory, keyed by their names and contents (D5 of `packages-and-imports`).
+//! Entries live under
 //! `<directory>/v<format>/<first two hex digits of the key>/<key>`, are written atomically,
 //! carry a text header and a checksum around a binary body, and any problem reading or writing
 //! one is a miss: the cache never fails a check or a run.
 
 use prism_abi::{ContentHash, DeterministicHasher};
+use prism_ast::{ImportDecl, ImportKind, Span, Visibility};
+use prism_mir::codec::{Decoder, Encoder};
 use prism_mir::{FileSummary, GenericRecord};
+use prism_parser::outline::{Outline, OutlineKind, OutlinedDeclaration};
 use std::cell::Cell;
 use std::fs;
 use std::io::Read;
@@ -22,7 +27,7 @@ use std::sync::OnceLock;
 
 /// The version of the entry format and key derivation. A new version uses a new `v<N>`
 /// directory, so compilers of different versions never read each other's entries.
-pub const FORMAT_VERSION: u64 = 6;
+pub const FORMAT_VERSION: u64 = 7;
 
 /// The environment variable naming the cache directory, or `off` to disable the cache.
 pub const CACHE_VARIABLE: &str = "PRISM_CACHE";
@@ -46,6 +51,8 @@ pub enum EntryKind {
     Unit,
     /// The compiled code of an instance's unit.
     Instance,
+    /// The outlines of the source files of one package directory.
+    Index,
     /// The hash of the compiler executable, keyed by its path and file metadata, so that a
     /// process need not read and hash its whole executable to know its identity.
     Executable,
@@ -58,6 +65,7 @@ impl EntryKind {
             EntryKind::Record => "record",
             EntryKind::Unit => "unit",
             EntryKind::Instance => "instance",
+            EntryKind::Index => "index",
             EntryKind::Executable => "executable",
         }
     }
@@ -179,6 +187,19 @@ impl CacheKeys {
         hasher.finish()
     }
 
+    /// The key of the index entry of a package directory: the name and the content hash of
+    /// each of its source files, in name order (D5 of `packages-and-imports`). No path is
+    /// part of it, so two directories holding the same files share an entry.
+    pub fn index_key(&self, files: &[(&str, ContentHash)]) -> ContentHash {
+        let mut hasher = self.hasher(EntryKind::Index);
+        hasher.write_u64(files.len() as u64);
+        for (name, content) in files {
+            hasher.write_str(name);
+            hasher.write_hash(content);
+        }
+        hasher.finish()
+    }
+
     fn hasher(&self, kind: EntryKind) -> DeterministicHasher {
         let mut hasher = DeterministicHasher::new();
         hasher.write_str(MAGIC);
@@ -289,6 +310,27 @@ impl BuildCache {
         self.write_entry(EntryKind::Record, &self.record_key(record_hash), encoding);
     }
 
+    /// The key of a package directory's index entry ([`CacheKeys::index_key`]), from its
+    /// files' names and contents.
+    pub fn index_key(&self, files: &[(&str, &str)]) -> ContentHash {
+        let hashed: Vec<(&str, ContentHash)> = files
+            .iter()
+            .map(|(name, content)| (*name, ContentHash::of(content.as_bytes())))
+            .collect();
+        self.keys.index_key(&hashed)
+    }
+
+    /// The outlines in the index entry `key`, one per file of its directory in name order, or
+    /// `None` on a miss.
+    pub fn read_index(&self, key: &ContentHash) -> Option<Vec<Outline>> {
+        decode_outlines(&self.read_entry(EntryKind::Index, key)?)
+    }
+
+    /// Records the index entry `key` holding `outlines`.
+    pub fn write_index(&self, key: &ContentHash, outlines: &[&Outline]) {
+        self.write_entry(EntryKind::Index, key, &encode_outlines(outlines));
+    }
+
     /// The bytes of the code entry `key` of `kind` ([`EntryKind::Unit`] or
     /// [`EntryKind::Instance`]), or `None` on a miss.
     pub fn read_code(&self, kind: EntryKind, key: &ContentHash) -> Option<Vec<u8>> {
@@ -368,6 +410,156 @@ impl BuildCache {
             self.writes.set(self.writes.get() + 1);
         }
     }
+}
+
+/// The index entries are the outlines a build keeps from one run to the next: a hit lexes no
+/// file of the package for its outline.
+impl prism_resolver::OutlineCache for BuildCache {
+    fn read(&self, files: &[(&str, &str)]) -> Option<Vec<Outline>> {
+        self.read_index(&self.index_key(files))
+    }
+
+    fn write(&self, files: &[(&str, &str)], outlines: &[&Outline]) {
+        self.write_index(&self.index_key(files), outlines);
+    }
+}
+
+/// The body of an index entry: the outlines of a directory's files, in the canonical encoding
+/// of [`prism_mir::codec`]. Each outline is its package, its imports with their spans, which
+/// `E1010` is located by, and its declarations.
+fn encode_outlines(outlines: &[&Outline]) -> Vec<u8> {
+    let mut encoder = Encoder::new();
+    let strings = |encoder: &mut Encoder, values: &[String]| {
+        encoder.length(values.len());
+        for value in values {
+            encoder.string(value);
+        }
+    };
+    let optional = |encoder: &mut Encoder, value: &Option<String>| {
+        encoder.bool(value.is_some());
+        if let Some(value) = value {
+            encoder.string(value);
+        }
+    };
+    encoder.length(outlines.len());
+    for outline in outlines {
+        encoder.bool(outline.package.is_some());
+        if let Some(package) = &outline.package {
+            strings(&mut encoder, package);
+        }
+        encoder.length(outline.imports.len());
+        for import in &outline.imports {
+            match &import.kind {
+                ImportKind::Package { alias } => {
+                    encoder.u8(0);
+                    optional(&mut encoder, alias);
+                }
+                ImportKind::Star => encoder.u8(1),
+                ImportKind::Root => encoder.u8(2),
+                ImportKind::Sibling => encoder.u8(3),
+            }
+            strings(&mut encoder, &import.path);
+            encoder.length(import.span.start);
+            encoder.length(import.span.end);
+            encoder.u32(import.span.line);
+            encoder.u32(import.span.column);
+        }
+        encoder.length(outline.declarations.len());
+        for declaration in &outline.declarations {
+            encoder.string(&declaration.name);
+            encoder.u8(match declaration.kind {
+                OutlineKind::Function => 0,
+                OutlineKind::Value => 1,
+                OutlineKind::Type => 2,
+                OutlineKind::Extension => 3,
+            });
+            optional(&mut encoder, &declaration.receiver);
+            optional(&mut encoder, &declaration.context);
+            encoder.u8(match declaration.visibility {
+                Visibility::Private => 0,
+                Visibility::Package => 1,
+                Visibility::Internal => 2,
+                Visibility::Public => 3,
+            });
+        }
+    }
+    encoder.finish()
+}
+
+/// The outlines `bytes` encode, or `None` when they are malformed or hold anything more.
+fn decode_outlines(bytes: &[u8]) -> Option<Vec<Outline>> {
+    let mut decoder = Decoder::new(bytes);
+    let strings = |decoder: &mut Decoder| -> Option<Vec<String>> {
+        let length = decoder.sequence_length()?;
+        (0..length).map(|_| decoder.string()).collect()
+    };
+    let optional = |decoder: &mut Decoder| -> Option<Option<String>> {
+        Some(match decoder.bool()? {
+            true => Some(decoder.string()?),
+            false => None,
+        })
+    };
+    let count = decoder.sequence_length()?;
+    let mut outlines = Vec::with_capacity(count);
+    for _ in 0..count {
+        let package = match decoder.bool()? {
+            true => Some(strings(&mut decoder)?),
+            false => None,
+        };
+        let mut imports = Vec::new();
+        for _ in 0..decoder.sequence_length()? {
+            let kind = match decoder.u8()? {
+                0 => ImportKind::Package {
+                    alias: optional(&mut decoder)?,
+                },
+                1 => ImportKind::Star,
+                2 => ImportKind::Root,
+                3 => ImportKind::Sibling,
+                _ => return None,
+            };
+            let path = strings(&mut decoder)?;
+            let span = Span::new(
+                decoder.length()?,
+                decoder.length()?,
+                decoder.u32()?,
+                decoder.u32()?,
+            );
+            imports.push(ImportDecl { kind, path, span });
+        }
+        let mut declarations = Vec::new();
+        for _ in 0..decoder.sequence_length()? {
+            let name = decoder.string()?;
+            let kind = match decoder.u8()? {
+                0 => OutlineKind::Function,
+                1 => OutlineKind::Value,
+                2 => OutlineKind::Type,
+                3 => OutlineKind::Extension,
+                _ => return None,
+            };
+            let receiver = optional(&mut decoder)?;
+            let context = optional(&mut decoder)?;
+            let visibility = match decoder.u8()? {
+                0 => Visibility::Private,
+                1 => Visibility::Package,
+                2 => Visibility::Internal,
+                3 => Visibility::Public,
+                _ => return None,
+            };
+            declarations.push(OutlinedDeclaration {
+                name,
+                kind,
+                receiver,
+                context,
+                visibility,
+            });
+        }
+        outlines.push(Outline {
+            package,
+            imports,
+            declarations,
+        });
+    }
+    decoder.is_finished().then_some(outlines)
 }
 
 /// The length of the line `\nchecksum <64 hex digits>\n` that ends every entry.
@@ -617,6 +809,53 @@ mod tests {
             composable_bodies: vec![0x1234_5678_9abc_def0, 7],
             composable_functions: vec![(7, "app/main::Screen".to_string())],
         }
+    }
+
+    /// build-cache: "Package Indexes Are Cached by Content": an index entry gives back the
+    /// outlines it was written with, every kind of import and declaration among them, and a
+    /// body cut short or with a byte more is no entry.
+    #[test]
+    fn an_index_entry_gives_back_its_outlines() {
+        let sources = [
+            "package app.ui\nimport a.b.C\nimport a.b.D as E\nimport a.b.*\nimport /lib/text\nimport sibling\n\
+             public fun f(): Int = 1\ninternal val limit: Int = 2\npackage struct S(val n: Int)\n\
+             fun Int.twice(): Int = this * 2\ncontext(scope: Scope) fun S.show() {}\n",
+            "fun main() {}\n",
+        ];
+        let outlines: Vec<Outline> = sources
+            .iter()
+            .map(|source| prism_parser::outline(source).expect("the source outlines"))
+            .collect();
+        let borrowed: Vec<&Outline> = outlines.iter().collect();
+        let bytes = encode_outlines(&borrowed);
+        assert_eq!(decode_outlines(&bytes), Some(outlines.clone()));
+        assert_eq!(decode_outlines(&bytes[..bytes.len() - 1]), None);
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(decode_outlines(&longer), None);
+
+        // The entry is found by its files' names and contents, in order.
+        let directory = std::env::temp_dir().join(format!(
+            "prism_cache_index_{}_{}",
+            std::process::id(),
+            line!()
+        ));
+        let cache = BuildCache::open(&directory, ContentHash::of(b"a compiler"));
+        let files = [("a.prism", sources[0]), ("main.prism", sources[1])];
+        let key = cache.index_key(&files);
+        assert_eq!(cache.read_index(&key), None);
+        cache.write_index(&key, &borrowed);
+        assert_eq!(cache.read_index(&key), Some(outlines));
+        assert!(cache.has_entry(EntryKind::Index, &key));
+        for other in [
+            [("a.prism", sources[0]), ("main.prism", "fun main() { }\n")],
+            [("b.prism", sources[0]), ("main.prism", sources[1])],
+            [("main.prism", sources[1]), ("a.prism", sources[0])],
+        ] {
+            assert_ne!(cache.index_key(&other), key);
+        }
+        assert_ne!(cache.index_key(&files[..1]), key);
+        fs::remove_dir_all(&directory).ok();
     }
 
     #[test]

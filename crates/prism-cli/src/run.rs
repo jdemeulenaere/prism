@@ -19,8 +19,8 @@ use crate::plan::{
 };
 use crate::workspace::{
     assert_workspace_boundary, elaborate_and_summarize, elaborate_file, explain_cache,
-    extract_abis, file_check_key, instance_errors, module_path, source_of, validate_entry_file,
-    CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
+    extract_abis, file_check_key, instance_errors, module_path, program_graph, source_of,
+    validate_entry_file, CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
 };
 use prism_abi::ContentHash;
 use prism_codegen::{
@@ -655,7 +655,7 @@ pub fn compile_program_with(
 ) -> Result<CompiledProgram, WorkspaceError> {
     let start = Instant::now();
     validate_entry_file(entry)?;
-    let graph = DependencyGraph::from_entries_with_library(&[entry], &options.library)?;
+    let graph = program_graph(&[entry], &options.library, options.cache.as_ref())?;
     assert_workspace_boundary(&graph)?;
     let entry_path = entry_in_graph(&graph, entry)?;
     let graph_time = start.elapsed();

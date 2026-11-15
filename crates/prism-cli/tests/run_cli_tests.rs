@@ -2164,6 +2164,52 @@ fn an_atomic_save_is_seen() {
     assert_eq!(reloads, 1, "{:#?}", seen);
 }
 
+/// hot-reload: "A file created in a referenced package is seen" (D10 of
+/// `packages-and-imports`): a file created in the directory of the entry's package is outlined
+/// without a reload while it declares nothing the program mentions, and reloads the program
+/// once it declares a function the program's star import had been giving it from another
+/// package, the package's own declaration coming first.
+#[test]
+fn a_file_created_in_a_referenced_package_is_seen() {
+    let directory = temporary_directory("watch_created_file");
+    write(
+        &directory.join("lib/text.prism"),
+        "package lib\npublic fun label(): Int = 1\n",
+    );
+    write(
+        &directory.join("app/main.prism"),
+        // The running `main` keeps its body, so it reaches the name through a function,
+        // whose new body a reload gives it at its next call.
+        "package app\nimport lib.*\nfun current(): Int = label()\nfun main() { var n = 0; while (current() == 1) { n += 1 }; println(current()) }\n",
+    );
+    let mut session = WatchedProgram::start_running(&directory, "app/main.prism");
+    // Created declaring nothing the program mentions: no name moves, so nothing is reloaded.
+    write(
+        &directory.join("app/names.prism"),
+        "package app\npackage fun other(): Int = 0\n",
+    );
+    session.drain_for(std::time::Duration::from_millis(500));
+    assert!(
+        !session.seen.iter().any(|line| line.starts_with("reload:")),
+        "{:#?}",
+        session.seen
+    );
+    // Saved again declaring `label`: the package's declaration wins over the star import's.
+    write(
+        &directory.join("app/names.prism"),
+        "package app\npackage fun label(): Int = 2\n",
+    );
+    session.wait_for(|line| line == "reload: applied app/names.prism, app/main.prism");
+    session.wait_for(|line| line == "watch: main returned with status 0; waiting for changes");
+    let (stdout, seen) = session.stop();
+    assert_eq!(stdout, "2\n");
+    let reloads = seen
+        .iter()
+        .filter(|line| line.starts_with("reload: applied"))
+        .count();
+    assert_eq!(reloads, 1, "{:#?}", seen);
+}
+
 /// hot-reload: "Removing the workspace root ends the session": a session whose program loops
 /// until it is edited ends, rather than run forever unseen.
 #[test]

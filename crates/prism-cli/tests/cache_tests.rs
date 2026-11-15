@@ -129,6 +129,19 @@ impl Workspace {
             .collect()
     }
 
+    /// The entries of [`Self::entries`] whose header names the kind `kind` (`index`).
+    fn entries_of_kind(&self, kind: &str) -> Vec<PathBuf> {
+        let header = format!(
+            "prism-cache {}\nkind {}\n",
+            prism_cli::cache::FORMAT_VERSION,
+            kind
+        );
+        self.entries()
+            .into_iter()
+            .filter(|entry| fs::read(entry).is_ok_and(|bytes| bytes.starts_with(header.as_bytes())))
+            .collect()
+    }
+
     /// Every file under the cache's entry directories.
     fn all_entries(&self) -> BTreeSet<PathBuf> {
         let mut paths = BTreeSet::new();
@@ -918,13 +931,16 @@ fn comment_only_edit_re_checks_the_file_alone() {
     );
 }
 
-/// build-cache: "Corrupt entry is a miss".
+/// build-cache: "Corrupt entry is a miss", for the check entries of the two files and for the
+/// index entry of the entry's package, whose other file the program only outlines.
 #[test]
 fn corrupt_entry_is_a_miss() {
     let workspace = text_workspace("corrupt");
+    workspace.write("app/draft.prism", "package app\nfun draft(): Int = 1\n");
     workspace.explain("app/main.prism");
     let entries = workspace.entries();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(workspace.entries_of_kind("index").len(), 1);
     for (index, entry) in entries.iter().enumerate() {
         if index == 0 {
             let text = fs::read(entry).unwrap();
@@ -999,6 +1015,9 @@ fn concurrent_checks_share_a_cache() {
         assert_success(output);
         assert_eq!(output.stdout, outputs[0].stdout);
     }
+    // The eight processes also wrote and read the index entry of `lib`, whose second file is
+    // outlined before it is parsed.
+    assert_eq!(workspace.entries_of_kind("index").len(), 1);
     assert_eq!(
         workspace.explain("."),
         lines(&[
@@ -2556,4 +2575,92 @@ fn hiding_a_reached_type_re_checks_its_users() {
             "reused app/main.prism"
         ])
     );
+}
+
+// --- Package indexes (packages-and-imports, D5)
+
+/// A workspace whose entry file's package has 50 other files, none of whose names it mentions.
+fn wide_package(name: &str) -> Workspace {
+    let mut files: Vec<(String, String)> = (0..50)
+        .map(|i| {
+            (
+                format!("app/other{:02}.prism", i),
+                format!("package app\npackage fun other{}(): Int = {}\n", i, i),
+            )
+        })
+        .collect();
+    files.push((
+        "app/main.prism".to_string(),
+        "package app\nfun main() {}\n".to_string(),
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    Workspace::new(name, &files)
+}
+
+/// Builds the dependency graph of `app/main.prism` of `workspace` as a new process does, with
+/// `cache` for its outlines: the number of files it outlined from their tokens, and the number
+/// of packages whose outlines it took from an index entry.
+fn outlined(workspace: &Workspace, cache: &prism_cli::cache::BuildCache) -> (usize, usize) {
+    let entry = workspace.root.join("app/main.prism");
+    let mut store = prism_resolver::SourceStore::new();
+    prism_resolver::DependencyGraph::from_entries_cached(
+        &[&entry],
+        &mut store,
+        prism_library::Library::bundled(),
+        Some(cache),
+    )
+    .unwrap_or_else(|error| panic!("{:?}", error));
+    (store.outlines(), store.index_reads())
+}
+
+/// build-cache: "A warm package index" and "An edited file misses its package's index entry":
+/// the outlines of a package's files are kept in one entry, found by the files' names and
+/// contents, so the second build lexes no file for its outline, and an edit of one file makes
+/// the next build outline the package again and write a new entry. `--explain-cache` lists
+/// neither the outlined files nor the entry.
+#[test]
+fn a_warm_package_index() {
+    let workspace = wide_package("warm_index");
+    // Builds in this process, with a cache of their own.
+    let cache = prism_cli::cache::BuildCache::open(
+        workspace.cache.join("in-process"),
+        prism_abi::ContentHash::of(b"a compiler"),
+    );
+    assert_eq!(outlined(&workspace, &cache), (50, 0));
+    assert_eq!(cache.writes(), 1, "one index entry for the package");
+    assert_eq!(outlined(&workspace, &cache), (0, 1));
+    assert_eq!(cache.writes(), 1, "a warm build writes nothing");
+
+    // The same through the command line.
+    let first = workspace.run(&["check", "app/main.prism"]);
+    assert_success(&first);
+    assert_eq!(workspace.entries_of_kind("index").len(), 1);
+    let entries = workspace.entries();
+    let second = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
+    assert_success(&second);
+    assert_eq!(report(&second), report(&first));
+    assert_eq!(explanation(&second), lines(&["reused app/main.prism"]));
+    assert_eq!(
+        workspace.entries(),
+        entries,
+        "the warm check writes no entry"
+    );
+
+    // An edit of a body of one of the fifty.
+    workspace.write(
+        "app/other07.prism",
+        "package app\npackage fun other7(): Int = 7 + 0\n",
+    );
+    assert_eq!(outlined(&workspace, &cache), (50, 0));
+    assert_eq!(cache.writes(), 2, "a new index entry");
+    assert_eq!(outlined(&workspace, &cache), (0, 1));
+    let third = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
+    assert_success(&third);
+    assert_eq!(report(&third), report(&first));
+    // No file's key changed: the edited file is outlined, never checked.
+    assert_eq!(explanation(&third), lines(&["reused app/main.prism"]));
+    assert_eq!(workspace.entries_of_kind("index").len(), 2);
 }

@@ -16,8 +16,8 @@ pub mod scope;
 
 pub use error::ResolveError;
 pub use graph::{
-    library_key, library_package_index, DependencyGraph, ParsedSource, SccCluster, SourceNode,
-    SourceOrigin, SourceStore,
+    library_key, library_package_index, DependencyGraph, OutlineCache, ParsedSource, SccCluster,
+    SourceNode, SourceOrigin, SourceStore,
 };
 pub use import::{candidate_target_path, resolve_import, resolve_import_with};
 pub use index::{IndexedFile, Kinds, PackageIndex, Provider};
