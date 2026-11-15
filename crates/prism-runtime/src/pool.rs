@@ -43,7 +43,7 @@
 //! entry points build their fast paths on that alone ([`pop_program_block`],
 //! [`push_program_block`]): no call, no frame. Measured by `word_timing` and `share_timing`
 //! (release, 2026-11-15): a `Double` boxed, cast back and released went from 3.3 ns to
-//! 2.25 ns, and an object constructed and dropped from 3.3 ns to 2.6 ns. Every other thread
+//! 2.3 ns, and an object constructed and dropped from 3.3 ns to 2.6 ns. Every other thread
 //! takes an entry point's out-of-line path, and Rust's own allocations ([`PoolAllocator`])
 //! keep the thread-local access on every thread.
 //!
