@@ -1,0 +1,5 @@
+// expect: ok
+fun f(): Int = when (val n: Int? = 1) {
+    null -> 0
+    else -> n + 1
+}

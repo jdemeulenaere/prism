@@ -343,9 +343,17 @@ impl TypeChecker {
                 };
                 self.add(kind, Type::Unit, expr.span)
             }
-            ExprKind::When { target, branches } => {
-                self.infer_when_expr(target.as_deref(), branches, WhenUse::Statement, expr.span)
-            }
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            } => self.infer_when_expr(
+                subject.as_deref(),
+                target.as_deref(),
+                branches,
+                WhenUse::Statement,
+                expr.span,
+            ),
             ExprKind::If {
                 cond,
                 then_branch,
@@ -449,7 +457,55 @@ impl TypeChecker {
     /// defined, read-only, for its guard and then for its body (D9 and D10 of
     /// `payload-patterns`). A pattern that moves a part takes the subject apart, which must then
     /// be a whole owned value (D6).
+    ///
+    /// `when (val x = e)` declares its subject (D9 of `smart-casts`): a `val` initialized as a
+    /// local is, in a scope around the `when`, whose branches match and narrow it. Its node is
+    /// a block holding the declaration and the `when`.
     pub(super) fn infer_when_expr(
+        &mut self,
+        declared: Option<&prism_ast::WhenSubject>,
+        target: Option<&Expr>,
+        branches: &[WhenBranch],
+        use_: WhenUse,
+        span: Span,
+    ) -> ExpressionId {
+        let (Some(declared), Some(initializer)) = (declared, target) else {
+            return self.infer_when(target, branches, use_, span);
+        };
+        self.env.enter_scope();
+        let declaration_span = declared.span.merge(initializer.span);
+        let declaration = self.with_origin(Origin::Value, |c| {
+            c.check_local(
+                false,
+                &declared.name,
+                declared.ty.as_ref(),
+                initializer,
+                declaration_span,
+            )
+        });
+        let subject = Expr::new(ExprKind::Ident(declared.name.clone()), declared.span);
+        let when = self.infer_when(Some(&subject), branches, use_, span);
+        self.env.exit_scope();
+        let ty = self.ty(when);
+        // A block whose value is discarded holds its last expression as a statement (D9 of
+        // `typed-tree`).
+        let (statements, tail) = if ty == Type::Unit {
+            let discarded = self
+                .builder
+                .add_statement(TreeStatementKind::Expression { value: when }, span);
+            (vec![declaration, discarded], None)
+        } else {
+            (vec![declaration], Some(when))
+        };
+        let kind = ExpressionKind::Block {
+            statements,
+            tail,
+            close_brace: span,
+        };
+        self.add(kind, ty, span)
+    }
+
+    fn infer_when(
         &mut self,
         target: Option<&Expr>,
         branches: &[WhenBranch],
@@ -502,6 +558,14 @@ impl TypeChecker {
         let mut pattern_errors = false;
         let mut unified_ty: Option<Type> = None;
         let mut tree_branches = Vec::new();
+        // A `when` is checked as the chain of `if`s it means (D9 of `smart-casts`): each
+        // branch in a scope under what its patterns give when they match, and what follows it
+        // in a scope under what they give when they do not. The scopes are joined, from the
+        // last branch back, once every branch is checked.
+        let mut ended = Vec::new();
+        // Whether an unguarded branch whose only pattern is `null` came before: a binding at
+        // the top of a later branch then binds the payload.
+        let mut after_null = false;
 
         for branch in branches {
             let mut patterns = Vec::new();
@@ -523,7 +587,16 @@ impl TypeChecker {
                     bound: Vec::new(),
                     first: first.clone(),
                 };
-                patterns.push(self.check_pattern(pattern, s_ty, mode, &mut bindings));
+                let checked = match (s_ty, &pattern.kind) {
+                    // After a `null` branch, the subject a binding takes is not `null`: it
+                    // binds the payload (D9 of `smart-casts`).
+                    (Type::Nullable(payload), PatternKind::Binding { .. }) if after_null => {
+                        let inner = self.check_pattern(pattern, payload, mode, &mut bindings);
+                        Pattern::NonNull(Box::new(inner))
+                    }
+                    _ => self.check_pattern(pattern, s_ty, mode, &mut bindings),
+                };
+                patterns.push(checked);
                 match &first {
                     None => first = Some(bindings.bound),
                     Some(first) => {
@@ -533,6 +606,13 @@ impl TypeChecker {
             }
             let bindings = first.unwrap_or_default();
             pattern_errors |= self.errors.len() > errors_before;
+
+            let (matched, unmatched) =
+                self.branch_facts(subject, &patterns, branch.guard.is_some());
+            after_null |= branch.guard.is_none()
+                && matches!(patterns.as_slice(), [only] if self.is_null_pattern(only));
+            self.builder.flow.open();
+            self.builder.flow.assume(&matched);
 
             let guard = branch.guard.as_ref().map(|guard| {
                 self.env.enter_scope();
@@ -544,6 +624,9 @@ impl TypeChecker {
                 let guard = self.check_operand(guard, &Type::Bool);
                 self.guard_bindings = saved;
                 self.env.exit_scope();
+                // What the guard gives when true holds in the body.
+                let implications = self.builder.flow.take_condition(guard);
+                self.builder.flow.assume(&implications.when_true);
                 guard
             });
 
@@ -577,6 +660,9 @@ impl TypeChecker {
                 body
             };
             self.env.exit_scope();
+            ended.push(self.builder.flow.close());
+            self.builder.flow.open();
+            self.builder.flow.assume(&unmatched);
             tree_branches.push(prism_typed_tree::WhenBranch {
                 patterns,
                 guard,
@@ -613,6 +699,14 @@ impl TypeChecker {
             _ => self.missing_value(subject_ty.as_ref(), &tree_branches),
         };
         let covered = missing.is_none();
+        // When the branches cover every value, no path leaves the `when` without running one.
+        if covered {
+            self.builder.flow.mark_exit();
+        }
+        while let Some(branch) = ended.pop() {
+            let rest = self.builder.flow.close();
+            self.builder.flow.join(branch, rest);
+        }
         let build = |checker: &mut Self, branches, ty| {
             let kind = ExpressionKind::When {
                 subject,

@@ -1,0 +1,10 @@
+// expect: E4001
+fun find(): String? = null
+
+fun f(): Int {
+    val n = when (val s = find()) {
+        null -> 0
+        else -> 1
+    }
+    return s.length
+}

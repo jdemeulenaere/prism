@@ -1,0 +1,9 @@
+// expect: E4006
+// run: 1
+fun find(): String? = null
+
+fun g(): Int = when (find()) {
+    val s -> s.length
+}
+
+fun main() {}

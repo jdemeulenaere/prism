@@ -1,0 +1,9 @@
+// expect: E2001
+// run: 1
+fun find(): Int = 1
+
+fun f(): Int = when (var s = find()) {
+    else -> 1
+}
+
+fun main() {}

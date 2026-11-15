@@ -1,0 +1,4 @@
+// expect: E4002
+fun g(): Int = when (val n: Int = "a") {
+    else -> n
+}

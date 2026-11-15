@@ -1,0 +1,8 @@
+// expect: ok
+fun f(s: String?): Int {
+    when (s) {
+        null -> return 0
+        else -> {}
+    }
+    return s.length
+}

@@ -1,0 +1,7 @@
+// expect: ok
+fun find(): String? = null
+
+fun f(): Int = when (val s = find()) {
+    null -> 0
+    else -> s.length
+}

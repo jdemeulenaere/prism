@@ -183,6 +183,7 @@ fn test_compose_context_enforcement_e4008() {
 fn test_when_expression_exhaustiveness_e4009() {
     let mut checker = TypeChecker::new(None, "<test>");
     let when_no_else = expr(ExprKind::When {
+        subject: None,
         target: Some(Box::new(expr(ExprKind::Literal(Literal::Int(1))))),
         branches: vec![WhenBranch {
             patterns: vec![value_pattern(expr(ExprKind::Literal(Literal::Int(1))))],
@@ -310,6 +311,7 @@ fn test_when_diverging_branch_with_nothing() {
     checker.in_function = true;
     checker.current_expected_return = Some(Type::Int);
     let when_expr = expr(ExprKind::When {
+        subject: None,
         target: Some(Box::new(expr(ExprKind::Literal(Literal::Int(0))))),
         branches: vec![
             WhenBranch {
@@ -1045,6 +1047,7 @@ fn test_exhaustive_enum_when_without_else() {
 
     // Exhaustive: covers Red, Green, Blue without else -> OK
     let when_exhaustive = expr(ExprKind::When {
+        subject: None,
         target: Some(Box::new(expr(ExprKind::Ident("c".to_string())))),
         branches: vec![
             WhenBranch {
@@ -1073,6 +1076,7 @@ fn test_exhaustive_enum_when_without_else() {
 
     // Incomplete: covers only Red, Green without else -> E4009
     let when_incomplete = expr(ExprKind::When {
+        subject: None,
         target: Some(Box::new(expr(ExprKind::Ident("c".to_string())))),
         branches: vec![
             WhenBranch {

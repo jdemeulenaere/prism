@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun find(n: Int): String? = if (n > 0) "found" else null
+
+fun main() {
+    println(when (val s = find(1)) {
+        null -> 0
+        else -> s.length
+    })
+    println(when (val s = find(0)) {
+        null -> 0
+        else -> s.length
+    })
+}

@@ -343,8 +343,14 @@ impl TypeChecker {
         }
 
         // Special handling for when in check mode: each branch produces the checked value
-        if let ExprKind::When { target, branches } = &expr.kind {
+        if let ExprKind::When {
+            subject,
+            target,
+            branches,
+        } = &expr.kind
+        {
             return self.infer_when_expr(
+                subject.as_deref(),
                 target.as_deref(),
                 branches,
                 WhenUse::Check(expected),
@@ -502,9 +508,17 @@ impl TypeChecker {
                 self.add(kind, ty, expr.span)
             }
 
-            ExprKind::When { target, branches } => {
-                self.infer_when_expr(target.as_deref(), branches, WhenUse::Infer, expr.span)
-            }
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            } => self.infer_when_expr(
+                subject.as_deref(),
+                target.as_deref(),
+                branches,
+                WhenUse::Infer,
+                expr.span,
+            ),
 
             ExprKind::Call {
                 callee,

@@ -180,7 +180,10 @@ fn when_branches_parse_into_value_list_range_and_else_patterns_in_source_order()
     let body = expr_body(
         "fun f(x: Int): String = when (x) { 0 -> \"zero\", 1, 2, 3 -> \"few\", in 4..10 -> \"small\", else -> \"large\" }\n",
     );
-    let ExprKind::When { target, branches } = &body.kind else {
+    let ExprKind::When {
+        target, branches, ..
+    } = &body.kind
+    else {
         panic!("expected a when expression");
     };
     assert_eq!(ident(target.as_ref().expect("subject")), "x");
@@ -313,7 +316,10 @@ fn parenthesised_if_parses_condition_and_then_block() {
 fn parenthesised_when_subject_and_branches_parse() {
     let body =
         expr_body("fun f(status: Int): String = when (status) { 0 -> \"ok\", else -> \"fail\" }\n");
-    let ExprKind::When { target, branches } = &body.kind else {
+    let ExprKind::When {
+        target, branches, ..
+    } = &body.kind
+    else {
         panic!("expected a when");
     };
     assert_eq!(ident(target.as_ref().expect("subject")), "status");
@@ -327,7 +333,10 @@ fn parenthesised_when_subject_and_branches_parse() {
 #[test]
 fn subjectless_when_has_no_target_and_condition_patterns() {
     let body = expr_body("fun f(n: Int): Int = when { n < 0 -> 0 - 1, n == 0 -> 0, else -> 1 }\n");
-    let ExprKind::When { target, branches } = &body.kind else {
+    let ExprKind::When {
+        target, branches, ..
+    } = &body.kind
+    else {
         panic!("expected a when");
     };
     assert!(target.is_none());
@@ -3068,5 +3077,68 @@ fn two_visibility_modifiers_rejected() {
     ] {
         let error = parse_source(source).expect_err(source);
         assert_eq!(error.code, "E2001", "{}", source);
+    }
+}
+
+/// syntax: "Parsing a declared subject".
+#[test]
+fn parsing_a_declared_subject() {
+    let body = expr_body("fun f(): Int = when (val s = find()) { null -> 0; else -> 1 }\n");
+    let ExprKind::When {
+        subject,
+        target,
+        branches,
+    } = &body.kind
+    else {
+        panic!("expected a when expression");
+    };
+    let subject = subject.as_ref().expect("a subject declaration");
+    assert_eq!(subject.name, "s");
+    assert_eq!(subject.ty, None);
+    assert!(matches!(
+        target.as_ref().expect("an initializer").kind,
+        ExprKind::Call { .. }
+    ));
+    assert_eq!(branches.len(), 2);
+    assert_eq!(body.to_string(), "when (val s = find()) { ... 2 branches }");
+
+    let body = expr_body("fun g(): Int = when (val n: Int? = pick()) { null -> 0; else -> 1 }\n");
+    let ExprKind::When {
+        subject,
+        target,
+        branches,
+    } = &body.kind
+    else {
+        panic!("expected a when expression");
+    };
+    let subject = subject.as_ref().expect("a subject declaration");
+    assert_eq!(subject.name, "n");
+    assert_eq!(subject.ty.as_ref().map(ToString::to_string).as_deref(), Some("Int?"));
+    assert!(target.is_some());
+    assert_eq!(branches.len(), 2);
+
+    // A `when` without a declaration has none.
+    let body = expr_body("fun h(x: Int): Int = when (x) { else -> 1 }\n");
+    assert!(matches!(&body.kind, ExprKind::When { subject: None, .. }));
+}
+
+/// syntax: "Malformed subject declarations rejected".
+#[test]
+fn malformed_subject_declarations_rejected() {
+    for source in [
+        "fun f(): Int { return when (var s = find()) { else -> 1 } }",
+        "fun f(): Int { return when (val s) { else -> 1 } }",
+        "fun f(): Int { return when (val (a, b) = pair()) { else -> 1 } }",
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error
+                .message
+                .contains("A 'when' subject declares one 'val' with an initializer"),
+            "{}: {}",
+            source,
+            error.message
+        );
     }
 }

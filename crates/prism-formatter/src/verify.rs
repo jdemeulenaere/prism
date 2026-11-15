@@ -336,7 +336,17 @@ fn erase_expression(expression: &mut Expr) {
                 erase_expression(else_branch);
             }
         }
-        ExprKind::When { target, branches } => {
+        ExprKind::When {
+            subject,
+            target,
+            branches,
+        } => {
+            if let Some(subject) = subject {
+                erase(&mut subject.span);
+                if let Some(ty) = &mut subject.ty {
+                    erase_type(ty);
+                }
+            }
             if let Some(target) = target {
                 erase_expression(target);
             }

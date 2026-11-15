@@ -3598,9 +3598,16 @@ impl Parser {
     fn parse_when(&mut self) -> Result<Expr, ParseError> {
         let start = self.expect(TokenKind::When)?.span;
 
+        let mut subject = None;
         let target = if self.peek_kind() == &TokenKind::LParen {
             self.bump();
-            let t = self.with_newlines(false, |p| p.parse_expr(Precedence::Lowest))?;
+            let t = self.with_newlines(false, |p| {
+                // `when (val name = expression)` declares its subject (D9 of `smart-casts`).
+                if matches!(p.peek_kind(), TokenKind::Val | TokenKind::Var) {
+                    subject = Some(Box::new(p.parse_when_subject()?));
+                }
+                p.parse_expr(Precedence::Lowest)
+            })?;
             self.expect(TokenKind::RParen)?;
             Some(Box::new(t))
         } else if self.peek_kind() == &TokenKind::LBrace {
@@ -3621,9 +3628,48 @@ impl Parser {
         let end = self.expect(TokenKind::RBrace)?.span;
 
         Ok(Expr::new(
-            ExprKind::When { target, branches },
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            },
             start.merge(end),
         ))
+    }
+
+    /// The declaration of a `when`'s subject up to and including its `=`: `val name =` or
+    /// `val name: Type =`, as in Kotlin. `var`, a destructuring and a missing initializer are
+    /// errors: the subject is one `val`, which the branches match.
+    fn parse_when_subject(&mut self) -> Result<WhenSubject, ParseError> {
+        const SHAPE: &str =
+            "A 'when' subject declares one 'val' with an initializer, as in 'when (val x = value)'";
+        if self.peek_kind() == &TokenKind::Var {
+            return Err(ParseError::new(
+                format!("{}; 'var' is not allowed there", SHAPE),
+                self.peek().span,
+            ));
+        }
+        self.expect(TokenKind::Val)?;
+        if self.peek_kind() == &TokenKind::LParen {
+            return Err(ParseError::new(
+                format!("{}; a destructuring is not allowed there", SHAPE),
+                self.peek().span,
+            ));
+        }
+        let (name, span) = self.expect_ident()?;
+        let mut ty = None;
+        if self.peek_kind() == &TokenKind::Colon {
+            self.bump();
+            ty = Some(self.parse_type()?);
+        }
+        if self.peek_kind() != &TokenKind::Eq {
+            return Err(ParseError::new(
+                format!("{}; '{}' has none", SHAPE, name),
+                self.peek().span,
+            ));
+        }
+        self.bump();
+        Ok(WhenSubject { name, ty, span })
     }
 
     /// `when` branches up to (not including) the closing `}`. `has_subject` tells whether

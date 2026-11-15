@@ -1,0 +1,10 @@
+// expect: ok
+enum Shape { Dot, Line(Int) }
+
+fun name(s: &Shape): Int = 1
+
+fun f(s: Shape?): Int = when (s) {
+    Shape.Line(val n) -> n + name(s)
+    Shape.Dot -> name(s)
+    null -> 0
+}

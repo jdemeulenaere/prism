@@ -1,0 +1,10 @@
+// expect: E4006
+// run: 1
+fun find(): String? = null
+
+fun h(c: Boolean): Int = when (find()) {
+    null if c -> 0
+    val s -> s.length
+}
+
+fun main() {}

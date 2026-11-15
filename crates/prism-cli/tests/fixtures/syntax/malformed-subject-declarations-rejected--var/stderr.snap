@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:5:22
+    5 | fun f(): Int = when (var s = find()) {
+      |                      ^
+   = note: A 'when' subject declares one 'val' with an initializer, as in 'when (val x = value)'; 'var' is not allowed there

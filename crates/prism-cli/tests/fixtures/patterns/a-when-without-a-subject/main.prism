@@ -1,0 +1,6 @@
+// expect: ok
+fun f(a: String?, b: String?): Int = when {
+    a == null -> 0
+    b == null -> a.length
+    else -> a.length + b.length
+}

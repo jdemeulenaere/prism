@@ -1,0 +1,7 @@
+// expect: E2001
+// run: 1
+fun f(): Int = when (val s) {
+    else -> 1
+}
+
+fun main() {}

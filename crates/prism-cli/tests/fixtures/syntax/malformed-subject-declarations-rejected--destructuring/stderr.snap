@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:7:26
+    7 | fun f(): Int = when (val (a, b) = pair()) {
+      |                          ^
+   = note: A 'when' subject declares one 'val' with an initializer, as in 'when (val x = value)'; a destructuring is not allowed there

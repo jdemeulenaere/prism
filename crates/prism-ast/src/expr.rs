@@ -268,6 +268,17 @@ pub enum WhenPattern {
     Else,
 }
 
+/// The declaration of a `when`'s subject, `val name` or `val name: Type` before the `=` of
+/// `when (val name = expression)` (`smart-casts` D9): a `val` scoped to the `when`, which its
+/// branches match and narrow.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WhenSubject {
+    pub name: String,
+    pub ty: Option<crate::types::Type>,
+    /// The span of the name.
+    pub span: Span,
+}
+
 /// A single branch in a `when` expression.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WhenBranch {
@@ -315,6 +326,9 @@ pub enum ExprKind {
         else_branch: Option<Box<Expr>>,
     },
     When {
+        /// The declaration of the subject, when the `when` declares it: `target` is then its
+        /// initializer. Boxed, so that the rare declaration does not grow every expression.
+        subject: Option<Box<WhenSubject>>,
         target: Option<Box<Expr>>,
         branches: Vec<WhenBranch>,
     },
@@ -493,10 +507,20 @@ impl fmt::Display for Expr {
                 }
                 Ok(())
             }
-            ExprKind::When { target, branches } => {
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            } => {
                 write!(f, "when ")?;
                 if let Some(t) = target {
-                    write!(f, "({}) ", t)?;
+                    match subject.as_deref() {
+                        Some(WhenSubject {
+                            name, ty: Some(ty), ..
+                        }) => write!(f, "(val {}: {} = {}) ", name, ty, t)?,
+                        Some(WhenSubject { name, .. }) => write!(f, "(val {} = {}) ", name, t)?,
+                        None => write!(f, "({}) ", t)?,
+                    }
                 }
                 write!(f, "{{ ... {} branches }}", branches.len())
             }

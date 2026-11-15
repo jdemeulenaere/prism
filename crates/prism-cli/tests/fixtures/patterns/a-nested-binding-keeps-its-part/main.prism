@@ -1,0 +1,7 @@
+// expect: E4002
+enum Slot { Of(Int?) }
+
+fun f(s: Slot): Int = when (s) {
+    Slot.Of(null) -> 0
+    Slot.Of(val n) -> n + 1
+}

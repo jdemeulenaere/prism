@@ -13,7 +13,7 @@ use crate::flow::{Fact, FactList, Impossible, Implications, PathId};
 use crate::types::Type;
 use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, CoercionKind, ExpressionId, ExpressionKind, LocalId, SafeNavigationOrigin,
+    Argument, CoercionKind, ExpressionId, ExpressionKind, LocalId, Pattern, SafeNavigationOrigin,
 };
 
 impl TypeChecker {
@@ -214,6 +214,86 @@ impl TypeChecker {
             }
         };
         self.builder.flow.set_condition(node, implications);
+    }
+
+    /// What a branch of a `when` over `subject` gives when its patterns match, and when they
+    /// do not (D9). A branch runs when any of its patterns matches: it sees what every pattern
+    /// gives when it matches, and what follows it sees what any pattern gives when it does
+    /// not. A guarded branch that does not run says nothing.
+    pub(super) fn branch_facts(
+        &mut self,
+        subject: Option<ExpressionId>,
+        patterns: &[Pattern],
+        guarded: bool,
+    ) -> (FactList, FactList) {
+        let mut matched = FactList::default();
+        let mut unmatched = FactList::default();
+        let Some(subject) = subject else {
+            // The branch conditions of a `when` without a subject, as those of an `if` chain.
+            for (index, pattern) in patterns.iter().enumerate() {
+                let Pattern::Condition(condition) = pattern else {
+                    continue;
+                };
+                let implications = self.builder.flow.take_condition(*condition);
+                matched = if index == 0 {
+                    implications.when_true
+                } else {
+                    self.builder.flow.intersect(matched, implications.when_true)
+                };
+                unmatched = self.builder.flow.concat(unmatched, implications.when_false);
+            }
+            if guarded {
+                unmatched = FactList::default();
+            }
+            return (matched, unmatched);
+        };
+        if !matches!(self.builder.type_of(subject), Type::Nullable(_)) || patterns.is_empty() {
+            return (matched, unmatched);
+        }
+        // Every pattern matches only values that are not `null`: so is the subject in the
+        // branch. One of them is `null`: so is the subject after the branch.
+        if patterns
+            .iter()
+            .all(|pattern| self.matches_only_non_null(pattern))
+        {
+            matched = self.non_null_facts(subject);
+        }
+        if !guarded
+            && patterns
+                .iter()
+                .any(|pattern| self.is_null_pattern(pattern))
+        {
+            unmatched = self.non_null_facts(subject);
+        }
+        (matched, unmatched)
+    }
+
+    /// Whether `pattern`, a pattern of a nullable subject, is `null`.
+    pub(super) fn is_null_pattern(&self, pattern: &Pattern) -> bool {
+        let Pattern::Value(value) = pattern else {
+            return false;
+        };
+        let mut value = *value;
+        loop {
+            match self.builder.kind(value) {
+                ExpressionKind::Coerce {
+                    value: inner,
+                    kind: CoercionKind::Subtype,
+                } => value = *inner,
+                ExpressionKind::Literal(prism_ast::Literal::Null) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether `pattern`, a pattern of a nullable subject, matches no `null`: a constructor or
+    /// variant pattern, a range, a value of a non-null type, or a binding of the payload.
+    fn matches_only_non_null(&self, pattern: &Pattern) -> bool {
+        match pattern {
+            Pattern::NonNull(_) | Pattern::Range { .. } => true,
+            Pattern::Value(value) => self.is_wrapped_non_null(*value),
+            _ => false,
+        }
     }
 
     /// Checks the two branches of a test whose condition node is `condition`: `then` under what

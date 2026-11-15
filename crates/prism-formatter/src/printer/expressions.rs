@@ -218,9 +218,13 @@ impl<'a> Printer<'a> {
                 then_branch,
                 else_branch,
             } => self.if_expression(cond, then_branch, else_branch.as_deref()),
-            ExprKind::When { target, branches } => {
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            } => {
                 let close_offset = self.closing_token_start(expression);
-                self.when(target.as_deref(), branches, close_offset)
+                self.when(subject.as_deref(), target.as_deref(), branches, close_offset)
             }
             ExprKind::Return(value) => match value {
                 Some(value) => concat(vec![text("return "), self.expression(value)]),
@@ -915,7 +919,21 @@ impl<'a> Printer<'a> {
     /// its `)` goes on a line of its own; around a subject written over lines, the `)` stays
     /// on the line the author wrote it on, as Android Studio's formatter leaves it. A comment
     /// before the `)` stays before it.
-    fn when_subject(&mut self, subject: &Expr) -> Document {
+    fn when_subject(&mut self, declaration: Option<&WhenSubject>, subject: &Expr) -> Document {
+        // A declared subject is printed as a local's declaration, inside the parentheses
+        // (`smart-casts` D9): `when (val name: Type = expression)`.
+        let declared = match declaration {
+            Some(declaration) => {
+                let mut parts = vec![text(format!("val {}", declaration.name))];
+                if let Some(ty) = &declaration.ty {
+                    parts.push(text(": "));
+                    parts.push(self.ty(ty));
+                }
+                parts.push(text(" = "));
+                concat(parts)
+            }
+            None => Document::Empty,
+        };
         let close = self.find_token(subject.span.end, &TokenKind::RParen);
         let close_offset = close.map_or(subject.span.end, |token| token.span.start);
         let breaks_after_operators = !self.is_parenthesized(subject)
@@ -937,6 +955,7 @@ impl<'a> Printer<'a> {
         };
         loose_group(concat(vec![
             text("when ("),
+            declared,
             inside,
             before_close,
             text(")"),
@@ -946,6 +965,7 @@ impl<'a> Printer<'a> {
     /// `when (subject) { ... }` with one branch per line (D6).
     fn when(
         &mut self,
+        declaration: Option<&WhenSubject>,
         subject: Option<&Expr>,
         branches: &[WhenBranch],
         close_offset: usize,
@@ -953,7 +973,7 @@ impl<'a> Printer<'a> {
         let mut parts = Vec::new();
         match subject {
             Some(subject) => {
-                parts.push(self.when_subject(subject));
+                parts.push(self.when_subject(declaration, subject));
                 parts.push(text(" "));
             }
             None => parts.push(text("when ")),

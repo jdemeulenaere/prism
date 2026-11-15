@@ -1,0 +1,11 @@
+// expect: E2001
+// run: 1
+struct Pair { val a: Int, val b: Int }
+
+fun pair(): Pair = Pair(1, 2)
+
+fun f(): Int = when (val (a, b) = pair()) {
+    else -> 1
+}
+
+fun main() {}
