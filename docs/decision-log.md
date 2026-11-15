@@ -4,11 +4,17 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-015 (2026-11-15): A symbol carries its parameter types only when its name is overloaded
+
+With overloading, a function's symbol, its hot-reload slot and a composable's group key are built from its name alone unless the name is overloaded in its file's scope, in which case they include the parameter types. Programs without overloads keep every existing symbol, and a body edit never resets state. The cost is stated: a composable that becomes overloaded resets its state once, and while it is overloaded each edit of its parameter types resets it again. Ahead-of-time builds will make these symbols a link-time interface, which is when this choice becomes hard to change.
+
+Rejected: parameter types in every symbol (every existing slot, key and snapshot changes, for programs that never overload).
+
 ## D-014 (2026-11-15): Gate 3 measures the app's work and the user's wait separately
 
 The frame-time bullet of gate 3 was "toggle and typing frames at most 4 ms at the 99th percentile" on the 1,000-item list. It could not be judged: the paced figure swung between 0.5 and 6.6 ms for one program. Kernel per-thread counters around every frame showed why. A frame after a 100 ms pause runs the same instructions as one run back to back, within 1%; what varies is the core macOS runs the woken thread on (an efficiency core at 1.0 to 1.4 GHz for 83% of paced frames on an idle machine: 2.9 ms against 0.25 ms on a performance core), plus cold caches. The earlier explanation, that the core clocks down, was wrong.
 
-So the bullet is restated as two figures, each the median over ten runs of each run's 99th percentile: under sustained input, at most 1 ms of UI-thread processor time on performance cores (the app's work, which the app controls); under isolated input, at most 8 ms of wall time, one 120 Hz refresh (what the user waits, scheduling included). The benchmark fails only on a clear miss across the runs' spread. The UI thread asks for the user-interactive quality-of-service class, which removed efficiency-core frames in a window under load.
+So the bullet is restated as two figures, each the median over ten runs of each run's 99th percentile: under sustained input, at most 1 ms of UI-thread processor time on performance cores (the app's work, which the app controls); under isolated input, at most 8 ms of wall time, one 120 Hz refresh (what the user waits, scheduling included). The benchmark first compares each scenario with a record: the median frame's instruction count within 2% and its allocations exactly, which is what catches a regression in the app's work (instructions vary by 0.03% between runs; a 0.3 ms slowdown passed the timing targets and fails the record by 20%). The timing targets then fail only on a clear miss across the runs' spread, and a wall-clock miss on a machine busy with other work is reported as undecided. The UI thread asks for the user-interactive quality-of-service class, which removed efficiency-core frames in a window under load.
 
 This loosens the wall-time bound for isolated input from 4 ms to 8 ms and adds a bound on work that is four times tighter than the old one. It is said plainly because moving a gate's number is otherwise how a gate stops meaning anything: the old number was not derived from anything, the new one is the display's refresh.
 
