@@ -324,3 +324,73 @@ fn a_name_that_moves_between_files_of_a_package() {
     assert_eq!(session.live_modules(), Some(2), "one reload was applied");
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// hot-reload: "The package of an unresolved import is awaited" (D10 of
+/// `packages-and-imports`): an import of a package that has no directory fails the build with
+/// `E1010`, and the session watches for the directory; once the package's file exists, `main`
+/// runs without the entry being saved again. An import of a name the package does not declare
+/// then awaits a file of the package's directory that declares it.
+#[test]
+fn the_package_of_an_unresolved_import_is_awaited() {
+    let _lock = one_at_a_time();
+    let program = |imports: &str, sum: &str| {
+        format!(
+            "{}\nfun zero(): Int = 0\nfun main() {{ if ({} != 0) {{ println(1 / zero()) }} }}\n",
+            imports, sum
+        )
+    };
+    let root = workspace(
+        "awaited_package",
+        &program("import extra.bonus", "bonus() - 1"),
+    );
+    let entry = prism_resolver::absolute_path(&root.join("main.prism"));
+    let directory = prism_resolver::absolute_path(&root.join("extra"));
+    let mut session = WatchSession::new(&entry, RunOptions::default());
+    session.install_stop_handler();
+    assert_eq!(session.start(), ReloadOutcome::Failed, "no package 'extra'");
+    assert!(
+        session.watched().contains(&directory),
+        "the directory the package would be is awaited: {:?}",
+        session.watched()
+    );
+
+    // The directory and the package's file are created: the watcher reports the directory.
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("bonus.prism"),
+        "package extra\npublic fun bonus(): Int = 1\n",
+    )
+    .unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&directory), Instant::now()),
+        ReloadOutcome::Started
+    );
+    assert_eq!(wait_for_return(&mut session), 0);
+
+    // The entry now imports a name no file of the package declares.
+    session.overlay(
+        entry.clone(),
+        program(
+            "import extra.bonus\nimport extra.more",
+            "bonus() + more() - 3",
+        ),
+    );
+    assert_eq!(
+        session.reload(std::slice::from_ref(&entry), Instant::now()),
+        ReloadOutcome::Failed,
+        "the package declares no 'more'"
+    );
+    assert!(
+        session.watched_directories().contains(&directory),
+        "a file created in the package's directory may declare the name"
+    );
+    let created = directory.join("more.prism");
+    std::fs::write(&created, "package extra\npublic fun more(): Int = 2\n").unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&created), Instant::now()),
+        ReloadOutcome::Started
+    );
+    assert_eq!(wait_for_return(&mut session), 0);
+    assert_eq!(session.exit_status(), 0);
+    std::fs::remove_dir_all(&root).ok();
+}

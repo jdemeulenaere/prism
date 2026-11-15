@@ -32,3 +32,7 @@ Without an edit script, the session MUST detect changes from the platform's file
 #### Scenario: A file created in a referenced package is seen
 - **WHEN** a new `.prism` file is created in the directory of a package the running program references, declaring nothing the program mentions, and is then saved again declaring a function the program's star import had been giving it from another package
 - **THEN** the session outlines the file at its creation without reloading, and reloads the program at the second save
+
+#### Scenario: The package of an unresolved import is awaited
+- **WHEN** a Rust test of the watch session starts an entry that declares `import extra.bonus` in a workspace with no directory `extra`, which fails with `E1010`, then creates `extra/bonus.prism` declaring `package extra` and `public fun bonus(): Int = 1`; and the entry then also imports `extra.more`, which no file of the package declares, and `extra/more.prism` is created declaring it
+- **THEN** the session runs `main` after each creation, the entry not being saved again: the directory the package would be, then a source file created in the package's directory, are changes it awaits

@@ -71,6 +71,10 @@ pub enum ResolveError {
         column: u32,
         import_path: String,
         reason: String,
+        /// The directory of the workspace that is, or would be, the import's package: a file
+        /// created or changed there may resolve the import, so a watch session awaits it
+        /// (D10). `None` for a package of the bundled library, which never changes.
+        package_directory: Option<PathBuf>,
     },
     /// E1000: IO error during resolution.
     Io { path: PathBuf, message: String },

@@ -499,6 +499,13 @@ impl Builder<'_> {
                     package.join("."),
                     package.join("/")
                 ),
+                package_directory: Some(
+                    package
+                        .iter()
+                        .fold(self.workspace_root.clone(), |directory, segment| {
+                            directory.join(segment)
+                        }),
+                ),
             })
     }
 
@@ -587,6 +594,7 @@ fn library_import(
         column: import.span.column,
         import_path: import.path_string(),
         reason: format!("the bundled library has no package '{}'", package.join(".")),
+        package_directory: None,
     })
 }
 
@@ -615,12 +623,17 @@ fn require_declaration(
             declared
         ),
     };
+    // The package's directory, where a file may start declaring the name.
+    let package_directory = (package.origin == SourceOrigin::Workspace)
+        .then(|| package.files.first()?.path.parent().map(Path::to_path_buf))
+        .flatten();
     Err(ResolveError::UnresolvedImport {
         file: file.to_path_buf(),
         line: import.span.line,
         column: import.span.column,
         import_path: import.path_string(),
         reason,
+        package_directory,
     })
 }
 

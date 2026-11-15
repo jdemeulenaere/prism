@@ -199,6 +199,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
             column,
             import_path,
             reason,
+            ..
         } => {
             out.push_str(&format!("error[{}]: unresolved import\n", code));
             out.push_str(&format!(

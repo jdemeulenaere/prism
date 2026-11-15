@@ -244,6 +244,36 @@ impl WatchSession {
                 }))
     }
 
+    /// Awaits the package whose directory is `directory`, which an import that does not resolve
+    /// names. When the directory exists, a source file created in it is a change, as in the
+    /// directory of a package the program references: the file may declare the missing name.
+    /// Otherwise the first directory on the way to it that does not exist is watched like a
+    /// file, so that its creation is a change; the build that follows awaits the next one, or
+    /// the package's files. Changes are seen from their events alone, so a build that still
+    /// fails is not run again and again.
+    fn await_package(&mut self, directory: &Path) {
+        if directory.is_dir() {
+            if !self
+                .package_directories
+                .iter()
+                .any(|known| known == directory)
+            {
+                self.package_directories.push(directory.to_path_buf());
+            }
+            return;
+        }
+        let mut missing = directory;
+        while let Some(parent) = missing.parent() {
+            if parent.is_dir() {
+                break;
+            }
+            missing = parent;
+        }
+        if !self.watched.iter().any(|watched| watched == missing) {
+            self.watched.push(missing.to_path_buf());
+        }
+    }
+
     /// Whether the program is still the one the session last built: the same files, each with
     /// the check key it had. The graph is rebuilt through the store, which outlines again the
     /// files that changed; resolving the names again is lookups only (D10 of
@@ -683,6 +713,16 @@ impl WatchSession {
                     if !self.watched.contains(&path) {
                         self.watched.push(path);
                     }
+                }
+                // The package of an import that does not resolve is awaited, as the target of
+                // an unresolved path import is: writing the import first and the package's
+                // file next must reload (D10 of `packages-and-imports`).
+                if let ResolveError::UnresolvedImport {
+                    package_directory: Some(directory),
+                    ..
+                } = &error
+                {
+                    self.await_package(directory);
                 }
                 self.watched.sort();
                 return Err(match error {
