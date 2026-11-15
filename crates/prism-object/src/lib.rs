@@ -175,6 +175,12 @@ pub const NO_CYCLE_FLAG: u32 = 1 << 0;
 /// have no identity.
 pub const BOX_FLAG: u32 = 1 << 1;
 
+/// The flag of a descriptor of a class (D19 of `classes`): its fingerprint names the class and
+/// says nothing of its properties, so two class descriptors with one fingerprint describe one
+/// type whatever sizes they give. A unit that only tests for a class of another unit defines
+/// its descriptor with no size. Bit 2 is reserved.
+pub const CLASS_FLAG: u32 = 1 << 3;
+
 /// The static, read-only description of a type to the runtime: of an object's contents, in the
 /// object's header, or of a value kept in a slot of the compose runtime.
 ///
@@ -190,7 +196,7 @@ pub struct TypeDescriptor {
     pub size: usize,
     /// The alignment of a value of the type, a power of two.
     pub alignment: u32,
-    /// [`NO_CYCLE_FLAG`] and [`BOX_FLAG`]; the other bits are zero, reserved.
+    /// [`NO_CYCLE_FLAG`], [`BOX_FLAG`] and [`CLASS_FLAG`]; the other bits are zero, reserved.
     pub flags: u32,
     /// Drops a value in place; `None` when the type needs no drop.
     pub drop: Option<DropEntry>,
@@ -266,12 +272,19 @@ impl TypeDescriptor {
 
     /// Whether a value of `self` may be read as a value of `other`: the same record, or one
     /// with the same fingerprint, size and alignment, as the records of one type in two units
-    /// or in two loads of a module are.
+    /// or in two loads of a module are. Two records of a class ([`CLASS_FLAG`]) match by their
+    /// fingerprints alone: a class is its name, and only its own unit knows its size.
     pub fn matches(&self, other: &TypeDescriptor) -> bool {
-        core::ptr::eq(self, other)
-            || (self.fingerprint == other.fingerprint
-                && self.size == other.size
-                && self.alignment == other.alignment)
+        if core::ptr::eq(self, other) {
+            return true;
+        }
+        if self.fingerprint != other.fingerprint {
+            return false;
+        }
+        if self.flags & other.flags & CLASS_FLAG != 0 {
+            return true;
+        }
+        self.size == other.size && self.alignment == other.alignment
     }
 
     /// The alignment of the allocation of an object of this type, which is also the offset of
@@ -507,7 +520,7 @@ mod tests {
         assert_eq!(size_of::<Option<HashEntry>>(), 8);
         assert_eq!(size_of::<Option<TextEntry>>(), 8);
         // The flags are distinct bits.
-        assert_eq!((NO_CYCLE_FLAG, BOX_FLAG), (1, 2));
+        assert_eq!((NO_CYCLE_FLAG, BOX_FLAG, CLASS_FLAG), (1, 2, 8));
 
         assert_eq!(size_of::<Location>(), 24);
         assert_eq!(offset_of!(Location, file), 0);

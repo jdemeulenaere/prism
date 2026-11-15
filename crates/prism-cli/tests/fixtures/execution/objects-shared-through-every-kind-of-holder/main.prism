@@ -1,0 +1,53 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+class Todo(val id: Int) {
+    var done: Boolean = false
+}
+
+struct Row {
+    val todo: Todo
+}
+
+enum Slot {
+    Empty
+    Full(Todo)
+}
+
+class Holder(val first: Todo) {
+    var current: Todo? = null
+}
+
+fun main() {
+    val t = Todo(1)
+    val row = Row(t)
+    val slot = Slot.Full(t)
+    val list = listOf(t, t)
+    val share = Rc(Row(t))
+    val boxed = Heap(Row(t))
+    val state = mutableStateOf(t)
+    val holder = Holder(t)
+    holder.current = t
+    val any: Any = t
+    val callback = { t.id }
+    val nullable: Todo? = t
+    t.done = true
+    println(row.todo.done)
+    println(list[1].done)
+    println(share.todo.done)
+    println(boxed.todo.done)
+    println(state.value.done)
+    println(holder.first.done)
+    println(holder.current?.done ?: false)
+    println((any as Todo).done)
+    println(callback())
+    println(nullable?.done ?: false)
+    val full = when (slot) {
+        Slot.Empty -> false
+        Slot.Full(val inner) -> inner.done
+    }
+    println(full)
+}

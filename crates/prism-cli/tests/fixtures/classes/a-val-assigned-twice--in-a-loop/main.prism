@@ -1,0 +1,11 @@
+// expect: E4003
+class Counter(rounds: Int) {
+    val last: Int
+
+    init {
+        for (i in 0..<rounds) {
+            last = i
+        }
+        last = 0
+    }
+}

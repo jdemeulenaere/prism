@@ -1,0 +1,21 @@
+// expect: E4003
+import /prism/core
+
+class Model {
+    var filter: Int = 0
+        private set
+
+    fun select(value: Int) {
+        filter = value
+    }
+}
+
+fun main() {
+    val m = Model()
+    m.select(2)
+    println(m.filter)
+}
+
+fun bad(m: Model) {
+    m.filter = 3
+}

@@ -1,0 +1,6 @@
+// expect: ok
+class Todo(val id: Int)
+
+fun take(t: Todo): Int = t.id
+
+fun f(t: Todo): Int = take(t) + take(Todo(2))

@@ -1,0 +1,8 @@
+// expect: ok
+class Label(val text: String) {
+    val size: Int = text.length
+    val twice: Int
+        get() = size * 2
+
+    fun show(): Int = text.length + twice
+}

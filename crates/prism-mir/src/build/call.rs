@@ -76,9 +76,9 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
             holds_no_borrow(inner)
         }
-        Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
-            arguments.iter().all(holds_no_borrow)
-        }
+        Type::Struct { arguments, .. }
+        | Type::Enum { arguments, .. }
+        | Type::Class { arguments, .. } => arguments.iter().all(holds_no_borrow),
         Type::Reference { .. } | Type::Fn { .. } | Type::Parameter(_) | Type::Error => false,
     }
 }
@@ -331,6 +331,15 @@ impl Builder<'_> {
                 parameter_kinds.push(ParameterKind::Plain);
             }
         }
+        // The object a constructor allocates is created where the constructor was called
+        // (D12 of `classes`).
+        if let (Callee::Builtin(BuiltinFunction::ObjectAllocate { .. }), Some(site)) =
+            (&callee, self.creation_site)
+        {
+            arguments.push(Operand::Copy(Place::local(site), span));
+            parameters.push(Type::Int);
+            parameter_kinds.push(ParameterKind::Plain);
+        }
         for argument in &arguments {
             self.record_operand_moved(argument);
         }
@@ -423,14 +432,39 @@ impl Builder<'_> {
                 };
                 let held_expression = self.expression(held);
                 let (held_ty, held_span) = (held_expression.ty.clone(), held_expression.span);
-                let temporary = self.new_temporary(held_ty, held_span);
-                self.expression_into(Some(&Place::local(temporary)), held);
+                let is_place = held_expression.kind.is_place();
+                let temporary = self.new_temporary(held_ty.clone(), held_span);
+                // A place that holds an object keeps it: the composition is given another
+                // reference to the object (D22 of `classes`).
+                if is_place && self.is_object_reference(&held_ty) {
+                    let place = self.place(held);
+                    self.share_into(Place::local(temporary), place, held_span);
+                } else {
+                    self.expression_into(Some(&Place::local(temporary)), held);
+                }
                 let operand = Operand::Move(Place::local(temporary), held_span);
                 let local = self.new_temporary(ty, span);
                 self.assign(Place::local(local), Rvalue::Keep(operand), span);
                 Operand::Move(Place::local(local), span)
             }
-            _ => self.argument(value, false),
+            // A reference to a place that holds an object, given as it is: the composition
+            // keeps another reference to the object read through it (D22 of `classes`).
+            _ => match &ty {
+                Type::Reference { inner, .. } if self.is_object_reference(inner) => {
+                    let inner = inner.as_ref().clone();
+                    let reference = self.operand(value);
+                    let held = self.new_temporary(ty.clone(), span);
+                    self.assign(Place::local(held), Rvalue::Use(reference), span);
+                    let temporary = self.new_temporary(inner, span);
+                    let place = Place::local(held).project(Projection::Deref);
+                    self.share_into(Place::local(temporary), place, span);
+                    let operand = Operand::Move(Place::local(temporary), span);
+                    let local = self.new_temporary(ty, span);
+                    self.assign(Place::local(local), Rvalue::Keep(operand), span);
+                    Operand::Move(Place::local(local), span)
+                }
+                _ => self.argument(value, false),
+            },
         }
     }
 
@@ -458,6 +492,7 @@ impl Builder<'_> {
                             ExpressionKind::Deref { pointer } => *pointer,
                             ExpressionKind::NonNullPayload { nullable } => *nullable,
                             ExpressionKind::SmartCast { place } => *place,
+                            ExpressionKind::PropertyPayload { storage, .. } => *storage,
                             _ => break,
                         };
                         count += 1;
@@ -837,6 +872,7 @@ impl Builder<'_> {
                 }
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
                 ExpressionKind::SmartCast { place } => id = place,
+                ExpressionKind::PropertyPayload { storage, .. } => id = storage,
                 ExpressionKind::Temporary { .. } => return Some(id),
                 _ => return None,
             }

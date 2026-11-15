@@ -84,37 +84,26 @@ fn a_receiver_function_value_called_without_a_receiver() {
     }
 }
 
+/// extension-functions: "Every Enclosing Receiver Is Implicit": a bare name that the innermost
+/// receiver does not have resolves on the receiver around it (D10 of `classes`).
 #[test]
-fn an_outer_receivers_field_is_hidden() {
-    let error = only_error(
+fn an_outer_receivers_field_and_extension_are_implicit() {
+    for src in [
         "struct User { val name: String }\nstruct Scope : Copy {}\nfun column(f: Scope.() -> Unit) { f(Scope()) }\nfun show(s: &String) {}\nfun User.card() { column { show(name) } }",
-        "E4001",
-    );
-    let help = error
-        .outer_receiver_help()
-        .expect("a help naming the outer receiver");
-    assert!(
-        help.contains("'name' is a field of the outer receiver 'User'")
-            && help.contains("'val user = this'"),
-        "{}",
-        help
-    );
+        "struct RowScope : Copy {}\nstruct BoxScope : Copy {}\nfun row(f: RowScope.() -> Unit) { f(RowScope()) }\nfun box(f: BoxScope.() -> Unit) { f(BoxScope()) }\nfun RowScope.spacer() {}\nfun g() { row { box { spacer() } } }",
+    ] {
+        let errors = check(src);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
 }
 
+/// The innermost receiver that has the name wins over the ones around it.
 #[test]
-fn nested_scopes_name_the_outer_receiver() {
-    let error = only_error(
-        "struct RowScope : Copy {}\nstruct BoxScope : Copy {}\nfun row(f: RowScope.() -> Unit) { f(RowScope()) }\nfun box(f: BoxScope.() -> Unit) { f(BoxScope()) }\nfun RowScope.spacer() {}\nfun g() { row { box { spacer() } } }",
-        "E4001",
+fn the_innermost_receiver_with_the_name_wins() {
+    let errors = check(
+        "struct RowScope : Copy {}\nstruct BoxScope : Copy {}\nfun row(f: RowScope.() -> Unit) { f(RowScope()) }\nfun box(f: BoxScope.() -> Unit) { f(BoxScope()) }\nfun RowScope.spacer(): Int = 1\nfun BoxScope.spacer(): String = \"inner\"\nfun g() { row { box { val s: String = spacer() }\n val n: Int = spacer() } }",
     );
-    let help = error
-        .outer_receiver_help()
-        .expect("a help naming the outer receiver");
-    assert!(
-        help.contains("'spacer' is an extension of the outer receiver 'RowScope'"),
-        "{}",
-        help
-    );
+    assert!(errors.is_empty(), "{:?}", errors);
 }
 
 #[test]

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+class Todo(val id: Int)
+
+struct Row {
+    val todo: Todo
+}
+
+fun take(t: Todo): Int = t.id
+
+fun main() {
+    val t = Todo(1)
+    val u = t
+    var v = t
+    v = t
+    val r = Row(t)
+    val xs = listOf(t, t)
+    println(take(t) + take(t) + u.id + v.id + r.todo.id + xs[1].id)
+}

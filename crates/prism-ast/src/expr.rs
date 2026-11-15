@@ -61,6 +61,10 @@ pub enum BinaryOp {
     // Comparison
     Eq,
     NotEq,
+    /// `a === b`: identity (D1 and D16 of `classes`).
+    Identical,
+    /// `a !== b`: the negated identity test.
+    NotIdentical,
     Lt,
     LtEq,
     Gt,
@@ -88,6 +92,8 @@ impl BinaryOp {
             BinaryOp::Mod => "%",
             BinaryOp::Eq => "==",
             BinaryOp::NotEq => "!=",
+            BinaryOp::Identical => "===",
+            BinaryOp::NotIdentical => "!==",
             BinaryOp::Lt => "<",
             BinaryOp::LtEq => "<=",
             BinaryOp::Gt => ">",

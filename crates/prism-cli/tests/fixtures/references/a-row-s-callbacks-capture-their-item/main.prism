@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+class Todo(val id: Int) {
+    var done: Boolean = false
+
+    fun toggle() {
+        done = !done
+    }
+}
+
+class TodoList {
+    var removed: Int = 0
+
+    fun remove(todo: Todo) {
+        removed = todo.id
+    }
+}
+
+@Composable
+fun Button(onClick: &() -> Unit) {
+    onClick()
+}
+
+@Composable
+fun Row(todo: Todo, list: TodoList) {
+    Button(onClick = { todo.toggle() })
+    Button(onClick = { list.remove(todo) })
+}
+
+fun main() {
+    val t = Todo(3)
+    val l = TodoList()
+    val c = composition {
+        Row(t, l)
+    }
+    println(t.done)
+    println(l.removed)
+}

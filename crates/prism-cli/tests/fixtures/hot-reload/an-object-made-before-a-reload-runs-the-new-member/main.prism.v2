@@ -1,0 +1,17 @@
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+
+    fun inc() {
+        count += 10
+    }
+}
+
+fun main() {
+    val c = Counter()
+    c.inc()
+    println(c.count)
+    c.inc()
+    println(c.count)
+}

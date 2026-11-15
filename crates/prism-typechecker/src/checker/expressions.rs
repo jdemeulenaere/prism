@@ -781,7 +781,11 @@ impl TypeChecker {
             | BinaryOp::Gt
             | BinaryOp::GtEq => self.infer_operator_binary(op, left, right, span),
 
-            BinaryOp::Eq | BinaryOp::NotEq => {
+            // `===` and `!==` are `==` and `!=` on the values that have an identity: class
+            // values and words (D16 of `classes`).
+            BinaryOp::Eq | BinaryOp::NotEq | BinaryOp::Identical | BinaryOp::NotIdentical => {
+                let positive = matches!(op, BinaryOp::Eq | BinaryOp::Identical);
+                let identity = matches!(op, BinaryOp::Identical | BinaryOp::NotIdentical);
                 // An operand compared with `null` is read at its declared type, so that a test
                 // of a path already narrowed is the test it is in Kotlin (D15 of
                 // `smart-casts`).
@@ -807,13 +811,41 @@ impl TypeChecker {
                     let node = binary(checker, l, r, ty);
                     if let Some(left_tested) = tested {
                         let operand = if left_tested { left_id } else { right_id };
-                        checker.record_null_test(node, operand, op == BinaryOp::Eq);
+                        checker.record_null_test(node, operand, positive);
                     }
                     node
                 };
 
                 if left_ty == Type::Error || right_ty == Type::Error {
                     return binary(self, left_id, right_id, Type::Bool);
+                }
+
+                // Only objects have an identity: class values and what an `Any` holds, where
+                // two boxes of one number are one value. The other types get theirs with the
+                // stage that makes them objects.
+                if identity {
+                    let null = Type::Nothing.nullable();
+                    let has_identity = |ty: &Type| {
+                        ty.is_class_value()
+                            || ty.is_word()
+                            || matches!(ty, Type::Nullable(inner) if inner.is_word())
+                            || *ty == null
+                    };
+                    if !has_identity(&left_ty) || !has_identity(&right_ty) {
+                        self.errors.push(TypeError::TypeMismatch {
+                            expected: left_ty,
+                            found: right_ty,
+                            span,
+                            help: Some(format!(
+                                "'{}' compares identities, which only objects have; compare values with '{} {} {}'",
+                                op.as_str(),
+                                left,
+                                if positive { "==" } else { "!=" },
+                                right
+                            )),
+                        });
+                        return self.error_node(vec![left_id, right_id], span);
+                    }
                 }
 
                 // A type parameter has no equality until traits exist (D5 of `generics`); only
@@ -833,11 +865,25 @@ impl TypeChecker {
                     return binary(self, left_id, right_id, Type::Error);
                 }
 
+                // An object compared with a word is the word that holds it: another
+                // reference to it, since the comparison only reads its operands (D16 of
+                // `classes`).
+                let as_word = |checker: &mut Self, id: ExpressionId, ty: &Type, other: &Type| {
+                    let other_is_word = other.is_word()
+                        || matches!(other, Type::Nullable(inner) if inner.is_word());
+                    if ty.is_class_value() && other_is_word {
+                        checker.consume(id)
+                    } else {
+                        id
+                    }
+                };
                 if right_ty.is_assignable_to(&left_ty) {
                     // Both operands are compared at one type (D6 of `typed-tree`).
+                    let right_id = as_word(self, right_id, &right_ty, &left_ty);
                     let right_id = self.coerce_to(right_id, &left_ty);
                     binary(self, left_id, right_id, Type::Bool)
                 } else if left_ty.is_assignable_to(&right_ty) {
+                    let left_id = as_word(self, left_id, &left_ty, &right_ty);
                     let left_id = self.coerce_to(left_id, &right_ty);
                     binary(self, left_id, right_id, Type::Bool)
                 } else {
@@ -1387,6 +1433,8 @@ pub(super) fn binary_operator(op: BinaryOp) -> BinaryOperator {
         BinaryOp::LtEq => BinaryOperator::LessOrEqual,
         BinaryOp::Gt => BinaryOperator::Greater,
         BinaryOp::GtEq => BinaryOperator::GreaterOrEqual,
+        BinaryOp::Identical => BinaryOperator::Equal,
+        BinaryOp::NotIdentical => BinaryOperator::NotEqual,
         BinaryOp::And
         | BinaryOp::Or
         | BinaryOp::Elvis

@@ -73,6 +73,12 @@ impl Builder<'_> {
                 let destination = self.destination_or_temporary(destination, &ty, span);
                 self.assign(destination, Rvalue::Use(operand), span);
             }
+            // Another reference to the object the place refers to (D3 of `classes`).
+            ExpressionKind::Share { place } => {
+                let place = self.place(*place);
+                let destination = self.destination_or_temporary(destination, &ty, span);
+                self.share_into(destination, place, span);
+            }
             ExpressionKind::Borrow {
                 mutable,
                 origin,
@@ -256,6 +262,7 @@ impl Builder<'_> {
             | ExpressionKind::Index { .. }
             | ExpressionKind::NonNullPayload { .. }
             | ExpressionKind::SmartCast { .. }
+            | ExpressionKind::PropertyPayload { .. }
             | ExpressionKind::Temporary { .. } => unreachable!("places are handled above"),
         }
     }
@@ -300,7 +307,8 @@ impl Builder<'_> {
             }
             ExpressionKind::Field { .. }
             | ExpressionKind::Deref { .. }
-            | ExpressionKind::SmartCast { .. } => self.chain_place(id),
+            | ExpressionKind::SmartCast { .. }
+            | ExpressionKind::PropertyPayload { .. } => self.chain_place(id),
             ExpressionKind::Index { base, index } => {
                 let index = *index;
                 let base = self.place(*base);
@@ -358,6 +366,28 @@ impl Builder<'_> {
                     projections.push(Projection::Payload);
                     current = *place;
                 }
+                // The payload of a property's storage, which the initialization pass proved
+                // is there (D13 of `classes`).
+                ExpressionKind::PropertyPayload {
+                    storage,
+                    checked: false,
+                } => {
+                    projections.push(Projection::Payload);
+                    current = *storage;
+                }
+                // The same after a test of the storage, which ends the program when the
+                // property is not initialized yet.
+                ExpressionKind::PropertyPayload {
+                    storage,
+                    checked: true,
+                } => {
+                    let storage = *storage;
+                    let mut place = self.checked_storage(storage);
+                    place.projections.push(Projection::Payload);
+                    projections.reverse();
+                    place.projections.extend(projections);
+                    return place;
+                }
                 _ => break,
             }
         }
@@ -369,6 +399,35 @@ impl Builder<'_> {
         }
         let mut place = self.place(current);
         place.projections.extend(projections);
+        place
+    }
+
+    /// The place of `storage`, the field holding the nullable storage of a checked property,
+    /// after the statement that tests it (D13 of `classes`).
+    fn checked_storage(&mut self, storage: ExpressionId) -> Place {
+        let expression = self.expression(storage);
+        let span = expression.span;
+        let (property, class) = match &expression.kind {
+            ExpressionKind::Field { base, name, .. } => {
+                let class = match &self.expression(*base).ty {
+                    Type::Struct { id, .. } => format!("{}::{}", id.module, id.name),
+                    other => other.to_string(),
+                };
+                (name.clone(), class)
+            }
+            _ => panic!("internal error: the storage of a property is a field of its object"),
+        };
+        let place = self.place(storage);
+        if self.current.is_some() {
+            self.push_statement(
+                StatementKind::CheckInitialized {
+                    place: place.clone(),
+                    property,
+                    class,
+                },
+                span,
+            );
+        }
         place
     }
 
@@ -490,8 +549,10 @@ impl Builder<'_> {
             | ExpressionKind::NonNullPayload { nullable: value }
             | ExpressionKind::SmartCast { place: value }
             | ExpressionKind::Temporary { value }
+            | ExpressionKind::PropertyPayload { storage: value, .. }
             | ExpressionKind::Move { place: value }
             | ExpressionKind::Copy { place: value }
+            | ExpressionKind::Share { place: value }
             | ExpressionKind::Borrow { place: value, .. }
             | ExpressionKind::SafeNavigation { chain: value, .. }
             | ExpressionKind::Coerce { value, .. }
@@ -550,6 +611,7 @@ impl Builder<'_> {
             match &self.expression(current).kind {
                 ExpressionKind::Field { base, .. } => current = *base,
                 ExpressionKind::SmartCast { place } => current = *place,
+                ExpressionKind::PropertyPayload { storage, .. } => current = *storage,
                 ExpressionKind::Deref { pointer } => {
                     pointers.extend(self.place_path(*pointer));
                     current = *pointer;
@@ -585,7 +647,8 @@ impl Builder<'_> {
                 steps.push(Projection::Deref);
                 Some((local, steps))
             }
-            ExpressionKind::SmartCast { place } => {
+            ExpressionKind::SmartCast { place }
+            | ExpressionKind::PropertyPayload { storage: place, .. } => {
                 let (local, mut steps) = self.place_path(*place)?;
                 steps.push(Projection::Payload);
                 Some((local, steps))
@@ -818,9 +881,17 @@ impl Builder<'_> {
             TreeStatementKind::Let { local, initializer } => {
                 self.lower_let(*local, *initializer, span)
             }
-            TreeStatementKind::Assign { target, value } => {
+            TreeStatementKind::Assign {
+                target,
+                value,
+                initializing,
+            } => {
                 self.push_scope(span);
-                self.lower_assign(*target, *value, span);
+                if *initializing {
+                    self.lower_initialization(*target, *value);
+                } else {
+                    self.lower_assign(*target, *value, span);
+                }
                 self.pop_scope();
             }
             TreeStatementKind::CompoundAssign {
@@ -1061,10 +1132,33 @@ impl Builder<'_> {
             if self.current.is_some() {
                 access = self.begin_write_access(&place, target_span);
             }
+            // A property or an element that holds an object is written before its old object
+            // is released (D4 of `classes`): the statement keeps a reference to the old one,
+            // so the drop below only gives up the place's, and the object is destroyed when
+            // the statement's temporaries are, after the write.
+            if self.current.is_some() && self.is_object_reference(&target_ty) {
+                let old = self.new_temporary(target_ty.clone(), target_span);
+                self.assign(Place::local(old), Rvalue::Share(place.clone()), target_span);
+            }
             self.emit_drop(place.clone(), span);
         }
         self.assign(place, Rvalue::Use(operand), target_span);
         self.end_write_access(access, target_span);
+    }
+
+    /// The first write of a property of an object under construction (D13 of `classes`): the
+    /// place holds no value, so nothing is dropped and no access is taken.
+    fn lower_initialization(&mut self, target: ExpressionId, value: ExpressionId) {
+        let target_span = self.expression(target).span;
+        let operand = self.operand(value);
+        let place = self.place(target);
+        self.assign(place, Rvalue::Use(operand), target_span);
+    }
+
+    /// Whether a value of type `ty` is a reference to an object of a class, or `null`: the
+    /// share of a class's contents or its nullable (D2 of `classes`).
+    pub(super) fn is_object_reference(&self, ty: &Type) -> bool {
+        self.types.is_object_reference(ty)
     }
 
     /// The operand of the value `value` written to `target`: evaluated in a scope of its own,
@@ -1126,6 +1220,7 @@ impl Builder<'_> {
             ExpressionKind::Deref { pointer } => self.indexes(*pointer),
             ExpressionKind::NonNullPayload { nullable } => self.indexes(*nullable),
             ExpressionKind::SmartCast { place } => self.indexes(*place),
+            ExpressionKind::PropertyPayload { storage, .. } => self.indexes(*storage),
             _ => false,
         }
     }

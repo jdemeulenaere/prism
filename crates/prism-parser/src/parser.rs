@@ -4,6 +4,8 @@ use crate::error::ParseError;
 use prism_ast::*;
 use prism_lexer::{Lexer, Token, TokenKind};
 
+mod classes;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Precedence {
     Lowest = 0,
@@ -574,6 +576,7 @@ impl Parser {
                 Declaration::Enum(e) => e.span = start.merge(e.span),
                 Declaration::Var(v) => v.span = start.merge(v.span),
                 Declaration::ExtensionProperty(p) => p.span = start.merge(p.span),
+                Declaration::Class(c) => c.span = start.merge(c.span),
             }
         }
         *declaration.annotations_mut() = annotations;
@@ -757,6 +760,33 @@ impl Parser {
         }
         if let Some(context) = &context {
             start_span = context.span;
+        }
+
+        // A class (D1 of `classes`): `class` is the declaration word here, where no declaration
+        // starts with a name, and a name everywhere else.
+        if self.at_unsupported_class_modifier() {
+            return Err(self
+                .unsupported_class_modifier()
+                .expect("an unsupported modifier is at the cursor"));
+        }
+        if self.peek_kind() == &TokenKind::Enum
+            && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == classes::CLASS)
+            && matches!(self.peek_ahead(2), TokenKind::Ident(_))
+        {
+            return Err(ParseError::new(
+                "'enum' classes are not supported yet; an enum is declared 'enum Name { ... }'",
+                self.peek().span,
+            ));
+        }
+        if self.at_class_word() {
+            if let Some(context) = &context {
+                return Err(ParseError::new(
+                    "A context parameter applies to a function declaration, as in 'context(scope: RowScope) fun Modifier.weight()'",
+                    context.span,
+                ));
+            }
+            let class = self.parse_class(visibility, self.cursor != unmarked, None, start_span)?;
+            return Ok(Declaration::Class(class));
         }
 
         // `const val` (D9 of `kotlin-spellings`): `const` after the visibility and directly
@@ -1686,58 +1716,8 @@ impl Parser {
     fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
         let mut params: Vec<Param> = Vec::new();
         while self.peek_kind() != &TokenKind::RParen && !self.is_eof() {
-            let annotations = self.parse_annotations(AnnotationPlace::Parameter)?;
-            // `vararg` before a parameter's name is the modifier (D1 of `vararg`); followed by
-            // `:` it is the parameter's own name.
-            let vararg_span = if self.at_vararg_modifier() {
-                Some(self.bump().span)
-            } else {
-                None
-            };
-            let (param_name, name_span) = self.expect_ident()?;
-            let p_span = annotations
-                .first()
-                .map(|annotation| annotation.span)
-                .or(vararg_span)
-                .unwrap_or(name_span);
-            if let Some(span) = vararg_span {
-                if params.iter().any(|param| param.is_vararg) {
-                    return Err(ParseError::new(
-                        "A function has at most one vararg parameter; pass the other values as a list",
-                        span,
-                    ));
-                }
-            }
-            self.expect(TokenKind::Colon)?;
-            if let (Some(_), Some(_)) = (vararg_span, self.parameter_modifier_before_type()) {
-                return Err(ParseError::new(
-                    "A vararg parameter cannot be 'escaping': it is a list the callee owns, whose function-typed elements are stored values",
-                    self.peek().span,
-                ));
-            }
-            let (kind, ty) = self.parse_parameter_type()?;
-            let mut default_value = None;
-            if self.peek_kind() == &TokenKind::Eq {
-                if vararg_span.is_some() {
-                    return Err(ParseError::new(
-                        "A vararg parameter has no default value: a call with no element passes the empty list",
-                        self.peek().span,
-                    ));
-                }
-                self.bump();
-                default_value = Some(self.parse_expr(Precedence::Lowest)?);
-            }
-            let end_p_span = default_value.as_ref().map(|d| d.span).unwrap_or(ty.span);
-            params.push(Param {
-                annotations,
-                name: param_name,
-                ty,
-                kind,
-                default_value,
-                is_vararg: vararg_span.is_some(),
-                span: p_span.merge(end_p_span),
-            });
-
+            let has_vararg = params.iter().any(|param| param.is_vararg);
+            params.push(self.parse_param(has_vararg)?);
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
             } else {
@@ -1745,6 +1725,63 @@ impl Parser {
             }
         }
         Ok(params)
+    }
+
+    /// One parameter of a parameter list: its annotations, an optional `vararg`, its name,
+    /// type and default value. `has_vararg` says that an earlier parameter of the list is a
+    /// vararg.
+    fn parse_param(&mut self, has_vararg: bool) -> Result<Param, ParseError> {
+        let annotations = self.parse_annotations(AnnotationPlace::Parameter)?;
+        // `vararg` before a parameter's name is the modifier (D1 of `vararg`); followed by
+        // `:` it is the parameter's own name.
+        let vararg_span = if self.at_vararg_modifier() {
+            Some(self.bump().span)
+        } else {
+            None
+        };
+        let (param_name, name_span) = self.expect_ident()?;
+        let p_span = annotations
+            .first()
+            .map(|annotation| annotation.span)
+            .or(vararg_span)
+            .unwrap_or(name_span);
+        if let Some(span) = vararg_span {
+            if has_vararg {
+                return Err(ParseError::new(
+                    "A function has at most one vararg parameter; pass the other values as a list",
+                    span,
+                ));
+            }
+        }
+        self.expect(TokenKind::Colon)?;
+        if let (Some(_), Some(_)) = (vararg_span, self.parameter_modifier_before_type()) {
+            return Err(ParseError::new(
+                "A vararg parameter cannot be 'escaping': it is a list the callee owns, whose function-typed elements are stored values",
+                self.peek().span,
+            ));
+        }
+        let (kind, ty) = self.parse_parameter_type()?;
+        let mut default_value = None;
+        if self.peek_kind() == &TokenKind::Eq {
+            if vararg_span.is_some() {
+                return Err(ParseError::new(
+                    "A vararg parameter has no default value: a call with no element passes the empty list",
+                    self.peek().span,
+                ));
+            }
+            self.bump();
+            default_value = Some(self.parse_expr(Precedence::Lowest)?);
+        }
+        let end_p_span = default_value.as_ref().map(|d| d.span).unwrap_or(ty.span);
+        Ok(Param {
+            annotations,
+            name: param_name,
+            ty,
+            kind,
+            default_value,
+            is_vararg: vararg_span.is_some(),
+            span: p_span.merge(end_p_span),
+        })
     }
 
     /// The visibility a keyword names, if it is one. `internal` is no keyword: see
@@ -1778,7 +1815,13 @@ impl Parser {
                     | TokenKind::Public => true,
                     TokenKind::Ident(word) => matches!(
                         word.as_str(),
-                        "const" | "external" | "intrinsic" | "operator" | "consuming" | INTERNAL
+                        "const"
+                            | "external"
+                            | "intrinsic"
+                            | "operator"
+                            | "consuming"
+                            | "class"
+                            | INTERNAL
                     ),
                     _ => false,
                 };
@@ -2274,8 +2317,18 @@ impl Parser {
             return self.parse_paren_type(start_span, false, None);
         }
 
-        // 5. Named type: Ident optionally followed by generic arguments <T, U>
-        let (name, span) = self.expect_ident()?;
+        // 5. Named type: Ident optionally followed by generic arguments <T, U>. A nested
+        // class is named through the classes around it, `Outer.Inner` (D15 of `classes`); a
+        // `.` before `(` starts the parameters of a function type with a receiver instead.
+        let (mut name, mut span) = self.expect_ident()?;
+        while self.peek_kind() == &TokenKind::Dot
+            && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+        {
+            self.bump(); // '.'
+            let (nested, nested_span) = self.expect_ident()?;
+            name = format!("{}.{}", name, nested);
+            span = span.merge(nested_span);
+        }
         let mut type_args = Vec::new();
         let mut end_span = span;
 
@@ -2664,7 +2717,9 @@ impl Parser {
             | TokenKind::PercentEqual => Precedence::Assign,
             TokenKind::PipePipe => Precedence::LogicalOr,
             TokenKind::AmpAmp => Precedence::LogicalAnd,
-            TokenKind::EqEq | TokenKind::BangEq => Precedence::Equality,
+            TokenKind::EqEq | TokenKind::BangEq | TokenKind::EqEqEq | TokenKind::BangEqEq => {
+                Precedence::Equality
+            }
             TokenKind::Lt | TokenKind::LtEq | TokenKind::Gt | TokenKind::GtEq => {
                 Precedence::Comparison
             }
@@ -2805,7 +2860,18 @@ impl Parser {
             TokenKind::Null => ExprKind::Literal(Literal::Null),
             TokenKind::Ident(name) => ExprKind::Ident(name),
             TokenKind::Compose => ExprKind::Ident("compose".to_string()),
-            TokenKind::This => ExprKind::This,
+            TokenKind::This => {
+                // `this@Label` names an outer receiver, which labels bring (D1 of `classes`).
+                if matches!(self.peek_kind(), TokenKind::Annotation { .. })
+                    && self.peek().span.start == tok.span.end
+                {
+                    return Err(ParseError::new(
+                        "'this@' with a label is not supported yet: every enclosing receiver is implicit, so name its member directly",
+                        self.peek().span,
+                    ));
+                }
+                ExprKind::This
+            }
             _ => unreachable!("parse_prefix only dispatches atoms here"),
         };
         Ok(Expr::new(kind, tok.span))
@@ -3375,6 +3441,8 @@ impl Parser {
             TokenKind::Percent => Some(BinaryOp::Mod),
             TokenKind::EqEq => Some(BinaryOp::Eq),
             TokenKind::BangEq => Some(BinaryOp::NotEq),
+            TokenKind::EqEqEq => Some(BinaryOp::Identical),
+            TokenKind::BangEqEq => Some(BinaryOp::NotIdentical),
             TokenKind::Lt => Some(BinaryOp::Lt),
             TokenKind::LtEq => Some(BinaryOp::LtEq),
             TokenKind::Gt => Some(BinaryOp::Gt),
@@ -3441,6 +3509,16 @@ impl Parser {
             statement.span = annotations[0].span.merge(statement.span);
             statement.annotations = annotations;
             return Ok(statement);
+        }
+        // A class is declared at top level or in a class body (D1 of `classes`).
+        if self.at_class_word()
+            && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+            && !self.tokens[(self.cursor + 1).min(self.tokens.len() - 1)].is_preceded_by_newline
+        {
+            return Err(ParseError::new(
+                "Classes in a function body are not supported yet: declare the class at the top level of the file or in another class",
+                self.peek().span,
+            ));
         }
         match self.peek_kind() {
             TokenKind::Val | TokenKind::Var => self.nested(Self::parse_local_var),

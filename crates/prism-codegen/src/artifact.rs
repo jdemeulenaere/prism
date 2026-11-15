@@ -35,6 +35,35 @@ pub struct UnitArtifact {
     /// the linker asks the runtime's registry for the id of the descriptor's fingerprint and
     /// writes the tag into the bytes it defines.
     pub type_ids: Vec<String>,
+    /// The layout of each class the unit declares (D18 of `classes`): what fills the offset
+    /// cells of the units that read the class's properties.
+    pub layouts: Vec<ClassLayout>,
+    /// The data objects that are offset cells, which the unit declares and the linker
+    /// defines: each holds the offset of a stored property of another unit's class, a 32-bit
+    /// number, from the layout of the unit that declares the class.
+    pub offset_cells: Vec<OffsetCell>,
+}
+
+/// The layout of the objects of a class, in the artifact of the unit that declares it (D18
+/// and D19 of `classes`): the offset of each stored property in an object's contents, by
+/// name, and the layout fingerprint, which covers the storage types and offsets in storage
+/// order. A program never holds objects of two layouts of one class (D20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassLayout {
+    /// The class, `<module>::<Class>`.
+    pub class: String,
+    pub fingerprint: ContentHash,
+    pub offsets: Vec<(String, u32)>,
+}
+
+/// An offset cell of a unit: the data object `name`, four bytes that hold the offset of the
+/// stored property `property` in the contents of an object of `class`, `<module>::<Class>`,
+/// which another unit declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffsetCell {
+    pub name: String,
+    pub class: String,
+    pub property: String,
 }
 
 /// A top-level value whose storage a unit imports from the program's value table: its symbol
@@ -159,6 +188,8 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         data,
         values,
         type_ids,
+        layouts,
+        offset_cells,
     } = artifact;
     encoder.length(declarations.len());
     for declaration in declarations {
@@ -242,6 +273,22 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
     encoder.length(type_ids.len());
     for name in type_ids {
         encoder.string(name);
+    }
+    encoder.length(layouts.len());
+    for layout in layouts {
+        encoder.string(&layout.class);
+        encoder.bytes(&layout.fingerprint.0);
+        encoder.length(layout.offsets.len());
+        for (property, offset) in &layout.offsets {
+            encoder.string(property);
+            encoder.u32(*offset);
+        }
+    }
+    encoder.length(offset_cells.len());
+    for cell in offset_cells {
+        encoder.string(&cell.name);
+        encoder.string(&cell.class);
+        encoder.string(&cell.property);
     }
     Some(())
 }
@@ -329,12 +376,39 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
     for _ in 0..count {
         type_ids.push(decoder.string()?);
     }
+    let count = decoder.sequence_length()?;
+    let mut layouts = Vec::new();
+    for _ in 0..count {
+        let class = decoder.string()?;
+        let fingerprint = decode_hash(decoder)?;
+        let properties = decoder.sequence_length()?;
+        let mut offsets = Vec::new();
+        for _ in 0..properties {
+            offsets.push((decoder.string()?, decoder.u32()?));
+        }
+        layouts.push(ClassLayout {
+            class,
+            fingerprint,
+            offsets,
+        });
+    }
+    let count = decoder.sequence_length()?;
+    let mut offset_cells = Vec::new();
+    for _ in 0..count {
+        offset_cells.push(OffsetCell {
+            name: decoder.string()?,
+            class: decoder.string()?,
+            property: decoder.string()?,
+        });
+    }
     Some(UnitArtifact {
         declarations,
         functions,
         data,
         values,
         type_ids,
+        layouts,
+        offset_cells,
     })
 }
 
@@ -670,6 +744,16 @@ mod tests {
                 type_fingerprint: ContentHash([9; 32]),
             }],
             type_ids: vec!["main#descriptor".to_string()],
+            layouts: vec![ClassLayout {
+                class: "main::Todo".to_string(),
+                fingerprint: ContentHash([7; 32]),
+                offsets: vec![("id".to_string(), 0), ("title".to_string(), 8)],
+            }],
+            offset_cells: vec![OffsetCell {
+                name: "main#offset(lib::Tag.name)".to_string(),
+                class: "lib::Tag".to_string(),
+                property: "name".to_string(),
+            }],
         }
     }
 

@@ -1,0 +1,46 @@
+module main
+class main::A @2:1
+  property 0 val x: Int
+  property 1 var y: Int
+public fun main::A(x: Int): A @2:1
+  local %0 x: Int (parameter)
+  local %1 this: A (val)
+  block: A @2:1
+    let %1 this @2:7
+      call builtin object: A @2:7
+    initialize @2:9
+      target: field 0 x: Int @2:9
+        deref: A @2:9
+          local %1 this: A @2:9
+      value: copy: Int @2:9
+        local %0 x: Int @2:9
+    initialize @3:5
+      target: field 1 y: Int @3:5
+        deref: A @3:5
+          local %1 this: A @3:5
+      value: literal 0: Int @3:18
+    expression @5:5
+      block: Unit @5:10
+        assign @6:9
+          target: field 1 y: Int @6:9
+            deref: A @6:9
+              local %1 this: A @6:9
+          value: copy: Int @6:13
+            field 0 x: Int @6:13
+              deref: A @6:13
+                local %1 this: A @6:13
+        expression @7:9
+          if: Unit @7:9
+            condition: binary >: Boolean @7:13
+              field 0 x: Int @7:13
+                deref: A @7:13
+                  local %1 this: A @7:13
+              literal 0: Int @7:17
+            then: block: Unit @7:20
+              assign @8:13
+                target: field 1 y: Int @8:13
+                  deref: A @8:13
+                    local %1 this: A @8:13
+                value: literal 2: Int @8:17
+    tail: move: A @2:7
+      local %1 this: A @2:7

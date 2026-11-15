@@ -509,6 +509,11 @@ impl Codec for Type {
             }
             Type::Error => encoder.u8(16),
             Type::Any => encoder.u8(21),
+            Type::Class { id, arguments } => {
+                encoder.u8(22);
+                id.encode(encoder);
+                arguments.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -556,6 +561,10 @@ impl Codec for Type {
             15 => Type::Parameter(decoder.decode()?),
             16 => Type::Error,
             21 => Type::Any,
+            22 => Type::Class {
+                id: decoder.decode()?,
+                arguments: decoder.decode()?,
+            },
             _ => return None,
         })
     }
@@ -683,6 +692,15 @@ impl Codec for TypeTable {
                 id.encode(encoder);
             }
         }
+        // The classes (D2 of `classes`), each with its record.
+        let classes: Vec<&NominalId> = self.class_ids().collect();
+        encoder.length(classes.len());
+        for id in classes {
+            id.encode(encoder);
+            let class = self.class(id).expect("a recorded class");
+            class.checked.encode(encoder);
+            class.imported.encode(encoder);
+        }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         let length = decoder.sequence_length()?;
@@ -726,6 +744,15 @@ impl Codec for TypeTable {
         let keepers = decoder.sequence_length()?;
         for _ in 0..keepers {
             table.insert_keeper(decoder.decode()?);
+        }
+        let classes = decoder.sequence_length()?;
+        for _ in 0..classes {
+            let id: NominalId = decoder.decode()?;
+            let class = prism_typed_tree::ClassDef {
+                checked: decoder.decode()?,
+                imported: decoder.decode()?,
+            };
+            table.insert_class(id, class);
         }
         Some(table)
     }
@@ -818,6 +845,8 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::RcAllocate => 45,
             BuiltinFunction::StructurallyEqual => 46,
             BuiltinFunction::KeepForReaders => 47,
+            BuiltinFunction::ObjectAllocate { zeroed: false } => 48,
+            BuiltinFunction::ObjectAllocate { zeroed: true } => 49,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -848,6 +877,8 @@ impl Codec for BuiltinFunction {
             45 => BuiltinFunction::RcAllocate,
             46 => BuiltinFunction::StructurallyEqual,
             47 => BuiltinFunction::KeepForReaders,
+            48 => BuiltinFunction::ObjectAllocate { zeroed: false },
+            49 => BuiltinFunction::ObjectAllocate { zeroed: true },
             _ => return None,
         })
     }
@@ -1413,6 +1444,10 @@ impl Codec for Rvalue {
                 operand.encode(encoder);
                 ty.encode(encoder);
             }
+            Rvalue::Share(place) => {
+                encoder.u8(16);
+                place.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1440,6 +1475,7 @@ impl Codec for Rvalue {
             13 => Rvalue::Unbox(decoder.decode()?),
             14 => Rvalue::UnboxOrNull(decoder.decode()?),
             15 => Rvalue::IsType(decoder.decode()?, decoder.decode()?),
+            16 => Rvalue::Share(decoder.decode()?),
             _ => return None,
         })
     }
@@ -1634,6 +1670,16 @@ impl Codec for StatementKind {
                 encoder.u8(10);
                 place.encode(encoder);
             }
+            StatementKind::CheckInitialized {
+                place,
+                property,
+                class,
+            } => {
+                encoder.u8(11);
+                place.encode(encoder);
+                property.encode(encoder);
+                class.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1665,6 +1711,11 @@ impl Codec for StatementKind {
                 handed_over: decoder.decode()?,
             },
             10 => StatementKind::KeepShare(decoder.decode()?),
+            11 => StatementKind::CheckInitialized {
+                place: decoder.decode()?,
+                property: decoder.decode()?,
+                class: decoder.decode()?,
+            },
             _ => return None,
         })
     }

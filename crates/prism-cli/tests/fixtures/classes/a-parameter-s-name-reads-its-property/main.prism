@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Label(val text: String) {
+    val size: Int = text.length
+}
+
+fun main() {
+    val l = Label("hello")
+    println(l.size)
+    println(l.text.length)
+}

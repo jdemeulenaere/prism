@@ -1,0 +1,15 @@
+// expect: E4028
+class Counter {
+    var count: Int = 0
+}
+
+struct Button {
+    val onClick: () -> Unit
+}
+
+fun f(): Button {
+    var c = Counter()
+    val b = Button({ c.count += 1 })
+    c = Counter()
+    return b
+}

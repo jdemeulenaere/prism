@@ -47,6 +47,7 @@ mod arguments;
 mod assignments;
 mod bodies;
 mod calls;
+mod classes;
 mod closures;
 mod coercions;
 mod compose;
@@ -136,6 +137,11 @@ pub struct TypeChecker {
     /// only a call of one of these looks beyond the first layer that declares one (D2 and D8
     /// of `overloads`).
     extension_keys: HashSet<(ReceiverKey, String)>,
+    /// The names some extension, member or member function of a class is declared under,
+    /// whatever its receiver: a bare name that is none of them is looked for on no enclosing
+    /// receiver, so resolving it costs one probe however many receivers enclose it (D10 of
+    /// `classes`).
+    receiver_names: HashSet<String>,
     overloaded_extensions: HashSet<(ReceiverKey, String)>,
     /// Whether some receiver and name has extensions in several layers (the file's own and
     /// an import's, say), so that a layer holding one extension does not settle a lookup.
@@ -295,6 +301,25 @@ pub struct TypeChecker {
     /// declaration, with the iterable's source, so that a write through one suggests iterating
     /// `&mut` (D9 of `collections`).
     shared_loop_variables: HashMap<Span, String>,
+    /// The classes the file declares or was given, with their members and constructors (D9 of
+    /// `classes`). A member is found by one hash probe of its class's table.
+    classes: HashMap<NominalId, classes::ClassInfo>,
+    /// The classes whose bodies enclose the body being checked, outermost first: where their
+    /// private members are visible and their nested classes are named by their own names (D14
+    /// and D15 of `classes`).
+    class_scope: Vec<NominalId>,
+    /// Whether the signature being registered is a class member's, which may leave its type to
+    /// its body at any visibility (D14 of `classes`).
+    member_registration: bool,
+    /// The class whose construction is being checked, with the number of closures open where
+    /// its body started: there `this.name = value` initializes a `val` property (D13 of
+    /// `classes`).
+    constructing: Option<(NominalId, usize)>,
+    /// The property whose accessor the next function body checked is (D11 of `classes`).
+    accessor_of: Option<String>,
+    /// The property whose accessor is being checked: in its body `field` names the backing
+    /// field.
+    accessor: Option<String>,
 }
 
 impl TypeChecker {
@@ -312,6 +337,8 @@ impl TypeChecker {
             preinferred_arguments: HashMap::new(),
             finished_arguments: HashMap::new(),
             extension_keys: HashSet::new(),
+            // The fields of the built-in `Range`, which no declaration brings.
+            receiver_names: ["start", "end"].map(String::from).into_iter().collect(),
             overloaded_extensions: HashSet::new(),
             extensions_over_layers: false,
             #[cfg(debug_assertions)]
@@ -364,6 +391,12 @@ impl TypeChecker {
             ambiguous_variants: HashSet::new(),
             guard_bindings: Vec::new(),
             shared_loop_variables: HashMap::new(),
+            classes: HashMap::new(),
+            class_scope: Vec::new(),
+            member_registration: false,
+            constructing: None,
+            accessor_of: None,
+            accessor: None,
         }
     }
 

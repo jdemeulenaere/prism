@@ -1,0 +1,14 @@
+import /prism/core
+
+// A `String` property read 50 million times outside its class's construction: its storage is
+// tested for `null` at each read (D13 of `classes`).
+class Label(val text: String)
+
+fun main() {
+    val l = Label("a")
+    var total = 0
+    for (i in 0..<50000000) {
+        total += l.text.length
+    }
+    println(total)
+}

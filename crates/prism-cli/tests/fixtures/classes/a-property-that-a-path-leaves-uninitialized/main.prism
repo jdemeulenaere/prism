@@ -1,0 +1,10 @@
+// expect: E4042
+class Label(text: String) {
+    val shout: Boolean
+
+    init {
+        if (text.length > 3) {
+            shout = true
+        }
+    }
+}

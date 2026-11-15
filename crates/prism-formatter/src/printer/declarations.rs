@@ -151,6 +151,7 @@ impl<'a> Printer<'a> {
             Declaration::Enum(e) => e.span.start = rest_start,
             Declaration::Var(v) => v.span.start = rest_start,
             Declaration::ExtensionProperty(p) => p.span.start = rest_start,
+            Declaration::Class(c) => c.span.start = rest_start,
         }
         parts.push(self.declaration_after_annotations(&rest));
         concat(parts)
@@ -161,6 +162,7 @@ impl<'a> Printer<'a> {
             Declaration::Function(function) => self.function(function),
             Declaration::Struct(structure) => self.structure(structure),
             Declaration::Enum(enumeration) => self.enumeration(enumeration),
+            Declaration::Class(class) => self.class(class),
             Declaration::Var(variable) => {
                 let mut parts = vec![self.visibility(variable.visibility, variable.span)];
                 let constant = if variable.is_const { "const " } else { "" };
@@ -300,6 +302,20 @@ impl<'a> Printer<'a> {
     }
 
     fn function(&mut self, function: &FunctionDecl) -> Document {
+        self.function_with(function, None)
+    }
+
+    /// A function printed after `visibility`, the modifier a class member writes or not
+    /// (D14 of `classes`), in place of the one its declaration's start is read for.
+    pub(crate) fn function_after_visibility(
+        &mut self,
+        function: &FunctionDecl,
+        visibility: Document,
+    ) -> Document {
+        self.function_with(function, Some(visibility))
+    }
+
+    fn function_with(&mut self, function: &FunctionDecl, visibility: Option<Document>) -> Document {
         let mut parts = Vec::new();
         // The context parameter goes on its own line above the rest of the declaration (D11 of
         // `receiver-lambdas`); the visibility is read after it.
@@ -315,7 +331,10 @@ impl<'a> Printer<'a> {
             }
             modifiers.start = context.span.end;
         }
-        parts.push(self.visibility(function.visibility, modifiers));
+        parts.push(match visibility {
+            Some(visibility) => visibility,
+            None => self.visibility(function.visibility, modifiers),
+        });
         if let Some(library) = function.library {
             parts.push(text(format!("{} ", library.kind.as_str())));
         }
@@ -387,7 +406,7 @@ impl<'a> Printer<'a> {
         concat(parts)
     }
 
-    fn parameter(&mut self, parameter: &Param) -> Document {
+    pub(crate) fn parameter(&mut self, parameter: &Param) -> Document {
         let modifier = if parameter.is_vararg { "vararg " } else { "" };
         let annotations = inline_annotations(&parameter.annotations);
         let mut parts = vec![text(format!(

@@ -1,0 +1,336 @@
+//! Scenario coverage for the class grammar (the `syntax` spec's requirements on classes):
+//! AST-shape assertions for the scenarios whose THEN is "parses as ...". The accept and reject
+//! forms of the same scenarios are fixtures in `prism-cli/tests/fixtures/syntax`.
+
+use prism_ast::*;
+use prism_parser::parse_source;
+
+fn parse(src: &str) -> SourceFile {
+    parse_source(src).unwrap_or_else(|e| panic!("source must parse: {}\n{}", e, src))
+}
+
+/// The only declaration of `src`, a class.
+#[track_caller]
+fn class_of(src: &str) -> ClassDecl {
+    let file = parse(src);
+    match &file.declarations[..] {
+        [Declaration::Class(class)] => class.clone(),
+        other => panic!("expected one class, got {:?}", other),
+    }
+}
+
+#[track_caller]
+fn binary(e: &Expr) -> (BinaryOp, &Expr, &Expr) {
+    match &e.kind {
+        ExprKind::Binary { op, left, right } => (*op, left, right),
+        other => panic!("expected a binary operator, got {:?}", other),
+    }
+}
+
+#[track_caller]
+fn ident(e: &Expr) -> &str {
+    match &e.kind {
+        ExprKind::Ident(name) => name,
+        other => panic!("expected a name, got {:?}", other),
+    }
+}
+
+/// syntax: "Class headers parse".
+#[test]
+fn class_headers_parse() {
+    let empty = class_of("class Empty");
+    assert_eq!(
+        (empty.name.as_str(), empty.visibility, empty.has_body),
+        ("Empty", Visibility::Private, false)
+    );
+    assert!(empty.constructor.is_none() && empty.members.is_empty());
+
+    let counter = class_of("class Counter { var count: Int = 0 }");
+    assert!(counter.constructor.is_none() && counter.has_body);
+    assert_eq!(counter.members.len(), 1);
+
+    let todo = class_of(
+        "public class Todo(val id: Int, var title: String, initialDone: Boolean = false,)",
+    );
+    assert_eq!(todo.visibility, Visibility::Public);
+    let constructor = todo.constructor.expect("a primary constructor");
+    assert!(!constructor.has_keyword && constructor.visibility.is_none());
+    let shapes: Vec<(&str, Option<bool>, bool)> = constructor
+        .params
+        .iter()
+        .map(|p| {
+            (
+                p.param.name.as_str(),
+                p.property.map(|property| property.is_var),
+                p.param.default_value.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            ("id", Some(false), false),
+            ("title", Some(true), false),
+            ("initialDone", None, true)
+        ]
+    );
+
+    let token = class_of("internal class Token private constructor(private val text: String)");
+    assert_eq!(token.visibility, Visibility::Internal);
+    let constructor = token.constructor.expect("a primary constructor");
+    assert!(constructor.has_keyword);
+    assert_eq!(constructor.visibility, Some(Visibility::Private));
+    assert_eq!(
+        constructor.params[0].property,
+        Some(PropertyModifier {
+            is_var: false,
+            visibility: Some(Visibility::Private)
+        })
+    );
+
+    let model = class_of("@Stable class Model()");
+    assert_eq!(model.annotations.len(), 1);
+    assert!(model
+        .constructor
+        .is_some_and(|constructor| constructor.params.is_empty()));
+}
+
+/// syntax: "Constructor parameters parse".
+#[test]
+fn constructor_parameters_parse() {
+    let todo = class_of("class Todo(private val id: Int, var title: String = \"\", count: Int,)");
+    let params = todo.constructor.expect("a primary constructor").params;
+    assert_eq!(params.len(), 3);
+    assert_eq!(
+        params[0].property,
+        Some(PropertyModifier {
+            is_var: false,
+            visibility: Some(Visibility::Private)
+        })
+    );
+    assert_eq!(
+        params[1].property,
+        Some(PropertyModifier {
+            is_var: true,
+            visibility: None
+        })
+    );
+    assert!(params[1].param.default_value.is_some());
+    assert!(params[2].property.is_none());
+}
+
+/// syntax: "A property modifier on a function parameter is still rejected".
+#[test]
+fn a_property_modifier_on_a_function_parameter_is_still_rejected() {
+    let error = parse_source("fun f(val x: Int) { }").expect_err("a val parameter");
+    assert_eq!(error.code, "E2001");
+}
+
+/// syntax: "Members parse".
+#[test]
+fn members_parse() {
+    let class = class_of(
+        "class Vec(val total: Int) {\n    private val items: List<Int> = listOf()\n    init { total = 1 }\n    fun add(n: Int) { total += n }\n    @Composable fun Show() { }\n    operator fun plus(other: Vec): Vec = this\n    constructor(n: Int) : this(n, n) { }\n    class Inner(val x: Int)\n}",
+    );
+    let kinds: Vec<&str> = class
+        .members
+        .iter()
+        .map(|member| match member {
+            ClassMember::Property(_) => "property",
+            ClassMember::Init(_) => "init",
+            ClassMember::Function(_) => "function",
+            ClassMember::Constructor(_) => "constructor",
+            ClassMember::Class(_) => "class",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "property",
+            "init",
+            "function",
+            "function",
+            "function",
+            "constructor",
+            "class"
+        ]
+    );
+    let ClassMember::Property(items) = &class.members[0] else {
+        panic!("expected a property");
+    };
+    assert_eq!(items.visibility, Some(Visibility::Private));
+    let ClassMember::Function(show) = &class.members[3] else {
+        panic!("expected a function");
+    };
+    assert!(show.function.is_compose && !show.visibility_written);
+    assert_eq!(show.function.visibility, Visibility::Public);
+    let ClassMember::Function(plus) = &class.members[4] else {
+        panic!("expected a function");
+    };
+    assert!(plus.function.is_operator);
+    let ClassMember::Constructor(constructor) = &class.members[5] else {
+        panic!("expected a constructor");
+    };
+    assert_eq!(constructor.params.len(), 1);
+    assert_eq!(
+        constructor.delegation.as_ref().map(|(args, _)| args.len()),
+        Some(2)
+    );
+    let ClassMember::Class(inner) = &class.members[6] else {
+        panic!("expected a nested class");
+    };
+    assert_eq!(
+        (inner.name.as_str(), inner.qualified_name.as_str()),
+        ("Inner", "Vec.Inner")
+    );
+    assert_eq!(inner.visibility, Visibility::Public);
+}
+
+/// syntax: "Members on one line need a separator".
+#[test]
+fn members_on_one_line_need_a_separator() {
+    let error =
+        parse_source("class P { val x: Int = 1 val y: Int = 2 }").expect_err("no separator");
+    assert_eq!(error.code, "E2001");
+    let class = class_of("class P { val x: Int = 1; val y: Int = 2 }");
+    assert_eq!(class.members.len(), 2);
+}
+
+/// syntax: "Accessors parse".
+#[test]
+fn accessors_parse() {
+    let class = class_of(
+        "class Model {\n    var filter: Int = 0\n        private set\n    val left: Int get() = total - done\n    var name: String = \"\"\n        get() = field\n        set(value) { field = value }\n}",
+    );
+    let properties: Vec<&PropertyDecl> = class.properties().collect();
+    assert_eq!(properties.len(), 3);
+    let filter = properties[0];
+    assert!(filter.getter.is_none());
+    let setter = filter.setter.as_ref().expect("a setter clause");
+    assert_eq!(setter.visibility, Some(Visibility::Private));
+    assert!(setter.setter.is_none());
+    assert!(filter.has_default_accessors() && filter.is_stored());
+    assert_eq!(filter.setter_visibility(), Some(Visibility::Private));
+
+    let left = properties[1];
+    assert!(left.getter.is_some() && left.setter.is_none() && left.initializer.is_none());
+    assert!(!left.is_stored());
+
+    let name = properties[2];
+    assert!(name.getter.is_some() && name.written_setter().is_some());
+    assert!(name.uses_field && name.is_stored() && !name.has_default_accessors());
+    assert!(name.getter_first);
+
+    // An accessor after an initializer starts on the next line.
+    let error = parse_source("class A { val size: Int = 0 get() = 1 }").expect_err("one line");
+    assert_eq!(error.code, "E2001");
+}
+
+/// syntax: "The words as names".
+#[test]
+fn the_words_of_a_class_as_names() {
+    for source in [
+        "fun init(field: Int): Int = field",
+        "fun f() { val constructor = 1; val init = constructor }",
+        "struct S { val field: Int, val init: Int }",
+        "fun g(class: Int): Int = class + 1",
+        "val x: Int = 1\nfun h(): Int { val data = x; val open = data; return open }",
+        "fun k(get: Int, set: Int): Int = get + set",
+    ] {
+        parse(source);
+    }
+}
+
+/// syntax: "class is not a name where a declaration starts".
+#[test]
+fn class_is_not_a_name_where_a_declaration_starts() {
+    let error = parse_source("class\n= 1").expect_err("a class without a name");
+    assert_eq!(error.code, "E2001");
+    assert!(
+        error.message.contains("A class needs a name"),
+        "{}",
+        error.message
+    );
+}
+
+/// syntax: "Identity operators parse".
+#[test]
+fn identity_operators_parse() {
+    let file = parse("fun f(a: Any, b: Any, c: Any, d: Any): Boolean = a === b && c !== d");
+    let Declaration::Function(function) = &file.declarations[0] else {
+        panic!("expected a function");
+    };
+    let Some(FunctionBody::Expr(body)) = &function.body else {
+        panic!("expected an expression body");
+    };
+    let (op, left, right) = binary(body);
+    assert_eq!(op, BinaryOp::And);
+    let (left_op, a, b) = binary(left);
+    assert_eq!(
+        (left_op, ident(a), ident(b)),
+        (BinaryOp::Identical, "a", "b")
+    );
+    let (right_op, c, d) = binary(right);
+    assert_eq!(
+        (right_op, ident(c), ident(d)),
+        (BinaryOp::NotIdentical, "c", "d")
+    );
+}
+
+/// syntax: "Forms of later packets".
+#[test]
+fn class_forms_of_later_packets_are_rejected() {
+    for (source, named) in [
+        ("class Box<T>(val value: T)", "Type parameters on a class"),
+        ("class Vm : ViewModel()", "Supertypes"),
+        ("data class P(val x: Int)", "'data' classes"),
+        ("open class A", "'open' classes"),
+        ("class B { override fun f() { } }", "'override'"),
+        ("class C { companion object { } }", "'companion object'"),
+        ("class D { val x by lazy { 1 } }", "'by'"),
+        (
+            "class E { fun Int.twice(): Int = this * 2 }",
+            "Members with a receiver",
+        ),
+        ("fun f() { class Local }", "Classes in a function body"),
+        ("enum class Color { Red }", "'enum' classes"),
+        (
+            "class F { fun <T> id(x: T): T = x }",
+            "Type parameters on a member function",
+        ),
+        ("class G { lateinit var x: Int }", "'lateinit'"),
+        ("object Registry { }", "'object' declarations"),
+        ("class H { fun f(): H = this@H }", "'this@'"),
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains(named) && error.message.contains("not supported yet"),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+}
+
+/// The outline of a file lists its classes by name, without parsing their bodies.
+#[test]
+fn the_outline_lists_classes() {
+    let source = "public class Todo(val id: Int) {\n    fun label(): Int = id\n    class Mark(val at: Int)\n}\n\ninternal class Token private constructor(val text: String)\n\nfun make(): Int = 1\n";
+    let outline = prism_parser::outline::outline(source).expect("it outlines");
+    let names: Vec<(&str, Visibility)> = outline
+        .declarations
+        .iter()
+        .map(|declaration| (declaration.name.as_str(), declaration.visibility))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("Todo", Visibility::Public),
+            ("Token", Visibility::Internal),
+            ("make", Visibility::Private)
+        ]
+    );
+    let parsed = prism_parser::parse_source_with_outline(source).expect("it parses");
+    assert_eq!(parsed.outline, outline);
+}

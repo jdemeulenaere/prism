@@ -1,0 +1,10 @@
+// expect: E4042
+class Counter(rounds: Int) {
+    var last: Int
+
+    init {
+        for (i in 0..<rounds) {
+            last = i
+        }
+    }
+}

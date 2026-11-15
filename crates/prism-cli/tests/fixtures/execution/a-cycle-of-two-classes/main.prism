@@ -1,0 +1,12 @@
+// expect: ok
+// run: 102
+class Parent(val id: Int) {
+    var child: Child? = null
+}
+
+class Child(val parent: Parent)
+
+fun main() {
+    val p = Parent(1)
+    p.child = Child(p)
+}

@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+enum Size : Copy {
+    Small
+    Large
+}
+
+class Box(size: Size, flag: Boolean) {
+    val width: Int
+    val label: String
+    var seen: Int
+
+    init {
+        when (size) {
+            Size.Small -> {
+                width = 1
+                label = "small"
+            }
+            Size.Large -> {
+                width = 9
+                label = "large"
+            }
+        }
+        seen = if (flag) width else 0
+    }
+}
+
+fun main() {
+    val b = Box(Size.Large, true)
+    println(b.width)
+    println(b.label)
+    println(b.seen)
+}

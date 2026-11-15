@@ -295,7 +295,7 @@ impl<'a> Graph<'a> {
             let projection = match &body.expressions[node].kind {
                 ExpressionKind::Deref { pointer } => match &body.expressions[*pointer].ty {
                     Type::Heap(_) => CaptureProjection::Deref,
-                    Type::Rc(_) if stops_at_shares => {
+                    Type::Rc(_) | Type::Class { .. } if stops_at_shares => {
                         if entry.share.is_none() && !entry.variable_field {
                             entry.share = Some(entry.projections.clone());
                         }
@@ -306,8 +306,9 @@ impl<'a> Graph<'a> {
                     // `shared-references`).
                     // A share past a `var` field is not taken: the field may be re-pointed
                     // after the closure is built, which a share of its old value would not see,
-                    // while a Kotlin lambda reads the field when it runs.
-                    Type::Rc(_) => {
+                    // while a Kotlin lambda reads the field when it runs. An object of a
+                    // class is shared the same way (D4 of `classes`).
+                    Type::Rc(_) | Type::Class { .. } => {
                         if entry.share.is_none() && !entry.variable_field {
                             entry.share = Some(entry.projections.clone());
                         }
@@ -827,7 +828,7 @@ impl<'a> Graph<'a> {
                 self.store(*initializer, *local, statement.span);
                 self.expression(*initializer);
             }
-            StatementKind::Assign { target, value } => {
+            StatementKind::Assign { target, value, .. } => {
                 self.written(*target);
                 match self.assigned_binding(*target) {
                     AssignTarget::Binding(local) => self.store(*value, local, statement.span),
@@ -1162,7 +1163,7 @@ impl<'a> Graph<'a> {
         // A whole `val` binding of an `Rc` is shared too; a `var` binding may be re-pointed
         // after the closure is built, which a share would not see, so it is taken by the rules
         // for any `var` (`E4028`).
-        if !local.mutable && matches!(local.ty, Type::Rc(_)) {
+        if !local.mutable && (matches!(local.ty, Type::Rc(_)) || local.ty.is_class_value()) {
             for entry in group.iter_mut() {
                 if entry.projections.is_empty() {
                     entry.mode = CaptureMode::Share;
@@ -1232,7 +1233,9 @@ impl<'a> Graph<'a> {
             return;
         }
         // A whole `val` binding of an `Rc` is shared, as an owning closure shares it.
-        if entry.projections.is_empty() && matches!(local.ty, Type::Rc(_)) {
+        if entry.projections.is_empty()
+            && (matches!(local.ty, Type::Rc(_)) || local.ty.is_class_value())
+        {
             entry.mode = CaptureMode::Share;
             return;
         }

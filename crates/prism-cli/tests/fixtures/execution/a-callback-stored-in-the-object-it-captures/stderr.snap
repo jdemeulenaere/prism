@@ -1,0 +1,3 @@
+allocation check: allocations still live at exit: 1 (48 bytes)
+allocation check: objects still live at exit: 1
+  main::Button, created at main.prism:9:13: 1

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun compute(f: () -> Int): Int = f()
+
+class Late {
+    val early: Int = compute { later + 1 }
+    val later: Int = 3
+}
+
+fun main() {
+    val l = Late()
+    println(l.early)
+    println(l.later)
+}

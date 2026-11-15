@@ -1,0 +1,4 @@
+// expect: ok
+class Todo(val id: Int, var title: String)
+
+fun f(todo: Todo?): Int = todo?.id ?: 0

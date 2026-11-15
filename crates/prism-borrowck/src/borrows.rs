@@ -123,6 +123,13 @@ impl BorrowSet {
             }
         }
         let is_reference = |place: &Place| places::is_input_borrow(&place.ty(body, &file.types));
+        // A loan of a place inside an object is a shared loan of the place that holds the
+        // reference to the object (D4 of `classes`).
+        let restricted =
+            |place: &Place, mutable: bool| match places::object_holder(body, &file.types, place) {
+                Some(holder) => (holder, false),
+                None => (place.clone(), mutable),
+            };
         let mut loans = Arena::new();
         let mut by_location: HashMap<Location, Vec<LoanId>> = HashMap::new();
         for (block, data) in body.blocks.iter() {
@@ -162,9 +169,10 @@ impl BorrowSet {
                         origin,
                         place,
                     } => {
+                        let (restricted, restricted_mutable) = restricted(place, *mutable);
                         let id = loans.alloc(Loan {
-                            place: place.clone(),
-                            mutable: *mutable,
+                            place: restricted,
+                            mutable: restricted_mutable,
                             location,
                             span: statement.span,
                             kind: LoanKind::Borrow(*origin),
@@ -205,8 +213,9 @@ impl BorrowSet {
                             };
                             let mutable =
                                 !pointer && modes.get(capture) == Some(&CaptureMode::Mutable);
+                            let (restricted, mutable) = restricted(place, mutable);
                             let id = loans.alloc(Loan {
-                                place: place.clone(),
+                                place: restricted,
                                 mutable,
                                 location,
                                 span: statement.span,

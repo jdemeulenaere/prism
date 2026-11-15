@@ -452,8 +452,13 @@ impl<'a> Rewriter<'a> {
                     Operand::Constant(_) => panic!("internal error: a kept constant"),
                 };
                 if let Some(local) = place.as_local() {
-                    // A value that never compares equal is always new.
-                    if self.types.is_copy(&value_type) || value_type.is_function_value() {
+                    // A value that never compares equal is always new. A kept reference to
+                    // an object compares as one word, by identity: the same object keeps
+                    // its slot, so the callee sees the same address (D22 of `classes`).
+                    if self.types.is_copy(&value_type)
+                        || value_type.is_function_value()
+                        || self.types.is_object_reference(&value_type)
+                    {
                         self.sources.remove(&local);
                     } else {
                         self.sources.insert(local, Source::Different);
@@ -1434,9 +1439,9 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                             operand(a, &shift);
                             operand(b, &shift);
                         }
-                        Rvalue::Borrow { place: p, .. } | Rvalue::Discriminant(p) => {
-                            place(p, &shift)
-                        }
+                        Rvalue::Borrow { place: p, .. }
+                        | Rvalue::Discriminant(p)
+                        | Rvalue::Share(p) => place(p, &shift),
                         Rvalue::Aggregate(_, operands) => {
                             operands.iter_mut().for_each(|o| operand(o, &shift))
                         }
@@ -1460,7 +1465,9 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                 StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                     shift(local)
                 }
-                StatementKind::Read(p) | StatementKind::KeepShare(p) => place(p, &shift),
+                StatementKind::Read(p)
+                | StatementKind::KeepShare(p)
+                | StatementKind::CheckInitialized { place: p, .. } => place(p, &shift),
                 StatementKind::Destructure { source, parts, .. } => {
                     shift(source);
                     for (_, target) in parts {

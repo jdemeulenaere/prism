@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Label(text: String) {
+    val length: Int
+    val shout: Boolean
+
+    init {
+        length = text.length
+        if (length > 3) {
+            shout = true
+        } else {
+            shout = false
+        }
+    }
+}
+
+fun main() {
+    val l = Label("hello")
+    println(l.length)
+    println(l.shout)
+}

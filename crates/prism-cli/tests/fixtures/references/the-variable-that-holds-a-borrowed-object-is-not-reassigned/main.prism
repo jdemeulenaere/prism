@@ -1,0 +1,11 @@
+// expect: E5004
+class Counter {
+    var count: Int = 0
+}
+
+fun f(): Int {
+    var c = Counter()
+    val read = { c.count }
+    c = Counter()
+    return read()
+}

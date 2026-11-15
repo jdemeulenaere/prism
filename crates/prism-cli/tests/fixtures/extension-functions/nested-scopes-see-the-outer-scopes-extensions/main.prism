@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct RowScope : Copy {}
+
+struct BoxScope : Copy {}
+
+fun row(f: RowScope.() -> Unit) {
+    f(RowScope())
+}
+
+fun box(f: BoxScope.() -> Unit) {
+    f(BoxScope())
+}
+
+fun RowScope.spacer(): Int = 1
+
+fun RowScope.gap(): Int = 3
+
+fun BoxScope.spacer(): Int = 2
+
+fun main() {
+    row {
+        box {
+            println(spacer())
+            println(gap())
+        }
+        println(spacer())
+    }
+}

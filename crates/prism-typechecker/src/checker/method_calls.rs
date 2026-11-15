@@ -136,8 +136,38 @@ impl TypeChecker {
             return self.give_up_call(receiver, args, span);
         }
 
-        // 1. A field takes precedence over everything else.
-        if self.has_field(&receiver_ty, member) {
+        // A member of `Any` is found on a class value after the class's own members and
+        // before any extension (D9 and D16 of `classes`): the object is the word it is called
+        // on.
+        if !is_safe_nav {
+            if let Type::Class { id, .. } = peel_indirection(&receiver_ty) {
+                if self.class_member(id, member).is_none()
+                    && self.member(&Type::Any, member).is_some()
+                {
+                    let object = self.peel_indirection_nodes(receiver);
+                    let object = self.consume(object);
+                    let word = self.coerce_to(object, &Type::Any);
+                    let call = MethodCall {
+                        callee,
+                        target,
+                        member,
+                        is_safe_nav,
+                        type_arguments,
+                        args,
+                        expected,
+                    };
+                    return self.method_call_on(call, word, false, false, span);
+                }
+            }
+        }
+
+        // 1. A field takes precedence over everything else, but a member function of a class
+        // named like one of its properties, which is what a call names (D9 of `classes`).
+        let member_function = match peel_indirection(&receiver_ty) {
+            Type::Class { id, .. } => self.class_function(id, member).is_some(),
+            _ => false,
+        };
+        if !member_function && self.has_field(&receiver_ty, member) {
             let (field, is_var) =
                 self.build_member_access(receiver, member, is_safe_nav, callee.span);
             let field_ty = self.ty(field);
@@ -541,6 +571,37 @@ impl TypeChecker {
             layers,
             through_nullable,
         } = found;
+        // A member function of a class (D9 and D14 of `classes`): one of this file whose
+        // result is left to its body is inferred first; one of another file must write it.
+        let extension = match &reached {
+            Type::Class { id, .. } if self.class_member(id, member).is_some() => {
+                let id = id.clone();
+                if self.classes.get(&id).is_some_and(|info| info.own) {
+                    let key = InferenceKey::Extension {
+                        receiver: ReceiverKey::Nominal(id.clone()),
+                        name: member.to_string(),
+                        context: None,
+                        at: self
+                            .class_function(&id, member)
+                            .map_or(0, |function| function.span.start),
+                    };
+                    self.ensure_key_inferred(&key, callee.span);
+                    match self.class_member_extension(&id, member) {
+                        Some(refined) => Box::new(refined.clone()),
+                        None => extension,
+                    }
+                } else if matches!(
+                    self.class_member(&id, member),
+                    Some(super::classes::Member::Function(function)) if !function.written
+                ) {
+                    self.report_unwritten_member(&id, member, callee.span);
+                    return self.give_up_call(receiver, args, span);
+                } else {
+                    extension
+                }
+            }
+            _ => extension,
+        };
         let extension = if own {
             let name = extension.table_name(member);
             self.inferred_own_extension(extension, &reached, &name, callee.span)
@@ -1102,6 +1163,10 @@ impl TypeChecker {
             // A hidden field leaves the name to properties (D5 of `field-visibility`).
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
             Type::Enum { id, .. } => self.variant_index(id, member).is_some(),
+            // A property of a class with the default getter is read as its backing field.
+            Type::Class { id, .. } => self
+                .class_property(id, member)
+                .is_some_and(|property| property.default_getter),
             Type::Error | Type::Nullable(_) => true,
             _ => false,
         };
@@ -1171,7 +1236,7 @@ impl TypeChecker {
         } else {
             base
         };
-        let receiver = self.borrow(false, BorrowOrigin::Receiver, base);
+        let receiver = self.accessor_receiver(&extension, base);
         // The getter takes no argument, no type argument and no context, so the call's
         // written parts are empty.
         let name = Expr::new(ExprKind::Ident(member.to_string()), span);

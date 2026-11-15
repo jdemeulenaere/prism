@@ -1,0 +1,5 @@
+package lib
+
+public class Todo(val id: Int) {
+    fun label(): Int = id
+}

@@ -1,0 +1,15 @@
+package app
+
+import /lib/counter
+import /prism/core
+
+// The loop of class_reads.prism over a class another file declares: the property is read at
+// an offset loaded from a cell of this unit, which the load fills (D18 of `classes`).
+fun main() {
+    val c = Counter(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        total += c.n
+    }
+    println(total)
+}

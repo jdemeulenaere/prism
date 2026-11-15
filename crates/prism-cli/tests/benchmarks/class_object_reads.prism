@@ -1,0 +1,16 @@
+import /prism/core
+
+// A property of class type read 50 million times, and a property of the object it gives: the
+// reference is tested for `null` at each read (D13 of `classes`).
+class Leaf(val n: Int)
+
+class Holder(val leaf: Leaf)
+
+fun main() {
+    val h = Holder(Leaf(1))
+    var total = 0
+    for (i in 0..<50000000) {
+        total += h.leaf.n
+    }
+    println(total)
+}

@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Tree(private val seed: Int) {
+    class Node(val value: Int) {
+        fun plus(t: Tree): Int = value + t.seed
+    }
+
+    fun root(): Node = Node(seed)
+}
+
+fun main() {
+    val t = Tree(2)
+    val n: Tree.Node = Tree.Node(5)
+    println(t.root().value + n.plus(t))
+}

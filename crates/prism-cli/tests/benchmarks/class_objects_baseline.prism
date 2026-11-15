@@ -1,0 +1,13 @@
+import /prism/core
+
+// The loop of class_objects.prism making an `Rc` of a struct in place: its baseline.
+struct Pair { val a: Int, val b: Int }
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val p = Rc(Pair(i, 1))
+        total += p.b
+    }
+    println(total)
+}

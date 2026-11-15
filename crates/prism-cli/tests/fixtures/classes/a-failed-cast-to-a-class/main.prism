@@ -1,0 +1,12 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Todo(val id: Int)
+
+class Other
+
+fun main() {
+    val a: Any = Other()
+    println((a as Todo).id)
+}

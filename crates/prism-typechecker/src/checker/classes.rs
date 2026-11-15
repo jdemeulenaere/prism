@@ -1,0 +1,2109 @@
+//! Classes (`classes`): their declarations, members and constructors.
+//!
+//! A class is a type of its own, [`Type::Class`], whose object holds its stored properties:
+//! the fields of the struct definition the type table keeps under the class's identity, the
+//! object's contents (D2). A member function, a written getter and a written setter are
+//! checked and compiled as functions whose receiver is the class, passed by value (D5), in
+//! the shape an extension has, so that calls, defaults and operators need no second
+//! machinery; they live in the class's own table, where one hash probe finds a member and a
+//! member wins over an extension (D9). A constructor is a function named like its class,
+//! whose body this module builds in Kotlin's construction order (D12).
+//!
+//! What a file is given of a class another file declares is that class's ABI entry (D17):
+//! the members that are not private, and the stored properties it reaches in place.
+
+use super::arguments::{parameter_list, CheckedArguments, NormalizedArguments};
+use super::bodies::{Inference, InferenceKey, PendingDecl};
+use super::extensions::{Extension, ReceiverKey};
+use super::ownership::peel_indirection;
+use super::{Origin, TypeChecker, THIS};
+use crate::captures::BodyKind;
+use crate::error::TypeError;
+use crate::scope::{Mutability, Symbol, SymbolKind};
+use crate::types::{type_from_abi, NominalId, Type, TypeDef};
+use prism_ast::decl::SETTER_SUFFIX;
+use prism_ast::expr::CallArg;
+use prism_ast::{
+    ClassDecl, ClassMember, Declaration, Expr, FunctionBody, FunctionDecl, PropertyDecl,
+    ReceiverMode, SourceFile, Span, Visibility,
+};
+use prism_typed_tree::{
+    BorrowOrigin, BuiltinFunction, Call, Callee, ClassDef, ClassItem, ClassProperty,
+    DeclarationPath, ExpressionId, ExpressionKind, FunctionItem, Item, LocalKind, StatementId,
+    StatementKind as TreeStatementKind,
+};
+use std::collections::HashMap;
+
+/// What the checker knows of a class, the file's own or one it was given.
+#[derive(Debug, Clone)]
+pub(crate) struct ClassInfo {
+    pub(crate) visibility: Visibility,
+    /// The package of the declaring file, with dots; empty for the root package.
+    pub(crate) package: String,
+    /// Whether the declaring file is one of the bundled library.
+    pub(crate) in_library: bool,
+    /// Whether this file declares the class.
+    pub(crate) own: bool,
+    /// The class whose body declares it, for a nested class.
+    pub(crate) outer: Option<NominalId>,
+    /// The members this file may know of, by name.
+    pub(crate) members: HashMap<String, Member>,
+    pub(crate) constructors: Vec<Constructor>,
+    /// The classes nested in it, by their own names.
+    pub(crate) nested: HashMap<String, NominalId>,
+    /// The plain parameters of the primary constructor, in scope in initializers and `init`
+    /// blocks: what the initializer of a property inferred before its class's constructor is
+    /// checked may read.
+    pub(crate) plain_parameters: Vec<(String, Type, Span)>,
+}
+
+/// A constructor of a class: a function named like the class.
+#[derive(Debug, Clone)]
+pub(crate) struct Constructor {
+    pub(crate) visibility: Visibility,
+    pub(crate) symbol: Symbol,
+}
+
+/// A member of a class.
+#[derive(Debug, Clone)]
+pub(crate) enum Member {
+    Property(Box<Property>),
+    Function(Box<MemberFunction>),
+}
+
+/// A property of a class (D11 of `classes`).
+#[derive(Debug, Clone)]
+pub(crate) struct Property {
+    pub(crate) visibility: Visibility,
+    /// The visibility of assignments: the setter's when written, else the property's.
+    pub(crate) setter_visibility: Visibility,
+    pub(crate) is_var: bool,
+    /// The declared type, or the inferred one once inferred. `None` for a property of this
+    /// file not inferred yet, and for one of another file whose declaration writes no type.
+    pub(crate) ty: Option<Type>,
+    /// The index of its backing field in the contents this file sees, when it has one there.
+    pub(crate) field: Option<usize>,
+    /// Whether a read is a read of the backing field.
+    pub(crate) default_getter: bool,
+    /// Whether an assignment is a write of the backing field.
+    pub(crate) default_setter: bool,
+    /// The written getter, read without parentheses.
+    pub(crate) getter: Option<Extension>,
+    /// The written setter, the function `name#set`.
+    pub(crate) setter: Option<Extension>,
+    pub(crate) span: Span,
+}
+
+/// A member function of a class.
+#[derive(Debug, Clone)]
+pub(crate) struct MemberFunction {
+    pub(crate) visibility: Visibility,
+    pub(crate) extension: Extension,
+    /// Whether its declaration gives its result type (D14 of `classes`).
+    pub(crate) written: bool,
+    pub(crate) span: Span,
+}
+
+/// A property of this file whose type comes from its initializer, waiting to be inferred.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingProperty {
+    pub(crate) class: NominalId,
+    pub(crate) name: String,
+    pub(crate) initializer: Expr,
+}
+
+/// The order of visibilities, the widest last.
+fn rank(visibility: Visibility) -> u8 {
+    match visibility {
+        Visibility::Private => 0,
+        Visibility::Package => 1,
+        Visibility::Internal => 2,
+        Visibility::Public => 3,
+    }
+}
+
+/// The classes of `file`, each before the classes nested in it.
+fn classes_of(file: &SourceFile) -> Vec<&ClassDecl> {
+    file.declarations
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Declaration::Class(class) => Some(class),
+            _ => None,
+        })
+        .flat_map(|class| class.with_nested())
+        .collect()
+}
+
+impl TypeChecker {
+    fn class_id(&self, class: &ClassDecl) -> NominalId {
+        NominalId::new(self.module_path.clone(), class.qualified_name.clone())
+    }
+
+    /// The classes around `id`, outermost first, then `id`: the class scope of its body.
+    pub(super) fn class_chain(&self, id: &NominalId) -> Vec<NominalId> {
+        let mut chain = vec![id.clone()];
+        let mut current = id;
+        while let Some(outer) = self
+            .classes
+            .get(current)
+            .and_then(|info| info.outer.as_ref())
+        {
+            chain.push(outer.clone());
+            current = outer;
+        }
+        chain.reverse();
+        chain
+    }
+
+    // --- Pass 1.
+
+    /// Declares the type of every class of the file, nested ones included, before any
+    /// annotation is lowered: an empty class record that [`Self::register_class_members`]
+    /// fills.
+    pub(super) fn register_class_names(&mut self, file: &SourceFile) {
+        for declaration in &file.declarations {
+            let Declaration::Class(top) = declaration else {
+                continue;
+            };
+            for class in top.with_nested() {
+                let id = self.class_id(class);
+                if self.classes.contains_key(&id) {
+                    self.errors.push(TypeError::DuplicateSymbol {
+                        name: format!("duplicate class '{}'", class.qualified_name),
+                        span: class.name_span,
+                    });
+                    continue;
+                }
+                self.types.insert_marker(id.clone(), None, Vec::new());
+                self.types.insert_definition(
+                    id.clone(),
+                    TypeDef::Struct {
+                        parameters: Vec::new(),
+                        fields: Vec::new(),
+                    },
+                );
+                self.types.insert_class(id.clone(), ClassDef::default());
+                let outer = class
+                    .qualified_name
+                    .rsplit_once('.')
+                    .map(|(outer, _)| NominalId::new(self.module_path.clone(), outer.to_string()));
+                if let Some(outer) = &outer {
+                    if let Some(info) = self.classes.get_mut(outer) {
+                        if info.nested.insert(class.name.clone(), id.clone()).is_some() {
+                            self.errors.push(TypeError::DuplicateSymbol {
+                                name: format!("duplicate class '{}'", class.qualified_name),
+                                span: class.name_span,
+                            });
+                        }
+                    }
+                }
+                self.classes.insert(
+                    id.clone(),
+                    ClassInfo {
+                        visibility: class.visibility,
+                        package: self.current_package.clone().unwrap_or_default(),
+                        in_library: self.in_library,
+                        own: true,
+                        outer,
+                        members: HashMap::new(),
+                        constructors: Vec::new(),
+                        nested: HashMap::new(),
+                        plain_parameters: Vec::new(),
+                    },
+                );
+                if class.qualified_name == class.name {
+                    let symbol = Symbol::class_decl(
+                        id,
+                        class.visibility,
+                        self.current_package.clone(),
+                        class.span,
+                    );
+                    if let Err(error) = self.env.define(symbol) {
+                        self.errors.push(error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records the members and the constructors of every class of the file, once every type
+    /// name is declared: its stored properties as the fields of its contents, its member
+    /// functions and written accessors as functions with the class as their receiver.
+    pub(super) fn register_class_members(&mut self, file: &SourceFile) {
+        for class in classes_of(file) {
+            let id = self.class_id(class);
+            if !self.classes.get(&id).is_some_and(|info| info.own) {
+                continue;
+            }
+            let chain = self.class_chain(&id);
+            let saved = std::mem::replace(&mut self.class_scope, chain);
+            self.register_members_of(class, &id);
+            self.class_scope = saved;
+        }
+    }
+
+    /// The function of the member `declaration`, a member function or an accessor of the
+    /// class of type `class_ty`, as the class's table keeps it.
+    fn member_extension(
+        &mut self,
+        declaration: &FunctionDecl,
+        class_ty: &Type,
+        property: bool,
+    ) -> Extension {
+        let saved = std::mem::replace(&mut self.member_registration, true);
+        let symbol = self.function_symbol(declaration);
+        self.member_registration = saved;
+        Extension {
+            mode: ReceiverMode::Consuming,
+            receiver: class_ty.clone(),
+            module: self.module_path.clone(),
+            symbol,
+            builtin: None,
+            property,
+            context: None,
+            is_operator: declaration.is_operator,
+            alias_of: None,
+        }
+    }
+
+    fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
+        self.errors.push(TypeError::InvalidClassDeclaration {
+            message,
+            help,
+            span,
+        });
+    }
+
+    fn register_members_of(&mut self, class: &ClassDecl, id: &NominalId) {
+        let class_ty = Type::plain_class(id.clone());
+        let mut members: HashMap<String, Member> = HashMap::new();
+        let mut fields: Vec<(String, bool, Type)> = Vec::new();
+        let mut checked: Vec<bool> = Vec::new();
+        let mut plain_parameters = Vec::new();
+        let mut constructors = Vec::new();
+        let duplicate =
+            |checker: &mut Self, members: &HashMap<String, Member>, name: &str, span: Span| {
+                let found = members.contains_key(name);
+                if found {
+                    checker.errors.push(TypeError::DuplicateSymbol {
+                        name: format!("duplicate member '{}' in class '{}'", name, class.name),
+                        span,
+                    });
+                }
+                found
+            };
+
+        // The primary constructor: a function named like the class, and a property for each
+        // parameter written with `val` or `var`.
+        let constructor_path =
+            DeclarationPath::new(self.module_path.clone(), &class.qualified_name);
+        let secondary = class.secondary_constructors().next();
+        if let Some(constructor) = secondary {
+            // They are resolved as overloads, among the class's constructors (D9 and D12).
+            self.invalid_class(
+                format!(
+                    "class '{}': secondary constructors are not supported until functions can be overloaded",
+                    class.name
+                ),
+                Some("give the primary constructor default values, or declare a function that constructs the object".to_string()),
+                constructor.span,
+            );
+        }
+        let parameters: Vec<&prism_ast::ConstructorParam> = class
+            .constructor
+            .as_ref()
+            .map(|constructor| constructor.params.iter().collect())
+            .unwrap_or_default();
+        let mut parameter_types = Vec::new();
+        for parameter in &parameters {
+            self.check_annotation_names(&parameter.param.ty);
+            let ty = self.parameter_type(&parameter.param);
+            parameter_types.push(ty.clone());
+            match parameter.property {
+                Some(modifier) => {
+                    let name = &parameter.param.name;
+                    if duplicate(self, &members, name, parameter.span) {
+                        continue;
+                    }
+                    let visibility = modifier.visibility.unwrap_or(Visibility::Public);
+                    let index = fields.len();
+                    fields.push((name.clone(), modifier.is_var, ty.property_storage()));
+                    checked.push(ty.is_checked_property());
+                    members.insert(
+                        name.clone(),
+                        Member::Property(Box::new(Property {
+                            visibility,
+                            setter_visibility: visibility,
+                            is_var: modifier.is_var,
+                            ty: Some(ty),
+                            field: Some(index),
+                            default_getter: true,
+                            default_setter: modifier.is_var,
+                            getter: None,
+                            setter: None,
+                            span: parameter.span,
+                        })),
+                    );
+                }
+                None => {
+                    plain_parameters.push((parameter.param.name.clone(), ty, parameter.param.span))
+                }
+            }
+        }
+        {
+            let names: Vec<String> = parameters.iter().map(|p| p.param.name.clone()).collect();
+            let defaults = parameters
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| {
+                    parameter.param.default_value.as_ref().map(|default| {
+                        prism_ast::default_inputs(default, None, false, &names[..index])
+                    })
+                })
+                .collect();
+            let fn_type = Type::Fn {
+                is_compose: false,
+                receiver: false,
+                kinds: parameters.iter().map(|p| p.param.kind).collect(),
+                params: parameter_types,
+                ret: Box::new(class_ty.clone()),
+            };
+            let visibility = class
+                .constructor
+                .as_ref()
+                .and_then(|constructor| constructor.visibility)
+                .unwrap_or(Visibility::Public);
+            let symbol = Symbol::function_with_defaults(
+                class.qualified_name.clone(),
+                fn_type,
+                names,
+                defaults,
+                visibility,
+                self.current_package.clone(),
+                class.name_span,
+            )
+            .with_module(self.module_path.clone())
+            .with_vararg(parameters.iter().position(|p| p.param.is_vararg));
+            constructors.push(Constructor { visibility, symbol });
+            // A constructor tracks its caller: an object's creation site is the construction
+            // expression (D12).
+            self.track_caller.insert(constructor_path);
+        }
+
+        for member in &class.members {
+            match member {
+                ClassMember::Property(property) => {
+                    if duplicate(self, &members, &property.name, property.span) {
+                        continue;
+                    }
+                    if (property.getter.is_some() || property.written_setter().is_some())
+                        && duplicate(self, &members, &function_key(&property.name), property.span)
+                    {
+                        continue;
+                    }
+                    let registered = self.register_property(class, id, &class_ty, property);
+                    let mut registered = registered;
+                    if property.is_stored() {
+                        registered.field = Some(fields.len());
+                        let storage = registered
+                            .ty
+                            .as_ref()
+                            .map_or(Type::Error, Type::property_storage);
+                        checked.push(
+                            registered
+                                .ty
+                                .as_ref()
+                                .is_some_and(Type::is_checked_property),
+                        );
+                        fields.push((property.name.clone(), property.is_var, storage));
+                    }
+                    // In its accessors `field` names the backing field (D11): a member
+                    // no source can spell, stored where the property is, with the default
+                    // accessors.
+                    if registered.field.is_some()
+                        && (registered.getter.is_some() || registered.setter.is_some())
+                    {
+                        members.insert(
+                            backing_field_member(&property.name),
+                            Member::Property(Box::new(Property {
+                                visibility: Visibility::Private,
+                                setter_visibility: Visibility::Private,
+                                is_var: true,
+                                default_getter: true,
+                                default_setter: true,
+                                getter: None,
+                                setter: None,
+                                ..registered.clone()
+                            })),
+                        );
+                    }
+                    members.insert(
+                        property.name.clone(),
+                        Member::Property(Box::new(registered)),
+                    );
+                }
+                ClassMember::Function(member) => {
+                    let declaration = class.member_function(member);
+                    // A function and a property may share a name, as in Kotlin, unless the
+                    // property's accessor is a function of that name itself.
+                    let accessor_clash = matches!(
+                        members.get(&declaration.name),
+                        Some(Member::Property(property))
+                            if property.getter.is_some() || property.setter.is_some()
+                    );
+                    if accessor_clash {
+                        duplicate(self, &members, &declaration.name, declaration.span);
+                        continue;
+                    }
+                    if duplicate(
+                        self,
+                        &members,
+                        &function_key(&declaration.name),
+                        declaration.span,
+                    ) {
+                        continue;
+                    }
+                    if hides_member_of_any(&declaration) {
+                        self.invalid_class(
+                            format!(
+                                "'{}' hides a member of 'Any', which needs 'override'; 'override' is not supported yet",
+                                declaration.name
+                            ),
+                            Some(format!(
+                                "give the function another name; every class has '{}' with Kotlin's default for now",
+                                declaration.name
+                            )),
+                            declaration.span,
+                        );
+                        continue;
+                    }
+                    if declaration.is_operator {
+                        if !self.check_operator_declaration(&declaration, Some(&class_ty)) {
+                            continue;
+                        }
+                        // The conventions whose receiver is lent are those of values that are
+                        // not objects yet.
+                        if !matches!(
+                            declaration.name.as_str(),
+                            "plus"
+                                | "minus"
+                                | "times"
+                                | "div"
+                                | "rem"
+                                | "unaryMinus"
+                                | "not"
+                                | "invoke"
+                        ) {
+                            self.invalid_class(
+                                format!(
+                                    "the operator '{}' is not supported as a member of a class yet",
+                                    declaration.name
+                                ),
+                                Some(
+                                    "declare an ordinary member function and call it by name"
+                                        .to_string(),
+                                ),
+                                declaration.span,
+                            );
+                            continue;
+                        }
+                    }
+                    let written = declaration.return_type.is_some()
+                        || !matches!(declaration.body, Some(FunctionBody::Expr(_)));
+                    let extension = self.member_extension(&declaration, &class_ty, false);
+                    if !written {
+                        let key = InferenceKey::Extension {
+                            receiver: ReceiverKey::Nominal(id.clone()),
+                            name: declaration.name.clone(),
+                            context: None,
+                            at: declaration.span.start,
+                        };
+                        self.inference.insert(
+                            key,
+                            Inference::Pending(Box::new(PendingDecl::Function(
+                                declaration.clone(),
+                            ))),
+                        );
+                    }
+                    self.note_receiver_name(&declaration.name);
+                    members.insert(
+                        function_key(&declaration.name),
+                        Member::Function(Box::new(MemberFunction {
+                            visibility: declaration.visibility,
+                            extension,
+                            written,
+                            span: declaration.span,
+                        })),
+                    );
+                }
+                ClassMember::Init(_) | ClassMember::Constructor(_) | ClassMember::Class(_) => {}
+            }
+        }
+
+        self.types.replace_definition(
+            id.clone(),
+            TypeDef::Struct {
+                parameters: Vec::new(),
+                fields,
+            },
+        );
+        self.types.insert_class(
+            id.clone(),
+            ClassDef {
+                checked,
+                imported: false,
+            },
+        );
+        // A bare name is looked for on the receivers in scope only when something is named
+        // so (D10): the members' names are such names.
+        let names: Vec<String> = members
+            .keys()
+            .map(|name| name.strip_suffix("()").unwrap_or(name).to_string())
+            .collect();
+        for name in &names {
+            self.note_receiver_name(name);
+        }
+        if let Some(info) = self.classes.get_mut(id) {
+            info.members = members;
+            info.constructors = constructors;
+            info.plain_parameters = plain_parameters;
+        }
+    }
+
+    /// The property `property` of `class` as its table keeps it, without its backing field's
+    /// index: its type when its declaration gives it, its accessors, and the declaration's own
+    /// rules (`E4044`).
+    fn register_property(
+        &mut self,
+        class: &ClassDecl,
+        id: &NominalId,
+        class_ty: &Type,
+        property: &PropertyDecl,
+    ) -> Property {
+        let visibility = property.visibility.unwrap_or(Visibility::Public);
+        let setter_visibility = property.setter_visibility().unwrap_or(visibility);
+        if !property.is_stored() && property.initializer.is_some() {
+            self.invalid_class(
+                format!(
+                    "the initializer of '{}' is not allowed: the property has no backing field, since its accessors are written and do not use 'field'",
+                    property.name
+                ),
+                Some("remove the initializer, or read and write 'field' in an accessor".to_string()),
+                property.name_span,
+            );
+        }
+        if !property.is_var && property.setter.is_some() {
+            self.invalid_class(
+                format!(
+                    "the property '{}' is declared 'val', so it has no setter",
+                    property.name
+                ),
+                Some("declare it 'var' to assign it".to_string()),
+                property
+                    .setter
+                    .as_ref()
+                    .map_or(property.span, |setter| setter.span),
+            );
+        }
+        if rank(setter_visibility) > rank(visibility) {
+            self.invalid_class(
+                format!(
+                    "the setter of '{}' is '{}', more visible than the property, which is '{}'",
+                    property.name, setter_visibility, visibility
+                ),
+                None,
+                property
+                    .setter
+                    .as_ref()
+                    .map_or(property.span, |setter| setter.span),
+            );
+        }
+        // The type its text gives: a written type, or the type of a literal initializer.
+        let written = property.ty.clone().or_else(|| {
+            let name = property
+                .initializer
+                .as_ref()
+                .and_then(prism_abi::literal_type_name)?;
+            Some(prism_ast::Type::named(name, property.name_span))
+        });
+        let ty = written.as_ref().map(|written| {
+            if property.ty.is_some() {
+                self.check_annotation_names(written);
+            }
+            self.lower_type(written)
+        });
+        let mut getter = None;
+        let mut setter = None;
+        let has_accessor = property.getter.is_some() || property.written_setter().is_some();
+        match (&written, has_accessor) {
+            (None, true) => self.invalid_class(
+                format!(
+                    "the property '{}' has a written accessor, so it declares its type",
+                    property.name
+                ),
+                Some(format!(
+                    "write the type after the name, as in '{} {}: Type'",
+                    if property.is_var { "var" } else { "val" },
+                    property.name
+                )),
+                property.name_span,
+            ),
+            (Some(written), true) => {
+                if let Some(mut declaration) = class.getter_function(property) {
+                    declaration.return_type = Some(written.clone());
+                    getter = Some(self.member_extension(&declaration, class_ty, true));
+                }
+                if property.is_var {
+                    if let Some(declaration) = class.setter_function(property, written) {
+                        setter = Some(self.member_extension(&declaration, class_ty, false));
+                        self.setter_names.insert(property.name.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if ty.is_none() {
+            if let Some(initializer) = &property.initializer {
+                self.inference.insert(
+                    InferenceKey::Property(id.clone(), property.name.clone()),
+                    Inference::Pending(Box::new(PendingDecl::Property(PendingProperty {
+                        class: id.clone(),
+                        name: property.name.clone(),
+                        initializer: initializer.clone(),
+                    }))),
+                );
+            }
+        }
+        Property {
+            visibility,
+            setter_visibility,
+            is_var: property.is_var,
+            ty,
+            field: None,
+            default_getter: property.getter.is_none(),
+            default_setter: property.is_var && property.written_setter().is_none(),
+            getter,
+            setter,
+            span: property.span,
+        }
+    }
+
+    // --- What another file declares.
+
+    /// Records the class `id` that another file declares, from its ABI entry `class`: its
+    /// contents as this file sees them (D18 of `classes`), and, when the file can see the
+    /// class, its members and constructors.
+    pub(super) fn ingest_class(
+        &mut self,
+        id: &NominalId,
+        visibility: Visibility,
+        package: &str,
+        in_library: bool,
+        class: &prism_abi::AbiClass,
+    ) {
+        if self.classes.contains_key(id) {
+            return;
+        }
+        let (fields, record) = crate::types::class_contents_from_abi(class);
+        self.types.insert_marker(id.clone(), None, Vec::new());
+        self.types.insert_definition(
+            id.clone(),
+            TypeDef::Struct {
+                parameters: Vec::new(),
+                fields: fields.clone(),
+            },
+        );
+        self.types.insert_class(id.clone(), record);
+        let known = self.seen_nominals.entry(id.name.clone()).or_default();
+        if !known.contains(id) {
+            known.push(id.clone());
+        }
+        let class_ty = Type::plain_class(id.clone());
+        let visible = match visibility {
+            Visibility::Public => true,
+            Visibility::Internal => in_library == self.in_library,
+            Visibility::Package => package == self.current_package.as_deref().unwrap_or(""),
+            Visibility::Private => false,
+        };
+        let outer = id
+            .name
+            .rsplit_once('.')
+            .map(|(outer, _)| NominalId::new(id.module.clone(), outer.to_string()));
+        let mut info = ClassInfo {
+            visibility,
+            package: package.to_string(),
+            in_library,
+            own: false,
+            outer,
+            members: HashMap::new(),
+            constructors: Vec::new(),
+            nested: HashMap::new(),
+            plain_parameters: Vec::new(),
+        };
+        if visible {
+            self.exported_nominals.insert(id.clone());
+            let package = Some(package.to_string()).filter(|package| !package.is_empty());
+            let function = |member: &prism_abi::AbiMember, name: String| {
+                let params: Vec<Type> = member
+                    .params
+                    .iter()
+                    .map(|parameter| type_from_abi(&parameter.ty, &[]))
+                    .collect();
+                let fn_type = Type::Fn {
+                    is_compose: member.is_compose,
+                    receiver: false,
+                    kinds: member.params.iter().map(|p| p.kind).collect(),
+                    params,
+                    ret: Box::new(
+                        member
+                            .return_type
+                            .as_ref()
+                            .map_or(Type::Error, |ty| type_from_abi(ty, &[])),
+                    ),
+                };
+                Symbol::function_with_defaults(
+                    name,
+                    fn_type,
+                    member.params.iter().map(|p| p.name.clone()).collect(),
+                    member
+                        .params
+                        .iter()
+                        .map(|p| p.default.is_some().then_some(p.default_inputs))
+                        .collect(),
+                    member.visibility,
+                    package.clone(),
+                    Span::dummy(),
+                )
+                .with_module(id.module.clone())
+                .with_vararg(member.params.iter().position(|p| p.is_vararg))
+            };
+            let extension = |symbol: Symbol, property: bool, is_operator: bool| Extension {
+                mode: ReceiverMode::Consuming,
+                receiver: class_ty.clone(),
+                module: id.module.clone(),
+                symbol,
+                builtin: None,
+                property,
+                context: None,
+                is_operator,
+                alias_of: None,
+            };
+            for constructor in &class.constructors {
+                info.constructors.push(Constructor {
+                    visibility: constructor.visibility,
+                    symbol: function(constructor, id.name.clone()),
+                });
+                self.track_caller
+                    .insert(DeclarationPath::new(id.module.clone(), id.name.clone()));
+            }
+            for member in &class.functions {
+                self.note_receiver_name(&member.name);
+                info.members.insert(
+                    function_key(&member.name),
+                    Member::Function(Box::new(MemberFunction {
+                        visibility: member.visibility,
+                        extension: extension(
+                            function(member, member.name.clone()),
+                            false,
+                            member.is_operator,
+                        ),
+                        written: member.return_type.is_some(),
+                        span: Span::dummy(),
+                    })),
+                );
+            }
+            for property in &class.properties {
+                let ty = property.ty.as_ref().map(|ty| type_from_abi(ty, &[]));
+                let accessor = |name: String,
+                                params: Vec<Type>,
+                                names: Vec<String>,
+                                ret: Type,
+                                compose: bool| {
+                    Symbol::function_with_defaults(
+                        name,
+                        Type::function(compose, params, ret),
+                        names.clone(),
+                        vec![None; names.len()],
+                        property.visibility,
+                        package.clone(),
+                        Span::dummy(),
+                    )
+                    .with_module(id.module.clone())
+                };
+                let getter = match (&ty, property.default_getter) {
+                    (Some(ty), false) => Some(extension(
+                        accessor(
+                            property.name.clone(),
+                            Vec::new(),
+                            Vec::new(),
+                            ty.clone(),
+                            property.compose_getter,
+                        ),
+                        true,
+                        false,
+                    )),
+                    _ => None,
+                };
+                let setter = match (&ty, property.is_var && !property.default_setter) {
+                    (Some(ty), true) => {
+                        self.setter_names.insert(property.name.clone());
+                        Some(extension(
+                            accessor(
+                                format!("{}{}", property.name, SETTER_SUFFIX),
+                                vec![ty.clone()],
+                                vec!["value".to_string()],
+                                Type::Unit,
+                                false,
+                            ),
+                            false,
+                            false,
+                        ))
+                    }
+                    _ => None,
+                };
+                self.note_receiver_name(&property.name);
+                info.members.insert(
+                    property.name.clone(),
+                    Member::Property(Box::new(Property {
+                        visibility: property.visibility,
+                        setter_visibility: property.setter_visibility,
+                        is_var: property.is_var,
+                        ty,
+                        field: fields
+                            .iter()
+                            .position(|(name, _, _)| name == &property.name),
+                        default_getter: property.default_getter,
+                        default_setter: property.default_setter,
+                        getter,
+                        setter,
+                        span: Span::dummy(),
+                    })),
+                );
+            }
+            for nested in &class.nested {
+                let own = nested.rsplit('.').next().unwrap_or(nested).to_string();
+                info.nested
+                    .insert(own, NominalId::new(id.module.clone(), nested.clone()));
+            }
+        }
+        self.classes.insert(id.clone(), info);
+    }
+
+    // --- Lookups.
+
+    /// Whether a member of the class `id` declared with `visibility` is visible where the
+    /// checker is: `private` in the body of the class, of the classes nested in it and in the
+    /// lambdas written there; the other levels as for any declaration (D14 of `classes`).
+    pub(super) fn class_member_visible(&self, id: &NominalId, visibility: Visibility) -> bool {
+        let Some(info) = self.classes.get(id) else {
+            return false;
+        };
+        match visibility {
+            Visibility::Public => true,
+            Visibility::Private => self.class_scope.contains(id),
+            Visibility::Internal => info.in_library == self.in_library,
+            Visibility::Package => info.package == self.current_package.as_deref().unwrap_or(""),
+        }
+    }
+
+    /// The entry `key` of the table of the class `id` when it is visible where the checker
+    /// is. A member that is not visible takes no part in resolving a name.
+    fn visible_member(&self, id: &NominalId, key: &str) -> Option<&Member> {
+        let member = self.classes.get(id)?.members.get(key)?;
+        let visibility = match member {
+            Member::Property(property) => property.visibility,
+            Member::Function(function) => function.visibility,
+        };
+        self.class_member_visible(id, visibility).then_some(member)
+    }
+
+    /// The member `name` of the class `id` that is visible where the checker is: its member
+    /// function, which a call names, or else its property.
+    pub(super) fn class_member(&self, id: &NominalId, name: &str) -> Option<&Member> {
+        self.visible_member(id, &function_key(name))
+            .or_else(|| self.visible_member(id, name))
+    }
+
+    /// The visibility of the member `name` of the class `id` when it exists and no member of
+    /// that name is visible where the checker is.
+    pub(super) fn hidden_class_member(&self, id: &NominalId, name: &str) -> Option<Visibility> {
+        if self.class_member(id, name).is_some() {
+            return None;
+        }
+        let members = &self.classes.get(id)?.members;
+        let member = members
+            .get(name)
+            .or_else(|| members.get(&function_key(name)))?;
+        Some(match member {
+            Member::Property(property) => property.visibility,
+            Member::Function(function) => function.visibility,
+        })
+    }
+
+    /// The property `name` of the class `id`, when it is visible here.
+    pub(super) fn class_property(&self, id: &NominalId, name: &str) -> Option<&Property> {
+        match self.visible_member(id, name)? {
+            Member::Property(property) => Some(property),
+            Member::Function(_) => None,
+        }
+    }
+
+    /// The member function `name` of the class `id`, when it is visible here.
+    pub(super) fn class_function(&self, id: &NominalId, name: &str) -> Option<&MemberFunction> {
+        match self.visible_member(id, &function_key(name))? {
+            Member::Function(function) => Some(function),
+            Member::Property(_) => None,
+        }
+    }
+
+    /// The function a class's table keeps under `name` for calls and reads: a member function,
+    /// a written getter, or, for `name#set`, a written setter.
+    pub(super) fn class_member_extension(&self, id: &NominalId, name: &str) -> Option<&Extension> {
+        if let Some(property) = name.strip_suffix(SETTER_SUFFIX) {
+            return self.class_property(id, property)?.setter.as_ref();
+        }
+        match self.class_member(id, name)? {
+            Member::Function(function) => Some(&function.extension),
+            Member::Property(property) => property.getter.as_ref(),
+        }
+    }
+
+    /// The `E4007` of a use, at `span`, of the member `name` of class `id` that is hidden
+    /// there.
+    pub(super) fn hidden_member_error(
+        &self,
+        id: &NominalId,
+        name: &str,
+        visibility: Visibility,
+        span: Span,
+    ) -> TypeError {
+        TypeError::HiddenMember {
+            member: Some(name.to_string()),
+            class: id.name.clone(),
+            visibility,
+            span,
+        }
+    }
+
+    /// The class a type name written as the expression `expr` names: a class in scope by its
+    /// name, a class nested in one of the classes around the body being checked by its own
+    /// name, or `Outer.Inner`.
+    pub(super) fn class_named(&self, expr: &Expr) -> Option<NominalId> {
+        match &expr.kind {
+            prism_ast::ExprKind::Ident(name) => self.class_named_by(name),
+            prism_ast::ExprKind::MemberAccess {
+                target,
+                member,
+                is_safe_nav: false,
+            } => {
+                let outer = self.class_named(target)?;
+                self.classes.get(&outer)?.nested.get(member).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// The class the bare name `name` names where the checker is, unless a local hides it.
+    pub(super) fn class_named_by(&self, name: &str) -> Option<NominalId> {
+        if self.env.resolves_to_local(name) {
+            return None;
+        }
+        self.class_type_head(name)
+    }
+
+    /// The class the bare type name `name` names where the checker is: a class nested in one
+    /// of the classes around the body being checked, innermost first, or a class in scope.
+    fn class_type_head(&self, name: &str) -> Option<NominalId> {
+        for scope in self.class_scope.iter().rev() {
+            if let Some(nested) = self
+                .classes
+                .get(scope)
+                .and_then(|info| info.nested.get(name))
+            {
+                return Some(nested.clone());
+            }
+        }
+        match &self.env.lookup_type(name)?.kind {
+            crate::scope::SymbolKind::Class { id, .. } => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// The class the written type name `name` names: a bare name, or a dotted `Outer.Inner`.
+    pub(super) fn class_type_named(&self, name: &str) -> Option<NominalId> {
+        let mut parts = name.split('.');
+        let mut id = self.class_type_head(parts.next()?)?;
+        for part in parts {
+            id = self.classes.get(&id)?.nested.get(part)?.clone();
+        }
+        Some(id)
+    }
+
+    /// The extension `f` as it is checked when its receiver is a class: it receives the
+    /// object, another reference to it, where an extension on any other type borrows its
+    /// receiver (D5 of `classes`). `None` for any other declaration.
+    pub(super) fn class_receiver_declaration(&self, f: &FunctionDecl) -> Option<FunctionDecl> {
+        let receiver = f.receiver.as_ref()?;
+        if receiver.mode == ReceiverMode::Consuming {
+            return None;
+        }
+        let prism_ast::types::TypeKind::Named { name, type_args } = &receiver.ty.kind else {
+            return None;
+        };
+        if !type_args.is_empty() {
+            return None;
+        }
+        self.class_type_named(name)?;
+        let mut declaration = f.clone();
+        if let Some(receiver) = declaration.receiver.as_mut() {
+            receiver.mode = ReceiverMode::Consuming;
+        }
+        Some(declaration)
+    }
+
+    /// Reports what an extension `f` on the class `id` may not be (D5, D9 and D23 of
+    /// `classes`): declared with a receiver mode, a hook or an `equals` operator, or named
+    /// like a member of its own file's class that is visible there. Gives whether it is
+    /// registered.
+    pub(super) fn check_class_extension(&mut self, f: &FunctionDecl, id: &NominalId) -> bool {
+        let written_mode = f.receiver.as_ref().map(|receiver| receiver.mode);
+        let hook = f.is_operator && matches!(f.name.as_str(), "drop" | "clone");
+        if let (false, Some(mode @ (ReceiverMode::Mutable | ReceiverMode::Consuming))) =
+            (hook, written_mode)
+        {
+            let word = if mode == ReceiverMode::Mutable {
+                "mut"
+            } else {
+                "consuming"
+            };
+            self.invalid_class(
+                format!(
+                    "an extension on the class '{}' takes no receiver mode: every reference to an object can change it",
+                    id.name
+                ),
+                Some(format!("remove '{}'", word)),
+                f.span,
+            );
+        }
+        if f.is_operator {
+            let message = match f.name.as_str() {
+                "drop" => Some(format!(
+                    "the class '{}' has no destructor in this version: a drop hook is declared for a struct or an enum",
+                    id.name
+                )),
+                "clone" => Some(format!(
+                    "a value of the class '{}' is shared, never copied: a class has no clone hook",
+                    id.name
+                )),
+                "equals" => Some(format!(
+                    "values of the class '{}' are equal when they are one object: 'equals' needs 'override', which is not supported yet",
+                    id.name
+                )),
+                _ => None,
+            };
+            if let Some(message) = message {
+                self.invalid_class(message, None, f.span);
+                return false;
+            }
+        }
+        let own = self.classes.get(id).is_some_and(|info| info.own);
+        if own && self.class_member(id, &f.name).is_some() {
+            self.errors.push(TypeError::DuplicateSymbol {
+                name: format!(
+                    "{}.{}: the class declares a member of this name, which a call or a read always means",
+                    id.name, f.name
+                ),
+                span: f.span,
+            });
+            return false;
+        }
+        true
+    }
+
+    /// Records the type `ty` inferred for the property `name` of the class `id` of this file:
+    /// in its table, and as the storage of its backing field.
+    fn set_property_type(&mut self, id: &NominalId, name: &str, ty: Type) {
+        let Some(Member::Property(property)) = self
+            .classes
+            .get_mut(id)
+            .and_then(|info| info.members.get_mut(name))
+        else {
+            return;
+        };
+        property.ty = Some(ty.clone());
+        if let Some(index) = property.field {
+            self.types.set_class_property(
+                id,
+                index,
+                ty.property_storage(),
+                ty.is_checked_property(),
+            );
+        }
+    }
+
+    /// Before the property `name` of class `id` is read at `span`, infers its type if it
+    /// still waits for it (D14 of `classes`).
+    pub(super) fn ensure_property_inferred(&mut self, id: &NominalId, name: &str, span: Span) {
+        if self.classes.get(id).is_some_and(|info| info.own) {
+            self.ensure_key_inferred(&InferenceKey::Property(id.clone(), name.to_string()), span);
+        }
+    }
+
+    /// Infers the type of the pending property `pending` from its initializer, checked in a
+    /// body of its own that is discarded: what the constructor's body will check again, in
+    /// its place, against the type found here. Only a property used before its class's
+    /// constructor is checked pays for it.
+    pub(super) fn infer_property_type(&mut self, pending: &PendingProperty) {
+        let reported = self.errors.len();
+        let scope = self.class_chain(&pending.class);
+        let saved_scope = std::mem::replace(&mut self.class_scope, scope);
+        let saved_constructing = self.constructing.take();
+        self.env.enter_scope();
+        let class_ty = Type::plain_class(pending.class.clone());
+        let this = self.bind_local(
+            THIS,
+            class_ty,
+            Mutability::Val,
+            LocalKind::Receiver,
+            pending.initializer.span,
+        );
+        self.define_local(this);
+        let parameters = self
+            .classes
+            .get(&pending.class)
+            .map(|info| info.plain_parameters.clone())
+            .unwrap_or_default();
+        for (name, ty, span) in parameters {
+            let symbol = self.bind_local(&name, ty, Mutability::Val, LocalKind::Parameter, span);
+            self.define_local(symbol);
+        }
+        let value = self.with_origin(Origin::Value, |c| {
+            c.with_consuming(true, |c| c.infer_expr(&pending.initializer))
+        });
+        let ty = self.property_type_of(value, &pending.name, pending.initializer.span, false);
+        self.env.exit_scope();
+        self.constructing = saved_constructing;
+        self.class_scope = saved_scope;
+        // What the initializer reports is reported where the constructor checks it; a type
+        // that depends on itself is reported here, where it is found.
+        let mut kept = Vec::new();
+        for error in self.errors.drain(reported..) {
+            if matches!(error, TypeError::CannotInferType { .. }) {
+                kept.push(error);
+            }
+        }
+        self.errors.extend(kept);
+        self.set_property_type(&pending.class, &pending.name, ty);
+    }
+
+    /// The type a property named `name` takes from its initializer `value`: its type, which
+    /// must be one a property can hold. `report` says whether to report one that cannot.
+    fn property_type_of(
+        &mut self,
+        value: ExpressionId,
+        name: &str,
+        span: Span,
+        report: bool,
+    ) -> Type {
+        let ty = self.ty(value);
+        let unusable = match &ty {
+            Type::Nothing | Type::Unit => Some("has no value to store"),
+            Type::Nullable(inner) if **inner == Type::Nothing => Some("is only 'null'"),
+            other if other.reference_outside_functions().is_some() => Some("holds a borrow"),
+            _ => None,
+        };
+        match unusable {
+            Some(why) => {
+                if report {
+                    self.invalid_class(
+                        format!(
+                            "the type of the property '{}' cannot be taken from its initializer, which {} ('{}')",
+                            name, why, ty
+                        ),
+                        Some("write the property's type after its name".to_string()),
+                        span,
+                    );
+                }
+                Type::Error
+            }
+            None => ty,
+        }
+    }
+
+    // --- Pass 2.
+
+    /// Checks the bodies of the class `class` and of the classes nested in it: its constructor,
+    /// then its member functions and written accessors.
+    pub(super) fn check_class(&mut self, class: &ClassDecl) {
+        let id = self.class_id(class);
+        if !self.classes.get(&id).is_some_and(|info| info.own) {
+            return;
+        }
+        let chain = self.class_chain(&id);
+        let saved = std::mem::replace(&mut self.class_scope, chain);
+        self.check_constructor(class, &id);
+        for member in &class.members {
+            match member {
+                ClassMember::Function(member) => {
+                    if !matches!(
+                        self.classes
+                            .get(&id)
+                            .and_then(|info| info.members.get(&function_key(&member.function.name))),
+                        Some(Member::Function(function)) if function.span == member.function.span
+                    ) {
+                        continue;
+                    }
+                    let declaration = class.member_function(member);
+                    let key = InferenceKey::Extension {
+                        receiver: ReceiverKey::Nominal(id.clone()),
+                        name: declaration.name.clone(),
+                        context: None,
+                        at: declaration.span.start,
+                    };
+                    if self.inference.contains_key(&key) {
+                        self.ensure_key_inferred(&key, declaration.span);
+                    } else {
+                        self.check_function_body(&declaration);
+                    }
+                }
+                ClassMember::Property(property) => {
+                    let Some(Member::Property(registered)) = self
+                        .classes
+                        .get(&id)
+                        .and_then(|info| info.members.get(&property.name))
+                    else {
+                        continue;
+                    };
+                    if registered.span != property.span {
+                        continue;
+                    }
+                    let (has_getter, has_setter) =
+                        (registered.getter.is_some(), registered.setter.is_some());
+                    let written = property.ty.clone().or_else(|| {
+                        let name = property
+                            .initializer
+                            .as_ref()
+                            .and_then(prism_abi::literal_type_name)?;
+                        Some(prism_ast::Type::named(name, property.name_span))
+                    });
+                    let Some(written) = written else {
+                        continue;
+                    };
+                    if has_getter {
+                        if let Some(mut declaration) = class.getter_function(property) {
+                            declaration.return_type = Some(written.clone());
+                            self.accessor_of = Some(property.name.clone());
+                            self.check_function_body(&declaration);
+                        }
+                    }
+                    if has_setter {
+                        if let Some(declaration) = class.setter_function(property, &written) {
+                            self.accessor_of = Some(property.name.clone());
+                            self.check_function_body(&declaration);
+                        }
+                    }
+                    self.accessor_of = None;
+                }
+                ClassMember::Class(nested) => self.check_class(nested),
+                ClassMember::Init(_) | ClassMember::Constructor(_) => {}
+            }
+        }
+        self.class_scope = saved;
+    }
+
+    /// The place of the backing field `index`, named `name`, of the object the local `this`
+    /// refers to, of the field's storage type.
+    fn this_storage(
+        &mut self,
+        this: prism_typed_tree::LocalId,
+        id: &NominalId,
+        index: usize,
+        name: &str,
+        span: Span,
+    ) -> ExpressionId {
+        let class_ty = Type::plain_class(id.clone());
+        self.builder.use_local(this, span);
+        let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
+        let contents = class_ty.shared_contents().expect("a class has contents");
+        let contents = self.add(ExpressionKind::Deref { pointer: object }, contents, span);
+        let storage = self
+            .types
+            .instantiated_field(id, &[], index)
+            .unwrap_or(Type::Error);
+        self.add(
+            ExpressionKind::Field {
+                base: contents,
+                index,
+                name: name.to_string(),
+            },
+            storage,
+            span,
+        )
+    }
+
+    /// The statement that stores `value`, of the property's type, in the backing field
+    /// `index` of `this`.
+    fn store_property(
+        &mut self,
+        this: prism_typed_tree::LocalId,
+        id: &NominalId,
+        index: usize,
+        name: &str,
+        value: ExpressionId,
+        span: Span,
+    ) -> StatementId {
+        let target = self.this_storage(this, id, index, name, span);
+        let storage = self.ty(target);
+        let value = self.coerce_to(value, &storage);
+        self.builder.add_statement(
+            TreeStatementKind::Assign {
+                target,
+                value,
+                initializing: false,
+            },
+            span,
+        )
+    }
+
+    /// Checks the primary constructor of `class`, the function named like it (D12 of
+    /// `classes`): its body makes the object and binds `this` to it, stores each `val` or
+    /// `var` parameter in its property, runs the property initializers and `init` blocks in
+    /// the order they are written, and gives `this`.
+    fn check_constructor(&mut self, class: &ClassDecl, id: &NominalId) {
+        let class_ty = Type::plain_class(id.clone());
+        let path = DeclarationPath::new(self.module_path.clone(), &class.qualified_name);
+        let previous = self.start_body(path.clone());
+        let errors_before = self.errors.len();
+        let previous_in_function = std::mem::replace(&mut self.in_function, true);
+        let outer_candidates = std::mem::take(&mut self.context_candidates);
+        let previous_return = self.current_expected_return.take();
+        self.push_compose_context(false);
+        self.env.enter_scope();
+
+        // The parameters, each default checked before its parameter is bound, as a
+        // function's.
+        let parameters: Vec<&prism_ast::ConstructorParam> = class
+            .constructor
+            .as_ref()
+            .map(|constructor| constructor.params.iter().collect())
+            .unwrap_or_default();
+        let mut bound = Vec::new();
+        let mut declared = Vec::new();
+        for parameter in &parameters {
+            let p = &parameter.param;
+            let ty = self.parameter_type(p);
+            let inputs = (
+                self.builder.body_mut().parameters.clone(),
+                self.builder.closure_depth(),
+            );
+            let saved_inputs = self.default_inputs.replace(inputs);
+            self.push_compose_context(false);
+            let saved_in_default = std::mem::replace(&mut self.in_default, true);
+            let default_ty = ty.clone();
+            let default = p.default_value.as_ref().map(|default| {
+                self.with_consuming(true, |c| {
+                    c.check_argument(default, &default_ty, Origin::Value)
+                })
+            });
+            self.in_default = saved_in_default;
+            self.pop_compose_context();
+            self.default_inputs = saved_inputs;
+            self.builder.body_mut().defaults.push(default);
+            let symbol = self.bind_local(
+                &p.name,
+                ty.clone(),
+                Mutability::Val,
+                LocalKind::Parameter,
+                p.span,
+            );
+            let local = Self::local_of(&symbol).expect("a bound local");
+            self.builder.body_mut().locals[local].parameter_kind = p.kind;
+            self.builder.body_mut().parameters.push(local);
+            self.define_local(symbol.clone());
+            bound.push((symbol, local, parameter.property.is_some()));
+            declared.push((p.name.clone(), ty));
+        }
+        // In initializers and `init` blocks only the plain parameters are in scope: the name
+        // of a `val` or `var` parameter is its property there.
+        self.env.exit_scope();
+        self.env.enter_scope();
+        for (symbol, _, is_property) in &bound {
+            if !is_property {
+                self.define_local(symbol.clone());
+            }
+        }
+        // A `return` belongs to no function here.
+        self.in_function = false;
+
+        let mut statements = Vec::new();
+        let span = class.name_span;
+        let this_symbol = self.bind_local(
+            THIS,
+            class_ty.clone(),
+            Mutability::Val,
+            LocalKind::Let,
+            span,
+        );
+        let this = Self::local_of(&this_symbol).expect("a bound local");
+        self.define_local(this_symbol);
+        let allocation = self.add(
+            ExpressionKind::Call(Call {
+                callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed: true }),
+                arguments: Vec::new(),
+                parameters: Vec::new(),
+                parameter_kinds: Vec::new(),
+                type_arguments: Vec::new(),
+                evaluation_order: Vec::new(),
+                has_receiver: false,
+                has_context: false,
+                is_compose: false,
+                operator: None,
+                keeps: Vec::new(),
+            }),
+            class_ty.clone(),
+            span,
+        );
+        statements.push(self.builder.add_statement(
+            TreeStatementKind::Let {
+                local: this,
+                initializer: allocation,
+            },
+            span,
+        ));
+        let saved_constructing = self
+            .constructing
+            .replace((id.clone(), self.builder.closure_depth()));
+
+        // Each `val` or `var` parameter is stored in its property, in parameter order.
+        for (parameter, (_, local, is_property)) in parameters.iter().zip(&bound) {
+            if !is_property {
+                continue;
+            }
+            let name = &parameter.param.name;
+            let Some(index) = self.backing_field(id, name, parameter.span) else {
+                continue;
+            };
+            let ty = self.builder.body().locals[*local].ty.clone();
+            self.builder.use_local(*local, parameter.span);
+            let read = self.add(ExpressionKind::Local(*local), ty, parameter.span);
+            let value = self.consume(read);
+            statements.push(self.store_property(this, id, index, name, value, parameter.span));
+        }
+
+        // The property initializers and the `init` blocks, in the order they are written.
+        for member in &class.members {
+            match member {
+                ClassMember::Property(property) => {
+                    let Some(initializer) = &property.initializer else {
+                        continue;
+                    };
+                    let registered = match self
+                        .classes
+                        .get(id)
+                        .and_then(|info| info.members.get(&property.name))
+                    {
+                        Some(Member::Property(registered)) if registered.span == property.span => {
+                            Some((registered.ty.clone(), registered.field))
+                        }
+                        _ => None,
+                    };
+                    let Some((declared_ty, field)) = registered else {
+                        // A duplicate: its initializer is still checked.
+                        let value = self.with_origin(Origin::Value, |c| c.infer_expr(initializer));
+                        statements.push(
+                            self.builder.add_statement(
+                                TreeStatementKind::Expression { value },
+                                property.span,
+                            ),
+                        );
+                        continue;
+                    };
+                    let value = match declared_ty {
+                        Some(ty) => self.with_origin(Origin::Value, |c| {
+                            c.with_consuming(true, |c| c.check_expr(initializer, &ty))
+                        }),
+                        None => {
+                            // Its type is its initializer's (D14).
+                            let key = InferenceKey::Property(id.clone(), property.name.clone());
+                            self.inference.insert(key.clone(), Inference::InProgress);
+                            let value = self.with_origin(Origin::Value, |c| {
+                                c.with_consuming(true, |c| c.infer_expr(initializer))
+                            });
+                            let ty = self.property_type_of(
+                                value,
+                                &property.name,
+                                initializer.span,
+                                true,
+                            );
+                            self.set_property_type(id, &property.name, ty);
+                            self.inference.insert(key, Inference::Done);
+                            value
+                        }
+                    };
+                    statements.push(match field {
+                        Some(index) if self.ty(value) != Type::Error => self.store_property(
+                            this,
+                            id,
+                            index,
+                            &property.name,
+                            value,
+                            property.span,
+                        ),
+                        _ => self
+                            .builder
+                            .add_statement(TreeStatementKind::Expression { value }, property.span),
+                    });
+                }
+                ClassMember::Init(init) => {
+                    let block = self.with_origin(Origin::Value, |c| {
+                        c.check_block(&init.block, Some(&Type::Unit))
+                    });
+                    statements.push(
+                        self.builder.add_statement(
+                            TreeStatementKind::Expression { value: block },
+                            init.span,
+                        ),
+                    );
+                }
+                ClassMember::Function(_) | ClassMember::Constructor(_) | ClassMember::Class(_) => {}
+            }
+        }
+        self.constructing = saved_constructing;
+
+        // The object is given to the caller: the one move of a class value out of a place.
+        self.builder.use_local(this, span);
+        let object = self.add(ExpressionKind::Local(this), class_ty.clone(), span);
+        let result = self.add(
+            ExpressionKind::Move { place: object },
+            class_ty.clone(),
+            span,
+        );
+        let body = self.add(
+            ExpressionKind::Block {
+                statements,
+                tail: Some(result),
+                close_brace: class.span,
+            },
+            class_ty.clone(),
+            class.span,
+        );
+        self.builder.body_mut().value = Some(body);
+
+        // The initialization pass (D13): what construction leaves uninitialized, the reads
+        // that need no check, the first writes and whether the object is zeroed. A body with
+        // errors is not judged: an initializer that did not check initializes nothing.
+        if self.errors.len() == errors_before {
+            let mut properties: Vec<Option<crate::class_initialization::StoredProperty>> =
+                Vec::new();
+            properties.resize_with(
+                self.struct_fields(id).map_or(0, |fields| fields.len()),
+                || None,
+            );
+            if let Some(info) = self.classes.get(id) {
+                for (name, member) in &info.members {
+                    let Member::Property(property) = member else {
+                        continue;
+                    };
+                    let Some(index) = property.field else {
+                        continue;
+                    };
+                    if name.contains('#') || index >= properties.len() {
+                        continue;
+                    }
+                    properties[index] = Some(crate::class_initialization::StoredProperty {
+                        name: name.clone(),
+                        is_var: property.is_var,
+                        span: property.span,
+                    });
+                }
+            }
+            if let Some(properties) = properties.into_iter().collect::<Option<Vec<_>>>() {
+                let found = crate::class_initialization::check(
+                    self.builder.body(),
+                    this,
+                    &class.name,
+                    &properties,
+                );
+                found.apply(self.builder.body_mut(), this);
+                self.errors.extend(found.errors);
+            }
+        }
+
+        self.env.exit_scope();
+        self.pop_compose_context();
+        self.current_expected_return = previous_return;
+        self.context_candidates = outer_candidates;
+        self.in_function = previous_in_function;
+        let names: Vec<String> = declared.iter().map(|(name, _)| name.clone()).collect();
+        let default_inputs = parameters
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                parameter
+                    .param
+                    .default_value
+                    .as_ref()
+                    .map_or(prism_ast::DefaultInputs::ALL, |default| {
+                        prism_ast::default_inputs(default, None, false, &names[..index])
+                    })
+            })
+            .collect();
+        let visibility = class
+            .constructor
+            .as_ref()
+            .and_then(|constructor| constructor.visibility)
+            .unwrap_or(Visibility::Public);
+        self.finish_body(
+            previous,
+            BodyKind::Function,
+            false,
+            class.name_span,
+            |body| {
+                Item::Function(FunctionItem {
+                    path,
+                    visibility,
+                    is_compose: false,
+                    explicit_groups: false,
+                    type_parameters: Vec::new(),
+                    receiver: None,
+                    context: None,
+                    parameters: declared,
+                    default_inputs,
+                    return_type: class_ty,
+                    body,
+                    span: class.span,
+                })
+            },
+        );
+    }
+
+    /// In an accessor of a property with a backing field, the member the bare name `field`
+    /// stands for (D11 of `classes`).
+    pub(super) fn backing_field_name(&self) -> Option<String> {
+        let property = self.accessor.as_ref()?;
+        let class = self.class_scope.last()?;
+        let member = backing_field_member(property);
+        self.classes
+            .get(class)?
+            .members
+            .contains_key(&member)
+            .then_some(member)
+    }
+
+    /// The index of the backing field of the property `name` of class `id` declared at
+    /// `span`, when that declaration is the one the class's table keeps.
+    fn backing_field(&self, id: &NominalId, name: &str, span: Span) -> Option<usize> {
+        match self.classes.get(id)?.members.get(name)? {
+            Member::Property(property) if property.span == span => property.field,
+            _ => None,
+        }
+    }
+
+    /// The items of the class `class` and of the classes nested in it, in the order of their
+    /// declarations: the class, its constructor, then its member functions and accessors.
+    pub(super) fn class_items(
+        &mut self,
+        class: &ClassDecl,
+        checked: &mut HashMap<Span, Item>,
+        items: &mut Vec<Item>,
+    ) {
+        let id = self.class_id(class);
+        if !self.classes.get(&id).is_some_and(|info| info.own) {
+            return;
+        }
+        let fields = self.struct_fields(&id).unwrap_or_default();
+        let properties = fields
+            .iter()
+            .enumerate()
+            .map(|(index, (name, is_var, _))| ClassProperty {
+                name: name.clone(),
+                is_var: *is_var,
+                ty: self
+                    .types
+                    .property_type(&id, &[], index)
+                    .unwrap_or(Type::Error),
+                checked: self.types.is_checked_property(&id, index),
+            })
+            .collect();
+        items.push(Item::Class(ClassItem {
+            id,
+            visibility: class.visibility,
+            properties,
+            span: class.span,
+        }));
+        items.extend(checked.remove(&class.name_span));
+        for member in &class.members {
+            match member {
+                ClassMember::Function(member) => {
+                    items.extend(checked.remove(&member.function.span));
+                }
+                ClassMember::Property(property) => {
+                    if property.getter.is_some() {
+                        items.extend(checked.remove(&property.span));
+                    }
+                    if let Some(setter) = property.written_setter() {
+                        items.extend(checked.remove(&setter.span));
+                    }
+                }
+                ClassMember::Class(nested) => self.class_items(nested, checked, items),
+                ClassMember::Init(_) | ClassMember::Constructor(_) => {}
+            }
+        }
+    }
+}
+
+// Uses of class values and of their members.
+impl TypeChecker {
+    /// Whether the object at the place `id`, a place of class type, stays the one the place
+    /// refers to for as long as a borrow into it lives: a local, a parameter, `this`, a
+    /// temporary, the referent of a reference, or a `val` field or property of one of these.
+    /// A `var` property or field, a list element and a top-level value are not: the path that
+    /// continues after one reads a temporary share of it (D6 of `classes`).
+    fn is_stable_place(&self, id: ExpressionId) -> bool {
+        match self.builder.kind(id) {
+            ExpressionKind::Local(_) | ExpressionKind::Temporary { .. } => true,
+            ExpressionKind::TopLevelValue(_) | ExpressionKind::Index { .. } => false,
+            ExpressionKind::Deref { pointer } => {
+                matches!(self.builder.type_of(*pointer), Type::Reference { .. })
+                    || self.is_stable_place(*pointer)
+            }
+            ExpressionKind::Field { base, index, .. } => {
+                let is_var = match self.builder.type_of(*base) {
+                    Type::Struct { id, .. } => self
+                        .types
+                        .struct_fields(id)
+                        .and_then(|fields| fields.get(*index))
+                        .is_none_or(|(_, is_var, _)| *is_var),
+                    _ => true,
+                };
+                !is_var && self.is_stable_place(*base)
+            }
+            ExpressionKind::NonNullPayload { nullable: inner }
+            | ExpressionKind::SmartCast { place: inner }
+            | ExpressionKind::PropertyPayload { storage: inner, .. } => {
+                self.is_stable_place(*inner)
+            }
+            _ => true,
+        }
+    }
+
+    /// The place of the stored property `member` of the object `object`, a node of the class
+    /// type `id`: the field of the object's contents, and, unless it is read `for_write`, the
+    /// payload of a checked property's storage, tested where it is read (D13 of `classes`).
+    /// An object read from a place that may be assigned while the path is used is first shared
+    /// into a temporary (D6).
+    pub(super) fn property_place(
+        &mut self,
+        object: ExpressionId,
+        id: &NominalId,
+        member: &str,
+        span: Span,
+        for_write: bool,
+    ) -> ExpressionId {
+        let Some(index) = self
+            .class_property(id, member)
+            .and_then(|property| property.field)
+        else {
+            return self.error_node(vec![object], span);
+        };
+        let object = if self.builder.kind(object).is_place() && !self.is_stable_place(object) {
+            let (ty, at) = (self.ty(object), self.builder.span_of(object));
+            let share = self.add(ExpressionKind::Share { place: object }, ty.clone(), at);
+            self.add(ExpressionKind::Temporary { value: share }, ty, at)
+        } else {
+            self.as_place(object)
+        };
+        let contents = Type::Struct {
+            id: id.clone(),
+            arguments: Vec::new(),
+        };
+        let contents = self.add(ExpressionKind::Deref { pointer: object }, contents, span);
+        let storage = self
+            .types
+            .instantiated_field(id, &[], index)
+            .unwrap_or(Type::Error);
+        let field = self.add(
+            ExpressionKind::Field {
+                base: contents,
+                index,
+                name: member.to_string(),
+            },
+            storage,
+            span,
+        );
+        if for_write || !self.types.is_checked_property(id, index) {
+            return field;
+        }
+        let declared = self
+            .types
+            .property_type(id, &[], index)
+            .unwrap_or(Type::Error);
+        self.add(
+            ExpressionKind::PropertyPayload {
+                storage: field,
+                checked: true,
+            },
+            declared,
+            span,
+        )
+    }
+
+    /// The receiver argument of a call of the accessor `extension` on `object`: a class's
+    /// accessor receives the object itself, another reference to it (D5 of `classes`); any
+    /// other property's a shared borrow of its receiver.
+    pub(super) fn accessor_receiver(
+        &mut self,
+        extension: &Extension,
+        object: ExpressionId,
+    ) -> ExpressionId {
+        if extension.receiver.is_class() {
+            self.consume(object)
+        } else {
+            self.borrow(false, BorrowOrigin::Receiver, object)
+        }
+    }
+
+    /// Whether an assignment at `span` to the property `member` of a value of type `reached`
+    /// may call its setter, reporting `E4003` when the setter is not visible here (D11 of
+    /// `classes`).
+    pub(super) fn check_setter_visibility(
+        &mut self,
+        reached: &Type,
+        member: &str,
+        span: Span,
+    ) -> bool {
+        let Type::Class { id, .. } = reached else {
+            return true;
+        };
+        let Some(visibility) = self
+            .class_property(id, member)
+            .map(|property| property.setter_visibility)
+        else {
+            return true;
+        };
+        if self.class_member_visible(id, visibility) {
+            return true;
+        }
+        self.report_hidden_setter(member, visibility, span);
+        false
+    }
+
+    fn report_hidden_setter(&mut self, member: &str, visibility: Visibility, span: Span) {
+        self.errors.push(TypeError::ImmutabilityViolation {
+            message: format!(
+                "cannot assign to '{}' here: its setter is {}",
+                member, visibility
+            ),
+            span,
+            help: Some(format!(
+                "the setter of '{}' is {}: the property is read wherever it is visible, and assigned only {}",
+                member,
+                visibility,
+                match visibility {
+                    Visibility::Private => "in the body of its class",
+                    Visibility::Package => "in its class's package",
+                    _ => "in its class's own workspace or library",
+                }
+            )),
+        });
+    }
+
+    /// Reports the use at `span` of the member `member` of the class `id` of another file
+    /// whose declaration does not give its type (D14 of `classes`).
+    pub(super) fn report_unwritten_member(&mut self, id: &NominalId, member: &str, span: Span) {
+        self.errors.push(TypeError::TypeNotWritten {
+            member: member.to_string(),
+            class: id.clone(),
+            span,
+        });
+    }
+
+    /// The target of an assignment `base.member = value` (or `op=` when `compound`) when
+    /// `base`, already inferred as `base_id`, is an object and `member` one of its stored
+    /// properties: the property's storage for an assignment, its value for a compound one,
+    /// with its declared type and whether it may be written here. A `val` property is written
+    /// only by its class's construction, through `this` (D13 of `classes`).
+    pub(super) fn class_assignment_target(
+        &mut self,
+        base: &Expr,
+        base_id: ExpressionId,
+        member: &str,
+        compound: bool,
+        span: Span,
+        target_span: Span,
+    ) -> Option<(ExpressionId, Type, bool)> {
+        let base_ty = self.ty(base_id);
+        let Type::Class { id, .. } = peel_indirection(&base_ty).clone() else {
+            return None;
+        };
+        self.ensure_property_inferred(&id, member, target_span);
+        let property = self.class_property(&id, member)?.clone();
+        let ty = property.ty.clone()?;
+        if property.field.is_none() || (property.is_var && !property.default_setter) {
+            // A computed property is assigned through its setter, which the caller looked
+            // for first; one without a setter is read-only.
+            self.errors.push(TypeError::ImmutabilityViolation {
+                message: format!(
+                    "cannot assign to the property '{}': it has no setter",
+                    member
+                ),
+                span,
+                help: Some(
+                    "its getter computes its value; to assign it, declare it 'var' with a setter, 'set(value) { ... }'"
+                        .to_string(),
+                ),
+            });
+            return Some((self.error_node(vec![base_id], target_span), ty, false));
+        }
+        let constructs = matches!(base.kind, prism_ast::ExprKind::This)
+            && self.constructing.as_ref().is_some_and(|(class, depth)| {
+                class == &id && *depth == self.builder.closure_depth()
+            });
+        let writable = if !property.is_var {
+            if !constructs {
+                self.errors.push(TypeError::ImmutabilityViolation {
+                    message: format!(
+                        "cannot assign to '{}': it is a 'val' property of the class '{}'",
+                        member, id.name
+                    ),
+                    span,
+                    help: Some(
+                        "a 'val' property is assigned once, by its initializer or in an 'init' block of its class; declare it 'var' to assign it again"
+                            .to_string(),
+                    ),
+                });
+            }
+            constructs
+        } else if !self.class_member_visible(&id, property.setter_visibility) {
+            self.report_hidden_setter(member, property.setter_visibility, span);
+            false
+        } else {
+            true
+        };
+        let object = self.peel_indirection_nodes(base_id);
+        let place = self.property_place(object, &id, member, target_span, !compound);
+        Some((place, ty, writable))
+    }
+
+    /// Checks the construction `callee(args)` of an object of the class `id`: a call of the
+    /// class's constructor, the function named like it (D12 of `classes`).
+    pub(super) fn infer_construction(
+        &mut self,
+        id: &NominalId,
+        callee: &Expr,
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> ExpressionId {
+        self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        let constructor = self
+            .classes
+            .get(id)
+            .and_then(|info| info.constructors.first())
+            .cloned();
+        let give_up = |checker: &mut Self| {
+            let children = args
+                .iter()
+                .map(|arg| checker.with_origin(Origin::Value, |c| c.infer_expr(&arg.value)))
+                .collect();
+            checker.error_node(children, span)
+        };
+        let Some(constructor) = constructor else {
+            // A class this file cannot see, or one whose constructors are all hidden from
+            // other files.
+            let visibility = self
+                .classes
+                .get(id)
+                .map_or(Visibility::Private, |info| info.visibility);
+            self.errors.push(TypeError::HiddenMember {
+                member: None,
+                class: id.name.clone(),
+                visibility: if visibility == Visibility::Public {
+                    Visibility::Private
+                } else {
+                    visibility
+                },
+                span: callee.span,
+            });
+            return give_up(self);
+        };
+        if !self.class_member_visible(id, constructor.visibility) {
+            self.errors.push(TypeError::HiddenMember {
+                member: None,
+                class: id.name.clone(),
+                visibility: constructor.visibility,
+                span: callee.span,
+            });
+            return give_up(self);
+        }
+        let SymbolKind::Function {
+            fn_type,
+            param_names,
+            defaults,
+            vararg,
+            ..
+        } = &constructor.symbol.kind
+        else {
+            return give_up(self);
+        };
+        let Type::Fn {
+            params, kinds, ret, ..
+        } = fn_type
+        else {
+            return give_up(self);
+        };
+        let path = DeclarationPath::new(id.module.clone(), id.name.clone());
+        let callee_node = self.add(
+            ExpressionKind::FunctionReference(path),
+            fn_type.clone(),
+            callee.span,
+        );
+        match self.check_call_arguments(params, param_names, defaults, *vararg, args, span) {
+            Err(CheckedArguments(children)) => {
+                let mut all = vec![callee_node];
+                all.extend(children);
+                self.error_node(all, span)
+            }
+            Ok(NormalizedArguments {
+                arguments,
+                evaluation_order,
+            }) => {
+                let parameters = parameter_list(param_names, params);
+                self.build_call_with_context(
+                    callee_node,
+                    arguments,
+                    parameters,
+                    kinds.clone(),
+                    Vec::new(),
+                    evaluation_order,
+                    false,
+                    false,
+                    (**ret).clone(),
+                    span,
+                )
+            }
+        }
+    }
+}
+
+/// Whether the member function `declaration` has the name and the parameters of a member of
+/// `Any`, which it would hide (D16 of `classes`).
+fn hides_member_of_any(declaration: &FunctionDecl) -> bool {
+    match declaration.name.as_str() {
+        "toString" | "hashCode" => declaration.params.is_empty(),
+        "equals" => declaration.params.len() == 1,
+        _ => false,
+    }
+}
+
+/// The name of the member that stands for the backing field of the property `property` in its
+/// accessors, where it is written `field` (D11 of `classes`).
+fn backing_field_member(property: &str) -> String {
+    format!("{}#field", property)
+}
+
+/// The key of the member function `name` in its class's table: a function and a property may
+/// share a name, as in Kotlin, so they do not share a key.
+pub(super) fn function_key(name: &str) -> String {
+    format!("{}()", name)
+}

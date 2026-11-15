@@ -26,6 +26,11 @@ impl TypeChecker {
     /// the file declares or was given, or an extension of a member file on a built-in type
     /// (D13 of `packages-and-imports`).
     pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
+        // A member function or a written accessor of a class, when it is visible here (D9
+        // and D14 of `classes`).
+        if let Type::Class { id, .. } = receiver {
+            return self.class_member_extension(id, name);
+        }
         let key = (ReceiverKey::of(receiver), name.to_string());
         self.members.get(&key)
     }
@@ -75,6 +80,13 @@ impl TypeChecker {
     /// An ambiguous imported type name gives the error type (`E4012` is reported by
     /// [`Self::check_annotation_names`]).
     fn bind_type_name(&self, name: &str) -> Option<Type> {
+        // A class nested in a class around the body being checked, by its own name, or
+        // `Outer.Inner` (D15 of `classes`).
+        if !self.class_scope.is_empty() || name.contains('.') {
+            if let Some(id) = self.class_type_named(name) {
+                return Some(Type::plain_class(id));
+            }
+        }
         if let Some(sym) = self.env.lookup_type(name) {
             // A type this file may not use is reported by `check_annotation_names` (`E4007`);
             // the error type avoids an `E4006` for each use of a value annotated with it,
@@ -282,18 +294,6 @@ impl TypeChecker {
                 self.errors.push(error);
                 None
             }
-            Err(TypeError::UnresolvedSymbol { .. }) if self.outer_receiver_with(name).is_some() => {
-                // Only the innermost receiver is implicit (D4 of `receiver-lambdas`): say which
-                // outer one has the name, computed on this error path only.
-                let (receiver, field) = self.outer_receiver_with(name).expect("checked above");
-                self.errors.push(TypeError::OuterReceiverName {
-                    name: name.to_string(),
-                    receiver,
-                    field,
-                    span,
-                });
-                None
-            }
             Err(TypeError::UnresolvedSymbol { .. })
                 if self.unimported_type_named(name).is_some() =>
             {
@@ -313,23 +313,6 @@ impl TypeChecker {
                 None
             }
         }
-    }
-
-    /// The first receiver of an enclosing extension or lambda, hidden by an inner lambda with a
-    /// receiver, that has a field (`true`) or an extension (`false`) named `name`.
-    fn outer_receiver_with(&self, name: &str) -> Option<(Type, bool)> {
-        self.env.shadowed(THIS).find_map(|symbol| {
-            let SymbolKind::Variable { ty, .. } = &symbol.kind else {
-                return None;
-            };
-            let receiver = peel_references(ty).clone();
-            if self.has_field(&receiver, name) {
-                return Some((receiver, true));
-            }
-            let extension = self.has_member_function(&receiver, name)
-                || !matches!(self.find_extension(&receiver, name), ExtensionLookup::None);
-            extension.then_some((receiver, false))
-        })
     }
 
     /// Records every struct and enum `ty` names, so the help of an `E4001` can name the import
@@ -448,7 +431,9 @@ impl TypeChecker {
     fn visibility_error(&self, sym: &Symbol, span: Span) -> Option<TypeError> {
         if sym.visibility() == Visibility::Internal {
             let module = match &sym.kind {
-                SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => Some(&id.module),
+                SymbolKind::Struct { id, .. }
+                | SymbolKind::Enum { id, .. }
+                | SymbolKind::Class { id, .. } => Some(&id.module),
                 SymbolKind::Function { module, .. } => Some(module),
                 SymbolKind::Variable { module, .. } => module.as_ref(),
             };
@@ -718,7 +703,7 @@ impl TypeChecker {
             return self.error_node(Vec::new(), span);
         }
         match &sym.kind {
-            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => {
+            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => {
                 self.errors.push(TypeError::TypeNameAsValue {
                     name: name.to_string(),
                     span,
@@ -787,11 +772,36 @@ impl TypeChecker {
         if self.env.resolves_to_local(name) {
             return None;
         }
-        let receiver = self.current_receiver()?;
-        // An extension property of the receiver reads like a field (D6 of
-        // `core-library-in-prism`).
-        (self.has_field(&receiver, name) || self.names_extension_property(&receiver, name))
-            .then(|| this_member(name, expr.span))
+        // In an accessor of a class's property, `field` is the backing field (D11 of
+        // `classes`).
+        if name == "field" && self.current_receiver().is_some() {
+            if let Some(member) = self.backing_field_name() {
+                return Some(this_member(&member, expr.span));
+            }
+        }
+        // Every enclosing receiver is tried, innermost first (D10 of `classes`). An extension
+        // property of a receiver reads like a field (D6 of `core-library-in-prism`). A name
+        // that no field, member or extension has is looked for on none: the usual case of a
+        // name nested in receivers costs one probe.
+        if !self.receiver_names.contains(name.as_str()) {
+            return None;
+        }
+        self.receiver_types()
+            .enumerate()
+            .find_map(|(position, receiver)| {
+                (self.has_field(receiver, name) || self.names_extension_property(receiver, name))
+                    .then(|| receiver_member(position, name, expr.span))
+            })
+    }
+
+    /// The types of the receivers in scope, innermost first, references peeled.
+    fn receiver_types(&self) -> impl Iterator<Item = &Type> + '_ {
+        self.env
+            .receivers()
+            .filter_map(|symbol| match &symbol.kind {
+                SymbolKind::Variable { ty, .. } => Some(peel_references(ty)),
+                _ => None,
+            })
     }
 
     /// In an extension body, the member access `this.name` that the callee `name` of a call
@@ -807,16 +817,21 @@ impl TypeChecker {
         if self.env.resolves_to_local(name) {
             return None;
         }
-        let receiver = self.current_receiver()?;
         // An intrinsic member wins over declared extensions (D7 of `standard-library`), so a
-        // bare call of one in an extension on its receiver type is a call on `this` too.
-        if self.has_member_function(&receiver, name) {
-            return Some(this_member(name, callee.span));
+        // bare call of one in an extension on its receiver type is a call on `this` too. The
+        // first enclosing receiver that has the name is the one called (D10 of `classes`).
+        // A name that no member and no extension has is a call of none: the usual case of
+        // a call nested in receivers (`Column { Row { Text("...") } }`) costs one probe.
+        if !self.receiver_names.contains(name.as_str()) {
+            return None;
         }
-        match self.find_extension(&receiver, name) {
-            ExtensionLookup::None => None,
-            _ => Some(this_member(name, callee.span)),
-        }
+        self.receiver_types()
+            .enumerate()
+            .find_map(|(position, receiver)| {
+                let found = self.has_member_function(receiver, name)
+                    || !matches!(self.find_extension(receiver, name), ExtensionLookup::None);
+                found.then(|| receiver_member(position, name, callee.span))
+            })
     }
 
     /// The receiver type `T` of the extension whose body is being checked, where `this` is a
@@ -836,6 +851,26 @@ pub(super) fn binding_name(expr: &Expr) -> Option<&str> {
         ExprKind::This => Some(THIS),
         _ => None,
     }
+}
+
+/// `receiver.member` for the receiver at `position` among those in scope, innermost first:
+/// `this.member` for the innermost, and the enclosing receiver's own binding for another
+/// (D10 of `classes`).
+fn receiver_member(position: usize, member: &str, span: Span) -> Expr {
+    if position == 0 {
+        return this_member(member, span);
+    }
+    Expr::new(
+        ExprKind::MemberAccess {
+            target: Box::new(Expr::new(
+                ExprKind::Ident(crate::scope::receiver_name(position)),
+                span,
+            )),
+            member: member.to_string(),
+            is_safe_nav: false,
+        },
+        span,
+    )
 }
 
 /// `this.member`, the member access an implicit `this` stands for (D5 of `extension-methods`).

@@ -167,6 +167,13 @@ pub struct WatchSession {
     resume_receiver: Arc<Mutex<Receiver<()>>>,
     /// Called each time the program stops ([`run_watch_with`]).
     on_program_end: Option<ProgramEndHook>,
+    /// Whether the next start of `main` says nothing of running it again: the lines of a
+    /// layout change already did.
+    quiet_start: bool,
+    /// Whether the session asked the running program to end because a reload changes the
+    /// layout of a class (D20 of `classes`), with the lines that say so: when the run ends,
+    /// `main` runs again in a fresh program.
+    restart: Option<String>,
 }
 
 impl WatchSession {
@@ -201,6 +208,8 @@ impl WatchSession {
             resume,
             resume_receiver: Arc::new(Mutex::new(resume_receiver)),
             on_program_end: None,
+            quiet_start: false,
+            restart: None,
         }
     }
 
@@ -432,8 +441,11 @@ impl WatchSession {
                 &self.options,
             );
         }
+        let quiet = std::mem::take(&mut self.quiet_start);
         if !first {
-            eprintln!("watch: running main again");
+            if !quiet {
+                eprintln!("watch: running main again");
+            }
             // A later run's first frame is timed from this run's start (D7 of
             // `reactive-app-verification`).
             if self.options.frame_stats {
@@ -512,6 +524,29 @@ impl WatchSession {
                 return ReloadOutcome::Failed;
             }
         };
+        // A reload that lays out the objects of a class otherwise is not applied: the
+        // program holds objects of the old layout, which the new code would read at the new
+        // offsets. The program ends at its next reload point or call, and `main` runs again
+        // in a fresh program (D20 of `classes`).
+        if !prepared.changed_layouts.is_empty() {
+            let message: String = prepared
+                .changed_layouts
+                .iter()
+                .map(|class| {
+                    format!(
+                        "reload: the layout of {} changed; running main again\n",
+                        class
+                    )
+                })
+                .collect();
+            let program = self.program.as_mut().expect("a program runs");
+            // Its module is freed: none of its code ever runs.
+            drop(program.live_mut().hold(prepared));
+            program.live_mut().settle(false);
+            self.restart = Some(message.clone());
+            reload::request(PendingReload::restart(message));
+            return ReloadOutcome::Requested;
+        }
         timings.detect = started.saturating_duration_since(detected);
         let mut message = self.applied_message(&build, &prepared.splits, &prepared.renames);
         let units = prepared.unit_names();
@@ -656,6 +691,20 @@ impl WatchSession {
     pub fn program_ended(&mut self, status: i32, stopped: bool) {
         if let Some(on_program_end) = &self.on_program_end {
             on_program_end();
+        }
+        // The run ended because a reload changes the layout of a class: `main` runs again
+        // in a fresh program, with the new code (D20 of `classes`). A program that ended by
+        // itself before it reached a reload point is told nothing: the session says why
+        // `main` runs again.
+        if let Some(message) = self.restart.take() {
+            self.running = false;
+            self.line_target.store(0, Ordering::SeqCst);
+            if reload::withdraw().is_some() {
+                eprint!("{}", message);
+            }
+            self.quiet_start = true;
+            self.start();
+            return;
         }
         self.running = false;
         self.status = Some(status);

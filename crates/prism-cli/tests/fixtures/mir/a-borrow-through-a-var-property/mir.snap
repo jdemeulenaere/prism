@@ -1,0 +1,88 @@
+module main
+fun main::Todo(_1: String, _2: Int): Rc<Todo> @2:1
+  local _0: Rc<Todo> (return)
+  local _1 title: String (argument)
+  local _2 #location: Int (argument)
+  local _3 this: Rc<Todo> (user)
+  local _4: String? (temporary)
+  bb0:
+    storage_live _3 @2:7
+    _3 = call builtin object(Todo) -> bb1 @2:7
+  bb1:
+    storage_live _4 @2:12
+    _4 = wrap move _1 @2:12
+    (*_3).title = move _4 @2:12
+    storage_dead _4 @2:12
+    _0 = move _3 @2:7
+    drop _3 -> bb2 @2:1
+  bb2:
+    storage_dead _3 @2:1
+    drop _1 -> bb3 @2:1
+  bb3:
+    return @2:1
+fun main::Holder(_1: Rc<Todo>, _2: Int): Rc<Holder> @4:1
+  local _0: Rc<Holder> (return)
+  local _1 current: Rc<Todo> (argument)
+  local _2 #location: Int (argument)
+  local _3 this: Rc<Holder> (user)
+  local _4: Rc<Todo>? (temporary)
+  local _5: Rc<Todo> (temporary)
+  bb0:
+    storage_live _3 @4:7
+    _3 = call builtin object(Holder) -> bb1 @4:7
+  bb1:
+    storage_live _4 @4:14
+    storage_live _5 @4:14
+    _5 = share _1 @4:14
+    _4 = wrap move _5 @4:14
+    (*_3).current = move _4 @4:14
+    storage_dead _5 @4:14
+    storage_dead _4 @4:14
+    _0 = move _3 @4:7
+    drop _3 -> bb2 @4:1
+  bb2:
+    storage_dead _3 @4:1
+    drop _1 -> bb3 @4:1
+  bb3:
+    return @4:1
+fun main::show(_1: &String): Unit @6:1
+  local _0: Unit (return)
+  local _1 s: &String (argument)
+  bb0:
+    _0 = const () @6:22
+    return @6:1
+fun main::f(_1: Rc<Holder>): Unit @8:1
+  local _0: Unit (return)
+  local _1 h: Rc<Holder> (argument)
+  local _2: Unit (temporary)
+  local _3: &String (temporary)
+  local _4: Rc<Todo> (temporary)
+  local _5: Int (access record)
+  local _6: Int (access record)
+  bb0:
+    _5 = const -1 @8:1
+    _6 = const -1 @8:1
+    storage_live _2 @9:5
+    storage_live _3 @9:10
+    storage_live _4 @9:10
+    check initialized (*_1).current /* current of main::Holder */ @9:10
+    _5 = access begin shared (*_1).current @9:10
+    _4 = share ((*_1).current as payload) @9:10
+    access end _5 @9:10
+    _5 = const -1 @9:10
+    check initialized (*_4).title /* title of main::Todo */ @9:10
+    _3 = &((*_4).title as payload) (argument) @9:10
+    _6 = access begin shared (*_4).title for _3 @9:10
+    _2 = call main::show(move _3) -> bb1 @9:5
+  bb1:
+    access end _6 @9:5
+    _6 = const -1 @9:5
+    drop _4 -> bb2 @9:5
+  bb2:
+    storage_dead _4 @9:5
+    storage_dead _3 @9:5
+    storage_dead _2 @9:5
+    _0 = const () @8:18
+    drop _1 -> bb3 @8:1
+  bb3:
+    return @8:1

@@ -1,0 +1,2 @@
+// expect: E2001
+data class P(val x: Int)

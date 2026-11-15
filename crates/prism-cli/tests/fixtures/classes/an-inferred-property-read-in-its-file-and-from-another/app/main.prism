@@ -1,0 +1,14 @@
+// expect: E4043
+// entry: app/main.prism
+package app
+
+import /prism/core
+import model
+
+fun main() {
+    val m = Model()
+    println(size(m))
+    println(m.count)
+    println(m.items.size)
+    println(m.total())
+}

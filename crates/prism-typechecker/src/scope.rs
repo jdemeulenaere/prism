@@ -63,6 +63,13 @@ pub enum SymbolKind {
         visibility: Visibility,
         defining_package: Option<String>,
     },
+    /// Class declaration (D2 of `classes`). Its members and constructors live in the
+    /// checker's class table under `id`; the name is a type, and its constructor as a callee.
+    Class {
+        id: NominalId,
+        visibility: Visibility,
+        defining_package: Option<String>,
+    },
 }
 
 /// A resolved symbol with its type, definition span, and mutability/visibility attributes.
@@ -189,6 +196,23 @@ impl Symbol {
         Self {
             name: id.name.clone(),
             kind: SymbolKind::Enum {
+                id,
+                visibility,
+                defining_package,
+            },
+            span,
+        }
+    }
+
+    pub fn class_decl(
+        id: NominalId,
+        visibility: Visibility,
+        defining_package: Option<String>,
+        span: Span,
+    ) -> Self {
+        Self {
+            name: id.name.clone(),
+            kind: SymbolKind::Class {
                 id,
                 visibility,
                 defining_package,
@@ -368,7 +392,7 @@ impl Symbol {
         match &mut self.kind {
             SymbolKind::Variable { module, .. } => *module = Some(defining_module.into()),
             SymbolKind::Function { module, .. } => *module = defining_module.into(),
-            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => {}
+            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => {}
         }
         self
     }
@@ -379,6 +403,7 @@ impl Symbol {
             SymbolKind::Function { visibility, .. } => *visibility,
             SymbolKind::Struct { visibility, .. } => *visibility,
             SymbolKind::Enum { visibility, .. } => *visibility,
+            SymbolKind::Class { visibility, .. } => *visibility,
         }
     }
 
@@ -395,6 +420,9 @@ impl Symbol {
             } => defining_package.as_deref(),
             SymbolKind::Enum {
                 defining_package, ..
+            }
+            | SymbolKind::Class {
+                defining_package, ..
             } => defining_package.as_deref(),
         }
     }
@@ -405,6 +433,7 @@ impl Symbol {
             SymbolKind::Function { fn_type, .. } => fn_type.clone(),
             SymbolKind::Struct { id, .. } => Type::plain_struct(id.clone()),
             SymbolKind::Enum { id, .. } => Type::plain_enum(id.clone()),
+            SymbolKind::Class { id, .. } => Type::plain_class(id.clone()),
         }
     }
 }
@@ -903,17 +932,24 @@ impl ScopeStack {
 
     /// The visible bindings of `name`, innermost first, with their levels.
     fn visible(&self, name: &str) -> impl Iterator<Item = &(usize, Symbol)> {
+        // An enclosing receiver is named by its position: `this#1` is the binding of `this`
+        // that the innermost one shadows (D10 of `classes`). No source spells such a name.
+        let (name, outer) = match name.strip_prefix(OUTER_RECEIVER_PREFIX) {
+            Some(position) => (RECEIVER, position.parse().unwrap_or(0)),
+            None => (name, 0),
+        };
         self.bindings
             .get(name)
             .into_iter()
             .flat_map(|bindings| bindings.iter().rev())
             .filter(|(level, _)| self.is_visible(*level))
+            .skip(outer)
     }
 
-    /// The visible bindings of `name` that an inner binding of it shadows, innermost first: the
-    /// receivers of enclosing extensions and lambdas, for `this` (D4 of `receiver-lambdas`).
-    pub fn shadowed(&self, name: &str) -> impl Iterator<Item = &Symbol> {
-        self.visible(name).skip(1).map(|(_, symbol)| symbol)
+    /// The receivers in scope, innermost first: the bindings of `this` of the enclosing
+    /// lambdas with a receiver, extension or class member (D10 of `classes`).
+    pub fn receivers(&self) -> impl Iterator<Item = &Symbol> {
+        self.visible(RECEIVER).map(|(_, symbol)| symbol)
     }
 
     /// Defines a symbol in the current (innermost) scope level.
@@ -1227,7 +1263,7 @@ fn value_meanings(candidates: &mut Vec<&(String, Symbol)>) {
     let rank = |symbol: &Symbol| match symbol.kind {
         SymbolKind::Variable { .. } => 0,
         SymbolKind::Function { .. } => 1,
-        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => 2,
+        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => 2,
     };
     let mut kept: Vec<&(String, Symbol)> = Vec::with_capacity(candidates.len());
     for candidate in candidates.iter() {
@@ -1243,11 +1279,23 @@ fn value_meanings(candidates: &mut Vec<&(String, Symbol)>) {
     *candidates = kept;
 }
 
-/// Whether `symbol` declares a nominal type (a struct or an enum).
+/// The name every receiver is bound under.
+const RECEIVER: &str = "this";
+
+/// The prefix of the name of an enclosing receiver, followed by its position among the
+/// receivers in scope, innermost first: `this#1` is the one the innermost receiver shadows.
+pub const OUTER_RECEIVER_PREFIX: &str = "this#";
+
+/// The name of the receiver at `position` among the receivers in scope, innermost first.
+pub fn receiver_name(position: usize) -> String {
+    format!("{}{}", OUTER_RECEIVER_PREFIX, position)
+}
+
+/// Whether `symbol` declares a nominal type (a struct, an enum or a class).
 pub fn is_type_symbol(symbol: &Symbol) -> bool {
     matches!(
         symbol.kind,
-        SymbolKind::Struct { .. } | SymbolKind::Enum { .. }
+        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. }
     )
 }
 
@@ -1630,7 +1678,9 @@ mod tests {
         match &symbol.kind {
             SymbolKind::Function { module, .. } => module,
             SymbolKind::Variable { module, .. } => module.as_deref().unwrap_or(""),
-            SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => &id.module,
+            SymbolKind::Struct { id, .. }
+            | SymbolKind::Enum { id, .. }
+            | SymbolKind::Class { id, .. } => &id.module,
         }
     }
 

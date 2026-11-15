@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Registry {
+    var last: Node? = null
+}
+
+class Node(val id: Int, registry: Registry) {
+    init {
+        registry.last = this
+    }
+}
+
+fun main() {
+    val r = Registry()
+    val n = Node(4, r)
+    println(r.last == n)
+    println(r.last?.id ?: 0)
+}

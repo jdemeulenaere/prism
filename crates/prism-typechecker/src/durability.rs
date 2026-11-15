@@ -583,8 +583,18 @@ impl Walk<'_> {
 
     /// How the place `id` outlives a composable it is lent to: durable, through a share, moved
     /// when `whole` and it is a temporary or a whole owned local of the current context, or
-    /// rejected.
+    /// rejected. A place that holds a class value is never rejected and never moved from:
+    /// when it is not durable, the composition keeps another reference to the object (D22 of
+    /// `classes`), a share moved into it.
     fn place(&self, id: ExpressionId, whole: bool) -> Outlives {
+        let outlives = self.place_of(id, whole);
+        if whole && self.ty(id).is_class_value() && !matches!(outlives, Outlives::Durable) {
+            return Outlives::Moved;
+        }
+        outlives
+    }
+
+    fn place_of(&self, id: ExpressionId, whole: bool) -> Outlives {
         if whole {
             match self.kind(id) {
                 ExpressionKind::Temporary { .. } => return Outlives::Moved,
@@ -637,12 +647,19 @@ impl Walk<'_> {
                     steps.push((None, None));
                     current = *place;
                 }
+                // The value of a property stored in checked form is the payload of its
+                // storage (D13 of `classes`).
+                ExpressionKind::PropertyPayload { storage, .. } => {
+                    steps.push((None, None));
+                    current = *storage;
+                }
                 ExpressionKind::Deref { pointer } => match self.ty(*pointer) {
                     Type::Heap(_) => {
                         steps.push((None, None));
                         current = *pointer;
                     }
-                    Type::Rc(_) => {
+                    // An object is reached like the contents of a share (D4 of `classes`).
+                    Type::Rc(_) | Type::Class { .. } => {
                         steps.push((None, Some(*pointer)));
                         current = *pointer;
                     }
@@ -923,7 +940,21 @@ impl Walk<'_> {
             };
             let value = *value;
             if composable_call && is_shared_reference(&parameter) {
-                let keep = match self.argument(value) {
+                // A reference to a place that holds a class value is never rejected: when the
+                // place is not durable, the composition keeps another reference to the
+                // object read through it (D22 of `classes`).
+                let outlives = match self.argument(value) {
+                    Outlives::Rejected(_)
+                        if matches!(
+                            self.ty(value),
+                            Type::Reference { inner, .. } if inner.is_class_value()
+                        ) =>
+                    {
+                        Outlives::Moved
+                    }
+                    outlives => outlives,
+                };
+                let keep = match outlives {
                     Outlives::Durable => ArgumentKeep::Durable,
                     Outlives::Share(at) => ArgumentKeep::Share { at },
                     Outlives::Moved => {
@@ -945,7 +976,15 @@ impl Walk<'_> {
                                 );
                             }
                         }
-                        self.record_moved_local(value);
+                        // A class value is not moved from its place: the composition is
+                        // given another reference (D22 of `classes`).
+                        let shared = matches!(
+                            self.ty(value),
+                            Type::Reference { inner, .. } if inner.is_class_value()
+                        );
+                        if !shared {
+                            self.record_moved_local(value);
+                        }
                         ArgumentKeep::Moved
                     }
                     Outlives::Rejected(step) => {

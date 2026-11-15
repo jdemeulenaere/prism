@@ -3,6 +3,7 @@
 //! Conforms strictly to the architectural invariants documented in `openspec/specs/system-invariants/spec.md`
 //! and syntax specifications in `openspec/specs/syntax/spec.md`.
 
+pub mod class;
 pub mod decl;
 pub mod defaults;
 pub mod expr;
@@ -11,6 +12,7 @@ pub mod span;
 pub mod statement;
 pub mod types;
 
+pub use class::*;
 pub use decl::*;
 pub use defaults::*;
 pub use expr::*;

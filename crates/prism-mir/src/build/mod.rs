@@ -43,6 +43,15 @@ pub const CALLER_LOCATION: &str = "#location";
 /// by its default generators in parameter order and each body by the closures lowered inside it
 /// (D3).
 pub fn lower_file(file: &TypedFile) -> MirFile {
+    // From here on a class value is the share of its contents (D2 of `classes`): a file that
+    // knows a class is lowered from a copy of its tree with every class type replaced.
+    let lowered;
+    let file = if file.types.has_classes() {
+        lowered = file.with_lowered_classes();
+        &lowered
+    } else {
+        file
+    };
     let types = mir_type_table(&file.types);
     let mut bodies = BodySlots::default();
     for item in &file.items {
@@ -57,7 +66,8 @@ pub fn lower_file(file: &TypedFile) -> MirFile {
                     lower_function(file, &types, &mut bodies, &constructor);
                 }
             }
-            Item::Enum(_) => {}
+            // A class's constructors, members and accessors are function items.
+            Item::Enum(_) | Item::Class(_) => {}
         }
     }
     // The externals the file declares, with their signatures, which the backend checks
@@ -142,13 +152,25 @@ fn lower_function(
         // A function annotated `@TrackCaller` receives its call's location last (D6 of
         // `library-state`).
         if file.tracked.contains(&function.path) {
-            builder.add_argument(
+            let location = builder.add_argument(
                 Type::Int,
                 Some(CALLER_LOCATION.to_string()),
                 None,
                 function.span,
             );
-            builder.caller_location = true;
+            // A constructor of a class receives its call's location for one use, the creation
+            // site of the object it makes (D12 of `classes`): its errors and the calls it
+            // makes are located where they are written, in the class.
+            if function.receiver.is_none()
+                && types.is_class(&prism_typed_tree::NominalId::new(
+                    function.path.module.clone(),
+                    function.path.name.clone(),
+                ))
+            {
+                builder.creation_site = Some(location);
+            } else {
+                builder.caller_location = true;
+            }
         }
         builder.lower_value(value);
         let body = builder.finish();
@@ -318,6 +340,9 @@ pub(crate) struct Builder<'a> {
     explicit_groups: bool,
     /// Whether the body's last argument is its call's location (D6 of `library-state`).
     caller_location: bool,
+    /// In a constructor of a class, the argument holding its call's location, which the
+    /// object it allocates is created at (D12 of `classes`).
+    creation_site: Option<LocalId>,
     span: Span,
     locals: Arena<LocalId, LocalDeclaration>,
     argument_count: usize,
@@ -401,6 +426,7 @@ impl<'a> Builder<'a> {
             is_compose: false,
             explicit_groups: false,
             caller_location: false,
+            creation_site: None,
             span,
             locals: Arena::new(),
             argument_count: 0,

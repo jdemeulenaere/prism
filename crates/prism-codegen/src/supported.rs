@@ -172,12 +172,19 @@ fn classify_at(
         | Type::Unit
         | Type::Nothing
         | Type::Any => None,
+        // A class value is a reference to an object, whatever the object holds (D2 of
+        // `classes`).
+        Type::Class { .. } => None,
         // A reference and a nullable are named by what they hold.
         Type::Reference { inner, .. } | Type::Nullable(inner) => {
             classify_at(inner, types, boxed, depth + 1)
         }
         // A box is named by its contents (D3 of `heap-boxes`), and a list by its elements (D13
         // of `collections`), each looked into once.
+        // An object of a class is reached by a reference, whatever it holds (D2 of
+        // `classes`): its contents are the business of the constructor that stores them, in
+        // the class's own unit, so a use of the class does not cost its properties.
+        Type::Rc(inner) if types.is_class_contents(inner) => None,
         Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
             // Only a struct or an enum can reach itself again; remembering any other contents
             // would copy a nested type at each of its levels.
@@ -295,7 +302,9 @@ impl BodyChecker<'_> {
             StatementKind::Assign(place, rvalue) => {
                 self.place(place).or_else(|| self.rvalue(place, rvalue))
             }
-            StatementKind::Read(place) | StatementKind::KeepShare(place) => self.place(place),
+            StatementKind::Read(place)
+            | StatementKind::KeepShare(place)
+            | StatementKind::CheckInitialized { place, .. } => self.place(place),
             StatementKind::Destructure { source, parts, .. } => {
                 self.place(&Place::local(*source)).or_else(|| {
                     parts
@@ -326,7 +335,9 @@ impl BodyChecker<'_> {
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                 self.operand(left).or_else(|| self.operand(right))
             }
-            Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) => self.place(place),
+            Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+                self.place(place)
+            }
             Rvalue::Aggregate(kind, operands) => self
                 .classify(&kind.ty())
                 .or_else(|| operands.iter().find_map(|operand| self.operand(operand))),

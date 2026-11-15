@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+class Todo(val id: Int)
+
+@Composable
+fun Row(todo: Todo) {
+    println(todo.id)
+}
+
+@Composable
+fun Ref(todo: &Todo) {
+    println(todo.id + 10)
+}
+
+fun main() {
+    val c = composition {
+        val t = Todo(1)
+        Row(t)
+        Ref(t)
+        Row(t)
+    }
+}

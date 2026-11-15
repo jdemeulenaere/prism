@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+class Todo(val id: Int)
+
+struct Row {
+    val todo: Todo
+}
+
+val First: Todo = Todo(1)
+
+fun main() {
+    val r = Row(Todo(2))
+    val xs = listOf(Todo(3))
+    val a = r.todo
+    val b = xs[0]
+    val ref: &Todo = &a
+    val c: Todo = ref
+    val d = First
+    println(a.id + b.id + c.id + d.id)
+}

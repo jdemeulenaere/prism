@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+// events: session.events
+// headless: 480x640
+// entry: app/main.prism
+// `examples/apps/todo` with its model as classes: the same screen, and the same groups
+// recomposed by the same events.
+package app
+
+import /prism/compose/ui
+import screen
+
+fun main() {
+    runApp(title = "Todo", width = 480, height = 640) { TodoApp() }
+}

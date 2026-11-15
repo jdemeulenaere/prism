@@ -1,0 +1,38 @@
+class TodoItem(val id: Int, val title: String, initialDone: Boolean = false) {
+    var done = mutableStateOf(initialDone)
+}
+
+class TodoViewModel {
+    private val _todos = mutableStateListOf<TodoItem>()
+    val todos: List<TodoItem> get() = _todos
+
+    var filter = mutableStateOf(TodoFilter.All)
+        private set
+
+    val visibleTodos: List<TodoItem> get() = _todos.filter { filter.shows(it) }
+    val itemsLeft: Int get() = _todos.count { !it.done }
+
+    private var nextId = 1
+
+    fun add(title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        _todos.add(TodoItem(nextId++, trimmed))
+    }
+
+    fun toggle(item: TodoItem) {
+        item.done = !item.done
+    }
+
+    fun remove(item: TodoItem) {
+        _todos.remove(item)
+    }
+
+    fun clearCompleted() {
+        _todos.removeAll { it.done }
+    }
+
+    fun select(filter: TodoFilter) {
+        this.filter = filter
+    }
+}

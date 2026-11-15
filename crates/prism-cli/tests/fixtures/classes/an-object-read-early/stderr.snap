@@ -1,0 +1,2 @@
+panic: uninitialized property: 'pet' of main::Owner was read before it was initialized
+  at main.prism:9:22

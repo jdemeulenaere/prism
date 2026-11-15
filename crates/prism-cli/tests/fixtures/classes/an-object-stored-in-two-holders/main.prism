@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Todo(val id: Int) {
+    var done: Boolean = false
+}
+
+class Holder(val first: Todo, var current: Todo)
+
+fun main() {
+    val t = Todo(1)
+    val h = Holder(t, t)
+    h.current.done = true
+    println(h.first.done)
+    h.current = Todo(2)
+    println(h.first.id)
+    println(h.current.id)
+}

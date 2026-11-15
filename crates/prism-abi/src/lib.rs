@@ -7,6 +7,7 @@
 //! - Computes deterministic BLAKE3 ABI and interface hashes for compilation avoidance.
 
 pub mod abi_type;
+pub mod class;
 pub mod error;
 pub mod hasher;
 pub mod signature;
@@ -14,6 +15,9 @@ pub mod signature;
 pub use abi_type::{
     no_imports, receiver_constructor, AbiType, AbiTypeParameter, NameBinder, NominalHeader,
     NominalKind, PrimKind,
+};
+pub use class::{
+    class_header, declared_classes, literal_type_name, AbiClass, AbiMember, AbiProperty,
 };
 pub use error::AbiError;
 pub use hasher::{ContentHash, DeterministicHasher};

@@ -1,0 +1,7 @@
+package lib
+
+public class Todo(val id: Int)
+
+public class Other
+
+public fun make(): Any = Todo(5)

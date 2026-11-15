@@ -1,0 +1,6 @@
+// expect: ok
+class Todo(var title: String)
+
+class Holder(var current: Todo, val first: Todo)
+
+fun f(h: Holder): Int = h.current.title.length + h.first.title.length

@@ -1,0 +1,24 @@
+module main
+class main::Todo @2:1
+  property 0 val id: Int
+public fun main::Todo(id: Int): Todo @2:1
+  local %0 id: Int (parameter)
+  local %1 this: Todo (val)
+  block: Todo @2:1
+    let %1 this @2:7
+      call builtin object: Todo @2:7
+    initialize @2:12
+      target: field 0 id: Int @2:12
+        deref: Todo @2:12
+          local %1 this: Todo @2:12
+      value: copy: Int @2:12
+        local %0 id: Int @2:12
+    tail: move: Todo @2:7
+      local %1 this: Todo @2:7
+fun main::f(t: Todo?): Todo @4:1
+  local %0 t: Todo? (parameter)
+  elvis: Todo @4:25
+    nullable: share: Todo? @4:25
+      local %0 t: Todo? @4:25
+    fallback: call main::Todo: Todo @4:30
+      argument id: literal 0: Int @4:35

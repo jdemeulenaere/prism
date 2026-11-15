@@ -1,0 +1,6 @@
+package lib
+
+// The class of class_reads.prism, declared in another file than the loop that reads it.
+public class Counter(val n: Int) {
+    private val pad: Int = 0
+}

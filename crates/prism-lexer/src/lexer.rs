@@ -193,7 +193,13 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 if self.peek_byte() == b'=' {
                     self.bump();
-                    TokenKind::EqEq
+                    // `===` is one token (D1 of `classes`).
+                    if self.peek_byte() == b'=' {
+                        self.bump();
+                        TokenKind::EqEqEq
+                    } else {
+                        TokenKind::EqEq
+                    }
                 } else {
                     TokenKind::Eq
                 }
@@ -202,7 +208,12 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 if self.peek_byte() == b'=' {
                     self.bump();
-                    TokenKind::BangEq
+                    if self.peek_byte() == b'=' {
+                        self.bump();
+                        TokenKind::BangEqEq
+                    } else {
+                        TokenKind::BangEq
+                    }
                 } else if self.at_not_in() {
                     // `!in` is one token unless `in` starts a longer name (`!inside`).
                     self.bump();

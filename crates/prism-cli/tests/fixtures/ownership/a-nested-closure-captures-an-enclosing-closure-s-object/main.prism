@@ -1,0 +1,10 @@
+// expect: ok
+class Counter {
+    var count: Int = 0
+}
+
+fun store(f: escaping () -> Unit): Int = 1
+
+fun run(f: () -> Int): Int = f()
+
+fun f(c: Counter): Int = run { store { c.count += 1 } }

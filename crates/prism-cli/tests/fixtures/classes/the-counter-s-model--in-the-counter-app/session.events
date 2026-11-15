@@ -1,0 +1,11 @@
+# classes: "The counter's model", in the counter app. Three clicks count to three, Reset
+# sets the count back, and each click recomposes what it does in `examples/apps/counter`.
+dump recompositions
+click "Count: 0"
+click "Count: 1"
+click "Count: 2"
+dump
+dump recompositions
+click "Reset"
+dump
+dump recompositions

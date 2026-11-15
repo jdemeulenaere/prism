@@ -1,0 +1,9 @@
+class Pair(val a: Int, val b: Int) {
+    var total: Int = 0
+    init {
+        total = 1
+    }
+    constructor(n: Int) : this(n, n) {
+        println(n)
+    }
+}

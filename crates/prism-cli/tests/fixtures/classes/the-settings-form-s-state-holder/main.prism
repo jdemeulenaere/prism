@@ -1,0 +1,83 @@
+// expect: ok
+// run: 0
+// The state holder of `docs/design/studies/user-code-samples/settings.kt`. What still
+// differs from the Kotlin text is listed in `openspec/changes/classes/design.md`, "Gate 1
+// evidence".
+import /prism/compose/runtime
+import /prism/core
+
+struct SettingsUiState : Clone {
+    val displayName: String = ""
+    val email: String = ""
+    val notifications: Boolean = true
+    val weeklyDigest: Boolean = false
+    val darkTheme: Boolean = false
+}
+
+val SettingsUiState.isValid: Boolean
+    get() = displayName.length > 0 && displayName.length <= 30
+
+class SettingsViewModel {
+    val uiState: MutableState<SettingsUiState> = mutableStateOf(SettingsUiState())
+
+    private val saved: MutableState<SettingsUiState> = mutableStateOf(SettingsUiState())
+
+    val canSave: Boolean
+        get() = uiState.value.isValid && uiState.value != saved.value
+
+    fun onDisplayNameChange(name: String) {
+        val current = uiState.value.clone()
+        uiState.value = SettingsUiState(
+            name,
+            current.email.clone(),
+            current.notifications,
+            current.weeklyDigest,
+            current.darkTheme,
+        )
+    }
+
+    fun onNotificationsChange(enabled: Boolean) {
+        val current = uiState.value.clone()
+        uiState.value = SettingsUiState(
+            current.displayName.clone(),
+            current.email.clone(),
+            enabled,
+            enabled && current.weeklyDigest,
+            current.darkTheme,
+        )
+    }
+
+    fun onDarkThemeChange(enabled: Boolean) {
+        val current = uiState.value.clone()
+        uiState.value = SettingsUiState(
+            current.displayName.clone(),
+            current.email.clone(),
+            current.notifications,
+            current.weeklyDigest,
+            enabled,
+        )
+    }
+
+    fun save() {
+        if (uiState.value.isValid) {
+            saved.value = uiState.value.clone()
+        }
+    }
+
+    fun reset() {
+        uiState.value = SettingsUiState(darkTheme = uiState.value.darkTheme)
+        saved.value = uiState.value.clone()
+    }
+}
+
+fun main() {
+    val viewModel = SettingsViewModel()
+    viewModel.onDisplayNameChange("Ada")
+    println(viewModel.canSave)
+    viewModel.save()
+    println(viewModel.canSave)
+    viewModel.onNotificationsChange(false)
+    println(viewModel.canSave)
+    viewModel.reset()
+    println(viewModel.canSave)
+}

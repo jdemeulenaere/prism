@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Vec(val x: Int) {
+    operator fun plus(other: Vec): Vec = Vec(x + other.x)
+}
+
+fun main() {
+    println((Vec(1) + Vec(2)).x)
+}

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Model {
+    var n: Int = 0
+
+    fun later(): () -> Unit = { n += 1 }
+
+    fun self(): Model = this
+}
+
+fun main() {
+    val m = Model()
+    val f = m.later()
+    f()
+    f()
+    println(m.self().n)
+}

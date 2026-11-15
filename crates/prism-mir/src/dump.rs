@@ -174,6 +174,16 @@ impl MirFile {
                     StatementKind::StorageLive(local) => format!("storage_live _{}", local.0),
                     StatementKind::StorageDead(local) => format!("storage_dead _{}", local.0),
                     StatementKind::Read(place) => format!("read {}", printer.place(place)),
+                    StatementKind::CheckInitialized {
+                        place,
+                        property,
+                        class,
+                    } => format!(
+                        "check initialized {} /* {} of {} */",
+                        printer.place(place),
+                        property,
+                        class
+                    ),
                     StatementKind::Destructure {
                         source,
                         variant,
@@ -379,6 +389,7 @@ impl Printer<'_> {
                 self.operand(right)
             ),
             Rvalue::Discriminant(place) => format!("discriminant {}", self.place(place)),
+            Rvalue::Share(place) => format!("share {}", self.place(place)),
             Rvalue::Aggregate(kind, operands) => {
                 let name = match kind {
                     AggregateKind::Struct { .. } => format!("struct {}", kind.ty().qualified()),
@@ -478,6 +489,28 @@ impl Printer<'_> {
                         format!("{}{}", path, render_type_arguments(type_arguments))
                     }
                     Callee::External(path) => format!("external {}", path),
+                    // The object of a class, named by the class it is of (D12 of
+                    // `classes`).
+                    Callee::Builtin(prism_typed_tree::BuiltinFunction::ObjectAllocate {
+                        zeroed,
+                    }) => {
+                        let class = match destination.try_ty(self.body, self.types) {
+                            Some(Type::Rc(contents)) => contents.to_string(),
+                            _ => "?".to_string(),
+                        };
+                        // Its one operand is the creation site the constructor received,
+                        // which the dump leaves out.
+                        return format!(
+                            "{} = call builtin object({}{}){}",
+                            self.place(destination),
+                            class,
+                            if *zeroed { ", zeroed" } else { "" },
+                            match target {
+                                Some(target) => format!(" -> bb{}", target.0),
+                                None => String::new(),
+                            }
+                        );
+                    }
                     Callee::Builtin(builtin) => format!(
                         "builtin {}{}",
                         builtin.name(),

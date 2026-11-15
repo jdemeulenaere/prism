@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+class Model(var name: String) {
+    var items: List<Int> = listOf(1)
+}
+
+fun main() {
+    val m = Model("ada")
+    println(m.name.length)
+    val copy = m.name.clone()
+    m.name = "grace"
+    m.items.add(2)
+    println("$copy ${m.name} ${m.items.size}")
+}

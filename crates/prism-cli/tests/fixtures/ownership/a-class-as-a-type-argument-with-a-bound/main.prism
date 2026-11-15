@@ -1,0 +1,10 @@
+// expect: E4021
+class Todo(val id: Int)
+
+fun <T : Clone> twice(x: &T): T = x.clone()
+
+fun <T : Copy> same(x: T): T = x
+
+fun a(t: Todo): Todo = twice(t)
+
+fun b(t: Todo): Todo = same(t)

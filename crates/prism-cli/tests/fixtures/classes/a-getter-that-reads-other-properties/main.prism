@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Todos {
+    var done: Int = 0
+    var total: Int = 0
+    val left: Int
+        get() = total - done
+    val isEmpty: Boolean
+        get() {
+            return total == 0
+        }
+}
+
+fun main() {
+    val t = Todos()
+    println(t.isEmpty)
+    t.total = 3
+    t.done = 1
+    println(t.left)
+}

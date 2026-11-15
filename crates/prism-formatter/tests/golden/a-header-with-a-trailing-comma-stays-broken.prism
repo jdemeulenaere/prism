@@ -1,0 +1,7 @@
+class Todo(
+    val id: Int,
+    var title: String,
+    initialDone: Boolean = false,
+) {
+    var done: Boolean = initialDone
+}

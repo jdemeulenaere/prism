@@ -243,6 +243,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             match kind {
                 NominalKind::Struct => Type::Struct { id, arguments },
                 NominalKind::Enum => Type::Enum { id, arguments },
+                NominalKind::Class => Type::Class { id, arguments },
             }
         }
         AbiType::Range => Type::plain_struct(NominalId::builtin_range()),
@@ -366,6 +367,48 @@ fn same_modulo_errors(a: &Type, b: &Type) -> bool {
     }
 }
 
+/// The contents of a class as a file that does not declare it sees them (D18 of `classes`):
+/// one field per property of the class's entry that is reached in place (a default accessor
+/// and a written type), in the entry's order, each of its storage type, with the class record
+/// that says which are checked. The fields' positions are not the object's: such a file
+/// reaches each through an offset cell, by the property's name.
+pub fn class_contents_from_abi(
+    class: &prism_abi::AbiClass,
+) -> (Vec<(String, bool, Type)>, prism_typed_tree::ClassDef) {
+    let mut fields = Vec::new();
+    let mut checked = Vec::new();
+    for property in &class.properties {
+        if !property.is_stored_for_importers() {
+            continue;
+        }
+        let Some(ty) = &property.ty else {
+            continue;
+        };
+        let ty = type_from_abi(ty, &[]);
+        checked.push(ty.is_checked_property());
+        fields.push((
+            property.name.clone(),
+            property.is_var,
+            ty.property_storage(),
+        ));
+    }
+    let class = prism_typed_tree::ClassDef {
+        checked,
+        imported: true,
+    };
+    (fields, class)
+}
+
+/// The class record of a definition an ABI records, when it is a class's.
+pub fn class_definition_from_abi(
+    definition: &AbiTypeDefinition,
+) -> Option<prism_typed_tree::ClassDef> {
+    match &definition.members {
+        AbiTypeMembers::Class(class) => Some(class_contents_from_abi(class).1),
+        _ => None,
+    }
+}
+
 /// The type-table entry of a struct or enum definition an ABI records: its id, its definition
 /// and its marker, as an importer records them ([`crate::TypeChecker::ingest_file_abi`]) and as
 /// the program-wide table of instance units is built from Phase 1a definitions (D13 of
@@ -390,6 +433,12 @@ pub fn type_definition_from_abi(
                 .iter()
                 .map(|(name, payloads)| (name.clone(), payloads.iter().map(convert).collect()))
                 .collect(),
+        },
+        // What another file sees of a class's contents (D18 of `classes`): the stored
+        // properties its entry gives, in the entry's order.
+        AbiTypeMembers::Class(class) => TypeDef::Struct {
+            parameters: Vec::new(),
+            fields: class_contents_from_abi(class).0,
         },
     };
     let marker = NominalMarker {

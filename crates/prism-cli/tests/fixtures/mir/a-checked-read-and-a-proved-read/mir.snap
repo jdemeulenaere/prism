@@ -1,0 +1,46 @@
+module main
+fun main::Label(_1: String, _2: Int): Rc<Label> @2:1
+  local _0: Rc<Label> (return)
+  local _1 text: String (argument)
+  local _2 #location: Int (argument)
+  local _3 this: Rc<Label> (user)
+  local _4: String? (temporary)
+  local _5: Int (temporary)
+  local _6: &String (temporary)
+  bb0:
+    storage_live _3 @2:7
+    _3 = call builtin object(Label) -> bb1 @2:7
+  bb1:
+    storage_live _4 @2:13
+    _4 = wrap move _1 @2:13
+    (*_3).text = move _4 @2:13
+    storage_dead _4 @2:13
+    storage_live _5 @3:21
+    storage_live _6 @3:21
+    _6 = &((*_3).text as payload) (receiver) @3:21
+    _5 = call builtin length(move _6) -> bb2 @3:21
+  bb2:
+    (*_3).size = move _5 @3:5
+    storage_dead _6 @3:5
+    storage_dead _5 @3:5
+    _0 = move _3 @2:7
+    drop _3 -> bb3 @2:1
+  bb3:
+    storage_dead _3 @2:1
+    drop _1 -> bb4 @2:1
+  bb4:
+    return @2:1
+fun main::Label.again(_1: Rc<Label>): Int @5:5
+  local _0: Int (return)
+  local _1 this: Rc<Label> (argument)
+  local _2: &String (temporary)
+  bb0:
+    check initialized (*_1).text /* text of main::Label */ @5:24
+    storage_live _2 @5:24
+    _2 = &((*_1).text as payload) (receiver) @5:24
+    _0 = call builtin length(move _2) -> bb1 @5:24
+  bb1:
+    storage_dead _2 @5:24
+    drop _1 -> bb2 @5:5
+  bb2:
+    return @5:5

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+class Todo(val id: Int)
+
+@Composable
+fun Row(todo: Todo) {
+    println(todo.id)
+}
+
+fun main() {
+    val items = mutableStateListOf(Todo(1), Todo(2))
+    val c = composition {
+        for (t in items) {
+            key(t.id) {
+                Row(t)
+            }
+        }
+    }
+}

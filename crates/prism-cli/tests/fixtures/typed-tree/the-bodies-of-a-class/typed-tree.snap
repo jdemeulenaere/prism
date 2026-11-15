@@ -1,0 +1,46 @@
+module main
+class main::Counter @2:1
+  property 0 val step: Int
+  property 1 var count: Int
+public fun main::Counter(step: Int): Counter @2:1
+  local %0 step: Int (parameter)
+  local %1 this: Counter (val)
+  block: Counter @2:1
+    let %1 this @2:7
+      call builtin object: Counter @2:7
+    initialize @2:15
+      target: field 0 step: Int @2:15
+        deref: Counter @2:15
+          local %1 this: Counter @2:15
+      value: copy: Int @2:15
+        local %0 step: Int @2:15
+    initialize @3:5
+      target: field 1 count: Int @3:5
+        deref: Counter @3:5
+          local %1 this: Counter @3:5
+      value: literal 0: Int @3:22
+    expression @5:5
+      block: Unit @5:10
+        assign @6:9
+          target: field 1 count: Int @6:9
+            deref: Counter @6:9
+              local %1 this: Counter @6:9
+          value: copy: Int @6:17
+            field 0 step: Int @6:17
+              deref: Counter @6:17
+                local %1 this: Counter @6:17
+    tail: move: Counter @2:7
+      local %1 this: Counter @2:7
+public fun main::Counter.inc(this: Counter): Unit @9:5
+  local %0 this: Counter (receiver)
+  block: Unit @9:15
+    compound-assign + @10:9
+      target: field 1 count: Int @10:9
+        deref: Counter @10:9
+          local %0 this: Counter @10:9
+      value: field 0 step: Int @10:18
+        deref: Counter @10:18
+          local %0 this: Counter @10:18
+fun main::make(): Counter @14:1
+  call main::Counter: Counter @14:23
+    argument step: literal 2: Int @14:31

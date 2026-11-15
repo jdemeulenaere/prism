@@ -45,12 +45,15 @@ impl PrimKind {
     }
 }
 
-/// Whether a nominal type is a struct or an enum. Importers need it to type a value whose type is
-/// defined in a module they do not import.
+/// Whether a nominal type is a struct, an enum or a class. Importers need it to type a value
+/// whose type is defined in a module they do not import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NominalKind {
     Struct,
     Enum,
+    /// A class (D17 of `classes`): recorded by its module and its name, a nested one's
+    /// qualified (`Outer.Inner`), and nothing of its properties.
+    Class,
 }
 
 /// What a struct or enum's declaration says about it, read from the AST alone: its kind, its
@@ -190,6 +193,26 @@ impl AbiType {
                     return AbiType::List(Box::new(lower(&type_args[0])));
                 }
                 let args = type_args.iter().map(lower).collect();
+                // `Outer.Inner` names a class nested in the class `Outer` (D15 of `classes`):
+                // it is declared where `Outer` is.
+                if let Some((outer, _)) = name.split_once('.') {
+                    return match bind(name).or_else(|| bind(outer)) {
+                        Some((header, module)) if header.kind == NominalKind::Class => {
+                            AbiType::Nominal {
+                                kind: NominalKind::Class,
+                                marker: None,
+                                marker_parameters: Vec::new(),
+                                module,
+                                name: name.clone(),
+                                args,
+                            }
+                        }
+                        _ => AbiType::Unbound {
+                            name: name.clone(),
+                            args,
+                        },
+                    };
+                }
                 match bind(name) {
                     Some((header, module)) => AbiType::Nominal {
                         kind: header.kind,
@@ -262,6 +285,7 @@ impl AbiType {
                 hasher.write_u8(match kind {
                     NominalKind::Struct => 0,
                     NominalKind::Enum => 1,
+                    NominalKind::Class => 2,
                 });
                 hash_marker(*marker, hasher);
                 hash_marker_parameters(marker_parameters, hasher);

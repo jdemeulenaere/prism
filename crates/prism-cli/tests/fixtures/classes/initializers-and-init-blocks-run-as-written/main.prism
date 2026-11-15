@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Trace(val name: String) {
+    val a: Int = step("a")
+
+    init {
+        println("init 1 " + name)
+    }
+
+    val b: Int = step("b")
+
+    init {
+        println("init 2")
+    }
+
+    fun step(s: String): Int {
+        println(s)
+        return 1
+    }
+}
+
+fun main() {
+    val t = Trace("x")
+    println(t.a + t.b)
+}

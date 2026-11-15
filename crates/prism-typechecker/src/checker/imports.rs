@@ -54,6 +54,7 @@ fn abi_symbol_types(sym: &ExportedSymbol) -> Vec<&AbiType> {
         ExportedSymbol::Enum { variants, .. } => variants.iter().flat_map(|(_, p)| p).collect(),
         ExportedSymbol::Var { ty, .. } => vec![ty],
         ExportedSymbol::ExtensionProperty { receiver, ty, .. } => vec![receiver, ty],
+        ExportedSymbol::Class { class, .. } => class.types(),
     }
 }
 
@@ -175,6 +176,19 @@ impl TypeChecker {
             }
             self.types
                 .insert_marker(id.clone(), marker.marker, marker.parameters);
+            // A class's contents as this file sees them (D18 of `classes`); its entry's
+            // members are this file's to use when it can see the class.
+            if let prism_abi::AbiTypeMembers::Class(class) = &definition.members {
+                self.ingest_class(
+                    &id,
+                    definition.visibility,
+                    &definition.package(),
+                    definition.in_library,
+                    class,
+                );
+                continue;
+            }
+            self.note_field_names(&type_definition);
             self.types.insert_definition(id, type_definition);
         }
         for ty in abi.symbols.iter().flat_map(abi_symbol_types) {
@@ -240,6 +254,16 @@ impl TypeChecker {
                 }
             }
             match sym {
+                // An exported class, with its entry (D17 of `classes`).
+                ExportedSymbol::Class {
+                    visibility,
+                    name,
+                    class,
+                } => {
+                    let id = NominalId::new(abi.module.clone(), name.clone());
+                    let package = abi.package.clone().unwrap_or_default();
+                    self.ingest_class(&id, *visibility, &package, abi.in_library, class);
+                }
                 ExportedSymbol::Struct {
                     visibility,
                     name,
@@ -278,8 +302,9 @@ impl TypeChecker {
                         })
                         .collect();
                     let id = NominalId::new(abi.module.clone(), name.clone());
-                    self.types
-                        .insert_definition(id, TypeDef::Struct { parameters, fields });
+                    let definition = TypeDef::Struct { parameters, fields };
+                    self.note_field_names(&definition);
+                    self.types.insert_definition(id, definition);
                 }
                 ExportedSymbol::Enum {
                     name,
@@ -413,6 +438,7 @@ impl TypeChecker {
                         };
                         let receiver_ty = type_from_abi(&receiver.ty, &type_parameters);
                         let key = (ReceiverKey::of(&receiver_ty), visible.to_string());
+                        self.note_receiver_name(visible);
                         self.members.entry(key).or_insert(Extension {
                             mode: receiver.mode,
                             receiver: receiver_ty,
@@ -440,7 +466,12 @@ impl TypeChecker {
                             ),
                         );
                         let extension = Extension {
-                            mode: receiver.mode,
+                            // An extension on a class receives the object (D5 of
+                            // `classes`).
+                            mode: match receiver_ty {
+                                Type::Class { .. } => prism_ast::ReceiverMode::Consuming,
+                                _ => receiver.mode,
+                            },
                             receiver: receiver_ty,
                             module: abi.module.clone(),
                             symbol: symbol.with_context(context_ty.clone()),
@@ -594,6 +625,7 @@ impl TypeChecker {
                     self.observable_read.insert(extension.path(name));
                 }
                 if builtin.is_some() {
+                    self.note_receiver_name(&key.1);
                     self.members.entry(key).or_insert(extension);
                 } else {
                     // A property with a getter is an extension read without parentheses (D6
@@ -649,6 +681,24 @@ impl TypeChecker {
                     self.define_variant(name, v_sym).ok();
                 }
             }
+            // A class is named as a type, and as its constructor where it is called; its
+            // members come with its entry ([`Self::ingest_class`]). A nested class is named
+            // through the class around it.
+            ExportedSymbol::Class {
+                visibility, name, ..
+            } => {
+                if name.contains('.') {
+                    return;
+                }
+                let symbol = Symbol::class_decl(
+                    NominalId::new(abi.module.clone(), name.clone()),
+                    *visibility,
+                    abi.package.clone(),
+                    Span::dummy(),
+                );
+                self.env
+                    .define_import_at(level, &abi.module, visible, symbol);
+            }
             ExportedSymbol::Var {
                 visibility,
                 name,
@@ -688,6 +738,7 @@ impl TypeChecker {
         if crate::intrinsics::MEMBER_FILES.contains(&module)
             && is_built_in_type(&extension.receiver)
         {
+            self.note_receiver_name(&key.1);
             self.members.entry(key).or_insert(extension);
         } else {
             // A declaration another level gives already is no second extension of the name.

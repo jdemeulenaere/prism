@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+class Leaf(val name: String)
+
+class Branch(val left: Leaf, val right: Leaf) {
+    var extra: List<Leaf> = listOf()
+}
+
+class Tree(val root: Branch) {
+    var label: String = "tree"
+    var spare: Branch? = null
+}
+
+fun build(n: Int): Tree {
+    val branch = Branch(Leaf("l" + n.toString()), Leaf("r"))
+    branch.extra.add(Leaf("x"))
+    branch.extra.add(branch.left)
+    val tree = Tree(branch)
+    tree.spare = Branch(branch.right, Leaf("s"))
+    return tree
+}
+
+fun main() {
+    var total = 0
+    for (i in 0..<50) {
+        val tree = build(i)
+        tree.label = "t" + i.toString()
+        total += tree.root.extra.size + tree.label.length
+        tree.spare = null
+    }
+    println(total)
+}

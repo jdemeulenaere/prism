@@ -1,0 +1,16 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Owner {
+    val first: Int = pet().id
+    val pet: Pet = Pet(3)
+
+    fun pet(): Pet = pet
+}
+
+class Pet(val id: Int)
+
+fun main() {
+    println(Owner().first)
+}

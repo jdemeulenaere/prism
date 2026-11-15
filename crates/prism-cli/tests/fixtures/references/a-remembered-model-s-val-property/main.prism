@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+class Model {
+    val items: List<Int> = listOf(1, 2)
+    var name: String = "a"
+}
+
+@Composable
+fun Show(xs: &List<Int>) {
+    println(xs.size)
+}
+
+fun main() {
+    val c = composition {
+        val m = remember { Model() }
+        Show(m.items)
+    }
+}

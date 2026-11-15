@@ -1,0 +1,11 @@
+// expect: ok
+// run: 102
+class Button {
+    var clicks: Int = 0
+    var onClick: (() -> Unit)? = null
+}
+
+fun main() {
+    val b = Button()
+    b.onClick = { b.clicks += 1 }
+}

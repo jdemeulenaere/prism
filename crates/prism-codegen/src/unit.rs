@@ -15,11 +15,11 @@
 //! size, alignment and type fingerprint ([`ValueRecord`]). Each function with a slot records the
 //! contract of its code ([`crate::contract`]), which decides whether a reload repoints its slot.
 
-use crate::artifact::ValueRecord;
+use crate::artifact::{ClassLayout, OffsetCell, ValueRecord};
 use crate::contract::{accessor_contract, slot_contract, TypeFingerprints};
 use crate::error::BackendError;
 use crate::glue::{GlueKind, GlueTable};
-use crate::layout::{EnvironmentKind, LayoutTable};
+use crate::layout::{EnvironmentKind, LayoutTable, Shape};
 use crate::lower::BodyLowering;
 use crate::representation::{
     body_signature, closure_signature, representation, signature, Representation,
@@ -35,10 +35,10 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
-use prism_abi::ContentHash;
+use prism_abi::{ContentHash, DeterministicHasher};
 use prism_mir::{BodyId, BodyOwner, MirFile};
 use prism_runtime::{RuntimeType, STACK_LIMIT_SYMBOL};
-use prism_typed_tree::{ArenaId, DeclarationPath, Type};
+use prism_typed_tree::{ArenaId, DeclarationPath, NominalId, Type};
 use std::collections::HashMap;
 
 /// A function of a unit, lowered to Cranelift IR and declared in the module, not yet compiled.
@@ -66,6 +66,10 @@ pub struct CodeUnit {
     pub glue: Vec<LoweredFunction>,
     /// The top-level values whose storage it imports, in body order (D8 of `hot-reload`).
     pub values: Vec<ValueRecord>,
+    /// The layout of each class the unit's file declares, in class order (D18 of `classes`).
+    pub layouts: Vec<ClassLayout>,
+    /// The offset cells the unit declared, in order of their names.
+    pub offset_cells: Vec<(DataId, OffsetCell)>,
 }
 
 /// The values of a top-level `val`'s initialization state byte (D18).
@@ -154,12 +158,25 @@ impl CodeUnit {
         // for them, and before the glue is lowered (D4 of `object-headers`).
         context.define_type_descriptors()?;
         let glue = context.lower_glue(&mut builder_context)?;
+        // A file's unit gives the layouts of the classes the file declares; an instance's
+        // unit gives none.
+        let layouts = if name == file.module {
+            context.class_layouts()?
+        } else {
+            Vec::new()
+        };
+        let mut offset_cells: Vec<(DataId, OffsetCell)> = std::mem::take(&mut context.offset_cells)
+            .into_values()
+            .collect();
+        offset_cells.sort_by(|a, b| a.1.name.cmp(&b.1.name));
         Ok(CodeUnit {
             module: file.module.clone(),
             name: name.to_string(),
             functions,
             glue,
             values: std::mem::take(&mut context.values),
+            layouts,
+            offset_cells,
         })
     }
 }
@@ -314,6 +331,8 @@ pub(crate) struct UnitContext<'m, M: Module> {
     pub fingerprints: TypeFingerprints<'m>,
     /// The top-level values the unit imports the storage of.
     values: Vec<ValueRecord>,
+    /// The offset cells the unit declared, by class and property (D18 of `classes`).
+    offset_cells: HashMap<(NominalId, String), (DataId, OffsetCell)>,
 }
 
 impl<'m, M: Module> UnitContext<'m, M> {
@@ -343,6 +362,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             runtime_data: HashMap::new(),
             fingerprints: TypeFingerprints::new(&file.types),
             values: Vec::new(),
+            offset_cells: HashMap::new(),
         };
         let id = context.define_bytes(&format!("{}#file", unit_name), name.as_bytes())?;
         context.file_name = (id, name.len());
@@ -565,6 +585,92 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
+    /// The offset cell of the stored property `property` of the class `class`, which another
+    /// unit declares: `<unit>#offset(<class>.<property>)`, declared on first use (D18 of
+    /// `classes`). The unit's code loads the property's offset from it; the load that links
+    /// the unit defines it from the layout of the unit that declares the class, so this
+    /// unit's code holds nothing of that layout.
+    pub fn offset_cell(
+        &mut self,
+        class: &NominalId,
+        property: &str,
+    ) -> Result<DataId, BackendError> {
+        let key = (class.clone(), property.to_string());
+        if let Some((id, _)) = self.offset_cells.get(&key) {
+            return Ok(*id);
+        }
+        let class_symbol = format!("{}::{}", class.module, class.name);
+        let name = format!("{}#offset({}.{})", self.name, class_symbol, property);
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, false, false)?;
+        let cell = OffsetCell {
+            name,
+            class: class_symbol,
+            property: property.to_string(),
+        };
+        self.offset_cells.insert(key, (id, cell));
+        Ok(id)
+    }
+
+    /// The layout of each class the unit's file declares, in class order (D18 and D19 of
+    /// `classes`): the offset of each stored property by name, and the layout fingerprint,
+    /// over the size and alignment of the contents and the offset and type fingerprint of
+    /// each stored property in storage order. Names are not part of it: renaming a property
+    /// moves nothing.
+    fn class_layouts(&mut self) -> Result<Vec<ClassLayout>, BackendError> {
+        let mut layouts = Vec::new();
+        let classes: Vec<NominalId> = self
+            .file
+            .types
+            .class_ids()
+            .filter(|id| id.module == self.file.module)
+            .filter(|id| {
+                self.file
+                    .types
+                    .class(id)
+                    .is_some_and(|class| !class.imported)
+            })
+            .cloned()
+            .collect();
+        for id in classes {
+            let contents = Type::Struct {
+                id: id.clone(),
+                arguments: Vec::new(),
+            };
+            let layout = self.layouts.layout(&contents).map_err(|construct| {
+                BackendError::new(format!(
+                    "no layout for the class {}: {}",
+                    id.name,
+                    construct.description()
+                ))
+            })?;
+            let Shape::Struct { fields } = &layout.shape else {
+                return Err(BackendError::new(format!(
+                    "the contents of the class {} are not a struct",
+                    id.name
+                )));
+            };
+            let mut hasher = DeterministicHasher::new();
+            hasher.write_str("class layout");
+            hasher.write_u64(u64::from(layout.size));
+            hasher.write_u64(u64::from(layout.align));
+            hasher.write_u64(fields.len() as u64);
+            let mut offsets = Vec::with_capacity(fields.len());
+            for field in fields {
+                hasher.write_u64(u64::from(field.offset));
+                hasher.write_bytes(&self.fingerprints.fingerprint(&field.ty).0);
+                offsets.push((field.name.clone(), field.offset));
+            }
+            layouts.push(ClassLayout {
+                class: format!("{}::{}", id.module, id.name),
+                fingerprint: hasher.finish(),
+                offsets,
+            });
+        }
+        Ok(layouts)
+    }
+
     /// The type descriptor of `ty` in this unit, `<unit>#type(<type>)`, declared on first use
     /// (D3 and D4 of `object-headers`): the one record that describes the type to the runtime,
     /// in the header of the objects the unit makes and as the slot type of the values it keeps
@@ -626,16 +732,37 @@ impl<'m, M: Module> UnitContext<'m, M> {
         ty: &Type,
         pending: &PendingDescriptor,
     ) -> Result<(), BackendError> {
-        let layout = self.layouts.layout(ty).map_err(|construct| {
-            BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
-        })?;
+        // The contents of a class (D19 of `classes`): the record of its objects, which are
+        // compared by identity, so it has no equality entry. One of another unit's class is
+        // only matched against: the unit knows neither its size nor its glue.
+        let class = match ty {
+            Type::Struct { id, .. } => self.file.types.class(id).cloned(),
+            _ => None,
+        };
+        let imported_class = class.as_ref().is_some_and(|class| class.imported);
+        let (size, alignment) = if imported_class {
+            (0, 0)
+        } else {
+            let layout = self.layouts.layout(ty).map_err(|construct| {
+                BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+            })?;
+            // Every value has an address, so a zero-sized one is described by one byte, as
+            // its storage is everywhere else.
+            (u64::from(layout.storage_size()), layout.align)
+        };
         let name = crate::glue::qualified_name(ty);
         let text = self.text(&name)?;
         let fingerprint = self.fingerprints.fingerprint(ty);
         // A kept reference is its address: one word, no drop, compared by it, never through its
         // referent (D8 of `composable-arguments-outlive`).
         let identity = crate::representation::is_identity_type(ty);
-        let entries = pending.entries;
+        let mut entries = pending.entries;
+        if class.is_some() {
+            entries.equals = false;
+        }
+        if imported_class {
+            entries = DescriptorEntries::NONE;
+        }
         // Only a record that was asked for it names, and so queues, drop glue: a type the
         // unit only tests a word for gets none (D12 of `uniform-words`).
         let drop = if identity || !entries.drop {
@@ -674,20 +801,21 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 _ => Some(self.equality_glue(ty)?),
             }
         };
-        // Bit 0: no value of the type can be part of a reference cycle (D3).
-        let flags: u32 = if crate::glue::holds_reference(ty, &self.file.types) {
+        // Bit 0: no value of the type can be part of a reference cycle (D3). Bit 3: a class.
+        let mut flags: u32 = if imported_class || crate::glue::holds_reference(ty, &self.file.types)
+        {
             0
         } else {
             prism_runtime::NO_CYCLE_FLAG
         };
-        // Every value has an address, so a zero-sized one is described by one byte, as its
-        // storage is everywhere else.
-        let size = u64::from(layout.storage_size());
+        if class.is_some() {
+            flags |= prism_runtime::CLASS_FLAG;
+        }
         let word = self.pointer.bytes() as usize;
         debug_assert_eq!(word, 8, "type descriptors are laid out for 64-bit targets");
         let mut bytes = vec![0u8; DESCRIPTOR_SIZE];
         bytes[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
-        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&layout.align.to_le_bytes());
+        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&alignment.to_le_bytes());
         bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
         bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
             .copy_from_slice(&(name.len() as u64).to_le_bytes());

@@ -193,6 +193,12 @@ impl Builder<'_> {
     /// guarded field, last as long as the statement (D4 of `shared-references`).
     fn take_share(&mut self, place: Place, span: Span) -> LocalId {
         let ty = self.place_type(&place);
+        // Another reference to the object of a class, or `null` (D3 of `classes`).
+        if self.is_object_reference(&ty) {
+            let share = self.new_temporary(ty, span);
+            self.share_into(Place::local(share), place, span);
+            return share;
+        }
         let reference = Type::Reference {
             mutable: false,
             inner: Box::new(ty.clone()),

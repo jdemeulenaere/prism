@@ -13,8 +13,8 @@ use crate::list::{
     prism_rt_list_with_capacity,
 };
 use crate::object::{
-    prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
-    prism_rt_object_retain, prism_rt_runtime_table,
+    prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
+    prism_rt_object_release_at, prism_rt_object_retain, prism_rt_runtime_table,
 };
 use crate::output::{
     prism_rt_print_bool, prism_rt_print_char, prism_rt_print_double, prism_rt_print_int,
@@ -355,6 +355,13 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_object_allocate",
         address: RuntimeAddress(prism_rt_object_allocate as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_object_allocate_zeroed",
+        address: RuntimeAddress(prism_rt_object_allocate_zeroed as *const u8),
         parameters: &[Pointer, Pointer],
         result: Some(Pointer),
         never_returns: false,

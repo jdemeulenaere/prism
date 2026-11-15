@@ -60,9 +60,13 @@ pub enum TokenKind {
     PlusPlus,
     /// `--`, the decrement operator, before or after its operand.
     MinusMinus,
-    Eq,       // =
-    EqEq,     // ==
-    BangEq,   // !=
+    Eq,     // =
+    EqEq,   // ==
+    BangEq, // !=
+    /// `===`: identity (D1 of `classes`).
+    EqEqEq,
+    /// `!==`: the negated identity test.
+    BangEqEq,
     Lt,       // <
     LtEq,     // <=
     Gt,       // >
@@ -208,6 +212,8 @@ impl fmt::Display for TokenKind {
             TokenKind::Eq => write!(f, "="),
             TokenKind::EqEq => write!(f, "=="),
             TokenKind::BangEq => write!(f, "!="),
+            TokenKind::EqEqEq => write!(f, "==="),
+            TokenKind::BangEqEq => write!(f, "!=="),
             TokenKind::Lt => write!(f, "<"),
             TokenKind::LtEq => write!(f, "<="),
             TokenKind::Gt => write!(f, ">"),

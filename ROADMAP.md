@@ -612,6 +612,18 @@ Follow-ups of `examples-with-model-objects`:
 - [ ] Model objects closer to Kotlin's classes, for the user (D6): field types inferred from their defaults (`val count = mutableStateOf(0)` is `E2001`), methods declared in the struct body (`fun inc()` there is `E2001`); delegated properties are the C3 item above. `++` and `--` are done in `kotlin-spellings`.
 - [ ] New example apps (non-goal of the change).
 
+Follow-ups of `classes` (packet 8 of [`docs/design/surface.md`](docs/design/surface.md) §8; its design names what each needs):
+- [ ] Secondary constructors and overloaded member functions (its task group 9): a class's constructors and members as candidates of `overloads`' resolution, delegation with `: this(...)`, the initialization pass over constructor bodies. Until then a secondary constructor is `E4044` and two member functions of one name are `E4010`.
+- [ ] `generic-classes`: type parameters on classes, compiled once over words.
+- [ ] `shared-function-values`: environments as objects, so that a function value in a property is traced (a callback stored in the object it captures is listed as leaked, without the cycle line) and a share of one has a word form.
+- [ ] `class-layout-reloads`: a reload that changes a class's layout resets only the state that reaches the class, instead of running `main` again (D20): contracts finished at link from the layout fingerprints.
+- [ ] Composables keeping parameters of class type by value (stage 4): such a composable is not skippable today; one taking `&C` skips when given the same object.
+- [ ] The name of a `val` or `var` constructor parameter as the parameter again in initializers and `init` blocks (stage 3, once a second reference to a string costs a count); it denotes the property today.
+- [ ] `E4043`'s help quoting the declaration with its inferred type, from the summary of the defining file's check.
+- [ ] Operator members whose convention lends its receiver (`get`, `set`, `contains`, `compareTo`, `iterator`) and `override` of `toString`, `hashCode` and `equals`, with `interfaces-and-inheritance`.
+- [ ] The artifact-level tests of its tasks 7.3, 10.3, 10.4 and 12.2 (`lowering_tests.rs`: a dependent's artifact unchanged by a private property, one artifact linked against two layouts, the descriptor and the symbols of a class), which executable fixtures and `cache_tests.rs` cover from outside today.
+- [ ] `class_timing` and the frame comparison of the todo screen with a class model on an idle machine: its figures were taken under load.
+
 Follow-ups of `overloads`:
 - [ ] Members and secondary constructors as candidates, before extensions, with `classes` (packet 8), which also replaces the name test of `implicit_this_callee` by Kotlin's rule for implicit receivers.
 - [ ] The integer literal's deferred road (an `Int` literal fitting a `Long` or `Float` parameter, preferring `Int`), with the scenario "An integer literal among overloads" and its fixture, with `numeric-tower` (packet 3).

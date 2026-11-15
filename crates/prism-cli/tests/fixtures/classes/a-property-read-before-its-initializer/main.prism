@@ -1,0 +1,5 @@
+// expect: E4042
+class Sizes {
+    val double: Int = base * 2
+    val base: Int = 4
+}

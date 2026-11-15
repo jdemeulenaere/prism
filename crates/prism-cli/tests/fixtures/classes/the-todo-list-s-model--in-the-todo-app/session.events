@@ -1,0 +1,22 @@
+# classes: "The todo list's model", in the todo app. Three items added from the field, the
+# second checked, a filter chosen and the first removed: each event recomposes what it does
+# in `examples/apps/todo`.
+click textfield
+type "Milk"
+click "Add"
+click textfield
+type "Eggs"
+click "Add"
+click textfield
+type "Bread"
+click "Add"
+dump recompositions
+click checkbox 2
+dump recompositions
+click "Active"
+dump
+dump recompositions
+click "All"
+click "Remove" 1
+dump
+dump recompositions

@@ -24,8 +24,8 @@
 //! can link several programs.
 
 use crate::artifact::{
-    CompiledFunction, DataContents, DataObject, Declaration, Relocation, RelocationTarget,
-    UnitArtifact, ValueRecord,
+    ClassLayout, CompiledFunction, DataContents, DataObject, Declaration, OffsetCell, Relocation,
+    RelocationTarget, UnitArtifact, ValueRecord,
 };
 use crate::error::BackendError;
 use crate::instances::InstanceUnit;
@@ -67,6 +67,9 @@ struct TableInner {
     /// The slot each symbol is mapped to, with the contract of the code it holds once a load
     /// filled it.
     slots: HashMap<String, SlotEntry>,
+    /// The layout of each class of the program, by `<module>::<Class>`, once a load that
+    /// gives it is current (D18 of `classes`).
+    layouts: HashMap<String, ClassLayout>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -139,6 +142,7 @@ impl FunctionTable {
                 chunks: Vec::new(),
                 used: CHUNK_SIZE,
                 slots: HashMap::new(),
+                layouts: HashMap::new(),
             }),
         })
     }
@@ -147,6 +151,16 @@ impl FunctionTable {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The layout of the class `class`, `<module>::<Class>`, in the running program.
+    pub fn layout(&self, class: &str) -> Option<ClassLayout> {
+        self.lock().layouts.get(class).cloned()
+    }
+
+    /// Makes `layout` the layout of its class for later loads.
+    pub fn commit_layout(&self, layout: ClassLayout) {
+        self.lock().layouts.insert(layout.class.clone(), layout);
     }
 
     /// The slot `symbol` is mapped to, allocated on first use and holding the unlinked stub
@@ -394,6 +408,11 @@ pub struct Linker {
     value_keys: ValueKeys,
     /// The units of the load, by name, with the symbols whose slots each refers to.
     units: Vec<(String, BTreeSet<String>)>,
+    /// The layouts of the classes the load's units declare, by class (D18 of `classes`).
+    layouts: HashMap<String, ClassLayout>,
+    /// The offset cells the load's units declared, each with its unit, defined when the load
+    /// is finalized: every layout of the load is known then, whatever the order of its units.
+    cells: Vec<(DataId, OffsetCell, String)>,
     /// The number of functions compiled by Cranelift in this load, cached ones excluded.
     compiled_functions: usize,
 }
@@ -457,6 +476,8 @@ impl Linker {
             type_ids: Vec::new(),
             value_keys: ValueKeys::new(),
             units: Vec::new(),
+            layouts: HashMap::new(),
+            cells: Vec::new(),
             compiled_functions: 0,
         })
     }
@@ -552,7 +573,7 @@ impl Linker {
         for (id, description) in &data {
             artifact.data(*id, description)?;
         }
-        Ok(artifact.finish(unit.values))
+        artifact.finish(unit.values, unit.layouts, unit.offset_cells)
     }
 
     /// Defines every function and data object of `artifact`, the unit `unit`, in the load:
@@ -712,6 +733,15 @@ impl Linker {
                 name, unit
             )));
         }
+        // The layouts the unit gives, and the cells it asks the load to fill (D18 of
+        // `classes`).
+        for layout in &artifact.layouts {
+            self.layouts.insert(layout.class.clone(), layout.clone());
+        }
+        for cell in &artifact.offset_cells {
+            self.cells
+                .push((data_id(&cell.name)?, cell.clone(), unit.to_string()));
+        }
         for value in &artifact.values {
             let key = value_key(
                 &value.symbol,
@@ -738,8 +768,38 @@ impl Linker {
     /// Finalizes the load, resolving every slot, value and runtime symbol, and gives the writes
     /// that make it current.
     fn finalize(&mut self) -> Result<ReloadWrites, BackendError> {
+        // Each offset cell holds the offset its property has in the layout of the unit that
+        // declares the class: one of this load, or the running program's (D18 of `classes`).
+        for (id, cell, unit) in std::mem::take(&mut self.cells) {
+            let layout = match self.layouts.get(&cell.class) {
+                Some(layout) => Some(layout.clone()),
+                None => self.table.layout(&cell.class),
+            };
+            let offset = layout
+                .as_ref()
+                .and_then(|layout| {
+                    layout
+                        .offsets
+                        .iter()
+                        .find(|(property, _)| *property == cell.property)
+                })
+                .map(|(_, offset)| *offset)
+                .ok_or_else(|| {
+                    BackendError::new(format!(
+                        "the unit {} reads the property '{}' of the class {}, whose layout no unit of the program gives",
+                        unit, cell.property, cell.class
+                    ))
+                })?;
+            let mut description = DataDescription::new();
+            description.define(offset.to_le_bytes().to_vec().into_boxed_slice());
+            description.set_align(4);
+            self.module.define_data(id, &description)?;
+        }
         self.module.finalize_definitions()?;
         let mut writes = ReloadWrites::new(Arc::clone(&self.table), Arc::clone(&self.values));
+        for layout in self.layouts.values() {
+            writes.layout(layout.clone());
+        }
         for function in &self.defined {
             let address = self.module.get_finalized_function(function.id);
             writes.slot(
@@ -773,6 +833,19 @@ impl Linker {
     /// Finalizes a later load over the program's tables without writing any slot: the reload
     /// it gives is applied on the program thread ([`PreparedReload`]).
     pub fn prepare(mut self) -> Result<PreparedReload, BackendError> {
+        // The classes whose objects the running program lays out otherwise (D20 of
+        // `classes`), in name order.
+        let mut changed_layouts: Vec<String> = self
+            .layouts
+            .values()
+            .filter(|layout| {
+                self.table
+                    .layout(&layout.class)
+                    .is_some_and(|live| live.fingerprint != layout.fingerprint)
+            })
+            .map(|layout| layout.class.clone())
+            .collect();
+        changed_layouts.sort();
         let writes = self.finalize()?;
         // A restart function splits only with its composable, whose
         // own note says so (D8 of `compose-hot-reload`).
@@ -807,6 +880,7 @@ impl Linker {
             retired,
             self.module,
             self.units,
+            changed_layouts,
         ))
     }
 
@@ -1105,8 +1179,19 @@ impl<'m> ArtifactBuilder<'m> {
         Ok(())
     }
 
-    fn finish(self, values: Vec<ValueRecord>) -> UnitArtifact {
-        UnitArtifact {
+    fn finish(
+        mut self,
+        values: Vec<ValueRecord>,
+        layouts: Vec<ClassLayout>,
+        cells: Vec<(DataId, OffsetCell)>,
+    ) -> Result<UnitArtifact, BackendError> {
+        // A cell is declared by its unit and defined by the load.
+        let mut offset_cells = Vec::with_capacity(cells.len());
+        for (id, cell) in cells {
+            self.data_name(id)?;
+            offset_cells.push(cell);
+        }
+        Ok(UnitArtifact {
             declarations: self.declarations,
             functions: self.functions,
             data: self.data,
@@ -1114,7 +1199,9 @@ impl<'m> ArtifactBuilder<'m> {
             // No type of the language asks for an id yet: the kinds that are immediates today
             // are the runtime's own (D14 of `uniform-words`).
             type_ids: Vec::new(),
-        }
+            layouts,
+            offset_cells,
+        })
     }
 }
 

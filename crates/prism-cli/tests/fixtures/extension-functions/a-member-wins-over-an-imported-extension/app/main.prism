@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/todo
+import /prism/core
+
+fun Todo.label(): Int = 0
+
+fun main() {
+    println(Todo(7).label())
+}

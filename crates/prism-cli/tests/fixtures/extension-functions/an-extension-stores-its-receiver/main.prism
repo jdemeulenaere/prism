@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Todo(val id: Int)
+
+class Box {
+    var kept: Todo? = null
+}
+
+fun Todo.keepIn(box: Box): Todo {
+    box.kept = this
+    return this
+}
+
+fun main() {
+    val t = Todo(1)
+    val b = Box()
+    println(t.keepIn(b) == t)
+    println(b.kept == t)
+}

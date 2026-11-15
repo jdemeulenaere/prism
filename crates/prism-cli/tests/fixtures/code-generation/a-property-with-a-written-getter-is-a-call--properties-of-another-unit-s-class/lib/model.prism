@@ -1,0 +1,23 @@
+package lib
+
+import /prism/collections
+
+public class Tag(val name: String)
+
+public class Todo(val id: Int, var title: String, val tag: Tag) {
+    private var touched: Int = 0
+    var done: Boolean = false
+    val labels: List<Int> = listOf(1, 2)
+    var note: String? = null
+
+    val summary: Int
+        get() = id + touched
+
+    fun touch() {
+        touched += 1
+    }
+}
+
+public fun rename(todo: Todo, title: String) {
+    todo.title = title
+}

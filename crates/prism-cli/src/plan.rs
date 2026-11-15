@@ -111,8 +111,14 @@ pub fn program_types(definitions: &ProgramDefinitions) -> TypeTable {
             definition.clone_hook,
             definition.keeper,
         );
+        // A class's record says that its definition is the contents of a class, as another
+        // file sees them (D18 of `classes`).
+        let class = prism_typechecker::types::class_definition_from_abi(definition);
         let (id, definition, marker) =
             prism_typechecker::types::type_definition_from_abi(definition);
+        if let Some(class) = class {
+            types.insert_class(id.clone(), class);
+        }
         // A type's `equals` operator is part of its definition, which the equality glue of an
         // instance whose type argument is the type calls (D6 of `operator-conventions`).
         if equality {

@@ -1,0 +1,44 @@
+module main
+fun main::Todo(_1: Int, _2: Int): Rc<Todo> @2:1
+  local _0: Rc<Todo> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Int (argument)
+  local _3 this: Rc<Todo> (user)
+  bb0:
+    storage_live _3 @2:7
+    _3 = call builtin object(Todo) -> bb1 @2:7
+  bb1:
+    (*_3).id = copy _1 @2:12
+    _0 = move _3 @2:7
+    drop _3 -> bb2 @2:1
+  bb2:
+    storage_dead _3 @2:1
+    return @2:1
+fun main::take(_1: Rc<Todo>, _2: Rc<Todo>): Int @4:1
+  local _0: Int (return)
+  local _1 a: Rc<Todo> (argument)
+  local _2 b: Rc<Todo> (argument)
+  bb0:
+    _0 = copy (*_1).id + copy (*_2).id @4:35
+    drop _2 -> bb1 @4:1
+  bb1:
+    drop _1 -> bb2 @4:1
+  bb2:
+    return @4:1
+fun main::f(_1: Rc<Todo>): Int @6:1
+  local _0: Int (return)
+  local _1 t: Rc<Todo> (argument)
+  local _2: Rc<Todo> (temporary)
+  local _3: Rc<Todo> (temporary)
+  bb0:
+    storage_live _2 @6:28
+    _2 = share _1 @6:28
+    storage_live _3 @6:31
+    _3 = share _1 @6:31
+    _0 = call main::take(move _2, move _3) -> bb1 @6:23
+  bb1:
+    storage_dead _3 @6:23
+    storage_dead _2 @6:23
+    drop _1 -> bb2 @6:1
+  bb2:
+    return @6:1

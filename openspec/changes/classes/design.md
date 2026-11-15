@@ -17,6 +17,50 @@ What the code does today, where this packet touches it:
 - **Hot reload.** A slot records the contract of its code, built from type fingerprints, which are structural: a struct's covers its fields. Code with another contract gets a new slot, and code compiled before keeps the old one, so old values stay with old code. That works because every unit that mentions a struct is rechecked and regenerated when the struct changes.
 - **Measured for this design** (release `prism` of 2026-11-15 01:58, the reference machine at 91% idle, best of 5 runs of 300 million iterations; programs in the proposer's scratch directory, to be rebuilt as `class_timing`): a loop reading a field through a share costs the same as the empty loop (172 ms each); the same read through a getter declared in another file costs 396 ms, 0.75 ns more per read; a read whose position is loaded from a list through two bounds checks, an upper bound for an offset loaded from memory, costs 277 ms, 0.35 ns more.
 
+## Reconciliation
+
+**2026-11-15, the first task of the apply**, against `main` at `28a9f250` (`uniform-words` archived with its review; `packages-and-imports` and `smart-casts` applied and under review; `overloads`, `public-by-default` and `numeric-tower` not landed).
+
+- **Codes.** `E4041` is `overloads`'. The packet keeps the codes it listed: `E4042` `PropertyNotInitialized`, `E4043` `TypeNotWritten` (for members only) and `E4044` `InvalidClassDeclaration`. (For a few hours `public-by-default` was to land first with `E4042` for `TypeNotWritten`, and the first commit of this apply swapped the first two codes; that packet is withdrawn, see the note of D-012 below, and the artifacts are back to the numbering above. No code was written against the swapped numbers.)
+- **Visibility stays private by default (D-012, the user's decision, relayed by the orchestrator on 2026-11-15).** `public-by-default` is withdrawn and will not land. For this packet: a class declared at top level is private to its file unless marked `package`, `internal` or `public`, as every top-level declaration is today, and nothing here assumes or implements a public default; a class's members are as visible as the class unless marked `private` (`protected` is reserved), as D14 has it; the written-type rule for members stays as D14 states it (usable in its file, `E4043` at a use from another file, quoting the text to write), and it is now the only "error at the first use" form: a marked top-level declaration without a readable type keeps today's error at the declaration (`E3001`). D14's last sentence ("`public-by-default` extends the same error to top-level declarations") and D23's remark that the member rule arrives before that packet no longer apply. Every scenario and fixture that uses a class or a function from another file marks it `public` or `internal`; the delta specs already did.
+- **Imports are the original, explicit ones (the user's decision, relayed by the orchestrator on 2026-11-15).** A restore packet, `explicit-file-imports`, will remove the Kotlin package semantics of `packages-and-imports` (no implicit visibility between the files of a directory, no dotted `import a.b.C`, no default imports) and move the library back to its `/prism/...` module files; the old forms still work on `main`. This packet is written to be compatible now. Every fixture, sample port and document of it uses only root-anchored imports of library modules (`import /prism/core` for `println`, `import /prism/collections` for `listOf`, `import /prism/compose/runtime`, ...) and plain or root-anchored imports of workspace files, imports explicitly everything it uses from another file, and relies on no default import and on no declaration of another file of its directory being visible without one. Nothing of the design hooks into the package index or the "mentioned names" machinery: another file learns a class from the ABI of a file it imports directly, either as that file's own exported class (`ExportedSymbol::Class`) or as a type its exported signatures reach (the reachable definitions of `codegen-aggregates`, which carry a class's entry instead of a layout), and its members, accessors and offset cells all come from that entry. The one piece that the package index reads is the outline's entry for a class (`OutlineKind::Type` in `crates/prism-parser/src/outline.rs`), which lists a class by name as it lists a struct, so that a name-based lookup finds it while that machinery exists; the restore packet deletes it with the rest of the outline.
+- **Delta specs.** Every block is ADDED but one REMOVED requirement (`extension-functions`, "Only the Innermost Receiver Is Implicit"), which the main spec still holds under that name. No requirement this packet adds exists in a main spec or in a delta of `overloads`, `public-by-default`, `numeric-tower`, `smart-casts` or `packages-and-imports`. `openspec validate classes --strict` is clean.
+- **`uniform-words` as archived.** Its review made `e as? T` a conversion when it cannot fail (R3), so `t as? Todo` on a `Todo` is one here too, and gave the runtime's entry points a path that reaches the program thread's cache without a call (R4): an object constructed and dropped costs 2.6 ns, not the 3.34 ns D12 quotes, and a box 2.3 ns. D12's and D24's targets are differences against `Rc(struct)` and stand. Its R7 lists what is different from Kotlin for shares: the default text of a share is its type's name and a hash of the type; D16 keeps the identity hash for classes, which is one more runtime entry (`prism_rt_object_identity_hash`), and finds the members of `Any` on a class value, which R7 item 6 says no other type has yet.
+- **Bit 3 of `TypeDescriptor::flags`** is free: bits 0 and 1 are `NO_CYCLE_FLAG` and `BOX_FLAG`, bit 2 is reserved by `uniform-words` D12.
+- **Files and functions.** Every function the tasks name exists under that name on `main`; the type checker is split as `crates/prism-typechecker/README.md` says, and the tasks already name its modules. Two differences: the body of a secondary and of a primary constructor is built in `checker/classes.rs`, not in `bodies.rs`; and member functions, getters and setters are checked as the functions `ClassDecl::member_function`, `getter_function` and `setter_function` build (`crates/prism-ast/src/class.rs`), as the accessors of an extension property already are, with the class as a by-value receiver (`ReceiverMode::Consuming`, which no source can write on a class). That is D5 in the terms the checker has, and it puts a member's symbol, slot and default generators where an extension's are.
+- **`smart-casts`** wants the "stored and final" flag of class properties: the ABI entry keeps `default_accessors` per property as D17 says, and group 8.4 reads it.
+- **`overloads` has not landed** (task 1.2): group 9 waits, and until then two members or two constructors of one name are `E4010` (D9). **`public-by-default` is withdrawn** (D-012): group 10.1 adds `TypeNotWritten` itself, as `E4043`, and task 1.2's alternative ("D14's `E4043` is its error") does not arise.
+- **Fixtures of group 2.** The parse-only scenarios of the `syntax` delta that declare a class are covered by `crates/prism-parser/tests/class_tests.rs` in group 2 and get their `prism check` fixtures in group 4, when a class checks; the rejected forms and "The words as names" have fixtures from group 2. The Rust test of task 2.5 is not written: the stub it would pin lives for one commit.
+
+**2026-11-15, later in the apply**, after the rebases on `main` at `39727e5c` and `1e97e5a0`:
+
+- **`overloads` landed and is archived** while groups 3 to 8 were applied. Group 9 (secondary constructors, overloaded members) is not applied: it was unblocked when the rest was being measured, and it needs a class's constructors and member functions as candidates of `overloads`' resolution (`checker/overloads.rs`, `Source` and `candidates`), which is a change of that machinery, not of this packet's. Until it lands a secondary constructor is `E4044` ("not supported until functions can be overloaded") and two member functions of one name are `E4010`. The scenarios of the two requirements on secondary constructors, and "A private constructor" as written (its class has one), have no fixture; `classes/a-private-constructor--called-by-a-member` covers the visibility of a constructor.
+- **`InferenceKey` carries where a declaration is** (`overloads`, D15): member functions are keyed by their declaration's start, as extensions are.
+- **The member-clash error of an extension** (`E4010`, "can never be called") is skipped for a class receiver of another file, where D9 accepts the extension silently.
+
+## What the apply changed
+
+Each line is a difference from the decisions below, with its reason. The delta specs are edited to match where a scenario said otherwise.
+
+- **D2, how a class is recorded.** There is no `TypeDef::Class`: a class's contents are a `TypeDef::Struct` under the class's id, and a side table of the type table (`ClassDef`: which fields are checked, and whether another file declares the class) says that the struct is a class's contents. Every rule for a struct in an `Rc` then applies from MIR on with no new arm, and `Type::Class` is lowered to `Rc(Struct)` once, by `TypedFile::with_lowered_classes`, where a file's MIR is built.
+- **D9, one table per class.** A member function is kept under its name with `()` appended, so a function and a property of one name coexist, as in Kotlin (`fun pet()` beside `val pet`, which a scenario of D13 writes); a property with a written accessor and a function of one name is `E4010`, since both would be the function `m::C.name`.
+- **D9, operator members.** Only the conventions whose receiver is a value are accepted as members (`plus`, `minus`, `times`, `div`, `rem`, `unaryMinus`, `not`, `invoke`); `get`, `set`, `contains`, `compareTo`, `iterator` and `equals` as members are `E4044` until their conventions take an owned receiver. An `equals` operator extension on a class is `E4044` too.
+- **D11, accessors need a written type.** A property with a written getter or setter and no written type is `E4044`. `field` is resolved as a member no source can spell (`name#field`), stored where the property is.
+- **D12, errors in a constructor are located where they are written.** A constructor receives its caller's location for one use, the creation site of its object: its body is not a `@TrackCaller` body, so a run-time error or a state created in an initializer is located in the class, not at the construction.
+- **D13, the check is a MIR statement**, `check initialized <place>`, before the read of the payload, not a branch to a block: no block is added per read, and the error is raised through `prism_rt_panic` with `PanicKind::UninitializedProperty` (22), with no new runtime entry point. `prism_rt_object_allocate_zeroed` is called for contents over 128 bytes; smaller ones are cleared in place, a store per word.
+- **D13, a share is read under the guard.** `Rvalue::Share` of a place that crosses a guarded field takes a momentary shared access, as a `Copy` read does not: without it a generic writer's drop-then-assign of a `var` property of class type could be observed between the two.
+- **D13, the message of a property left uninitialized** names the `if` or `when` whose branches disagree as a related location, not the condition's text.
+- **D14, `E4043`'s help** says what to write in general terms (`val name: Type = ...`); it does not quote the inferred type, which would need the summary of the defining file's check in the importer.
+- **D16, `===` on `Any`** is `==` on `Any`: identical for objects of classes, boxes and immediates, and different only for an `Rc<T>` held in an `Any`, compared by contents until `Rc` goes. A cast of an `Any` place to a class clones the word, so the `Any` stays usable.
+- **D17, the ABI.** `AbiType` has no `Class` variant: a nominal type carries its kind (`NominalKind::Class`). A private class reachable through a signature has an entry without members. The hash covers the presence of each default and what it reads, as for functions.
+- **D18, what an importer sees.** The contents of another file's class, in the importer's type table, are the stored properties its ABI entry gives with default accessors and a written type, in the entry's order; their positions are not the object's, and every access goes through a cell. A generic instance takes the view of the file that declares the generic (`TypeTable::extend_from` prefers the declaring file's record), so an index never meets another view's field list.
+- **D19, the layout fingerprint** covers offsets and storage type fingerprints, not names: renaming a property restarts nothing.
+- **D20, how the restart is asked.** The session requests a `PendingReload::restart`: at its next reload point the program thread prints the lines and ends its run as after a runtime error, with no lock held, and the session starts `main` in a fresh program. The prepared module is never applied.
+- **D22, a reference parameter given a class value that is not durable** is kept as a share moved into the composition (`ArgumentKeep::Moved` over `Rvalue::Share`), compared by identity through its slot's equality entry, and passed as the address of that slot. So `TodoRow(todo: &Todo)` skips when it is given the same object, and the todo app with its model as classes recomposes exactly what `examples/apps/todo` does. A parameter of class type by value is still not keepable.
+- **D10 costs one probe for most names.** A bare name is looked for on the receivers in scope only when some field, member or extension is declared under that name (a set of names kept by the checker): `Column`, `Row` or `println` nested in receivers cost one hash probe, where the rule as written cost one per enclosing receiver and made `nested-receiver-lambdas` grow x2.5 per doubling.
+- **Found by the timing shapes.** `class-members` showed the backend's support check walking a class's stored properties at every use of the class (x11 per x4): it now stops at an object, whose contents are the constructor's business.
+- **Not written.** The Rust tests of tasks 7.3, 10.3, 10.4 (`lowering_tests.rs`, `contract.rs`) and 12.2's trace test, and the fixtures `compilation-and-abi/*` and the parse-only `syntax` fixtures of group 4: the same behaviour is pinned by executable fixtures and by `cache_tests.rs` (a private property added to an imported class; edits that keep and that change the hash), but not at the level of an artifact. Smart casts on `val` properties (8.4) needed no code: the flow pass already narrows a path of `val` fields, and says of a `var` property why it does not.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -416,6 +460,59 @@ Existing codes gain cases: `E4003` (a `val` property assigned outside its initia
 3. **Restarting on a layout change (D20).** It is simple and sound, and worse than what structs do today.
 4. **Checked properties stored as nullables (D13)**: 8 bytes per string or list property until stage 3, to have one kind of check.
 5. **The written-type rule arriving for members first (D14)**, before `public-by-default` decides its error's wording for top-level declarations.
+
+## Measurements of the apply
+
+Release build, 2026-11-15, on the reference machine while other agents were building: `top -l 1 -o cpu` gave load averages between 5.6 and 26.5 over the runs, never an idle machine. Each figure is a difference of medians of interleaved runs, which a steady load cancels; the frame figures are instruction counts, which do not depend on the load. They should be taken again on an idle machine before they are quoted.
+
+`class_timing` (medians of 15 interleaved runs; load averages 23.2, 26.5, 24.2 at the start):
+
+| Figure | Measured | Target |
+|---|---|---|
+| a property of another file's class, over one of its own file (the cell, D18) | +0.01 ns | at most 0.4 ns |
+| a checked read of a `String` property, over the field of a struct in an `Rc` (D13) | +0.03 ns | at most 0.3 ns |
+| a checked read of a class property, over the same | +0.16 ns | at most 0.3 ns |
+| a member call, over an extension on a struct reference (D5) | +0.89 ns | at most 1.2 ns |
+| an object of two properties constructed and dropped, over `Rc(struct)` (D12) | +0.76 ns | at most 1.5 ns |
+| a class value passed down five calls, over a borrow (D3) | +2.62 ns (0.52 ns a call) | reported |
+| an owning closure sharing an object, over one copying an `Int` (D4) | +1.56 ns | reported |
+
+`compile_timing` with `PRISM_ASSERT_TIMING=1` and `PRISM_TIMING_SHAPES=class,nested-receivers,ui-calls,kept-callbacks,shared-captures,nested-compose-ui,nested-receiver-lambdas,nested-trailing` (load averages 7.7, 9.5, 14.7), growth per x4, or per doubling for the depth shapes:
+
+| Shape | type | mir | borrow | lower | clif |
+|---|---|---|---|---|---|
+| `class-objects` (256 to 4,096 classes) | x4.54 | x4.51 to x4.90 over three runs | x4.45 | x4.19 | x4.10 |
+| `class-members` (256 to 4,096 properties and functions) | x4.25 | x4.52 | x4.12 | x4.16 | x4.13 |
+| `nested-receivers` (depth 16 to 128) | x1.82 | x1.94 | x2.01 | x2.03 | x1.89 |
+
+`class-objects` was over its MIR bound of x4.6 in one run of three; `prism dump-mir` on the shape at 4,096 and 16,384 classes takes 569 and 2,378 ms, x4.18 for x4, so the stage is linear and the run was the machine. The existing shapes did not move: `nested-receiver-lambdas` x1.98 (type), `nested-compose-ui` x1.95, `nested-trailing-lambdas` x1.92, `kept-callbacks` x4.22 (borrow); `ui-calls` and `shared-captures` are within their bounds. Before the name filter of D10 (see "What the apply changed") `nested-receiver-lambdas` grew x2.54 per doubling in the type checker and `nested-receivers` x3.03; before the support check stopped at an object, `class-members` grew x11.2 per x4 in `lower`.
+
+`app_frame_timing` (ten interleaved runs; load averages 10.1, 8.8, 13.3 at the start): 14 targets met, none missed, none undecided. Cold start 44.4 ms (bound 50), warm 6.1 ms (bound 20). No app uses a class, so these are the figures of `main`.
+
+The 1,000-item todo screen with its model as classes (the port of `classes/the-todo-list-s-model--in-the-todo-app`, with the list built from 1,000 items), against `examples/apps/todo/large.prism`, on the sessions of `app_frame_timing`, one run each:
+
+| Session | Median instructions of a frame, structs | classes | Frame time on performance cores, median, structs | classes |
+|---|---|---|---|---|
+| `click checkbox 2`, `frame`, 300 times | 3,852,906 | 3,856,349 (+0.09%) | 0.193 ms | 0.189 ms |
+| `type "a"`, `frame`, 200 times | 6,680,911 | 6,885,711 (+3.1%) | 0.301 ms | 0.297 ms |
+
+Typing recomposes the screen, which gives each of the 1,000 rows its item again: a share taken, compared with the kept one by identity and released, about 205 instructions a row where the struct model keeps a share only when the `Rc` changed. Allocations per frame are the same (median 4). The recomposition counts of the two apps are equal on the fixture's session, line for line.
+
+The generator (`class_programs`): 10,413 programs against their translations in 150 s with no difference, and the fixed 200 in the suite in 5 s. It found nothing; what it does not generate is listed in its header (early reads, captured `var` locals, guard conflicts, casts).
+
+## Gate 1 evidence
+
+The model classes of two study programs are fixtures (`classes/the-todo-list-s-model`, `classes/the-settings-form-s-state-holder`); `counter.kt` has no class, and its fixture is the model of `examples/apps/counter`. Counted by hand on the class declarations alone, body lines as `line-diff.py` counts them, against the Kotlin text; the composables around them are stage 4's.
+
+| Class (file) | Kotlin lines | Lines that differ | Removed by |
+|---|---|---|---|
+| `TodoItem` (`todo.kt`) | 3 | 1: `var done by mutableStateOf(initialDone)` is `val done: MutableState<Boolean> = mutableStateOf(initialDone)` | 13 `operators-and-delegation` (`by`) |
+| `TodoFilter` (`todo.kt`) | 10 | 8: `enum class` with a constructor property and a member function is an `enum` with an extension; its `when` names its entries qualified | 12 `data-enum-sealed`; 13 for `.value` in two of them |
+| `TodoViewModel` (`todo.kt`) | 26 | 10: the supertype (1); `by mutableStateOf` and `.value` (3); `nextId++` as an expression (1); `todos`, `visibleTodos`, `trim`, `isEmpty`, `removeAll` (5) | 9 `interfaces-and-inheritance` and 16 for `ViewModel`; 13; 13 (`inc`); 15 `stdlib-core` (state lists as `List`, the collection operators, string functions) |
+| `SettingsUiState` (`settings.kt`) | 17 | 17: a `data class` with defaults, computed properties and a `Regex` is a `struct` with an extension property | 12 (`data class`, `copy`), 15 and 17 (`Regex`, `isBlank`) |
+| `SettingsViewModel` (`settings.kt`) | 31 | 15: the supertype (1); `by mutableStateOf`, `private set` on it and `.value` (7); `copy(...)` (7, four of them one call) | 9 and 16; 13; 12, with stage 3 removing the `.clone()` of the strings the port copies |
+
+Of the 87 lines, 51 differ; none of them is a line this packet was to make equal. What this packet makes equal: the class headers with `val`, `var` and plain parameters and defaults, `private val`, `private set`, properties with initializers, computed properties (`val itemsLeft: Int get() = ...`), member functions with bare property names, `this.filter = filter`, items shared between the list, the caller and callbacks with no `Rc` and no `.clone()` of an item. In `TodoViewModel` the 16 lines that are equal are those.
 
 ## Migration Plan
 

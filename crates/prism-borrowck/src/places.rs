@@ -133,6 +133,31 @@ pub fn is_prefix(prefix: &Place, place: &Place) -> bool {
             })
 }
 
+/// The place that holds the reference to the first object of a class that `place` goes
+/// through: `m` for `(*m).items`, and `None` for a place that dereferences no class value.
+/// A borrow of or through an object restricts that holder and nothing inside the object, and
+/// an access through an object reads the holder ("Loans stop at an object", D4 of `classes`):
+/// what protects a borrow into an object is what protects it against a second reference to
+/// the object, the field guard and `val`.
+pub fn object_holder(body: &Body, types: &TypeTable, place: &Place) -> Option<Place> {
+    if !types.has_classes() || place.projections.is_empty() {
+        return None;
+    }
+    let mut ty = body.locals.get(place.local)?.ty.clone();
+    for (index, projection) in place.projections.iter().enumerate() {
+        if *projection == Projection::Deref
+            && matches!(&ty, Type::Rc(contents) if types.is_class_contents(contents))
+        {
+            return Some(Place {
+                local: place.local,
+                projections: place.projections[..index].to_vec(),
+            });
+        }
+        ty = prism_mir::projection_type(&ty, *projection, types)?;
+    }
+    None
+}
+
 /// Whether `place` continues `prefix` through a dereference of a reference (rather than of a
 /// `Heap<T>`, which `prefix` owns): what it names is not owned by `prefix`, so writing,
 /// dropping or ending `prefix` leaves it alone.

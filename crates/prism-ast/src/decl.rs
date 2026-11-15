@@ -719,6 +719,7 @@ pub enum Declaration {
     Enum(EnumDecl),
     Var(TopLevelVarDecl),
     ExtensionProperty(ExtensionPropertyDecl),
+    Class(crate::class::ClassDecl),
 }
 
 impl Declaration {
@@ -729,6 +730,7 @@ impl Declaration {
             Declaration::Enum(e) => e.visibility,
             Declaration::Var(v) => v.visibility,
             Declaration::ExtensionProperty(p) => p.visibility,
+            Declaration::Class(c) => c.visibility,
         }
     }
 
@@ -739,6 +741,7 @@ impl Declaration {
             Declaration::Enum(e) => &e.name,
             Declaration::Var(v) => &v.name,
             Declaration::ExtensionProperty(p) => &p.name,
+            Declaration::Class(c) => &c.name,
         }
     }
 
@@ -749,6 +752,7 @@ impl Declaration {
             Declaration::Enum(e) => e.span,
             Declaration::Var(v) => v.span,
             Declaration::ExtensionProperty(p) => p.span,
+            Declaration::Class(c) => c.span,
         }
     }
 
@@ -760,6 +764,7 @@ impl Declaration {
             Declaration::Enum(e) => &e.annotations,
             Declaration::Var(v) => &v.annotations,
             Declaration::ExtensionProperty(p) => &p.annotations,
+            Declaration::Class(c) => &c.annotations,
         }
     }
 
@@ -771,6 +776,7 @@ impl Declaration {
             Declaration::Enum(e) => &mut e.annotations,
             Declaration::Var(v) => &mut v.annotations,
             Declaration::ExtensionProperty(p) => &mut p.annotations,
+            Declaration::Class(c) => &mut c.annotations,
         }
     }
 
@@ -779,7 +785,10 @@ impl Declaration {
         match self {
             Declaration::Function(f) => f.library,
             Declaration::ExtensionProperty(p) => p.library,
-            Declaration::Struct(_) | Declaration::Enum(_) | Declaration::Var(_) => None,
+            Declaration::Struct(_)
+            | Declaration::Enum(_)
+            | Declaration::Var(_)
+            | Declaration::Class(_) => None,
         }
     }
 }

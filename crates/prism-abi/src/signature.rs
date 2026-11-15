@@ -180,6 +180,14 @@ pub enum ExportedSymbol {
         /// (D9 of `kotlin-spellings`).
         is_const: bool,
     },
+    /// An exported class, a nested one under its qualified name (`Outer.Inner`), with its
+    /// entry: its constructors, member functions and properties that are not private (D17 of
+    /// `classes`).
+    Class {
+        visibility: Visibility,
+        name: String,
+        class: crate::class::AbiClass,
+    },
     /// An exported extension property: an intrinsic one (`public intrinsic val <T>
     /// List<T>.size: Int`, D6 of `standard-library`), writable when declared `intrinsic var`
     /// (D4 of `state-handles`), or one with a getter (`public val Int.dp: Dp`, D12 of
@@ -406,6 +414,11 @@ impl ExportedSymbol {
                     hasher.write_str("const");
                 }
             }
+            ExportedSymbol::Class {
+                visibility,
+                name,
+                class,
+            } => Self::hash_class_into(*visibility, name, class, hasher),
             ExportedSymbol::ExtensionProperty {
                 visibility,
                 kind,
@@ -441,6 +454,19 @@ impl ExportedSymbol {
                 }
             }
         }
+    }
+
+    /// Feeds a class symbol into `hasher`: its visibility, its name and its entry.
+    fn hash_class_into(
+        visibility: Visibility,
+        name: &str,
+        class: &crate::class::AbiClass,
+        hasher: &mut DeterministicHasher,
+    ) {
+        hasher.write_str("class");
+        hasher.write_str(visibility.as_str());
+        hasher.write_str(name);
+        class.hash_into(hasher);
     }
 
     /// The symbol's declaration as `prism abi` shows it and the intrinsic catalog compares it
@@ -556,7 +582,9 @@ impl ExportedSymbol {
                 name,
                 ty
             )),
-            ExportedSymbol::Struct { .. } | ExportedSymbol::Enum { .. } => None,
+            ExportedSymbol::Struct { .. }
+            | ExportedSymbol::Enum { .. }
+            | ExportedSymbol::Class { .. } => None,
         }
     }
 
@@ -586,6 +614,7 @@ impl ExportedSymbol {
             | ExportedSymbol::Struct { name, .. }
             | ExportedSymbol::Enum { name, .. }
             | ExportedSymbol::Function { name, .. }
+            | ExportedSymbol::Class { name, .. }
             | ExportedSymbol::ExtensionProperty { name, .. } => name,
         }
     }
@@ -630,6 +659,9 @@ impl ExportedSymbol {
                 String::new(),
                 0,
             ),
+            ExportedSymbol::Class { name, .. } => {
+                (5, name.as_str(), String::new(), String::new(), 0)
+            }
         }
     }
 }
@@ -756,7 +788,8 @@ fn abi_type_parameters(parameters: &[TypeParameter]) -> Vec<AbiTypeParameter> {
 /// The structs and enums a file declares, with their headers, read from its AST alone (Phase 1a).
 /// With `exported_only`, private declarations are left out: those are what importers can bind.
 pub fn declared_types(file: &SourceFile, exported_only: bool) -> HashMap<&str, NominalHeader> {
-    file.declarations
+    let mut types: HashMap<&str, NominalHeader> = file
+        .declarations
         .iter()
         .filter(|decl| !exported_only || decl.visibility() != Visibility::Private)
         .filter_map(|decl| match decl {
@@ -764,7 +797,14 @@ pub fn declared_types(file: &SourceFile, exported_only: bool) -> HashMap<&str, N
             Declaration::Enum(e) => Some((e.name.as_str(), enum_header(e))),
             _ => None,
         })
-        .collect()
+        .collect();
+    // Classes, nested ones under their qualified names (D15 of `classes`).
+    for class in crate::class::declared_classes(file, exported_only) {
+        types
+            .entry(class.qualified_name.as_str())
+            .or_insert_with(crate::class::class_header);
+    }
+    types
 }
 
 /// The fields of struct `s`, as `(name, is_var, type)`, each type bound with `bind` under the
@@ -804,6 +844,9 @@ pub enum AbiTypeMembers {
     Fields(Vec<(String, bool, AbiType)>),
     /// An enum's variants as `(name, payload types)`.
     Variants(Vec<(String, Vec<AbiType>)>),
+    /// A class's entry (D17 of `classes`): its constructors, member functions and properties
+    /// that are not private. Nothing of it lays a value out.
+    Class(crate::class::AbiClass),
 }
 
 /// The definition of a struct or enum that a value reached through a file's exports can hold
@@ -852,6 +895,7 @@ impl AbiTypeDefinition {
         match self.members {
             AbiTypeMembers::Fields(_) => NominalKind::Struct,
             AbiTypeMembers::Variants(_) => NominalKind::Enum,
+            AbiTypeMembers::Class(_) => NominalKind::Class,
         }
     }
 
@@ -862,6 +906,7 @@ impl AbiTypeDefinition {
             AbiTypeMembers::Variants(variants) => {
                 variants.iter().flat_map(|(_, payloads)| payloads).collect()
             }
+            AbiTypeMembers::Class(class) => class.types(),
         }
     }
 
@@ -929,6 +974,10 @@ impl AbiTypeDefinition {
                         ty.hash_into(hasher);
                     }
                 }
+            }
+            AbiTypeMembers::Class(class) => {
+                hasher.write_u8(2);
+                class.hash_into(hasher);
             }
         }
         // A type without an equality operator keeps the bytes it always had.
@@ -1002,6 +1051,40 @@ pub fn type_definitions(
     let bind = own_binder(file, module, bind_import);
     let equality = equality_types(file);
     let hooks = hook_types(file);
+    // The entry of every class that is not private (D17 of `classes`): what another file may
+    // know of it, and nothing of its layout.
+    // A private class has an empty entry: other files hold its values and know nothing else.
+    let exported: std::collections::HashSet<&str> = crate::class::declared_classes(file, true)
+        .into_iter()
+        .map(|class| class.qualified_name.as_str())
+        .collect();
+    let classes = crate::class::declared_classes(file, false)
+        .into_iter()
+        .map(|class| AbiTypeDefinition {
+            module: module.to_string(),
+            name: class.qualified_name.clone(),
+            type_parameters: Vec::new(),
+            marker: None,
+            marker_parameters: Vec::new(),
+            members: AbiTypeMembers::Class(if exported.contains(class.qualified_name.as_str()) {
+                crate::class::AbiClass::of(class, &bind)
+            } else {
+                crate::class::AbiClass::default()
+            }),
+            equality: false,
+            drop_hook: false,
+            clone_hook: false,
+            keeper: false,
+            embedded: None,
+            visibility: if exported.contains(class.qualified_name.as_str()) {
+                class.visibility
+            } else {
+                Visibility::Private
+            },
+            field_visibilities: Vec::new(),
+            in_library: false,
+        })
+        .collect::<Vec<_>>();
     file.declarations
         .iter()
         .filter_map(|decl| match decl {
@@ -1043,6 +1126,7 @@ pub fn type_definitions(
             }),
             _ => None,
         })
+        .chain(classes)
         .collect()
 }
 
@@ -1185,6 +1269,7 @@ fn symbol_types(symbol: &ExportedSymbol) -> Vec<&AbiType> {
         }
         ExportedSymbol::Var { ty, .. } => vec![ty],
         ExportedSymbol::ExtensionProperty { receiver, ty, .. } => vec![receiver, ty],
+        ExportedSymbol::Class { class, .. } => class.types(),
     }
 }
 
@@ -1201,9 +1286,9 @@ fn reachable_definitions(
     let own_exports: std::collections::HashSet<&str> = symbols
         .iter()
         .filter_map(|symbol| match symbol {
-            ExportedSymbol::Struct { name, .. } | ExportedSymbol::Enum { name, .. } => {
-                Some(name.as_str())
-            }
+            ExportedSymbol::Struct { name, .. }
+            | ExportedSymbol::Enum { name, .. }
+            | ExportedSymbol::Class { name, .. } => Some(name.as_str()),
             _ => None,
         })
         .collect();
@@ -1382,7 +1467,7 @@ impl FileAbi {
                 Declaration::Struct(s) => &s.type_parameters[..],
                 Declaration::Enum(e) => &e.type_parameters[..],
                 Declaration::ExtensionProperty(p) => &p.type_parameters[..],
-                Declaration::Var(_) => &[],
+                Declaration::Var(_) | Declaration::Class(_) => &[],
             }
             .iter()
             .map(|p| p.name.as_str())
@@ -1533,6 +1618,8 @@ impl FileAbi {
                     });
                 }
 
+                // Classes are recorded below, with the classes nested in them.
+                Declaration::Class(_) => {}
                 Declaration::Var(v) => {
                     let ty = match &v.ty {
                         Some(t) => lower(t),
@@ -1572,6 +1659,16 @@ impl FileAbi {
                     });
                 }
             }
+        }
+
+        // Each class that is not private, a nested one under its qualified name, with its
+        // entry (D17 of `classes`).
+        for class in crate::class::declared_classes(file, true) {
+            symbols.push(ExportedSymbol::Class {
+                visibility: class.visibility,
+                name: class.qualified_name.clone(),
+                class: crate::class::AbiClass::of(class, &bind),
+            });
         }
 
         // Sort symbols deterministically by (kind, name) so declaration order does not perturb the hash
