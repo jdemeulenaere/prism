@@ -1,0 +1,4 @@
+// expect: E4041
+fun pad(a: Int, b: Int?): Int = 1
+fun pad(a: Int?, b: String?): Int = 2
+fun g(): Int = pad(1, null)

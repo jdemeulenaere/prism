@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun top(x: Any?): Int = 1
+fun top(x: Int?): Int = 2
+fun wide(x: Int, g: (Any) -> Int): Int = g(x)
+fun wide(x: Int?, g: (Int) -> Int): Int = 2
+fun main() {
+    println(top(null))
+    println(wide(1) { 5 })
+}

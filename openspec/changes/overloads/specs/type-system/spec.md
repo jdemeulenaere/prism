@@ -83,6 +83,21 @@ Among the candidates that accept a call, the one whose parameter types are each 
 - **WHEN** `fun <T> pick(x: &T): Int = 1`, `fun pick(x: &String): Int = 2` and a `main` that prints `pick("a")` and `pick(7)` run
 - **THEN** it prints `2` and `1`
 
+### Requirement: Every Written Argument Counts for the Most Specific Candidate
+The most-specific rule MUST compare the parameter of every written argument: that of `null` by its type, and that of a lambda by the parameter types its function type gives the lambda, more specific when they accept the other's, its result being left to "Lambdas Are Checked After the Choice". When no candidate is most specific and some are not generic, the most specific of those MUST be chosen, whatever the generic ones take.
+
+#### Scenario: The parameters of lambdas and of null count
+- **WHEN** `fun top(x: Any?): Int = 1`, `fun top(x: Int?): Int = 2`, `fun wide(x: Int, g: (Any) -> Int): Int = g(x)`, `fun wide(x: Int?, g: (Int) -> Int): Int = 2` and a `main` that prints `top(null)` and `wide(1) { 5 }` run in a file importing `/prism/core`
+- **THEN** it prints `2` and `5`, as in Kotlin: `Int?` is more specific than `Any?`, and a function taking any value than one taking an `Int`
+
+#### Scenario: A lambda or a null does not hide an ambiguity
+- **WHEN** `fun on(x: Int, f: (Int) -> Int): Int = f(x)` and `fun on(x: Int?, f: (&String) -> Int): Int = 2` are declared and `fun f(): Int = on(1) { 3 }` is checked; and when `fun pad(a: Int, b: Int?): Int = 1` and `fun pad(a: Int?, b: String?): Int = 2` are declared and `fun g(): Int = pad(1, null)` is checked
+- **THEN** the type checker emits `E4041` for each call, listing both functions: the first of each pair is more specific for its first argument only
+
+#### Scenario: A plain function before a generic one that is more specific elsewhere
+- **WHEN** a file importing `/prism/core` and `/prism/collections` declares `struct Box<T> { val v: T }`, `fun <T> deep(a: Box<List<T>>, n: Int): Int = 1`, `fun deep(a: Box<List<Int>>, n: Int?): Int = 2` and a `main` that prints `deep(Box(listOf(1)), 1)` and `deep(Box(listOf("a")), 1)`
+- **THEN** it prints `2` and `1`: neither function is most specific for the first call, and the one that is not generic is chosen, as in Kotlin
+
 ### Requirement: Each Argument Is Checked Once
 Each argument expression MUST be checked once, whatever the number of candidates: against the parameter type that the candidates left (those of the call's shape that accept the arguments before it) agree on; otherwise alone, with no expected type, then fitted to the chosen parameter; a lambda and `null` after the choice. An error inside an argument MUST be reported once. An argument checked alone that needs its expected type MUST be `E4013`, with help saying what to write.
 

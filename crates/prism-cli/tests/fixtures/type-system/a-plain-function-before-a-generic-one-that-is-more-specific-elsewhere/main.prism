@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+struct Box<T> { val v: T }
+fun <T> deep(a: Box<List<T>>, n: Int): Int = 1
+fun deep(a: Box<List<Int>>, n: Int?): Int = 2
+fun main() {
+    println(deep(Box(listOf(1)), 1))
+    println(deep(Box(listOf("a")), 1))
+}

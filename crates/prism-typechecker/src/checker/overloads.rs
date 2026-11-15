@@ -770,23 +770,49 @@ impl TypeChecker {
     }
 
     /// Whether the candidate `first` is at least as specific as `second` for the written
-    /// arguments that are neither lambdas nor `null` (D6 of `overloads`): each of its
-    /// parameter types is the other's, assignable to it, or met by a type parameter of the
-    /// other.
+    /// arguments (D6 of `overloads`): each of its parameter types is the other's, assignable
+    /// to it, or met by a type parameter of the other. The parameter of an argument checked
+    /// after the choice counts as any other, as in Kotlin: `null` by its type, and a lambda
+    /// by the parameter types its function type gives the lambda, which are at least as
+    /// specific when they take whatever the other's take. The result of that function type
+    /// is left to the lambda's own result (D7). Leaving these parameters out would choose,
+    /// by its other parameters, a function that Kotlin calls ambiguous.
     fn at_least_as_specific(
         first: (&Candidate, &[Slot]),
         second: (&Candidate, &[Slot]),
         args: &[CallArg],
     ) -> bool {
         args.iter().enumerate().all(|(position, arg)| {
-            if is_deferred(&arg.value) {
-                return true;
-            }
             let ours = slot_type(first.0.parts().0, first.1[position]);
             let theirs = slot_type(second.0.parts().0, second.1[position]);
-            ours == theirs
-                || theirs.mentions_parameter()
-                || (!ours.mentions_parameter() && ours.is_assignable_to(theirs))
+            if ours == theirs || theirs.mentions_parameter() {
+                return true;
+            }
+            if !matches!(arg.value.kind, ExprKind::Closure { .. }) {
+                return !ours.mentions_parameter() && ours.is_assignable_to(theirs);
+            }
+            match (function_type_of(ours), function_type_of(theirs)) {
+                (
+                    Some(Type::Fn {
+                        receiver, params, ..
+                    }),
+                    Some(Type::Fn {
+                        receiver: their_receiver,
+                        params: their_params,
+                        ..
+                    }),
+                ) => {
+                    receiver == their_receiver
+                        && params.len() == their_params.len()
+                        && params.iter().zip(their_params).all(|(ours, theirs)| {
+                            ours == theirs
+                                || (!ours.mentions_parameter()
+                                    && !theirs.mentions_parameter()
+                                    && theirs.is_assignable_to(ours))
+                        })
+                }
+                _ => false,
+            }
         })
     }
 
@@ -840,20 +866,36 @@ impl TypeChecker {
                         || Self::tie_breaker(first.0, first.1)
                             < Self::tie_breaker(second.0, second.1))
             };
-            let mut best = of_level[0];
-            for candidate in &of_level[1..] {
-                if beats(candidate, best) {
-                    best = candidate;
+            // One scan finds the best candidate, and a second holds it against the others.
+            let most = |set: &[&(usize, Vec<Slot>)]| -> Vec<usize> {
+                let mut best = set[0];
+                for candidate in &set[1..] {
+                    if beats(candidate, best) {
+                        best = candidate;
+                    }
                 }
+                let mut tied = vec![best.0];
+                tied.extend(
+                    set.iter()
+                        .filter(|other| other.0 != best.0 && !beats(best, other))
+                        .map(|other| other.0),
+                );
+                tied
+            };
+            let tied = most(&of_level);
+            // When no candidate is most specific, those that are not generic are preferred
+            // to the generic ones whatever their parameter types, as in Kotlin (the
+            // `generics` spec, "Generic Candidates").
+            let plain: Vec<&(usize, Vec<Slot>)> = of_level
+                .iter()
+                .copied()
+                .filter(|(index, _)| !candidates[*index].is_generic())
+                .collect();
+            if tied.len() > 1 && !plain.is_empty() && plain.len() < of_level.len() {
+                most(&plain)
+            } else {
+                tied
             }
-            let mut tied = vec![best.0];
-            tied.extend(
-                of_level
-                    .iter()
-                    .filter(|other| other.0 != best.0 && !beats(best, other))
-                    .map(|other| other.0),
-            );
-            tied
         };
         if let [winner] = tied.as_slice() {
             return Ok(*winner);
@@ -924,7 +966,10 @@ impl TypeChecker {
                                 format!("{}: {}", name, ty)
                             })
                             .collect();
-                        format!("{{ {} -> ... }}", written.join(", "))
+                        match written.as_slice() {
+                            [] => "{ -> ... }".to_string(),
+                            written => format!("{{ {} -> ... }}", written.join(", ")),
+                        }
                     }
                     _ => "{ x: Int -> ... }".to_string(),
                 };
