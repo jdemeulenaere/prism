@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Label(text: String) {
+    val made = remember { println("made string label"); 1 }
+    println("label string $text")
+}
+compose fun Label(number: Int) {
+    val made = remember { println("made int label"); 2 }
+    println("label int $number")
+}
+compose fun Label(number: Int, content: compose () -> Unit) {
+    val made = remember { println("made content label"); 3 }
+    println("label content $number")
+    content()
+}
+compose fun Screen(state: &MutableState<Int>) {
+    println("screen ${state.value}")
+    Label(7)
+    Label(state.value)
+    Label(state.value) { Label("inner") }
+}
+fun main() {
+    val state = mutableStateOf(0)
+    val c = composition { Screen(state) }
+    println(c.recompose())
+    state.value = 5
+    println(c.recompose())
+}

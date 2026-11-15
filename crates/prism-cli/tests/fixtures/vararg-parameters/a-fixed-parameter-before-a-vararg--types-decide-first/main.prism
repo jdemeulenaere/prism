@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun join(a: Any): Int = 1
+fun join(vararg xs: Int): Int = 2
+fun pair(a: Int, b: Int): Int = 1
+fun pair(vararg xs: Int): Int = 2
+fun main() {
+    println(join(7))
+    println(join(2.5))
+    println(pair(1, 2))
+    println(pair(1, 2, 3))
+}

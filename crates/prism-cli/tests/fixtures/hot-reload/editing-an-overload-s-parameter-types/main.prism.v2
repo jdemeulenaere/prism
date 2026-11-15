@@ -1,0 +1,17 @@
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Counter(step: Int) {
+    val made = remember { println("made int"); step }
+    println("counter int 1")
+}
+compose fun Counter(label: &String, extra: Int = 0) {
+    val made = remember { println("made string"); 0 }
+    println("counter string 2")
+}
+compose fun App() { Counter(1); Counter("a") }
+fun main() {
+    val c = composition { App() }
+    println("first")
+    println(c.recompose())
+}

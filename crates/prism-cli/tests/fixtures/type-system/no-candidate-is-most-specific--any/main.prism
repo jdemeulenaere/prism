@@ -1,0 +1,4 @@
+// expect: E4041
+fun mix(a: Int, b: Any): Int = 1
+fun mix(a: Any, b: Int): Int = 2
+fun f(): Int = mix(1, 2)

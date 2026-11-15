@@ -1,0 +1,4 @@
+// expect: E4041
+fun on(f: () -> Int): Int = 1
+fun on(f: (Int) -> Int): Int = 2
+fun g(): Int = on { 1 }

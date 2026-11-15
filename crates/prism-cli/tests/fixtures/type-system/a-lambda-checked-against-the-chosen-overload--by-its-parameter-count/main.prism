@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun t(a: Int, f: () -> Int): Int = f()
+fun t(a: Int): Int = 2
+fun on(f: () -> Int): Int = 1
+fun on(f: (Int) -> Int): Int = 2
+fun on(f: (Int, Int) -> Int): Int = 3
+fun main() {
+    println(t(1) { 3 })
+    println(t(1))
+    println(on { -> 1 })
+    println(on { a -> a })
+    println(on { a, b -> a })
+}

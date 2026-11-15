@@ -1,0 +1,15 @@
+screen 0
+made int label
+label int 7
+made int label
+label int 0
+made content label
+label content 0
+made string label
+label string inner
+false
+screen 5
+label int 5
+label content 5
+label string inner
+true

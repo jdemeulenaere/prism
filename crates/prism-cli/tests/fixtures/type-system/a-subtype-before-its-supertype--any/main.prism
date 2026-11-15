@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun f(x: Any): Int = 1
+fun f(x: Int): Int = 2
+fun h(x: Any?): Int = 1
+fun h(x: Any): Int = 2
+fun main() {
+    val a: Any = 3
+    println(f(3))
+    println(f(a))
+    println(h(3))
+    println(h(null))
+}
