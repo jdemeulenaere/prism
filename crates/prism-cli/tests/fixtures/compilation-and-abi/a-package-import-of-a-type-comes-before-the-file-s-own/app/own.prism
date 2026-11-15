@@ -1,0 +1,9 @@
+package app
+
+import lib.Point
+
+package struct Point {
+    val name: String
+}
+
+package fun make(): Point = Point(7)

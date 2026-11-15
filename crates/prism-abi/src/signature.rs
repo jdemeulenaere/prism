@@ -918,17 +918,36 @@ fn hash_hooks(drop_hook: bool, clone_hook: bool, hasher: &mut DeterministicHashe
     }
 }
 
-/// The binder of a file's own type names: its own structs and enums (private ones included)
-/// first, bound to `module`, then `bind_import`, as Phase 1 binds every signature type.
+/// The binder of a file's type names, as Phase 1 binds every signature type and as the type
+/// checker resolves a type name (D3 of `packages-and-imports`): a name one of the file's package
+/// imports brings is asked of `bind_import` first, which gives the imported type when the
+/// import names one; then the file's own structs and enums (private ones included), bound to
+/// `module`; then `bind_import` for every other name. The two phases must agree: a signature
+/// bound to the file's own `Point` whose body builds the imported one would give other files a
+/// value of one type under the layout of another.
 fn own_binder<'a>(
     file: &'a SourceFile,
     module: &'a str,
     bind_import: &'a NameBinder<'a>,
 ) -> impl Fn(&str) -> Option<(NominalHeader, String)> + 'a {
     let own_types = declared_types(file, false);
-    move |name: &str| match own_types.get(name) {
-        Some(header) => Some((header.clone(), module.to_string())),
-        None => bind_import(name),
+    let imported: std::collections::HashSet<&str> = file
+        .imports
+        .iter()
+        .filter_map(|import| import.imported_name())
+        .map(|(_, _, visible)| visible)
+        .collect();
+    move |name: &str| {
+        let own = || {
+            own_types
+                .get(name)
+                .map(|header| (header.clone(), module.to_string()))
+        };
+        if imported.contains(name) {
+            bind_import(name).or_else(own)
+        } else {
+            own().or_else(|| bind_import(name))
+        }
     }
 }
 

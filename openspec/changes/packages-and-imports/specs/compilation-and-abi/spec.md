@@ -55,6 +55,10 @@ The ABI MUST record the file's module path (its root-relative path without exten
 - **WHEN** `shop/models.prism` declares `package shop` and `public struct Order { val price: Int }`, and `shop/api.prism` declares `package shop` and `public fun first(): Order = Order(1)`, with no import
 - **THEN** the ABI of `shop/api` records the return type as `Order` from module `shop/models`
 
+#### Scenario: A package import of a type comes before the file's own
+- **WHEN** `lib/text.prism` declares `public struct Point { val x: Int }`, `app/own.prism` declares `package app`, `import lib.Point`, its own `package struct Point { val name: String }` and `package fun make(): Point = Point(7)`, and `app/main.prism`, of the same package, prints `make().x`
+- **THEN** the ABI of `app/own` records the return type as `Point` from module `lib/text`, the type the body of `make` builds, as the type checker resolves the name, and `prism run app/main.prism` prints `7`
+
 ### Requirement: Compilation Avoidance via ABI Hashes
 `prism check` and `prism run` MUST skip Phase 2 (type checking, MIR lowering and borrow checking) for a file whose content, module path and resolved names (`build-cache`) are those of an earlier successful check by the same compiler, recorded in the build cache (the `build-cache` spec), unless `prism run` needs the file's MIR to build an instance whose record entry is missing. They MUST run Phase 2 for every other file. The report and the exit status MUST be the same either way.
 

@@ -828,6 +828,18 @@ pub(crate) fn extract_abis(
                 }
             }
             match found.as_slice() {
+                // A package import of the name that brings no type leaves it to the file's
+                // own type of that name, which comes before its package's (D3): the order of
+                // the type checker's `lookup_type`.
+                [] if level == LEVEL_EXPLICIT
+                    && candidates
+                        .iter()
+                        .any(|candidate| candidate.level == LEVEL_EXPLICIT) =>
+                {
+                    if let Some(header) = declared_types(&node.source_file, false).get(name) {
+                        return Some((header.clone(), module_path(node)));
+                    }
+                }
                 [] => continue,
                 [(file, declared)] => {
                     let header = exported_types.get(file)?.get(declared)?;
