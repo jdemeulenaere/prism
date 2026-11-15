@@ -64,7 +64,7 @@
 //! | both apps, a click on empty space then `frame` | allocations of those frames | zero |
 //! | counter clicks and todo toggles | live allocations after each frame | constant |
 //! | todo app, `main.prism` | first frame after start, cold and warm | under 50 ms, under 20 ms |
-//! | `large.prism`, a first `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame` | `layout` p99 | under 4 ms |
+//! | `large.prism`, a first `frame`, then `resize 801 600`, `frame`, `resize 800 600`, `frame` | `frame cpu on performance cores` p99 | under 4 ms |
 //! | the same | allocations of the frames after the first | zero |
 //!
 //! Where the platform does not tell the kinds of cores apart, the processor time is that of
@@ -76,7 +76,10 @@
 //! machine that set the budget ([`NATIVE_RESIZE_LAYOUT`]). Since `layout-in-prism`, every
 //! layout modifier is a measurement step written in Prism too, so the session also prints its
 //! median against the one measured just before that change ([`POLICIES_RESIZE_LAYOUT`]), which
-//! it should stay within 1.5 times of (`layout-in-prism` D9 and D16); the 4 ms p99 target is unchanged.
+//! it should stay within 1.5 times of (`layout-in-prism` D9 and D16). The 4 ms target is on the
+//! resize frame's processor time, nine tenths of which is the layout: the `layout` stage's own
+//! time, which the session prints, moved from 0.9 to 43 ms at the 99th percentile from run to
+//! run on a loaded machine while the frame's processor time stayed between 0.96 and 1.42 ms.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -517,9 +520,9 @@ fn the_example_apps_meet_their_frame_budgets() {
     };
     const COUNTER: &str = "apps/counter/main.prism";
     const LARGE: &str = "apps/todo/large.prism";
-    // The back-to-back sessions of the todo app run 300 frames, so that a run's 99th
-    // percentile is its fourth slowest frame, the first composition aside; a paced run's 100
-    // frames take ten seconds, and its 99th percentile is its slowest frame but the first.
+    // The back-to-back and resize sessions of the todo app run 300 frames, so that a run's
+    // 99th percentile is its fourth slowest frame, the first composition aside; a paced run's
+    // 100 frames take ten seconds, and its 99th percentile is its slowest frame but the first.
     // A point no node covers in either app: the counter's 320 × 200 window right of its
     // buttons, and the 1,000-item list's window right of the filter row. A full relayout at
     // every frame of the resize session: a new width gives every row new constraints.
@@ -587,7 +590,7 @@ fn the_example_apps_meet_their_frame_budgets() {
                 "resizes.events",
                 format!(
                     "frame\n{}",
-                    "resize 801 600\nframe\nresize 800 600\nframe\n".repeat(50)
+                    "resize 801 600\nframe\nresize 800 600\nframe\n".repeat(150)
                 ),
             ),
         ),
@@ -671,6 +674,10 @@ fn the_example_apps_meet_their_frame_budgets() {
     let exact = |name: &str, held: bool| (name.to_string(), Verdict::exact(held));
     let (toggle_work, toggle_figure) = toggles.work(P99);
     let (typing_work, typing_figure) = typing.work(P99);
+    // The resize frame is nine tenths layout, and a back-to-back session as the two above:
+    // its processor time bounds its layout's, and does not move with the machine's load as
+    // the `layout` stage's time does.
+    let (resize_work, resize_figure) = resizing.work(P99);
     let targets = [
         timed(
             "counter frame median",
@@ -722,8 +729,8 @@ fn the_example_apps_meet_their_frame_budgets() {
             counter.constant_live() && toggles.constant_live() && paced_toggles.constant_live(),
         ),
         timed(
-            "todo resize layout p99",
-            resizing.figure("layout", P99).unwrap(),
+            &format!("todo resize {} p99", resize_work),
+            resize_figure,
             4.0,
         ),
         exact(

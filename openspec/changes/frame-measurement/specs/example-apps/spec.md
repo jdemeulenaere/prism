@@ -22,7 +22,7 @@ A timed target MUST be judged through the runs' spread: with the runs sorted, th
 - **THEN** the figure is 0.26 ms, bracketed by 0.25 and 0.27 ms, with 0.24 and 1.40 ms as its smallest and largest run; it meets a bound of 1 ms, misses a bound of 0.2 ms, and is undecided against a bound of 0.26 ms; twenty runs are bracketed by the sixth smallest and the sixth largest; and three runs that are all over a bound are undecided, not missed
 
 ### Requirement: A Full Relayout of a Thousand Items
-On a release build, headless, resizing the window of `examples/apps/todo/large.prism`, which measures every node again through its measure policy, SHOULD take under 4 ms of layout at the 99th percentile. Every frame of such a resize after the first frame of the run MUST allocate nothing. The frame benchmark MUST measure and report both, the time as the figure of its runs ("The Apps Meet Their Frame Budgets") and the allocations of every run.
+On a release build, headless, a frame that resizes the window of `examples/apps/todo/large.prism`, which measures every node again through its measure policy, SHOULD take under 4 ms of the program thread's processor time at the 99th percentile, judged as the back-to-back frames of "The Apps Meet Their Frame Budgets" are; the layout is nine tenths of it. Every frame of such a resize after the first frame of the run MUST allocate nothing. The frame benchmark MUST measure and report both, with the `layout` stage's median and 99th percentile, and the allocations of every run.
 
 #### Scenario: Resizing a thousand items allocates nothing
 - **WHEN** a test of `run_cli_tests.rs` runs `large.prism` headless with `--frame-stats`, a first `frame`, and then ten rounds of `resize 801 600`, `frame`, `resize 800 600` and `frame`
@@ -30,7 +30,7 @@ On a release build, headless, resizing the window of `examples/apps/todo/large.p
 
 #### Scenario: Timing a full relayout
 - **WHEN** `crates/prism-cli/tests/app_frame_timing.rs` runs on a release build with `PRISM_ASSERT_TIMING=1`
-- **THEN** it reports the `layout` median and 99th percentile of fifty resizes of `large.prism` between 800 × 600 and 801 × 600 over its runs, and fails if the 99th percentile misses 4 ms or a resize frame after the first of any run allocates
+- **THEN** it reports the `layout` median and 99th percentile and the frames' processor time of three hundred resizes of `large.prism` between 800 × 600 and 801 × 600 over its runs, and fails if the processor time's 99th percentile misses 4 ms or a resize frame after the first of any run allocates
 
 ### Requirement: The Apps Start Quickly
 The benchmark MUST report when the todo app's first frame is ready after `prism run` starts, headless on a release build, without the build cache and with a warm one. It SHOULD be under 50 ms and under 20 ms.

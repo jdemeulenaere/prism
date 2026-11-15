@@ -121,7 +121,7 @@ Rejected: a larger margin on the old comparison of two processes' run times (the
 
 ### D6. The paced bound is 8 ms
 
-Under 8 ms of frame time at the 99th percentile, instead of 4. An isolated input is what the paced sessions model, and it needs to reach the screen in a refresh, not to keep a rate: nothing is moving when it arrives. One refresh of a 120 Hz display is 8.3 ms. Sustained input, where a late frame is a dropped one, is the back-to-back target, far below: 1 ms of processor time, where the toggle takes 0.26 ms and typing 0.53 ms ("Results").
+Under 8 ms of frame time at the 99th percentile, instead of 4. An isolated input is what the paced sessions model, and it needs to reach the screen in a refresh, not to keep a rate: nothing is moving when it arrives. One refresh of a 120 Hz display is 8.3 ms. Sustained input, where a late frame is a dropped one, is the back-to-back target, far below: 1 ms of processor time, where the toggle takes 0.26 to 0.29 ms and typing 0.51 to 0.64 ms ("Results").
 
 Why not keep 4 ms. On an idle machine the toggle's figure is 3.8 ms because four frames in five run on an efficiency core at 1 GHz, and typing, which runs 1.7 times the instructions, is over it (4.8 ms at the 99th percentile of its frames on an efficiency core at the low clock, 25 frames of the investigation). A target at the edge of what the machine's idle state gives is undecided on idle nights and met on busy ones, and says nothing of the program either way. The honest reading of 4 ms on an idle Mac is a budget of instructions (about four million), and the way to it is lighter frames, which the instructions line now tracks.
 
@@ -130,6 +130,12 @@ This loosens a number of gate 3 as the benchmark reads it; the proposed wording 
 ### D7. What stays as it was
 
 The frame's time stays busy wall-clock time; the first frame stays in the percentiles (a run's maximum is its first composition); the window's `raster` and `input to present` lines only gain their 90th percentile; `app_windows` keeps its own 16 ms target for input to present, which a person's run checks.
+
+### D8. The resize target is on processor time too
+
+The full relayout's target was 4 ms of the `layout` stage's time at the 99th percentile. It is now 4 ms of the resize frame's processor time on performance cores, judged as the other back-to-back targets are, over 300 frames instead of 100. The layout is nine tenths of that frame (0.77 of 0.87 ms), so the new target bounds the old one's quantity from above, and it holds still: in one benchmark run whose load average went from 8 to 28, the `layout` stage's 99th percentile went from 0.86 to 43 ms from run to run and the target was undecided, as in four of the five runs of the benchmark before it, while the frame's processor time on performance cores stayed between 0.96 and 1.42 ms. The stage's median and 99th percentile are still printed.
+
+Rejected: leaving the target on the stage's time (undecided whenever two runs in ten are kept off a core for a few milliseconds); a processor-time clock per stage (a system call at every stage of every frame).
 
 ## Proposed wording of gate 3, first and third lines
 
@@ -149,45 +155,51 @@ The second line (the 10,000-item lazy list at 120 Hz in a real window) needs the
 
 ## Results
 
-`PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture`, on the reference machine, after the rebase on `main` at `28a9f250` (with `uniform-words`). The machine's load average was 2.4 when the sessions started and 13 when they ended: other agents went back to building during the run. Each figure is the median over ten runs (twenty for the first frame), with the smallest and largest run:
+`PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test app_frame_timing -- --ignored --nocapture` on the reference machine, 2026-11-15, on the branch rebased on `main` at `0fd7e7e4`. Other agents were building throughout: the machine was never idle for a whole run. Each figure is the median over ten runs (twenty for the first frame), with the smallest and largest run.
 
-| Target | Figure | Smallest .. largest run | Bound | Verdict |
-|---|---|---|---|---|
-| Counter, frame median | 0.003 ms | 0.003 .. 0.004 | 1 ms | met |
-| Counter, frame p99 | 0.005 ms | 0.005 .. 0.035 | 2 ms | met |
-| Toggle back to back, recomposition median | 0.018 ms | 0.017 .. 0.023 | 1 ms | met |
-| Toggle back to back, processor time on performance cores, p99 | 0.258 ms | 0.204 .. 0.363 | 1 ms | met |
-| Typing back to back, recomposition median | 0.200 ms | 0.189 .. 0.305 | 2 ms | met |
-| Typing back to back, processor time on performance cores, p99 | 0.573 ms | 0.357 .. 0.959 | 1 ms | met |
-| Toggle paced, frame p99 | 2.378 ms | 0.602 .. 4.842 | 8 ms | met |
-| Typing paced, frame p99 | 4.814 ms | 1.744 .. 10.404 | 8 ms | undecided (2.4 to 8.4 ms in all but two runs) |
-| Resize, layout p99 | 0.925 ms | 0.838 .. 14.409 | 4 ms | met |
-| First frame, cold | 41.0 ms | 40.0 .. 42.2 | 50 ms | met |
-| First frame, warm | 6.4 ms | 6.2 .. 6.9 | 20 ms | met |
-| Frames that change nothing allocate nothing; live allocations constant; resize frames allocate nothing | | every run | exact | met |
+The last run, with the code as committed; load average 31 when the sessions started and 17 when they ended. **14 targets met, none missed, none undecided:**
 
-13 met, none missed, one undecided. What the sessions' other lines read:
-
-| Session | Instructions of the median frame | Frames on efficiency cores | Frame p99, all cores (time, then processor time) |
+| Target | Figure | Smallest .. largest run | Bound |
 |---|---|---|---|
-| Counter click | 74,843 (74,840 .. 74,844) | 0 of 200 (0 .. 2) | 0.005 ms (0.005 .. 0.035), 0.006 ms (0.006 .. 0.021) |
-| Toggle back to back | 3,852,324 (3,852,070 .. 3,858,383) | 1 of 300 (0 .. 32) | 0.299 ms (0.203 .. 36.7), 0.295 ms (0.204 .. 1.437) |
-| Typing back to back | 6,681,302 (6,680,858 .. 6,709,895) | 2 of 301 (0 .. 54) | 0.605 ms (0.357 .. 4.72), 0.601 ms (0.357 .. 1.793) |
-| Toggle paced | 3,857,812 (3,856,874 .. 3,878,316) | 39 of 100 (2 .. 81) | 2.378 ms (0.602 .. 4.842), 1.911 ms (0.606 .. 4.134) |
-| Typing paced | 6,703,196 (6,683,638 .. 6,783,707) | 60 of 101 (7 .. 96) | 4.814 ms (1.744 .. 10.4), 2.366 ms (1.738 .. 5.227) |
-| Resize | 17,558,332 (17,558,006 .. 17,632,667) | 2 of 101 (0 .. 39) | 1.063 ms (0.951 .. 16.8), 1.028 ms (0.942 .. 2.874) |
+| Counter, frame median | 0.003 ms | 0.003 .. 0.005 | 1 ms |
+| Counter, frame p99 | 0.005 ms | 0.005 .. 0.062 | 2 ms |
+| Toggle back to back, recomposition median | 0.019 ms | 0.019 .. 0.023 | 1 ms |
+| Toggle back to back, processor time on performance cores, p99 | 0.285 ms | 0.208 .. 0.353 | 1 ms |
+| Typing back to back, recomposition median | 0.190 ms | 0.189 .. 0.341 | 2 ms |
+| Typing back to back, processor time on performance cores, p99 | 0.641 ms | 0.507 .. 0.718 | 1 ms |
+| Toggle paced, frame p99 | 2.244 ms | 0.497 .. 3.733 | 8 ms |
+| Typing paced, frame p99 | 3.207 ms | 1.318 .. 11.866 | 8 ms |
+| Resize, processor time on performance cores, p99 | 0.986 ms | 0.938 .. 1.291 | 4 ms |
+| First frame, cold | 44.2 ms | 43.2 .. 47.4 | 50 ms |
+| First frame, warm | 6.1 ms | 5.6 .. 6.3 | 20 ms |
+| Frames that change nothing allocate nothing; live allocations constant; resize frames allocate nothing | | every run | exact |
 
-The three kinds of figure show in the back-to-back toggle: its time at the 99th percentile spans 0.2 to 37 ms from run to run, its processor time 0.2 to 1.4 ms, its processor time on performance cores 0.20 to 0.36 ms, and its instructions 0.16 %.
+What the same run's other lines read:
 
-The same benchmark before the rebase, the machine loaded throughout:
+| Session | Instructions of the median frame | Frames on efficiency cores | Frame time p99, on whatever cores |
+|---|---|---|---|
+| Counter click | 74,844 (74,838 .. 74,850) | 0 of 200 (0 .. 94) | 0.005 ms (0.005 .. 0.062) |
+| Toggle back to back | 3,852,896 (3,852,095 .. 3,884,338) | 2 of 300 (0 .. 101) | 0.332 ms (0.213 .. 1.121) |
+| Typing back to back | 6,681,282 (6,681,000 .. 6,720,082) | 0 of 301 (0 .. 150) | 0.655 ms (0.511 .. 1.354) |
+| Toggle paced | 3,857,932 (3,857,116 .. 3,915,567) | 24 of 100 (1 .. 81) | 2.244 ms (0.497 .. 3.733) |
+| Typing paced | 6,702,166 (6,683,347 .. 6,708,749) | 22 of 101 (8 .. 80) | 3.207 ms (1.318 .. 11.866) |
+| Resize | 17,558,748 (17,558,057 .. 17,695,927) | 4 of 301 (1 .. 180) | 1.010 ms (0.955 .. 4.120); its `layout` stage 0.885 ms (0.846 .. 2.870) |
 
-- Load average 16 at the start and 25 at the end: 13 met, none missed, one undecided (the resize's layout p99, a wall-clock stage: 1.3 ms, 0.85 to 6.8 ms in all but two runs). Toggle and typing back to back: 0.257 ms (0.199 .. 0.361) and 0.532 ms (0.339 .. 0.661); paced: 4.6 ms (1.7 .. 6.7) and 3.6 ms (3.1 .. 6.3); instructions 3,852,360 and 6,681,372, each within 0.02 % over the runs.
-- Load average 41 at the start and 34 at the end, before the report told the performance cores apart: 10 met, none missed, four undecided, the two back-to-back processor-time targets among them (1.1 ms, 0.29 to 1.7; 1.7 ms, 0.83 to 2.0), which is what made that line necessary.
-- Load average 32 to 68 with three runs: one target read as missed (typing's back-to-back processor time, 1.6 to 2.0 ms in all three), which is why fewer than six runs now miss nothing.
+The five runs before it, as the benchmark took its shape, with the load average at the start and at the end of the sessions:
 
-Not measured with the final benchmark: a whole run on an idle machine. The investigation's 84 idle runs of 40 paced toggles give what to expect there: each run's p99 at 3.8 ms in the median (0.39 .. 5.3), four frames in five on an efficiency core, and for typing about 5 ms.
+| Run | Load | Toggle, typing back to back (processor time p99) | Toggle, typing paced (frame p99) | Verdicts |
+|---|---|---|---|---|
+| Before the performance-core line | 41, 34 | all cores: 1.1 ms (0.23 .. 1.8), 1.7 ms (0.36 .. 2.1) | 3.7 ms (1.9 .. 10.7), 6.6 ms (2.5 .. 17.1) | 10 met, 4 undecided |
+| With it | 16, 25 | 0.257 ms (0.199 .. 0.361), 0.532 ms (0.339 .. 0.661) | 4.6 ms (1.7 .. 6.7), 3.6 ms (3.1 .. 6.3) | 13 met, 1 undecided (resize layout) |
+| Rebased on `28a9f250` | 2.4, 13 | 0.258 ms (0.204 .. 0.363), 0.573 ms (0.357 .. 0.959) | 2.4 ms (0.6 .. 4.8), 4.8 ms (1.7 .. 10.4) | 13 met, 1 undecided (typing paced) |
+| Rebased on `0fd7e7e4` | 3.9, 2.2 | 0.257 ms (0.220 .. 0.311), 0.509 ms (0.308 .. 0.832) | 3.9 ms (2.0 .. 4.6), 4.0 ms (2.4 .. 21.4) | 13 met, 1 undecided (resize layout) |
+| Resize of 300 frames | 8, 28 | 0.292 ms (0.248 .. 0.467), 0.630 ms (0.410 .. 0.849) | 3.9 ms (2.2 .. 7.0), 4.7 ms (2.7 .. 8.6) | 13 met, 1 undecided (resize layout) |
 
-The tests: `cargo test --workspace` on the rebased tree, 107 `test result:` lines, 5,046 passed, 0 failed, 26 ignored; `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean; `bash .github/scripts/check-examples.sh target/debug/prism` prints `examples: ok`. The Linux branch of `thread_clock.rs` was type-checked by retargeting it once (no Linux machine built it), and the fallback for other systems by `cargo check --target aarch64-linux-android`.
+Across the six runs, at load averages from 2 to 41: no target was ever read as missed with ten runs; the back-to-back processor time on performance cores, in the five runs that have it, stayed within 0.26 to 0.29 ms for the toggle and 0.51 to 0.64 ms for typing; the instructions of the median toggle frame within 3,852,324 to 3,853,125, and of the median typing frame within 6,681,228 to 6,681,372. Three runs at a load average of 32 to 68 read one target as missed (typing's back-to-back processor time on all cores, 1.6 to 2.0 ms in all three), which is why fewer than six runs now miss nothing.
+
+Not measured with the final benchmark: a whole run on an idle machine. The investigation's 84 idle runs of 40 paced toggles say what to expect there: each run's p99 at 3.8 ms in the median (0.39 .. 5.3), four frames in five on an efficiency core, and for typing about 5 ms (from 25 of its frames on an efficiency core at the low clock).
+
+The tests, on the branch rebased on `0fd7e7e4`: `cargo test --workspace`, 109 `test result:` lines, 5,086 passed, 0 failed, 27 ignored; `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean; `bash .github/scripts/check-examples.sh target/debug/prism` prints `examples: ok`. The Linux branch of `thread_clock.rs` was type-checked by retargeting it once (no Linux machine built it), and the fallback for other systems by `cargo check --target aarch64-linux-android`.
 
 ## Follow-ups (one line each in `ROADMAP.md`)
 
