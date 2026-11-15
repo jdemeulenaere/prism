@@ -1,0 +1,45 @@
+module main
+class main::Todo @2:1
+  property 0 val id: Int
+  property 1 var title: String checked
+  property 2 var done: Boolean
+  property 3 val next: Todo?
+public fun main::Todo(id: Int, title: String): Todo @2:1
+  local %0 id: Int (parameter)
+  local %1 title: String (parameter)
+  local %2 this: Todo (val)
+  block: Todo @2:1
+    let %2 this @2:7
+      call builtin object: Todo @2:7
+    initialize @2:12
+      target: field 0 id: Int @2:12
+        deref: Todo @2:12
+          local %2 this: Todo @2:12
+      value: copy: Int @2:12
+        local %0 id: Int @2:12
+    initialize @2:25
+      target: field 1 title: String? @2:25
+        deref: Todo @2:25
+          local %2 this: Todo @2:25
+      value: coerce wrap nullable: String? @2:25
+        move: String @2:25
+          local %1 title: String @2:25
+    initialize @3:5
+      target: field 2 done: Boolean @3:5
+        deref: Todo @3:5
+          local %2 this: Todo @3:5
+      value: literal false: Boolean @3:25
+    initialize @4:5
+      target: field 3 next: Todo? @4:5
+        deref: Todo @4:5
+          local %2 this: Todo @4:5
+      value: coerce subtype: Todo? @4:23
+        literal null: Nothing? @4:23
+    tail: move: Todo @2:7
+      local %2 this: Todo @2:7
+public fun main::Todo.label(this: Todo): Int @5:5
+  local %0 this: Todo (receiver)
+  copy: Int @6:17
+    field 0 id: Int @6:17
+      deref: Todo @6:17
+        local %0 this: Todo @6:17

@@ -1,0 +1,11 @@
+// expect: ok
+class A(val x: Int) {
+    var y: Int = 0
+
+    init {
+        y = x
+        if (x > 0) {
+            y = 2
+        }
+    }
+}

@@ -31,11 +31,11 @@ A write the initialization pass marked as initializing MUST be an assignment tha
 - **THEN** the body `main::Todo` assigns its `this` local from `call builtin object(Todo)`, then assigns `(*this).id`, `(*this).title` with the wrapped parameter moved in, and `(*this).done`, with no drop of a replaced value, and assigns the return place `move` of `this`
 
 ### Requirement: Checked Property Reads Test Their Storage
-A read of a checked property that the typed tree marks as checked MUST lower to a test of the property's nullable storage, a branch to a block that calls the runtime's uninitialized-property error with the property's name, the class's name and the read's location and never returns, and, on the other branch, the place of the payload. A read not marked as checked MUST be the payload's place with no test. A property that is not checked MUST be read as its field.
+A read the typed tree marks as checked MUST lower to one statement before the read, printed `check initialized <place> /* <property> of <class> */`, which ends the program with the uninitialized-property error when the property's storage is `null`, then the place of the payload. The statement MUST end no block. A read not marked as checked MUST be the payload's place alone, and a property that is not checked MUST be read as its field.
 
 #### Scenario: A checked read and a proved read
 - **WHEN** `prism dump-mir` runs on `class Label(val text: String) { val size: Int = text.length; fun again(): Int = text.length }`
-- **THEN** the constructor reads the length through the payload of `(*this).text` with no branch, and `main::Label.again` branches on `(*_1).text` being `null` to a block that raises the error for `text` before it reads the payload
+- **THEN** the constructor reads the length through the payload of `(*this).text` with no check, and `main::Label.again` holds `check initialized (*_1).text /* text of main::Label */` before it borrows the payload
 
 ### Requirement: Paths Through Var Properties Read a Temporary Share
 Where the typed tree holds a temporary share for a path through a `var` property, list element or top-level value of class type, MIR MUST assign a temporary `share` of that place and build the rest of the path on the temporary, which MUST be dropped where the statement's temporaries are, or with the block of a `val` that binds a borrow of the path.

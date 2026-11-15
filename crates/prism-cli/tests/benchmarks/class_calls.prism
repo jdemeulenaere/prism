@@ -1,0 +1,16 @@
+import /prism/core
+
+// A member function called 10 million times: the receiver is another reference to the object,
+// taken by the caller and released by the callee (D5 of `classes`).
+class Counter(val n: Int) {
+    fun get(): Int = n
+}
+
+fun main() {
+    val c = Counter(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.get()
+    }
+    println(total)
+}

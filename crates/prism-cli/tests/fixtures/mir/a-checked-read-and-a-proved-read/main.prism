@@ -1,0 +1,6 @@
+// expect: ok
+class Label(val text: String) {
+    val size: Int = text.length
+
+    fun again(): Int = text.length
+}

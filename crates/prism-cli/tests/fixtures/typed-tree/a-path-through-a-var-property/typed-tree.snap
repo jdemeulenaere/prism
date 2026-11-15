@@ -1,0 +1,67 @@
+module main
+class main::Todo @2:1
+  property 0 var title: String checked
+public fun main::Todo(title: String): Todo @2:1
+  local %0 title: String (parameter)
+  local %1 this: Todo (val)
+  block: Todo @2:1
+    let %1 this @2:7
+      call builtin object: Todo @2:7
+    initialize @2:12
+      target: field 0 title: String? @2:12
+        deref: Todo @2:12
+          local %1 this: Todo @2:12
+      value: coerce wrap nullable: String? @2:12
+        move: String @2:12
+          local %0 title: String @2:12
+    tail: move: Todo @2:7
+      local %1 this: Todo @2:7
+class main::Holder @4:1
+  property 0 var current: Todo checked
+  property 1 val first: Todo checked
+public fun main::Holder(current: Todo, first: Todo): Holder @4:1
+  local %0 current: Todo (parameter)
+  local %1 first: Todo (parameter)
+  local %2 this: Holder (val)
+  block: Holder @4:1
+    let %2 this @4:7
+      call builtin object: Holder @4:7
+    initialize @4:14
+      target: field 0 current: Todo? @4:14
+        deref: Holder @4:14
+          local %2 this: Holder @4:14
+      value: coerce wrap nullable: Todo? @4:14
+        share: Todo @4:14
+          local %0 current: Todo @4:14
+    initialize @4:33
+      target: field 1 first: Todo? @4:33
+        deref: Holder @4:33
+          local %2 this: Holder @4:33
+      value: coerce wrap nullable: Todo? @4:33
+        share: Todo @4:33
+          local %1 first: Todo @4:33
+    tail: move: Holder @4:7
+      local %2 this: Holder @4:7
+fun main::f(h: Holder): Int @6:1
+  local %0 h: Holder (parameter)
+  binary +: Int @6:25
+    call builtin length: Int @6:25
+      receiver: borrow (receiver): &String @6:25
+        checked property: String @6:25
+          field 0 title: String? @6:25
+            deref: Todo @6:25
+              temporary: Todo @6:25
+                share: Todo @6:25
+                  checked property: Todo @6:25
+                    field 0 current: Todo? @6:25
+                      deref: Holder @6:25
+                        local %0 h: Holder @6:25
+    call builtin length: Int @6:50
+      receiver: borrow (receiver): &String @6:50
+        checked property: String @6:50
+          field 0 title: String? @6:50
+            deref: Todo @6:50
+              checked property: Todo @6:50
+                field 1 first: Todo? @6:50
+                  deref: Holder @6:50
+                    local %0 h: Holder @6:50

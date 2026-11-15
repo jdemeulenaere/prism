@@ -489,6 +489,28 @@ impl Printer<'_> {
                         format!("{}{}", path, render_type_arguments(type_arguments))
                     }
                     Callee::External(path) => format!("external {}", path),
+                    // The object of a class, named by the class it is of (D12 of
+                    // `classes`).
+                    Callee::Builtin(prism_typed_tree::BuiltinFunction::ObjectAllocate {
+                        zeroed,
+                    }) => {
+                        let class = match destination.try_ty(self.body, self.types) {
+                            Some(Type::Rc(contents)) => contents.to_string(),
+                            _ => "?".to_string(),
+                        };
+                        // Its one operand is the creation site the constructor received,
+                        // which the dump leaves out.
+                        return format!(
+                            "{} = call builtin object({}{}){}",
+                            self.place(destination),
+                            class,
+                            if *zeroed { ", zeroed" } else { "" },
+                            match target {
+                                Some(target) => format!(" -> bb{}", target.0),
+                                None => String::new(),
+                            }
+                        );
+                    }
                     Callee::Builtin(builtin) => format!(
                         "builtin {}{}",
                         builtin.name(),

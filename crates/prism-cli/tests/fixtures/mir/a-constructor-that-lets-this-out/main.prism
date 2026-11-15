@@ -1,0 +1,16 @@
+// expect: ok
+class Registry {
+    var count: Int = 0
+
+    fun add(n: Node) {
+        count += 1
+    }
+}
+
+class Node(val id: Int, r: Registry) {
+    init {
+        r.add(this)
+    }
+
+    val name: String = "n"
+}

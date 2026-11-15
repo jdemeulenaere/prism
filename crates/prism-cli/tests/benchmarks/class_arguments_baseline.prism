@@ -1,0 +1,24 @@
+import /prism/core
+
+// The loop of class_arguments.prism passing a borrow of a struct down the five calls: its
+// baseline.
+struct Counter { val n: Int }
+
+fun f5(c: &Counter): Int = c.n
+
+fun f4(c: &Counter): Int = f5(c)
+
+fun f3(c: &Counter): Int = f4(c)
+
+fun f2(c: &Counter): Int = f3(c)
+
+fun f1(c: &Counter): Int = f2(c)
+
+fun main() {
+    val c = Rc(Counter(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        total += f1(c)
+    }
+    println(total)
+}

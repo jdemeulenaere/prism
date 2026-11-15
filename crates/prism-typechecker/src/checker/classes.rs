@@ -525,6 +525,7 @@ impl TypeChecker {
                             ))),
                         );
                     }
+                    self.note_receiver_name(&declaration.name);
                     members.insert(
                         function_key(&declaration.name),
                         Member::Function(Box::new(MemberFunction {
@@ -553,6 +554,15 @@ impl TypeChecker {
                 imported: false,
             },
         );
+        // A bare name is looked for on the receivers in scope only when something is named
+        // so (D10): the members' names are such names.
+        let names: Vec<String> = members
+            .keys()
+            .map(|name| name.strip_suffix("()").unwrap_or(name).to_string())
+            .collect();
+        for name in &names {
+            self.note_receiver_name(name);
+        }
         if let Some(info) = self.classes.get_mut(id) {
             info.members = members;
             info.constructors = constructors;
@@ -787,6 +797,7 @@ impl TypeChecker {
                     .insert(DeclarationPath::new(id.module.clone(), id.name.clone()));
             }
             for member in &class.functions {
+                self.note_receiver_name(&member.name);
                 info.members.insert(
                     function_key(&member.name),
                     Member::Function(Box::new(MemberFunction {
@@ -850,6 +861,7 @@ impl TypeChecker {
                     }
                     _ => None,
                 };
+                self.note_receiver_name(&property.name);
                 info.members.insert(
                     property.name.clone(),
                     Member::Property(Box::new(Property {

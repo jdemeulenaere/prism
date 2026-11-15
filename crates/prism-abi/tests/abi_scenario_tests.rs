@@ -1657,3 +1657,159 @@ fn adding_an_overload_changes_the_hash() {
         fun area(s: &String): Double = 0.0\n";
     assert_hash_equal(before, private, "adding a private overload");
 }
+
+// --- Classes (the `classes` change)
+
+/// The printed entry of the exported class `name` of `abi`.
+fn class_entry(abi: &FileAbi, name: &str) -> Vec<String> {
+    abi.symbols
+        .iter()
+        .find_map(|symbol| match symbol {
+            ExportedSymbol::Class {
+                visibility,
+                name: found,
+                class,
+            } if found == name => Some(class.render(*visibility, found)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no class {} in {:?}", name, abi.symbols))
+}
+
+const TODO_CLASS: &str = "package lib\npublic class Todo(val id: Int) {\n    private var cache: Int = 0\n    var done: Boolean = false\n    fun toggle() { done = !done }\n}\n";
+
+/// compilation-and-abi: "The printed entry of a class" and "The printed properties of a
+/// class".
+#[test]
+fn the_printed_entry_of_a_class() {
+    let abi = extract(
+        "package lib\npublic class Todo(val id: Int, private val secret: Int, title: String = \"x\") {\n    var done: Boolean = false\n        private set\n    val label: String\n        get() = \"t\"\n    private var cache: Int = 0\n    fun toggle() { done = !done }\n    private fun reset() { }\n    class Mark(val at: Int)\n}\n",
+    );
+    assert_eq!(
+        class_entry(&abi, "Todo"),
+        [
+            "public class Todo",
+            "  constructor(id: Int, secret: Int, title: String = ...)",
+            "  var done: Boolean private set",
+            "  val id: Int",
+            "  val label: String get()",
+            "  fun toggle(): Unit",
+            "  class Todo.Mark",
+        ]
+    );
+    assert_eq!(
+        class_entry(&abi, "Todo.Mark"),
+        [
+            "public class Todo.Mark",
+            "  constructor(at: Int)",
+            "  val at: Int"
+        ]
+    );
+}
+
+/// compilation-and-abi: "Changing an inferred member's initializer". A member without a
+/// written type is in the entry by name and kind, and its inferred type is in no hash.
+#[test]
+fn an_inferred_member_is_recorded_by_name() {
+    let before = "package lib\npublic class Model {\n    val items = listOf(1)\n    fun total() = items.size\n}\n";
+    let after = before.replace("listOf(1)", "listOf(\"a\")");
+    let entry = class_entry(&extract(before), "Model");
+    assert!(
+        entry.contains(&"  val items: <inferred>".to_string()),
+        "{:?}",
+        entry
+    );
+    assert!(
+        entry.contains(&"  fun total(): <inferred>".to_string()),
+        "{:?}",
+        entry
+    );
+    assert_hash_equal(before, &after, "an inferred member's initializer");
+}
+
+/// compilation-and-abi: "Edits that keep the hash".
+#[test]
+fn class_edits_that_keep_the_hash() {
+    for (what, old, new) in [
+        (
+            "a private property added",
+            "    private var cache: Int = 0\n",
+            "    private var cache: Int = 0\n    private val extra: String = \"x\"\n",
+        ),
+        (
+            "a private property removed",
+            "    private var cache: Int = 0\n",
+            "",
+        ),
+        (
+            "an initializer",
+            "var done: Boolean = false",
+            "var done: Boolean = id > 3",
+        ),
+        (
+            "an init block",
+            "    fun toggle()",
+            "    init { cache = 1 }\n    fun toggle()",
+        ),
+        ("a body", "done = !done", "done = true"),
+    ] {
+        assert_hash_equal(TODO_CLASS, &TODO_CLASS.replace(old, new), what);
+    }
+    let reordered = "package lib\npublic class Todo(val id: Int) {\n    fun toggle() { done = !done }\n    var done: Boolean = false\n    private var cache: Int = 0\n}\n";
+    assert_hash_equal(TODO_CLASS, reordered, "the order of the members");
+}
+
+/// compilation-and-abi: "Edits that change the hash".
+#[test]
+fn class_edits_that_change_the_hash() {
+    for (what, old, new) in [
+        (
+            "a var made val",
+            "var done: Boolean = false",
+            "val done: Boolean = false",
+        ),
+        (
+            "a private setter",
+            "var done: Boolean = false\n",
+            "var done: Boolean = false\n        private set\n",
+        ),
+        (
+            "a written getter",
+            "var done: Boolean = false\n",
+            "var done: Boolean = false\n        get() = field\n",
+        ),
+        (
+            "a constructor parameter with a default",
+            "Todo(val id: Int)",
+            "Todo(val id: Int, rank: Int = 0)",
+        ),
+        (
+            "a member made visible",
+            "private var cache: Int = 0",
+            "var cache: Int = 0",
+        ),
+        (
+            "a member's signature",
+            "fun toggle()",
+            "fun toggle(twice: Boolean)",
+        ),
+        (
+            "a default added",
+            "Todo(val id: Int)",
+            "Todo(val id: Int = 1)",
+        ),
+    ] {
+        assert_hash_differs(TODO_CLASS, &TODO_CLASS.replace(old, new), what);
+    }
+}
+
+/// A private class has no entry, and changes no hash.
+#[test]
+fn a_private_class_is_not_exported() {
+    let with_class = "package lib\nclass Hidden(val id: Int)\npublic fun one(): Int = 1\n";
+    let without = "package lib\npublic fun one(): Int = 1\n";
+    assert!(extract(with_class)
+        .symbols
+        .iter()
+        .all(|symbol| !matches!(symbol, ExportedSymbol::Class { .. })));
+    assert_hash_equal(with_class, without, "a private class");
+}

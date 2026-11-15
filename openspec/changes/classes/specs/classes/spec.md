@@ -133,7 +133,7 @@ A stored property without an initializer MUST be assigned in an `init` block or 
 
 #### Scenario: A property that a path leaves uninitialized
 - **WHEN** `class Label(text: String) { val shout: Boolean; init { if (text.length > 3) { shout = true } } }` is checked
-- **THEN** the type checker emits `E4042` at `shout`, saying that the property is not initialized when `text.length > 3` is false
+- **THEN** the type checker emits `E4042` at `shout`, saying that the property is not initialized on every path, with the `if` whose branches disagree as a related location
 
 #### Scenario: A val assigned twice
 - **WHEN** `class Once { val n: Int = 1; init { n = 2 } }` and `class Later(val n: Int) { fun reset() { n = 0 } }` are checked
@@ -177,11 +177,11 @@ A member and a constructor MUST take the visibility modifiers of declarations. A
 - **THEN** stdout is `42`: the private property is not visible outside the class body, so the call is the extension
 
 ### Requirement: A Member Without a Written Type Is Used in Its File Only
-A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4043` where another file uses it, quoting the declaration with the type to write.
+A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4043` where another file uses it, naming the member and the file that can use it.
 
 #### Scenario: An inferred property read in its file and from another
 - **WHEN** `app/model.prism` declares `public class Model { val items = listOf(1, 2); var count = 0; fun total() = items.size + count }` and `public fun size(m: Model): Int = m.items.size`, and `app/main.prism`, importing it, declares `fun main() { val m = Model(); println(size(m)); println(m.count); println(m.items.size); println(m.total()) }`
-- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4043` in `app/main.prism` at `m.items` and at `m.total()`, with help quoting `val items: List<Int> = listOf(1, 2)` and `fun total(): Int = items.size + count`
+- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4043` in `app/main.prism` at `m.items` and at `m.total()`, each naming the member and `app/model` as the only file that can use it
 
 ### Requirement: Nested Classes
 A class declared in the body of a class MUST be a type of its own, named `Outer.Inner` outside the outer class's body and `Inner` inside it, with no reference to an instance of the outer class. Its members MUST see the private members of the outer class on an instance they hold.

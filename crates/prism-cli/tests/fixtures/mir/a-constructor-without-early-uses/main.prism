@@ -1,0 +1,4 @@
+// expect: ok
+class Todo(val id: Int, var title: String) {
+    var done: Boolean = false
+}

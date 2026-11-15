@@ -1,0 +1,18 @@
+import /prism/core
+
+// An owning closure built per iteration, 10 million times, taking another reference to the
+// object it reads (D4 of `classes`): the loop of share_captures.prism over a class, whose
+// baseline is copy_captures.prism.
+class Counter(val n: Int)
+
+struct Button { val onClick: () -> Int }
+
+fun main() {
+    val r = Counter(1)
+    var total = 0
+    for (i in 0..<10000000) {
+        val b = Button({ r.n })
+        total += b.onClick()
+    }
+    println(total)
+}

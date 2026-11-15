@@ -472,8 +472,9 @@ impl TypeChecker {
                     } else {
                         self.field_defaults.remove(&id);
                     }
-                    self.types
-                        .replace_definition(id, TypeDef::Struct { parameters, fields });
+                    let definition = TypeDef::Struct { parameters, fields };
+                    self.note_field_names(&definition);
+                    self.types.replace_definition(id, definition);
                 }
                 Declaration::Enum(e) => {
                     let parameters = type_parameters_of(&e.type_parameters);
@@ -726,6 +727,7 @@ impl TypeChecker {
         });
         let symbol = self.function_symbol(f);
         let key = (ReceiverKey::of(&receiver_ty), f.name.clone());
+        self.note_receiver_name(&f.name);
         self.members.insert(
             key,
             Extension {
@@ -768,6 +770,7 @@ impl TypeChecker {
         .with_module(self.module_path.clone())
         .with_type_parameters(parameters);
         let key = (ReceiverKey::of(&receiver_ty), p.name.clone());
+        self.note_receiver_name(&p.name);
         self.members.insert(
             key,
             Extension {

@@ -1,0 +1,14 @@
+// expect: ok
+class Counter(val step: Int) {
+    var count: Int = 0
+
+    init {
+        count = step
+    }
+
+    fun inc() {
+        count += step
+    }
+}
+
+fun make(): Counter = Counter(2)

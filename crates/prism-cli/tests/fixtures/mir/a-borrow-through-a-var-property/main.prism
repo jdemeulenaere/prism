@@ -1,0 +1,10 @@
+// expect: ok
+class Todo(var title: String)
+
+class Holder(var current: Todo)
+
+fun show(s: &String) {}
+
+fun f(h: Holder) {
+    show(h.current.title)
+}

@@ -188,6 +188,7 @@ impl TypeChecker {
                 );
                 continue;
             }
+            self.note_field_names(&type_definition);
             self.types.insert_definition(id, type_definition);
         }
         for ty in abi.symbols.iter().flat_map(abi_symbol_types) {
@@ -301,8 +302,9 @@ impl TypeChecker {
                         })
                         .collect();
                     let id = NominalId::new(abi.module.clone(), name.clone());
-                    self.types
-                        .insert_definition(id, TypeDef::Struct { parameters, fields });
+                    let definition = TypeDef::Struct { parameters, fields };
+                    self.note_field_names(&definition);
+                    self.types.insert_definition(id, definition);
                 }
                 ExportedSymbol::Enum {
                     name,
@@ -436,6 +438,7 @@ impl TypeChecker {
                         };
                         let receiver_ty = type_from_abi(&receiver.ty, &type_parameters);
                         let key = (ReceiverKey::of(&receiver_ty), visible.to_string());
+                        self.note_receiver_name(visible);
                         self.members.entry(key).or_insert(Extension {
                             mode: receiver.mode,
                             receiver: receiver_ty,
@@ -622,6 +625,7 @@ impl TypeChecker {
                     self.observable_read.insert(extension.path(name));
                 }
                 if builtin.is_some() {
+                    self.note_receiver_name(&key.1);
                     self.members.entry(key).or_insert(extension);
                 } else {
                     // A property with a getter is an extension read without parentheses (D6
@@ -734,6 +738,7 @@ impl TypeChecker {
         if crate::intrinsics::MEMBER_FILES.contains(&module)
             && is_built_in_type(&extension.receiver)
         {
+            self.note_receiver_name(&key.1);
             self.members.entry(key).or_insert(extension);
         } else {
             // A declaration another level gives already is no second extension of the name.

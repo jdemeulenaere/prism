@@ -1,0 +1,32 @@
+module main
+fun main::Todo(_1: Int, _2: String, _3: Int): Rc<Todo> @2:1
+  local _0: Rc<Todo> (return)
+  local _1 id: Int (argument)
+  local _2 title: String (argument)
+  local _3 #location: Int (argument)
+  local _4 this: Rc<Todo> (user)
+  local _5: String? (temporary)
+  bb0:
+    storage_live _4 @2:7
+    _4 = call builtin object(Todo) -> bb1 @2:7
+  bb1:
+    (*_4).id = copy _1 @2:12
+    storage_live _5 @2:25
+    _5 = wrap move _2 @2:25
+    (*_4).title = move _5 @2:25
+    storage_dead _5 @2:25
+    _0 = move _4 @2:7
+    drop _4 -> bb2 @2:1
+  bb2:
+    storage_dead _4 @2:1
+    drop _2 -> bb3 @2:1
+  bb3:
+    return @2:1
+fun main::f(_1: Rc<Todo>): Int @4:1
+  local _0: Int (return)
+  local _1 t: Rc<Todo> (argument)
+  bb0:
+    _0 = copy (*_1).id @4:23
+    drop _1 -> bb1 @4:1
+  bb1:
+    return @4:1

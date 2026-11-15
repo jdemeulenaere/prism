@@ -1,0 +1,11 @@
+// expect: E4042
+class Box(flag: Boolean) {
+    val width: Int
+
+    init {
+        when (flag) {
+            true -> width = 1
+            else -> {}
+        }
+    }
+}

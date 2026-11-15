@@ -1,0 +1,16 @@
+import /prism/core
+
+// The loop of class_object_reads.prism over structs in `Rc`s, read without a test: its
+// baseline.
+struct Leaf { val n: Int }
+
+struct Holder { val leaf: Rc<Leaf> }
+
+fun main() {
+    val h = Rc(Holder(Rc(Leaf(1))))
+    var total = 0
+    for (i in 0..<50000000) {
+        total += h.leaf.n
+    }
+    println(total)
+}

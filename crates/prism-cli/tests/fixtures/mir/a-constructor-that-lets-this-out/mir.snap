@@ -1,0 +1,63 @@
+module main
+fun main::Registry(_1: Int): Rc<Registry> @2:1
+  local _0: Rc<Registry> (return)
+  local _1 #location: Int (argument)
+  local _2 this: Rc<Registry> (user)
+  bb0:
+    storage_live _2 @2:7
+    _2 = call builtin object(Registry) -> bb1 @2:7
+  bb1:
+    (*_2).count = const 0 @3:5
+    _0 = move _2 @2:7
+    drop _2 -> bb2 @2:1
+  bb2:
+    storage_dead _2 @2:1
+    return @2:1
+fun main::Registry.add(_1: Rc<Registry>, _2: Rc<Node>): Unit @5:5
+  local _0: Unit (return)
+  local _1 this: Rc<Registry> (argument)
+  local _2 n: Rc<Node> (argument)
+  bb0:
+    (*_1).count = copy (*_1).count + const 1 @6:9
+    _0 = const () @5:22
+    drop _2 -> bb1 @5:5
+  bb1:
+    drop _1 -> bb2 @5:5
+  bb2:
+    return @5:5
+fun main::Node(_1: Int, _2: Rc<Registry>, _3: Int): Rc<Node> @10:1
+  local _0: Rc<Node> (return)
+  local _1 id: Int (argument)
+  local _2 r: Rc<Registry> (argument)
+  local _3 #location: Int (argument)
+  local _4 this: Rc<Node> (user)
+  local _5: Rc<Registry> (temporary)
+  local _6: Rc<Node> (temporary)
+  local _7: Unit (temporary)
+  local _8: String? (temporary)
+  bb0:
+    storage_live _4 @10:7
+    _4 = call builtin object(Node, zeroed) -> bb1 @10:7
+  bb1:
+    (*_4).id = copy _1 @10:12
+    storage_live _5 @12:9
+    _5 = share _2 @12:9
+    storage_live _6 @12:15
+    _6 = share _4 @12:15
+    storage_live _7 @12:9
+    _7 = call main::Registry.add(move _5, move _6) -> bb2 @12:9
+  bb2:
+    storage_dead _7 @12:9
+    storage_dead _6 @12:9
+    storage_dead _5 @12:9
+    storage_live _8 @15:24
+    _8 = wrap const "n" @15:24
+    (*_4).name = move _8 @15:5
+    storage_dead _8 @15:5
+    _0 = move _4 @10:7
+    drop _4 -> bb3 @10:1
+  bb3:
+    storage_dead _4 @10:1
+    drop _2 -> bb4 @10:1
+  bb4:
+    return @10:1

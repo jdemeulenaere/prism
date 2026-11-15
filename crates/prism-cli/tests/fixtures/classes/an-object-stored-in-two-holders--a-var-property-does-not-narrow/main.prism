@@ -1,0 +1,13 @@
+// expect: E4006
+class Node(val id: Int)
+
+class Holder {
+    var other: Node? = null
+}
+
+fun second(h: Holder): Int {
+    if (h.other != null) {
+        return h.other.id
+    }
+    return 0
+}

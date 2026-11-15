@@ -1,0 +1,2 @@
+panic: uninitialized property: 'text' of main::Greeting was read before it was initialized
+  at main.prism:3:90

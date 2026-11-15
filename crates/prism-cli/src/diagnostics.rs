@@ -508,6 +508,12 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }
+        TypeError::TypeNotWritten { member, class, .. } => {
+            out.push_str(&format!(
+                "   = help: write the type of '{0}' where the class '{1}' declares it: a property as 'val {0}: Type = ...', a function as 'fun {0}(...): Type = ...'\n",
+                member, class.name
+            ));
+        }
         // The property's declaration, or the branches that disagree, is a related location
         // (D13 of `classes`).
         TypeError::PropertyNotInitialized {

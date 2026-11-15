@@ -137,6 +137,11 @@ pub struct TypeChecker {
     /// only a call of one of these looks beyond the first layer that declares one (D2 and D8
     /// of `overloads`).
     extension_keys: HashSet<(ReceiverKey, String)>,
+    /// The names some extension, member or member function of a class is declared under,
+    /// whatever its receiver: a bare name that is none of them is looked for on no enclosing
+    /// receiver, so resolving it costs one probe however many receivers enclose it (D10 of
+    /// `classes`).
+    receiver_names: HashSet<String>,
     overloaded_extensions: HashSet<(ReceiverKey, String)>,
     /// Whether some receiver and name has extensions in several layers (the file's own and
     /// an import's, say), so that a layer holding one extension does not settle a lookup.
@@ -332,6 +337,8 @@ impl TypeChecker {
             preinferred_arguments: HashMap::new(),
             finished_arguments: HashMap::new(),
             extension_keys: HashSet::new(),
+            // The fields of the built-in `Range`, which no declaration brings.
+            receiver_names: ["start", "end"].map(String::from).into_iter().collect(),
             overloaded_extensions: HashSet::new(),
             extensions_over_layers: false,
             #[cfg(debug_assertions)]

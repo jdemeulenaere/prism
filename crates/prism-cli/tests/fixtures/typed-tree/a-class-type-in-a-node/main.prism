@@ -1,0 +1,4 @@
+// expect: ok
+class Todo(val id: Int)
+
+fun f(t: Todo?): Todo = t ?: Todo(0)

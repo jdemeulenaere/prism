@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Node(val id: Int)
+
+class Holder(val node: Node?) {
+    var other: Node? = null
+}
+
+fun first(h: Holder): Int {
+    if (h.node != null) {
+        return h.node.id
+    }
+    return 0
+}
+
+fun second(h: Holder): Int = h.other?.id ?: -1
+
+fun main() {
+    val h = Holder(Node(4))
+    h.other = h.node
+    println(first(h))
+    println(second(h))
+    println(first(Holder(null)))
+}

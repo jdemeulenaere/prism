@@ -365,11 +365,29 @@ impl TypeChecker {
     /// Records that an extension is declared for `key`, in any layer and context, the first
     /// of its layer when `first_of_layer`.
     pub(super) fn note_extension(&mut self, key: &(ReceiverKey, String), first_of_layer: bool) {
+        self.note_receiver_name(&key.1);
         if self.extension_keys.contains(key) {
             self.overloaded_extensions.insert(key.clone());
             self.extensions_over_layers |= first_of_layer;
         } else {
             self.extension_keys.insert(key.clone());
+        }
+    }
+
+    /// Records that an extension, a member, a field of a struct or a member of a class is
+    /// named `name`.
+    pub(super) fn note_receiver_name(&mut self, name: &str) {
+        if !self.receiver_names.contains(name) {
+            self.receiver_names.insert(name.to_string());
+        }
+    }
+
+    /// Records the names of the fields of the struct `definition`.
+    pub(super) fn note_field_names(&mut self, definition: &crate::types::TypeDef) {
+        if let crate::types::TypeDef::Struct { fields, .. } = definition {
+            for (name, _, _) in fields {
+                self.note_receiver_name(name);
+            }
         }
     }
 

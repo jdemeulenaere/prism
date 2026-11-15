@@ -1,0 +1,15 @@
+import /prism/core
+
+// An object of two properties constructed and dropped per iteration, 10 million times: a call
+// of the constructor, which allocates the object and stores its properties (D12 of
+// `classes`).
+class Pair(val a: Int, val b: Int)
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val p = Pair(i, 1)
+        total += p.b
+    }
+    println(total)
+}

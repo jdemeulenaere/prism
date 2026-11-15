@@ -1,0 +1,16 @@
+import /prism/core
+
+// The loop of class_calls.prism calling an extension on a struct, whose receiver is a borrow:
+// its baseline.
+struct Counter { val n: Int }
+
+fun Counter.get(): Int = n
+
+fun main() {
+    val c = Rc(Counter(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        total += c.get()
+    }
+    println(total)
+}

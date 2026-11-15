@@ -110,7 +110,8 @@ const HEAVY_BORROW_GROWTH: f64 = 4.8;
 /// the deepest. A step quadratic in the depth grows x4; the closures' symbols, which name every
 /// enclosing closure (`main::f#closure0#closure0`), leave the backend's growth slightly above
 /// x2.
-const LINEAR_DEPTH: [&str; 8] = [
+const LINEAR_DEPTH: [&str; 9] = [
+    "nested-receivers",
     "smart-cast-nesting",
     "nested-path-captures",
     "nested-trailing-lambdas",
@@ -131,7 +132,7 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 1] = ["word-coercions"];
+const LINEAR_STAGES: [&str; 3] = ["word-coercions", "class-objects", "class-members"];
 /// The shapes whose type check is held to near-linear growth (`overloads`): a call of an
 /// overloaded name checks each of its arguments once, whatever the number of candidates, and
 /// costs its candidates besides. Their `type` time may grow at most `BACKEND_GROWTH` per x4
@@ -356,6 +357,66 @@ fn nested_receiver_lambdas(n: usize) -> String {
             format!("fun f{k}() {{ {body} }}\n")
         },
     )
+}
+
+/// Lambdas with a receiver nested `n` deep in a member of a class, a property and a member
+/// function of the class read at the innermost one (D10 of `classes`): a bare name is tried
+/// at each enclosing receiver, innermost first, one member probe and one extension probe
+/// each.
+fn nested_receivers(n: usize) -> String {
+    nests(
+        "import /prism/core\nstruct A : Copy { val depth: Int }\nstruct B : Copy { val depth: Int }\nfun a(f: A.() -> Unit) { f(A(1)) }\nfun b(f: B.() -> Unit) { f(B(2)) }\n",
+        "fun main() { Screen0(1).show() }\n",
+        n,
+        |n, k| {
+            let mut body = String::new();
+            for i in 0..n {
+                let scope = if i % 2 == 0 { "a" } else { "b" };
+                write!(body, "{scope} {{ ").unwrap();
+            }
+            body.push_str("shown = title + step() + depth");
+            body.push_str(&" }".repeat(n));
+            format!(
+                "class Screen{k}(val title: Int) {{\n    var shown: Int = 0\n    fun step(): Int = {k}\n    fun show() {{ {body} }}\n}}\n"
+            )
+        },
+    )
+}
+
+/// `n` classes, each with a constructor property, an initializer, an `init` block, a member
+/// function, a computed property and a function that constructs and uses it (D24 of
+/// `classes`): a constructor, two members and a descriptor per class, and the
+/// initialization pass over each.
+fn class_objects(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..n {
+        writeln!(
+            source,
+            "class C{i}(val id: Int, var name: String) {{\n    var count: Int = id + {i}\n    val label: String\n    init {{\n        label = name + \"!\"\n    }}\n    val twice: Int\n        get() = count * 2\n    fun bump(by: Int): Int {{\n        count += by\n        return count\n    }}\n}}\nfun use{i}(seed: Int): Int {{\n    val c = C{i}(seed, \"n\")\n    val d = c\n    d.name = \"m\"\n    return c.bump(1) + d.twice + c.label.length + c.name.length\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(use0(1))\n}\n");
+    source
+}
+
+/// One class with `n` properties and `n` member functions, each used once from a function
+/// outside the class (D9 of `classes`): a member is found by one probe of the class's table,
+/// whatever the number of members.
+fn class_members(n: usize) -> String {
+    let mut source = String::from("import /prism/core\nclass Wide(val seed: Int) {\n");
+    for i in 0..n {
+        writeln!(source, "    var p{i}: Int = seed + {i}").unwrap();
+    }
+    for i in 0..n {
+        writeln!(source, "    fun f{i}(by: Int): Int = p{i} + by").unwrap();
+    }
+    source.push_str("}\nfun total(w: Wide): Int {\n    var sum = 0\n");
+    for i in 0..n {
+        writeln!(source, "    w.p{i} += 1\n    sum += w.f{i}({i}) + w.p{i}").unwrap();
+    }
+    source.push_str("    return sum\n}\nfun main() {\n    println(total(Wide(1)))\n}\n");
+    source
 }
 
 /// Calls nested `n` deep through their trailing lambdas, each declaring its parameter.
@@ -1923,6 +1984,9 @@ fn shapes() -> Vec<Shape> {
             guarded_field_accesses,
         ),
         shape("shared-captures", true, SIZES, shared_captures),
+        shape("class-objects", true, SIZES, class_objects),
+        shape("class-members", true, SIZES, class_members),
+        shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
         shape("object-descriptors", true, SIZES, object_descriptors),
         shape("traced-fields", true, SIZES, traced_fields),
         shape("word-coercions", true, SIZES, word_coercions),

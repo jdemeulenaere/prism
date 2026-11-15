@@ -1,0 +1,48 @@
+module main
+class main::Label @2:1
+  property 0 val text: String checked
+  property 1 val size: Int
+public fun main::Label(text: String): Label @2:1
+  local %0 text: String (parameter)
+  local %1 this: Label (val)
+  block: Label @2:1
+    let %1 this @2:7
+      call builtin object: Label @2:7
+    initialize @2:13
+      target: field 0 text: String? @2:13
+        deref: Label @2:13
+          local %1 this: Label @2:13
+      value: coerce wrap nullable: String? @2:13
+        move: String @2:13
+          local %0 text: String @2:13
+    initialize @3:5
+      target: field 1 size: Int @3:5
+        deref: Label @3:5
+          local %1 this: Label @3:5
+      value: call builtin length: Int @3:21
+        receiver: borrow (receiver): &String @3:21
+          property: String @3:21
+            field 0 text: String? @3:21
+              deref: Label @3:21
+                local %1 this: Label @3:21
+    tail: move: Label @2:7
+      local %1 this: Label @2:7
+public fun main::Label.twice(this: Label): Int @4:5
+  local %0 this: Label (receiver)
+  binary *: Int @5:17
+    field 1 size: Int @5:17
+      deref: Label @5:17
+        local %0 this: Label @5:17
+    literal 2: Int @5:24
+public fun main::Label.show(this: Label): Int @7:5
+  local %0 this: Label (receiver)
+  binary +: Int @7:23
+    call builtin length: Int @7:23
+      receiver: borrow (receiver): &String @7:23
+        checked property: String @7:23
+          field 0 text: String? @7:23
+            deref: Label @7:23
+              local %0 this: Label @7:23
+    call main::Label.twice: Int @7:37
+      receiver: share: Label @7:37
+        local %0 this: Label @7:37

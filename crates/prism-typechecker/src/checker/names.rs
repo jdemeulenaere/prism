@@ -780,21 +780,26 @@ impl TypeChecker {
             }
         }
         // Every enclosing receiver is tried, innermost first (D10 of `classes`). An extension
-        // property of a receiver reads like a field (D6 of `core-library-in-prism`).
+        // property of a receiver reads like a field (D6 of `core-library-in-prism`). A name
+        // that no field, member or extension has is looked for on none: the usual case of a
+        // name nested in receivers costs one probe.
+        if !self.receiver_names.contains(name.as_str()) {
+            return None;
+        }
         self.receiver_types()
             .enumerate()
             .find_map(|(position, receiver)| {
-                (self.has_field(&receiver, name) || self.names_extension_property(&receiver, name))
+                (self.has_field(receiver, name) || self.names_extension_property(receiver, name))
                     .then(|| receiver_member(position, name, expr.span))
             })
     }
 
     /// The types of the receivers in scope, innermost first, references peeled.
-    fn receiver_types(&self) -> impl Iterator<Item = Type> + '_ {
+    fn receiver_types(&self) -> impl Iterator<Item = &Type> + '_ {
         self.env
             .receivers()
             .filter_map(|symbol| match &symbol.kind {
-                SymbolKind::Variable { ty, .. } => Some(peel_references(ty).clone()),
+                SymbolKind::Variable { ty, .. } => Some(peel_references(ty)),
                 _ => None,
             })
     }
@@ -815,11 +820,16 @@ impl TypeChecker {
         // An intrinsic member wins over declared extensions (D7 of `standard-library`), so a
         // bare call of one in an extension on its receiver type is a call on `this` too. The
         // first enclosing receiver that has the name is the one called (D10 of `classes`).
+        // A name that no member and no extension has is a call of none: the usual case of
+        // a call nested in receivers (`Column { Row { Text("...") } }`) costs one probe.
+        if !self.receiver_names.contains(name.as_str()) {
+            return None;
+        }
         self.receiver_types()
             .enumerate()
             .find_map(|(position, receiver)| {
-                let found = self.has_member_function(&receiver, name)
-                    || !matches!(self.find_extension(&receiver, name), ExtensionLookup::None);
+                let found = self.has_member_function(receiver, name)
+                    || !matches!(self.find_extension(receiver, name), ExtensionLookup::None);
                 found.then(|| receiver_member(position, name, callee.span))
             })
     }

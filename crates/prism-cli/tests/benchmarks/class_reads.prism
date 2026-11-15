@@ -1,0 +1,16 @@
+import /prism/core
+
+// A stored property of a class of this file read 50 million times: one load at an offset that
+// is a constant of the code (D18 of `classes`).
+class Counter(val n: Int) {
+    private val pad: Int = 0
+}
+
+fun main() {
+    val c = Counter(1)
+    var total = 0
+    for (i in 0..<50000000) {
+        total += c.n
+    }
+    println(total)
+}
