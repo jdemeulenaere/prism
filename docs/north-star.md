@@ -38,7 +38,7 @@ Prism is production ready when every gate holds and is checked by something that
    - The run-time errors a program can hit are Kotlin's own set (null assertion, index out of range, failed cast, arithmetic as decided), and each is recoverable: an error in an event handler does not end the app.
    - Leaks are either impossible or reported with the leaked type and where it was created.
 3. **Fast at run time** (reference machine: the user's Mac mini, release build).
-   - 1,000-item list: toggle and typing frames at most 4 ms at the 99th percentile.
+   - 1,000-item list, as the median over ten runs of each run's 99th percentile (D-014): under sustained input (back to back), toggle and typing frames use at most 1 ms of UI-thread processor time on performance cores; under isolated input (100 ms apart), a frame takes at most 8 ms of wall time, one 120 Hz refresh.
    - A 10,000-item lazy list scrolls at 120 Hz with frames at most 8.3 ms at the 99th percentile, in a real window, raster included.
    - Frames that change nothing allocate nothing, and an idle app uses no CPU.
    - First frame at most 50 ms from a cold JIT start and 20 ms from an ahead-of-time build.
@@ -86,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-15, frames can be measured.** The paced frame p99 was measuring which core macOS ran the woken thread on (83% of paced frames on an efficiency core at 1.0 to 1.4 GHz on an idle machine), not the app: a paced toggle runs the same 3.85 million instructions as a back-to-back one. The UI thread now asks for the user-interactive class, and gate 3's frame bullet is restated (D-014). Measured: toggle 0.29 ms and typing 0.64 ms of processor time back to back; paced frames 2.2 and 3.2 ms. `overloads` is implemented and under review.
 - **2026-11-15, two reversals by the user.** Visibility stays private by default (D-012), and a file imports the files it depends on, with small files (D-013): Kotlin's packages, dotted imports, default imports and the library's Kotlin package names, archived the same day, are being undone by `explicit-file-imports`. Both had been accepted by the owner inside the surface design without being put to the user; founding invariants are now put to the user explicitly before they change.
 - **2026-11-15, smart casts and packages archived.** Both reviews found memory-unsafe acceptances and fixed them: seven programs that read a null as a value (places evaluated later than written), and an import beside a same-named declaration that bound signatures and bodies to different types. Each review left a generator or an edit-sequence test behind. Warm start recovered to 5.5 ms for the todo app (D-011).
 - **2026-11-15, `uniform-words` archived.** `Any`, boxing, the checked conversions and the type-id registry are on `main`. A tagged value costs 0.04 to 0.05 ns to tag, test and read back; a boxed 64-bit number 2.24 to 2.37 ns (target 2.4); an object constructed and dropped 2.6 ns. `classes` is proposed and being implemented in a worktree; `public-by-default` is proposed (the written-type rule forces a type onto 0 of the samples' 940 lines as written, 4 when split into files).

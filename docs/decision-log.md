@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-014 (2026-11-15): Gate 3 measures the app's work and the user's wait separately
+
+The frame-time bullet of gate 3 was "toggle and typing frames at most 4 ms at the 99th percentile" on the 1,000-item list. It could not be judged: the paced figure swung between 0.5 and 6.6 ms for one program. Kernel per-thread counters around every frame showed why. A frame after a 100 ms pause runs the same instructions as one run back to back, within 1%; what varies is the core macOS runs the woken thread on (an efficiency core at 1.0 to 1.4 GHz for 83% of paced frames on an idle machine: 2.9 ms against 0.25 ms on a performance core), plus cold caches. The earlier explanation, that the core clocks down, was wrong.
+
+So the bullet is restated as two figures, each the median over ten runs of each run's 99th percentile: under sustained input, at most 1 ms of UI-thread processor time on performance cores (the app's work, which the app controls); under isolated input, at most 8 ms of wall time, one 120 Hz refresh (what the user waits, scheduling included). The benchmark fails only on a clear miss across the runs' spread. The UI thread asks for the user-interactive quality-of-service class, which removed efficiency-core frames in a window under load.
+
+This loosens the wall-time bound for isolated input from 4 ms to 8 ms and adds a bound on work that is four times tighter than the old one. It is said plainly because moving a gate's number is otherwise how a gate stops meaning anything: the old number was not derived from anything, the new one is the display's refresh.
+
+Would reverse it: evidence that users perceive the difference between 4 and 8 ms for an isolated input, or a platform where the app can choose its core.
+
 ## D-013 (2026-11-15): A file imports the files it depends on, and files stay small (the user's decision)
 
 The user asked whether Kotlin's packages kept "our ability to understand the build graph of a file by just looking at the file", and they did not: a marked declaration of any file of the same directory was visible without an import, the compiler had to outline every file of a package to find where a name came from, a broken file that nothing used failed the build, and the cost of a run grew with the size of a package instead of with what a file used. Offered Kotlin-spelled imports resolved by a path rule, the user chose the original: "I really don't like the complexity and prefer the old syntax where we would explicitly import the files we were depending on." They added: "I want to make sure we avoid super monolithic files, the 'file is a compilation unit' is meant to make building super fast, and huge files go against that."
