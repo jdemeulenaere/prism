@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+struct Holder { val items: List<Any>, val next: Any? }
+
+fun same(a: Any?, b: Any?): Boolean = a == b
+
+fun main() {
+    // A share of a `String`: the runtime's equality of strings.
+    println(same(Rc("a" + "b"), Rc("ab")))
+    println(same(Rc("ab"), Rc("ac")))
+    // A share of a number is not the number's box.
+    println(same(Rc(1.5), Rc(1.5)))
+    println(same(Rc(1.5), 1.5))
+    // Contents that hold words: each word is compared as a word, shares inside included.
+    println(same(Rc(Holder(listOf(1, 'a', Rc(2)), null)), Rc(Holder(listOf(1, 'a', Rc(2)), null))))
+    println(same(Rc(Holder(listOf(1, 'a', Rc(2)), null)), Rc(Holder(listOf(1, 'a', Rc(3)), null))))
+    println(same(Rc(Holder(listOf(), Rc(1))), Rc(Holder(listOf(), null))))
+    // The same object is equal to itself.
+    val one: Any = Rc(Holder(listOf(), null))
+    println(same(one.clone(), one.clone()))
+}

@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct P { val x: Int, val name: String }
+
+fun same(a: Any, b: Any): Boolean = a == b
+
+fun main() {
+    // The share type's own `==` compares the contents.
+    println(Rc(P(1, "a")) == Rc(P(1, "a")))
+    // As words, the two objects are compared by the equality entry of their descriptor.
+    println(same(Rc(P(1, "a")), Rc(P(1, "a"))))
+    println(same(Rc(P(1, "a")), Rc(P(2, "a"))))
+    // A share of another type is never equal: the descriptors differ.
+    println(same(Rc(P(1, "a")), Rc(1)))
+}

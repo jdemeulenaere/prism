@@ -40,9 +40,9 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 6. Shares as words: equality, trace and the leak report (D12, D15)
 
-- [ ] 6.1 In `UnitContext::type_descriptor` (`unit.rs`), add the equality entry to the entries of a constructed share's contents (the equality glue a slot type record has; `prism_rt_string_equals` for a `String`), and clear flags bit 0 for a type that can hold a word. Update the Rust tests of the modified scenarios "The record matches the runtime's" and "Flags of a leaf, of a holder of shares and of a holder of a closure" in `lowering_tests.rs`, and add "Flags of a holder of a word".
-- [ ] 6.2 In `glue.rs`, make `needs_trace` true for a type that reaches an `Any`, and make trace glue visit an `Any` or `Any?` whose word is not 0 and has bit 0 clear. Add the Rust test of "Tracing visits words that are references" to `crates/prism-codegen/tests/word_tests.rs`.
-- [ ] 6.3 Fixtures: `execution` ("Shares compare as words as they compare as shares", "Equal shares have equal hashes", "A cycle through a word and the box it holds", run twice to see the same stderr). Run the four shapes of 5.2 again and record the `lower` and `clif` times after the equality entry in `design.md`, with the growth of each. Verify with `cargo test --workspace`.
+- [x] 6.1 In `UnitContext::type_descriptor` (`unit.rs`), add the equality entry to the entries of a constructed share's contents (the equality glue a slot type record has; `prism_rt_string_equals` for a `String`), and clear flags bit 0 for a type that can hold a word. Update the Rust tests of the modified scenarios "The record matches the runtime's" and "Flags of a leaf, of a holder of shares and of a holder of a closure" in `lowering_tests.rs`, and add "Flags of a holder of a word".
+- [x] 6.2 In `glue.rs`, make `needs_trace` true for a type that reaches an `Any`, and make trace glue visit an `Any` or `Any?` whose word is not 0 and has bit 0 clear. Add the Rust test of "Tracing visits words that are references" to `crates/prism-codegen/tests/word_tests.rs`.
+- [x] 6.3 Fixtures: `execution` ("Shares compare as words as they compare as shares", "Equal shares have equal hashes", "A cycle through a word and the box it holds", run twice to see the same stderr). Run the four shapes of 5.2 again and record the `lower` and `clif` times after the equality entry in `design.md`, with the growth of each. Verify with `cargo test --workspace`.
 
 ## 7. Type ids at link and across reloads (D14)
 

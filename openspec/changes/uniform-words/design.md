@@ -449,6 +449,22 @@ What the implementation settled that the decisions left open, where it differs f
 - **The four shapes before group 6**, `lower` and `clif` at 4,096, in ms: `object-descriptors` 223.8 and 276.2; `traced-fields` 17.9 and 17.4; `library-state-uses` 109.6 and 157.5; `shared-captures` 267.6 and 699.6.
 - `word_timing` has five programs beside the four the task names (`word_loop_baseline`, `word_clone_immediate`, `word_clone_box`, `word_equals`, `word_is`): the costs without a target need loops of their own to be told apart.
 
+**Group 6, shares as words.**
+
+- The equality entry is the one `UnitContext::glue` gives for the type: the runtime's function where the type has one (`prism_rt_string_equals` for a `String`, `prism_rt_word_equals_at` for a word) and the unit's `#equals(<type>)` otherwise. A slot type record asks through the same code, so a remembered `String`'s record now names the runtime's function too and the unit generates no `#equals(String)` for it.
+- The flags and the trace glue of words (6.1's second half and 6.2) landed with group 3, where `reaches_reference` learned that a word may be a reference; this group adds their tests ("Flags of a holder of a word", "Tracing visits words that are references").
+- A share whose contents have an `equals` operator compares through it as a word too, since the equality glue calls the operator: the fixture `shares-compare-as-words-as-they-compare-as-shares--with-an-equals-operator`.
+- **The four shapes after the equality entry** (release, 2026-11-15, load averages of 4.4 to 6.5), `lower` and `clif` at 4,096 in ms, with the figures before it from group 5 and the average growth per x4:
+
+| Shape | `lower` before | `lower` after | growth | `clif` before | `clif` after | growth |
+|---|---|---|---|---|---|---|
+| `object-descriptors` | 223.8 | 238.9 | x4.15 | 276.2 | 365.2 | x4.07 |
+| `traced-fields` | 17.9 | 21.0 | x3.85 | 17.4 | 28.8 | x3.28 |
+| `library-state-uses` | 109.6 | 110.1 | x4.21 | 157.5 | 157.5 | x4.28 |
+| `shared-captures` | 267.6 | 260.1 | x4.16 | 699.6 | 716.6 | x4.05 |
+
+  The cost is where D12 put it: `object-descriptors` constructs a share of 4,096 struct types, and each now has an equality function, 22 µs of `clif` and 4 µs of `lower` per type (32% and 7% of the shape); `traced-fields` constructs shares of structs with many fields, whose equality compares each. The two shapes that construct shares of few types (`library-state-uses`, whose instances construct `Rc<T>` of types that already had equality glue as slot types, and `shared-captures`) are unchanged within the noise. Every growth stays linear.
+
 ## Landing orders: this packet and `numeric-tower`
 
 The two packets meet at D3's table and at the four rows below. Whichever lands second does the edits; the first task of this packet does them on its own delta if `numeric-tower` is already in, and otherwise adds a "Baseline update" note with this list to `openspec/changes/numeric-tower/design.md`.

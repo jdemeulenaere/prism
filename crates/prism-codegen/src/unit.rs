@@ -189,9 +189,10 @@ pub(crate) fn is_keepable_environment(
     is_comparable_environment(environment, types) && !environment.needs_drop
 }
 
-/// The entries of a type descriptor that some code of a unit needs (D4 of `object-headers`):
-/// the drop and trace entries of the contents of a share it constructs, the drop and equality
-/// entries of a value it keeps or remembers, the drop entry alone of a value kept for readers.
+/// The entries of a type descriptor that some code of a unit needs (D4 of `object-headers`,
+/// D12 of `uniform-words`): the drop, trace and equality entries of the contents of a share it
+/// constructs, the drop and equality entries of a value it keeps or remembers, the drop entry
+/// alone of a value kept for readers, and none for a type it only tests a word for.
 /// A unit's descriptor of a type has the union of what its code asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct DescriptorEntries {
@@ -209,11 +210,13 @@ impl DescriptorEntries {
         trace: false,
         equals: false,
     };
-    /// What the header of an object needs: how to drop its contents and how to trace them.
+    /// What the header of an object needs: how to drop its contents, how to trace them, and
+    /// how to compare two, so that two shares held in words compare as they compare as shares
+    /// (D12 of `uniform-words`).
     pub const OBJECT: DescriptorEntries = DescriptorEntries {
         drop: true,
         trace: true,
-        equals: false,
+        equals: true,
     };
     /// What a slot of the compose runtime needs: how to drop its value and how to compare two.
     pub const SLOT: DescriptorEntries = DescriptorEntries {
@@ -660,11 +663,16 @@ impl<'m, M: Module> UnitContext<'m, M> {
             None
         } else if identity {
             Some(self.identity_glue(ty)?)
-        } else if ty.is_word() {
-            // A word's equality is the runtime's: no unit generates glue for `Any` itself.
-            Some(self.runtime_function(crate::word::EQUALS_AT)?)
         } else {
-            Some(self.equality_glue(ty)?)
+            // The runtime's own equality where the type has one (a `String`'s, a word's: no
+            // unit generates glue for them), and otherwise the unit's equality glue, which
+            // every type has.
+            match self.glue(GlueKind::Equals, ty)? {
+                Some(crate::glue::Glue::Runtime(function)) => {
+                    Some(self.runtime_function(function)?)
+                }
+                _ => Some(self.equality_glue(ty)?),
+            }
         };
         // Bit 0: no value of the type can be part of a reference cycle (D3).
         let flags: u32 = if crate::glue::holds_reference(ty, &self.file.types) {

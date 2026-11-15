@@ -1372,10 +1372,11 @@ fn emitted_descriptor(artifact: &crate::UnitArtifact, symbol: &str) -> Option<Em
     })
 }
 
-/// code-generation: "The record matches the runtime's" (D3 and D4 of `object-headers`): the
-/// bytes and relocations a unit emits for a type are the runtime's `TypeDescriptor`, field by
-/// field. Here the record of the contents of a share the unit constructs, which the header of
-/// each of its objects points at.
+/// code-generation: "The record matches the runtime's" (D3 and D4 of `object-headers`, D12 of
+/// `uniform-words`): the bytes and relocations a unit emits for a type are the runtime's
+/// `TypeDescriptor`, field by field. Here the record of the contents of a share the unit
+/// constructs, which the header of each of its objects points at: it has the type's equality
+/// entry, so that two shares held in words compare as they compare as shares.
 #[test]
 fn the_record_matches_the_runtimes() {
     use prism_runtime::TypeDescriptor;
@@ -1394,27 +1395,30 @@ fn the_record_matches_the_runtimes() {
     let ty = prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Todo"));
     let fingerprint = crate::contract::TypeFingerprints::new(&file.types).fingerprint(&ty);
     assert_eq!(todo.record.fingerprint, fingerprint.0);
-    // The drop entry is the unit's drop glue of the contents; the trace, equality, hash, text
+    // The drop and equality entries are the unit's glue of the contents; the trace, hash, text
     // and method-table words are null, and nothing relocates them.
     assert_eq!(
         todo.entry(offset_of!(TypeDescriptor, drop)),
         Some("main#drop(main::Todo)")
     );
+    assert_eq!(
+        todo.entry(offset_of!(TypeDescriptor, equals)),
+        Some("main#equals(main::Todo)")
+    );
     for (word, offset) in [
         ("trace", offset_of!(TypeDescriptor, trace)),
-        ("equals", offset_of!(TypeDescriptor, equals)),
         ("hash", offset_of!(TypeDescriptor, hash)),
         ("text", offset_of!(TypeDescriptor, text)),
         ("methods", offset_of!(TypeDescriptor, methods)),
     ] {
         assert_eq!(todo.entry(offset), None, "the {} word", word);
     }
-    assert!(todo.record.trace.is_none() && todo.record.equals.is_none());
+    assert!(todo.record.trace.is_none());
     assert!(todo.record.hash.is_none());
     assert!(todo.record.text.is_none());
     assert_eq!((todo.record.tag, todo.record.reserved), (0, 0));
     assert!(todo.record.methods.is_null());
-    assert_eq!(todo.relocations.len(), 2, "{:?}", todo.relocations);
+    assert_eq!(todo.relocations.len(), 3, "{:?}", todo.relocations);
     // The unit defines no record of the share type itself: nothing keeps an `Rc<Todo>`.
     assert!(emitted_descriptor(&artifact, "main#type(Rc<main::Todo>)").is_none());
 }
@@ -1530,6 +1534,32 @@ fn flags_of_a_leaf_of_a_holder_of_shares_and_of_a_holder_of_a_closure() {
         .filter(|name| name.contains("#trace("))
         .collect();
     assert_eq!(traces, ["main#trace(main::Node)"]);
+}
+
+/// code-generation: "Flags of a holder of a word" (D12 and D15 of `uniform-words`): a word may
+/// be a reference to an object, so a type that holds one can be part of a cycle and is traced;
+/// a box stands for a number, holds nothing and has no identity.
+#[test]
+fn flags_of_a_holder_of_a_word() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_source(
+        "struct Slot { var value: Any? }\n\
+         fun slot(): Rc<Slot> = Rc(Slot(null))\n",
+    );
+    let artifact = unit_artifact(&file);
+    let slot = emitted_descriptor(&artifact, "main#type(main::Slot)").expect("a descriptor");
+    assert_eq!(slot.record.flags, 0);
+    assert_eq!(
+        slot.entry(offset_of!(TypeDescriptor, trace)),
+        Some("main#trace(main::Slot)")
+    );
+    assert_eq!(
+        prism_runtime::DOUBLE_DESCRIPTOR.flags,
+        prism_runtime::NO_CYCLE_FLAG | prism_runtime::BOX_FLAG
+    );
+    assert_eq!(prism_runtime::DOUBLE_DESCRIPTOR.flags, 3);
+    assert!(prism_runtime::DOUBLE_DESCRIPTOR.trace.is_none());
 }
 
 /// What can and cannot hold a share or a function value (D3 and D8 of `object-headers`):

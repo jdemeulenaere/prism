@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Name { val text: String, val id: Int }
+
+operator fun Name.equals(other: &Name): Boolean = text == other.text
+
+fun same(a: Any, b: Any): Boolean = a == b
+
+fun main() {
+    // The type's `equals` operator decides, for the shares and for the words that hold them.
+    println(Rc(Name("a", 1)) == Rc(Name("a", 2)))
+    println(same(Rc(Name("a", 1)), Rc(Name("a", 2))))
+    println(same(Rc(Name("a", 1)), Rc(Name("b", 1))))
+    // Equal values have equal hashes, whatever the operator compares.
+    val a: Any = Rc(Name("a", 1))
+    val b: Any = Rc(Name("a", 2))
+    println(a.hashCode() == b.hashCode())
+}

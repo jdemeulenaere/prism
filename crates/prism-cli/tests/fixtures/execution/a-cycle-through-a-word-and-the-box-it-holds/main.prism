@@ -1,0 +1,9 @@
+// expect: ok
+// run: 102
+import /prism/core
+struct Node { var other: Any?, val weight: Any }
+fun main() {
+    val a = Rc(Node(null, 1.5))
+    a.other = a.clone()
+    println("end")
+}
