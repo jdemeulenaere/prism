@@ -2577,6 +2577,59 @@ fn hiding_a_reached_type_re_checks_its_users() {
     );
 }
 
+/// build-cache: "An unchanged program reads one entry per file": a file's unit entry holds its
+/// summary with its code, so the second start of a program reads one entry for each file, one
+/// for each instance and the library's index entry, and no check entry.
+#[test]
+fn an_unchanged_program_reads_one_entry_per_file() {
+    let workspace = Workspace::new(
+        "unit_summaries",
+        &[
+            (
+                "app/main.prism",
+                "package app\n\nimport lib.*\n\nfun main() { println(listOf(label()).size) }\n",
+            ),
+            (
+                "lib/text.prism",
+                "package lib\n\npublic fun label(): Int = 1\n",
+            ),
+            (
+                "lib/unused.prism",
+                "package lib\n\npublic fun unused(): Int = 2\n",
+            ),
+        ],
+    );
+    let entry = workspace.root.join("app/main.prism");
+    let start = || {
+        let options = prism_cli::RunOptions {
+            cache: Some(prism_cli::cache::BuildCache::open(
+                workspace.cache.join("in-process"),
+                prism_abi::ContentHash::of(b"a compiler"),
+            )),
+            ..prism_cli::RunOptions::default()
+        };
+        let program = prism_cli::compile_program_with(&entry, &options)
+            .unwrap_or_else(|error| panic!("{}", error.render()));
+        let cache = options.cache.as_ref().expect("the cache");
+        (program, cache.reads(), cache.writes())
+    };
+    let (first, _, written) = start();
+    assert!(first.compiled_functions > 0 && written > 0);
+    let (second, reads, written) = start();
+    assert_eq!(second.compiled_functions, 0);
+    assert_eq!(written, 0, "a warm start writes nothing");
+    assert!(second.files.len() >= 4 && !second.instances.is_empty());
+    // One entry per file and per instance, the index of the package `lib`, whose second file
+    // is only outlined, and the library's index.
+    assert_eq!(
+        reads as usize,
+        second.files.len() + second.instances.len() + 2,
+        "{:?} {:?}",
+        second.files,
+        second.instances
+    );
+}
+
 // --- Package indexes (packages-and-imports, D5)
 
 /// A workspace whose entry file's package has 50 other files, none of whose names it mentions.
@@ -2620,7 +2673,9 @@ fn outlined(workspace: &Workspace, cache: &prism_cli::cache::BuildCache) -> (usi
 /// the outlines of a package's files are kept in one entry, found by the files' names and
 /// contents, so the second build lexes no file for its outline, and an edit of one file makes
 /// the next build outline the package again and write a new entry. `--explain-cache` lists
-/// neither the outlined files nor the entry.
+/// neither the outlined files nor the entry. "The library's index is recorded once per
+/// compiler": the first build with a cache also records the outlines of the bundled library's
+/// files, in one entry that no later build writes again.
 #[test]
 fn a_warm_package_index() {
     let workspace = wide_package("warm_index");
@@ -2630,13 +2685,18 @@ fn a_warm_package_index() {
         prism_abi::ContentHash::of(b"a compiler"),
     );
     assert_eq!(outlined(&workspace, &cache), (50, 0));
-    assert_eq!(cache.writes(), 1, "one index entry for the package");
+    assert_eq!(
+        cache.writes(),
+        2,
+        "one index entry for the package, one for the bundled library"
+    );
     assert_eq!(outlined(&workspace, &cache), (0, 1));
-    assert_eq!(cache.writes(), 1, "a warm build writes nothing");
+    assert_eq!(cache.writes(), 2, "a warm build writes nothing");
 
     // The same through the command line.
     let first = workspace.run(&["check", "app/main.prism"]);
     assert_success(&first);
+    // The library's own entry was written when the workspace warmed its cache up.
     assert_eq!(workspace.entries_of_kind("index").len(), 1);
     let entries = workspace.entries();
     let second = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
@@ -2655,7 +2715,7 @@ fn a_warm_package_index() {
         "package app\npackage fun other7(): Int = 7 + 0\n",
     );
     assert_eq!(outlined(&workspace, &cache), (50, 0));
-    assert_eq!(cache.writes(), 2, "a new index entry");
+    assert_eq!(cache.writes(), 3, "a new index entry for the package");
     assert_eq!(outlined(&workspace, &cache), (0, 1));
     let third = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     assert_success(&third);

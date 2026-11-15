@@ -384,6 +384,8 @@ pub(crate) fn build_program(
     let target = prism_codegen::isa::target_identity().map_err(WorkspaceError::Backend)?;
 
     let mut files: Vec<FileState> = Vec::new();
+    // The code of the files whose unit entry gave their summary, by position in `files`.
+    let mut loaded_units: Vec<Option<UnitArtifact>> = Vec::new();
     for cluster in graph.topological_order() {
         for path in &cluster.files {
             let node = graph.get_node(path).expect("node must exist in graph");
@@ -394,6 +396,29 @@ pub(crate) fn build_program(
                 .files
                 .get(path)
                 .filter(|kept| kept.check_key == check_key);
+            // A program that starts needs the code of every file, and a file's unit entry
+            // holds its summary with its code: an unchanged file is one entry read, not a
+            // check entry and then a code entry. A reload asks for the summary alone, since it
+            // loads the code of the few units that changed.
+            let unit = match (kept, cache, running) {
+                (None, Some(cache), None) => read_unit(cache, &code_key),
+                _ => None,
+            };
+            if let Some((summary, artifact)) = unit {
+                loaded_units.push(Some(artifact));
+                files.push(FileState {
+                    path: path.clone(),
+                    module,
+                    outcome: CacheOutcome::Reused,
+                    summary,
+                    elaborated: None,
+                    checked_now: false,
+                    check_key,
+                    code_key,
+                });
+                continue;
+            }
+            loaded_units.push(None);
             let state = match kept {
                 Some(kept) => FileState {
                     path: path.clone(),
@@ -485,10 +510,12 @@ pub(crate) fn build_program(
     let mut value_keys = ValueKeys::new();
     let cached_units: Vec<Option<UnitArtifact>> = files
         .iter()
-        .map(|file| match (cache, file.checked_now) {
-            (Some(cache), false) if is_needed(UnitId::File(file.module.clone())) => cache
-                .read_code(EntryKind::Unit, &file.code_key)
-                .and_then(|bytes| UnitArtifact::decode(&bytes)),
+        .zip(loaded_units)
+        .map(|(file, loaded)| match (loaded, cache, file.checked_now) {
+            (Some(artifact), _, _) => Some(artifact),
+            (None, Some(cache), false) if is_needed(UnitId::File(file.module.clone())) => {
+                read_unit(cache, &file.code_key).map(|(_, artifact)| artifact)
+            }
             _ => None,
         })
         .collect();
@@ -519,7 +546,7 @@ pub(crate) fn build_program(
                 let artifact = linker
                     .compile_unit(mir, &mir.module)
                     .map_err(WorkspaceError::Backend)?;
-                write_code(cache, EntryKind::Unit, &file.code_key, &artifact);
+                write_unit(cache, &file.code_key, &file.summary, &artifact);
                 artifact
             }
         };
@@ -727,6 +754,33 @@ fn write_code(
     if let (Some(cache), Some(bytes)) = (cache, artifact.encode()) {
         cache.write_code(kind, key, &bytes);
     }
+}
+
+/// Records the unit entry `key` of a file: its summary, then its code. The summary is what
+/// the file's check entry holds, so that a program that starts unchanged reads one entry per
+/// file (`build-cache`, "A File's Unit Entry Holds Its Summary").
+fn write_unit(
+    cache: Option<&BuildCache>,
+    key: &ContentHash,
+    summary: &FileSummary,
+    artifact: &UnitArtifact,
+) {
+    if let (Some(cache), Some(code)) = (cache, artifact.encode()) {
+        let mut encoder = prism_mir::codec::Encoder::new();
+        encoder.bytes(&summary.encode());
+        encoder.bytes(&code);
+        cache.write_code(EntryKind::Unit, key, &encoder.finish());
+    }
+}
+
+/// The summary and the code of the unit entry `key`, or `None` when the cache has no valid
+/// one.
+fn read_unit(cache: &BuildCache, key: &ContentHash) -> Option<(FileSummary, UnitArtifact)> {
+    let bytes = cache.read_code(EntryKind::Unit, key)?;
+    let mut decoder = prism_mir::codec::Decoder::new(&bytes);
+    let summary = FileSummary::decode(decoder.bytes()?)?;
+    let artifact = UnitArtifact::decode(decoder.bytes()?)?;
+    decoder.is_finished().then_some((summary, artifact))
 }
 
 /// The entry file's `main`: its summary's when it records one, otherwise `find_main`'s error

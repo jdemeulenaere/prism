@@ -213,6 +213,9 @@ impl DependencyGraph {
                 message: "No entry files provided to build dependency graph".to_string(),
             });
         }
+        if let Some(cache) = outlines {
+            prime_bundled_outlines(library, cache);
+        }
         // Every directory the resolution looks into is read once (compile speed).
         store.listings = DirectoryListings::with_virtual_files(store.overlay.keys().cloned());
         // An entry is known by the name its directory lists it under, as its package's index
@@ -682,8 +685,12 @@ pub fn library_package_index(
         }
     }
     let directory = package.join("/");
+    let recorded = library
+        .is_bundled()
+        .then(|| BUNDLED_OUTLINES.get())
+        .flatten();
     let mut files = Vec::new();
-    for module in library.modules() {
+    for (position, module) in library.modules().iter().enumerate() {
         let in_package = module
             .path
             .rsplit_once('/')
@@ -692,16 +699,17 @@ pub fn library_package_index(
             continue;
         }
         let path = library_key(&module.path);
-        let outline =
-            prism_parser::outline(&module.source).map_err(|error| ResolveError::Parse {
-                path: path.clone(),
-                source: module.source.clone(),
-                error,
-            })?;
-        files.push(IndexedFile {
-            path,
-            outline: Arc::new(outline),
-        });
+        let outline = match recorded.and_then(|outlines| outlines.get(position)) {
+            Some(outline) => Arc::clone(outline),
+            None => Arc::new(prism_parser::outline(&module.source).map_err(|error| {
+                ResolveError::Parse {
+                    path: path.clone(),
+                    source: module.source.clone(),
+                    error,
+                }
+            })?),
+        };
+        files.push(IndexedFile { path, outline });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let index = match files.is_empty() {
@@ -732,6 +740,80 @@ pub trait OutlineCache {
 
     /// Records the outlines of `files`, given in the same order.
     fn write(&self, files: &[(&str, &str)], outlines: &[&Outline]);
+
+    /// The outlines of the bundled library's files, `files` being each file's module path and
+    /// the length of its source, in the library's order, when an entry of this compiler holds
+    /// them. The library is part of the compiler, so the entry is found by the compiler's
+    /// identity and no source is hashed.
+    fn read_library(&self, files: &[(&str, usize)]) -> Option<Vec<Outline>> {
+        let _ = files;
+        None
+    }
+
+    /// Records the outlines of the bundled library's files, given in the order of `files`.
+    fn write_library(&self, files: &[(&str, usize)], outlines: &[&Outline]) {
+        let _ = (files, outlines);
+    }
+
+    /// Whether the library's outlines are known to be recorded here: read or written through
+    /// this cache. A process that already has them then asks nothing more of it.
+    fn holds_library(&self) -> bool {
+        true
+    }
+}
+
+/// The outlines of the bundled library's files, in the order of its modules, once a build
+/// with an [`OutlineCache`] has read or recorded them: the library's indexes are then built
+/// from them, with no file lexed for its outline.
+static BUNDLED_OUTLINES: OnceLock<Vec<Arc<Outline>>> = OnceLock::new();
+
+/// Takes the outlines of the bundled library's files from `cache`, once per process, or
+/// outlines every file and records them there: the library's index is then built once per
+/// compiler rather than once per run (D5 of `packages-and-imports`). A program with a user
+/// interface references most of the library's packages, each of whose files would otherwise
+/// be lexed for its outline at every run, before being lexed again to be parsed. A file that
+/// does not outline leaves the outlines unset, and is reported when its package is indexed.
+///
+/// Every cache a process builds with ends up holding them, whatever an earlier build of the
+/// process did with another cache, so what a build writes depends on its cache alone.
+fn prime_bundled_outlines(library: &Library, cache: &dyn OutlineCache) {
+    if !library.is_bundled() {
+        return;
+    }
+    let known = BUNDLED_OUTLINES.get();
+    if known.is_some() && cache.holds_library() {
+        return;
+    }
+    let files: Vec<(&str, usize)> = library
+        .modules()
+        .iter()
+        .map(|module| (module.path.as_str(), module.source.len()))
+        .collect();
+    let recorded = cache
+        .read_library(&files)
+        .filter(|outlines| outlines.len() == files.len());
+    let outlines = match (known, recorded) {
+        (Some(_), Some(_)) => return,
+        (Some(known), None) => {
+            let known: Vec<&Outline> = known.iter().map(Arc::as_ref).collect();
+            cache.write_library(&files, &known);
+            return;
+        }
+        (None, Some(outlines)) => outlines,
+        (None, None) => {
+            let outlined: Result<Vec<Outline>, _> = library
+                .modules()
+                .iter()
+                .map(|module| prism_parser::outline(&module.source))
+                .collect();
+            let Ok(outlines) = outlined else {
+                return;
+            };
+            cache.write_library(&files, &outlines.iter().collect::<Vec<_>>());
+            outlines
+        }
+    };
+    let _ = BUNDLED_OUTLINES.set(outlines.into_iter().map(Arc::new).collect());
 }
 
 /// A file read through a [`SourceStore`] and parsed.

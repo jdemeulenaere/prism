@@ -200,6 +200,15 @@ impl CacheKeys {
         hasher.finish()
     }
 
+    /// The key of the index entry of the bundled library, the outlines of all its files: the
+    /// library is part of the compiler, whose identity every key covers, so nothing of it is
+    /// hashed. No package directory's key equals it: those hash a count first.
+    pub fn library_index_key(&self) -> ContentHash {
+        let mut hasher = self.hasher(EntryKind::Index);
+        hasher.write_str("the bundled library");
+        hasher.finish()
+    }
+
     fn hasher(&self, kind: EntryKind) -> DeterministicHasher {
         let mut hasher = DeterministicHasher::new();
         hasher.write_str(MAGIC);
@@ -218,6 +227,11 @@ pub struct BuildCache {
     tagged: Cell<bool>,
     /// The number of entries this cache wrote, for `--explain-cache` tests and benchmarks.
     writes: Cell<u64>,
+    /// Whether the index entry of the bundled library was read or written through this cache.
+    library_held: Cell<bool>,
+    /// The number of valid entries read through this cache, for tests of what a warm run
+    /// reads.
+    reads: Cell<u64>,
 }
 
 impl BuildCache {
@@ -229,6 +243,8 @@ impl BuildCache {
             keys: CacheKeys::new(compiler),
             tagged: Cell::new(false),
             writes: Cell::new(0),
+            library_held: Cell::new(false),
+            reads: Cell::new(0),
         }
     }
 
@@ -250,6 +266,11 @@ impl BuildCache {
     /// The number of entries written through this handle.
     pub fn writes(&self) -> u64 {
         self.writes.get()
+    }
+
+    /// The number of valid entries read through this handle.
+    pub fn reads(&self) -> u64 {
+        self.reads.get()
     }
 
     /// The keys of this cache's entries, for its compiler.
@@ -361,7 +382,9 @@ impl BuildCache {
     /// invalid (D7 of `abi-cache`).
     fn read_entry(&self, kind: EntryKind, key: &ContentHash) -> Option<Vec<u8>> {
         let bytes = fs::read(self.entry_path(key)).ok()?;
-        parse_entry(&bytes, kind, key).map(<[u8]>::to_vec)
+        let body = parse_entry(&bytes, kind, key)?.to_vec();
+        self.reads.set(self.reads.get() + 1);
+        Some(body)
     }
 
     /// Whether the entry `key` of `kind` has a valid header and the size it announces.
@@ -422,6 +445,37 @@ impl prism_resolver::OutlineCache for BuildCache {
     fn write(&self, files: &[(&str, &str)], outlines: &[&Outline]) {
         self.write_index(&self.index_key(files), outlines);
     }
+
+    fn read_library(&self, files: &[(&str, usize)]) -> Option<Vec<Outline>> {
+        let body = self.read_entry(EntryKind::Index, &self.keys.library_index_key())?;
+        let outlines = decode_outlines(body.strip_prefix(library_files(files).as_slice())?)?;
+        self.library_held.set(true);
+        Some(outlines)
+    }
+
+    fn write_library(&self, files: &[(&str, usize)], outlines: &[&Outline]) {
+        let mut body = library_files(files);
+        body.extend(encode_outlines(outlines));
+        self.write_entry(EntryKind::Index, &self.keys.library_index_key(), &body);
+        self.library_held.set(true);
+    }
+
+    fn holds_library(&self) -> bool {
+        self.library_held.get()
+    }
+}
+
+/// The start of the body of the library's index entry: the module path and the source length
+/// of each of the library's files, in order. An entry that starts otherwise was written for
+/// another library, by a compiler given the same identity, and is a miss.
+fn library_files(files: &[(&str, usize)]) -> Vec<u8> {
+    let mut encoder = Encoder::new();
+    encoder.length(files.len());
+    for (module, length) in files {
+        encoder.string(module);
+        encoder.length(*length);
+    }
+    encoder.finish()
 }
 
 /// The body of an index entry: the outlines of a directory's files, in the canonical encoding
@@ -855,6 +909,52 @@ mod tests {
             assert_ne!(cache.index_key(&other), key);
         }
         assert_ne!(cache.index_key(&files[..1]), key);
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    /// build-cache: "The Library's Index Is Recorded Once per Compiler": the entry is found by
+    /// the compiler's identity, gives back the outlines it was written with for the files it
+    /// was written for, and is a miss for another list of files or another compiler.
+    #[test]
+    fn the_library_s_index_entry_is_found_by_the_compiler() {
+        use prism_resolver::OutlineCache;
+        let (directory, cache) = temporary_cache("library_index");
+        let library = prism_library::Library::bundled();
+        let files: Vec<(&str, usize)> = library
+            .modules()
+            .iter()
+            .map(|module| (module.path.as_str(), module.source.len()))
+            .collect();
+        let outlines: Vec<Outline> = library
+            .modules()
+            .iter()
+            .map(|module| prism_parser::outline(&module.source).expect("a library file outlines"))
+            .collect();
+        assert_eq!(cache.read_library(&files), None);
+        assert!(!cache.holds_library());
+        cache.write_library(&files, &outlines.iter().collect::<Vec<_>>());
+        assert!(cache.holds_library());
+        assert_eq!(cache.writes(), 1, "one entry for the whole library");
+        assert_eq!(cache.read_library(&files), Some(outlines));
+
+        // A library whose files differ, as another build of the compiler given this identity
+        // would have: one file longer, or one file fewer.
+        let mut longer = files.clone();
+        longer[0].1 += 1;
+        assert_eq!(cache.read_library(&longer), None);
+        assert_eq!(cache.read_library(&files[1..]), None);
+        // Another compiler has an entry of its own.
+        let other = BuildCache::open(&directory, identity_of("0.0.0", &ContentHash([8; 32])));
+        assert_eq!(other.read_library(&files), None);
+        assert_ne!(
+            other.keys().library_index_key(),
+            cache.keys().library_index_key()
+        );
+        // No package directory's entry has the library's key.
+        assert_ne!(
+            cache.keys().index_key(&[]),
+            cache.keys().library_index_key()
+        );
         fs::remove_dir_all(&directory).ok();
     }
 
