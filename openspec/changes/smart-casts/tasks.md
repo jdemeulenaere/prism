@@ -47,9 +47,9 @@ No behaviour changes: nothing builds the node yet.
 
 ## 8. Documents and final checks
 
-- [ ] 8.1 With small targeted edits: the `type-system`, `patterns`, `syntax`, `typed-tree`, `mir`, `standard-library` and `diagnostics` lines of `AGENTS.md` §3; packet 7's row of `docs/design/surface.md` §8 as landed, with the six differences from Kotlin of `design.md`; the guide (`docs/guide/prism-for-kotlin-developers.md`) where it says null checks need `?.` or `when`.
-- [ ] 8.2 Add to `ROADMAP.md`, one line each: `is` facts with `interfaces-and-inheritance` (the `types` of `Fact`); `!!` and `try` as sources of facts with `exceptions-surface`; annotating `require`, `check`, `requireNotNull`, `checkNotNull`, `isNullOrEmpty` and `isNullOrBlank` when `stdlib-core` declares them; deleting the reference clauses of D5 and D7 at stage 3; locals assigned by local functions with `inline-functions`.
-- [ ] 8.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
+- [x] 8.1 With small targeted edits: the `type-system`, `patterns`, `syntax`, `typed-tree`, `mir`, `standard-library` and `diagnostics` lines of `AGENTS.md` §3; packet 7's row of `docs/design/surface.md` §8 as landed, with the six differences from Kotlin of `design.md`; the guide (`docs/guide/prism-for-kotlin-developers.md`) where it says null checks need `?.` or `when`.
+- [x] 8.2 Add to `ROADMAP.md`, one line each: `is` facts with `interfaces-and-inheritance` (the `types` of `Fact`); `!!` and `try` as sources of facts with `exceptions-surface`; annotating `require`, `check`, `requireNotNull`, `checkNotNull`, `isNullOrEmpty` and `isNullOrBlank` when `stdlib-core` declares them; deleting the reference clauses of D5 and D7 at stage 3; locals assigned by local functions with `inline-functions`.
+- [x] 8.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
 
 ## Workflow follow-up
 

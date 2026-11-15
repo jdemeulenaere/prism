@@ -1,0 +1,49 @@
+// expect: ok
+// run: 0
+// The nullable handling of settings.kt (docs/design/studies/user-code-samples): the state's
+// errors and the field that shows one.
+//     val isValid: Boolean get() = displayNameError == null && emailError == null
+//     isError = error != null,
+//     supportingText = { if (error != null) Text(error) },
+import /prism/core
+
+struct SettingsUiState { val displayName: String, val email: String }
+
+val SettingsUiState.displayNameError: String?
+    get() = when {
+        displayName.length == 0 -> "Enter a name"
+        displayName.length > 30 -> "Use at most 30 characters"
+        else -> null
+    }
+
+val SettingsUiState.emailError: String?
+    get() = if (email.length == 0 || email.length > 5) null else "Enter a valid email"
+
+val SettingsUiState.isValid: Boolean
+    get() = displayNameError == null && emailError == null
+
+fun outlinedTextField(label: &String, isError: Boolean, supportingText: () -> Unit) {
+    println("$label: error=$isError")
+    supportingText()
+}
+
+fun validatedTextField(label: &String, error: (&String)?) {
+    outlinedTextField(
+        label,
+        isError = error != null,
+        supportingText = { if (error != null) println(error) },
+    )
+}
+
+fun show(state: &SettingsUiState) {
+    println(state.isValid)
+    val nameError = state.displayNameError
+    val emailError = state.emailError
+    validatedTextField("Display name", nameError)
+    validatedTextField("Email", emailError)
+}
+
+fun main() {
+    show(SettingsUiState("Ada", "ada@example.org"))
+    show(SettingsUiState("", "ada"))
+}

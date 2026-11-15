@@ -8,6 +8,7 @@ Semantic analysis of one `.prism` file: Pass 1 registers its declarations, Pass 
 - A method or item of one module that another uses is `pub(super)`; types and free functions are imported by name (`use super::ownership::{Adjustment, Site}`), so a module's imports show what it depends on.
 - `src/checker/ownership.rs` is the single-owner model (moves, borrows, references, markers, `Heap`, `Rc`, `clone`, receiver modes). The migration of `docs/design/memory-model.md` deletes it last. Functions elsewhere that hold a share of it carry a `// Also ownership:` comment.
 - `captures.rs` and `durability.rs` run after a body is checked; `scope.rs`, `types.rs`, `inference.rs`, `exhaustiveness.rs`, `recursion.rs`, `members.rs` and `intrinsics.rs` are what the checker is built on.
+- `src/flow.rs` holds the facts of smart casts (`FlowFacts`, in the body builder): what is known not to be `null` on each path, kept in scopes; `src/checker/smart_casts.rs` is the checker's side of it. In a debug build a second implementation over copied maps runs beside the scopes and panics on a difference, so every test that checks a body compares the two.
 
 ## Mode fields of `TypeChecker`
 

@@ -3113,7 +3113,10 @@ fn parsing_a_declared_subject() {
     };
     let subject = subject.as_ref().expect("a subject declaration");
     assert_eq!(subject.name, "n");
-    assert_eq!(subject.ty.as_ref().map(ToString::to_string).as_deref(), Some("Int?"));
+    assert_eq!(
+        subject.ty.as_ref().map(ToString::to_string).as_deref(),
+        Some("Int?")
+    );
     assert!(target.is_some());
     assert_eq!(branches.len(), 2);
 

@@ -50,10 +50,10 @@ What is implemented and what is planned live in different places. Never treat a 
 - **Implemented behavior: [`openspec/specs/`](openspec/specs)**, the source of truth for what the compiler does today. Read the `spec.md` of the area you touch. The `rationale.md` beside it records why past decisions were made: read it only when researching why a decision was made.
   - [`package-resolution`](openspec/specs/package-resolution/spec.md): workspace root discovery without marker files, imports, the reserved `prism` package.
   - [`syntax`](openspec/specs/syntax/spec.md): tokens, grammar and the concrete form of every construct.
-  - [`type-system`](openspec/specs/type-system/spec.md): type checking: name resolution, nominal types, inference, conversions, visibility.
+  - [`type-system`](openspec/specs/type-system/spec.md): type checking: name resolution, nominal types, inference, conversions, visibility, smart casts for nullability.
   - [`compilation-and-abi`](openspec/specs/compilation-and-abi/spec.md): the two-phase pipeline: ABI extraction and hashes, generic records, instance planning.
   - [`ownership`](openspec/specs/ownership/spec.md): single-owner values: `Copy`/`Clone`, moves, `Rc<T>`, drop and clone hooks.
-  - [`patterns`](openspec/specs/patterns/spec.md): `when` patterns, destructuring declarations, exhaustiveness.
+  - [`patterns`](openspec/specs/patterns/spec.md): `when` patterns, destructuring declarations, exhaustiveness, the facts a branch gives, `when (val x = e)`.
   - [`loops`](openspec/specs/loops/spec.md): `while`, `do`/`while`, `for`, `break` and `continue`.
   - [`collections`](openspec/specs/collections/spec.md): the built-in `List<T>`: construction, members, elements, iteration.
   - [`vararg-parameters`](openspec/specs/vararg-parameters/spec.md): `vararg` parameters and spread arguments.

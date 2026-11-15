@@ -1,0 +1,8 @@
+true
+Display name: error=false
+Email: error=false
+false
+Display name: error=true
+Enter a name
+Email: error=true
+Enter a valid email

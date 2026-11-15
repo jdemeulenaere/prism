@@ -224,7 +224,12 @@ impl<'a> Printer<'a> {
                 branches,
             } => {
                 let close_offset = self.closing_token_start(expression);
-                self.when(subject.as_deref(), target.as_deref(), branches, close_offset)
+                self.when(
+                    subject.as_deref(),
+                    target.as_deref(),
+                    branches,
+                    close_offset,
+                )
             }
             ExprKind::Return(value) => match value {
                 Some(value) => concat(vec![text("return "), self.expression(value)]),

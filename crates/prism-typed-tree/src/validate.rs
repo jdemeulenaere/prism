@@ -1884,7 +1884,11 @@ mod tests {
         let body = body(&mut file);
         let (local, read) = nullable_parameter(body);
         // An `Int?` read as a `String`.
-        let cast = add(body, ExpressionKind::SmartCast { place: read }, Type::String);
+        let cast = add(
+            body,
+            ExpressionKind::SmartCast { place: read },
+            Type::String,
+        );
         let zero = add(body, ExpressionKind::Literal(Literal::Int(0)), Type::Int);
         let statement = body.statements.alloc(Statement {
             kind: StatementKind::Expression { value: cast },

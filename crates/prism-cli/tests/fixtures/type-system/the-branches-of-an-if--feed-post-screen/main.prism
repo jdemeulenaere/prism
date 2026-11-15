@@ -1,0 +1,41 @@
+// expect: ok
+// run: 0
+// The nullable handling of feed.kt (docs/design/studies/user-code-samples), in its post
+// screen and the route that opens it:
+//     post = postId?.let { viewModel.findPost(it) }
+//     title = { Text(post?.title ?: "Post") }
+//     if (post == null) { Text("This post is no longer available") }
+//     else { Text("By ${post.author}"); Text(post.body) }
+// `let` is written as the `if` it stands for, and the title is cloned out of its borrow.
+import /prism/collections
+import /prism/core
+
+struct Post { val id: Int, val title: String, val author: String, val body: String }
+
+fun findPost(posts: &List<Post>, id: Int): (&Post)? {
+    for (post in posts) {
+        if (post.id == id) return post
+    }
+    return null
+}
+
+fun postDetailScreen(post: (&Post)?) {
+    println(post?.title?.clone() ?: "Post")
+    if (post == null) {
+        println("This post is no longer available")
+    } else {
+        println("By ${post.author}")
+        println(post.body)
+    }
+}
+
+fun open(posts: &List<Post>, postId: Int?) {
+    postDetailScreen(if (postId != null) findPost(posts, postId) else null)
+}
+
+fun main() {
+    val posts = listOf(Post(1, "Smart casts", "Ada", "A test is enough."))
+    open(posts, 1)
+    open(posts, 2)
+    open(posts, null)
+}

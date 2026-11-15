@@ -96,6 +96,7 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
 - Declarations are public by default. `internal` means the project.
+- Smart casts follow Kotlin's rules, and also reach a `val` property of a class of another module. Four cases ask for a second test or a `val` where Kotlin does not: a `var` that a lambda assigns is never smart cast, even before the lambda is created; what a `do`/`while` body learns does not hold after the loop; `x == y` with a non-null `y` does not make `x` non-null; and a nullable `var` read in a loop that assigns it later is an error at the read, even where a nullable would do.
 - Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
 - `==` compares contents and `===` identity, except that `===` means `==` for a data class whose properties are all `val`.
 - Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running.

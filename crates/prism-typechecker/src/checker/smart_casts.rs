@@ -9,7 +9,7 @@
 
 use super::TypeChecker;
 use crate::error::TypeError;
-use crate::flow::{Fact, FactList, Impossible, Implications, PathId};
+use crate::flow::{Fact, FactList, Implications, Impossible, PathId};
 use crate::types::Type;
 use prism_ast::decl::Declaration;
 use prism_ast::types::TypeKind;
@@ -40,9 +40,7 @@ pub(super) fn fact_annotation_problem(name: &str, declaration: &Declaration) -> 
         Some(receiver) => Some(&receiver.ty),
         None => function.params.first().map(|parameter| &parameter.ty),
     };
-    let is_boolean = |ty: &prism_ast::Type| {
-        matches!(&ty.kind, TypeKind::Named { name, type_args } if type_args.is_empty() && (name == "Boolean" || name == "Bool"))
-    };
+    let is_boolean = |ty: &prism_ast::Type| matches!(&ty.kind, TypeKind::Named { name, type_args } if type_args.is_empty() && (name == "Boolean" || name == "Bool"));
     let is_nullable = |ty: &prism_ast::Type| match &ty.kind {
         TypeKind::Nullable(_) => true,
         TypeKind::Reference { inner, .. } => matches!(inner.kind, TypeKind::Nullable(_)),
@@ -377,11 +375,7 @@ impl TypeChecker {
         {
             matched = self.non_null_facts(subject);
         }
-        if !guarded
-            && patterns
-                .iter()
-                .any(|pattern| self.is_null_pattern(pattern))
-        {
+        if !guarded && patterns.iter().any(|pattern| self.is_null_pattern(pattern)) {
             unmatched = self.non_null_facts(subject);
         }
         (matched, unmatched)

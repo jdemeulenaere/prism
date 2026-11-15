@@ -450,11 +450,7 @@ impl TypeChecker {
                         if *drives_composition {
                             self.drives_composition.insert(extension.path(name));
                         }
-                        self.register_fact_function(
-                            extension.path(name),
-                            *asserts,
-                            *true_for_null,
-                        );
+                        self.register_fact_function(extension.path(name), *asserts, *true_for_null);
                         if *track_caller {
                             self.track_caller.insert(extension.path(name));
                         }

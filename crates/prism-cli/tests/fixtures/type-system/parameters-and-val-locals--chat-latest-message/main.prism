@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+// The nullable handling of chat.kt (docs/design/studies/user-code-samples), in its summary:
+//     val latest = viewModel.messages.lastOrNull()
+//     if (latest != null) { Text("Last message at ${formatTime(latest.sentAt)}") }
+import /prism/collections
+import /prism/core
+
+struct Message { val author: String, val text: String, val sentAt: Int }
+
+fun lastOrNull(messages: &List<Message>): (&Message)? {
+    if (messages.size == 0) return null
+    return &messages[messages.size - 1]
+}
+
+fun formatTime(sentAt: Int): String {
+    val minutes = sentAt / 60000 % (24 * 60)
+    return "${minutes / 60}:${minutes % 60}"
+}
+
+fun summary(messages: &List<Message>) {
+    println("${messages.size} messages")
+    val latest = lastOrNull(messages)
+    if (latest != null) {
+        println("Last message at ${formatTime(latest.sentAt)}")
+    }
+}
+
+fun main() {
+    var messages = listOf<Message>()
+    summary(messages)
+    messages.add(Message("Ada", "Hello", 32700000))
+    messages.add(Message("Grace", "Hi", 33300000))
+    summary(messages)
+}

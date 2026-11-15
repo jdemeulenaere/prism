@@ -1,0 +1,54 @@
+// expect: ok
+// run: 0
+// The nullable handling of calc.kt (docs/design/studies/user-code-samples), in its parser
+// and its evaluator, with `return` where the sample throws (`exceptions-surface`):
+//     val c = peek() ?: throw ParseException("Unexpected end of input", pos)
+//     is Expr.Var -> variables[expr.name] ?: throw EvalException("Unknown variable …")
+import /prism/collections
+import /prism/core
+
+struct Variable { val name: String, val value: Int }
+
+struct Parser { val source: List<Int>, var pos: Int }
+
+fun Parser.peek(): Int? = if (pos < source.size) source[pos] else null
+
+/// The next token doubled, or -1 at the end of the input.
+fun Parser.primary(): Int {
+    val c = peek() ?: return -1
+    pos += 1
+    return c * 2
+}
+
+fun lookup(variables: &List<Variable>, name: &String): Int? {
+    for (variable in variables) {
+        if (variable.name == name) return variable.value
+    }
+    return null
+}
+
+/// The value of `name` plus one, or -1 for an unknown variable.
+fun evaluate(variables: &List<Variable>, name: &String): Int {
+    val value = lookup(variables, name) ?: return -1
+    return value + 1
+}
+
+/// The sum of two variables, or `null` when either is unknown.
+fun add(variables: &List<Variable>, left: &String, right: &String): Int? {
+    val a = lookup(variables, left)
+    val b = lookup(variables, right)
+    if (a == null || b == null) return null
+    return a + b
+}
+
+fun main() {
+    val parser = Parser(listOf(1, 2), 0)
+    println(parser.primary())
+    println(parser.primary())
+    println(parser.primary())
+    val variables = listOf(Variable("x", 3), Variable("y", 4))
+    println(evaluate(variables, "x"))
+    println(evaluate(variables, "z"))
+    println(add(variables, "x", "y") ?: -1)
+    println(add(variables, "x", "z") ?: -1)
+}

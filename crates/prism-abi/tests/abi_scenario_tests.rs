@@ -1523,10 +1523,7 @@ fn fact_annotations_change_the_abi_hash() {
         "@TrueForNull fun empty(value: &String?): Boolean = true\n",
     ] {
         assert!(
-            matches!(
-                extract_err(source),
-                AbiError::LibraryOnlyDeclaration { .. }
-            ),
+            matches!(extract_err(source), AbiError::LibraryOnlyDeclaration { .. }),
             "{}",
             source
         );
@@ -1542,7 +1539,8 @@ fn a_body_that_tests_its_argument_says_nothing() {
         "public fun mustExist(s: &String?) {}\nfun stop() {}\n",
         "removing the test of a body",
     );
-    let abi = extract("public fun mustExist(s: &String?) { if (s == null) { stop() } }\nfun stop() {}\n");
+    let abi =
+        extract("public fun mustExist(s: &String?) { if (s == null) { stop() } }\nfun stop() {}\n");
     assert!(
         matches!(
             &abi.symbols[..],
