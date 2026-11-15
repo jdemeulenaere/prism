@@ -873,26 +873,17 @@ impl TypeChecker {
             let Some(extensions) = self.own_extensions.get_mut(&key) else {
                 continue;
             };
-            let contexts: Vec<Option<Type>> = extensions
-                .all_mut()
-                .map(|(_, extension)| extension.context.clone())
-                .collect();
-            for context in contexts {
-                let (all, visible) = {
-                    let declared = extensions.of_context(&context);
-                    (
-                        declared.len(),
-                        declared
-                            .iter()
-                            .filter(|(_, extension)| exported(&extension.symbol))
-                            .count(),
-                    )
-                };
-                for (_, extension) in extensions.all_mut() {
-                    if extension.context == context {
-                        let overloaded = all > 1 && (!exported(&extension.symbol) || visible > 1);
-                        extension.symbol.set_signature(overloaded);
-                    }
+            // Each context's extensions are a set of their own: linear in the extensions,
+            // however many contexts the name has.
+            for declared in extensions.contexts_mut() {
+                let all = declared.len();
+                let visible = declared
+                    .iter()
+                    .filter(|(_, extension)| exported(&extension.symbol))
+                    .count();
+                for (_, extension) in declared.iter_mut() {
+                    let overloaded = all > 1 && (!exported(&extension.symbol) || visible > 1);
+                    extension.symbol.set_signature(overloaded);
                 }
             }
         }
@@ -903,7 +894,10 @@ impl TypeChecker {
             if f.receiver.is_some() {
                 continue;
             }
-            self.check_constructor_overload(f);
+            // A function named like a struct of the file makes the name an overload set.
+            if self.env.is_overloaded(&f.name) {
+                self.check_constructor_overload(f);
+            }
             let annotated = f.is_external()
                 || f.drives_composition()
                 || f.asserts()
@@ -973,12 +967,17 @@ impl TypeChecker {
     /// The path of the file's own plain function `f`: with its parameter types when its name
     /// is overloaded (D13 of `overloads`).
     pub(super) fn own_function_path(&self, f: &FunctionDecl) -> DeclarationPath {
+        let path = DeclarationPath::new(self.module_path.clone(), &f.name);
+        // Only a name that binds a set has a function with a signature.
+        if !self.env.is_overloaded(&f.name) {
+            return path;
+        }
         let signature = self
             .env
             .own_functions(&f.name)
             .find(|symbol| symbol.span == f.span)
             .and_then(Symbol::signature);
-        DeclarationPath::new(self.module_path.clone(), &f.name).with_signature(signature)
+        path.with_signature(signature)
     }
 
     /// The symbol of function `f`: its signature, parameter names, defaults and visibility. An

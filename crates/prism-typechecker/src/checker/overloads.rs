@@ -357,7 +357,11 @@ impl TypeChecker {
                         SymbolKind::Function {
                             module: declaring, ..
                         } => {
+                            // Asked by name first: the lookup of an intrinsic builds its key.
                             let rule_typed = matches!(
+                                callable.symbol.name.as_str(),
+                                "print" | "println" | "remember"
+                            ) && matches!(
                                 self.intrinsic_function(declaring, &callable.symbol.name),
                                 Some(
                                     BuiltinFunction::Print
@@ -610,25 +614,45 @@ impl TypeChecker {
         // alone are those its type fits, so a later argument is checked against the type
         // they agree on.
         let mut unknown_argument = false;
+        let mut last: Option<Vec<Type>> = None;
         for (position, arg) in args.iter().enumerate() {
             if is_deferred(&arg.value) {
                 continue;
             }
-            let (agreed, lends_nullable) = {
+            // Once one candidate is left, its parameter types are kept, so that the
+            // candidates are not listed again for each of the arguments that follow.
+            if let ([(index, _)], None) = (alive.as_slice(), &last) {
                 let candidates = self.candidates(source);
-                let mut types = alive
-                    .iter()
-                    .map(|(index, slots)| slot_type(candidates[*index].parts().0, slots[position]));
-                let first = types.next().expect("a candidate is left");
-                let agreed = (!first.mentions_parameter() && types.all(|ty| ty == first))
-                    .then(|| first.clone());
-                let lends_nullable = alive.iter().any(|(index, slots)| {
-                    matches!(
-                        slot_type(candidates[*index].parts().0, slots[position]),
+                last = Some(candidates[*index].parts().0.to_vec());
+            }
+            let (agreed, lends_nullable) = match (&last, alive.as_slice()) {
+                (Some(params), [(_, slots)]) => {
+                    let ty = slot_type(params, slots[position]);
+                    let lends_nullable = matches!(
+                        ty,
                         Type::Reference { inner, .. } if matches!(**inner, Type::Nullable(_))
+                    );
+                    (
+                        (!ty.mentions_parameter()).then(|| ty.clone()),
+                        lends_nullable,
                     )
-                });
-                (agreed, lends_nullable)
+                }
+                _ => {
+                    let candidates = self.candidates(source);
+                    let mut types = alive.iter().map(|(index, slots)| {
+                        slot_type(candidates[*index].parts().0, slots[position])
+                    });
+                    let first = types.next().expect("a candidate is left");
+                    let agreed = (!first.mentions_parameter() && types.all(|ty| ty == first))
+                        .then(|| first.clone());
+                    let lends_nullable = alive.iter().any(|(index, slots)| {
+                        matches!(
+                            slot_type(candidates[*index].parts().0, slots[position]),
+                            Type::Reference { inner, .. } if matches!(**inner, Type::Nullable(_))
+                        )
+                    });
+                    (agreed, lends_nullable)
+                }
             };
             let key = &arg.value as *const Expr as usize;
             if let Some(ty) = agreed {
@@ -682,6 +706,13 @@ impl TypeChecker {
                     span,
                 );
             }
+        }
+        if let [(index, _)] = alive.as_slice() {
+            return Resolution::Chosen(OverloadedCall {
+                index: *index,
+                by_shape: false,
+                errors_before,
+            });
         }
         match self.most_specific(source, &alive, args, span) {
             Ok(index) => Resolution::Chosen(OverloadedCall {

@@ -93,9 +93,9 @@ impl ExtensionsOfName {
             })
     }
 
-    /// Every extension of the name, of any context, with its module, mutably.
-    pub(super) fn all_mut(&mut self) -> impl Iterator<Item = &mut (String, Extension)> {
-        self.by_context.values_mut().flatten()
+    /// The extensions of the name, context by context, mutably.
+    pub(super) fn contexts_mut(&mut self) -> impl Iterator<Item = &mut Vec<(String, Extension)>> {
+        self.by_context.values_mut()
     }
 
     /// The extensions of the context `context`, with their modules.

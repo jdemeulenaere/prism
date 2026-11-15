@@ -714,6 +714,24 @@ impl ScopeStack {
     /// otherwise. A function named like a value or an enum of the file is `E4010`.
     #[allow(clippy::result_large_err)]
     pub fn define_function(&mut self, symbol: Symbol) -> Result<(), TypeError> {
+        // A name nothing else declares, the usual case, is bound as any name is.
+        let bound = self
+            .bindings
+            .get(&symbol.name)
+            .is_some_and(|bindings| !bindings.is_empty());
+        if !bound {
+            if !self.imported_callables.is_empty()
+                && self.imported_callables.contains_key(&symbol.name)
+            {
+                self.overloaded.insert(symbol.name.clone());
+            }
+            self.levels[0].push(symbol.name.clone());
+            self.bindings
+                .entry(symbol.name.clone())
+                .or_default()
+                .push((0, symbol));
+            return Ok(());
+        }
         let name = symbol.name.clone();
         let own: Vec<&Symbol> = self
             .bindings
