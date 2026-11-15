@@ -454,36 +454,41 @@ pub extern "C" fn prism_rt_allocate(size: usize, alignment: usize) -> *mut u8 {
     allocate(size, alignment)
 }
 
-/// The fast path of [`prism_rt_allocate`] alone: a block of the calling thread's pool for a
-/// request the pool serves with nothing to track or count, or null, with nothing done, for
-/// any other request or when the thread's list is empty. So a block it gives was allocated
-/// with the allocation check off.
+/// The fast path of [`prism_rt_allocate`] alone: a block of the program thread's pool
+/// ([`pool::adopt_program_thread`]) for a request the pool serves with nothing to track or
+/// count, or null, with nothing done, for any other request, on any other thread, or when
+/// the thread's list is empty. So a block it gives was allocated with the allocation check
+/// off. It makes no call, not even the thread-local access of the pool's own fast path, so
+/// an entry point built on it is a leaf function on this path; every other thread allocates
+/// through the entry's out-of-line path, which reaches its own cache.
 #[inline(always)]
 pub(crate) fn allocate_plain(size: usize, alignment: usize) -> *mut u8 {
     if is_plain_pooled(size, alignment) {
-        pool::pop_block(size)
+        pool::pop_program_block(size)
     } else {
         std::ptr::null_mut()
     }
 }
 
-/// The fast path of [`prism_rt_free`] alone: whether the block went back to the calling
+/// The fast path of [`prism_rt_free`] alone: whether the block went back to the program
 /// thread's pool with nothing to track or count. False, with nothing done, for any other
-/// request or when the thread's list is full: the caller then frees through
-/// [`prism_rt_free`].
+/// request, on any other thread, or when the thread's list is full: the caller then frees
+/// through [`prism_rt_free`]. Like [`allocate_plain`], it makes no call.
 ///
 /// # Safety
 ///
 /// As [`prism_rt_free`].
 #[inline(always)]
 pub(crate) unsafe fn free_plain(pointer: *mut u8, size: usize, alignment: usize) -> bool {
-    is_plain_pooled(size, alignment) && pool::push_block(pointer, size)
+    is_plain_pooled(size, alignment) && pool::push_program_block(pointer, size)
 }
 
-/// [`prism_rt_allocate`] without its fast path.
+/// [`prism_rt_allocate`] without its fast path: every request the program thread's list does not
+/// serve at once, and every request of another thread. It has the C convention of the entry
+/// point, which jumps to it and so keeps no frame on its fast path.
 #[cold]
 #[inline(never)]
-fn allocate(size: usize, alignment: usize) -> *mut u8 {
+extern "C" fn allocate(size: usize, alignment: usize) -> *mut u8 {
     if allocation_layout(size, alignment).is_none() {
         panic_without_location(PanicKind::OutOfMemory, "")
     }
@@ -584,10 +589,10 @@ pub unsafe extern "C" fn prism_rt_free(pointer: *mut u8, size: usize, alignment:
     free(pointer, size, alignment)
 }
 
-/// [`prism_rt_free`] without its fast path.
+/// [`prism_rt_free`] without its fast path, reached by a jump like the allocation's.
 #[cold]
 #[inline(never)]
-unsafe fn free(pointer: *mut u8, size: usize, alignment: usize) {
+unsafe extern "C" fn free(pointer: *mut u8, size: usize, alignment: usize) {
     // A zero-sized allocation is a dangling pointer that was never allocated or tracked.
     if size == 0 {
         return;

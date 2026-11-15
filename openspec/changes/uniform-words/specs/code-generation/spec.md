@@ -138,6 +138,21 @@ Checking, lowering and compiling conversions to `Any`, type tests, casts and com
 - **WHEN** `compile_timing`'s `word-coercions` shape generates files of 256, 1,024 and 4,096 functions, each boxing a `Boolean`, a `Char` and a `Double`, testing and casting an `Any` parameter to each of them, comparing two words and cloning one, and runs under `PRISM_ASSERT_TIMING=1`
 - **THEN** each stage of at least 5 ms grows at most x4.6 per x4
 
+### Requirement: The Program Thread Reaches Its Cache Without a Thread-Local Access
+One thread at a time MAY be the program thread: a thread that starts a run asks, and is when no live thread is. Its allocations, frees, objects and boxes MUST make no call on their fast paths: they find its cache through a static, behind one comparison that identifies the thread. Any other thread MUST take the entry points' out-of-line paths, to the same effect. A thread MUST give the place up when its run ends, when it gives its cache away, and when it ends.
+
+#### Scenario: One thread at a time is the program thread
+- **WHEN** a Rust test of `prism-runtime`, in a process of its own, asks for the place on one thread, then on a second while the first has it, makes the first leave and both ask again, ends the second and asks on a third, and then gives the first thread's cache away
+- **THEN** the first thread is the program thread and the second is not; after the first left, the second is and the first is not; the third is once the second ended; and a thread that gave its cache away is not until it asks again
+
+#### Scenario: Blocks cross between the program thread and the others
+- **WHEN** the same test allocates blocks of 1, 24, 32, 300, 1,024 and 1,025 bytes through `prism_rt_allocate` and boxes numbers, past the limits of the thread's lists, on the program thread and on another thread, and has each thread check and free the blocks the other allocated
+- **THEN** every block holds the bytes written to it until it is freed, on whichever thread, and every box its number
+
+#### Scenario: The allocation check sees the program thread's allocations
+- **WHEN** the same test starts a run under the allocation check on the program thread, allocates 24 blocks, frees them, boxes a number and releases it
+- **THEN** the check counts 24 live allocations, then 1 and then none, and the run finishes with status 0
+
 ## MODIFIED Requirements
 
 ### Requirement: The Object Layout Is a Crate of Its Own

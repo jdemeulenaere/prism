@@ -142,6 +142,9 @@ impl Program {
                 prism_runtime::end_interrupts();
                 let status = prism_runtime::finish();
                 prism_runtime::clear_stack_limit();
+                // The thread of the next run may start before this one has ended: the place
+                // of the program thread is free from here.
+                prism_runtime::pool::leave_program_thread();
                 on_return(status);
                 status
             })

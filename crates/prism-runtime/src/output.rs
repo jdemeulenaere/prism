@@ -84,8 +84,11 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
 
 /// Starts a run of a program with `arguments`: clears the output buffer, records whether
 /// stdout is a terminal, and turns the allocation check on or off (`prism run
-/// --check-allocations`, D13 of `runtime-strings-and-drops`).
+/// --check-allocations`, D13 of `runtime-strings-and-drops`). The calling thread is the one
+/// that runs the program, so it is the one whose allocations skip the thread-local access
+/// ([`crate::pool::adopt_program_thread`]).
 pub fn start(arguments: Vec<String>, check_allocations: bool) {
+    crate::pool::adopt_program_thread();
     with_state(|state| {
         state.output.clear();
         state.output.reserve(OUTPUT_BUFFER_SIZE);

@@ -215,9 +215,25 @@ unsafe fn write_text(result: *mut u8, text: &str) {
 /// # Safety
 ///
 /// `site` must point at a location record that stays valid for the run, or be null.
+///
+/// The path every run without the allocation check takes on the program thread makes no
+/// call: a block popped from the thread's list of 32 bytes, the header and the number. Every
+/// other case is a function this one jumps to, so the entry keeps no frame.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_box_long(value: i64, site: *const Location) -> u64 {
-    let reference = object::allocate(&LONG_DESCRIPTOR, site);
+    let reference = object::allocate_quickly(&LONG_DESCRIPTOR);
+    if reference.is_null() {
+        return box_long_slowly(value, site);
+    }
+    (reference as *mut i64).write(value);
+    reference as u64
+}
+
+/// [`prism_rt_box_long`] without its fast path.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn box_long_slowly(value: i64, site: *const Location) -> u64 {
+    let reference = object::allocate_slowly(&LONG_DESCRIPTOR, site);
     (reference as *mut i64).write(value);
     reference as u64
 }
@@ -229,7 +245,19 @@ pub unsafe extern "C" fn prism_rt_box_long(value: i64, site: *const Location) ->
 /// As [`prism_rt_box_long`].
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_box_double(value: f64, site: *const Location) -> u64 {
-    let reference = object::allocate(&DOUBLE_DESCRIPTOR, site);
+    let reference = object::allocate_quickly(&DOUBLE_DESCRIPTOR);
+    if reference.is_null() {
+        return box_double_slowly(value, site);
+    }
+    (reference as *mut f64).write(value);
+    reference as u64
+}
+
+/// [`prism_rt_box_double`] without its fast path.
+#[cold]
+#[inline(never)]
+unsafe extern "C" fn box_double_slowly(value: f64, site: *const Location) -> u64 {
+    let reference = object::allocate_slowly(&DOUBLE_DESCRIPTOR, site);
     (reference as *mut f64).write(value);
     reference as u64
 }

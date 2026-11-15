@@ -33,6 +33,20 @@
 //! given away and that still allocates, as destructors of other thread-locals may, works
 //! straight from the shared pool.
 //!
+//! # The program thread
+//!
+//! Reaching a thread's cache is a thread-local access, which on macOS is a call of the
+//! system's resolver: with it, an entry point that pops a block needs a frame, and saves what
+//! it was given around the call. One thread at a time, the one that runs a program's
+//! generated code ([`adopt_program_thread`]), finds its cache through a static instead, behind
+//! one comparison of the thread register that proves the caller is that thread. The runtime's
+//! entry points build their fast paths on that alone ([`pop_program_block`],
+//! [`push_program_block`]): no call, no frame. Measured by `word_timing` and `share_timing`
+//! (release, 2026-11-15): a `Double` boxed, cast back and released went from 3.3 ns to
+//! 2.25 ns, and an object constructed and dropped from 3.3 ns to 2.6 ns. Every other thread
+//! takes an entry point's out-of-line path, and Rust's own allocations ([`PoolAllocator`])
+//! keep the thread-local access on every thread.
+//!
 //! # Memory is kept
 //!
 //! A chunk is never returned to the system, and a free block stays in its class (D5): the
@@ -202,6 +216,95 @@ impl Drop for ExitGuard {
     fn drop(&mut self) {
         release_thread_cache();
     }
+}
+
+/// The thread pointer of the program thread ([`adopt_program_thread`]), or 0 when no thread
+/// is: the thread whose cache the fast paths reach without a thread-local access.
+static PROGRAM_THREAD: AtomicUsize = AtomicUsize::new(0);
+
+/// The cache of the thread [`PROGRAM_THREAD`] names. Read by that thread alone, and written
+/// only while no thread is the program thread, under [`ADOPTION`].
+static PROGRAM_CACHE: AtomicPtr<ThreadCache> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Held while a thread becomes the program thread, so that two threads never write
+/// [`PROGRAM_CACHE`] at once.
+static ADOPTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A word that tells the calling thread from every other live thread, never 0, read without a
+/// call wherever that is possible. On macOS on arm64, where a thread-local access is a call
+/// of the system's resolver, it is the thread register: `TPIDRRO_EL0` holds the address of
+/// the thread's descriptor above three bits of processor number, which the system's own
+/// resolver masks the same way. Elsewhere (and under Miri, which runs no assembly) it is the
+/// address of a thread-local byte, which is an offset from the thread register on the
+/// targets where thread-locals are cheap.
+#[inline(always)]
+fn thread_pointer() -> usize {
+    #[cfg(all(target_arch = "aarch64", target_os = "macos", not(miri)))]
+    {
+        let pointer: usize;
+        // SAFETY: reading the thread register has no effect.
+        unsafe {
+            std::arch::asm!(
+                "mrs {pointer}, tpidrro_el0",
+                pointer = out(reg) pointer,
+                options(nomem, nostack, preserves_flags, pure)
+            );
+        }
+        pointer & !7
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_os = "macos", not(miri))))]
+    {
+        thread_local! {
+            static MARK: u8 = const { 0 };
+        }
+        MARK.with(|mark| mark as *const u8 as usize)
+    }
+}
+
+/// Makes the calling thread the program thread, when no live thread is: the one thread whose
+/// allocations and frees through the runtime's entry points reach its cache through a static
+/// instead of a thread-local access, which is a call on macOS, and so make no call at all on
+/// their fast paths ([`pop_program_block`], [`push_program_block`]). The thread that runs a
+/// program's generated code asks for it when a run starts ([`crate::start`]).
+///
+/// It changes nothing but the cost. Every thread has its own cache, adopted or not; only the
+/// adopted thread ever reads [`PROGRAM_CACHE`], which is its own cache; and any other thread
+/// that calls an entry point takes its out-of-line path, which reaches that thread's cache.
+/// While a thread is adopted, another one that asks is not. The adoption ends when the thread
+/// says so ([`leave_program_thread`], at the end of a run) or gives its cache away
+/// ([`release_thread_cache`], which its exit guard calls): always by the thread itself and
+/// before its thread-locals are freed, so the pointer compared never names a dead thread.
+pub fn adopt_program_thread() {
+    let _adoption = ADOPTION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if PROGRAM_THREAD.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    CACHE.with(|cache| {
+        // The exit guard is what ends the adoption of a thread that ends: a cache without
+        // one (a thread whose guard already ran) is not adopted.
+        if cache.state.get() == CacheState::Idle {
+            cache.start();
+        }
+        if cache.state.get() == CacheState::Live {
+            PROGRAM_CACHE.store(cache as *const ThreadCache as *mut _, Ordering::Release);
+            PROGRAM_THREAD.store(thread_pointer(), Ordering::Release);
+        }
+    })
+}
+
+/// Ends the calling thread's adoption as the program thread, if it has it: what the thread
+/// that ran a program does when the run is over, before it tells anyone, so that the thread
+/// of the next run finds the place free.
+pub fn leave_program_thread() {
+    let pointer = thread_pointer();
+    let _ = PROGRAM_THREAD.compare_exchange(pointer, 0, Ordering::AcqRel, Ordering::Acquire);
+}
+
+/// Whether the calling thread is the program thread ([`adopt_program_thread`]).
+pub fn is_program_thread() -> bool {
+    thread_pointer() == PROGRAM_THREAD.load(Ordering::Relaxed)
 }
 
 impl ThreadCache {
@@ -593,6 +696,60 @@ fn thread_cache() -> *const ThreadCache {
     CACHE.with(|cache| cache as *const ThreadCache)
 }
 
+/// The cache of the program thread ([`adopt_program_thread`]) when the calling thread is that
+/// thread, else null: one comparison of the thread pointer and no call, so a fast path built
+/// on it alone is a leaf function, where a thread-local access is a call on macOS.
+#[inline(always)]
+fn program_cache() -> *const ThreadCache {
+    if thread_pointer() == PROGRAM_THREAD.load(Ordering::Relaxed) {
+        PROGRAM_CACHE.load(Ordering::Relaxed)
+    } else {
+        std::ptr::null()
+    }
+}
+
+/// [`pop_block`] for the program thread alone: null, with nothing done, on any other thread.
+/// The fast path of the runtime's entry points, which then make no call at all.
+#[inline(always)]
+pub(crate) fn pop_program_block(size: usize) -> *mut u8 {
+    let cache = program_cache();
+    if cache.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the calling thread's own cache, used by this thread alone.
+    let list = unsafe { &(*cache).lists[size_class(size)] };
+    let head = list.head.get();
+    if !head.is_null() {
+        // SAFETY: a free block holds the next block of its list in its first word.
+        list.head.set(unsafe { word(head, 0).read() });
+        list.count.set(list.count.get() - 1);
+    }
+    head
+}
+
+/// [`push_block`] for the program thread alone: false, with nothing done, on any other
+/// thread.
+///
+/// # Safety
+///
+/// As [`push_block`].
+#[inline(always)]
+pub(crate) unsafe fn push_program_block(pointer: *mut u8, size: usize) -> bool {
+    let cache = program_cache();
+    if cache.is_null() {
+        return false;
+    }
+    let list = &(*cache).lists[size_class(size)];
+    let count = list.count.get();
+    if count >= list.limit.get() {
+        return false;
+    }
+    word(pointer, 0).write(list.head.get());
+    list.head.set(pointer);
+    list.count.set(count + 1);
+    true
+}
+
 /// Pushes the block at `pointer`, allocated for `size` bytes, on the calling thread's cache:
 /// the fast path of a free. False, with nothing done, when the thread's list of that class is
 /// at its limit.
@@ -707,8 +864,10 @@ pub unsafe fn reallocate(
 /// Gives the calling thread's cache, its lists and its region, to the shared pool, where the
 /// other threads find them. The thread's exit guard calls it when the thread ends; a thread
 /// that will never run again, as the program's thread parked after a runtime error under a
-/// watch session, calls it itself. The thread may allocate again: its cache starts anew.
+/// watch session, calls it itself. The thread may allocate again: its cache starts anew. It
+/// also ends the thread's adoption as the program thread ([`adopt_program_thread`]).
 pub fn release_thread_cache() {
+    leave_program_thread();
     CACHE.with(|cache| {
         cache.give_everything();
         cache.state.set(CacheState::Idle);

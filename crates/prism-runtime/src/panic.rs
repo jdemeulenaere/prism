@@ -45,6 +45,9 @@ pub(crate) fn stop_program(status: i32, exited: bool) -> ! {
     match handler {
         Some(on_stop) => {
             crate::stack::clear_stack_limit();
+            // The session may start the next run as soon as it is told: the place of the
+            // program thread is free before that.
+            crate::pool::leave_program_thread();
             on_stop(status, exited);
             // This thread never runs again: the free memory of its cache serves the next run
             // (D4 of `pool-allocator`).

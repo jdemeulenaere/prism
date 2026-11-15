@@ -126,9 +126,25 @@ pub unsafe extern "C" fn prism_rt_object_allocate(
 /// As [`prism_rt_object_allocate`].
 #[inline(always)]
 pub(crate) unsafe fn allocate(descriptor: *const TypeDescriptor, site: *const Location) -> *mut u8 {
+    let reference = allocate_quickly(descriptor);
+    if !reference.is_null() {
+        return reference;
+    }
+    allocate_slowly(descriptor, site)
+}
+
+/// The fast path of [`allocate`] alone: an object of `descriptor` in a block of the program
+/// thread's pool, which nothing records, with its header written; or null, with nothing done,
+/// when that path is not open (the allocation check is on, the thread is not the program
+/// thread, its list is empty, the object is large). It makes no call, so an entry point that
+/// leaves every other case to a function it jumps to keeps no frame on this path.
+///
+/// # Safety
+///
+/// As [`prism_rt_object_allocate`].
+#[inline(always)]
+pub(crate) unsafe fn allocate_quickly(descriptor: *const TypeDescriptor) -> *mut u8 {
     let record = &*descriptor;
-    // The path of every run without the allocation check: a block of the thread's pool, which
-    // nothing records, and the header.
     if is_small(record) {
         let allocation =
             crate::allocation::allocate_plain(HEADER_SIZE + record.size, OBJECT_ALIGNMENT);
@@ -136,7 +152,7 @@ pub(crate) unsafe fn allocate(descriptor: *const TypeDescriptor, site: *const Lo
             return write_header(allocation.add(HEADER_SIZE), descriptor);
         }
     }
-    allocate_slowly(descriptor, site)
+    std::ptr::null_mut()
 }
 
 /// Whether an object of `record` is one the pool can serve: aligned to 16, so that its header
@@ -150,10 +166,18 @@ fn is_small(record: &TypeDescriptor) -> bool {
 
 /// [`prism_rt_object_allocate`] without its fast path: the allocation goes through
 /// [`prism_rt_allocate`], and under the allocation check the object is recorded. Out of line,
-/// so that the entry point keeps its registers for the path every run takes.
+/// and with the C convention of the entry points, which jump to it: they keep no frame and no
+/// register for it on the path every run takes.
+///
+/// # Safety
+///
+/// As [`prism_rt_object_allocate`].
 #[cold]
 #[inline(never)]
-unsafe fn allocate_slowly(descriptor: *const TypeDescriptor, site: *const Location) -> *mut u8 {
+pub(crate) unsafe extern "C" fn allocate_slowly(
+    descriptor: *const TypeDescriptor,
+    site: *const Location,
+) -> *mut u8 {
     let record = &*descriptor;
     let alignment = record.object_alignment();
     // A size that cannot be added to is one no allocation can have: "out of memory".
@@ -290,9 +314,9 @@ unsafe fn free_object(reference: *mut u8, descriptor: &TypeDescriptor) {
 ///
 /// # Safety
 ///
-/// As [`destroy`].
+/// As [`destroy`], which jumps here: it has the C convention too.
 #[inline(never)]
-unsafe fn destroy_in_turn(reference: *mut u8) {
+unsafe extern "C" fn destroy_in_turn(reference: *mut u8) {
     // One thread-local access for the whole destruction: the state has no destructor, so its
     // address is good for as long as the thread runs.
     let destruction = &*DESTRUCTION.with(|destruction| destruction as *const Destruction);
@@ -359,10 +383,10 @@ unsafe fn destroy_now(reference: *mut u8) {
 ///
 /// # Safety
 ///
-/// As [`free_object`].
+/// As [`free_object`]. It has the C convention, so that [`destroy`] jumps to it.
 #[cold]
 #[inline(never)]
-unsafe fn free_slowly(reference: *mut u8) {
+unsafe extern "C" fn free_slowly(reference: *mut u8) {
     let descriptor = &*(*ObjectHeader::of(reference)).descriptor;
     if checking() {
         forget_object(reference);
