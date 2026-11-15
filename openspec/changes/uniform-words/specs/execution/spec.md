@@ -96,7 +96,7 @@ While `--check-allocations` or `--frame-stats` is on, the runtime MUST count, pe
 - **THEN** the counts are empty
 
 ### Requirement: Word Coercions Meet Their Targets
-On a release build on a developer machine, converting a `Char` to an `Any` and casting it back MUST cost at most 0.3 ns more than passing the `Char`, and converting a `Double`, casting it back and releasing its box at most 2.4 ns more than passing the `Double`. A timing benchmark MUST report both against their targets, with the costs of a word cloned and dropped, compared and tested; it MUST NOT fail a test run on the time alone.
+On a release build on a developer machine, converting a `Char` to an `Any`, casting it back and dropping the word MUST cost at most 0.3 ns more than passing the `Char`, and converting a `Double`, casting it back and releasing its box at most 2.4 ns more than passing the `Double`. A timing benchmark MUST report both against their targets, with the costs of a word cloned and dropped, compared and tested; it MUST NOT fail a test run on the time alone.
 
 #### Scenario: The word benchmark
 - **WHEN** the ignored benchmark `word_timing` runs `prism run` on its programs of 100 million tags and 10 million boxes, and on their typed baselines, on a release build

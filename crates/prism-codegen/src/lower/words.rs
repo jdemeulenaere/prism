@@ -321,7 +321,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         if safe {
             // The word a safe cast consumed is dropped here: what it held alone is destroyed.
             if consumed {
-                self.call_runtime(word::RELEASE, &[word])?;
+                self.release_word(word)?;
             }
             write_null(self)?;
         } else {
@@ -419,6 +419,22 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         self.builder.ins().jump(done, &[no.into()]);
         self.builder.switch_to_block(done);
         Ok(Lowered::Scalar(self.builder.block_params(done)[0]))
+    }
+
+    /// Gives up the reference `word` holds, if it holds one: the drop of a word (D10 of
+    /// `uniform-words`). The word is tested in place, so `null` and an immediate, which own
+    /// nothing, cost a comparison and a branch; a reference is released by the runtime's
+    /// entry for objects, which needs no test of its own.
+    pub(super) fn release_word(&mut self, word: Value) -> Result<(), BackendError> {
+        let release = self.builder.create_block();
+        let done = self.builder.create_block();
+        let reference = word::is_reference(&mut self.builder, word);
+        self.builder.ins().brif(reference, release, &[], done, &[]);
+        self.builder.switch_to_block(release);
+        self.call_runtime(crate::glue::RELEASE, &[word])?;
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 
     /// Takes one more reference to the object `word` refers to, in place, on a path taken only

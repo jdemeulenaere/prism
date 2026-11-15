@@ -1,0 +1,15 @@
+import /prism/core
+
+// The baseline of word_boxes.prism: the same loop and the same calls, on `Double`s.
+fun box(d: Double): Double = d
+
+fun unbox(a: &Double): Double = a
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val a = box(1.5)
+        if (unbox(a) == 1.5) total += 1
+    }
+    println(total)
+}

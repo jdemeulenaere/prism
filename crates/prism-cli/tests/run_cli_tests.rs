@@ -3274,8 +3274,9 @@ fn boxing_in_the_ir_dump() {
 }
 
 /// code-generation: "Counting a word in the IR dump" (D10 of `uniform-words`): a clone adds
-/// one reference in place on a path taken only when the word is a reference, a drop is one
-/// call of the runtime, and no unit generates drop or clone glue for `Any`.
+/// one reference in place, and a drop calls the runtime's release of an object, each on a
+/// path taken only when the word is a reference; no unit generates drop or clone glue for
+/// `Any`.
 #[test]
 fn counting_a_word_in_the_ir_dump() {
     let dump = clif_of(
@@ -3299,17 +3300,22 @@ fn counting_a_word_in_the_ir_dump() {
     assert!(!retain.contains("rotr"), "{}", retain);
     assert!(f.find("rotr").unwrap() < f.find("0x0001_0000").unwrap());
     assert!(!function_ir(&dump, "main::f").contains("prism_rt_word_clone_at"));
-    // `g`: one call of the release entry with the parameter.
+    // `g`: the same test, then one call of the object release entry with the parameter, in
+    // the block the branch leads to. `null` and an immediate take the other branch.
     let g = function_ir(&dump, "main::g");
-    assert!(calls_directly(g, "prism_rt_word_release"), "{}", g);
-    assert_eq!(
-        function_blocks(&dump, "main::g")
-            .matches("call fn2(v")
-            .count(),
-        1,
+    assert!(calls_directly(g, "prism_rt_object_release"), "{}", g);
+    assert!(!g.contains("prism_rt_word_release"), "{}", g);
+    let g_blocks = function_blocks(&dump, "main::g");
+    let test = block_holding(g_blocks, "rotr");
+    assert!(
+        test.contains("icmp sgt") && test.contains("brif"),
         "{}",
-        g
+        test
     );
+    assert!(!test.contains("call"), "{}", test);
+    let release = block_holding(g_blocks, "call fn2(v");
+    assert!(!release.contains("rotr"), "{}", release);
+    assert_eq!(g_blocks.matches("call fn2(v").count(), 1, "{}", g);
     let headers = function_headers(&dump);
     assert!(
         !headers
@@ -3475,7 +3481,7 @@ fn casting_to_a_share_in_the_ir_dump() {
     // The parameter is returned, and no count word is written.
     assert!(!f.contains("0x0001_0000"), "{}", f);
     assert!(!f.contains("store"), "{}", f);
-    assert!(!f_ir.contains("prism_rt_word_release"), "{}", f_ir);
+    assert!(!f_ir.contains("prism_rt_object_release"), "{}", f_ir);
     assert!(!f_ir.contains("prism_rt_object_retain"), "{}", f_ir);
 }
 
@@ -3489,21 +3495,24 @@ fn a_safe_cast_in_the_ir_dump() {
         "struct Todo { val id: Int }\nfun f(x: Any): Rc<Todo>? = x as? Rc<Todo>\n",
     );
     let f_ir = function_ir(&dump, "main::f");
-    assert!(calls_directly(f_ir, "prism_rt_word_release"), "{}", f_ir);
+    assert!(calls_directly(f_ir, "prism_rt_object_release"), "{}", f_ir);
     assert!(!f_ir.contains("prism_rt_class_cast_failed"), "{}", f_ir);
     let f = function_blocks(&dump, "main::f");
-    // The path where the test fails: the release of the parameter, then 0 to the join.
+    // The path where the test fails: the release of the parameter, when it is a reference,
+    // then 0 to the join.
     let release = f_ir
         .lines()
         .find_map(|line| {
-            let (name, _) = line.trim().split_once(" = %\"prism_rt_word_release\" ")?;
+            let (name, _) = line.trim().split_once(" = %\"prism_rt_object_release\" ")?;
             Some(name.to_string())
         })
         .expect("the release entry");
-    let failed = block_holding(f, &format!("call {}(", release));
-    assert!(failed.contains("iconst.i64 0"), "{}", failed);
-    assert!(failed.contains("jump"), "{}", failed);
-    assert_eq!(f.matches(&format!("call {}(", release)).count(), 1, "{}", f);
+    let call = format!("call {}(", release);
+    assert_eq!(f.matches(&call).count(), 1, "{}", f);
+    let after = &f[f.find(&call).unwrap()..];
+    assert!(after.contains("iconst.i64 0"), "{}", after);
+    // The word is tested twice: for the share, and for a reference before its release.
+    assert_eq!(f.matches("rotr").count(), 2, "{}", f);
     // The other path gives the parameter itself.
     assert!(!f.contains("0x0001_0000"), "{}", f);
 }

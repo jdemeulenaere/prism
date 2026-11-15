@@ -1,0 +1,19 @@
+import /prism/core
+
+// A `Char` converted to an `Any` and cast back, 100 million times: one tag (a shift and an
+// or), one checked untag (a comparison of the word's low half and a shift), and the drop of the
+// word, which holds no object (D1, D6, D7 and D10 of `uniform-words`). The two functions are
+// called, not expanded, so that no tag folds into its untag; the baseline makes the same calls
+// on `Char`s.
+fun tag(c: Char): Any = c
+
+fun untag(a: &Any): Char = a as Char
+
+fun main() {
+    var total = 0
+    for (i in 0..<100000000) {
+        val a = tag('a')
+        if (untag(a) == 'a') total += 1
+    }
+    println(total)
+}

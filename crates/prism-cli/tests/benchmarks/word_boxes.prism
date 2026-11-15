@@ -1,0 +1,19 @@
+import /prism/core
+
+// A `Double` converted to an `Any`, cast back and released, 10 million times: one box made by
+// the runtime (an object of 8 bytes), one checked unbox (the test for a reference, the
+// header's descriptor word against the runtime's descriptor, the load of the number), and the
+// release that frees the box (D3, D6, D7 and D10 of `uniform-words`). The baseline makes the
+// same calls on `Double`s.
+fun box(d: Double): Any = d
+
+fun unbox(a: &Any): Double = a as Double
+
+fun main() {
+    var total = 0
+    for (i in 0..<10000000) {
+        val a = box(1.5)
+        if (unbox(a) == 1.5) total += 1
+    }
+    println(total)
+}

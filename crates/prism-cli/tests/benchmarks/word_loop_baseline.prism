@@ -1,0 +1,15 @@
+import /prism/core
+
+// The baseline of the word_clone_*, word_equals and word_is benchmarks: 10 million calls
+// reading a word through a borrow.
+fun read(a: &Any): Int = 1
+
+fun main() {
+    val w: Any = 'a'
+    val v: Any = 'a'
+    var total = 0
+    for (i in 0..<10000000) {
+        total += read(w)
+    }
+    println(total)
+}

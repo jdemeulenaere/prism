@@ -127,6 +127,11 @@ const DEPTH_GROWTH: f64 = 2.5;
 /// average from the smallest size to the largest.
 const LINEAR_BACKEND: [&str; 2] = ["object-descriptors", "traced-fields"];
 const BACKEND_GROWTH: f64 = 4.6;
+/// The shapes whose front-end stages too are held to near-linear growth (`uniform-words`):
+/// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
+/// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
+/// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
+const LINEAR_STAGES: [&str; 1] = ["word-coercions"];
 const DEPTHS: &[usize] = &[30, 60, 120];
 /// The depths of the shapes nesting calls through their trailing lambdas, as a compose UI does
 /// (`Column { Row { Button(onClick = { ... }) { Text("...") } } }`): each doubles the one
@@ -1492,6 +1497,39 @@ fn object_descriptors(n: usize) -> String {
     source
 }
 
+/// `n` functions, each converting a `Boolean`, a `Char` and a `Double` to `Any`, testing an
+/// `Any` parameter for each of them and casting it to each, comparing two words and cloning
+/// one (D6 to D8, D10 and D11 of `uniform-words`): about a dozen coercions, tests and casts per
+/// function, each a constant in every stage.
+fn word_coercions(n: usize) -> String {
+    let mut source = String::from("import /prism/core\n");
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun f{i}(x: &Any, y: Any?, flag: Boolean, letter: Char, number: Double): Int {{\n\
+             \x20   val a: Any = flag\n\
+             \x20   val b: Any = letter\n\
+             \x20   val c: Any? = number\n\
+             \x20   var total = 0\n\
+             \x20   if (x is Boolean) total += 1\n\
+             \x20   if (x is Char) total += 2\n\
+             \x20   if (x !is Double) total += 4\n\
+             \x20   if ((x as? Boolean) ?: false) total += 8\n\
+             \x20   if (((x as? Char) ?: 'z') == letter) total += 16\n\
+             \x20   if (x is Double) total += (x as Double).toInt()\n\
+             \x20   if (a == b) total += 32\n\
+             \x20   if (c == y) total += 64\n\
+             \x20   val d = x.clone()\n\
+             \x20   if (d == a) total += 128\n\
+             \x20   return total\n\
+             }}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() { println(f0(1.5, null, true, 'a', 2.5)) }\n");
+    source
+}
+
 /// One struct with `n` fields that are in turn a share, a nullable share and a list of shares,
 /// constructed once in an `Rc` (D8 of `object-headers`): one trace function, linear in the
 /// fields, with a null test per nullable and a loop per list.
@@ -1792,6 +1830,7 @@ fn shapes() -> Vec<Shape> {
         shape("shared-captures", true, SIZES, shared_captures),
         shape("object-descriptors", true, SIZES, object_descriptors),
         shape("traced-fields", true, SIZES, traced_fields),
+        shape("word-coercions", true, SIZES, word_coercions),
         shape("kotlin-spellings", true, SIZES, kotlin_spellings),
     ]
 }
@@ -2058,7 +2097,8 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
         let asserted = LINEAR_BORROW.contains(&shape.name)
             || LINEAR_BORROW_HEAVY.contains(&shape.name)
             || LINEAR_DEPTH.contains(&shape.name)
-            || LINEAR_BACKEND.contains(&shape.name);
+            || LINEAR_BACKEND.contains(&shape.name)
+            || LINEAR_STAGES.contains(&shape.name);
         let min_runs = if asserted { ASSERTED_RUNS } else { MIN_RUNS };
         let times = best_of(&program, shape.compiled, min_runs);
         let mut line = format!("  {:<28}", format!("{}-{}", shape.name, size));
@@ -2117,12 +2157,21 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
             too_fast_growth.push(format!("{} (borrow x{:.2} per x4)", shape.name, growth));
         }
     }
-    if let (true, [(first_size, first), .., (last_size, last)]) =
-        (LINEAR_BACKEND.contains(&shape.name), &all_times[..])
+    // The stages held to near-linear growth: the backend's two, and for a shape of
+    // `LINEAR_STAGES` the type checker, MIR lowering and the borrow checker too.
+    let linear_stages: &[usize] = if LINEAR_STAGES.contains(&shape.name) {
+        &[3, 4, 5, 8, 9]
+    } else if LINEAR_BACKEND.contains(&shape.name) {
+        &[8, 9]
+    } else {
+        &[]
+    };
+    if let (false, [(first_size, first), .., (last_size, last)]) =
+        (linear_stages.is_empty(), &all_times[..])
     {
-        // The average growth per x4 of the size of the backend's two stages.
+        // The average growth per x4 of the size of each of these stages.
         let steps = (*last_size as f64 / *first_size as f64).log(4.0);
-        for index in [8, 9] {
+        for &index in linear_stages {
             let (Some(first), Some(last)) = (first[index], last[index]) else {
                 continue;
             };

@@ -1,0 +1,17 @@
+import /prism/core
+
+// A word that holds a boxed `Double` cloned and dropped, 10 million times: one count
+// increment in place behind the test of the word, and one release through the runtime
+// (D10 of `uniform-words`). Its baseline is word_loop_baseline.prism.
+fun read(a: &Any): Int = 1
+
+fun main() {
+    val w: Any = 1.5
+    val v: Any = 1.5
+    var total = 0
+    for (i in 0..<10000000) {
+        val b = w.clone()
+        total += read(b)
+    }
+    println(total)
+}

@@ -28,6 +28,11 @@
 //!   bit 0 is clear, is positive: one comparison tests for `null` and for an immediate
 //!   together. **Every load through a word comes after this test**: of the header's descriptor
 //!   word, 8 bytes before the address, of a box's number at the address, of a count word.
+//! - **Counts** (D10): a clone adds one reference to the count word, 16 bytes before the
+//!   address, and a drop calls the runtime's release of an object, each on a path taken only
+//!   when the word is a reference. `null` and an immediate cost the test and a branch. A word
+//!   inside a value in memory (a field, an element) is dropped and cloned by the runtime's
+//!   glue entries for words.
 //! - **Test for a box**: a reference whose descriptor word is the address of the runtime's
 //!   descriptor, imported as a data symbol. **Test for a share**: a reference whose descriptor
 //!   word is the unit's own descriptor of the contents, or, out of line, one that matches it
@@ -47,8 +52,6 @@ use prism_typed_tree::Type;
 pub(crate) const BOX_LONG: &str = "prism_rt_box_long";
 /// The runtime's entry point that boxes a `Double`.
 pub(crate) const BOX_DOUBLE: &str = "prism_rt_box_double";
-/// The runtime's entry point that gives up what a word in a variable holds.
-pub(crate) const RELEASE: &str = "prism_rt_word_release";
 /// The drop glue of `Any` and `Any?`.
 pub(crate) const RELEASE_AT: &str = "prism_rt_word_release_at";
 /// The clone glue of `Any` and `Any?`.
@@ -312,7 +315,6 @@ mod tests {
         for name in [
             BOX_LONG,
             BOX_DOUBLE,
-            RELEASE,
             RELEASE_AT,
             CLONE_AT,
             EQUALS,

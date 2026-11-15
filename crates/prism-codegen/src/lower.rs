@@ -650,7 +650,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         if let (true, Lowered::Scalar(word)) = (ty.is_word(), old) {
             self.span = statement.span;
             self.assign(written, rvalue, statement.span)?;
-            self.call_runtime(crate::word::RELEASE, &[word])?;
+            self.release_word(word)?;
             self.replaced.insert(target);
             return Ok(true);
         }
@@ -2861,6 +2861,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     self.go_to(*target);
                     return Ok(());
                 }
+                // A word is tested where it is dropped: `null` and an immediate own nothing,
+                // and a reference is released as a share's is (D10 of `uniform-words`).
+                if ty.is_word() {
+                    let location = self.location(place)?;
+                    let word = self.read_location(location, &ty)?.scalar()?;
+                    self.release_word(word)?;
+                    self.go_to(*target);
+                    return Ok(());
+                }
                 if self.context.glue(GlueKind::Drop, &ty)?.is_some() {
                     // Glue takes the value's address: a box in a variable is spilled first. A
                     // share in a variable is released by its reference, without a spill (D6 of
@@ -2870,14 +2879,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         location if matches!(ty, Type::Rc(_)) => {
                             let shared = self.read_location(location, &ty)?.scalar()?;
                             self.call_runtime(crate::glue::RELEASE, &[shared])?;
-                            self.go_to(*target);
-                            return Ok(());
-                        }
-                        // A word in a variable is released by one call, which tests what it
-                        // holds (D10 of `uniform-words`).
-                        location if ty.is_word() => {
-                            let word = self.read_location(location, &ty)?.scalar()?;
-                            self.call_runtime(crate::word::RELEASE, &[word])?;
                             self.go_to(*target);
                             return Ok(());
                         }

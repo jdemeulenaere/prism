@@ -66,18 +66,18 @@ A test or cast to `Rc<T>` MUST pass exactly when the word is a reference whose h
 - **THEN** `prism run --check-allocations app/main.prism` prints `ab` and exits with status 0: the object's descriptor is `lib/user`'s, which matches `app/main`'s
 
 ### Requirement: Failed Casts Are Raised From Cold Blocks
-A cast whose check fails MUST call `prism_rt_class_cast_failed`, which never returns, from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand by `prism_rt_word_release` when the cast consumed it.
+A cast whose check fails MUST call `prism_rt_class_cast_failed`, which never returns, from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand, as a dropped word is released, when the cast consumed it.
 
 #### Scenario: A safe cast in the IR dump
 - **WHEN** `struct Todo { val id: Int }` and `fun f(x: Any): Rc<Todo>? = x as? Rc<Todo>` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` calls `prism_rt_word_release` with its parameter and returns 0 on the path where the test fails, returns its parameter on the other, and never calls `prism_rt_class_cast_failed`
+- **THEN** `f` calls `prism_rt_object_release` with its parameter and returns 0 on the path where the test fails, returns its parameter on the other, and never calls `prism_rt_class_cast_failed`
 
 ### Requirement: Words Are Retained in Place and Released by the Runtime
-Cloning an `Any` held in a variable MUST, when the word is a reference, add one reference to its object's count word in place, and copy the word. Dropping one MUST be one call of `prism_rt_word_release`. The drop, clone and equality glue of the type `Any` MUST be the runtime's `prism_rt_word_release_at`, `prism_rt_word_clone_at` and `prism_rt_word_equals_at`: no unit generates glue for `Any` itself.
+Cloning an `Any` held in a local MUST, when the word is a reference, add one reference to its object's count word in place, and copy the word. Dropping one MUST test the word in place and call `prism_rt_object_release` only when it is a reference: `null` and an immediate MUST cost no call. The drop, clone and equality glue of the type `Any` MUST be the runtime's `prism_rt_word_release_at`, `prism_rt_word_clone_at` and `prism_rt_word_equals_at`: no unit generates glue for `Any` itself.
 
 #### Scenario: Counting a word in the IR dump
 - **WHEN** `fun f(x: &Any): Any { val y = x.clone(); return y }` and `fun g(x: Any) {}` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` adds 65536 to the 8 bytes found 16 before the address in the word, on a path taken only when bit 0 of the word is clear; `g` calls `prism_rt_word_release` once with its parameter; and the dump prints no `main#drop(Any)` and no `main#clone(Any)`
+- **THEN** `f` adds 65536 to the 8 bytes found 16 before the address in the word, on a path taken only when the word is a reference (not 0, bit 0 clear); `g` calls `prism_rt_object_release` once with its parameter, on such a path too; and the dump prints no `main#drop(Any)` and no `main#clone(Any)`
 
 #### Scenario: Glue of a list of words
 - **WHEN** `fun f(xs: List<Any?>): List<Any?> = xs.clone()` is declared and `prism dump-clif main.prism` runs

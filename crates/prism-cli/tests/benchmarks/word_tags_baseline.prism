@@ -1,0 +1,15 @@
+import /prism/core
+
+// The baseline of word_tags.prism: the same loop and the same calls, on `Char`s.
+fun tag(c: Char): Char = c
+
+fun untag(a: &Char): Char = a
+
+fun main() {
+    var total = 0
+    for (i in 0..<100000000) {
+        val a = tag('a')
+        if (untag(a) == 'a') total += 1
+    }
+    println(total)
+}

@@ -253,6 +253,8 @@ Rejected: reusing `E4002`. A mismatch says "expected X, found Y" about a value; 
 
 Rejected: **the immediate test in place at every drop**, to skip the call. Two more instructions and a block per drop site, at every scope end of every word once generics are compiled once. Stage 5 owns that trade with numbers, as it owns the in-place release of shares.
 
+**Changed in the apply (group 5): the drop of a word held in a local is tested in place.** The numbers came with `word_timing`, and they decide it: see "Group 5" in the implementation notes. A drop of an `Any` or an `Any?` local is the test for a reference and, on that path alone, one call of `prism_rt_object_release`; `prism_rt_word_release` stays an entry point for the runtime crates, and `prism_rt_word_release_at` the drop glue of words in memory (fields, elements).
+
 ### D11. `==`, `hashCode()` and `toString()` over words
 
 **`==` and `!=`** on two `Any` (or `Any?`) operands is one call, `prism_rt_word_equals(left, right)`, from the equality expansion (`equality.rs`), which already calls the runtime for strings; equality glue of the type `Any` is `prism_rt_word_equals_at`. The rule, Kotlin's `equals` on boxed values:
@@ -428,6 +430,25 @@ What the implementation settled that the decisions left open, where it differs f
 - **A fix on the way**: `UnitContext::define_type_descriptor` asked for a type's drop glue before it looked at whether the record was asked for a drop entry, so the entry-less record of a type a unit only tests for queued `#drop(<type>)`. The Rust test of "A unit that only tests for a share" found it.
 - **A borrowed word is spilled.** An unbox to a `Copy` type and a type test read the word through a shared borrow (D7), so a word held in a variable lives in a stack slot of the function that tests it. Group 5 measures what that costs.
 
+**Group 5, the measurements (D18).** Release builds on the 14-core machine, on 2026-11-15, while two other implementers built and tested in the shared checkout: load averages of 4.7 to 8.1 and 83% to 91% of the CPU idle during the runs below (runs taken at a load average of 14 to 19 moved a median by 0.5 ns per iteration and are not used). Every program is run 15 times in turn with its baseline (`word_timing` does so itself); a figure is the difference of the two medians, with the difference of the two best runs in parentheses.
+
+| `word_timing` | As designed (a call at every drop) | As landed (the drop tested in place) | Target |
+|---|---|---|---|
+| A `Char` tagged, cast back and dropped | 0.50 ns (0.33) | **0.04 ns** (0.05); 0.05 (0.01) in a second run | 0.3 ns: met |
+| A `Double` boxed, cast back and released | 3.39 ns (3.04) | **3.42 ns** (2.98); 3.25 (3.18) in a second run | 2.4 ns: **missed by 0.85 to 1.0 ns** |
+| A word holding a `Char` cloned and dropped | 0.76 ns (0.53) | 0.24 ns (0.25) | none |
+| A word holding a boxed `Double` cloned and dropped | 0.51 ns (0.50) | 0.75 ns (0.73) | none |
+| `==` on two boxed words | | 1.65 ns (1.50) | none |
+| `is` on a boxed word | | 0.26 ns (0.25) | none |
+
+- **Tags: risk 1 of `generics.md` is retired.** Cranelift's tag is `uextend`, `ishl`, `bor` and its checked untag `ireduce`, `icmp`, `brif`, `ushr`: with the drop tested in place, a `Char` that becomes an `Any` and comes back costs 0.04 ns over the `Char`, inside the 0.02 to 0.18 ns `rustc` gave. A call per function is in both programs, so nothing is folded.
+- **The drop decided D10.** As designed, a word's life ended with a call of `prism_rt_word_release`, whatever it held: the tag benchmark, whose every iteration drops one immediate, cost 0.33 to 0.50 ns and missed its target on the median. `generics.md` 3.5 assumes the test in place ("retain and release of a word that may be an immediate test bit 0 and null first; measured free"), and with it an immediate's whole life is 0.04 ns. The price is on the other side: a reference dropped costs 0.25 ns more (one comparison and a branch before the call), and each drop of a word local is three instructions and one block more, which is 4% of `clif` on the `word-coercions` shape (652 ms with the call, 678 ms with the test, at 4,096 functions of six drops each). Words that hold `Int`s, `Boolean`s, `Dp`s and `null` are what generic UI code will mostly drop, so the test is in place; stage 5 can still move the release itself in place.
+- **Boxes: 3.3 ns against 2.4, as `object-headers` R2 predicted.** It is at the edge of the 3.2 ns at which D18 asks that the owner be told (twice `generics.md`'s 1.6 ns): the median is above it in two runs of three, the best runs below it. The sequence is one call of `prism_rt_box_double` (whose size class is a constant: a flag, one thread-local access, a pop, two header stores), the checked unbox in place (0.26 ns by the `is` line), and the release (the test, a call, the jump to `destroy`, a second thread-local access, a push). What is left is two calls and two thread-local accesses, each of which is a call of the system's thunk on macOS: the runtime's half alone is 3.56 ns from a Rust loop (task 2.5).
+- **Fix (2), the allocation's fast path in generated code, is not done, because it is not clean today.** Generated code cannot reach the thread's cache: a thread-local access is the system's, not Cranelift's, and the only state it reads without a call is a process-wide static (`STACK_LIMIT`). A second static holding "the program thread's free list" would make the heap's integrity depend on one thread running generated code at a time, an assumption that today costs a wrong stack check when it is broken and would then cost a corrupted list; it would also put the pool's list layout and its instrumented flag into every boxing site. The clean form is a per-thread context that generated code holds (a pinned register or a hidden argument), which is the kind of convention D-010 introduces for the error word and should be decided with it, not inside this packet. Until then the remedies are the ones D18 lists after it: wide immediates (fix 3), which remove the box for every `Long` that fits 62 bits and for most doubles, and stage 5's work on the release. Nothing in this packet depends on the figure: D-009's own threshold is "more than twice with no fix", and two fixes remain.
+- **`word-coercions`** (`compile_timing`, under `PRISM_ASSERT_TIMING=1`, 91% idle): at 4,096 functions `type` 81.5 ms, `mir` 101.2, `borrow` 520.2, `lower` 214.0, `clif` 653.4; growth per x4 on average `type` x4.43, `mir` x4.51, `borrow` x4.21, `lower` x4.32, `clif` x4.02, each under the x4.6 the shape asserts for those five stages (`LINEAR_STAGES`, a new list beside `LINEAR_BACKEND`).
+- **The four shapes before group 6**, `lower` and `clif` at 4,096, in ms: `object-descriptors` 223.8 and 276.2; `traced-fields` 17.9 and 17.4; `library-state-uses` 109.6 and 157.5; `shared-captures` 267.6 and 699.6.
+- `word_timing` has five programs beside the four the task names (`word_loop_baseline`, `word_clone_immediate`, `word_clone_box`, `word_equals`, `word_is`): the costs without a target need loops of their own to be told apart.
+
 ## Landing orders: this packet and `numeric-tower`
 
 The two packets meet at D3's table and at the four rows below. Whichever lands second does the edits; the first task of this packet does them on its own delta if `numeric-tower` is already in, and otherwise adds a "Baseline update" note with this list to `openspec/changes/numeric-tower/design.md`.
@@ -462,7 +483,7 @@ This packet's fixtures use `Double` for boxes and `Boolean` and `Char` for immed
 | `as` or `is` of a box or of a share made by this unit | two tests, a load, a compare |
 | `as` or `is` of a share made by another unit or another load | one more call, a 32-byte comparison |
 | `==`, `hashCode()`, `toString()` on words | one call |
-| A word cloned | a test and four instructions; dropped: one call |
+| A word cloned | a test and four instructions; dropped: the test, and one call when it is a reference |
 | Bytes | 8 per `Any`; 8 more per descriptor |
 | Programs that use no `Any` | nothing, except the equality function of D12 per constructed share type (compile time and code size, never run) |
 
