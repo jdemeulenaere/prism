@@ -560,6 +560,25 @@ impl ExportedSymbol {
         }
     }
 
+    /// The parameter types of a function, each qualified by its module, a `vararg` parameter
+    /// by its element type: what tells the overloads of one name apart (D1 of `overloads`).
+    /// Empty for any other symbol.
+    pub fn parameter_types_text(&self) -> String {
+        let ExportedSymbol::Function { params, .. } = self else {
+            return String::new();
+        };
+        let types: Vec<String> = params
+            .iter()
+            .map(|parameter| match (&parameter.ty, parameter.is_vararg) {
+                (AbiType::List(element), true) => {
+                    format!("vararg {}", qualified_type_text(element))
+                }
+                (ty, _) => qualified_type_text(ty),
+            })
+            .collect();
+        types.join(", ")
+    }
+
     /// The name the symbol is declared under.
     pub fn name(&self) -> &str {
         match self {
@@ -631,6 +650,26 @@ fn type_parameter_text(parameters: &[AbiTypeParameter]) -> String {
 }
 
 /// The text of `ty` with every nominal name qualified by its defining module (`models/user.User`).
+/// Orders the functions of `symbols`, sorted by [`ExportedSymbol::sort_key`], that share a
+/// name, receiver, context and receiver mode by their parameter types (D12 of `overloads`),
+/// so that reordering the overloads of a name never changes the hash. A name declared once
+/// costs one comparison of its key with its neighbour's.
+fn order_overloads(symbols: &mut [ExportedSymbol]) {
+    let mut start = 0;
+    while start < symbols.len() {
+        let mut end = start + 1;
+        if matches!(symbols[start], ExportedSymbol::Function { .. }) {
+            while end < symbols.len() && symbols[end].sort_key() == symbols[start].sort_key() {
+                end += 1;
+            }
+        }
+        if end - start > 1 {
+            symbols[start..end].sort_by_cached_key(ExportedSymbol::parameter_types_text);
+        }
+        start = end;
+    }
+}
+
 fn qualified_type_text(ty: &AbiType) -> String {
     match ty {
         AbiType::Nominal {
@@ -1537,6 +1576,7 @@ impl FileAbi {
 
         // Sort symbols deterministically by (kind, name) so declaration order does not perturb the hash
         symbols.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        order_overloads(&mut symbols);
 
         let type_definitions = reachable_definitions(module, &symbols, definition);
         let abi_hash = Self::calculate_hash(&package, module, &symbols, &type_definitions);

@@ -52,13 +52,20 @@ pub fn grows(argument: &Type, parameter: u32) -> bool {
 pub fn generic_name(path: &DeclarationPath) -> String {
     match &path.receiver {
         Some(receiver) => format!(
-            "{}::{}.{}{}",
+            "{}::{}.{}{}{}",
             path.module,
             receiver.receiver_constructor(),
             path.name,
+            path.signature_suffix(Type::qualified),
             path.context_suffix(Type::receiver_constructor)
         ),
-        None => format!("{}::{}", path.module, path.name),
+        None if path.signature.is_none() => format!("{}::{}", path.module, path.name),
+        None => format!(
+            "{}::{}{}",
+            path.module,
+            path.name,
+            path.signature_suffix(Type::qualified)
+        ),
     }
 }
 

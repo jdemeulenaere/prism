@@ -568,11 +568,13 @@ impl Codec for DeclarationPath {
             receiver,
             name,
             context,
+            signature,
         } = self;
         module.encode(encoder);
         receiver.encode(encoder);
         name.encode(encoder);
         context.encode(encoder);
+        signature.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(DeclarationPath {
@@ -580,6 +582,21 @@ impl Codec for DeclarationPath {
             receiver: decoder.decode()?,
             name: decoder.decode()?,
             context: decoder.decode()?,
+            signature: decoder.decode()?,
+        })
+    }
+}
+
+impl Codec for prism_typed_tree::Signature {
+    fn encode(&self, encoder: &mut Encoder) {
+        let prism_typed_tree::Signature { parameters, vararg } = self;
+        parameters.encode(encoder);
+        vararg.encode(encoder);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(prism_typed_tree::Signature {
+            parameters: decoder.decode()?,
+            vararg: decoder.decode()?,
         })
     }
 }

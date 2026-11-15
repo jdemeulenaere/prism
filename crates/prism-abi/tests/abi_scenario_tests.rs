@@ -1609,3 +1609,49 @@ fn any_and_its_nullable_differ_in_the_hash_bodies_do_not() {
         "a parameter of another built-in type",
     );
 }
+
+/// The scenario "Overloads recorded and ordered" of the `compilation-and-abi` spec: each
+/// exported function of an overloaded name is its own entry, and their order in the file
+/// does not change the hash.
+#[test]
+fn overloads_recorded_and_ordered() {
+    let first = "package lib\n\
+        public fun area(r: Double): Double = r\n\
+        public fun area(w: Double, h: Double): Double = w\n";
+    let swapped = "package lib\n\
+        public fun area(w: Double, h: Double): Double = w\n\
+        public fun area(r: Double): Double = r\n";
+    let abi = extract(first);
+    let texts: Vec<String> = abi
+        .symbols_named("area")
+        .filter_map(|symbol| symbol.declaration_text())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "public fun area(r: Double): Double",
+            "public fun area(w: Double, h: Double): Double"
+        ]
+    );
+    assert_hash_equal(first, swapped, "reordering the overloads of a name");
+    let swapped_texts: Vec<String> = extract(swapped)
+        .symbols_named("area")
+        .filter_map(|symbol| symbol.declaration_text())
+        .collect();
+    assert_eq!(texts, swapped_texts);
+}
+
+/// The scenario "Adding an overload changes the hash" of the `compilation-and-abi` spec.
+#[test]
+fn adding_an_overload_changes_the_hash() {
+    let before = "package lib\npublic fun area(r: Double): Double = r\n";
+    let after = "package lib\n\
+        public fun area(r: Double): Double = r\n\
+        public fun area(side: Int): Int = side\n";
+    assert_hash_differs(before, after, "adding an overload");
+    // A private overload is not in the ABI ("A private overload stays out").
+    let private = "package lib\n\
+        public fun area(r: Double): Double = r\n\
+        fun area(s: &String): Double = 0.0\n";
+    assert_hash_equal(before, private, "adding a private overload");
+}

@@ -183,10 +183,38 @@ pub struct ValueItem {
     pub span: Span,
 }
 
+/// The parameter types of a function, which tell the overloads of one name apart (D1 of
+/// `overloads`): each as the function's type holds it, a `vararg` parameter as the `List<E>`
+/// of its element type, with the index of that parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Signature {
+    pub parameters: Vec<Type>,
+    pub vararg: Option<usize>,
+}
+
+impl Signature {
+    /// The signature as a path writes it, `(Double, &Shape, vararg Int)`, `render` writing each
+    /// type; a `vararg` parameter is written by its element type.
+    pub fn text(&self, render: impl Fn(&Type) -> String) -> String {
+        let parameters: Vec<String> = self
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| match ty {
+                Type::List(element) if self.vararg == Some(index) => {
+                    format!("vararg {}", render(element))
+                }
+                other => render(other),
+            })
+            .collect();
+        format!("({})", parameters.join(", "))
+    }
+}
+
 /// The identity of a top-level function, extension or `val`: its defining module, the receiver
-/// type for an extension, its name (D4), and the context type of an extension with a context
-/// parameter (D9 of `receiver-lambdas`). It is the ABI's identity for an exported symbol, unique
-/// because Prism has no overloading and one extension per receiver type, name and context.
+/// type for an extension, its name (D4), the context type of an extension with a context
+/// parameter (D9 of `receiver-lambdas`), and the parameter types of a function whose name is
+/// overloaded (D13 of `overloads`). It is the ABI's identity for an exported symbol.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DeclarationPath {
     pub module: String,
@@ -195,6 +223,11 @@ pub struct DeclarationPath {
     /// The context type of an extension with a context parameter; `None` for every other
     /// declaration, a plain function with a context included, which is not overloaded by it.
     pub context: Option<Box<Type>>,
+    /// The parameter types of a function that shares its name (and, for an extension, its
+    /// receiver type constructor and context) with another function of its file; `None` for a
+    /// name declared once, whose path, symbol and group keys therefore never change when its
+    /// parameter list is edited (D13 of `overloads`).
+    pub signature: Option<Box<Signature>>,
 }
 
 impl DeclarationPath {
@@ -205,6 +238,7 @@ impl DeclarationPath {
             receiver: None,
             name: name.into(),
             context: None,
+            signature: None,
         }
     }
 
@@ -222,6 +256,23 @@ impl DeclarationPath {
             receiver: Some(receiver),
             name: name.into(),
             context: None,
+            signature: None,
+        }
+    }
+
+    /// The path of a function whose name is overloaded, with its parameter types `signature`;
+    /// `None` leaves the path of a name declared once.
+    pub fn with_signature(mut self, signature: Option<Signature>) -> Self {
+        self.signature = signature.map(Box::new);
+        self
+    }
+
+    /// `(P1, P2)` after the name of a function whose name is overloaded, `render` writing each
+    /// type; empty for any other path.
+    pub fn signature_suffix(&self, render: impl Fn(&Type) -> String) -> String {
+        match &self.signature {
+            Some(signature) => signature.text(render),
+            None => String::new(),
         }
     }
 
@@ -248,13 +299,20 @@ impl fmt::Display for DeclarationPath {
         match &self.receiver {
             Some(receiver) => write!(
                 f,
-                "{}::{}.{}{}",
+                "{}::{}.{}{}{}",
                 self.module,
                 receiver,
                 self.name,
+                self.signature_suffix(Type::to_string),
                 self.context_suffix(Type::to_string)
             ),
-            None => write!(f, "{}::{}", self.module, self.name),
+            None => write!(
+                f,
+                "{}::{}{}",
+                self.module,
+                self.name,
+                self.signature_suffix(Type::to_string)
+            ),
         }
     }
 }

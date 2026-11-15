@@ -6,6 +6,7 @@
 //! | function `name` of module `m` | `m::name` |
 //! | extension `name` on receiver `R` of module `m` | `m::R.name`, `R` as the ABI writes it |
 //! | extension `name` on `R` with context `C` | `m::R.name#context(C)`, `C` written as `R` is |
+//! | function or extension whose name is overloaded | `m::name(P1, vararg E)`, `m::R.name(P1)`, the parameter types written as instances write type arguments |
 //! | generator of the default of parameter `p` | `<function symbol>#default(p)` |
 //! | initializer and accessor of top-level `val` `name` | `m::name#init`, `m::name#get` |
 //! | instance of a generic function or extension for type arguments `A, B` | `<symbol><A, B>` |
@@ -29,13 +30,20 @@ use prism_typed_tree::{DeclarationPath, Type};
 pub fn function_symbol(path: &DeclarationPath) -> String {
     match &path.receiver {
         Some(receiver) => format!(
-            "{}::{}.{}{}",
+            "{}::{}.{}{}{}",
             path.module,
             receiver.receiver_constructor(),
             path.name,
+            path.signature_suffix(qualified_name),
             path.context_suffix(Type::receiver_constructor)
         ),
-        None => format!("{}::{}", path.module, path.name),
+        None if path.signature.is_none() => format!("{}::{}", path.module, path.name),
+        None => format!(
+            "{}::{}{}",
+            path.module,
+            path.name,
+            path.signature_suffix(qualified_name)
+        ),
     }
 }
 
@@ -290,6 +298,59 @@ mod tests {
                 _ => None,
             });
         assert_eq!(call.as_deref(), Some("app/main::lib/team.Team.grow"));
+    }
+
+    /// D13 of `overloads`: a path with a signature writes its parameter types after its name,
+    /// nominal types with their module and a `vararg` parameter by its element type; a path
+    /// without one keeps its symbol.
+    #[test]
+    fn symbols_of_overloads() {
+        let shape = Type::plain_struct(prism_typed_tree::NominalId::new("main", "Shape"));
+        let signature =
+            |parameters: Vec<Type>, vararg| prism_typed_tree::Signature { parameters, vararg };
+        let area = DeclarationPath::new("main", "area");
+        assert_eq!(function_symbol(&area), "main::area");
+        let by_reference = area.clone().with_signature(Some(signature(
+            vec![
+                Type::Float,
+                Type::Reference {
+                    mutable: false,
+                    inner: Box::new(shape.clone()),
+                },
+            ],
+            None,
+        )));
+        assert_eq!(by_reference.to_string(), "main::area(Double, &Shape)");
+        assert_eq!(
+            function_symbol(&by_reference),
+            "main::area(Double, &main::Shape)"
+        );
+        assert_eq!(
+            default_symbol(&by_reference, "h"),
+            "main::area(Double, &main::Shape)#default(h)"
+        );
+        let sum = DeclarationPath::new("main", "sum").with_signature(Some(signature(
+            vec![Type::List(Box::new(Type::Int))],
+            Some(0),
+        )));
+        assert_eq!(function_symbol(&sum), "main::sum(vararg Int)");
+        let list = DeclarationPath::new("main", "sum")
+            .with_signature(Some(signature(vec![Type::List(Box::new(Type::Int))], None)));
+        assert_eq!(function_symbol(&list), "main::sum(List<Int>)");
+        let greet = DeclarationPath::extension("main", shape, "greet")
+            .with_signature(Some(signature(vec![Type::Int], None)));
+        assert_eq!(greet.to_string(), "main::Shape.greet(Int)");
+        assert_eq!(function_symbol(&greet), "main::main.Shape.greet(Int)");
+        assert_eq!(
+            prism_typed_tree::instantiation::generic_name(&greet),
+            "main::main.Shape.greet(Int)"
+        );
+        // A codec round trip keeps the signature.
+        let bytes = prism_mir::codec::encode(&by_reference);
+        assert_eq!(
+            prism_mir::codec::decode::<DeclarationPath>(&bytes),
+            Some(by_reference)
+        );
     }
 
     #[test]
