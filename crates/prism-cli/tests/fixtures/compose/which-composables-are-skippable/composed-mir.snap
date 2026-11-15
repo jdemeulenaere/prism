@@ -315,13 +315,13 @@ compose composed skippable fun main::I(_1: &State<Int>, _2: &MutableState<String
     _8 = const 0 @13:1
     _9 = bits copy _4 >>> const 1 @13:1
     _9 = bits copy _9 & const 3 @13:1
-    _10 = call composer keep<&prism/compose/runtime::State<Int>>(copy _3, copy _1, copy _9) -> bb3 @13:1
+    _10 = call composer keep<&androidx/compose/runtime/Runtime::State<Int>>(copy _3, copy _1, copy _9) -> bb3 @13:1
   bb3:
     _5 = bits copy _10 & const 3 @13:1
     _8 = bits copy _8 | copy _10 @13:1
     _11 = bits copy _4 >>> const 3 @13:1
     _11 = bits copy _11 & const 3 @13:1
-    _12 = call composer keep<&prism/compose/runtime::MutableState<String>>(copy _3, copy _2, copy _11) -> bb4 @13:1
+    _12 = call composer keep<&androidx/compose/runtime/Runtime::MutableState<String>>(copy _3, copy _2, copy _11) -> bb4 @13:1
   bb4:
     _6 = bits copy _12 & const 3 @13:1
     _8 = bits copy _8 | copy _12 @13:1
@@ -571,9 +571,9 @@ closure main::I#restart(_1: Int): Unit @13:1
   bb0:
     storage_live _2 @13:1
     storage_live _3 @13:1
-    _2 = call composer kept_parameter 0<&prism/compose/runtime::State<Int>>(copy _1) -> bb1 @13:1
+    _2 = call composer kept_parameter 0<&androidx/compose/runtime/Runtime::State<Int>>(copy _1) -> bb1 @13:1
   bb1:
-    _3 = call composer kept_parameter 1<&prism/compose/runtime::MutableState<String>>(copy _1) -> bb2 @13:1
+    _3 = call composer kept_parameter 1<&androidx/compose/runtime/Runtime::MutableState<String>>(copy _1) -> bb2 @13:1
   bb2:
     _0 = call compose main::I(copy _2, copy _3, copy _1, const 11) -> bb3 @13:1
   bb3:

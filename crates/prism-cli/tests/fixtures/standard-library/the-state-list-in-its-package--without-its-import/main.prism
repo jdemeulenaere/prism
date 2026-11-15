@@ -1,0 +1,7 @@
+// expect: E4001
+// run: 1
+import androidx.compose.runtime.mutableStateListOf
+
+fun count(xs: &SnapshotStateList<Int>): Int = xs.size
+
+fun main() {}

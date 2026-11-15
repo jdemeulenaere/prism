@@ -3118,13 +3118,13 @@ fn the_drop_glue_of_a_composition_calls_its_hook() {
     };
     let screen = glue("main#drop(main::Screen)");
     assert!(
-        screen.contains("%\"main#drop(prism/compose/runtime::Composition)\""),
+        screen.contains("%\"main#drop(androidx/compose/runtime/Runtime::Composition)\""),
         "{}",
         screen
     );
-    let composition = glue("main#drop(prism/compose/runtime::Composition)");
+    let composition = glue("main#drop(androidx/compose/runtime/Runtime::Composition)");
     assert!(
-        composition.contains("prism/compose/runtime.Composition.drop#slot")
+        composition.contains("androidx/compose/runtime/Runtime.Composition.drop#slot")
             && composition.contains("call_indirect"),
         "{}",
         composition

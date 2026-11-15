@@ -1,19 +1,19 @@
 module main
-import struct prism/compose/runtime::Composition
+import struct androidx/compose/runtime/Runtime::Composition
   field 0 val handle: Int
-import struct prism/compose/runtime::MutableState<T>
+import struct androidx/compose/runtime/Runtime::MutableState<T>
   field 0 val state: State<T>
-import struct prism/compose/runtime::Observer
+import struct androidx/compose/runtime/Runtime::Observer
   field 0 val word: Int
-import struct prism/compose/runtime::RecomposeScope : Copy
+import struct androidx/compose/runtime/Runtime::RecomposeScope : Copy
   field 0 val word: Int
-import struct prism/compose/runtime::SnapshotStateList<T>
+import struct androidx/compose/runtime/Runtime::State<T>
+  field 0 var stored: Rc<T>
+  field 1 val observer: Observer
+import struct androidx/compose/runtime/snapshots/SnapshotStateList::SnapshotStateList<T>
   field 0 var items: List<T>
   field 1 var length: Int
   field 2 val observer: Observer
-import struct prism/compose/runtime::State<T>
-  field 0 var stored: Rc<T>
-  field 1 val observer: Observer
 struct main::Todo @5:1
   field 0 val id: Int
   field 1 var done: Boolean
@@ -26,7 +26,7 @@ compose fun main::Rows(items: &SnapshotStateList<Rc<Todo>>): Unit @7:1
   local %1 t: &Rc<Todo> (for)
   block: Unit @7:55
     for #0 %1 t @8:5
-      cursor Int: iterator prism/compose/runtime::SnapshotStateList<T>.iterator, hasNext prism/compose/runtime::SnapshotStateList<T>.hasNext, next prism/compose/runtime::SnapshotStateList<T>.next, element &Rc<Todo>
+      cursor Int: iterator androidx/compose/runtime/snapshots/SnapshotStateList::SnapshotStateList<T>.iterator, hasNext androidx/compose/runtime/snapshots/SnapshotStateList::SnapshotStateList<T>.hasNext, next androidx/compose/runtime/snapshots/SnapshotStateList::SnapshotStateList<T>.next, element &Rc<Todo>
       iterable: borrow (iteration): &SnapshotStateList<Rc<Todo>> @8:15
         deref: SnapshotStateList<Rc<Todo>> @8:15
           local %0 items: &SnapshotStateList<Rc<Todo>> @8:15

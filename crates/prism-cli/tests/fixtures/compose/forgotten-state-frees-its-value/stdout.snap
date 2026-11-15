@@ -5,5 +5,5 @@ root
     restart -4814700868626712448
       slot Int
       slot Int
-      slot prism/compose/runtime::MutableState<String>
+      slot androidx/compose/runtime/Runtime::MutableState<String>
 nodes

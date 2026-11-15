@@ -58,13 +58,13 @@ When a bare name or a type named in an annotation (`E4001`), or a member or exte
 |---|---|---|
 | `E1000` | `Io` | A file or directory could not be read, or a `prism check` target does not exist. |
 | `E1001` | `PackagePathMismatch` | The declared `package` does not match the file's directory path, including a case-only mismatch or more package segments than directories. |
-| `E1002` | `FileNotFound`, `LibraryImportNotFound` | An import targets a file that does not exist with the exact casing on disk. Also an import of the bundled library (`/prism/<module>`) naming a module it does not have, and an import of a library file that names anything but a library module (`standard-library`). |
+| `E1002` | `FileNotFound`, `LibraryImportNotFound` | An import targets a file that does not exist with the exact casing on disk. Also a root-anchored import under a reserved root (`/prism/<module>`) that names neither a module the library had before it moved to Kotlin's and Compose's packages nor a file it has, and a root-anchored or sibling import of a library file that names anything but a library file (`standard-library`). |
 | `E1003` | `PackageHeterogeneity` | Files directly inside one directory declare different packages: under `prism check <dir>`, and for any file of the directory of a package a program references, whether or not a name resolves into it (`package-resolution`). |
 | `E1004` | `InconsistentWorkspaceRoot` | A dependency resolves to a different workspace root than the entry file. |
 | `E1005` | `WorkspaceBoundaryViolation` | An import, entry file or scanned file resolves outside the workspace root, for example through a symlink. |
 | `E1006` | `InvalidImportPath` | A file imports itself by a root-anchored or a sibling import. `.` and `..` segments are rejected earlier by the parser (`E2001`); two or more segments separated by dots are a package import. |
 | `E1007` | (retired) | Cyclic dependency. Retired by `fix-cli-workspace-audit`, which allowed mutually recursive imports. Do not reuse. |
-| `E1008` | `ReservedPackage` | A workspace file declares the package `prism` or one below it (`package prism.ui`), which names the bundled library (`standard-library`). Help suggests renaming the package. |
+| `E1008` | `ReservedPackage` | A workspace file declares a package under one of the reserved roots `kotlin`, `kotlinx`, `androidx` and `prism` (`package prism.ui`, `package kotlin.text`), which name the bundled library (`standard-library`). Help suggests renaming the package. |
 | `E1009` | `ConflictingPackageDeclarations` | Two files of a package both declare a function, value or type of one name that is not private, or an extension of one name, receiver type name and context (`package-resolution`). The message names the name and both files. |
 | `E1010` | `UnresolvedImport` | A package import (`import a.b.C`, with or without `as`) or a star import (`import a.b.*`) names nothing: no such package, no declaration of that name in it, or one that is private to its file. Reported whether or not the name is used (`package-resolution`). |
 

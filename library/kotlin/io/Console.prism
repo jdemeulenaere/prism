@@ -1,0 +1,11 @@
+// Printing to the standard output. A default import: no file needs to import it.
+package kotlin.io
+
+// Writes the text form of `value` to the standard output: an `Int` in decimal, a `Double`, a
+// `Bool` as `true` or `false`, a `Char`, a `String` as its text, and any other value as the
+// text its `toString()` returns. It takes any argument a string template part takes.
+public intrinsic fun <T> print(value: &T): Unit
+
+// Writes the text form of `value`, as `print` does, then a newline. Without an argument it
+// writes the newline alone.
+public intrinsic fun <T> println(value: &T): Unit

@@ -15,7 +15,7 @@ use crate::index::{IndexedFile, PackageIndex};
 use crate::root::{absolute_path, discover_root_with, DirectoryListings};
 use crate::scope::{FileScope, ResolvedName};
 use prism_ast::{ImportDecl, ImportKind, SourceFile};
-use prism_library::{Library, ROOT_PACKAGE};
+use prism_library::{is_reserved_root, Library, DEFAULT_PACKAGES};
 use prism_parser::Outline;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -30,9 +30,9 @@ pub enum SourceOrigin {
     Library,
 }
 
-/// The key of the library module `module` (`prism/core`) in a graph: the virtual relative path
-/// `prism/core.prism`, which no workspace file's absolute path can equal and which is how
-/// diagnostics, `--explain-cache` and runtime errors show it.
+/// The key of the library file `module` (`kotlin/io/Console`) in a graph: the virtual relative
+/// path `kotlin/io/Console.prism`, which no workspace file's absolute path can equal and which
+/// is how diagnostics, `--explain-cache` and runtime errors show it.
 pub fn library_key(module: &str) -> PathBuf {
     PathBuf::from(format!("{}.prism", module))
 }
@@ -54,8 +54,7 @@ pub struct SourceNode {
     pub source: String,
     /// Parsed AST of the source file.
     pub source_file: SourceFile,
-    /// The names the file's declarations mention, sorted (D6 of `packages-and-imports`); empty
-    /// for a library file until the library is laid out by package.
+    /// The names the file's declarations mention, sorted (D6 of `packages-and-imports`).
     pub mentions: Arc<[String]>,
     /// The files of the node's root-anchored and sibling imports, in import order, each once.
     /// They bring every name of their file at the level of star imports, and are part of the
@@ -67,24 +66,14 @@ pub struct SourceNode {
     /// what its check key covers (D8).
     pub resolved: Vec<ResolvedName>,
     /// Every file the node depends on, each once: `path_imports`, then the files of the
-    /// candidates of `resolved` in name order.
+    /// candidates of `resolved` in name order. Every file whose ABI its Phase 2 reads.
     pub dependencies: Vec<PathBuf>,
-    /// The member modules, by key, whose members of the built-in types a workspace file sees
-    /// without importing them, and nothing else (D2 of `explicit-library`); empty for a library
-    /// file. Ordering and check keys treat them as inputs of the file.
-    pub member_imports: Vec<PathBuf>,
 }
 
 impl SourceNode {
     /// Whether the node is a module of the bundled library.
     pub fn is_library(&self) -> bool {
         self.origin == SourceOrigin::Library
-    }
-
-    /// The node's dependencies, then its member modules: every file whose ABI its Phase 2
-    /// reads.
-    pub fn dependencies_with_member_modules(&self) -> impl Iterator<Item = &PathBuf> {
-        self.dependencies.iter().chain(&self.member_imports)
     }
 
     /// The candidates of the name `name`, in level and then path order; empty when the file
@@ -156,6 +145,7 @@ impl DependencyGraph {
     /// tests check (D13 of `standard-library`).
     pub fn from_library(library: &Library) -> Result<Self, ResolveError> {
         let mut nodes = HashMap::new();
+        let mut packages = LibraryPackages::new();
         let mut worklist: VecDeque<PathBuf> = library
             .modules()
             .iter()
@@ -165,7 +155,7 @@ impl DependencyGraph {
             if nodes.contains_key(&path) {
                 continue;
             }
-            let node = library_node(&path, library, &PathBuf::new())?;
+            let node = library_node(&path, library, &PathBuf::new(), &mut packages)?;
             worklist.extend(node.dependencies.iter().cloned());
             nodes.insert(path, node);
         }
@@ -175,7 +165,11 @@ impl DependencyGraph {
             nodes,
             sccs,
             library: library.clone(),
-            packages: HashMap::new(),
+            packages: packages
+                .into_values()
+                .flatten()
+                .map(|index| (index.package.clone(), index))
+                .collect(),
         })
     }
 
@@ -316,37 +310,32 @@ struct Builder<'a> {
     /// package that has no directory or no source file.
     workspace_packages: HashMap<Vec<String>, Option<Arc<PackageIndex>>>,
     /// Likewise for the packages of the library.
-    library_packages: HashMap<Vec<String>, Option<Arc<PackageIndex>>>,
+    library_packages: LibraryPackages,
     nodes: HashMap<PathBuf, SourceNode>,
 }
 
 impl Builder<'_> {
     /// Reaches `entries` and everything they depend on, breadth first.
     fn reach(&mut self, entries: impl Iterator<Item = PathBuf>) -> Result<(), ResolveError> {
-        let member_modules: Vec<PathBuf> = self
-            .library
-            .member_modules()
-            .iter()
-            .map(|module| library_key(module))
-            .collect();
         let mut worklist: VecDeque<PathBuf> = entries.collect();
         let mut visited: HashSet<PathBuf> = HashSet::new();
         while let Some(path) = worklist.pop_front() {
             if !visited.insert(path.clone()) {
                 continue;
             }
-            // A library module is loaded from the library, under its virtual key (D2 of
+            // A library file is loaded from the library, under its virtual key (D2 of
             // `standard-library`), which is relative as no workspace file's path is.
             let node = if path.is_relative() {
-                library_node(&path, self.library, &self.workspace_root)?
+                library_node(
+                    &path,
+                    self.library,
+                    &self.workspace_root,
+                    &mut self.library_packages,
+                )?
             } else {
-                let mut node = self.workspace_node(&path)?;
-                // Every workspace file sees the members of the member modules (D2 of
-                // `explicit-library`).
-                node.member_imports = member_modules.clone();
-                node
+                self.workspace_node(&path)?
             };
-            for dependency in node.dependencies_with_member_modules() {
+            for dependency in &node.dependencies {
                 if !visited.contains(dependency) {
                     worklist.push_back(dependency.clone());
                 }
@@ -362,9 +351,14 @@ impl Builder<'_> {
         let parsed = self.store.read(path)?;
         let source_file = &parsed.file;
 
-        // The root package `prism` names the bundled library (D2 of `standard-library`).
+        // The reserved root packages name the bundled library (D2 of `standard-library`, D13 of
+        // `packages-and-imports`).
         if let Some(package) = &source_file.package {
-            if package.path.first().map(String::as_str) == Some(ROOT_PACKAGE) {
+            if package
+                .path
+                .first()
+                .is_some_and(|root| is_reserved_root(root))
+            {
                 return Err(ResolveError::ReservedPackage {
                     file: path.to_path_buf(),
                     package: package.package_string(),
@@ -407,18 +401,20 @@ impl Builder<'_> {
         for import in &source_file.imports {
             match &import.kind {
                 ImportKind::Root | ImportKind::Sibling => {
-                    let target = match resolve_library_import(import, self.library) {
-                        LibraryImport::Module(key) => key,
+                    let targets = match resolve_library_import(import, self.library) {
+                        LibraryImport::Files(keys) => keys,
                         LibraryImport::Missing(error) => return Err(error),
-                        LibraryImport::NotLibrary => resolve_import_with(
+                        LibraryImport::NotLibrary => vec![resolve_import_with(
                             path,
                             import,
                             &self.workspace_root,
                             &mut self.store.listings,
-                        )?,
+                        )?],
                     };
-                    if !path_imports.contains(&target) {
-                        path_imports.push(target);
+                    for target in targets {
+                        if !path_imports.contains(&target) {
+                            path_imports.push(target);
+                        }
                     }
                 }
                 ImportKind::Star => {
@@ -429,29 +425,12 @@ impl Builder<'_> {
                     let (package, declared, visible) =
                         import.imported_name().expect("a package import");
                     let index = self.imported_package(path, import, package)?;
-                    if index.providers(declared).is_empty() {
-                        let reason = match index.private_declaration(declared) {
-                            Some(file) => {
-                                format!("'{}' is private to '{}'", declared, self.shown(file))
-                            }
-                            None => format!(
-                                "{} declares no '{}'",
-                                crate::error::package_name(&index.package),
-                                declared
-                            ),
-                        };
-                        return Err(ResolveError::UnresolvedImport {
-                            file: path.to_path_buf(),
-                            line: import.span.line,
-                            column: import.span.column,
-                            import_path: import.path_string(),
-                            reason,
-                        });
-                    }
+                    require_declaration(path, import, &index, declared, &self.workspace_root)?;
                     scope.import_name(visible, index, declared);
                 }
             }
         }
+        import_defaults(&mut scope, self.library, &mut self.library_packages)?;
 
         let resolved = scope.resolve(&parsed.mentions);
         let dependencies = dependencies_of(&path_imports, &resolved);
@@ -466,16 +445,7 @@ impl Builder<'_> {
             path_imports,
             resolved,
             dependencies,
-            member_imports: Vec::new(),
         })
-    }
-
-    /// A file as a message shows it: relative to the workspace root, or a library file's key.
-    fn shown(&self, file: &Path) -> String {
-        file.strip_prefix(&self.workspace_root)
-            .unwrap_or(file)
-            .display()
-            .to_string()
     }
 
     /// The index of the package a package import or a star import names, or `E1010` when
@@ -486,29 +456,29 @@ impl Builder<'_> {
         import: &ImportDecl,
         package: &[String],
     ) -> Result<Arc<PackageIndex>, ResolveError> {
-        // A package under the reserved root is the library's, whatever directory the workspace
+        // A package under a reserved root is the library's, whatever directory the workspace
         // holds (D13 of `packages-and-imports`).
-        let in_library = package.first().map(String::as_str) == Some(ROOT_PACKAGE);
-        let index = if in_library {
-            self.library_package(package)?
-        } else {
-            self.workspace_package(package)?
-        };
-        index.ok_or_else(|| ResolveError::UnresolvedImport {
-            file: file.to_path_buf(),
-            line: import.span.line,
-            column: import.span.column,
-            import_path: import.path_string(),
-            reason: if in_library {
-                format!("the bundled library has no package '{}'", package.join("."))
-            } else {
-                format!(
+        if package.first().is_some_and(|root| is_reserved_root(root)) {
+            return library_import(
+                file,
+                import,
+                package,
+                self.library,
+                &mut self.library_packages,
+            );
+        }
+        self.workspace_package(package)?
+            .ok_or_else(|| ResolveError::UnresolvedImport {
+                file: file.to_path_buf(),
+                line: import.span.line,
+                column: import.span.column,
+                import_path: import.path_string(),
+                reason: format!(
                     "there is no package '{}': the directory '{}' of the workspace holds no source file",
                     package.join("."),
                     package.join("/")
-                )
-            },
-        })
+                ),
+            })
     }
 
     /// The index of the workspace package `package`: the `.prism` files directly in its
@@ -561,21 +531,92 @@ impl Builder<'_> {
         PackageIndex::new(package.join("."), SourceOrigin::Workspace, files)
             .map(|index| Some(Arc::new(index)))
     }
+}
 
-    /// The index of the library package `package`, built once per process for the bundled
-    /// library.
-    fn library_package(
-        &mut self,
-        package: &[String],
-    ) -> Result<Option<Arc<PackageIndex>>, ResolveError> {
-        if let Some(known) = self.library_packages.get(package) {
-            return Ok(known.clone());
-        }
-        let index = library_package_index(self.library, package)?;
-        self.library_packages
-            .insert(package.to_vec(), index.clone());
-        Ok(index)
+/// The index of each library package a build referenced, by its segments; `None` for a package
+/// the library does not have.
+type LibraryPackages = HashMap<Vec<String>, Option<Arc<PackageIndex>>>;
+
+/// The index of the library package `package`, looked up once per build.
+fn library_package(
+    library: &Library,
+    package: &[String],
+    packages: &mut LibraryPackages,
+) -> Result<Option<Arc<PackageIndex>>, ResolveError> {
+    if let Some(known) = packages.get(package) {
+        return Ok(known.clone());
     }
+    let index = library_package_index(library, package)?;
+    packages.insert(package.to_vec(), index.clone());
+    Ok(index)
+}
+
+/// The index of the library package a package import or a star import of `file` names, or
+/// `E1010` when the library has no such package.
+fn library_import(
+    file: &Path,
+    import: &ImportDecl,
+    package: &[String],
+    library: &Library,
+    packages: &mut LibraryPackages,
+) -> Result<Arc<PackageIndex>, ResolveError> {
+    library_package(library, package, packages)?.ok_or_else(|| ResolveError::UnresolvedImport {
+        file: file.to_path_buf(),
+        line: import.span.line,
+        column: import.span.column,
+        import_path: import.path_string(),
+        reason: format!("the bundled library has no package '{}'", package.join(".")),
+    })
+}
+
+/// `E1010` unless `package` declares `declared` for other files: the name a package import of
+/// `file` names. The reason says whether the package has no such name or one that is private
+/// to its file, shown relative to `root`.
+fn require_declaration(
+    file: &Path,
+    import: &ImportDecl,
+    package: &PackageIndex,
+    declared: &str,
+    root: &Path,
+) -> Result<(), ResolveError> {
+    if !package.providers(declared).is_empty() {
+        return Ok(());
+    }
+    let reason = match package.private_declaration(declared) {
+        Some(private) => format!(
+            "'{}' is private to '{}'",
+            declared,
+            private.strip_prefix(root).unwrap_or(private).display()
+        ),
+        None => format!(
+            "{} declares no '{}'",
+            crate::error::package_name(&package.package),
+            declared
+        ),
+    };
+    Err(ResolveError::UnresolvedImport {
+        file: file.to_path_buf(),
+        line: import.span.line,
+        column: import.span.column,
+        import_path: import.path_string(),
+        reason,
+    })
+}
+
+/// Puts Kotlin's default packages in `scope`, at its lowest level (D12 of
+/// `packages-and-imports`): those the library has, in the order of [`DEFAULT_PACKAGES`].
+fn import_defaults(
+    scope: &mut FileScope,
+    library: &Library,
+    packages: &mut LibraryPackages,
+) -> Result<(), ResolveError> {
+    for package in DEFAULT_PACKAGES {
+        let segments: Vec<String> = package.split('.').map(str::to_string).collect();
+        if let Some(index) = library_package(library, &segments, packages)? {
+            scope.import_by_default(index);
+        }
+    }
+    Ok(())
 }
 
 /// The dependencies of a file: its path imports, then the files of its candidates, each once.
@@ -855,14 +896,15 @@ impl SourceStore {
     }
 }
 
-/// The node of the library module whose key is `key`: its embedded source, parsed once per
-/// process for the bundled library, with its imports resolved within the library only (D2 of
-/// `standard-library`). A library file sees no member module implicitly (D7 of
-/// `explicit-library`).
+/// The node of the library file whose key is `key`: its embedded source, parsed once per
+/// process for the bundled library, with its scope computed in the library alone (D2 of
+/// `standard-library`, D13 of `packages-and-imports`): its package's other files, the library
+/// packages it imports and the default imports. A library file never names the workspace.
 fn library_node(
     key: &Path,
     library: &Library,
     workspace_root: &Path,
+    packages: &mut LibraryPackages,
 ) -> Result<SourceNode, ResolveError> {
     let module = key
         .to_str()
@@ -876,18 +918,39 @@ fn library_node(
         })?
         .source
         .clone();
-    let source_file =
+    let (source_file, mentions) =
         parse_library_module(module, &source, library).map_err(|error| ResolveError::Parse {
             path: key.to_path_buf(),
             source: source.clone(),
             error,
         })?;
-    let package_dir: Vec<&str> = module.split('/').collect();
+    let package: Vec<String> = source_file
+        .package
+        .as_ref()
+        .map(|p| p.path.clone())
+        .unwrap_or_default();
+    // The file's directory, which a sibling import names a file of and which holds the files
+    // of its package.
+    let directory: Vec<String> = module
+        .rsplit_once('/')
+        .map(|(directory, _)| directory.split('/').map(str::to_string).collect())
+        .unwrap_or_default();
+
+    let mut scope = FileScope::of(key);
+    if let Some(index) = library_package(library, &directory, packages)? {
+        scope.set_package(index);
+    }
     let mut path_imports = Vec::new();
     for import in &source_file.imports {
-        let target = match import.kind {
+        match &import.kind {
             ImportKind::Root => match resolve_library_import(import, library) {
-                LibraryImport::Module(target) => target,
+                LibraryImport::Files(targets) => {
+                    for target in targets {
+                        if !path_imports.contains(&target) {
+                            path_imports.push(target);
+                        }
+                    }
+                }
                 LibraryImport::Missing(error) => return Err(error),
                 LibraryImport::NotLibrary => {
                     return Err(ResolveError::LibraryImportNotFound {
@@ -897,9 +960,9 @@ fn library_node(
                 }
             },
             ImportKind::Sibling => {
-                // A sibling import names a module of the file's own package directory.
-                let mut segments = package_dir[..package_dir.len() - 1].to_vec();
-                segments.extend(import.path.iter().map(String::as_str));
+                // A sibling import names a file of the importing file's directory.
+                let mut segments = directory.clone();
+                segments.extend(import.path.iter().cloned());
                 let sibling = segments.join("/");
                 if library.module(&sibling).is_none() {
                     return Err(ResolveError::LibraryImportNotFound {
@@ -910,28 +973,28 @@ fn library_node(
                         ),
                     });
                 }
-                library_key(&sibling)
+                let target = library_key(&sibling);
+                if !path_imports.contains(&target) {
+                    path_imports.push(target);
+                }
             }
-            // Until the library is laid out by package, its files name each other by path.
-            ImportKind::Package { .. } | ImportKind::Star => {
-                return Err(ResolveError::UnresolvedImport {
-                    file: key.to_path_buf(),
-                    line: import.span.line,
-                    column: import.span.column,
-                    import_path: import.path_string(),
-                    reason: "library files import library modules by their paths".to_string(),
-                })
+            ImportKind::Star => {
+                let index = library_import(key, import, &import.path, library, packages)?;
+                scope.import_package(index);
             }
-        };
-        if !path_imports.contains(&target) {
-            path_imports.push(target);
+            ImportKind::Package { .. } => {
+                let (package, declared, visible) =
+                    import.imported_name().expect("a package import");
+                let index = library_import(key, import, package, library, packages)?;
+                require_declaration(key, import, &index, declared, Path::new(""))?;
+                scope.import_name(visible, index, declared);
+            }
         }
     }
-    let package = source_file
-        .package
-        .as_ref()
-        .map(|p| p.path.clone())
-        .unwrap_or_default();
+    import_defaults(&mut scope, library, packages)?;
+
+    let resolved = scope.resolve(&mentions);
+    let dependencies = dependencies_of(&path_imports, &resolved);
     Ok(SourceNode {
         path: key.to_path_buf(),
         origin: SourceOrigin::Library,
@@ -939,32 +1002,36 @@ fn library_node(
         package,
         source,
         source_file,
-        mentions: Arc::from(Vec::new()),
-        dependencies: path_imports.clone(),
+        mentions,
         path_imports,
-        resolved: Vec::new(),
-        member_imports: Vec::new(),
+        resolved,
+        dependencies,
     })
 }
 
-/// The syntax tree of the library module `module` with `source`: for the bundled library, the
-/// tree parsed by the first graph of the process that reached it, so that a watch session that
-/// rebuilds its graph after every edit never parses the library again.
+/// The syntax tree and the mentions of the library file `module` with `source`: for the
+/// bundled library, those of the first graph of the process that reached it, so that a watch
+/// session that rebuilds its graph after every edit never parses the library again.
 fn parse_library_module(
     module: &str,
     source: &str,
     library: &Library,
-) -> Result<SourceFile, prism_parser::ParseError> {
-    static PARSED: OnceLock<std::sync::Mutex<HashMap<String, SourceFile>>> = OnceLock::new();
+) -> Result<(SourceFile, Arc<[String]>), prism_parser::ParseError> {
+    type Parsed = HashMap<String, (SourceFile, Arc<[String]>)>;
+    static PARSED: OnceLock<Mutex<Parsed>> = OnceLock::new();
+    let parse = |source: &str| {
+        prism_parser::parse_source_with_outline(source)
+            .map(|outlined| (outlined.file, Arc::from(outlined.mentions)))
+    };
     let bundled = library.module(module) == Library::bundled().module(module);
     if !bundled {
-        return prism_parser::parse_source(source);
+        return parse(source);
     }
     let parsed = PARSED.get_or_init(Default::default);
     if let Some(file) = parsed.lock().expect("the parse cache").get(module) {
         return Ok(file.clone());
     }
-    let file = prism_parser::parse_source(source)?;
+    let file = parse(source)?;
     parsed
         .lock()
         .expect("the parse cache")
@@ -988,7 +1055,7 @@ fn compute_sccs(nodes: &HashMap<PathBuf, SourceNode>) -> Vec<SccCluster> {
 
     for (path, node) in nodes {
         if let Some(&u) = file_to_id.get(path) {
-            for imp in node.dependencies_with_member_modules() {
+            for imp in &node.dependencies {
                 if let Some(&v) = file_to_id.get(imp) {
                     adj[u].push(v);
                 }

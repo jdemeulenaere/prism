@@ -103,9 +103,10 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
         ResolveError::ReservedPackage { file, package } => {
             out.push_str(&format!("error[{}]: reserved package\n", code));
             out.push_str(&format!("  --> {}:1:1\n", display_path(file)));
+            let root = package.split('.').next().unwrap_or(package);
             out.push_str(&format!(
-                "   = note: the package '{}' is reserved: the root package 'prism' names the bundled library\n",
-                package
+                "   = note: the package '{}' is reserved: the root package '{}' names the bundled library\n",
+                package, root
             ));
         }
         ResolveError::PackageHeterogeneity {
@@ -817,15 +818,11 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 name, package, suggestion
             ),
             // A file of the root package, which only a root-anchored import names.
-            None if suggestion.starts_with('/') => format!(
+            None => format!(
                 "   = help: '{}' is declared in '{}.prism': add 'import {}'\n",
                 name,
-                &suggestion[1..],
+                suggestion.trim_start_matches('/'),
                 suggestion
-            ),
-            None => format!(
-                "   = help: '{}' is declared by the library module '/{}': add 'import /{}'\n",
-                name, suggestion, suggestion
             ),
         });
     }

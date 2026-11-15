@@ -116,12 +116,14 @@
 //!
 //! ## Library cases
 //!
-//! A case whose header has a `// library: <dir>` line adds test modules to the bundled library
-//! (D13 of `standard-library`): each `<dir>/prism/<name>.prism` of the case becomes the library
-//! module `prism/<name>`, `<name>` including its subdirectories (`compose/ui`), checked
-//! in-process with the library of `Library::with_modules`, so the diagnostics of library files
-//! (`E4029`, library imports, locations in library files) have real-source cases. The entry file is a workspace file reaching them, by an import of
-//! `/prism/<name>`. In such a case, `typed-tree.snap`, `mir.snap` and `composed-mir.snap` hold
+//! A case whose header has a `// library: <dir>` line adds test files to the bundled library
+//! (D13 of `standard-library`): `<dir>` is laid out as the library is, so each
+//! `<dir>/<path>.prism` of the case becomes the library file `<path>` (`prism/test`,
+//! `kotlin/collections/List`), added to the bundled files or replacing the one of that path,
+//! checked in-process with the library of `Library::with_modules`, so the diagnostics of
+//! library files (`E4029`, library imports, locations in library files) have real-source
+//! cases. The entry file is a workspace file reaching them, by an import of `/prism/<name>`
+//! or by a name. In such a case, `typed-tree.snap`, `mir.snap` and `composed-mir.snap` hold
 //! the dumps of the injected modules, in name order, rather than the entry's. Library cases cannot be executable:
 //! the `prism` command line never injects modules, so the runner rejects a `// run:` line.
 //!
@@ -437,22 +439,19 @@ fn library_modules(case: &Case) -> Vec<(String, String)> {
     let Some(dir) = &case.library else {
         return Vec::new();
     };
-    let root = case.dir.join(dir).join("prism");
+    let root = case.dir.join(dir);
     let mut files = Vec::new();
     prism_files(&root, &mut files);
     files
         .iter()
         .map(|file| {
-            // `<dir>/prism/compose/ui.prism` is the module `prism/compose/ui`.
+            // `<dir>/prism/compose/test.prism` is the library file `prism/compose/test`.
             let relative = file.strip_prefix(&root).unwrap().with_extension("");
             let segments: Vec<String> = relative
                 .components()
                 .map(|component| component.as_os_str().to_string_lossy().to_string())
                 .collect();
-            (
-                format!("prism/{}", segments.join("/")),
-                fs::read_to_string(file).unwrap(),
-            )
+            (segments.join("/"), fs::read_to_string(file).unwrap())
         })
         .collect()
 }
@@ -1035,13 +1034,22 @@ fn mentions_cover_what_files_use(cases: &[Case]) {
     let mut entries: Vec<(String, PathBuf, Arc<prism_library::Library>)> = cases
         .iter()
         .filter(|case| case.expected.is_empty())
-        .map(|case| (case.name.clone(), entry_of(case), case_options(case).library))
+        .map(|case| {
+            (
+                case.name.clone(),
+                entry_of(case),
+                case_options(case).library,
+            )
+        })
         .collect();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files = Vec::new();
     prism_files(&examples, &mut files);
     for file in files {
-        let name = format!("examples/{}", file.strip_prefix(&examples).unwrap().display());
+        let name = format!(
+            "examples/{}",
+            file.strip_prefix(&examples).unwrap().display()
+        );
         entries.push((name, file, prism_library::Library::shared()));
     }
     let next = std::sync::atomic::AtomicUsize::new(0);

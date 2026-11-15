@@ -15,19 +15,15 @@ use prism_resolver::{
     scan_directory, DependencyGraph, ResolveError, SourceNode, SourceOrigin, LEVEL_DEFAULT,
     LEVEL_EXPLICIT, LEVEL_STAR,
 };
-use prism_typechecker::{MemberScope, TypedFile};
+use prism_typechecker::TypedFile;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Phase 1 of a program: the ABI of every file, by path, and the member scope built once from
-/// the member modules' ABIs, which every workspace file's checker shares (D2 of
-/// `explicit-library`).
+/// Phase 1 of a program: the ABI of every file, by path.
 pub(crate) struct ProgramAbis {
     pub files: HashMap<PathBuf, FileAbi>,
-    /// `None` when the graph has no workspace file, as the library's own graph.
-    pub members: Option<Arc<MemberScope>>,
     /// [`CheckOptions::narrow_path_imports`].
     pub narrow_path_imports: bool,
 }
@@ -528,9 +524,9 @@ fn validate_and_extract_abi(
 /// The key of the check entry of the file at `file_path`: its module path, its source and what
 /// its check reads of other files (D8 of `packages-and-imports`): the declaring file and ABI
 /// hash of each candidate of each name it mentions, then those of its root-anchored and sibling
-/// imports, which cover no body (D3 of `instance-cache`), then for a workspace file the member
-/// modules' (D14 of `explicit-library`). A library module is keyed by the same inputs, so its
-/// entries are shared by every workspace.
+/// imports, which cover no body (D3 of `instance-cache`). The members of the built-in types
+/// are names like the others: a file that mentions none depends on no member file. A library
+/// file is keyed by the same inputs, so its entries are shared by every workspace.
 pub(crate) fn file_check_key(
     keys: &crate::cache::CacheKeys,
     graph: &DependencyGraph,
@@ -571,12 +567,6 @@ pub(crate) fn file_check_key(
             .path_imports
             .iter()
             .filter_map(|path| unit(path))
-            .collect(),
-        members: node
-            .member_imports
-            .iter()
-            .filter_map(|path| unit(path))
-            .map(|(_, hash)| hash)
             .collect(),
     };
     keys.check_key(&module_path(node), &node.source, &inputs)
@@ -729,7 +719,7 @@ fn instance_outcomes(
 /// The text `--explain-cache` prints (the `build-cache` spec): `Cache: <directory>` or
 /// `Cache: off`, then each file in check order, library modules first, as `checked`, `reused`
 /// or `compiled` under its path relative to `workspace_root` with `/` separators, a library
-/// module under its key (`prism/core.prism`), then the program's instances once, in symbol
+/// module under its key (`kotlin/io/Console.prism`), then the program's instances once, in symbol
 /// order, as `instantiate <instance>` or `reused instance <instance>` (D10 of
 /// `instance-cache`). A library module's key is relative; a workspace file's path never is.
 pub fn explain_cache(
@@ -876,24 +866,9 @@ pub(crate) fn extract_abis(
         })?;
         abis.insert(file_path.clone(), abi);
     }
-    // The member scope, built once from the member modules' ABIs for every workspace file (D2
-    // of `explicit-library`).
-    let members = graph
-        .nodes
-        .values()
-        .find(|node| !node.is_library())
-        .map(|node| {
-            let modules: Vec<&FileAbi> = node
-                .member_imports
-                .iter()
-                .filter_map(|module| abis.get(module))
-                .collect();
-            Arc::new(MemberScope::from_abis(&modules))
-        });
     Ok((
         ProgramAbis {
             files: abis,
-            members,
             narrow_path_imports: false,
         },
         definitions,
@@ -918,13 +893,6 @@ fn typecheck_file(
 
     let mut checker = prism_typechecker::TypeChecker::new(package_name, module_path(node))
         .with_library_origin(node.is_library());
-    // A workspace file sees the members of the built-in types without an import; a library
-    // file imports what it uses (D2 and D7 of `explicit-library`).
-    if !node.is_library() {
-        if let Some(members) = &abis.members {
-            checker = checker.with_members(Arc::clone(members));
-        }
-    }
 
     // A file imported by its path brings every name it exports, at the level of star imports.
     for import in &node.path_imports {
@@ -963,19 +931,15 @@ fn typecheck_file(
     // Pass 1 (file-level forward declarations) and Pass 2 (function body checks)
     let tree = checker.check_module(&node.source_file);
     let mut errors = checker.errors;
-    // A library type named without its import is an error, not an opaque type, in every file
-    // (D15 of `explicit-library`).
-    crate::library_index::reject_unimported_library_types(
-        &graph.library,
-        &graph.packages,
-        &checker.unknown_type_names,
-        &mut errors,
-    );
-    // A workspace file's unresolved library names get help naming their import; a library
-    // file imports its siblings by another form (D8 of `explicit-library`).
-    if !node.is_library() {
-        crate::library_index::suggest_library_imports(&graph.library, &mut errors);
-    }
+    // A type named without being in scope is an error, not an opaque type, when a package
+    // import would bring it (D15 of `explicit-library`, D15 of `packages-and-imports`), and
+    // the unresolved names of the file get help naming their import, from the library's
+    // indexes and those the run built.
+    let help = || {
+        crate::library_index::ImportHelp::new(&graph.library, &graph.packages, node.is_library())
+    };
+    crate::library_index::reject_unimported_types(help, &checker.unknown_type_names, &mut errors);
+    crate::library_index::suggest_imports(help, &mut errors);
     (tree, errors)
 }
 
@@ -1559,18 +1523,20 @@ mod tests {
     }
 
     /// build-cache: "Cache Keys Cover Exactly the Compilation Inputs": a workspace file's key
-    /// covers the member module's ABI hash after its imports', and a library module's key its
-    /// own inputs only (D3 of `standard-library`, D14 of `explicit-library`). `/prism/collections`
-    /// is no member module (D3 of `core-library-in-prism`), so it is no input of a file that
-    /// does not import it.
+    /// covers the ABI hash of each library file that declares a name it mentions, a member
+    /// file like any other, and a library file's key its own inputs only (D8 and D13 of
+    /// `packages-and-imports`). A file is no input of one that mentions none of its names:
+    /// no library file is an input of every workspace file any more.
     #[test]
-    fn keys_cover_the_member_modules() {
+    fn keys_cover_the_library_files_a_file_mentions() {
         let temp = create_temp_dir("member_keys");
         let main = temp.join("main.prism");
-        fs::write(&main, "fun main() {}\n").unwrap();
+        fs::write(&main, "fun main() { println(1.toString().length) }\n").unwrap();
+        let empty = temp.join("empty.prism");
+        fs::write(&empty, "fun idle() {}\n").unwrap();
         let keys = crate::cache::CacheKeys::in_process();
-        let key_of = |library: &Library, path: &Path| {
-            let graph = DependencyGraph::from_entries_with_library(&[&main], library).unwrap();
+        let key_of = |library: &Library, entry: &Path, path: &Path| {
+            let graph = DependencyGraph::from_entries_with_library(&[entry], library).unwrap();
             let (abis, _) = extract_abis(&graph).unwrap();
             file_check_key(&keys, &graph, &abis, path)
         };
@@ -1582,22 +1548,37 @@ mod tests {
                 format!("{}\n{}", source, addition),
             )])
         };
-        // A new public member changes the ABI hash of the member module, and so the key of
-        // every workspace file and of the module itself.
-        let grown_core = grown(
-            "prism/core",
+        // A new public member changes the ABI hash of its member file, and so the key of a
+        // workspace file that mentions one of the file's names, and the file's own.
+        let grown_primitives = grown(
+            "kotlin/Primitives",
             "// Nothing.\npublic fun Int.nothing(): Unit {}\n",
         );
-        assert_ne!(key_of(bundled, &main), key_of(&grown_core, &main));
-        let core = Path::new("prism/core.prism");
-        assert_ne!(key_of(bundled, core), key_of(&grown_core, core));
-        // A new helper of `/prism/collections` changes nothing for a file that does not import
-        // it.
+        assert_ne!(
+            key_of(bundled, &main, &main),
+            key_of(&grown_primitives, &main, &main)
+        );
+        let primitives = Path::new("kotlin/Primitives.prism");
+        assert_ne!(
+            key_of(bundled, &main, primitives),
+            key_of(&grown_primitives, &main, primitives)
+        );
+        // A file that mentions no name of the member file keeps its key, though the new
+        // member is in scope there too.
+        assert_eq!(
+            key_of(bundled, &empty, &empty),
+            key_of(&grown_primitives, &empty, &empty)
+        );
+        // A new helper of `kotlin.collections` changes nothing for a file that mentions none
+        // of the names its file declares.
         let grown_collections = grown(
-            "prism/collections",
+            "kotlin/collections/Collections",
             "// Nothing.\npublic fun nothing(): Unit {}\n",
         );
-        assert_eq!(key_of(bundled, &main), key_of(&grown_collections, &main));
+        assert_eq!(
+            key_of(bundled, &main, &main),
+            key_of(&grown_collections, &main, &main)
+        );
         fs::remove_dir_all(&temp).ok();
     }
 

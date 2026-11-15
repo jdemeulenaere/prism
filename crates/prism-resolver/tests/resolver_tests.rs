@@ -1111,54 +1111,95 @@ fn workspace_sccs(graph: &DependencyGraph) -> Vec<prism_resolver::SccCluster> {
         .collect()
 }
 
+/// compilation-and-abi: a file that mentions no member depends on no member file. A program
+/// reaches the library files that declare a name it mentions and no other (D13 of
+/// `packages-and-imports`).
 #[test]
-fn a_file_without_imports_has_the_member_module_nodes_first() {
+fn a_file_reaches_the_library_files_its_mentions_name() {
     let ws = TestWorkspace::new("member_nodes");
+    let empty = ws.write_file(
+        "empty.prism",
+        "fun main() {}
+",
+    );
+    let graph = DependencyGraph::from_entry(&empty).unwrap();
+    assert!(graph.get_node(&empty).unwrap().dependencies.is_empty());
+    assert_eq!(graph.len(), 1, "no name, no library file");
+
     let main = ws.write_file(
         "main.prism",
-        "fun main() {}
+        "fun main() {
+    println(\"abc\".length)
+}
 ",
     );
     let graph = DependencyGraph::from_entry(&main).unwrap();
     let node = graph.get_node(&main).unwrap();
-    assert!(node.dependencies.is_empty());
-    // `/prism/core` is the one member module (D3 of `core-library-in-prism`), so a file without
-    // imports reaches no other library module.
-    assert_eq!(node.member_imports, vec![PathBuf::from("prism/core.prism")]);
-    assert_eq!(graph.len(), 2);
+    assert_eq!(
+        node.dependencies,
+        vec![
+            PathBuf::from("kotlin/Primitives.prism"),
+            PathBuf::from("kotlin/io/Console.prism"),
+        ],
+        "`length` is a member of the default package `kotlin`, `println` of `kotlin.io`"
+    );
+    assert!(node.path_imports.is_empty());
     let order: Vec<PathBuf> = graph.sccs().iter().flat_map(|c| c.files.clone()).collect();
     assert_eq!(order.last(), Some(&main), "library nodes come first");
-    for key in &node.member_imports {
-        let library = graph.get_node(key).unwrap();
-        assert!(library.is_library());
-        assert!(
-            library.member_imports.is_empty(),
-            "a library file has no implicit input"
-        );
+    for key in &node.dependencies {
+        assert!(graph.get_node(key).unwrap().is_library());
     }
 }
 
 #[test]
 fn a_library_node_is_never_read_from_disk() {
-    // A workspace directory `prism` holding `core.prism` beside the entry changes nothing.
+    // A workspace directory `kotlin` holding the library's files beside the entry changes
+    // nothing: a reserved root is resolved in the library alone.
     let ws = TestWorkspace::new("library_not_disk");
-    ws.write_file("prism/core.prism", "!!! not Prism !!!");
-    ws.write_file("prism/system.prism", "!!! not Prism !!!");
+    ws.write_file("kotlin/io/Console.prism", "!!! not Prism !!!");
+    ws.write_file("kotlin/system/Process.prism", "!!! not Prism !!!");
+    let main = ws.write_file(
+        "main.prism",
+        "import kotlin.system.exitProcess
+fun main() {
+    println(1)
+    exitProcess(0)
+}
+",
+    );
+    let graph = DependencyGraph::from_entry(&main).unwrap();
+    let system = graph
+        .get_node(Path::new("kotlin/system/Process.prism"))
+        .unwrap();
+    assert!(system.is_library());
+    assert!(system.source.contains("exitProcess"));
+    assert!(graph
+        .get_node(Path::new("kotlin/io/Console.prism"))
+        .unwrap()
+        .source
+        .contains("intrinsic"));
+}
+
+/// standard-library: a program with the former imports. `import /prism/<module>` is a path
+/// import of each file the former module became.
+#[test]
+fn a_former_module_path_names_its_files() {
+    let ws = TestWorkspace::new("legacy_modules");
     let main = ws.write_file(
         "main.prism",
         "import /prism/system
+import /prism/collections
 fun main() {}
 ",
     );
     let graph = DependencyGraph::from_entry(&main).unwrap();
-    let system = graph.get_node(Path::new("prism/system.prism")).unwrap();
-    assert!(system.is_library());
-    assert!(system.source.contains("exitProcess"));
-    assert!(graph
-        .get_node(Path::new("prism/core.prism"))
-        .unwrap()
-        .source
-        .contains("intrinsic"));
+    assert_eq!(
+        graph.get_node(&main).unwrap().path_imports,
+        vec![
+            PathBuf::from("kotlin/system/Process.prism"),
+            PathBuf::from("kotlin/collections/Collections.prism"),
+        ]
+    );
 }
 
 #[test]
@@ -1170,23 +1211,27 @@ fn the_library_graph_holds_every_module() {
 }
 
 /// standard-library: library modules in a subdirectory (`compose-transform`, task 2.1): a
-/// sibling import of a file of `prism/compose/` names another module of `prism/compose/`.
+/// sibling import of a file of the library names another file of its directory.
 #[test]
 fn a_library_subdirectory_resolves_sibling_imports() {
     let library = prism_library::Library::with_modules(vec![(
-        "prism/compose/extra".to_string(),
-        "package prism.compose\n\nimport runtime\n\n// Gives a number.\npublic fun number(): Int = 1\n".to_string(),
+        "androidx/compose/runtime/Extra".to_string(),
+        "package androidx.compose.runtime\n\nimport Runtime\n\n// Gives a number.\npublic fun number(): Int = 1\n".to_string(),
     )]);
     let graph = DependencyGraph::from_library(&library).unwrap();
     let extra = graph
-        .get_node(Path::new("prism/compose/extra.prism"))
+        .get_node(Path::new("androidx/compose/runtime/Extra.prism"))
         .expect("the injected module");
     assert_eq!(
-        extra.dependencies,
-        vec![PathBuf::from("prism/compose/runtime.prism")]
+        extra.path_imports,
+        vec![PathBuf::from("androidx/compose/runtime/Runtime.prism")]
     );
     assert_eq!(
         extra.package,
-        vec!["prism".to_string(), "compose".to_string()]
+        vec![
+            "androidx".to_string(),
+            "compose".to_string(),
+            "runtime".to_string()
+        ]
     );
 }

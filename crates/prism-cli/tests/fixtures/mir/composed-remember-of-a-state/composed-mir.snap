@@ -31,7 +31,7 @@ compose composed skippable fun main::C(_1: Int, _2: Int): Unit @4:1
     _11 = closure main::C#restart [] @4:1
     _7 = call composer end_restart_group(copy _1, move _11) -> bb17 @4:1
   bb3:
-    _3 = remembered<prism/compose/runtime::MutableState<Int>>(copy _1) -> [found: bb5, missing: bb4] @5:13
+    _3 = remembered<androidx/compose/runtime/Runtime::MutableState<Int>>(copy _1) -> [found: bb5, missing: bb4] @5:13
   bb4:
     _7 = call composer begin_remember(copy _1) -> bb6 @5:13
   bb5:
@@ -39,7 +39,7 @@ compose composed skippable fun main::C(_1: Int, _2: Int): Unit @4:1
   bb6:
     _6 = call _4() -> bb7 @5:13
   bb7:
-    _3 = call composer set_slot<prism/compose/runtime::MutableState<Int>>(copy _1, move _6) -> bb8 @5:13
+    _3 = call composer set_slot<androidx/compose/runtime/Runtime::MutableState<Int>>(copy _1, move _6) -> bb8 @5:13
   bb8:
     _7 = call composer end_remember(copy _1) -> bb9 @5:13
   bb9:
@@ -77,7 +77,7 @@ compose composed skippable fun main::C(_1: Int, _2: Int): Unit @4:1
 closure main::C#closure0(): MutableState<Int> @5:22
   local _0: MutableState<Int> (return)
   bb0:
-    _0 = call prism/compose/runtime::mutableStateOf<Int>(const 0, const caller_location) -> bb1 @5:24
+    _0 = call androidx/compose/runtime/Runtime::mutableStateOf<Int>(const 0, const caller_location) -> bb1 @5:24
   bb1:
     return @5:22
 closure main::C#restart(_1: Int): Unit @4:1

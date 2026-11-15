@@ -1,2 +1,2 @@
 panic: integer overflow in '+'
-  at prism/collections.prism:119:9
+  at kotlin/collections/Collections.prism:117:9

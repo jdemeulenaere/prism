@@ -387,14 +387,13 @@ impl TypeChecker {
     /// it, and a call calls the value read (D6 of `core-library-in-prism`).
     pub(super) fn names_extension_property(&self, reached: &Type, member: &str) -> bool {
         let key = (ReceiverKey::of(reached), member.to_string());
-        self.extension_layer(&key)
-            .is_some_and(|(extensions, _)| {
-                extensions
-                    .by_context
-                    .values()
-                    .flatten()
-                    .any(|(_, extension)| extension.property)
-            })
+        self.extension_layer(&key).is_some_and(|(extensions, _)| {
+            extensions
+                .by_context
+                .values()
+                .flatten()
+                .any(|(_, extension)| extension.property)
+        })
     }
 
     /// Whether an extension named `name` is visible on the type behind `ty`, at any layer of

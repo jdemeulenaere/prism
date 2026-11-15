@@ -22,13 +22,12 @@ use prism_typed_tree::{
 };
 
 impl TypeChecker {
-    /// The intrinsic member named `name` of the type constructor of `receiver`, declared or
-    /// imported by the file, else of the member modules (D2 of `explicit-library`).
+    /// The member named `name` of the type constructor of `receiver`: an intrinsic extension
+    /// the file declares or was given, or an extension of a member file on a built-in type
+    /// (D13 of `packages-and-imports`).
     pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
         let key = (ReceiverKey::of(receiver), name.to_string());
-        self.members
-            .get(&key)
-            .or_else(|| self.member_scope.as_ref()?.member(&key))
+        self.members.get(&key)
     }
 
     /// Whether `receiver` has a member property named `name` (`length` of `String`, `size`

@@ -1,0 +1,335 @@
+// The layout primitive, after Compose's `androidx.compose.ui.layout`: `Layout`, measurables,
+// placeables, measure scopes and the layout modifier, with the measurement of a modifier
+// chain's elements.
+package androidx.compose.ui.layout
+
+import androidx.compose.ui.HandlerId
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.ModifierElement
+import androidx.compose.ui.append
+import androidx.compose.ui.node.LayoutNode
+import androidx.compose.ui.node.layoutKind
+import androidx.compose.ui.node.prism_ui_register_layout_modifier
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+
+// A child of a layout, which its parent's measure policy measures once, or the rest of a modifier
+// chain, which a layout modifier's step measures once: a node and the position in its chain that
+// measuring starts at, 0 for a child. Compose's `Measurable`.
+public struct Measurable : Copy {
+    internal val node: Int
+    internal val element: Int
+}
+
+// A measured child or rest of a chain, of its measured size, which the policy or step that
+// measured it places in its placement block. Compose's `Placeable`.
+public struct Placeable : Copy {
+    internal val node: Int
+    internal val element: Int
+    val width: Int
+    val height: Int
+}
+
+// The receiver of a measure policy or a layout modifier's step, which gives it `layout`: a node
+// and its chain position, the step's element or the chain's length for the content's policy.
+// Compose's `MeasureScope`.
+public struct MeasureScope : Copy {
+    internal val node: Int
+    internal val element: Int
+}
+
+// The receiver of a placement block, which gives it `place`. Compose's `PlacementScope`.
+public struct PlacementScope : Copy {
+    internal val node: Int
+    internal val element: Int
+}
+
+// What a measure policy or a step returns: the size `layout` gave. Compose's `MeasureResult`.
+public struct MeasureResult : Copy {
+    val width: Int
+    val height: Int
+    internal val node: Int
+    internal val element: Int
+}
+
+// Measures this child, or rest of a chain, under `constraints` and gives its placeable: once per
+// measurement, from the measure policy of the child's parent or the step the rest follows only.
+public fun Measurable.measure(constraints: Constraints): Placeable = prism_ui_measure(
+    node,
+    element,
+    constraints,
+)
+
+// Gives the node's content, or the chain from the step, the size `width` × `height`, clamped into
+// its constraints, and runs `placementBlock` at once to place what this measurement measured.
+public fun MeasureScope.layout(
+    width: Int,
+    height: Int,
+    placementBlock: PlacementScope.() -> Unit,
+): MeasureResult {
+    prism_ui_begin_placement(node, element, width, height)
+    placementBlock(PlacementScope(node, element))
+    prism_ui_end_placement(node, element)
+    return MeasureResult(width, height, node, element)
+}
+
+// Places this child, or rest of a chain, with its top-left corner at `(x, y)` from the content's
+// top-left corner, or from the step's.
+context(scope: PlacementScope)
+public fun Placeable.place(x: Int, y: Int): Unit = prism_ui_place(
+    scope.node,
+    scope.element,
+    node,
+    element,
+    x,
+    y,
+)
+
+// Places this child at `(x, y)`, mirrored in a right-to-left layout, which Prism does not have
+// yet: as `place`.
+context(scope: PlacementScope)
+public fun Placeable.placeRelative(x: Int, y: Int): Unit = prism_ui_place(
+    scope.node,
+    scope.element,
+    node,
+    element,
+    x,
+    y,
+)
+
+// This size in pixels: a logical pixel is a pixel of layout.
+context(scope: MeasureScope)
+public fun Dp.roundToPx(): Int = value
+
+// This chain followed by a layout modifier whose step is `measure`: it measures the rest of the
+// chain, the elements after it then the node's content, once with `measurable.measure`, and
+// calls `layout` with the size of the chain from it, placing the rest in its block. The node
+// keeps `measure` as it keeps a click handler, so a chain with a step of the same code and equal
+// captures is equal. Compose's `Modifier.layout`.
+public fun Modifier.layout(
+    measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
+): Modifier = append(
+    ModifierElement.LayoutModifier(HandlerId(prism_ui_register_layout_modifier(measure))),
+)
+
+// The step of a built-in layout element, Compose's `LayoutModifierNode.measure` of `PaddingNode`,
+// `SizeNode`, `UnspecifiedConstraintsNode`, `FillNode` and `OffsetNode`: measures `measurable`,
+// the rest of the chain after `element`, once, under the constraints the element gives, and
+// places it. The runtime calls it for every such element of a chain being measured, with the
+// element as it decoded it: sizes and paddings from 0 to `Int`'s largest 32-bit value, and -1
+// for an axis a size leaves unset or a negative minimum. Other elements pass the constraints on.
+// `runApp` gives it to the runtime; it lives here, beside `ModifierElement`, rather than in
+// `/prism/compose/layout` with the modifiers that make the elements, since one function must
+// see every variant.
+internal fun MeasureScope.measureElement(
+    layoutElement: &ModifierElement,
+    measurable: Measurable,
+    constraints: Constraints,
+): MeasureResult = when (layoutElement) {
+    ModifierElement.Padding(val start, val top, val end, val bottom) -> {
+        // `constraints.offset(-horizontal, -vertical)`, then the rest's size plus the padding
+        // clamped into the constraints, written out: each call is a call through the function
+        // table in Tier 1 code, and a step runs for every padding of every measured node.
+        val horizontal = start + end
+        val vertical = top + bottom
+        val minWidth = if (constraints.minWidth > horizontal) {
+            constraints.minWidth - horizontal
+        } else {
+            0
+        }
+        val minHeight = if (constraints.minHeight > vertical) {
+            constraints.minHeight - vertical
+        } else {
+            0
+        }
+        val infinity = Constraints.Infinity
+        val maxWidth = if (constraints.maxWidth == infinity) {
+            infinity
+        } else if (constraints.maxWidth > horizontal) {
+            constraints.maxWidth - horizontal
+        } else {
+            0
+        }
+        val maxHeight = if (constraints.maxHeight == infinity) {
+            infinity
+        } else if (constraints.maxHeight > vertical) {
+            constraints.maxHeight - vertical
+        } else {
+            0
+        }
+        val rest = prism_ui_measure(
+            measurable.node,
+            measurable.element,
+            Constraints(minWidth, maxWidth, minHeight, maxHeight),
+        )
+        var width = rest.width + horizontal
+        if (width > constraints.maxWidth) {
+            width = constraints.maxWidth
+        }
+        if (width < constraints.minWidth) {
+            width = constraints.minWidth
+        }
+        var height = rest.height + vertical
+        if (height > constraints.maxHeight) {
+            height = constraints.maxHeight
+        }
+        if (height < constraints.minHeight) {
+            height = constraints.minHeight
+        }
+        prism_ui_layout_rest(node, element, width, height, start, top)
+        MeasureResult(width, height, node, element)
+    }
+    ModifierElement.Size(val width, val height) -> {
+        // Each set axis exact at its size clamped into the constraints.
+        var minWidth = constraints.minWidth
+        var maxWidth = constraints.maxWidth
+        if (width != -1) {
+            minWidth = if (width < constraints.minWidth) {
+                constraints.minWidth
+            } else if (width > constraints.maxWidth) {
+                constraints.maxWidth
+            } else {
+                width
+            }
+            maxWidth = minWidth
+        }
+        var minHeight = constraints.minHeight
+        var maxHeight = constraints.maxHeight
+        if (height != -1) {
+            minHeight = if (height < constraints.minHeight) {
+                constraints.minHeight
+            } else if (height > constraints.maxHeight) {
+                constraints.maxHeight
+            } else {
+                height
+            }
+            maxHeight = minHeight
+        }
+        val rest = prism_ui_measure(
+            measurable.node,
+            measurable.element,
+            Constraints(minWidth, maxWidth, minHeight, maxHeight),
+        )
+        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+        MeasureResult(rest.width, rest.height, node, element)
+    }
+    ModifierElement.DefaultMinSize(val width, val height) -> {
+        // A minimum of 0 raised to each specified size, at most the maximum.
+        var minWidth = constraints.minWidth
+        if (minWidth == 0 && width >= 0) {
+            minWidth = if (width < constraints.maxWidth) width else constraints.maxWidth
+        }
+        var minHeight = constraints.minHeight
+        if (minHeight == 0 && height >= 0) {
+            minHeight = if (height < constraints.maxHeight) height else constraints.maxHeight
+        }
+        val rest = prism_ui_measure(
+            measurable.node,
+            measurable.element,
+            Constraints(minWidth, constraints.maxWidth, minHeight, constraints.maxHeight),
+        )
+        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+        MeasureResult(rest.width, rest.height, node, element)
+    }
+    ModifierElement.FillMax(val width, val height, val fraction) -> {
+        // Each bounded axis exact at the fraction of its maximum, clamped into the constraints.
+        var exact = constraints
+        if (width && constraints.maxWidth != Constraints.Infinity) {
+            val share = constraints.constrainWidth(
+                (constraints.maxWidth.toDouble() * fraction).toInt(),
+            )
+            exact = Constraints(share, share, exact.minHeight, exact.maxHeight)
+        }
+        if (height && constraints.maxHeight != Constraints.Infinity) {
+            val share = constraints.constrainHeight(
+                (constraints.maxHeight.toDouble() * fraction).toInt(),
+            )
+            exact = Constraints(exact.minWidth, exact.maxWidth, share, share)
+        }
+        val rest = prism_ui_measure(measurable.node, measurable.element, exact)
+        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+        MeasureResult(rest.width, rest.height, node, element)
+    }
+    ModifierElement.Offset(val x, val y) -> {
+        val rest = prism_ui_measure(measurable.node, measurable.element, constraints)
+        prism_ui_layout_rest(node, element, rest.width, rest.height, x, y)
+        MeasureResult(rest.width, rest.height, node, element)
+    }
+    else -> {
+        val rest = prism_ui_measure(measurable.node, measurable.element, constraints)
+        prism_ui_layout_rest(node, element, rest.width, rest.height, 0, 0)
+        MeasureResult(rest.width, rest.height, node, element)
+    }
+}
+
+// A step's `layout(width, height) { rest.place(x, y) }` in one call: gives the chain from the
+// step at `element` of `node` its size and places the rest of the chain at `(x, y)`.
+private external fun prism_ui_layout_rest(
+    node: Int,
+    element: Int,
+    width: Int,
+    height: Int,
+    x: Int,
+    y: Int,
+)
+
+// A child's data for the toolkit's layouts: the first `weight` of its chain (0.0 for none)
+// with its `fill`, and the code of its first `align` (-1 for none).
+internal struct ParentData : Copy {
+    val weight: Double
+    val alignment: Int
+    val fill: Bool
+}
+
+// This child's data for the toolkit's layouts.
+internal val Measurable.parentData: ParentData get() = prism_ui_parent_data(node)
+
+// A child measured in the running measurement of its parent, as the toolkit's layouts place it
+// without keeping a list of placeables: its size, and the code of its first `align` (-1 for
+// none).
+internal struct MeasuredChild : Copy {
+    val width: Int
+    val height: Int
+    val alignment: Int
+}
+
+// A layout of `content`'s children, which `measurePolicy` measures and places: Compose's
+// `Layout`. The policy measures each child at most once with `measure`, then calls `layout`
+// with the content's size, whose block places the children; a child it does not place is not
+// shown.
+public compose fun Layout(
+    content: compose () -> Unit,
+    modifier: Modifier = Modifier,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+) {
+    LayoutNode(layoutKind, measurePolicy, modifier, { node -> }, content)
+}
+
+// Measures a child of the running measure policy's node (`element` 0), or the rest of the chain
+// after the running step (`element` the step's plus one).
+internal external fun prism_ui_measure(node: Int, element: Int, constraints: Constraints): Placeable
+
+// The size and alignment of a child measured by the running measure policy.
+internal external fun prism_ui_measured(node: Int): MeasuredChild
+
+// Starts `layout`'s placement block in the measurement of `node` from `element`.
+private external fun prism_ui_begin_placement(node: Int, element: Int, width: Int, height: Int)
+
+// Ends `layout`'s placement block.
+private external fun prism_ui_end_placement(node: Int, element: Int)
+
+// Places a child of `parent` (`childElement` 0) at `(x, y)` from its content's top-left corner,
+// or the rest of the chain after the step at `parentElement` from the step's.
+internal external fun prism_ui_place(
+    parent: Int,
+    parentElement: Int,
+    child: Int,
+    childElement: Int,
+    x: Int,
+    y: Int,
+): Unit
+
+// A child's data for the toolkit's layouts.
+internal external fun prism_ui_parent_data(node: Int): ParentData

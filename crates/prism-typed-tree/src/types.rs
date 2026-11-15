@@ -34,8 +34,9 @@ impl NominalId {
     }
 }
 
-/// The compose runtime module, `/prism/compose/runtime` (D15 of `compose-transform`).
-pub const COMPOSE_RUNTIME_MODULE: &str = "prism/compose/runtime";
+/// The file of the compose runtime, of the package `androidx.compose.runtime` (D15 of
+/// `compose-transform`, D13 of `packages-and-imports`).
+pub const COMPOSE_RUNTIME_MODULE: &str = "androidx/compose/runtime/Runtime";
 
 /// A type parameter of a generic function, struct or enum: its position in its declaration's
 /// list, its name and its bound. A type only ever mentions the parameters of one declaration, so

@@ -1,0 +1,5 @@
+// expect: ok
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.*
+
+fun count(xs: &SnapshotStateList<Int>): Int = xs.size

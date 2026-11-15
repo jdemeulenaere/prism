@@ -1,7 +1,0 @@
-// expect: E4001
-// library: lib
-import /prism/test
-
-fun main() {
-    greet()
-}

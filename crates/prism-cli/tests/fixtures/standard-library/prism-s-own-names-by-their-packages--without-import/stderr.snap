@@ -1,0 +1,5 @@
+error[E4001]: unresolved symbol 'structurallyEqual'
+  --> main.prism:3:36
+    3 | fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)
+      |                                    ^
+   = help: 'structurallyEqual' is declared in 'prism': add 'import prism.structurallyEqual'

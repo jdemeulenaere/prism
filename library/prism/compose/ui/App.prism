@@ -1,0 +1,35 @@
+// Running an app in a window. Import it with `import prism.compose.ui.runApp`.
+package prism.compose.ui
+
+import androidx.compose.ui.ModifierElement
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.measureElement
+import androidx.compose.ui.unit.Constraints
+
+// Runs an app composing `content` in a window titled `title` of `width` × `height` logical
+// pixels, until the window closes or a headless run's event script ends; then frees everything
+// the app holds and returns. Compose Desktop's `singleWindowApplication`.
+@DrivesComposition
+public fun runApp(
+    title: &String = "Prism",
+    width: Int = 800,
+    height: Int = 600,
+    content: compose () -> Unit,
+): Unit = prism_ui_run_app(
+    title,
+    width,
+    height,
+    content,
+    { element, measurable, constraints -> measureElement(element, measurable, constraints) },
+)
+
+// Runs an app of composable content, whose built-in layout modifiers `elementMeasurer` measures.
+private external fun prism_ui_run_app(
+    title: &String,
+    width: Int,
+    height: Int,
+    content: compose () -> Unit,
+    elementMeasurer: &(MeasureScope.(&ModifierElement, Measurable, Constraints) -> MeasureResult),
+)

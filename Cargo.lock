@@ -1560,6 +1560,7 @@ dependencies = [
  "prism-borrowck",
  "prism-compose",
  "prism-compose-transform",
+ "prism-library",
  "prism-mir",
  "prism-parser",
  "prism-runtime",

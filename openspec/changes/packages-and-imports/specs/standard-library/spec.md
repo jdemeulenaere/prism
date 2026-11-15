@@ -40,8 +40,8 @@ Until `old-surface-removal`, `import /prism/<module>` of a module the library ha
 The members of the built-in types MUST be the extensions on them that the library's member files declare, `kotlin/Primitives.prism` and `kotlin/collections/List.prism`, intrinsic or written in Prism. They MUST be found by name in every file, as default imports are, and MUST take precedence over every extension, the file's own included.
 
 #### Scenario: A member wins over the file's own extension
-- **WHEN** a file declares `fun <T> List<T>.isEmpty(): Bool = true` and `fun main() { println(listOf(1).isEmpty()) }`, and runs
-- **THEN** it prints `false`, the call resolving to the member `kotlin/collections/List::List<T>.isEmpty`
+- **WHEN** a file declares `fun <T> List<T>.isEmpty(): Bool = true` and `fun main() { println(listOf(1).isEmpty()) }`
+- **THEN** the type checker emits `E4010` for the extension, saying that the member `isEmpty` of `List<T>` that `/kotlin/collections/List` declares always takes precedence (collections, "List Members Take Precedence Over Extensions")
 
 ### Requirement: Scenarios Written Before the Library Moved
 A requirement or scenario of these specifications that names a library module by its former path (`/prism/core`, `prism/compose/ui.prism`, `prism/collections::listOf`) MUST be read with the files and packages that took over that module, a declaration being named by the file that now declares it. An `import /prism/<module>` in such a scenario stays valid as written ("Legacy Module Paths").

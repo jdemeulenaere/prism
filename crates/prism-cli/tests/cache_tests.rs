@@ -33,10 +33,11 @@ fn unique_temp_dir(name: &str) -> PathBuf {
 
 /// A workspace and a cache, both in temporary directories removed on drop.
 ///
-/// The cache starts with the entries of the bundled library, which a check and a run of a
-/// one-line program in another directory write: the library's entries are shared by every
-/// workspace (the `build-cache` spec, "Library entries are shared between workspaces"), so
-/// [`Workspace::entries`] leaves them out and the explanations leave out the library's lines.
+/// The cache starts with the entries of the library files that took over `/prism/core`, which
+/// a check and a run of a program importing it in another directory write: the library's
+/// entries are shared by every workspace (the `build-cache` spec, "Library entries are shared
+/// between workspaces"), so [`Workspace::entries`] leaves them out and the explanations leave
+/// out the library's lines.
 struct Workspace {
     root: PathBuf,
     cache: PathBuf,
@@ -54,7 +55,11 @@ impl Workspace {
         };
         let warm_up = base.join("warm-up");
         fs::create_dir_all(&warm_up).unwrap();
-        fs::write(warm_up.join("main.prism"), "fun main() {}\n").unwrap();
+        fs::write(
+            warm_up.join("main.prism"),
+            "import /prism/core\nfun main() {}\n",
+        )
+        .unwrap();
         for command in ["check", "run"] {
             let output = Command::new(env!("CARGO_BIN_EXE_prism"))
                 .current_dir(&warm_up)
@@ -193,10 +198,14 @@ fn run_explanation(output: &Output) -> Vec<String> {
         .collect()
 }
 
-/// Whether an explanation line is about a library module or an instance of a library generic.
+/// Whether an explanation line is about a library file or an instance of a library generic:
+/// its path is under one of the reserved roots (D13 of `packages-and-imports`).
 fn is_library_line(line: &str) -> bool {
-    line.split_once(' ')
-        .is_some_and(|(_, rest)| rest.trim_start_matches("instance ").starts_with("prism/"))
+    line.split_once(' ').is_some_and(|(_, rest)| {
+        rest.trim_start_matches("instance ")
+            .split_once('/')
+            .is_some_and(|(root, _)| prism_library::is_reserved_root(root))
+    })
 }
 
 /// The report without the explanation.
@@ -415,7 +424,8 @@ fn a_body_edit_beside_a_field_default() {
 }
 
 /// compilation-and-abi: "Instances of generic members": `isEmpty`, `isNotEmpty` and `indices`
-/// are generics of `/prism/core`, which files call without importing it, directly or through
+/// are generics of the member file `kotlin/collections/List`, which files call without
+/// importing it, directly or through
 /// another generic, and whose instances are planned for the program and cached like an import's
 /// (D4 of `core-library-in-prism`).
 #[test]
@@ -448,9 +458,9 @@ fn instances_of_generic_members() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "true\n");
         let explained = all_lines(&output);
         for instance in [
-            "prism/core::List.isEmpty<String>",
-            "prism/core::List.isNotEmpty<String>",
-            "prism/core::List.indices<String>",
+            "kotlin/collections/List::List.isEmpty<String>",
+            "kotlin/collections/List::List.isNotEmpty<String>",
+            "kotlin/collections/List::List.indices<String>",
             "lib/check::count<String>",
         ] {
             let line = format!("{} {}", verb, instance);
@@ -1135,15 +1145,35 @@ fn explaining_a_warm_check() {
     let output = workspace.run(&["run", "app/main.prism"]);
     assert_success(&output);
     assert_eq!(workspace.explain("app/main.prism"), lines(&WARM));
-    // The library modules come first, reused here: the workspace's cache already holds the
-    // entries another workspace wrote for them.
+    // The library files come first, reused here: the workspace's cache already holds the
+    // entries another workspace wrote for the files of the former `/prism/core`, which the
+    // program imports.
     let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     let all = all_explanation_lines(&output);
-    // `/prism/core` alone: the program imports no library module (D3 of
-    // `core-library-in-prism`).
     assert_eq!(
-        all[..2],
-        lines(&["reused prism/core.prism", "reused lib/box.prism"])
+        all[..5],
+        lines(&[
+            "reused kotlin/Primitives.prism",
+            "reused kotlin/collections/List.prism",
+            "reused kotlin/io/Console.prism",
+            "reused prism/Equality.prism",
+            "reused lib/box.prism"
+        ])
+    );
+    // A program that mentions no library name lists no library file: no file of the library
+    // is an input of every program (D13 of `packages-and-imports`).
+    workspace.write(
+        "app/main.prism",
+        "package app\nimport /lib/box\nfun main() { keep(1) }\n",
+    );
+    let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
+    assert_eq!(
+        all_explanation_lines(&output),
+        lines(&[
+            "reused lib/box.prism",
+            "checked app/main.prism",
+            "reused instance lib/box::keep<Int>"
+        ])
     );
 }
 
@@ -1158,50 +1188,75 @@ fn all_explanation_lines(output: &Output) -> Vec<String> {
         .collect()
 }
 
-/// standard-library: "Unreached modules are not parsed", and build-cache: "Explaining a warm
-/// check", on a cache no workspace used before.
-#[test]
-fn unreached_modules_are_not_parsed() {
-    let base = unique_temp_dir("unreached");
-    fs::write(base.join("main.prism"), "fun main() {}\n").unwrap();
+/// The explanation lines of `prism check --explain-cache main.prism` on a file holding
+/// `source`, alone in a new workspace with a cache no workspace used before.
+fn explain_alone(name: &str, source: &str) -> Vec<String> {
+    let base = unique_temp_dir(name);
+    fs::write(base.join("main.prism"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_prism"))
         .current_dir(&base)
         .env("PRISM_CACHE", base.join("cache"))
         .args(["check", "--explain-cache", "main.prism"])
         .output()
         .unwrap();
-    assert_eq!(
-        all_explanation_lines(&output),
-        lines(&["checked prism/core.prism", "checked main.prism"])
-    );
+    let explained = all_explanation_lines(&output);
     fs::remove_dir_all(&base).ok();
+    explained
 }
 
-/// standard-library: "An imported module is parsed" (`explicit-library`): an imported library
-/// module is parsed beside the member modules, and no other.
+/// standard-library: "Unreached modules are not parsed", compilation-and-abi: "A file that
+/// mentions no member depends on no member file", and build-cache: "Explaining a warm
+/// check", on a cache no workspace used before: a program reaches the library files that
+/// declare a name it mentions, and no other.
+#[test]
+fn unreached_modules_are_not_parsed() {
+    assert_eq!(
+        explain_alone("unreached", "fun main() {}\n"),
+        lines(&["checked main.prism"])
+    );
+    let printing = explain_alone("unreached_println", "fun main() { println(1) }\n");
+    assert!(
+        printing.contains(&"checked kotlin/io/Console.prism".to_string()),
+        "{:?}",
+        printing
+    );
+    assert_eq!(printing.last().unwrap(), "checked main.prism");
+    assert!(
+        !printing.iter().any(|line| line.contains(" androidx/")),
+        "{:?}",
+        printing
+    );
+}
+
+/// standard-library: "An imported module is parsed" (`explicit-library`, D13 of
+/// `packages-and-imports`): an import of a former module reaches the files that took it
+/// over, the files their mentions reach, and no other.
 #[test]
 fn an_imported_module_is_parsed() {
-    let base = unique_temp_dir("imported_module");
-    fs::write(
-        base.join("main.prism"),
+    let explained = explain_alone(
+        "imported_module",
         "import /prism/compose/runtime\n\nfun main() {}\n",
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-        .current_dir(&base)
-        .env("PRISM_CACHE", base.join("cache"))
-        .args(["check", "--explain-cache", "main.prism"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        all_explanation_lines(&output),
-        lines(&[
-            "checked prism/core.prism",
-            "checked prism/compose/runtime.prism",
-            "checked main.prism",
-        ])
     );
-    fs::remove_dir_all(&base).ok();
+    for file in [
+        "androidx/compose/runtime/Runtime.prism",
+        "androidx/compose/runtime/snapshots/SnapshotStateList.prism",
+        "main.prism",
+    ] {
+        assert!(
+            explained.contains(&format!("checked {}", file)),
+            "{} in {:?}",
+            file,
+            explained
+        );
+    }
+    assert!(
+        !explained
+            .iter()
+            .any(|line| line.contains("androidx/compose/ui")
+                || line.contains("androidx/compose/material3")),
+        "{:?}",
+        explained
+    );
 }
 
 /// build-cache: "Reordering imports changes only the key" (`explicit-library`, D9 and D14):
@@ -1261,77 +1316,61 @@ fn reordering_imports_changes_only_the_key() {
 }
 
 /// standard-library: "The composer module is not in the prelude" (`compose-runtime`): a file
-/// without imports never reaches `/prism/composer`, and one importing it does.
+/// without imports never reaches the composer protocol, and one importing its former module
+/// reaches the file that took it over.
 #[test]
 fn the_composer_module_is_not_in_the_prelude() {
-    let base = unique_temp_dir("composer_module");
-    let explain = |source: &str| {
-        fs::write(base.join("main.prism"), source).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-            .current_dir(&base)
-            .env("PRISM_CACHE", base.join("cache"))
-            .args(["check", "--explain-cache", "main.prism"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{:?}", output);
-        all_explanation_lines(&output).join("\n")
-    };
-    let without = explain("fun main() {}\n");
-    assert!(!without.contains("prism/composer.prism"), "{}", without);
-    let with = explain("import /prism/composer\n\nfun main() { invalidate(0) }\n");
-    assert!(with.contains("prism/composer.prism"), "{}", with);
-    fs::remove_dir_all(&base).ok();
+    let without = explain_alone("composer_module", "fun main() {}\n").join("\n");
+    assert!(
+        !without.contains("prism/compose/Composer.prism"),
+        "{}",
+        without
+    );
+    let with = explain_alone(
+        "composer_module_imported",
+        "import /prism/composer\n\nfun main() { invalidate(0) }\n",
+    )
+    .join("\n");
+    assert!(with.contains("prism/compose/Composer.prism"), "{}", with);
 }
 
 /// standard-library: "The UI modules are not in the prelude" (`ui-toolkit`,
-/// `explicit-library`): a file without imports reaches no module of `prism/compose/`, and one
-/// importing material3 reaches the four toolkit modules and the runtime module, which
-/// `/prism/compose/ui` imports for `currentComposer` (`compose-library-in-prism` D3), and not the
-/// composer protocol.
+/// `explicit-library`): a file without imports reaches no file under `androidx/`, and one
+/// importing the former material3 module reaches the file that took it over and the toolkit
+/// and runtime files it reaches, and not the composer protocol.
 #[test]
 fn the_ui_modules_are_not_in_the_prelude() {
-    let base = unique_temp_dir("ui_modules");
-    let explain = |source: &str| {
-        fs::write(base.join("main.prism"), source).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
-            .current_dir(&base)
-            .env("PRISM_CACHE", base.join("cache"))
-            .args(["check", "--explain-cache", "main.prism"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{:?}", output);
-        all_explanation_lines(&output)
-    };
-    let modules = |lines: &[String]| -> Vec<String> {
-        lines
-            .iter()
-            .filter_map(|line| line.split_once(' ').map(|(_, path)| path.to_string()))
-            .filter(|path| path.starts_with("prism/compose/"))
-            .collect()
-    };
-    let without = explain("fun main() {}\n");
-    assert!(modules(&without).is_empty(), "{:?}", without);
-    let with = explain("import /prism/compose/material3\n\nfun main() {}\n");
-    let mut reached = modules(&with);
-    reached.sort();
-    assert_eq!(
-        reached,
-        [
-            "prism/compose/foundation.prism",
-            "prism/compose/layout.prism",
-            "prism/compose/material3.prism",
-            "prism/compose/runtime.prism",
-            "prism/compose/ui.prism",
-        ]
+    let without = explain_alone("ui_modules", "fun main() {}\n");
+    assert!(
+        !without.iter().any(|line| line.contains(" androidx/")),
+        "{:?}",
+        without
     );
+    let with = explain_alone(
+        "ui_modules_imported",
+        "import /prism/compose/material3\n\nfun main() {}\n",
+    );
+    for file in [
+        "androidx/compose/material3/Material3.prism",
+        "androidx/compose/ui/node/Nodes.prism",
+        "androidx/compose/ui/Modifier.prism",
+        "androidx/compose/foundation/layout/Layout.prism",
+        "androidx/compose/runtime/Runtime.prism",
+    ] {
+        assert!(
+            with.contains(&format!("checked {}", file)),
+            "{} in {:?}",
+            file,
+            with
+        );
+    }
     assert!(
         !with
             .iter()
-            .any(|line| line.ends_with("prism/composer.prism")),
+            .any(|line| line.ends_with("prism/compose/Composer.prism")),
         "{:?}",
         with
     );
-    fs::remove_dir_all(&base).ok();
 }
 
 /// build-cache: "Library entries are shared between workspaces".
@@ -1359,28 +1398,29 @@ fn library_entries_are_shared_between_workspaces() {
             .unwrap();
         outputs.push(all_explanation_lines(&output));
     }
-    assert_eq!(
-        outputs[0],
-        lines(&[
-            "checked prism/core.prism",
-            "checked prism/collections.prism",
-            "checked prism/compose/runtime.prism",
-            "checked main.prism",
-            // `listOf` is a library generic (D10 of `vararg`), instantiated for the program.
-            "instantiate prism/collections::listOf<String>",
-        ])
-    );
-    assert_eq!(
-        outputs[1],
-        lines(&[
-            "reused prism/core.prism",
-            "reused prism/collections.prism",
-            "reused prism/compose/runtime.prism",
-            "checked main.prism",
-            // A check plans instances without caching their code.
-            "instantiate prism/collections::listOf<String>",
-        ])
-    );
+    // The files that took over the three former modules, in check order.
+    let library = [
+        "kotlin/Primitives.prism",
+        "kotlin/collections/List.prism",
+        "kotlin/collections/Collections.prism",
+        "prism/Equality.prism",
+        "androidx/compose/runtime/Runtime.prism",
+        "androidx/compose/runtime/snapshots/SnapshotStateList.prism",
+        "kotlin/io/Console.prism",
+    ];
+    let expected = |verb: &str| -> Vec<String> {
+        let mut expected: Vec<String> = library
+            .iter()
+            .map(|file| format!("{} {}", verb, file))
+            .collect();
+        expected.push("checked main.prism".to_string());
+        // `listOf` is a library generic (D10 of `vararg`), instantiated for the program; a
+        // check plans instances without caching their code.
+        expected.push("instantiate kotlin/collections/Collections::listOf<String>".to_string());
+        expected
+    };
+    assert_eq!(outputs[0], expected("checked"));
+    assert_eq!(outputs[1], expected("reused"));
     fs::remove_dir_all(&base).ok();
 }
 
@@ -2135,7 +2175,7 @@ fn list_of_instances_are_cached() {
         String::from_utf8_lossy(&output.stderr)
             .lines()
             .map(str::trim)
-            .filter(|line| line.contains("prism/collections::listOf"))
+            .filter(|line| line.contains("kotlin/collections/Collections::listOf"))
             .map(str::to_string)
             .collect()
     };
@@ -2144,8 +2184,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&first),
         lines(&[
-            "instantiate prism/collections::listOf<Int>",
-            "instantiate prism/collections::listOf<String>"
+            "instantiate kotlin/collections/Collections::listOf<Int>",
+            "instantiate kotlin/collections/Collections::listOf<String>"
         ])
     );
     let second = workspace.run(&["run", "--explain-cache", "main.prism"]);
@@ -2153,8 +2193,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&second),
         lines(&[
-            "reused instance prism/collections::listOf<Int>",
-            "reused instance prism/collections::listOf<String>"
+            "reused instance kotlin/collections/Collections::listOf<Int>",
+            "reused instance kotlin/collections/Collections::listOf<String>"
         ])
     );
 }

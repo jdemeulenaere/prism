@@ -1,5 +1,5 @@
-error[E4001]: unresolved symbol 'println'
+error[E4001]: unresolved symbol 'exitProcess'
   --> main.prism:3:14
-    3 | fun main() { println(1) }
+    3 | fun main() { exitProcess(1) }
       |              ^
-   = help: 'println' is declared by the library module '/prism/core': add 'import /prism/core'
+   = help: 'exitProcess' is declared in 'kotlin.system': add 'import kotlin.system.exitProcess'

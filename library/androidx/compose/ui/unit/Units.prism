@@ -1,0 +1,128 @@
+// Units and constraints, after Compose's `androidx.compose.ui.unit`: `Dp`, `TextUnit` and the
+// `Constraints` of a measurement.
+package androidx.compose.ui.unit
+
+// A size in whole logical pixels; negative values are unspecified where a size may be.
+public struct Dp : Copy { val value: Int }
+
+// The size that is not given.
+public struct Dps : Copy { val Unspecified: Dp }
+
+// `Dp.Unspecified`.
+public val Dp: Dps = Dps(Unspecified = Dp(-1))
+
+// `n` logical pixels, as `16.dp`.
+public val Int.dp: Dp get() = Dp(this)
+
+// A font size in whole logical pixels; negative values are unspecified.
+public struct TextUnit : Copy { val value: Int }
+
+// The font size that is not given.
+public struct TextUnits : Copy { val Unspecified: TextUnit }
+
+// `TextUnit.Unspecified`.
+public val TextUnit: TextUnits = TextUnits(Unspecified = TextUnit(-1))
+
+// A font size of `n` logical pixels, as `14.sp`.
+public val Int.sp: TextUnit get() = TextUnit(this)
+
+// Minimum and maximum widths and heights in logical pixels, which a parent gives a child it
+// measures; `Constraints.Infinity` is an unbounded maximum. Compose's `Constraints`.
+public struct Constraints : Copy {
+    val minWidth: Int
+    val maxWidth: Int
+    val minHeight: Int
+    val maxHeight: Int
+}
+
+// The constraints' companion: the unbounded maximum and the constraints' factories.
+public struct ConstraintsCompanion : Copy { val Infinity: Int }
+
+// `Constraints.Infinity`, `Int`'s largest value, and `Constraints.fixed(width, height)`.
+public val Constraints: ConstraintsCompanion = ConstraintsCompanion(Infinity = 9223372036854775807)
+
+// Exactly `width` × `height`.
+public fun ConstraintsCompanion.fixed(width: Int, height: Int): Constraints = Constraints(
+    width,
+    width,
+    height,
+    height,
+)
+
+// Exactly `width` wide, and from 0 to unbounded high.
+public fun ConstraintsCompanion.fixedWidth(width: Int): Constraints = Constraints(
+    width,
+    width,
+    0,
+    Infinity,
+)
+
+// Exactly `height` high, and from 0 to unbounded wide.
+public fun ConstraintsCompanion.fixedHeight(height: Int): Constraints = Constraints(
+    0,
+    Infinity,
+    height,
+    height,
+)
+
+// Whether the maximum width is bounded.
+public val Constraints.hasBoundedWidth: Bool get() = maxWidth != Constraints.Infinity
+
+// Whether the maximum height is bounded.
+public val Constraints.hasBoundedHeight: Bool get() = maxHeight != Constraints.Infinity
+
+// Whether only one width is allowed.
+public val Constraints.hasFixedWidth: Bool get() = maxWidth == minWidth
+
+// Whether only one height is allowed.
+public val Constraints.hasFixedHeight: Bool get() = maxHeight == minHeight
+
+// Whether only a size of no area is allowed.
+public val Constraints.isZero: Bool get() = maxWidth == 0 || maxHeight == 0
+
+// `value` clamped between `minimum` and `maximum`.
+private fun clamp(value: Int, minimum: Int, maximum: Int): Int = if (value < minimum) {
+    minimum
+} else if (value > maximum) {
+    maximum
+} else {
+    value
+}
+
+// `width` clamped into the width bounds.
+public fun Constraints.constrainWidth(width: Int): Int = clamp(width, minWidth, maxWidth)
+
+// `height` clamped into the height bounds.
+public fun Constraints.constrainHeight(height: Int): Int = clamp(height, minHeight, maxHeight)
+
+// `other` clamped into these constraints, bound by bound.
+public fun Constraints.constrain(other: Constraints): Constraints = Constraints(
+    clamp(other.minWidth, minWidth, maxWidth),
+    clamp(other.maxWidth, minWidth, maxWidth),
+    clamp(other.minHeight, minHeight, maxHeight),
+    clamp(other.maxHeight, minHeight, maxHeight),
+)
+
+// `maximum` plus `value`, at least 0, an unbounded maximum staying unbounded.
+private fun offsetMaximum(maximum: Int, value: Int): Int = if (maximum == Constraints.Infinity) {
+    maximum
+} else {
+    clamp(maximum + value, 0, Constraints.Infinity)
+}
+
+// The constraints with `horizontal` added to each width bound and `vertical` to each height
+// bound, at least 0, unbounded maximums staying unbounded.
+public fun Constraints.offset(horizontal: Int = 0, vertical: Int = 0): Constraints = Constraints(
+    clamp(minWidth + horizontal, 0, Constraints.Infinity),
+    offsetMaximum(maxWidth, horizontal),
+    clamp(minHeight + vertical, 0, Constraints.Infinity),
+    offsetMaximum(maxHeight, vertical),
+)
+
+// These constraints with the bounds given replaced.
+public fun Constraints.copy(
+    minWidth: Int = this.minWidth,
+    maxWidth: Int = this.maxWidth,
+    minHeight: Int = this.minHeight,
+    maxHeight: Int = this.maxHeight,
+): Constraints = Constraints(minWidth, maxWidth, minHeight, maxHeight)

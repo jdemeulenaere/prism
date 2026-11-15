@@ -26,9 +26,8 @@ pub use error::{
     closure_parameter_count_help, CaptureRefusal, HiddenFieldUse, MissingImplicitParameter,
     NoTextFormReason, TypeError,
 };
-pub use members::MemberScope;
 #[cfg(any(test, feature = "test-support"))]
-pub use members::{test_library_imports, test_members};
+pub use members::test_library_imports;
 pub use prism_typed_tree::TypedFile;
 pub use scope::{ImportLevel, Mutability, ScopeStack, Symbol, SymbolKind};
 pub use types::{

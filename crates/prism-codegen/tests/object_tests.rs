@@ -17,21 +17,14 @@ fn compile(source: &str) -> Program {
     Program::compile(&[file]).unwrap_or_else(|error| panic!("{}", error))
 }
 
-/// The program of `source` with the library's `/prism/core` and `/prism/collections`, for a
+/// The program of `source` with the library's member files and collections, for a
 /// source that calls `listOf`, a generic function of the library whose instances the program
 /// compiles from the library module's MIR.
 fn compile_with_collections(source: &str) -> Program {
-    let files = test_support::lower_files(&[
-        (
-            "prism/core",
-            include_str!("../../../library/prism/core.prism"),
-        ),
-        (
-            "prism/collections",
-            include_str!("../../../library/prism/collections.prism"),
-        ),
-        ("main", source),
-    ]);
+    let mut listed = test_support::bundled(prism_library::MEMBER_FILES);
+    listed.extend(test_support::bundled_module("prism/collections"));
+    listed.push(("main", source));
+    let files = test_support::lower_files(&listed);
     for file in &files {
         check_file(file).unwrap_or_else(|errors| panic!("not supported: {:?}", errors));
     }

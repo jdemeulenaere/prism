@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'dp' on type 'Int'
+  --> main.prism:5:16
+    5 | fun f(): Int = 4.dp.value
+      |                ^
+   = help: 'dp' is declared in 'androidx.compose.ui.unit': add 'import androidx.compose.ui.unit.dp'

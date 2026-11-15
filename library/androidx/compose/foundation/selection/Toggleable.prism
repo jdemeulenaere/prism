@@ -1,0 +1,26 @@
+// The toggle modifier, after Compose's `androidx.compose.foundation.selection`.
+package androidx.compose.foundation.selection
+
+import androidx.compose.foundation.roleCode
+import androidx.compose.ui.HandlerId
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.ModifierElement
+import androidx.compose.ui.append
+import androidx.compose.ui.node.prism_ui_register_toggle
+import androidx.compose.ui.semantics.Role
+
+// This chain followed by a toggle target over the bounds of the rest of the chain, calling
+// `onValueChange` with the opposite of `value` when it is enabled. Only while an app runs.
+public fun Modifier.toggleable(
+    value: Bool,
+    enabled: Bool = true,
+    role: Role? = null,
+    onValueChange: &(Bool) -> Unit,
+): Modifier = append(
+    ModifierElement.Toggleable(
+        HandlerId(prism_ui_register_toggle(onValueChange)),
+        value,
+        enabled,
+        roleCode(role),
+    ),
+)

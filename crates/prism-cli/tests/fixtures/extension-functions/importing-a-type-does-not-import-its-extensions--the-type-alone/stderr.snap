@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'value' on type 'MutableState<Int>'
+  --> main.prism:5:37
+    5 | fun f(s: &MutableState<Int>): Int = s.value
+      |                                     ^
+   = help: 'value' is declared in 'androidx.compose.runtime': add 'import androidx.compose.runtime.value'

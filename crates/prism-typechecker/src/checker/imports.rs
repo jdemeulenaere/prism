@@ -683,8 +683,9 @@ impl TypeChecker {
     }
 
     /// Adds the extension function or property `extension` of `module` to the level `level`,
-    /// keyed by `key`: a member of its receiver type when `/prism/core` declares it on a
-    /// built-in type (D3 of `core-library-in-prism`), an extension of that level otherwise.
+    /// keyed by `key`: a member of its receiver type when a member file declares it on a
+    /// built-in type (D3 of `core-library-in-prism`, D13 of `packages-and-imports`), whatever
+    /// the level, and an extension of that level otherwise.
     fn ingest_extension(
         &mut self,
         level: ImportLevel,
@@ -692,7 +693,9 @@ impl TypeChecker {
         key: (ReceiverKey, String),
         extension: Extension,
     ) {
-        if module == crate::intrinsics::MEMBER_MODULE && is_built_in_type(&extension.receiver) {
+        if crate::intrinsics::MEMBER_FILES.contains(&module)
+            && is_built_in_type(&extension.receiver)
+        {
             self.members.entry(key).or_insert(extension);
         } else {
             self.imported_extensions[level as usize]

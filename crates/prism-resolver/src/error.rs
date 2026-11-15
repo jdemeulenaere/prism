@@ -46,8 +46,9 @@ pub enum ResolveError {
     /// imports something other than a library module (D2 of `standard-library`). `reason`
     /// says which.
     LibraryImportNotFound { import_path: String, reason: String },
-    /// E1008: A workspace file declares the package `prism`, or one below it, which names the
-    /// bundled library (D2 of `standard-library`).
+    /// E1008: A workspace file declares a package under one of the reserved roots (`kotlin`,
+    /// `kotlinx`, `androidx`, `prism`), which name the bundled library (D2 of
+    /// `standard-library`, D13 of `packages-and-imports`).
     ReservedPackage { file: PathBuf, package: String },
     /// E1009: Two files of a package declare one name that is not private (D17 of
     /// `packages-and-imports`): a function, value or type, or an extension of one receiver
@@ -127,7 +128,7 @@ impl ResolveError {
                 "Rename one of the two, or make one private: the files of a package share its names.",
             ),
             ResolveError::ReservedPackage { .. } => {
-                Some("Rename the package: the root package 'prism' names the bundled library.")
+                Some("Rename the package: the root packages 'kotlin', 'kotlinx', 'androidx' and 'prism' name the bundled library.")
             }
             _ => None,
         }

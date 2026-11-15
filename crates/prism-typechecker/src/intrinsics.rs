@@ -16,7 +16,7 @@ use prism_typed_tree::BuiltinFunction;
 /// One intrinsic the compiler provides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Intrinsic {
-    /// The library module declaring it (`prism/core`).
+    /// The library file declaring it (`kotlin/io/Console`).
     pub module: &'static str,
     /// The receiver type constructor of an intrinsic extension (`Int`, `List`), `None` for a
     /// plain function.
@@ -30,11 +30,18 @@ pub struct Intrinsic {
     pub rule_typed: bool,
 }
 
-const CORE: &str = "prism/core";
+/// The member file of the number types, `Bool`, `Char` and `String`.
+const PRIMITIVES: &str = "kotlin/Primitives";
+/// The member file of `List<T>`.
+const LIST: &str = "kotlin/collections/List";
+const CONSOLE: &str = "kotlin/io/Console";
+const EQUALITY: &str = "prism/Equality";
 
-/// The member module (D3 of `core-library-in-prism`): every extension it declares on a built-in
-/// type, intrinsic or written in Prism, is a member of that type.
-pub(crate) const MEMBER_MODULE: &str = CORE;
+/// The member files (D13 of `packages-and-imports`, D3 of `core-library-in-prism`): every
+/// extension one declares on a built-in type, intrinsic or written in Prism, is a member of
+/// that type. `prism_library::MEMBER_FILES` lists the same files, which `library_tests.rs`
+/// checks.
+pub const MEMBER_FILES: &[&str] = &[PRIMITIVES, LIST];
 const COMPOSE_RUNTIME: &str = prism_typed_tree::COMPOSE_RUNTIME_MODULE;
 
 const fn entry(
@@ -57,10 +64,10 @@ const fn entry(
 
 /// Every intrinsic, in the order of the library's declarations.
 pub const CATALOG: &[Intrinsic] = &[
-    // `/prism/core`: `print` and `println` take any argument with a text form (D9), and
+    // `kotlin.io`: `print` and `println` take any argument with a text form (D9), and
     // `println` also none, until traits and overloading exist.
     entry(
-        CORE,
+        CONSOLE,
         None,
         "print",
         BuiltinFunction::Print,
@@ -68,7 +75,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CORE,
+        CONSOLE,
         None,
         "println",
         BuiltinFunction::PrintLine,
@@ -77,7 +84,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // Kotlin's conversions between the two number types (D15 of `layout-primitive`).
     entry(
-        CORE,
+        PRIMITIVES,
         Some("Int"),
         "toDouble",
         BuiltinFunction::IntToDouble,
@@ -85,7 +92,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        PRIMITIVES,
         Some("Double"),
         "toInt",
         BuiltinFunction::DoubleToInt,
@@ -94,7 +101,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // Equality through a type parameter, until traits exist (D5 of `library-state`).
     entry(
-        CORE,
+        EQUALITY,
         None,
         "structurallyEqual",
         BuiltinFunction::StructurallyEqual,
@@ -102,7 +109,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        PRIMITIVES,
         Some("String"),
         "length",
         BuiltinFunction::StringLength,
@@ -110,7 +117,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "size",
         BuiltinFunction::ListSize,
@@ -119,7 +126,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // `contains` and `indexOf` also need `==` on the element type at each call, until traits.
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "contains",
         BuiltinFunction::ListContains,
@@ -127,7 +134,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "indexOf",
         BuiltinFunction::ListIndexOf,
@@ -135,7 +142,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "add",
         BuiltinFunction::ListAdd,
@@ -143,7 +150,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "insert",
         BuiltinFunction::ListInsert,
@@ -151,7 +158,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "removeAt",
         BuiltinFunction::ListRemoveAt,
@@ -159,7 +166,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "removeLast",
         BuiltinFunction::ListRemoveLast,
@@ -167,7 +174,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "reverse",
         BuiltinFunction::ListReverse,
@@ -175,14 +182,15 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "clear",
         BuiltinFunction::ListClear,
         "public intrinsic mut fun <T> List<T>.clear(): Unit",
         false,
     ),
-    // `/prism/compose/runtime` (D15 of `compose-transform`, D11 of `compose-library-in-prism`):
+    // `androidx.compose.runtime` (D15 of `compose-transform`, D11 of
+    // `compose-library-in-prism`):
     // the compose transform lowers every call to the compose runtime's protocol. `remember`
     // also takes up to three keys before its calculation.
     entry(
@@ -338,7 +346,7 @@ mod tests {
     #[test]
     fn list_member_entries_match_the_built_in_signatures() {
         for builtin in BuiltinFunction::LIST_MEMBERS {
-            let entry = lookup(CORE, Some("List"), builtin.name()).expect("an entry");
+            let entry = lookup(LIST, Some("List"), builtin.name()).expect("an entry");
             assert_eq!(entry.builtin, builtin);
             let signature = builtin.list_member_signature().expect("a list member");
             let mode = match signature.mode.as_str() {

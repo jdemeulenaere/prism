@@ -1,0 +1,4 @@
+error[E4007]: 'NodeId' is internal to the bundled library: 'androidx/compose/ui/node/Nodes' declares it for the bundled library alone
+  --> main.prism:5:10
+    5 | fun f(n: NodeId) {}
+      |          ^

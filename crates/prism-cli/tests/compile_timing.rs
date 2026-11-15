@@ -665,7 +665,9 @@ fn many_adapters(n: usize) -> String {
     )
 }
 
-/// The toolkit modules a UI program imports (`ui-toolkit`).
+/// The toolkit modules a UI program imports (`ui-toolkit`), by the paths they had before the
+/// library moved to Compose's packages: `import /prism/compose/ui` still names the files that
+/// took the module over (D13 of `packages-and-imports`).
 const TOOLKIT: [&str; 4] = [
     "prism/compose/ui",
     "prism/compose/foundation",
@@ -1175,10 +1177,10 @@ fn library_calls(n: usize) -> String {
 }
 
 /// A small workspace file of the shape of `library_imports_cost_per_file`: calls of `println`,
-/// `listOf` and two helpers, after the imports of the two modules declaring them.
+/// `listOf` and two helpers, which the default imports bring, and of a member.
 fn library_file(i: usize) -> String {
     format!(
-        "import /prism/collections\nimport /prism/core\n\nfun f{i}(): Int {{\n    val xs = listOf({i}, 2)\n    println(xs.size)\n    return xs.map {{ x -> x * 2 }}.count {{ x -> x > {i} }}\n}}\n"
+        "fun f{i}(): Int {{\n    val xs = listOf({i}, 2)\n    println(xs.size)\n    return xs.map {{ x -> x * 2 }}.count {{ x -> x > {i} }}\n}}\n"
     )
 }
 
@@ -1692,7 +1694,12 @@ fn isa(extra: &[(&str, &str)]) -> cranelift_codegen::isa::OwnedTargetIsa {
 fn toolkit_abis() -> &'static [prism_abi::FileAbi] {
     static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
     ABIS.get_or_init(|| {
-        prism_cli::library_abis(&TOOLKIT).unwrap_or_else(|error| panic!("{}", error.render()))
+        let files: Vec<&str> = TOOLKIT
+            .iter()
+            .flat_map(|module| prism_library::legacy_module(module).expect("a former module"))
+            .copied()
+            .collect();
+        prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
     })
 }
 
@@ -2050,81 +2057,79 @@ fn every_stage_compiles_in_linear_time() {
         .unwrap();
 }
 
-/// D1, D2 and D14 of `explicit-library`: Phase 2 of `n` small workspace files, each importing
-/// `/prism/collections` and `/prism/core` and calling `println`, `listOf` and two helpers, as
-/// the driver checks them: each checker ingests its two imports' ABIs and shares the member
-/// scope built once. The time per file must stay flat as `n` grows (at 4,096 files within x1.2
-/// of 256 files', under `PRISM_ASSERT_TIMING=1`): a file pays for what it imports, never for
-/// the rest of the library. Beside it, the time per file of the member scope alone (a file
-/// importing nothing, calling members only).
+/// D12 and D18 of `packages-and-imports` (D14 of `explicit-library` before the default
+/// imports): Phase 2 of `n` small workspace files, each calling `println`, `listOf`, two
+/// helpers and a member with no import, as the driver checks them: each checker is given, of
+/// the library files of the default packages, the declarations of the names its file
+/// mentions. The time per file must stay flat as `n` grows (at 4,096 files within x1.2 of 256
+/// files', under `PRISM_ASSERT_TIMING=1`): a file pays for the names it mentions, never for
+/// the rest of the library. Beside it, the time per file of the members alone (a file calling
+/// members only, given the two member files' declarations of those names).
 fn library_imports_benchmark() {
-    let library = prism_library::Library::bundled();
-    let abis = |modules: &[&str]| -> Vec<prism_abi::FileAbi> {
-        modules
+    // The files of the default packages, as a program reaching them sees them.
+    let defaults = prism_cli::library_abis(&[
+        "kotlin/Primitives",
+        "kotlin/collections/Collections",
+        "kotlin/collections/List",
+        "kotlin/io/Console",
+    ])
+    .unwrap_or_else(|error| panic!("{}", error.render()));
+    // What the resolver gives a file's checker: per library file, the names of the file's
+    // mentions that it declares.
+    type Resolved = (prism_ast::SourceFile, Vec<(usize, Vec<String>)>);
+    let candidates = |source: &str| -> Resolved {
+        let outlined = prism_parser::parse_source_with_outline(source).unwrap();
+        let reached = defaults
             .iter()
-            .map(|module| {
-                let file =
-                    prism_parser::parse_source(&library.module(module).unwrap().source).unwrap();
-                let no_definition = |_: &str, _: &str| None;
-                prism_abi::FileAbi::extract_with_origin(
-                    &file,
-                    module,
-                    &prism_abi::no_imports,
-                    &no_definition,
-                    true,
-                )
-                .unwrap()
+            .enumerate()
+            .filter_map(|(index, abi)| {
+                let names: Vec<String> = outlined
+                    .mentions
+                    .iter()
+                    .filter(|name| abi.symbols_named(name).next().is_some())
+                    .cloned()
+                    .collect();
+                (!names.is_empty()).then_some((index, names))
             })
-            .collect()
+            .collect();
+        (outlined.file, reached)
     };
-    let imported = abis(&["prism/collections", "prism/core"]);
-    let member_abis = abis(prism_library::MEMBER_MODULES);
-    let (members, build_time) = timed(|| {
-        std::sync::Arc::new(prism_typechecker::MemberScope::from_abis(
-            &member_abis.iter().collect::<Vec<_>>(),
-        ))
-    });
-    println!(
-        "member scope built once in {:.3} ms",
-        milliseconds(build_time)
-    );
     println!(
         "  {:<12} {:>14} {:>14} {:>18}",
-        "files", "imports ms", "us per file", "members only us"
+        "files", "defaults ms", "us per file", "members only us"
     );
     let mut per_file = Vec::new();
     for files in [256, 1024, 4096] {
-        let parsed: Vec<_> = (0..files)
-            .map(|i| prism_parser::parse_source(&library_file(i)).unwrap())
-            .collect();
+        let parsed: Vec<_> = (0..files).map(|i| candidates(&library_file(i))).collect();
         let members_only: Vec<_> = (0..files)
             .map(|i| {
-                prism_parser::parse_source(&format!(
+                candidates(&format!(
                     "fun f{i}(xs: &List<Int>): Int = xs.size + {i}.toString().length\n"
                 ))
-                .unwrap()
             })
             .collect();
-        let check_all = |files: &[prism_ast::SourceFile], import: bool| {
+        let check_all = |files: &[Resolved]| {
             let start = Instant::now();
-            for (i, file) in files.iter().enumerate() {
-                let mut checker = prism_typechecker::TypeChecker::new(None, format!("f{}", i))
-                    .with_members(std::sync::Arc::clone(&members));
-                if import {
-                    for abi in &imported {
-                        checker.ingest_file_abi(abi);
-                    }
+            for (i, (file, reached)) in files.iter().enumerate() {
+                let mut checker = prism_typechecker::TypeChecker::new(None, format!("f{}", i));
+                for (index, names) in reached {
+                    let names: Vec<(&str, &str)> = names
+                        .iter()
+                        .map(|name| (name.as_str(), name.as_str()))
+                        .collect();
+                    checker.ingest_candidates(
+                        prism_typechecker::ImportLevel::Default,
+                        &defaults[*index],
+                        &names,
+                    );
                 }
                 checker.check_module(file);
                 assert!(checker.errors.is_empty(), "{:?}", checker.errors);
             }
             start.elapsed()
         };
-        let with_imports = (0..5).map(|_| check_all(&parsed, true)).min().unwrap();
-        let alone = (0..5)
-            .map(|_| check_all(&members_only, false))
-            .min()
-            .unwrap();
+        let with_imports = (0..5).map(|_| check_all(&parsed)).min().unwrap();
+        let alone = (0..5).map(|_| check_all(&members_only)).min().unwrap();
         let micros = with_imports.as_secs_f64() * 1e6 / files as f64;
         println!(
             "  {:<12} {:>14.1} {:>14.2} {:>18.2}",
@@ -2139,7 +2144,7 @@ fn library_imports_benchmark() {
         let (first, last) = (per_file[0], per_file[per_file.len() - 1]);
         assert!(
             last <= 1.2 * first,
-            "the cost of library imports per file grows: {:.2} us at 256 files, {:.2} us at 4096",
+            "the cost of default imports per file grows: {:.2} us at 256 files, {:.2} us at 4096",
             first,
             last
         );

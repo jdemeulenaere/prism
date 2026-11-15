@@ -510,12 +510,15 @@ fn run_abi(path: &str) {
         .as_ref()
         .map(|p| format!("{}/{}", p.package_string().replace('.', "/"), stem))
         .unwrap_or_else(|| stem.to_string());
-    // A file of the root package `prism` is shown as a library module, which may declare
-    // external and intrinsic declarations (D12 of `standard-library`).
-    let in_library = ast
-        .package
-        .as_ref()
-        .is_some_and(|package| package.path.first().map(String::as_str) == Some("prism"));
+    // A file of a package under a reserved root (`kotlin`, `androidx`, `prism`) is shown as a
+    // library file, which may declare external and intrinsic declarations (D12 of
+    // `standard-library`, D13 of `packages-and-imports`).
+    let in_library = ast.package.as_ref().is_some_and(|package| {
+        package
+            .path
+            .first()
+            .is_some_and(|root| prism_library::is_reserved_root(root))
+    });
     // A file of a workspace is shown as a check of its program extracts it: its type names
     // bound through its scope, with the definitions its exports reach in other files (D7 of
     // `packages-and-imports`). A source of the library, or a file whose program does not

@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+fun listOf(n: Int): Int = n
+
+fun f(): Int = listOf(3)
+
+fun main() {
+    println(f())
+}

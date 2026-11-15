@@ -13,7 +13,7 @@ fun main::f(): Int @4:1
     storage_live _2 @5:21
     _2 = call builtin varargList<Int>(const 1, const 2) -> bb1 @5:21
   bb1:
-    _1 = call prism/collections::listOf<Int>(move _2) -> bb2 @5:14
+    _1 = call kotlin/collections/Collections::listOf<Int>(move _2) -> bb2 @5:14
   bb2:
     storage_dead _2 @5:5
     storage_live _3 @6:5
@@ -26,7 +26,7 @@ fun main::f(): Int @4:1
     storage_live _5 @7:9
     storage_live _6 @7:9
     _6 = &_1 (receiver) @7:9
-    _5 = call prism/core::List<T>.isNotEmpty<Int>(move _6) -> bb4 @7:9
+    _5 = call kotlin/collections/List::List<T>.isNotEmpty<Int>(move _6) -> bb4 @7:9
   bb4:
     storage_dead _6 @7:9
     switch move _5 [0 -> bb6, otherwise -> bb5] @7:9

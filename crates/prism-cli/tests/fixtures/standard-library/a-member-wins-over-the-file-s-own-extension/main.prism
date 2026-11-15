@@ -1,0 +1,7 @@
+// expect: E4010
+// run: 1
+fun <T> List<T>.isEmpty(): Bool = true
+
+fun main() {
+    println(listOf(1).isEmpty())
+}

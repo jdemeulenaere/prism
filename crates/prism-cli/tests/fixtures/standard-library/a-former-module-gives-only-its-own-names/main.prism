@@ -1,0 +1,7 @@
+// expect: E4006
+// run: 1
+import /prism/compose/material3
+
+fun f(): Int = 4.dp.value
+
+fun main() {}

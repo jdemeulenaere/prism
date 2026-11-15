@@ -90,8 +90,6 @@ pub struct CheckInputs<'a> {
     /// The files of the file's root-anchored and sibling imports, in import order: module path
     /// and ABI hash.
     pub path_imports: Vec<(&'a str, ContentHash)>,
-    /// The ABI hashes of the member modules a workspace file sees without an import.
-    pub members: Vec<ContentHash>,
 }
 
 /// The keys of build cache entries for one compiler (D3 and D8 of `instance-cache`), apart from
@@ -141,10 +139,6 @@ impl CacheKeys {
         hasher.write_u64(inputs.path_imports.len() as u64);
         for (unit, hash) in &inputs.path_imports {
             hasher.write_str(unit);
-            hasher.write_hash(hash);
-        }
-        hasher.write_u64(inputs.members.len() as u64);
-        for hash in &inputs.members {
             hasher.write_hash(hash);
         }
         hasher.finish()
@@ -873,8 +867,6 @@ mod tests {
         let mut two = resolved.clone();
         let again = two.names[0].1[0].clone();
         two.names[0].1.push(again);
-        let mut member = resolved.clone();
-        member.members.push(ContentHash([1; 32]));
         for other in [
             CheckInputs::default(),
             named("other", 2, "app/util", "helper", 1),
@@ -884,7 +876,6 @@ mod tests {
             named("helper", 2, "app/util", "helper", 2),
             library,
             two,
-            member,
         ] {
             assert_ne!(key, cache.check_key("app/main", "a", &other));
         }
