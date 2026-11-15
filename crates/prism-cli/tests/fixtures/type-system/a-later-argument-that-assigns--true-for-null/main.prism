@@ -1,0 +1,16 @@
+// expect: E4004
+// library: lib
+import /prism/test
+
+fun take(n: Int): Int = n
+
+fun clear(n: &mut Int?): Int {
+    *n = null
+    return 0
+}
+
+fun g(a: Int?): Int {
+    var n = a
+    if (isAbsent(n, clear(&mut n))) return 0
+    return take(n)
+}

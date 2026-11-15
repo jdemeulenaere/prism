@@ -1,0 +1,11 @@
+// expect: ok
+// library: lib
+import /prism/test
+
+fun take(n: Int): Int = n
+
+fun h(a: Int?, k: Int): Int {
+    var n = a
+    requireValue(n, k)
+    return take(n)
+}

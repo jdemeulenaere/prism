@@ -113,16 +113,25 @@ impl TypeChecker {
             return;
         };
         let (argument, is_condition) = (*argument, *parameter == Type::Bool);
+        // What a value says is observed here, after the call's other arguments ran: one of
+        // them that may assign leaves nothing to say of the first, which was read before it.
+        // A condition's lists were observed where it was evaluated (D19).
+        let read_last = built.arguments[index + 1..]
+            .iter()
+            .all(|later| match later {
+                Argument::Written(later) => self.assigns_nothing(*later),
+                Argument::Default(_) => true,
+            });
         if annotations.asserts {
             if is_condition {
                 let implications = self.builder.flow.take_condition(argument);
                 self.builder.flow.assume(&implications.when_true);
-            } else {
+            } else if read_last {
                 let proved = self.non_null_facts(argument);
                 self.builder.flow.assume(&proved);
             }
         }
-        if annotations.true_for_null {
+        if annotations.true_for_null && read_last {
             let when_false = self.non_null_facts(argument);
             self.builder.flow.set_condition(
                 call,
@@ -131,6 +140,34 @@ impl TypeChecker {
                     when_false,
                 },
             );
+        }
+    }
+
+    /// Whether evaluating the node `id`, and what a callee may do with its value, assigns
+    /// nothing: a literal, a lambda (which runs later, and whose assignments make their
+    /// bindings impossible to narrow anyway), or a place read, copied, moved or lent shared.
+    fn assigns_nothing(&self, id: ExpressionId) -> bool {
+        let mut current = id;
+        loop {
+            current = match self.builder.kind(current) {
+                ExpressionKind::Literal(_)
+                | ExpressionKind::Closure { .. }
+                | ExpressionKind::Local(_)
+                | ExpressionKind::TopLevelValue(_) => return true,
+                ExpressionKind::Field { base: next, .. }
+                | ExpressionKind::Deref { pointer: next }
+                | ExpressionKind::SmartCast { place: next }
+                | ExpressionKind::Move { place: next }
+                | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Coerce { value: next, .. }
+                | ExpressionKind::Temporary { value: next }
+                | ExpressionKind::Borrow {
+                    mutable: false,
+                    place: next,
+                    ..
+                } => *next,
+                _ => return false,
+            };
         }
     }
 

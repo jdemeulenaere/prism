@@ -1,0 +1,17 @@
+// expect: E4004
+// library: lib
+import /prism/test
+
+fun take(n: Int): Int = n
+
+fun clear(n: &mut Int?): Int {
+    *n = null
+    return 0
+}
+
+// The second argument runs after `n` was read for the first: the call proves nothing of `n`.
+fun f(a: Int?): Int {
+    var n = a
+    requireValue(n, clear(&mut n))
+    return take(n)
+}

@@ -397,6 +397,8 @@ D2 gives a local the fact that it is not `null` when its declaration writes a nu
 
 D4 costs two scopes per branch: a push, a pop and a union-find node each, in every body, although most bodies of a UI program test nothing. Until the first path gets its id (`is_idle`), `open`, `enter_loop` and `enter_lambda` push one small entry on a `Pending` stack and `close` pops it, returning a branch token with no scope; the exit flag is the only thing recorded. The first `intern_local` or `intern_value` opens the pending entries for real, in order (`materialize`), and a join that meets a token made while idle treats it as a scope that learned and assigned nothing. Without it `sequential-ifs` took 4.0 ms at 4,096 (3.6 before the pass, 3.8 with it), and the control shapes 1% to 3% more than they do.
 
+At review the body's own scope joined the pending ones (it is opened with the first path, so an idle body allocates nothing for the pass), and `p ?: e` with a literal or a name for `e` gives `p` no path, so the commonest use of a nullable in UI code leaves its body idle (D31 has the figures).
+
 - *Compile time:* one vector push and pop per branch while idle; the pending entries are opened once, in time proportional to the nesting depth at the first test.
 - *Rejected:* a pre-scan of each body for tests (a second walk of every body, to save one of the few that test); making every scope lazy (each read would have to ask whether its scope exists).
 
@@ -447,6 +449,8 @@ Three holes in D9, each of which read a `null`:
 
 - *Compile time:* one more scope per guard and per pattern after a branch's first; the subject's facts are computed once instead of once per branch.
 
+A call of a fact function (D11) had the same shape as the third hole: what its first argument proves was observed once the call was built, after its other arguments ran. `requireValue(n, clear(&mut n))`, for a library function taking the value and one more argument, left `n` non-null. No such function exists yet, so nothing was reachable; `learn_from_fact_call` now says nothing of a value argument unless every argument after it is a literal, a lambda or a place read (`assigns_nothing`). A condition's lists were already stamped where the condition was evaluated.
+
 ### D28. A narrowed value taken apart moves through a temporary (added at review)
 
 `val (name, nick) = u` and `when (u) { User(val a, val b) -> … }` on a narrowed `u` panicked in MIR lowering (`a value taken apart is a whole local`): the place is the local's payload. `take_apart` moves such a place into a temporary first, as it does the payload a non-null pattern matched, and `declare_branch_locals` plans the temporary when the subject's place is not a whole local.
@@ -474,11 +478,35 @@ What still differs from Kotlin is listed below (6 to 8).
 
 ### D30. The pass is also tested through the checker (added at review)
 
-The differential test of D13 drives `FlowFacts` as the checker does, by hand, so it could not see D25 or D27: both were errors of the checker's calls, not of the pass. `checker/tests.rs` now has `generated_programs_never_read_null`: a seeded generator of real source (the constructs of D13's generator, and those the review found: `when` with a subject, guards, several patterns per branch, assignments whose value assigns, compound assignments, safe calls, `?:`), checked by the type checker, then run by an interpreter of the same tree that knows which reads the checker accepted: a read accepted at a non-null type that meets `null` fails the test.
+The differential test of D13 drives `FlowFacts` as the checker does, by hand, so it could not see D25 or D27: both were errors of the checker's calls, not of the pass. `crates/prism-typechecker/tests/smart_cast_programs.rs` has `generated_programs_never_read_null`: a seeded generator of real source (the constructs of D13's generator, and those the review found holes in: a `when` with a subject, guards, several patterns or conditions per branch, assignments and compound assignments whose value assigns their target's binding, lambdas stored and called later, `?:` with an exit, facts handed on by an assignment), parsed and checked by the type checker, then run forty times on random values by an interpreter of the same program that knows which reads the checker accepted. A read accepted at a non-null type that meets `null` fails the test. In a debug build each of these bodies also runs the scopes against the copied maps.
+
+- `cargo test` runs 1,500 programs in about 3 s. The ignored test runs 58,500: 38,508 of them are run (the others hold an `E4040` on a statement that also writes, which cannot be taken out of the program), 686,069 reads of which the checker accepts 114,944, 1,540,320 runs, and no accepted read meets `null`; in a debug build the two implementations of the pass agree on every one (2026-11-15, 25 s in release, 111 s in debug).
+- The test finds what the review found by hand: without the recheck of an assignment's target (D25) it fails at seed 2, and with a guard's writes hidden from the branches after it (D27) at seed 34.
+- It also found that its own oracle was wrong once: a compound assignment whose smart cast is `E4040` still leaves its target narrowed for the reads after it, since the checker reports the cast and goes on. The program is rejected, so nothing reads `null`; the test sets such programs aside.
 
 ### D31. Timings at review (added at review)
 
-See the tables under "As reviewed" in D13's section.
+Measured on 2026-11-15 between 09:13 and 09:18, when the machine was quiet (load average 1.5 to 6; it was 15 to 45 for most of the review, when two runs of the same shape differed by 30%). `type` stage, ms, the harness's best of its runs, two or three runs each. The control shapes are the three shapes with every nullable removed, as the implementer's were; "off" is a build in which every entry point of the pass returns at once. Neither is committed.
+
+| Shape | 256 (30) | 1,024 (60) | 4,096 (120) |
+|---|---|---|---|
+| `smart-cast-paths` | 3.4–3.5 | 13.7–14.1 | 60.2–60.6 |
+| `control-paths` | 3.0–3.1 | 11.9–12.2 | 51.5–52.7 |
+| `control-paths`, pass off | 3.1 | 12.3–12.5 | 53.2–54.3 |
+| `smart-cast-nesting` | 21.4 | 43.0 | 89.3 |
+| `control-nesting` | 19.3–19.7 | 38.2–39.6 | 75.8–76.2 |
+| `control-nesting`, pass off | 18.7–19.1 | 38.1–38.2 | 75.0–76.0 |
+| `smart-cast-assignments` | 3.8 | 17.2–17.3 | 87.7–88.7 |
+| `control-assignments` | 3.1–3.2 | 14.4–14.9 | 72.6–75.3 |
+| `control-assignments`, pass off | 3.1 | 14.5–14.6 | 72.4–72.7 |
+| `sequential-ifs`, pass on and off | 0.3 | 1.1 | 3.7–3.8 |
+
+- **Facts cost 10% to 19%** of the `type` stage on bodies that are nothing but tests: 10% to 17% on `smart-cast-paths`, 9% to 18% on `smart-cast-nesting`, 16% to 19% on `smart-cast-assignments`. The review's fixes changed none of the three (the implementer's figures were 3.1–3.2 / 12.4–12.5 / 54.5–54.7, 21.8 / 42.8 / 91.9–95.9 and 3.8–3.9 / 17.2–17.5 / 85.9–87.2; `smart-cast-paths` is 10% slower here on every size, the control shape included, so it is the machine or the checker's other changes).
+- **A body that tests nothing pays nothing that can be measured.** With the pass on and off the control shapes are within 3% of each other in both directions. The 3% to 7% the implementer reported compared two commits, with other changes of the checker between them. The review still removed what such a body did for the pass: the body's own scope is opened with the first path (`FlowFacts::unopened`), so a body that tests nothing allocates nothing for the pass (six allocations before); on 32,768 three-statement functions the difference is under 2%.
+- **A fallback for `null` no longer starts the pass.** `x ?: "none"` gave `x` a path, for the fact it would leave if its right side never returned, and every branch after it then opened real scopes: 12% on a body of `val v = p ?: 1` followed by two `if`s (13.8 ms against 12.3 for the same body without `?:`, at 4,096). A right side that is a literal or a name returns, so nothing is observed for it (12.7 ms).
+- **The growth of `smart-cast-assignments` is the checker's own, and it is not a super-linear step.** `control-assignments` grows x4.6 to x4.7 then x4.9 to x5.1 per x4 with no nullable in it and with the pass off. Its five kinds of statement measured alone each grow x3.9 to x4.4 (declarations 0.5 / 2.0 / 8.0, guards 0.9 / 3.4 / 13.4, nested `if`s 1.2 / 5.3 / 23.2, loops 1.1 / 4.5 / 18.6, lambdas 1.1 / 4.3 / 18.9), and the same body at 4,096, 16,384 and 65,536 locals takes 72.9, 312.2 and 1,349.1 ms: x4.28 then x4.32. A quadratic term large enough to show at 4,096 would dominate at 65,536. What grows is the cost per local, 12.1 µs at 256, 17.7 µs at 4,096 and 20.6 µs at 65,536, most of it where the body's trees outgrow the caches. A profile at 32,768 locals shows no hot spot: 60% in the checking walk, 24% in the durability walk and 17% in the capture graph, each a walk of the body. `ROADMAP.md` asks whether the durability walk can skip a body that reaches no composable.
+
+The whole timing suite with `PRISM_ASSERT_TIMING=1` could not be run on a quiet machine during the review (see the report); the three shapes of this change were run alone.
 
 ## Where this differs from Kotlin
 

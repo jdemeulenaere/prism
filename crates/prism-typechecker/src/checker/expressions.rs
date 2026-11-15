@@ -912,8 +912,15 @@ impl TypeChecker {
                 };
                 // The right side runs only when the left one is `null`. When it never returns,
                 // the left side was not `null` after the expression (D8 of `smart-casts`); what
-                // that proves is observed before the right side runs.
-                let proved = if left_is_nullable {
+                // that proves is observed before the right side runs. A fallback that is a
+                // literal or a name returns: nothing is observed for it, so that a body whose
+                // only use of a nullable is `x ?: "none"` gives no path an id and stays idle
+                // (D23).
+                let returns = matches!(
+                    right.kind,
+                    ExprKind::Literal(_) | ExprKind::Ident(_) | ExprKind::This
+                );
+                let proved = if left_is_nullable && !returns {
                     self.non_null_facts(left_id)
                 } else {
                     FactList::default()

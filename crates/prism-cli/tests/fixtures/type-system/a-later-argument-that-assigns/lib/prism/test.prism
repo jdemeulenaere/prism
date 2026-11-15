@@ -1,0 +1,4 @@
+package prism
+
+@Asserts
+public fun requireValue(value: Int?, other: Int): Unit {}

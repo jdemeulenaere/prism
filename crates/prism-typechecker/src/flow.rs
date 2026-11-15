@@ -350,7 +350,7 @@ struct Scoped {
 
 impl Scoped {
     fn new() -> Self {
-        let mut scoped = Scoped {
+        Scoped {
             parent: Vec::new(),
             size: Vec::new(),
             state: Vec::new(),
@@ -370,9 +370,7 @@ impl Scoped {
             joins: 0,
             results: Vec::new(),
             scratch_roots: Vec::new(),
-        };
-        scoped.open();
-        scoped
+        }
     }
 
     // Scopes.
@@ -1123,7 +1121,7 @@ struct Reference {
 impl Reference {
     fn new() -> Self {
         Reference {
-            frames: vec![Frame::default()],
+            frames: Vec::new(),
             loops: Vec::new(),
             lambda_depth: 0,
             next: 0,
@@ -1407,6 +1405,10 @@ pub(crate) struct FlowFacts {
     lambda_assigned: HashMap<LocalId, Span>,
     /// The scopes, loops and lambdas opened while the body is idle, outermost first.
     pending: Vec<Pending>,
+    /// The body's own scope while it is not opened, with whether its end cannot be reached:
+    /// a body that tests nothing never opens it, so the pass allocates nothing for it (D23).
+    /// `None` once the first path has its id.
+    unopened: Option<bool>,
 }
 
 impl Default for FlowFacts {
@@ -1433,6 +1435,7 @@ impl FlowFacts {
             last_read: None,
             lambda_assigned: HashMap::new(),
             pending: Vec::new(),
+            unopened: Some(false),
         }
     }
 
@@ -1661,6 +1664,15 @@ impl FlowFacts {
     /// Opens for real what was opened while the body was idle, before the first path gets
     /// its id.
     fn materialize(&mut self) {
+        if let Some(exits) = self.unopened.take() {
+            self.scoped.open();
+            if let Some(reference) = &mut self.reference {
+                reference.frames.push(Frame::default());
+            }
+            if exits {
+                self.mark_scope_exit();
+            }
+        }
         if self.pending.is_empty() {
             return;
         }
@@ -1861,6 +1873,10 @@ impl FlowFacts {
                 Pending::Lambda => return,
                 Pending::Loop => {}
             }
+        }
+        if let Some(exits) = &mut self.unopened {
+            *exits = true;
+            return;
         }
         self.mark_scope_exit();
     }
@@ -2086,7 +2102,7 @@ impl FlowFacts {
     /// Whether the body's own scope alone is open, as it must be when the body ends.
     pub(crate) fn is_balanced(&self) -> bool {
         self.pending.is_empty()
-            && self.scoped.open.len() == 1
+            && (self.unopened.is_some() || self.scoped.open.len() == 1)
             && self.scoped.loops.is_empty()
             && self.scoped.lambda_depth == 0
     }

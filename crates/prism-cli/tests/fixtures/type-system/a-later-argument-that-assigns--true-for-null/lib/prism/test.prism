@@ -1,0 +1,4 @@
+package prism
+
+@TrueForNull
+public fun isAbsent(value: Int?, other: Int): Boolean = true

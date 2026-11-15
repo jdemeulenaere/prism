@@ -297,11 +297,15 @@ A local that a lambda assigns MUST never be narrowed: a read of it that a fact n
 - **THEN** the type checker emits `E4006` for `s.length`
 
 ### Requirement: Functions Annotated With Facts
-A call of a function annotated `@Asserts` (`standard-library`) MUST, once it has returned, give what its first argument gives when true when that parameter is a `Boolean`, and make its first argument non-null when the parameter is a nullable or a reference to one. A call of a function annotated `@TrueForNull` MUST give, when false, that its first argument is non-null.
+A call of a function annotated `@Asserts` (`standard-library`) MUST, once it has returned, give what its first argument gives when true when that parameter is a `Boolean`, and make its first argument non-null when the parameter is a nullable or a reference to one. A call of a function annotated `@TrueForNull` MUST give, when false, that its first argument is non-null. A call whose later arguments may assign MUST say nothing of a first argument that is a value.
 
 #### Scenario: Asserting a condition and a value
 - **WHEN** a library test module `/prism/test` declares `@Asserts public fun require(value: Boolean): Unit {}` and `@Asserts public fun <T> requireNotNull(value: &T?): Unit {}`, and a workspace file importing it declares `fun f(a: String?, b: String?): Int { require(a != null); requireNotNull(b); return a.length + b.length }`
 - **THEN** the file typechecks
+
+#### Scenario: A later argument that assigns
+- **WHEN** a library test module declares `@Asserts public fun requireValue(value: Int?, other: Int): Unit {}`, and a workspace file declares `fun clear(n: &mut Int?): Int { *n = null; return 0 }`, `fun take(n: Int): Int = n` and `fun f(a: Int?): Int { var n = a; requireValue(n, clear(&mut n)); return take(n) }`
+- **THEN** the type checker emits `E4004` for `n` in `take(n)`: `n` was read for the first argument before the second assigned it, while `requireValue(n, k)` with a parameter `k` leaves `n` non-null
 
 #### Scenario: A test that is true for null
 - **WHEN** that module declares `@TrueForNull public fun isNullOrEmpty(value: &String?): Boolean = true`, and a workspace file declares `fun f(s: String?): Int = if (isNullOrEmpty(s)) 0 else s.length` and `fun g(s: String?): Int = if (!isNullOrEmpty(s)) s.length else 0`
