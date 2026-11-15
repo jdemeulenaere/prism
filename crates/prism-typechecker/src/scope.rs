@@ -1157,12 +1157,12 @@ mod tests {
         env.define_function(overload("once", vec![Type::Int]))
             .unwrap();
         assert!(!env.is_overloaded("once"));
-        env.define_function(overload("area", vec![Type::Float]))
+        env.define_function(overload("area", vec![Type::Double]))
             .unwrap();
-        env.define_function(overload("area", vec![Type::Float, Type::Float]))
+        env.define_function(overload("area", vec![Type::Double, Type::Double]))
             .unwrap();
         let duplicate = env
-            .define_function(overload("area", vec![Type::Float]))
+            .define_function(overload("area", vec![Type::Double]))
             .unwrap_err();
         assert_eq!(duplicate.code(), "E4010");
         assert!(
@@ -1239,8 +1239,8 @@ mod tests {
         env.define_function(overload("helper", vec![Type::String]))
             .unwrap();
         env.define_import("a/lib", overload("helper", vec![Type::Int]));
-        env.define_import("a/lib", overload("helper", vec![Type::Float]));
-        env.define_import("a/lib", overload("helper", vec![Type::Float]));
+        env.define_import("a/lib", overload("helper", vec![Type::Double]));
+        env.define_import("a/lib", overload("helper", vec![Type::Double]));
         env.define_import("b/lib", overload("helper", vec![Type::Int]));
         let levels: Vec<(u8, Option<&str>)> = env
             .callables("helper")

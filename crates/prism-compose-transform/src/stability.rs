@@ -102,7 +102,7 @@ mod tests {
         };
         let keepable = [
             Type::Int,
-            Type::Float,
+            Type::Double,
             Type::Bool,
             Type::Char,
             Type::Int.nullable(),

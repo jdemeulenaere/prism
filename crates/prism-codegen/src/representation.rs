@@ -62,7 +62,7 @@ pub fn is_pointer(ty: &Type) -> bool {
 pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
     match ty {
         Type::Int => Some(types::I64),
-        Type::Float => Some(types::F64),
+        Type::Double => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),
         Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => Some(pointer),
@@ -177,7 +177,7 @@ mod tests {
             inner: Box::new(inner),
         };
         assert_eq!(machine_type(&Type::Int, pointer), Some(types::I64));
-        assert_eq!(machine_type(&Type::Float, pointer), Some(types::F64));
+        assert_eq!(machine_type(&Type::Double, pointer), Some(types::F64));
         assert_eq!(machine_type(&Type::Bool, pointer), Some(types::I8));
         assert_eq!(machine_type(&Type::Char, pointer), Some(types::I32));
         assert_eq!(machine_type(&reference(Type::Int), pointer), Some(pointer));

@@ -765,7 +765,7 @@ impl TypeChecker {
         let clash = match (f.name.as_str(), receiver_ty) {
             (
                 "plus" | "minus" | "times" | "div" | "rem",
-                Type::Int | Type::Float | Type::String,
+                Type::Int | Type::Double | Type::String,
             ) => {
                 parameters.len() == 1 && {
                     let op = match f.name.as_str() {
@@ -779,8 +779,8 @@ impl TypeChecker {
                         .is_some()
                 }
             }
-            ("unaryMinus", Type::Int | Type::Float) | ("not", Type::Bool) => parameters.is_empty(),
-            ("compareTo", Type::Int | Type::Float | Type::Char) => {
+            ("unaryMinus", Type::Int | Type::Double) | ("not", Type::Bool) => parameters.is_empty(),
+            ("compareTo", Type::Int | Type::Double | Type::Char) => {
                 parameters.len() == 1 && &operand(&parameters[0]) == receiver_ty
             }
             ("get" | "set" | "iterator" | "hasNext" | "next" | "contains", Type::List(_)) => true,

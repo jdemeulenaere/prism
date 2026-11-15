@@ -340,7 +340,7 @@ impl Printer<'_> {
     fn constant(&self, constant: &Constant) -> String {
         match constant {
             Constant::Int(v) => v.to_string(),
-            Constant::Float(v) => format!("{:?}", v),
+            Constant::Double(v) => format!("{:?}", v),
             Constant::Bool(v) => v.to_string(),
             Constant::Char(v) => format!("{:?}", v),
             Constant::String(v) => format!("{:?}", v),

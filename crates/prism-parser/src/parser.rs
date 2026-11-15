@@ -2701,7 +2701,7 @@ impl Parser {
     fn parse_prefix(&mut self) -> Result<Expr, ParseError> {
         match self.peek_kind() {
             TokenKind::Int(_)
-            | TokenKind::Float(_)
+            | TokenKind::Double(_)
             | TokenKind::String(_)
             | TokenKind::Char(_)
             | TokenKind::True
@@ -2806,7 +2806,7 @@ impl Parser {
                     ))
                 }
             },
-            TokenKind::Float(v) => ExprKind::Literal(Literal::Float(v)),
+            TokenKind::Double(v) => ExprKind::Literal(Literal::Double(v)),
             TokenKind::String(s) => ExprKind::Literal(Literal::String(s)),
             TokenKind::Char(c) => ExprKind::Literal(Literal::Char(c)),
             TokenKind::True => ExprKind::Literal(Literal::Bool(true)),
@@ -2989,7 +2989,7 @@ impl Parser {
         matches!(
             kind,
             TokenKind::Int(_)
-                | TokenKind::Float(_)
+                | TokenKind::Double(_)
                 | TokenKind::String(_)
                 | TokenKind::TemplateStart
                 | TokenKind::Char(_)

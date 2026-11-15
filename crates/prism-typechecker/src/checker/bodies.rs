@@ -417,7 +417,7 @@ impl TypeChecker {
     fn check_constant(&mut self, v: &TopLevelVarDecl, ty: &Type) {
         if !matches!(
             ty,
-            Type::Int | Type::Float | Type::Bool | Type::Char | Type::String | Type::Error
+            Type::Int | Type::Double | Type::Bool | Type::Char | Type::String | Type::Error
         ) {
             self.errors.push(TypeError::NotAConstant {
                 message: format!(

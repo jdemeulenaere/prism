@@ -644,7 +644,7 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                     .icmp(IntCC::Equal, left.scalar()?, right.scalar()?);
                 self.join(equal);
             }
-            Type::Float => {
+            Type::Double => {
                 let equal =
                     self.builder
                         .ins()

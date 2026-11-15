@@ -223,7 +223,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
     match ty {
         AbiType::Prim(prim) => match prim {
             PrimKind::Int => Type::Int,
-            PrimKind::Float => Type::Float,
+            PrimKind::Double => Type::Double,
             PrimKind::Bool => Type::Bool,
             PrimKind::Char => Type::Char,
             PrimKind::String => Type::String,
@@ -457,8 +457,8 @@ mod tests {
         assert!(Type::Int.is_assignable_to(&Type::Int));
         assert!(Type::Char.is_assignable_to(&Type::Char));
         // No implicit widening
-        assert!(!Type::Int.is_assignable_to(&Type::Float));
-        assert!(!Type::Float.is_assignable_to(&Type::Int));
+        assert!(!Type::Int.is_assignable_to(&Type::Double));
+        assert!(!Type::Double.is_assignable_to(&Type::Int));
         assert!(!Type::String.is_assignable_to(&Type::Int));
     }
 
@@ -469,7 +469,7 @@ mod tests {
         let share = Type::Rc(Box::new(Type::String));
         for ty in [
             Type::Int,
-            Type::Float,
+            Type::Double,
             Type::Bool,
             Type::Char,
             share.clone(),
@@ -495,7 +495,7 @@ mod tests {
         // What has no word form yet.
         let reference = Type::Reference {
             mutable: false,
-            inner: Box::new(Type::Float),
+            inner: Box::new(Type::Double),
         };
         for ty in [
             Type::String,
@@ -510,16 +510,16 @@ mod tests {
             assert!(!ty.is_assignable_to(&nullable(Type::Any)), "{}", ty);
         }
         // No conversion leaves `Any` but a cast.
-        for ty in [Type::Float, share, Type::Bool, nullable(Type::Float)] {
+        for ty in [Type::Double, share, Type::Bool, nullable(Type::Double)] {
             assert!(!Type::Any.is_assignable_to(&ty), "{}", ty);
             assert!(!nullable(Type::Any).is_assignable_to(&ty), "{}", ty);
         }
         // Generic types stay invariant.
         let list = |ty: Type| Type::List(Box::new(ty));
-        assert!(!list(Type::Float).is_assignable_to(&list(Type::Any)));
-        assert!(!Type::Rc(Box::new(Type::Float)).is_assignable_to(&Type::Rc(Box::new(Type::Any))));
+        assert!(!list(Type::Double).is_assignable_to(&list(Type::Any)));
+        assert!(!Type::Rc(Box::new(Type::Double)).is_assignable_to(&Type::Rc(Box::new(Type::Any))));
         // Branches join to `Any` when one of them is one, and never otherwise.
-        assert_eq!(Type::Any.join(&Type::Float), Some(Type::Any));
+        assert_eq!(Type::Any.join(&Type::Double), Some(Type::Any));
         assert_eq!(
             Type::Char.join(&nullable(Type::Any)),
             Some(nullable(Type::Any))

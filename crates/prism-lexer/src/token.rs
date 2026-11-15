@@ -35,7 +35,7 @@ pub enum TokenKind {
     /// a decimal `9223372036854775808` is kept so the parser can read
     /// `-9223372036854775808` as `i64::MIN`.
     Int(u64),
-    Float(f64),
+    Double(f64),
     String(String),
     Char(char),
     True,
@@ -190,7 +190,7 @@ impl fmt::Display for TokenKind {
             TokenKind::This => write!(f, "this"),
             TokenKind::Mut => write!(f, "mut"),
             TokenKind::Int(v) => write!(f, "{}", v),
-            TokenKind::Float(v) => write!(f, "{}", v),
+            TokenKind::Double(v) => write!(f, "{}", v),
             TokenKind::String(v) => write!(f, "\"{}\"", v),
             TokenKind::Char(v) => write!(f, "'{}'", v),
             TokenKind::True => write!(f, "true"),

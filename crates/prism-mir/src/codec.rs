@@ -447,7 +447,7 @@ impl Codec for Type {
     fn encode(&self, encoder: &mut Encoder) {
         match self {
             Type::Int => encoder.u8(0),
-            Type::Float => encoder.u8(1),
+            Type::Double => encoder.u8(1),
             Type::Bool => encoder.u8(2),
             Type::Char => encoder.u8(3),
             Type::String => encoder.u8(4),
@@ -519,7 +519,7 @@ impl Codec for Type {
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(match decoder.u8()? {
             0 => Type::Int,
-            1 => Type::Float,
+            1 => Type::Double,
             2 => Type::Bool,
             3 => Type::Char,
             4 => Type::String,
@@ -1175,7 +1175,7 @@ impl Codec for Constant {
                 encoder.u8(0);
                 encoder.i64(*value);
             }
-            Constant::Float(value) => {
+            Constant::Double(value) => {
                 encoder.u8(1);
                 encoder.f64(*value);
             }
@@ -1206,7 +1206,7 @@ impl Codec for Constant {
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(match decoder.u8()? {
             0 => Constant::Int(decoder.i64()?),
-            1 => Constant::Float(decoder.f64()?),
+            1 => Constant::Double(decoder.f64()?),
             2 => Constant::Bool(decoder.decode()?),
             3 => Constant::Char(char::from_u32(decoder.u32()?)?),
             4 => Constant::String(decoder.decode()?),

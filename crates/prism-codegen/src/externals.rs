@@ -63,7 +63,7 @@ pub fn machine_signature(
 fn runtime_type(ty: &Type) -> Option<RuntimeType> {
     Some(match ty {
         Type::Int => RuntimeType::I64,
-        Type::Float => RuntimeType::F64,
+        Type::Double => RuntimeType::F64,
         Type::Bool => RuntimeType::I8,
         Type::Char => RuntimeType::I32,
         // A word is passed as a 64-bit integer: it may be no address (D4 of `uniform-words`).
@@ -171,7 +171,7 @@ mod tests {
         let print = machine_signature(&[borrowed], &Type::Unit).unwrap();
         assert_eq!(print, (vec![RuntimeType::Pointer], None, false));
         assert_eq!(
-            machine_signature(&[Type::Bool, Type::Char, Type::Float], &Type::Int).unwrap(),
+            machine_signature(&[Type::Bool, Type::Char, Type::Double], &Type::Int).unwrap(),
             (
                 vec![RuntimeType::I8, RuntimeType::I32, RuntimeType::F64],
                 Some(RuntimeType::I64),

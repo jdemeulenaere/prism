@@ -297,7 +297,7 @@ impl TypeChecker {
             let builtin = left_ty == Type::Error
                 || right_ty == Type::Error
                 || if ordering {
-                    left_ty == right_ty && matches!(left_ty, Type::Int | Type::Float | Type::Char)
+                    left_ty == right_ty && matches!(left_ty, Type::Int | Type::Double | Type::Char)
                 } else {
                     super::expressions::arithmetic_result(op, &left_ty, &right_ty).is_some()
                 };
@@ -534,7 +534,7 @@ impl TypeChecker {
         let negate = op == UnaryOp::Neg;
         let builtin = match ty {
             Type::Error | Type::Nothing => true,
-            Type::Int | Type::Float => negate,
+            Type::Int | Type::Double => negate,
             Type::Bool => !negate,
             _ => false,
         };
@@ -587,7 +587,7 @@ pub(super) fn has_builtin_operators(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Int
-            | Type::Float
+            | Type::Double
             | Type::Bool
             | Type::Char
             | Type::String

@@ -112,7 +112,7 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
             id: word_layout::CHAR,
             machine: types::I32,
         }),
-        Type::Int | Type::Float => number_form(machine?),
+        Type::Int | Type::Double => number_form(machine?),
         Type::Rc(_) => Some(WordForm::Share),
         Type::Any => Some(WordForm::Word),
         _ => None,
@@ -251,7 +251,7 @@ mod tests {
             })
         );
         assert_eq!(
-            word_form(&Type::Float, Some(types::F64)),
+            word_form(&Type::Double, Some(types::F64)),
             Some(WordForm::Box {
                 machine: types::F64,
                 allocate: "prism_rt_box_double",
@@ -273,7 +273,7 @@ mod tests {
             immediate(2, types::I8)
         );
         assert_eq!(
-            word_form(&Type::Float, Some(types::F32)),
+            word_form(&Type::Double, Some(types::F32)),
             immediate(6, types::F32)
         );
         assert_eq!(

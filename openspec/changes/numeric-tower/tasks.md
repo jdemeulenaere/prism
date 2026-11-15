@@ -10,7 +10,7 @@ Paths as reconciled (design.md, "Reconciliation"): the core members go in `libra
 
 ## 2. Renames (D1, D3)
 
-- [ ] 2.1 Rename `Type::Float` to `Type::Double` in `crates/prism-typed-tree/src/types.rs` and every crate that names it (48 uses across seven crates; the 363 uses of `Type::Int` do not change), `TokenKind::Float` to `TokenKind::Double` in `crates/prism-lexer/src/token.rs`, `Literal::Float` to `Literal::Double` in `crates/prism-ast/src/expr.rs`, and `Constant::Float` to `Constant::Double` in `crates/prism-mir/src/mir.rs`. No behaviour changes: verify with `cargo test --workspace` and an empty `git diff` over `crates/prism-cli/tests/fixtures`.
+- [x] 2.1 Rename `Type::Float` to `Type::Double` in `crates/prism-typed-tree/src/types.rs` and every crate that names it (48 uses across seven crates; the 363 uses of `Type::Int` do not change), `TokenKind::Float` to `TokenKind::Double` in `crates/prism-lexer/src/token.rs`, `Literal::Float` to `Literal::Double` in `crates/prism-ast/src/expr.rs`, and `Constant::Float` to `Constant::Double` in `crates/prism-mir/src/mir.rs`. No behaviour changes: verify with `cargo test --workspace` and an empty `git diff` over `crates/prism-cli/tests/fixtures`.
 
 ## 3. The new types, additively (D1, D3, D4, D13)
 

@@ -405,7 +405,7 @@ impl TypeChecker {
         // Printed values are read through references and boxes (D4 of `heap-boxes`).
         let referent = peel_indirection(&found_ty);
         let parameter = match referent {
-            Type::Int | Type::Float | Type::Bool | Type::Char => referent.clone(),
+            Type::Int | Type::Double | Type::Bool | Type::Char => referent.clone(),
             Type::String => Type::Reference {
                 mutable: false,
                 inner: Box::new(Type::String),

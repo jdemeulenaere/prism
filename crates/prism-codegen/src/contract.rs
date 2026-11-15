@@ -92,7 +92,7 @@ impl<'t> TypeFingerprints<'t> {
         };
         match ty {
             Type::Int => tag(hasher, 1),
-            Type::Float => tag(hasher, 2),
+            Type::Double => tag(hasher, 2),
             Type::Bool => tag(hasher, 3),
             Type::Char => tag(hasher, 4),
             Type::String => tag(hasher, 5),

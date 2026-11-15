@@ -8,7 +8,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrimKind {
     Int,
-    Float,
+    Double,
     Bool,
     Char,
     String,
@@ -22,7 +22,7 @@ impl PrimKind {
     fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "Int" => PrimKind::Int,
-            "Float" | "Double" => PrimKind::Float,
+            "Float" | "Double" => PrimKind::Double,
             "Bool" | "Boolean" => PrimKind::Bool,
             "Char" => PrimKind::Char,
             "String" => PrimKind::String,
@@ -35,7 +35,7 @@ impl PrimKind {
     fn as_str(self) -> &'static str {
         match self {
             PrimKind::Int => "Int",
-            PrimKind::Float => "Double",
+            PrimKind::Double => "Double",
             PrimKind::Bool => "Boolean",
             PrimKind::Char => "Char",
             PrimKind::String => "String",

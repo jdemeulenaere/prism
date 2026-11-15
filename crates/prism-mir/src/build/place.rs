@@ -700,7 +700,7 @@ impl Builder<'_> {
     pub(super) fn constant(literal: &Literal, ty: &Type) -> Constant {
         match literal {
             Literal::Int(v) => Constant::Int(*v),
-            Literal::Float(v) => Constant::Float(*v),
+            Literal::Double(v) => Constant::Double(*v),
             Literal::String(v) => Constant::String(v.clone()),
             Literal::Char(v) => Constant::Char(*v),
             Literal::Bool(v) => Constant::Bool(*v),

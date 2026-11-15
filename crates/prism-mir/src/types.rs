@@ -116,7 +116,7 @@ impl Constant {
     pub fn ty(&self) -> Option<Type> {
         match self {
             Constant::Int(_) => Some(Type::Int),
-            Constant::Float(_) => Some(Type::Float),
+            Constant::Double(_) => Some(Type::Double),
             Constant::Bool(_) => Some(Type::Bool),
             Constant::Char(_) => Some(Type::Char),
             Constant::String(_) => Some(Type::String),

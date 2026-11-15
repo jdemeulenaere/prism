@@ -64,7 +64,7 @@ fn shared(ty: Type) -> Type {
 pub(super) fn holds_no_borrow(ty: &Type) -> bool {
     match ty {
         Type::Int
-        | Type::Float
+        | Type::Double
         | Type::Bool
         | Type::Char
         | Type::String

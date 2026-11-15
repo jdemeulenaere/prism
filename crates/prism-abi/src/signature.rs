@@ -1806,7 +1806,7 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
                     hasher.write_u8(1);
                     hasher.write_u64(*v as u64);
                 }
-                Literal::Float(v) => {
+                Literal::Double(v) => {
                     hasher.write_u8(2);
                     hasher.write_u64(v.to_bits());
                 }

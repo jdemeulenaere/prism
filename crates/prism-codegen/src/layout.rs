@@ -216,7 +216,7 @@ impl<'t> LayoutTable<'t> {
         let pointer = self.pointer;
         Ok(match ty {
             Type::Int => Layout::scalar(types::I64),
-            Type::Float => Layout::scalar(types::F64),
+            Type::Double => Layout::scalar(types::F64),
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),
             // A word: 8 bytes, whatever it holds (D4 of `uniform-words`).

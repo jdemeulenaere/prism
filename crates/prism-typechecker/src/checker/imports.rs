@@ -26,7 +26,7 @@ fn abi_constructor_name(ty: &AbiType) -> String {
         AbiType::List(_) => LIST.to_string(),
         AbiType::Heap(_) => HEAP.to_string(),
         AbiType::Rc(_) => RC.to_string(),
-        AbiType::Prim(prism_abi::PrimKind::Float) => "Double".to_string(),
+        AbiType::Prim(prism_abi::PrimKind::Double) => "Double".to_string(),
         other => other.to_string(),
     }
 }

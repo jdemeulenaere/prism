@@ -988,7 +988,7 @@ impl Validator<'_> {
                     // (a computed one a temporary), never moved (D9 of `string-templates`).
                     match self.type_of(value).cloned() {
                         Some(Type::String) => self.expect_place(value, "string template part"),
-                        Some(Type::Int | Type::Float | Type::Bool | Type::Char) => {}
+                        Some(Type::Int | Type::Double | Type::Bool | Type::Char) => {}
                         Some(other) if self.error_free => {
                             let message = format!(
                                 "template {} has a part (node {}) of type {}, which has no text form",

@@ -165,7 +165,7 @@ fn classify_at(
     }
     match ty {
         Type::Int
-        | Type::Float
+        | Type::Double
         | Type::Bool
         | Type::Char
         | Type::String
@@ -285,7 +285,7 @@ impl BodyChecker<'_> {
             Operand::Copy(place, _) | Operand::Move(place, _) => self.place(place),
             Operand::Constant(constant) => match constant {
                 Constant::Int(_)
-                | Constant::Float(_)
+                | Constant::Double(_)
                 | Constant::Bool(_)
                 | Constant::Char(_)
                 | Constant::String(_)

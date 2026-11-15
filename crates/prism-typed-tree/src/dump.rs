@@ -882,7 +882,7 @@ fn target_text(target: Option<StatementId>) -> String {
 fn literal_text(literal: &Literal) -> String {
     match literal {
         Literal::Int(v) => v.to_string(),
-        Literal::Float(v) => format!("{:?}", v),
+        Literal::Double(v) => format!("{:?}", v),
         Literal::String(v) => format!("{:?}", v),
         Literal::Char(v) => format!("{:?}", v),
         Literal::Bool(v) => v.to_string(),

@@ -181,7 +181,7 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
             type_constructor_name(inner)
         }
         Type::Int => Some("Int".to_string()),
-        Type::Float => Some("Double".to_string()),
+        Type::Double => Some("Double".to_string()),
         Type::Bool => Some("Boolean".to_string()),
         Type::Char => Some("Char".to_string()),
         Type::String => Some("String".to_string()),

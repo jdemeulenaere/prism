@@ -94,7 +94,7 @@ fn test_strict_numeric_operations_reject_widening() {
     let plus = expr(ExprKind::Binary {
         op: BinaryOp::Add,
         left: Box::new(expr(ExprKind::Literal(Literal::Int(1)))),
-        right: Box::new(expr(ExprKind::Literal(Literal::Float(2.0)))),
+        right: Box::new(expr(ExprKind::Literal(Literal::Double(2.0)))),
     });
 
     let res = infer(&mut checker, &plus);
@@ -1511,7 +1511,7 @@ fn copy_and_clone_tables_cover_every_kind_of_type() {
     // (type, is Copy, is Clone)
     let table = [
         (Type::Int, true, true),
-        (Type::Float, true, true),
+        (Type::Double, true, true),
         (Type::Bool, true, true),
         (Type::Char, true, true),
         (Type::Unit, true, true),

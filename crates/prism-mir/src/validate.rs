@@ -952,7 +952,7 @@ impl Validator<'_> {
                         continue;
                     };
                     match self.operand_type(operand, at) {
-                        Some(Type::Int | Type::Float | Type::Bool | Type::Char) | None => {}
+                        Some(Type::Int | Type::Double | Type::Bool | Type::Char) | None => {}
                         Some(Type::Reference {
                             mutable: false,
                             inner,

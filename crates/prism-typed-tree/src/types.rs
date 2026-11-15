@@ -808,7 +808,7 @@ impl TypeTable {
     pub fn is_copy(&self, ty: &Type) -> bool {
         match ty {
             Type::Int
-            | Type::Float
+            | Type::Double
             | Type::Bool
             | Type::Char
             | Type::Unit
@@ -890,7 +890,7 @@ pub enum Type {
     /// 64-bit signed integer.
     Int,
     /// 64-bit IEEE floating point.
-    Float,
+    Double,
     /// Boolean (`true` or `false`).
     Bool,
     /// Unicode scalar value character literal (`'a'`).
@@ -1018,7 +1018,7 @@ impl Type {
         !matches!(
             self,
             Type::Int
-                | Type::Float
+                | Type::Double
                 | Type::Bool
                 | Type::Char
                 | Type::Unit
@@ -1387,7 +1387,7 @@ impl Type {
     pub fn has_word_form(&self) -> bool {
         match self {
             Type::Int
-            | Type::Float
+            | Type::Double
             | Type::Bool
             | Type::Char
             | Type::Rc(_)
@@ -1502,7 +1502,7 @@ impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Type::Int => write!(f, "Int"),
-            Type::Float => write!(f, "Double"),
+            Type::Double => write!(f, "Double"),
             Type::Bool => write!(f, "Boolean"),
             Type::Char => write!(f, "Char"),
             Type::String => write!(f, "String"),
@@ -1645,13 +1645,13 @@ mod tests {
         let share = |ty: Type| Type::Rc(Box::new(ty));
         for ty in [
             Type::Int,
-            Type::Float,
+            Type::Double,
             Type::Bool,
             Type::Char,
             share(Type::String),
             share(share(Type::Any)),
             Type::Any,
-            nullable(Type::Float),
+            nullable(Type::Double),
             nullable(share(Type::Int)),
         ] {
             assert!(types.has_word_form(&ty), "{}", ty);
@@ -1662,7 +1662,7 @@ mod tests {
             Type::Nothing,
             Type::Heap(Box::new(Type::Int)),
             Type::List(Box::new(Type::Int)),
-            reference(false, Type::Float),
+            reference(false, Type::Double),
             function(Vec::new(), Type::Unit),
             nullable(Type::String),
             Type::Parameter(TypeParameter {
@@ -1800,7 +1800,7 @@ mod tests {
     #[test]
     fn copy_and_clone_of_built_in_types() {
         let table = TypeTable::with_builtins();
-        for ty in [Type::Int, Type::Float, Type::Bool, Type::Char, Type::Unit] {
+        for ty in [Type::Int, Type::Double, Type::Bool, Type::Char, Type::Unit] {
             assert!(table.is_copy(&ty) && table.is_clone(&ty), "{}", ty);
         }
         assert!(table.is_copy(&Type::plain_struct(NominalId::builtin_range())));

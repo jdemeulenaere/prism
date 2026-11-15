@@ -576,7 +576,7 @@ impl<'a> Lexer<'a> {
                 Ok(val) if val.is_infinite() => {
                     TokenKind::Error(format!("Float literal out of range: {}", raw))
                 }
-                Ok(val) => TokenKind::Float(val),
+                Ok(val) => TokenKind::Double(val),
                 Err(_) => TokenKind::Error(format!("Invalid float literal: {}", raw)),
             }
         } else {

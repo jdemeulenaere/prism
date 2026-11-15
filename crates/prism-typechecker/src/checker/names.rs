@@ -123,7 +123,7 @@ impl TypeChecker {
                 }
                 match name.as_str() {
                     "Int" => return Type::Int,
-                    "Float" | "Double" => return Type::Float,
+                    "Float" | "Double" => return Type::Double,
                     "Bool" | "Boolean" => return Type::Bool,
                     "Char" => return Type::Char,
                     "String" => return Type::String,
@@ -951,7 +951,7 @@ fn is_primitive_name(name: &str) -> bool {
 pub(crate) fn is_built_in_type(ty: &Type) -> bool {
     match ty {
         Type::Int
-        | Type::Float
+        | Type::Double
         | Type::Bool
         | Type::Char
         | Type::String

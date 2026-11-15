@@ -994,7 +994,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 Constant::Int(value) => {
                     Lowered::Scalar(self.builder.ins().iconst(types::I64, *value))
                 }
-                Constant::Float(value) => Lowered::Scalar(self.builder.ins().f64const(*value)),
+                Constant::Double(value) => Lowered::Scalar(self.builder.ins().f64const(*value)),
                 Constant::Bool(value) => {
                     Lowered::Scalar(self.builder.ins().iconst(types::I8, i64::from(*value)))
                 }
@@ -1234,7 +1234,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     } else {
                         let kind = match ty {
                             Type::Int => TEMPLATE_INT,
-                            Type::Float => TEMPLATE_DOUBLE,
+                            Type::Double => TEMPLATE_DOUBLE,
                             Type::Bool => TEMPLATE_BOOL,
                             Type::Char => TEMPLATE_CHAR,
                             other => {
@@ -1532,7 +1532,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let right = self.operand(right, span)?;
                 let structural = !matches!(
                     ty,
-                    Type::Int | Type::Float | Type::Bool | Type::Char | Type::Unit
+                    Type::Int | Type::Double | Type::Bool | Type::Char | Type::Unit
                 );
                 match operator {
                     BinaryOperator::Equal if structural => {
@@ -1564,7 +1564,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.operand(operand, span)?.scalar()?;
                 Ok(Lowered::Scalar(match (operator, ty) {
                     (UnaryOperator::Not, _) => self.builder.ins().bxor_imm_s(value, 1),
-                    (UnaryOperator::Negate, Type::Float) => self.builder.ins().fneg(value),
+                    (UnaryOperator::Negate, Type::Double) => self.builder.ins().fneg(value),
                     (UnaryOperator::Negate, _) => {
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         let (result, overflow) = self.builder.ins().ssub_overflow(zero, value);
@@ -1646,16 +1646,16 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let (left, right) = (left.scalar()?, right.scalar()?);
         let ins = self.builder.ins();
         let value = match (ty, operator) {
-            (Type::Float, BinaryOperator::Add) => ins.fadd(left, right),
-            (Type::Float, BinaryOperator::Subtract) => ins.fsub(left, right),
-            (Type::Float, BinaryOperator::Multiply) => ins.fmul(left, right),
-            (Type::Float, BinaryOperator::Divide) => ins.fdiv(left, right),
-            (Type::Float, BinaryOperator::Remainder) => {
+            (Type::Double, BinaryOperator::Add) => ins.fadd(left, right),
+            (Type::Double, BinaryOperator::Subtract) => ins.fsub(left, right),
+            (Type::Double, BinaryOperator::Multiply) => ins.fmul(left, right),
+            (Type::Double, BinaryOperator::Divide) => ins.fdiv(left, right),
+            (Type::Double, BinaryOperator::Remainder) => {
                 let function = self.runtime_function("prism_rt_double_remainder")?;
                 let call = self.builder.ins().call(function, &[left, right]);
                 self.builder.inst_results(call)[0]
             }
-            (Type::Float, comparison) => ins.fcmp(float_condition(comparison)?, left, right),
+            (Type::Double, comparison) => ins.fcmp(float_condition(comparison)?, left, right),
             (Type::Int, BinaryOperator::Add) => {
                 let (result, overflow) = ins.sadd_overflow(left, right);
                 self.check(overflow, PanicKind::IntegerOverflow, "+", span)?;
@@ -2136,7 +2136,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 if let (Some(value), Some(ty)) = (values.first(), parameters.first()) {
                     let name = match ty {
                         Type::Int => "prism_rt_print_int",
-                        Type::Float => "prism_rt_print_double",
+                        Type::Double => "prism_rt_print_double",
                         Type::Bool => "prism_rt_print_bool",
                         Type::Char => "prism_rt_print_char",
                         // A `String` is printed through a shared borrow of it.

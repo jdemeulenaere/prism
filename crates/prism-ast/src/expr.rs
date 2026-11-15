@@ -10,7 +10,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     Int(i64),
-    Float(f64),
+    Double(f64),
     String(String),
     Char(char),
     Bool(bool),
@@ -26,7 +26,7 @@ impl std::hash::Hash for Literal {
                 0u8.hash(state);
                 v.hash(state);
             }
-            Literal::Float(v) => {
+            Literal::Double(v) => {
                 1u8.hash(state);
                 v.to_bits().hash(state);
             }
@@ -471,7 +471,7 @@ impl fmt::Display for Expr {
         }
         match &self.kind {
             ExprKind::Literal(Literal::Int(v)) => write!(f, "{}", v),
-            ExprKind::Literal(Literal::Float(v)) => write!(f, "{}", v),
+            ExprKind::Literal(Literal::Double(v)) => write!(f, "{}", v),
             ExprKind::Literal(Literal::String(v)) => write!(f, "\"{}\"", v),
             ExprKind::Literal(Literal::Char(v)) => write!(f, "'{}'", v),
             ExprKind::Literal(Literal::Bool(v)) => write!(f, "{}", v),

@@ -489,7 +489,7 @@ impl TypeChecker {
             ExprKind::Literal(lit) => {
                 let ty = match lit {
                     Literal::Int(_) => Type::Int,
-                    Literal::Float(_) => Type::Float,
+                    Literal::Double(_) => Type::Double,
                     Literal::String(_) => Type::String,
                     Literal::Char(_) => Type::Char,
                     Literal::Bool(_) => Type::Bool,
@@ -1124,7 +1124,7 @@ impl TypeChecker {
             let comparable = left_ty == Type::Error
                 || right_ty == Type::Error
                 || (left_ty == Type::Int && right_ty == Type::Int)
-                || (left_ty == Type::Float && right_ty == Type::Float)
+                || (left_ty == Type::Double && right_ty == Type::Double)
                 || (left_ty == Type::Char && right_ty == Type::Char);
             let ty = if comparable {
                 Type::Bool
@@ -1183,7 +1183,7 @@ impl TypeChecker {
                 .set_condition(node, implications.negated());
             return node;
         }
-        let ty = if ty == Type::Int || ty == Type::Float || ty == Type::Error {
+        let ty = if ty == Type::Int || ty == Type::Double || ty == Type::Error {
             ty
         } else {
             self.errors.push(TypeError::TypeMismatch {
@@ -1391,7 +1391,7 @@ impl TypeChecker {
 pub(super) fn arithmetic_result(op: BinaryOp, left: &Type, right: &Type) -> Option<Type> {
     match (left, right) {
         (Type::Int, Type::Int) => Some(Type::Int),
-        (Type::Float, Type::Float) => Some(Type::Float),
+        (Type::Double, Type::Double) => Some(Type::Double),
         (Type::String, Type::String) if op == BinaryOp::Add => Some(Type::String),
         _ => None,
     }

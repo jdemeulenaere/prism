@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(function_symbol(&area), "main::area");
         let by_reference = area.clone().with_signature(Some(signature(
             vec![
-                Type::Float,
+                Type::Double,
                 Type::Reference {
                     mutable: false,
                     inner: Box::new(shape.clone()),

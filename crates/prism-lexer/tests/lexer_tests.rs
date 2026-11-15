@@ -43,13 +43,13 @@ mod tests {
             kinds,
             vec![
                 TokenKind::Int(42),
-                TokenKind::Float(3.5),
+                TokenKind::Double(3.5),
                 TokenKind::Int(255),
                 TokenKind::Int(65535),
                 TokenKind::Int(10),
                 TokenKind::Int(161),
                 TokenKind::Int(1000000),
-                TokenKind::Float(1.2345),
+                TokenKind::Double(1.2345),
                 TokenKind::Int(4),
                 TokenKind::DotDot,
                 TokenKind::Int(10),
@@ -240,9 +240,9 @@ mod tests {
         let input = "1e10 3.14e-2 2E+5";
         let tokens = Lexer::new(input).tokenize_all();
 
-        assert_eq!(tokens[0].kind, TokenKind::Float(1e10));
-        assert_eq!(tokens[1].kind, TokenKind::Float(3.14e-2));
-        assert_eq!(tokens[2].kind, TokenKind::Float(2e5));
+        assert_eq!(tokens[0].kind, TokenKind::Double(1e10));
+        assert_eq!(tokens[1].kind, TokenKind::Double(3.14e-2));
+        assert_eq!(tokens[2].kind, TokenKind::Double(2e5));
     }
 
     #[test]

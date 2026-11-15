@@ -584,7 +584,7 @@ impl TypeChecker {
     pub(crate) fn increment_unit(&mut self, ty: &Type, span: Span) -> Option<ExpressionId> {
         let literal = match ty {
             Type::Int => Literal::Int(1),
-            Type::Float => Literal::Float(1.0),
+            Type::Double => Literal::Double(1.0),
             _ => return None,
         };
         Some(self.add(ExpressionKind::Literal(literal), ty.clone(), span))

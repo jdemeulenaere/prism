@@ -673,7 +673,7 @@ pub enum Operand {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constant {
     Int(i64),
-    Float(f64),
+    Double(f64),
     Bool(bool),
     Char(char),
     /// A string literal, which evaluates to a fresh owned `String`.

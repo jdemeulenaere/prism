@@ -72,7 +72,7 @@ impl TypeChecker {
                 let read = self.peel_indirection_nodes(id);
                 return self.as_place(read);
             }
-            Type::Int | Type::Float | Type::Bool | Type::Char => {
+            Type::Int | Type::Double | Type::Bool | Type::Char => {
                 return self.peel_indirection_nodes(id);
             }
             Type::Nothing => {
