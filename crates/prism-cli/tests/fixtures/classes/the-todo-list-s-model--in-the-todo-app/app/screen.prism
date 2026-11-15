@@ -1,0 +1,75 @@
+// The screen of `examples/apps/todo/screen.prism` over the class model.
+package app
+
+import /prism/compose/layout
+import /prism/compose/material3
+import /prism/compose/runtime
+import /prism/compose/ui
+import model
+
+// The app over an empty list: it remembers the list and gives it to the screen.
+package compose fun TodoApp() {
+    val list = remember { TodoList() }
+    TodoScreen(list)
+}
+
+// The whole screen of `list`'s items.
+package compose fun TodoScreen(list: &TodoList) {
+    val draft = remember { mutableStateOf("") }
+    val filter = remember { mutableStateOf(Filter.All) }
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = draft.value,
+                onValueChange = { draft.value = it },
+                modifier = Modifier.weight(1.0),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    list.add(draft.value.clone())
+                    draft.value = ""
+                },
+            ) {
+                Text("Add")
+            }
+        }
+        FilterRow(selected = filter.value, onSelect = { filter.value = it })
+        for (todo in list.items) {
+            key(todo.id) {
+                if (filter.value.shows(todo)) {
+                    TodoRow(todo, onRemove = { list.remove(todo.id) })
+                }
+            }
+        }
+        LeftCount(list)
+    }
+}
+
+// The number of items left: a restart scope of its own.
+package compose fun LeftCount(list: &TodoList) {
+    Text("${list.activeCount()} left")
+}
+
+// The filters, `selected` disabled, each button calling `onSelect` with its filter.
+package compose fun FilterRow(selected: Filter, onSelect: &(Filter) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (filter in Filters) {
+            Button(onClick = { onSelect(filter) }, enabled = filter != selected) {
+                Text(filter.label())
+            }
+        }
+    }
+}
+
+// One item: a checkbox, its title and a button calling `onRemove`.
+package compose fun TodoRow(todo: &Todo, onRemove: &() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = todo.done.value, onCheckedChange = { todo.toggle() })
+        Spacer(Modifier.width(8.dp))
+        Text(todo.title, modifier = Modifier.weight(1.0))
+        Button(onClick = onRemove) {
+            Text("Remove")
+        }
+    }
+}

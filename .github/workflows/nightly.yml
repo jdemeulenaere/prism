@@ -74,3 +74,10 @@ jobs:
       - name: Composition runtime
         if: always()
         run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-compose --test runtime_timing -- --ignored --nocapture
+
+      # The differential generator of `classes`: each program with classes against its
+      # translation into the language without them, on new seeds every night. A failure
+      # prints its seed, which `PRISM_FUZZ_ONE=<seed>` reproduces.
+      - name: Class programs against their translations
+        if: always()
+        run: PRISM_FUZZ_SECONDS=600 cargo test --release -p prism-cli --test class_programs class_programs_behave -- --nocapture

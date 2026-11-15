@@ -940,7 +940,21 @@ impl Walk<'_> {
             };
             let value = *value;
             if composable_call && is_shared_reference(&parameter) {
-                let keep = match self.argument(value) {
+                // A reference to a place that holds a class value is never rejected: when the
+                // place is not durable, the composition keeps another reference to the
+                // object read through it (D22 of `classes`).
+                let outlives = match self.argument(value) {
+                    Outlives::Rejected(_)
+                        if matches!(
+                            self.ty(value),
+                            Type::Reference { inner, .. } if inner.is_class_value()
+                        ) =>
+                    {
+                        Outlives::Moved
+                    }
+                    outlives => outlives,
+                };
+                let keep = match outlives {
                     Outlives::Durable => ArgumentKeep::Durable,
                     Outlives::Share(at) => ArgumentKeep::Share { at },
                     Outlives::Moved => {

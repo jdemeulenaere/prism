@@ -447,7 +447,24 @@ impl Builder<'_> {
                 self.assign(Place::local(local), Rvalue::Keep(operand), span);
                 Operand::Move(Place::local(local), span)
             }
-            _ => self.argument(value, false),
+            // A reference to a place that holds an object, given as it is: the composition
+            // keeps another reference to the object read through it (D22 of `classes`).
+            _ => match &ty {
+                Type::Reference { inner, .. } if self.is_object_reference(inner) => {
+                    let inner = inner.as_ref().clone();
+                    let reference = self.operand(value);
+                    let held = self.new_temporary(ty.clone(), span);
+                    self.assign(Place::local(held), Rvalue::Use(reference), span);
+                    let temporary = self.new_temporary(inner, span);
+                    let place = Place::local(held).project(Projection::Deref);
+                    self.share_into(Place::local(temporary), place, span);
+                    let operand = Operand::Move(Place::local(temporary), span);
+                    let local = self.new_temporary(ty, span);
+                    self.assign(Place::local(local), Rvalue::Keep(operand), span);
+                    Operand::Move(Place::local(local), span)
+                }
+                _ => self.argument(value, false),
+            },
         }
     }
 

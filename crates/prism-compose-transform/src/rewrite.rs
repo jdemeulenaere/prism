@@ -452,8 +452,13 @@ impl<'a> Rewriter<'a> {
                     Operand::Constant(_) => panic!("internal error: a kept constant"),
                 };
                 if let Some(local) = place.as_local() {
-                    // A value that never compares equal is always new.
-                    if self.types.is_copy(&value_type) || value_type.is_function_value() {
+                    // A value that never compares equal is always new. A kept reference to
+                    // an object compares as one word, by identity: the same object keeps
+                    // its slot, so the callee sees the same address (D22 of `classes`).
+                    if self.types.is_copy(&value_type)
+                        || value_type.is_function_value()
+                        || self.types.is_object_reference(&value_type)
+                    {
                         self.sources.remove(&local);
                     } else {
                         self.sources.insert(local, Source::Different);

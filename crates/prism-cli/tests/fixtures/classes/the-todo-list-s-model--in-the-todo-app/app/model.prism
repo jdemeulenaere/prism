@@ -1,0 +1,68 @@
+// The model of `examples/apps/todo/model.prism` with its items and its list as classes:
+// an item is shared between the list, the rows and their callbacks with no `Rc`.
+package app
+
+import /prism/collections
+import /prism/compose/runtime
+
+// One item: its identifier, which keys its row, its title and whether it is done, a state of
+// its own, so that checking it off writes only this item's state.
+package class Todo(val id: Int, val title: String, initialDone: Boolean = false) {
+    val done: MutableState<Boolean> = mutableStateOf(initialDone)
+
+    // Checks this item off, or back: writes only its own state.
+    fun toggle() {
+        done.value = !done.value
+    }
+}
+
+// The app's list: the items, a state list, and the next item's identifier, a plain property
+// since nothing shows it.
+package class TodoList {
+    val items: SnapshotStateList<Todo> = mutableStateListOf()
+    var nextId: Int = 1
+
+    // Adds an item, not done, titled `title`; an empty title adds nothing.
+    fun add(title: String) {
+        if (title.length == 0) {
+            return
+        }
+        items.add(Todo(nextId, title))
+        nextId += 1
+    }
+
+    // Removes the item `id`, keeping the others in order.
+    fun remove(id: Int) {
+        val index = items.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            items.removeAt(index)
+        }
+    }
+
+    // How many items are not done.
+    fun activeCount(): Int = items.count { !it.done.value }
+}
+
+// Which items the list shows.
+package enum Filter : Copy {
+    All
+    Active
+    Done
+}
+
+// Every filter, in the order the filter row shows them.
+package val Filters: List<Filter> = listOf(Filter.All, Filter.Active, Filter.Done)
+
+// The label of this filter's button.
+package fun Filter.label(): String = when (this) {
+    Filter.All -> "All"
+    Filter.Active -> "Active"
+    Filter.Done -> "Done"
+}
+
+// Whether this filter shows `todo`.
+package fun Filter.shows(todo: Todo): Boolean = when (this) {
+    Filter.All -> true
+    Filter.Active -> !todo.done.value
+    Filter.Done -> todo.done.value
+}
