@@ -100,6 +100,15 @@ Ticked tasks are done, with the differences `design.md` records under "What the 
 - **9.1, 9.2**: not applied. `overloads` landed while the rest was applied; see the reconciliation note of `design.md`.
 - **14.3**: run on the tested head; `prism fmt --check` on `examples/` and the app sessions are part of the suite.
 
+## State at the archive (2026-11-15)
+
+The review (`design.md`, "Review") fixed eight findings, extended the generator of 12.3 to what its header listed as missing, and retook the measurements of group 13 on a loaded machine. Left unticked, each a line of `ROADMAP.md`:
+
+- **9.1, 9.2** (secondary constructors, overloaded members): not applied. The delta specs say what is implemented (`E4044`, `E4010`); `design.md`, "What group 9 needs", lists what `checker/overloads.rs` must gain.
+- **7.3, 10.3, 10.4, 12.2**: the artifact-level Rust tests. The behaviours are covered by executable fixtures, `cache_tests.rs` and the CLI tests of the review ("The symbols of a class").
+- **11.2**: the scenarios are watch fixtures; the Rust test of `reload_tests.rs` is not written.
+- **13.3**: `app_frame_timing` and `share_timing` on an idle machine.
+
 ## Workflow follow-up
 
 - Entries for `docs/decision-log.md`, for the orchestrator: object layout reached through cells filled at link (D18); a class-layout change running `main` again under `--watch` (D20).

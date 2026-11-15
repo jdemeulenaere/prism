@@ -24,11 +24,11 @@ The built-in that makes an object of a class MUST call the runtime's object allo
 - **THEN** the leak report lists `main::Node` created at the line and column of `Node()` in `main`, not at a position in the class
 
 ### Requirement: Constructors, Members and Accessors Have Symbols and Slots
-Each body of a class MUST be a function of its unit with a slot in the function table, named from its declaration path alone: the constructor of class `C` of module `m` is `m::C` (`m::C(<parameter types>)` when the class has several), a member function or written getter `name` is `m::C.name`, a written setter `m::C.name#set`, and the constructor of a nested class `m::C.Inner`. Default generators, closures and slots MUST derive from these as from any function's.
+Each body of a class MUST be a function of its unit with a slot in the function table, named from its declaration path alone: the constructor of class `C` of module `m` is `m::C`, and that of a nested class `m::C.Inner`; a member function or written getter `name` has the symbol of an extension `name` on `C`, `m::m.C.name`, the receiver written as the ABI writes it, and a written setter `m::m.C.name#set`. Default generators, closures and slots MUST derive from these as from any function's.
 
 #### Scenario: The symbols of a class
 - **WHEN** a unit `main` declaring `class Counter(val step: Int = 1) { var count: Int = 0; val twice: Int get() = count * 2; fun inc(by: Int = step) { count += by }; class Mark(val at: Int) }` is compiled
-- **THEN** it defines the functions `main::Counter`, `main::Counter#default(step)`, `main::Counter.twice`, `main::Counter.inc`, `main::Counter.inc#default(by)` and `main::Counter.Mark`, each with a slot
+- **THEN** it defines the functions `main::Counter`, `main::Counter#default(step)`, `main::main.Counter.twice`, `main::main.Counter.inc`, `main::main.Counter.inc#default(by)` and `main::Counter.Mark`, each with a slot
 
 ### Requirement: Sharing and Releasing a Class Value
 A share rvalue MUST compile to a load of the reference and the addition of one reference to the count word of its object, in place, with no call. Dropping a class value MUST be the release of a share (`prism_rt_object_release`), which destroys the object through its header's descriptor when the last reference goes. Comparing two class values MUST compare the two words, with no call and no glue.
@@ -60,7 +60,7 @@ Apart from the values its offset cells are filled with, no part of a unit's code
 - **THEN** the two artifacts of `app/main` are identical, they list the cells `app/main#offset(lib/todo::Todo.id)` and `app/main#offset(lib/todo::Todo.done)`, the layouts listed by the two artifacts of `lib/todo` give `id` and `done` different offsets, and the program linked from either pair prints the same
 
 ### Requirement: Class Types Have Nominal Fingerprints
-The type fingerprint of a class MUST cover its module and its name, and nothing of its properties or members, so that it is the same in every unit and does not change when the class's body does. The layout fingerprint of a class, listed with its layout, MUST cover its stored properties in storage order with the fingerprints of their storage types.
+The type fingerprint of a class MUST cover its module and its name, and nothing of its properties or members, so that it is the same in every unit and does not change when the class's body does. The layout fingerprint of a class, listed with its layout, MUST cover its stored properties in storage order, each with its name, its mutability, its offset and the fingerprint of its storage type (`hot-reload`, "A Class's Layout Fingerprint Covers Names and Mutability").
 
 #### Scenario: A class's fingerprint across an edit of its body
 - **WHEN** the type fingerprint of `main::Todo` is computed for `class Todo(val id: Int)` and for `class Todo(val id: Int) { private var done: Boolean = false; fun toggle() { done = !done } }`

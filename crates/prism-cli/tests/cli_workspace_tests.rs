@@ -1582,3 +1582,61 @@ fun main() {
 
     fs::remove_dir_all(&temp).ok();
 }
+
+/// code-generation: "The symbols of a class". A constructor is named like its class, a
+/// member like an extension on it, and each has a slot that a call goes through.
+#[test]
+fn test_cli_binary_the_symbols_of_a_class() {
+    let temp = create_temp_dir("class_symbols");
+    let main = temp.join("main.prism");
+    fs::write(
+        &main,
+        r#"import /prism/core
+
+class Counter(val step: Int = 1) {
+    var count: Int = 0
+    val twice: Int get() = count * 2
+
+    fun inc(by: Int = step) {
+        count += by
+    }
+
+    class Mark(val at: Int)
+}
+
+fun main() {
+    val counter = Counter()
+    counter.inc()
+    println(counter.twice + Counter.Mark(2).at)
+}
+"#,
+    )
+    .unwrap();
+    let output = prism()
+        .arg("dump-clif")
+        .arg(&main)
+        .output()
+        .expect("failed to execute prism CLI");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for symbol in [
+        "main::Counter",
+        "main::Counter#default(step)",
+        "main::main.Counter.twice",
+        "main::main.Counter.inc",
+        "main::main.Counter.inc#default(by)",
+        "main::Counter.Mark",
+    ] {
+        let function = format!("function {}\n", symbol);
+        assert!(
+            stdout.contains(&function),
+            "no {:?} in\n{}",
+            function,
+            stdout
+        );
+        let slot = format!("symbol %\"{}#slot\"", symbol);
+        assert!(stdout.contains(&slot), "no {:?} in\n{}", slot, stdout);
+    }
+
+    fs::remove_dir_all(&temp).ok();
+}

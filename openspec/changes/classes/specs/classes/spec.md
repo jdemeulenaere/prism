@@ -80,7 +80,7 @@ A visibility written before `set` MUST be the visibility of assignments to the p
 - **THEN** the type checker emits `E4003` at `m.filter = 3`, with a note that the setter of `filter` is private, and nothing for `main`
 
 ### Requirement: Property and Member Declarations Are Checked
-The type checker MUST reject with `E4044`, at the declaration: an initializer on a property without a backing field; a setter on a `val`; a setter more visible than its property; and a member function named `toString`, `hashCode` or `equals` with the parameters of that member of `Any`, which it hides without `override`. Two members of one name MUST be `E4010`, unless overloading tells them apart.
+The type checker MUST reject with `E4044`, at the declaration: an initializer on a property without a backing field; a setter on a `val`; a setter more visible than its property; and a member function named `toString`, `hashCode` or `equals` with the parameters of that member of `Any`, which it hides without `override`.
 
 #### Scenario: An initializer without a backing field
 - **WHEN** a class `A` declaring `val size: Int = 0` followed on the next line by `get() = 1`, and `class B { val size: Int get() = 1 }`, are checked
@@ -89,6 +89,9 @@ The type checker MUST reject with `E4044`, at the declaration: an initializer on
 #### Scenario: A member that hides a member of Any
 - **WHEN** `class Todo(val id: Int) { fun toString(): String = "todo" }` is checked
 - **THEN** the type checker emits `E4044` at `toString`, saying that it hides a member of `Any` and that `override` is not supported yet
+
+### Requirement: Members of One Name
+Two properties of one name, two member functions of one name, and a member function beside a property of its name that has a written accessor MUST be `E4010`. A member function and a stored property of one name coexist, and a call names the function.
 
 #### Scenario: Two properties of one name
 - **WHEN** `class Todo(val id: Int) { val id: Int = 2 }` is checked
@@ -105,27 +108,15 @@ Constructing an object MUST, in this order: evaluate the arguments and the defau
 - **WHEN** `class Registry { var last: Node? = null }`, `class Node(val id: Int, registry: Registry) { init { registry.last = this } }` are declared and `fun main() { val r = Registry(); val n = Node(4, r); println(r.last == n); println(r.last?.id ?: 0) }` runs with `--check-allocations`
 - **THEN** stdout is `true` and `4`, one per line, and the exit status is 0
 
-### Requirement: Secondary Constructors Delegate
-A `constructor(...)` member MUST declare another constructor of its class, chosen among the class's constructors by its arguments as an overloaded function is. The arguments of its `this(...)` MUST be evaluated first, then the constructor they select MUST run whole, then the body.
+### Requirement: Secondary Constructors Are Not Supported Yet
+A `constructor(...)` member MUST parse and be formatted, and MUST be rejected by the type checker with `E4044`, saying that secondary constructors are not supported yet, with help to give the primary constructor default values or to declare a function that constructs the object.
 
-#### Scenario: A secondary constructor delegating to the primary one
-- **WHEN** `class Point(val x: Int, val y: Int) { init { println("made") }; constructor(both: Int) : this(both, both) { println("square") } }` is declared and `fun main() { val p = Point(3); println(p.x + p.y) }` runs with `--check-allocations`
-- **THEN** stdout is `made`, `square` and `6`, one per line, and the exit status is 0
-
-### Requirement: Delegation Is Required Where a Primary Constructor Exists
-In a class with a primary constructor, every secondary constructor MUST delegate to another constructor, directly or through others; one that does not, and a cycle of delegations, MUST be `E4044`. In a class without a primary constructor, a constructor that does not delegate MUST run the property initializers and `init` blocks before its body.
-
-#### Scenario: A secondary constructor that does not delegate
-- **WHEN** `class Point(val x: Int) { constructor(a: Int, b: Int) { } }` is checked
-- **THEN** the type checker emits `E4044` at the secondary constructor, saying that it must call the primary constructor with `: this(...)`
-
-#### Scenario: A class with only secondary constructors
-- **WHEN** `class Size { val w: Int; val area: Int = 3; init { println("init") }; constructor(w: Int) { this.w = w; println("body") } }` is declared and `fun main() { val s = Size(2); println(s.w + s.area) }` runs with `--check-allocations`
-- **THEN** stdout is `init`, `body` and `5`, one per line, and the exit status is 0
-
+#### Scenario: A secondary constructor is rejected
+- **WHEN** `class Point(val x: Int, val y: Int) { constructor(both: Int) : this(both, both) }` is checked
+- **THEN** the type checker emits `E4044` at the secondary constructor, saying that secondary constructors are not supported yet
 
 ### Requirement: Every Stored Property Is Initialized by Construction
-A stored property without an initializer MUST be assigned in an `init` block or constructor body on every path through construction; one that is not MUST be rejected with `E4042` at the property. A `val` property MUST be assigned at most once, during the construction of its class: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body.
+A stored property without an initializer MUST be assigned in an `init` block on every path through construction; one that is not MUST be rejected with `E4042` at the property. A `val` property MUST be assigned at most once, during the construction of its class: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body.
 
 #### Scenario: A property assigned in an init block
 - **WHEN** `class Label(text: String) { val length: Int; val shout: Boolean; init { length = text.length; if (length > 3) { shout = true } else { shout = false } } }` is declared and `fun main() { val l = Label("hello"); println(l.length); println(l.shout) }` runs with `--check-allocations`
@@ -162,30 +153,40 @@ A read of a property that construction has not yet initialized, reached through 
 - **THEN** stderr is `panic: uninitialized property: 'pet' of main::Owner was read before it was initialized`, located in `pet()`, and the exit status is 101
 
 ### Requirement: Members Are Visible Where Their Modifier Allows
-A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there: an extension on the class, and a lambda with the class as its receiver written outside that body, MUST NOT see it, through `this` or through a bare name, and a bare name that only a hidden member has MUST be reported as hidden (`E4007`), not as unknown. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
+A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
 
 #### Scenario: A private property and a private function
 - **WHEN** `class Account(private val id: Int) { private fun check(): Boolean = id > 0; fun valid(): Boolean = check() }`, `fun peek(a: Account): Int = a.id` and `fun run(a: Account): Boolean = a.check()` are declared in one file
 - **THEN** the type checker emits `E4007` at `a.id` and at `a.check()`, and accepts `valid`
 
-#### Scenario: An extension does not see private members
-- **WHEN** a class `Account(private val id: Int)` declaring `var balance: Int = 0` with `private set` and `private fun check(): Boolean = id > 0` is followed, in the same file, by `fun Account.peek(): Int = this.id`, `fun Account.run(): Boolean = this.check()`, `fun Account.fill() { this.balance = 5 }` and `val Account.shown: Int get() = this.id`
-- **THEN** the type checker emits `E4007` at each use of `id` and of `check`, and `E4003` at the assignment: an extension is written outside the body of the class, and the same holds when the names are written without `this`
-
 #### Scenario: A private constructor
-- **WHEN** `class Token private constructor(val text: String) { constructor() : this("empty") }` is declared and `fun a(): Token = Token()` and `fun b(): Token = Token("x")` are checked
-- **THEN** the type checker emits `E4007` at `Token("x")` and accepts `a`
+- **WHEN** `class Token private constructor(val length: Int) { fun again(): Token = Token(length) }` is declared and `fun b(): Token = Token(1)` is checked
+- **THEN** the type checker emits `E4007` at `Token(1)` and accepts the call in `again`
 
 #### Scenario: A hidden member does not shadow an extension
 - **WHEN** `class Account(private val id: Int)` and, in the same file, `fun Account.id(): Int = 42` and `fun main() { println(Account(7).id()) }` run with `--check-allocations`
 - **THEN** stdout is `42`: the private property is not visible outside the class body, so the call is the extension
 
+### Requirement: An Extension Sees No Private Member
+An extension on a class, and a lambda with the class as its receiver, written outside the body of the class, MUST NOT see its private members, through `this` or through a bare name, nor assign through a setter hidden there. A bare name that only a hidden member of a receiver's class has MUST be reported as hidden (`E4007`), not as unknown.
+
+#### Scenario: An extension does not see private members
+- **WHEN** a class `Account(private val id: Int)` declaring `var balance: Int = 0` with `private set` and `private fun check(): Boolean = id > 0` is followed, in the same file, by `fun Account.peek(): Int = this.id`, `fun Account.run(): Boolean = this.check()`, `fun Account.fill() { this.balance = 5 }` and `val Account.shown: Int get() = this.id`
+- **THEN** the type checker emits `E4007` at each use of `id` and of `check`, and `E4003` at the assignment: an extension is written outside the body of the class, and the same holds when the names are written without `this`
+
 ### Requirement: A Member Without a Written Type Is Used in Its File Only
-A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4043` where another file uses it, naming the member and the file that can use it, with help that quotes the first line of the member's declaration with the inferred type written in: the line to write. Finding that type MUST cost nothing in a program without the error: it comes from a check of the declaring file made when the error is reported.
+A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4043` where another file uses it, naming the member and the file that can use it.
 
 #### Scenario: An inferred property read in its file and from another
 - **WHEN** `app/model.prism` declares `public class Model { val items = listOf(1, 2); var count = 0; fun total() = items.size + count }` and `public fun size(m: Model): Int = m.items.size`, and `app/main.prism`, importing it, declares `fun main() { val m = Model(); println(size(m)); println(m.count); println(m.items.size); println(m.total()) }`
-- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4043` in `app/main.prism` at `m.items` and at `m.total()`, each naming the member and `app/model` as the only file that can use it, with the help `write its type where 'app/model' declares it:` followed by `'val items: List<Int> = listOf(1, 2)'` for the one and `'fun total(): Int = items.size + count'` for the other
+- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4043` in `app/main.prism` at `m.items` and at `m.total()`, each naming the member and `app/model` as the only file that can use it
+
+### Requirement: The Error for an Unwritten Type Quotes the Line to Write
+The help of `E4043` MUST quote the first line of the member's declaration with its inferred type written in, where Kotlin writes it: what to write, and where. The type MUST come from a check of the declaring file made when the error is reported, so that no ABI holds it and a program without the error pays nothing.
+
+#### Scenario: The help of an inferred property and of an inferred function
+- **WHEN** `app/model.prism` declares `public class Model` with `val items = listOf(1, 2)`, `var count = 0` and `fun total() = items.size + count`, and `app/main.prism`, importing it, reads `m.items` and calls `m.total()`
+- **THEN** the two errors carry the help `write its type where 'app/model' declares it:` followed by `'val items: List<Int> = listOf(1, 2)'` for the one and `'fun total(): Int = items.size + count'` for the other
 
 ### Requirement: Nested Classes
 A class declared in the body of a class MUST be a type of its own, named `Outer.Inner` outside the outer class's body and `Inner` inside it, with no reference to an instance of the outer class. Its members MUST see the private members of the outer class on an instance they hold.

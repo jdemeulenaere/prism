@@ -1,0 +1,6 @@
+// expect: E4044
+// A secondary constructor parses and is formatted; it is not checked yet (`ROADMAP.md`,
+// the follow-ups of `classes`).
+class Point(val x: Int, val y: Int) {
+    constructor(both: Int) : this(both, both)
+}

@@ -22,7 +22,7 @@ A constructor parameter MUST be a function parameter (a name, `:`, a type and an
 - **THEN** the parser reports `E2001`
 
 ### Requirement: Properties Cannot Store Borrowed References
-A property of a class, declared in its body or as a `val` or `var` constructor parameter, MUST NOT have a type that stores a borrowed reference (`&T` or `&mut T`), including one nested in `?` or a type argument, as a struct field must not: an object lives as long as its last reference, longer than anything a borrow refers to. The parser MUST reject it with `E2001`. A plain constructor parameter MAY be a reference, since it lives for the construction only, and a borrow inside a function type MUST be accepted, because it exists only for the duration of a call.
+A property of a class, declared in its body or as a `val` or `var` constructor parameter, MUST NOT have a type that stores a borrowed reference (`&T` or `&mut T`), also nested in `?` or a type argument: the parser MUST reject it with `E2001`, as for a struct field. A plain constructor parameter MAY be a reference, and a borrow inside a function type MUST be accepted.
 
 #### Scenario: A property declaring a borrowed reference is rejected
 - **WHEN** parsing `class Holder(val text: &String)`, `class Holder(private var items: &mut List<Int>)`, `class Callback(val onClick: &() -> Unit)`, `class Holder(var text: (&String)?)` and `class Holder { var text: &String? = null }`

@@ -50,11 +50,11 @@ Each line is a difference from the decisions below, with its reason. The delta s
 - **D13, the check is a MIR statement**, `check initialized <place>`, before the read of the payload, not a branch to a block: no block is added per read, and the error is raised through `prism_rt_panic` with `PanicKind::UninitializedProperty` (22), with no new runtime entry point. `prism_rt_object_allocate_zeroed` is called for contents over 128 bytes; smaller ones are cleared in place, a store per word.
 - **D13, a share is read under the guard.** `Rvalue::Share` of a place that crosses a guarded field takes a momentary shared access, as a `Copy` read does not: without it a generic writer's drop-then-assign of a `var` property of class type could be observed between the two.
 - **D13, the message of a property left uninitialized** names the `if` or `when` whose branches disagree as a related location, not the condition's text.
-- **D14, `E4043`'s help** says what to write in general terms (`val name: Type = ...`); it does not quote the inferred type, which would need the summary of the defining file's check in the importer.
+- **D14, `E4043`'s help** says what to write in general terms (`val name: Type = ...`); it does not quote the inferred type, which would need the summary of the defining file's check in the importer. (The review made it quote the line: R6.)
 - **D16, `===` on `Any`** is `==` on `Any`: identical for objects of classes, boxes and immediates, and different only for an `Rc<T>` held in an `Any`, compared by contents until `Rc` goes. A cast of an `Any` place to a class clones the word, so the `Any` stays usable.
 - **D17, the ABI.** `AbiType` has no `Class` variant: a nominal type carries its kind (`NominalKind::Class`). A private class reachable through a signature has an entry without members. The hash covers the presence of each default and what it reads, as for functions.
 - **D18, what an importer sees.** The contents of another file's class, in the importer's type table, are the stored properties its ABI entry gives with default accessors and a written type, in the entry's order; their positions are not the object's, and every access goes through a cell. A generic instance takes the view of the file that declares the generic (`TypeTable::extend_from` prefers the declaring file's record), so an index never meets another view's field list.
-- **D19, the layout fingerprint** covers offsets and storage type fingerprints, not names: renaming a property restarts nothing.
+- **D19, the layout fingerprint** covers offsets and storage type fingerprints, not names: renaming a property restarts nothing. (Unsound, and reversed by the review: R3.)
 - **D20, how the restart is asked.** The session requests a `PendingReload::restart`: at its next reload point the program thread prints the lines and ends its run as after a runtime error, with no lock held, and the session starts `main` in a fresh program. The prepared module is never applied.
 - **D22, a reference parameter given a class value that is not durable** is kept as a share moved into the composition (`ArgumentKeep::Moved` over `Rvalue::Share`), compared by identity through its slot's equality entry, and passed as the address of that slot. So `TodoRow(todo: &Todo)` skips when it is given the same object, and the todo app with its model as classes recomposes exactly what `examples/apps/todo` does. A parameter of class type by value is still not keepable.
 - **D10 costs one probe for most names.** A bare name is looked for on the receivers in scope only when some field, member or extension is declared under that name (a set of names kept by the checker): `Column`, `Row` or `println` nested in receivers cost one hash probe, where the rule as written cost one per enclosing receiver and made `nested-receiver-lambdas` grow x2.5 per doubling.
@@ -513,6 +513,110 @@ The model classes of two study programs are fixtures (`classes/the-todo-list-s-m
 | `SettingsViewModel` (`settings.kt`) | 31 | 15: the supertype (1); `by mutableStateOf`, `private set` on it and `.value` (7); `copy(...)` (7, four of them one call) | 9 and 16; 13; 12, with stage 3 removing the `.clone()` of the strings the port copies |
 
 Of the 87 lines, 51 differ; none of them is a line this packet was to make equal. What this packet makes equal: the class headers with `val`, `var` and plain parameters and defaults, `private val`, `private set`, properties with initializers, computed properties (`val itemsLeft: Int get() = ...`), member functions with bare property names, `this.filter = filter`, items shared between the list, the caller and callbacks with no `Rc` and no `.clone()` of an item. In `TodoViewModel` the 16 lines that are equal are those.
+
+## Review (2026-11-15)
+
+A fresh reviewer attacked the change before archiving it: about 150 hand-written programs run under `--check-allocations`, watch sessions and headless sessions, the two generators below, and the measurements retaken. Eight findings are fixed, each in a commit "Fix … in classes" with fixtures named after the scenarios added to the delta specs. Three of them were memory-unsafe: R1, R2 and R3.
+
+### R1. The initialization pass follows evaluation order (D13)
+
+The pass walked the arguments of a call and the fields of a construction in parameter order (`ExpressionKind::children`), and they are evaluated in the order they are written (`Call::evaluation_order`). With `pick(b = text.length, a = if (long) { text = "hello"; 1 } else { text = "hi"; 2 })`, and with `text.length in if (long) { text = …; sizes } else { … }` (`a in b` is `b.contains(a)`), the read written first was taken as proved: it lost its check, the object was not zeroed, and the program read the length of a string that was never built (`-6148914691236517205`, the allocation check's fill pattern). The pass now lists a call's and a construction's children by `evaluation_order`, as the MIR builder does. Cost: none.
+
+### R2. A constructor property stores no borrow (D1)
+
+The parser rejected a borrowed type on a member property, as on a struct field, and not on a `val` or `var` constructor parameter: `class Holder(val text: &String)` kept a reference to a string of a frame that had returned, and `class Callback(val onClick: &() -> Unit)` a pointer to a closure of a dead frame. The rule for stored borrows now applies to constructor properties; a plain parameter may still be a reference. The syntax delta gains the requirement "Properties Cannot Store Borrowed References".
+
+### R3. The layout fingerprint covers names and mutability (D19, D20)
+
+"What the apply changed" took names out of the layout fingerprint, so that a renamed property restarts nothing. That made two reloads applicable that are not sound:
+
+- two properties of one type changing places: every offset and storage type is what it was, so the reload was applied and the object made before it was read with each property where the other was (the question D20 asks of a reviewer: a reload that changes what an offset cell holds without changing the fingerprint);
+- a `val` made a `var`: code that is still running lends a `val` property in place, with no temporary reference and no guard, because nothing assigns it (D6, D8), and the reloaded code assigned it. `use(m.pet.name, m)`, whose callee was reloaded to replace `m.pet`, read a freed string and aborted.
+
+The fingerprint now covers each stored property's name and whether it is a `var`, as a struct's type fingerprint does, so both run `main` again, and so does a rename. Rejected: keeping renames free by fingerprinting the set of names and their order separately (a rename is as rare as a swap, and both are a second of restart). Cost: two writes per property into a hash that already exists.
+
+### R4. An extension sees no private member (D14)
+
+A member arrives at the checker as a function with its class as receiver, and so does an extension on the class: the body of both was checked in the class's scope, and `fun Account.peek(): Int = id` read a private property, called private functions and assigned through a private setter. Only the function a class built is in its scope now (`class_receiver_declaration` gives the other). A bare name that only a hidden member of a receiver's class has is `E4007`, not `E4001`.
+
+### R5. Bare `toString()` and `hashCode()` (D9, D10)
+
+The members of `Any` were found on `value.toString()` and not where the object is an implicit receiver: `fun text(): String = toString()` was `E4001`, or silently called a function of the file with that name. `implicit_this_callee` now asks the members of `Any` at each receiver that is an object. The name filter of D10 (a bare name is looked for on receivers only when something declares it) was checked for a missed member with members, properties with accessors, nested classes and extensions of another file, innermost receiver first: this was the one miss, and not the filter's.
+
+### R6. `E4043` quotes the line to write (D14)
+
+`help: write its type where 'app/model' declares it: 'val items: List<Int> = listOf(1, 2)'`. The type is in no ABI and no summary: when the error is reported, the driver checks the declaring file once (`unwritten_members.rs`) and quotes the first line of the declaration with the inferred type written where Kotlin writes it. A program without the error pays nothing; the general help remains when that check gives no type.
+
+### R7. Diagnostics of later stages name classes as written (D2)
+
+The borrow checker printed the lowered type: a `List<Todo>` moved twice was "of type 'List<Rc<Todo>>'", and help wrote `'&Rc<Model>'` and `escaping (Rc<Model>) -> Unit`. `TypeTable::written_classes` gives a type back as written. A member that returns a borrow of a property was told to use `fun` instead of `consuming fun`, the mode members have internally; it is told to return the value.
+
+### R8. An event script goes on after a layout restart (D20)
+
+In a headless session the fresh `runApp` took the whole event script again. A script whose `edit` changed a layout edited again and restarted again, without end (found with the todo app's model edited under its script, which printed "running main again" until it was killed). The headless host counts the lines it hands out and the session drops them from the configured script when it restarts for a layout.
+
+### What was attacked and held
+
+- **Loans that stop at an object (D4).** A `String`, a `List`, a struct, an enum payload, a nullable and a boxed property borrowed, then the holder replaced (`E5004`), a path through a `var` property bound to a `val` (`E5006`), the element removed, the property written through the same local, a second reference, a callee, a loop body and a closure: the field guard ends the program in each case that is not rejected, and a `val` property is never written. A reference returned from a member or from a function taking the object by value is `E5008`; one returned from a `&C` parameter borrows the caller's place.
+- **Moves out of an object.** `unbox()`, a consuming receiver, a destructuring, a `when` over a payload, an element, a function value, a share and an `Any` taken out of a property are `E4017`; the borrow checker would no longer see them, since an access through an object is a read of its holder.
+- **Counts.** Early `return`, `break`, `continue` and `when` arms, temporaries in argument lists, method chains, a member returning `this`, objects in lists, nullables, `Any`, states, struct fields and closures, a class holding a struct holding a class, a cycle (reported with its line, status 102), a runtime error in the middle of an expression under `--watch`: no leak, no invalid release.
+- **Composables.** A class value given to a `&C` parameter, then replaced, mutated or dropped while the composable skips, restarts alone or runs again; an element of a state list removed while its row restarts; `&C?`; callbacks capturing their item: the group keeps its object, compares by identity, and releases it with its slots.
+- **Other files.** Two files declaring a class of one name, generics instantiated at both, properties read through cells after private properties were added, removed and retyped and public ones reordered in the declaring file: the importer is `reused` each time (`--explain-cache`), its output is the same, and the ABI hash moves only with the five edits the delta lists.
+- **Hot reload.** With objects in a remembered state list and in states: a member body (applied, objects kept), a new member and a computed property (applied, dependents recompiled), a private stored property (restart, state lost), an initializer (applied to new objects), a constructor signature (new slot).
+- **`E5001`, `E4017`, `E4028`, `E4037`** did not fire on a class value. `E5001` still fires on a struct or a list that holds objects, which is a value until stage 3.
+
+### The generators
+
+`class_programs` listed what it did not generate; it now does (commit "Generate guard conflicts, casts, captured vars and early reads for classes").
+
+- **Against the translation:** properties lent to a callee or a loop while it changes them through another reference (both forms must be ended by the field guard at the same point of their output), values of type `Any` tested and cast back, closures naming `var` locals and struct fields (both forms rejected with the same codes). 40,000 programs: 27,249 clean, 4,726 leaking the same cycles, 7,675 ended by the guard, 350 rejected alike; no difference.
+- **With an oracle:** early reads have no translation. `construction_programs_run_as_computed` writes a class whose initializers and `init` blocks read properties through members, lambdas and other references, assign them in branches and in arguments written out of parameter order, and write them through members before their initializers run, and computes each printed line or the property whose early read ends the program. 30,000 programs: 16,960 to the end, 13,040 ended by the early read computed; no difference.
+
+200 of each run in the suite, and the nightly workflow runs both on new seeds.
+
+### Measurements retaken
+
+The machine was never idle (other agents building): `top -l 1 -o cpu` gave load averages between 6 and 32. The frame figures are instruction counts and do not depend on it; `class_timing` is differences of medians of interleaved runs.
+
+`class_timing` (load average 18.7, 70% idle):
+
+| Figure | Apply | Review | Target |
+|---|---|---|---|
+| a property of another file's class, over one of its own file | +0.01 ns | +0.02 ns | at most 0.4 ns |
+| a checked read of a `String` property | +0.03 ns | +0.03 ns | at most 0.3 ns |
+| a checked read of a class property | +0.16 ns | +0.15 ns | at most 0.3 ns |
+| a member call, over an extension on a struct reference | +0.89 ns | +0.85 ns | at most 1.2 ns |
+| an object of two properties constructed and dropped | +0.76 ns | +0.75 ns | at most 1.5 ns |
+| a class value passed down five calls | +2.62 ns | +2.62 ns | reported |
+| an owning closure sharing an object | +1.56 ns | +1.53 ns | reported |
+
+The 1,000-item todo screen, median instructions of a frame over 300 frames, three runs each, identical to 0.02%: toggle 3,852,7xx with structs and 3,856,5xx to 3,857,2xx with classes (+0.10%); typing 6,681,2xx and 6,888,2xx (+3.10%); 4 allocations a frame in both.
+
+**The MIR stage of `class-objects`.** Nothing in it is super-linear in the number of classes. `lower_file` lowered a file that knows a class from a copy of its whole typed tree: 27% of the stage (44 of 161 ms at 4,096 classes), and the part whose time grew with the size of the tree under memory pressure (a copy of the tree of 16,384 classes took x6.0 the time of one of 4,096; the rest of the stage x4.08 from 1,024 to 4,096, best of five). The pipeline now lowers the tree in place (`lower_owned_file`): the stage takes 146 to 152 ms at 4,096 classes where it took 175 to 202, and grows x4.31, x4.43 and x4.44 per x4 in three runs. `class-members` reads x4.5 to x4.8 between 256 and 4,096 members and x4.19 from 4,096 to 16,384, x2.03 from 16,384 to 32,768: its cost per member rises by a third up to 4,096 members and is flat from there, which is the machine's caches and not the algorithm. Its bound of x4.6 was crossed in two runs of three under load and should be judged on an idle machine.
+
+### Gate 1, recounted
+
+"Gate 1 evidence" counts 51 of 87 lines. Counted by a script over the same texts (`line-diff.py`'s body lines, a diff per class): 54 Kotlin lines had no equal line in the ports, not 51. The settings port leaves out `onEmailChange` and `onWeeklyDigestChange` (4 lines), and one line of `SettingsUiState` is common. By the measure gate 1 uses, the larger side of each changed block, the five classes measured 89 against 87 Kotlin lines: the ports are longer than the Kotlin where `copy` and a collection operator are written out. Two lines were this packet's own and are fixed in the todo port: `nextId++` used for its value works in a member (the port wrote two statements), and a getter may follow its property's type on one line. After that: 53 Kotlin lines without an equal, 88 by the gate's measure. Every other line waits for the packets the table names.
+
+### Not fixed, with where it goes
+
+- **A function-typed constructor property needs `escaping`** (`class Row(val onClick: () -> Unit)` is `E5007`). A property parameter is always stored, so it could be `escaping` without the word; left to `shared-function-values`, which removes the word.
+- **A closure that owns its captures and borrows a class value held in a struct field as a place** (`Button({ peek(row.item) })` for `peek(c: &C)`) takes the whole struct, so a later use of `row` is `E5001` on the struct. D4's "the first class value on the path" does not cover a path that ends at the class value. The generator found it; the translation does the same; it ends when structs are data classes.
+- **`x is Todo` does not narrow an `Any?`**: a cast must follow the test. `smart-casts` narrows nullability only.
+- **A member function and an extension function on a property's name** (`fun Model.name()` beside `val name`) is `E4010`, where Kotlin accepts both.
+- **The artifact-level tests** of tasks 7.3, 10.3, 10.4 and 12.2 are still not written; the behaviours were checked from outside again (the printed ABI entry, the edits that keep and that change the hash, the importer reused and relinked).
+- **`the_same_clicks_run_the_same_instructions`** (`run_cli_tests.rs`, of `frame-measurement`) failed once in about twenty runs of the suite under load (345,564 against 338,152 instructions for one script) and passed alone.
+
+### What group 9 needs
+
+Secondary constructors and overloaded member functions are not applied. The parser, the formatter and the ABI entry have them; the checker reports `E4044` for the first and `E4010` for the second, and the delta specs say so (the two requirements on delegation are replaced by "Secondary Constructors Are Not Supported Yet"). What is missing is in `checker/overloads.rs`, not in this packet's code:
+
+1. **Constructors as a set.** A class has one constructor symbol today. Each secondary constructor must be a function symbol named like the class with its `Signature` (D13 of `overloads`: a symbol carries parameter types once the name is overloaded), listed by `candidates` for `Source::Name`, as a struct's constructor already is through `constructor_signature`.
+2. **Members as a set.** The class's member table holds one function per name (`name()`), and `class_member_extension` gives one `Extension`. Overloaded members need a set per name and a layer of `choose_extension` before the extensions' layers, so that members still win.
+3. **`this(...)`** resolved among the class's own constructors by the same resolution, with `E4044` for a missing delegation and for a cycle.
+4. **Bodies in D12's order**: the arguments of `this(...)`, the delegate, then the body; for a class without a primary constructor, the initializers and `init` blocks before each constructor that does not delegate.
+5. **The initialization pass over constructor bodies** (D13): a property assigned in each of them, the zeroing decision per constructor.
+6. **Symbols** with parameter types for several constructors (`symbols.rs`, through `Signature`), and the three scenarios this review took out of the delta.
 
 ## Migration Plan
 
