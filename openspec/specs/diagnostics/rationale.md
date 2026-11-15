@@ -42,3 +42,7 @@ Decisions from `explicit-library` (planned and implemented on 2026-10-20, and lo
 Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 of `docs/decision-log.md`: where Prism spelled something differently from Kotlin for no gain it takes Kotlin's spelling, and the old spellings stay accepted until `old-surface-removal`; decided while proposing, implementing and reviewing the change):
 
 - **One new code** (D8, D9, D10): `E4038` for a `const val` that holds no constant. An unknown annotation reuses `E4001`, an increment of another type `E4002`, and the value of an increment of a computed target `E4003`.
+
+Decisions from `packages-and-imports` (packet 4 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's packages and imports; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15):
+
+- **Two new codes, one retired** (D17): `E1009` for one name declared by two files of a package and `E1010` for an import that names nothing; `E4014` is retired with the rule it reported and is not reused. Messages that named a module to import name the import to write (`add 'import kotlin.system.exitProcess'`), computed on the error path from the library's index and the indexes the run built (D15). `E1003` says `declares no package` for a file without a declaration, the likely case now that a directory is a package (review).

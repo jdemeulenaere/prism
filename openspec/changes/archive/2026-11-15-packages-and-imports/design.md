@@ -473,4 +473,67 @@ Entries worth adding to `docs/decision-log.md`, for the orchestrator: members ne
 ## Open Questions
 
 - Whether `main` is exempt from `E1009` once it is public by default (D16): for `public-by-default` to decide.
-- Whether the library's index should be a generated table (D5): decided by the measurement of task 7.2.
+- Whether the library's index should be a generated table (D5): decided by the measurement of task 7.2. Decided in the review (R6): it cost 0.43 ms for a UI program, and is now one index entry found by the compiler's identity.
+
+## Review (2026-11-15)
+
+A fresh reviewer attacked the list of the workflow follow-up with small workspaces run through `prism check --explain-cache`, `prism run` and `prism run --watch` on real file events, then measured the start of the example apps against the commit before the library moved (`d1d89842`) and archived. Five fixes and three speed-ups came out of it, each a commit of its own with its fixture or test; the rest held.
+
+**R1. A package import against the file's own type was unsound (fixed).** A file that declares `import lib.Point` beside its own `struct Point` had its bodies checked with the imported type, a package import coming before the file's own declarations (D3), while Phase 1 bound the `Point` of its signatures to the file's own (`own_binder`). Another file calling its `make(): Point` read a `lib/text::Point` under the layout of the other: a program printing a `String` field of a value that holds an `Int` was accepted and ended in a segmentation fault. The binder now asks the scope first for a name one of the file's package imports brings, then the file's own types, then the other levels, which is the order of the checker's `lookup_type`. `compilation-and-abi` gains the scenario "A package import of a type comes before the file's own". *Cost:* a set of the file's imported names per ABI extraction.
+
+**R2. Two names were missing from what a file mentions (fixed), and the rule was in no spec.** A call written with a trailing lambda alone (`twice { 21 }`) calls `invoke`, which only `(` implied: a file with no parenthesis was rejected with `E4004`. And the lexer gives `compose` a token of its own that the parser also reads as an identifier: the outline rejected a declaration named `compose` (`E2001` for its whole package, unless an index entry written from a parse was found first, so the outcome depended on the cache), and a file using the name did not mention it. Both were false rejections, never stale results (D6). `compilation-and-abi` gains the requirement "Mentioned Names Include the Names Conventions Call", which states D6's table, with three cases. Not fixed: `import kotlin.io.println as say` does not imply `toString`, so `say(v)` of a struct whose `toString` another file of the package declares is `E4026` unless the file has a template or writes the name.
+
+**R3. An entry given under another case was compiled twice (fixed).** On a file system that ignores case, `prism run app/Main.prism` opens `main.prism`, which the package's index lists under its real name: the entry's own non-private names resolved into a second copy of itself, another unit with its own top-level values (a state written by one copy and read by the other). An entry is now known by the name its directory lists it under; the listing is the one the index reads. `package-resolution` gains "An entry given under another case".
+
+**R4. A watch session did not await the package of an unresolved import (fixed).** After `import extra.bonus` failed with `E1010`, creating `extra/bonus.prism` left the session waiting until the entry was saved again, where the target of an unresolved path import is watched. `E1010` now carries the directory that is, or would be, the import's package: when it exists a source file created in it is a change, otherwise the first missing directory on the way is watched like a file. Events only: a build that still fails is not run again and again, which a look at the directory after each failed build would do for an import whose case is wrong. `hot-reload` gains "The package of an unresolved import is awaited".
+
+**R5. `E1003` quoted an empty package name (fixed).** Since a directory is a package, a scratch file with no package declaration beside a program now fails it: the note says `declares no package` where it said `declares package ''`.
+
+**R6. Start-up.** Measured on release builds, the three binaries in turn, the minimum of 60 warm runs and of 15 cold ones (a new cache each), total to `main`, in ms. The machine was loaded by other agents' test runs throughout (load averages 15 to 35, 70 to 85% idle between their bursts), which the minimum of interleaved runs resists; the implementer's figures are confirmed.
+
+| Program | Before the library moved | As implemented | After the review |
+|---|---|---|---|
+| `examples/apps/todo/main.prism --headless`, warm | 4.64 | 6.20 | 5.48 |
+| `examples/apps/counter/main.prism --headless`, warm | 3.30 | 4.94 | 4.08 |
+| `examples/run/main.prism`, warm | 2.66 | 3.00 | 2.63 |
+| todo, cold | 56.9 | 62.7 | 61.9 |
+| counter, cold | 43.1 | 51.1 | 51.3 |
+| `examples/run/main.prism`, cold | 30.9 | 33.3 | 33.0 |
+
+The warm start of the todo app as implemented, by a temporary trace (the minimum of each span over 60 runs; 6.1 to 6.8 ms in all):
+
+| Part | ms |
+|---|---|
+| Parsing the 20 library files it reaches | 1.02 |
+| Outlining the files of the 22 library packages it references | 0.43 |
+| Copying the library's syntax trees out of the process's parsed files | 0.16 |
+| Looking up the mentions of the 23 files | 0.13 |
+| Phase 1 of the 23 files | 0.61 |
+| 23 check keys | 0.12 |
+| Reading 71 entries (23 check, 23 unit, 25 instance): the files 1.00, their checksums and copies 0.39 | 1.39 |
+| Decoding the code of 23 units and 25 instances | 0.36 |
+| Planning the instances and their keys | 0.14 |
+| Linking | 0.75 |
+| Outside the stages (process start, the compiler's identity, the cache) | 0.5 |
+
+Three things were contained, and are done:
+
+- **The library's index is one entry of the compiler** (D5's open question, decided). The outlines of the library's 23 files are one index entry keyed by the compiler's identity alone, the library being part of the compiler, so no source is hashed to find it; every cache a build uses ends up holding it. *Rejected:* a table generated when the compiler is built (a build script that depends on the parser, and generated code for outlines, to save the 25 µs of one entry read; right once the library is precompiled with the compiler, when its ABIs and code come the same way); keying the entry by the files' contents like a package's (hashing 94 KB at every run).
+- **A unit entry holds its file's summary**, and a program that starts reads it before the check entry: one read per unchanged file in place of two, for workspace files as for the library's. *Rejected:* one entry for the set of library units a program uses (19 reads fewer for the todo app, but half a megabyte per distinct set of library files, and deleted the day the library is precompiled, where this stays the right shape for an app of 500 files); one image per program (0.9 MB written at every run after an edit).
+- **A graph's nodes share their syntax trees** with the store or the process's parsed library that keeps them, where each tree was copied in full: 20 library files at every run, and every file of the program at every rebuild of a watch session.
+
+What is left of the difference (0.8 ms warm for both apps) is the work of 13 more files: their Phase 1, keys, entry reads and code units. It goes when the library is precompiled with the compiler (D-009), which is the `ROADMAP.md` line; so does the cold start, which is 13 more units compiled and 111 entries written before `main` runs. The trace of a cold start of the todo app (62.7 ms): Phase 2 of the 23 files 11.2 ms, their code 17.7 ms, 25 instances 1.8 ms, and **15.3 ms writing the 111 entries**, each a temporary file and a rename (138 µs). Writing them once `main` has started is the cheapest cold win there is, and is a `ROADMAP.md` line: it needs the writes joined on every way out of the process (`exitProcess`, a runtime error), which is more than a review should add.
+
+**R7. The index of small packages (fixed), and of large ones (confirmed).** The implementer's two notes hold. With one small file per package a warm resolution was slower than a cold one (`star-imports` at 256 packages: 22.1 ms warm, 16.6 ms cold), an entry read costing more than lexing sixteen lines, and each such package cost an entry write. A package with fewer than 8 files to outline holding less than 8 KB is now outlined directly and has no entry (17.4 ms warm, 17.6 ms cold); `build-cache` states the rule. And reads dominate `package-files`: 4,096 files outlined take 65 ms warm against 73 ms cold, 14 µs a file to read and hash whatever the index holds, which only the memo by file metadata of `ROADMAP.md` removes.
+
+**What was attacked and held.**
+
+- *Compilation avoidance by mentioned name.* Through `--explain-cache` and a run after each edit: a declaration added, renamed and removed in a file the program only outlines (nothing re-checked); a declaration that shadows a star-imported name, then a default-imported one (`println`), added and removed (the files that mention it re-checked, the first verdict found again on removal); a declaration moved between two files of a package; a file renamed; a declaration made private, then `internal`; an extension added in one file for a type another file calls it on through a member call; every operator, the cursor protocol, a template, `print`, a setter, a compound assignment and `in` reaching a declaration of another file that then moves to a higher level; `equals` of a type the file never names (its definition carries it). Each re-checked exactly the files whose names moved and ran the right code.
+- *Visibility of reached types (`sees_type`).* Fields of a public, `internal`, `package` and private type reached without being named, each field visibility, a type and a field hidden after a check, the library's `internal` fields through a public value, the root package.
+- *The watch session, on real file events:* a file created declaring a mentioned name, one declaring none, an edit of an outlined file, a rename, a deletion, private to `internal` and back, `E1009` created and removed, a sibling that stops outlining, `E1003` in an imported package. Each reloaded or kept its code as specified.
+- *Resolution:* every kind imported by name and under an alias (functions, values, types, extension functions and properties, operators), an alias hiding the declared name, two package imports of one name (`E4012`), a type parameter against an import of its name, packages that import each other, a name that is both a package and a declaration (`import a.b` beside `import a.b.C`), bare variants (D20).
+- *Roots:* a directory that does not match its package (`E1001`), a stray or nested-root file in a referenced directory (`E1003`), a package or directory given in another case (`E1010`, `E1001`), a symbolic link to a directory or a file outside the root (outlined, `E1005` once reached), a dangling link and a file that is not UTF-8 (`E1000` for the package), a directory named `x.prism` (ignored).
+- *The library's move:* the public declarations of each of the nine former modules, read from `d1d89842`, are exactly those of the files `LEGACY_MODULES` gives it (22, 13, 1, 18, 35, 57, 8, 25 and 13), none twice and none in two files of a package; a workspace directory under each reserved root is neither read nor checkable; an import of an `internal` library name is accepted and its use is `E4007`.
+- *The outline against the parser,* on twenty shapes the corpus holds few of (continuation lines, accessors, one-line declarations, templates holding keywords, generic and function types): they agree.
+
+**Decision-log candidates.** Of the implementer's three, two deserve an entry: *members need no import* (`E4014` retired), since it changes what users write and Kotlin has no such rule; and *a declaration's identity is its file, not its package* (D1), since symbols, slots and group keys are built from it and ahead-of-time builds will fix it in object files. *`internal` one packet early* does not: it is D-007's own keyword, landed where the library needed it. One more does: *dependencies are the names a file mentions* (D6, D8), the form every later provider of names (Rust packages, `.kt` sources) fills, and what makes a missed name a compile error instead of a stale result.

@@ -314,7 +314,7 @@ Where the input has one or more blank lines between two declarations, members, s
 - **THEN** the result is `val a = 1\nval b = 2\n\nfun f() {}\n\nstruct S {}\n`
 
 ### Requirement: File Structure
-The formatter MUST put exactly one blank line after the package declaration and after the last import when something follows them, and print import paths with `/` between segments. The output MUST end with exactly one newline, and an input without declarations or comments MUST format to the empty file. Every line MUST end with `\n`: `\r\n` line endings, in code and in comments, are normalized. A leading byte order mark is dropped, as `rustfmt` does, so the output never starts with one.
+The formatter MUST put exactly one blank line after the package declaration and after the last import when something follows them, and print import paths with `/` or `.` between segments. The output MUST end with exactly one newline, and an input without declarations or comments MUST format to the empty file. Every line MUST end with `\n`: `\r\n` line endings, in code and in comments, are normalized. A leading byte order mark is dropped, as `rustfmt` does, so the output never starts with one.
 
 #### Scenario: Package and imports separated
 - **WHEN** formatting `package app\nimport /core/fmt\nimport util\nfun main() {}`
@@ -327,6 +327,10 @@ The formatter MUST put exactly one blank line after the package declaration and 
 #### Scenario: Leading byte order mark dropped
 - **WHEN** running `prism fmt main.prism` on a file that starts with a byte order mark (U+FEFF) followed by `val x = 1\n`
 - **THEN** the file then contains `val x = 1\n` without the mark and the command prints `main.prism`
+
+#### Scenario: Package imports printed
+- **WHEN** formatting `package app\nimport  a.b.C  as  D\nimport a . b . *\nfun main() {}`
+- **THEN** the result is `package app\n\nimport a.b.*\nimport a.b.C as D\n\nfun main() {}\n`: a package import keeps its dots, its `.*` and its alias, with single spaces around `as`
 
 ### Requirement: Comment Placement
 The formatter MUST keep every line and block comment. A comment on its own line MUST stay on its own line, before the item (declaration, member, statement, branch, argument or parameter) that follows it, at that item's indentation. A comment after an item on the item's last line MUST stay at the end of that line, after one space. A comment before a closing brace or parenthesis MUST stay on its own line before it.
@@ -475,7 +479,7 @@ The formatter MUST print a function type's receiver as written, with no space ar
 - **THEN** the result is `fun g(p: &(MeasureScope.(Int) -> Int), q: &mut (Builder.() -> Unit)) {}`, which parses to the same types: without its parentheses, the reference would read as the function type's receiver
 
 ### Requirement: Imports Are Sorted
-The formatter MUST print a file's imports sorted by path, a root-anchored path (`/a/b`) comparing as its text with the leading `/`, so root-anchored imports come before sibling ones, and imports of the same path keeping their order. When a comment lies between the first and the last import, the formatter MUST keep the imports in their written order.
+The formatter MUST print a file's imports sorted by the text printed after `import`, a root-anchored path (`/a/b`) comparing with its leading `/`, so root-anchored imports come first, and imports of the same path keeping their order. When a comment lies between the first and the last import, the formatter MUST keep the imports in their written order.
 
 #### Scenario: Imports sorted by path
 - **WHEN** formatting `package app\nimport widgets\nimport /prism/core\nimport /app/model\nimport /prism/collections\nfun main() {}`
@@ -484,6 +488,10 @@ The formatter MUST print a file's imports sorted by path, a root-anchored path (
 #### Scenario: Imports with comments among them are kept in order
 - **WHEN** formatting `import widgets\n// The core.\nimport /prism/core\nfun main() {}`
 - **THEN** the result is `import widgets\n// The core.\nimport /prism/core\n\nfun main() {}\n`
+
+#### Scenario: Imports of every form sorted
+- **WHEN** formatting `import widgets\nimport androidx.compose.runtime.remember\nimport /lib/text\nimport androidx.compose.runtime.*\nfun main() {}`
+- **THEN** the result is `import /lib/text\nimport androidx.compose.runtime.*\nimport androidx.compose.runtime.remember\nimport widgets\n\nfun main() {}\n`
 
 ### Requirement: Imports Are One Block
 The imports of a file MUST be printed as one block: no blank line between two imports, whatever the input has, unless a comment lies between the first and the last import, which keeps the written blank lines with the written order. The order of "Imports Are Sorted" is the ASCII order of the path text. The formatter MUST keep every import: it resolves no name, so it cannot tell an unused one.
@@ -582,3 +590,10 @@ The formatter MUST print each of these as the source wrote it: `@Composable` or 
 #### Scenario: A declared subject is formatted
 - **WHEN** `prism fmt` formats `fun f(): Int = when(val  s=find()){ null->0; else->s.length }`
 - **THEN** it prints `when (val s = find()) {` followed by one branch per line, and formatting its output again changes nothing
+
+### Requirement: The internal Modifier Is Printed as Written
+The formatter MUST print `internal` where it is written, before a top-level declaration or a struct field, as it prints `public`, `package` and `private`, with one space after it.
+
+#### Scenario: Internal declarations and fields
+- **WHEN** formatting `internal   fun f(): Int = 1` and `struct S { internal  val n: Int }`
+- **THEN** the results are `internal fun f(): Int = 1` and `struct S { internal val n: Int }`

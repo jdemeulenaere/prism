@@ -18,7 +18,7 @@ The execution specification defines what happens when a Prism program runs: how 
 - **THEN** it reports `E4002`, or `E5001`, on stderr, prints nothing to stdout and exits with status 1
 
 ### Requirement: Program Arguments and Options
-Arguments after `--` MUST be passed to the program and never interpreted by `prism`; no built-in reads them yet. The `--timings` option, before the file, MUST print to stderr the time spent in each stage (front end, code generation, linking) and the total time from the start of `prism` until `main` is called, before `main` runs. `--no-cache` and `--explain-cache`, before the file, MUST act as the `build-cache` spec states.
+Arguments after `--` MUST be passed to the program and never interpreted by `prism`; no built-in reads them yet. The `--timings` option, before the file, MUST print to stderr, before `main` runs, the time spent resolving the program, which is part of the front end's, the time spent in each stage (front end, code generation, linking), and the total time from the start of `prism` until `main` is called. `--no-cache` and `--explain-cache`, before the file, MUST act as the `build-cache` spec states.
 
 #### Scenario: Arguments after the separator
 - **WHEN** `prism run main.prism -- --timings x` runs on `fun main() { println(1) }`
@@ -26,7 +26,7 @@ Arguments after `--` MUST be passed to the program and never interpreted by `pri
 
 #### Scenario: Reporting timings
 - **WHEN** `prism run --timings main.prism` runs on `fun main() { println(1) }`
-- **THEN** stderr holds one line per stage and one line with the total time to `main`, each in milliseconds, and stdout holds `1`
+- **THEN** stderr holds a `timing: resolve` line, the time spent reading and parsing the program's files, indexing the packages it references and looking up the names it mentions, then one line per stage and one line with the total time to `main`, each in milliseconds, and stdout holds `1`
 
 #### Scenario: Cache options before the file
 - **WHEN** `prism run --no-cache --explain-cache main.prism` runs on `fun main() { println(1) }`

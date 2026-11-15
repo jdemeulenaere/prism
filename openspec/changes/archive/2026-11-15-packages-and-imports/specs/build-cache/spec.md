@@ -12,7 +12,7 @@ The resolved names of a file's check key MUST be, for each name the file mention
 - **THEN** the second check reuses every file
 
 ### Requirement: Package Indexes Are Cached by Content
-The outlines of a package's files MUST be stored in one index entry, keyed by the cache format version, the compiler's identity, and the name and content hash of each `.prism` file of the directory in name order. With a valid entry no file of the package MUST be lexed for its outline. A package with fewer than 8 files to outline that hold less than 8 KB of source between them MUST be outlined directly, reading and writing no entry, since an entry then costs more to read than the files to lex. An index entry MUST obey the rules of every entry, and `--explain-cache` MUST NOT list it.
+The outlines of a package's files MUST be stored in one index entry, keyed by the cache format version, the compiler's identity, and the name and content hash of each `.prism` file of the directory in name order. With a valid entry no file of the package MUST be lexed for its outline. An index entry MUST obey the rules of every entry, and `--explain-cache` MUST NOT list it.
 
 #### Scenario: A warm package index
 - **WHEN** a Rust test of `cache_tests.rs` checks, twice, an entry file whose package has 50 other files it mentions no name of
@@ -22,12 +22,15 @@ The outlines of a package's files MUST be stored in one index entry, keyed by th
 - **WHEN** one of those 50 files is then edited, and the entry file is checked again
 - **THEN** the check outlines the package's files again, writes a new index entry, and prints the same report
 
+### Requirement: Small Packages Have No Index Entry
+A package with fewer than 8 files to outline that hold less than 8 KB of source between them MUST be outlined directly, reading and writing no index entry: an entry then costs more to read than the files to lex.
+
 #### Scenario: A small package has no index entry
 - **WHEN** a Rust test of the resolver builds, with an outline cache that counts what it is asked, the graph of a file that star-imports a package of one small file, then one of eight small files, then one of a single file of 8 KB
 - **THEN** the cache is asked for no entry and given none for the first package, and is asked for one entry and given one for each of the others
 
 ### Requirement: The Library's Index Is Recorded Once per Compiler
-The outlines of the bundled library's files MUST be stored in one index entry, keyed by the cache format version and the compiler's identity alone, since the library is part of the compiler. A check, a run or a watch session with a cache MUST build the indexes of the library's packages from that entry, lexing no library file for its outline, and MUST write the entry when its cache lacks it, whatever the process did before with another cache. An entry written for another list of library files MUST be a miss. Without a cache, the files of a library package MUST be outlined when a file first references the package.
+The outlines of the bundled library's files MUST be stored in one index entry, keyed by the cache format version and the compiler's identity alone, the library being part of the compiler. A build with a cache MUST build the indexes of the library's packages from that entry, lexing no library file for its outline, and MUST write the entry when its cache lacks it. An entry written for another list of library files MUST be a miss.
 
 #### Scenario: The library's index is recorded once per compiler
 - **WHEN** a Rust test of `cache_tests.rs` builds twice, with one new cache, the graph of an entry file whose package has 50 other files
@@ -38,7 +41,7 @@ The outlines of the bundled library's files MUST be stored in one index entry, k
 - **THEN** the file depends on `kotlin/io/Console.prism`, the index of `kotlin.io` having come from the entry with no library file outlined, the first cache is asked for the entry once, and the second is given the outlines the process has
 
 ### Requirement: A File's Unit Entry Holds Its Summary
-A file's code entry MUST hold the file's summary with its code. A program that starts MUST read each file's unit entry first and, when it is valid, MUST take the file's summary and code from it without reading the file's check entry, so that an unchanged file costs one entry read. A file whose unit entry is missing or invalid MUST be read from its check entry and compiled, as before. A reload, which loads the code of the units that changed alone, and `prism check` MUST read summaries from check entries.
+A file's code entry MUST hold the file's summary with its code. A program that starts MUST read each file's unit entry first and, when it is valid, MUST take the summary and the code from it without reading the file's check entry: an unchanged file costs one entry read. A reload, which loads the code of the changed units alone, and `prism check` MUST read summaries from check entries.
 
 #### Scenario: An unchanged program reads one entry per file
 - **WHEN** a Rust test of `cache_tests.rs` compiles twice, with one cache, a program of two packages that calls a generic of the library, one file of the second package being only outlined
