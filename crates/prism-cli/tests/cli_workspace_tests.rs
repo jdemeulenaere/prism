@@ -1090,6 +1090,12 @@ fn test_cli_binary_dump_elaborated_mir() {
         text
     );
     let f = &text[text.find("fun main::f").unwrap()..];
+    // With the error word on, only the error path, after the block that returns the error,
+    // drops the argument the entry check would raise with (D7 of `error-returns`).
+    let f = match f.find("return_error") {
+        Some(end) => &f[..end],
+        None => f,
+    };
     assert!(!f.contains("drop"), "{}", text);
 
     let failing = format!("{}fun g(s: String) {{ take(s); take(s) }}\n", take);

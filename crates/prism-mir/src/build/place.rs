@@ -1126,6 +1126,20 @@ impl Builder<'_> {
         let (target_ty, target_span) = (target_expression.ty.clone(), target_expression.span);
         if !self.needs_drop(&target_ty) && self.is_binding(target) {
             let place = self.place(target);
+            // A value in memory is computed in a temporary and copied, so that a call never
+            // writes its result over memory that holds a value: a callee that raises leaves
+            // its result unspecified (D3 of `error-returns`).
+            if crate::error_returns_enabled() && is_in_memory(&target_ty) {
+                let value_span = self.expression(value).span;
+                let temporary = self.new_temporary(target_ty.clone(), value_span);
+                self.expression_into(Some(&Place::local(temporary)), value);
+                self.assign(
+                    place,
+                    Rvalue::Use(Operand::Copy(Place::local(temporary), value_span)),
+                    target_span,
+                );
+                return;
+            }
             self.expression_into(Some(&place), value);
             self.relocate_last_write(&place, target_span);
             return;
@@ -1247,5 +1261,24 @@ impl Builder<'_> {
     /// Whether the place `id` is a binding, whose lowering evaluates nothing.
     fn is_binding(&self, id: ExpressionId) -> bool {
         matches!(self.expression(id).kind, ExpressionKind::Local(_))
+    }
+}
+
+/// Whether values of `ty` live in memory in generated code, so that a call writes its result
+/// through an address: a struct, an enum, a function value, or a nullable of any of them or of
+/// a scalar (D10 of `codegen-aggregates`). The backend's representation follows from the type's
+/// form alone, as this does.
+fn is_in_memory(ty: &Type) -> bool {
+    match ty {
+        Type::Struct { .. }
+        | Type::Enum { .. }
+        | Type::Fn { .. }
+        | Type::String
+        | Type::List(_) => true,
+        Type::Nullable(inner) => !matches!(
+            inner.as_ref(),
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any
+        ),
+        _ => false,
     }
 }

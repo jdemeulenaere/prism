@@ -160,6 +160,24 @@ impl Composition {
         Ok(())
     }
 
+    /// The error the last pass of this thread ended with, which its driver takes over: the
+    /// error a composable or a side effect of it returned, or none (D13 of `error-returns`).
+    /// [`Composition::start`], [`Composition::set_content`] and [`Composition::recompose`] leave
+    /// it here, so that a caller that cannot raise ignores nothing by accident: an error not
+    /// taken is reported as a leak by the allocation check.
+    pub fn take_error() -> prism_runtime::errors::ErrorWord {
+        Self::take_error_and_source().0
+    }
+
+    /// [`Composition::take_error`], and whether a side effect returned the error rather than a
+    /// composable.
+    pub fn take_error_and_source() -> (prism_runtime::errors::ErrorWord, bool) {
+        with_state(|state| {
+            let error = prism_runtime::errors::ErrorWord(std::mem::take(&mut state.pass_error));
+            (error, std::mem::take(&mut state.pass_error_in_effect))
+        })
+    }
+
     /// Runs `f` as a handler of `composition`, outside any pass: what `ui-toolkit` dispatches
     /// events through, and how side effects run. A state it creates belongs to whatever holds
     /// its state object (D16 of `owned-state`).
@@ -233,21 +251,26 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         return Ok(false);
     };
     let count = with_state(|state| state.order.len());
+    let mut error = prism_runtime::errors::ErrorWord::NONE;
     for index in 0..count {
         let Some((function, composable)) = with_state(|state| open_scope(state, index)) else {
             continue;
         };
+        let windows = with_state(|state| (state.creation_windows, state.remember_windows.len()));
         // SAFETY: the runtime keeps the function value alive until the end of the pass at
         // least, since a replaced one is released only then.
-        let error = unsafe {
+        error = unsafe {
             if composable {
                 function.call_composable(identifier, FORCE)
             } else {
                 function.call_with_word(identifier)
             }
         };
-        // SAFETY: the content returned the word, which is null or a live error.
-        unsafe { prism_runtime::errors::fatal_if_error(error) };
+        if error.is_error() {
+            // The pass ends at the scope that raised (D13 of `error-returns`).
+            with_state(|state| abort_scope(state, index, windows));
+            break;
+        }
         with_state(|state| {
             if state.frames.len() != 1 {
                 abort_pass(state);
@@ -267,14 +290,77 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
     // Reloads applied during the pass invalidate their scopes for the next one (D3 of
     // `compose-hot-reload`).
     crate::reload::handle_queued_reloads();
-    run_effects(composition);
+    if error.is_error() {
+        // The side effects of a pass that raised do not run: they are closures their groups
+        // keep, so the queue only forgets them.
+        with_state(|state| {
+            if let Some(record) = state.compositions.get_mut(composition) {
+                record.effects.clear();
+            }
+        });
+    }
+    let in_effect = error.is_none();
+    if in_effect {
+        error = run_effects(composition);
+    }
+    with_state(|state| {
+        if error.is_error() {
+            // An error no driver took is still the error object's only reference.
+            let old = std::mem::replace(&mut state.pass_error, error.0);
+            debug_assert_eq!(old, 0, "a pass's error that nobody took");
+            state.pass_error_in_effect = in_effect;
+        }
+    });
     Ok(true)
+}
+
+/// Ends the pass at the `index`-th scope of its order, which returned an error (D13 of
+/// `error-returns`): every frame it left open is closed as if the rest of its body had been
+/// skipped, keeping what the pass composed and, for what the error skipped, what the group had;
+/// the `remember` windows opened since the scope started (`windows`, their counts then) are
+/// closed, their registrations released at the end of the pass; the scope is not left invalid;
+/// and the scopes the pass had not reached go back to the composition's queue.
+fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
+    let pass = state.active.unwrap();
+    // A restart group the error left open before it first ended has no restart function.
+    for frame in &state.frames {
+        if frame.kind == crate::thread::FrameKind::Group(GroupKind::Restart) {
+            if let Some(group) = state.groups.get_mut(frame.group) {
+                group.never_ended |= group.restart.is_none();
+            }
+        }
+    }
+    while let Some(top) = state.frames.len().checked_sub(1) {
+        crate::composer::skip_rest(state, top, pass);
+        finish_frame(state);
+    }
+    state.creation_windows = windows.0;
+    while state.remember_windows.len() > windows.1 {
+        let window = state.remember_windows.pop().flatten();
+        crate::handlers::release_list_at_end_of_pass(state, window.map(|(first, _)| first));
+    }
+    let scope = state.order[index].group;
+    if let Some(group) = state.groups.get_mut(scope) {
+        group.invalid = false;
+    }
+    let mut waiting = Vec::new();
+    for entry in &state.order[index + 1..] {
+        if let Some(group) = state.groups.get(entry.group) {
+            if group.invalid && !group.removed {
+                waiting.push(entry.group);
+            }
+        }
+    }
+    if let Some(record) = state.compositions.get_mut(pass.composition) {
+        record.queue.extend(waiting);
+    }
 }
 
 /// Runs the side effects the pass queued, in order, each as a handler of the composition and
 /// then released (D13 of `state-handles`). The queue is swapped with a spare one, so a pass
-/// that queues effects reuses both vectors.
-fn run_effects(composition: Handle) {
+/// that queues effects reuses both vectors. The first effect that returns an error ends the
+/// run, and its error is the pass's (D12 of `error-returns`).
+fn run_effects(composition: Handle) -> prism_runtime::errors::ErrorWord {
     let effects = with_state(|state| {
         let record = state.compositions.get_mut(composition)?;
         if record.effects.is_empty() {
@@ -284,8 +370,9 @@ fn run_effects(composition: Handle) {
         Some(std::mem::replace(&mut record.effects, spare))
     });
     let Some(mut effects) = effects else {
-        return;
+        return prism_runtime::errors::ErrorWord::NONE;
     };
+    let mut error = prism_runtime::errors::ErrorWord::NONE;
     for effect in effects.drain(..) {
         // A queued effect is a closure a group that ran in the pass keeps, so it is live (D10
         // of `composable-arguments-outlive`); the queue keeps nothing.
@@ -297,15 +384,18 @@ fn run_effects(composition: Handle) {
             }
         };
         // SAFETY: as above.
-        let error = Composition::run_handler(composition, || unsafe { function.call() });
-        // SAFETY: the effect returned the word, which is null or a live error.
-        unsafe { prism_runtime::errors::fatal_if_error(error) };
+        error = Composition::run_handler(composition, || unsafe { function.call() });
+        if error.is_error() {
+            break;
+        }
     }
+    effects.clear();
     with_state(|state| {
         if state.spare_effects.capacity() < effects.capacity() {
             state.spare_effects = effects;
         }
     });
+    error
 }
 
 /// Orders the composition's invalid scopes in tree order into the pass's buffer: each scope's

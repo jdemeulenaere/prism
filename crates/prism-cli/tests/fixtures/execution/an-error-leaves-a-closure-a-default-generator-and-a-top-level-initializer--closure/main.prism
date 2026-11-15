@@ -1,0 +1,8 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+fun zero(): Int = 0
+fun apply(f: () -> Int): Int = f() + 1
+fun main() { println("start"); println(apply { 1 / zero() }) }

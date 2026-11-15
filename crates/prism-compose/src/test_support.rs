@@ -51,6 +51,60 @@ pub fn content(body: impl Fn(Composer) + 'static) -> FunctionValue {
     }
 }
 
+type RaisingClosure = Box<dyn Fn(Composer) -> bool>;
+
+/// The code slot shared by every [`raising_content`] value.
+static RAISING_SLOT: AtomicUsize = AtomicUsize::new(0);
+
+static RAISING_DESCRIPTOR: Descriptor = Descriptor {
+    slot: &RAISING_SLOT,
+    drop_environment: Some(drop_raising),
+    equals_environment: None,
+    duplicate_environment: None,
+};
+
+unsafe extern "C" fn call_raising(environment: *mut u8, composer: u64) -> u64 {
+    let closure = &*(environment as *const RaisingClosure);
+    if closure(Composer(composer)) {
+        prism_runtime::errors::raise(
+            prism_runtime::PanicKind::DivisionByZero,
+            "",
+            std::ptr::null(),
+        )
+        .0
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn drop_raising(environment: *mut u8) {
+    drop(Box::from_raw(environment as *mut RaisingClosure));
+}
+
+/// A `(Int) -> Unit` function value that calls `body` with the composer it is called with and
+/// returns an error, a division by zero, when `body` gives `true`: content or a restart
+/// function that raises (D13 of `error-returns`). It raises only with the error word on.
+pub fn raising_content(body: impl Fn(Composer) -> bool + 'static) -> FunctionValue {
+    RAISING_SLOT.store(call_raising as *const () as usize, Ordering::Release);
+    let closure: RaisingClosure = Box::new(body);
+    FunctionValue {
+        descriptor: &RAISING_DESCRIPTOR,
+        environment: Box::into_raw(Box::new(closure)) as *mut u8,
+    }
+}
+
+/// Takes the error the last pass ended with, which a test of a raising pass expects, and
+/// releases it: whether there was one.
+pub fn take_pass_error() -> bool {
+    let error = crate::Composition::take_error();
+    if error.is_error() {
+        // SAFETY: the pass's error is a live error object, which this takes over.
+        unsafe { prism_runtime::prism_rt_object_release(error.0 as *mut u8) };
+        return true;
+    }
+    false
+}
+
 type ComposableClosure = Box<dyn Fn(Composer, u64)>;
 
 /// The code slot shared by every [`composable_content`] value.

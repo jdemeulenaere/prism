@@ -235,6 +235,41 @@ pub unsafe extern "C" fn prism_rt_string_character(
     }
 }
 
+/// [`prism_rt_string_character`] in the C form of a raising entry (D5 of `error-returns`): the
+/// character written through `result`, and the error word returned, the error of an index out
+/// of range made at the location record `location`.
+///
+/// # Safety
+///
+/// `result` must point at writable storage for a `Char`, `string` at a string, and `location`
+/// at a location record of generated code.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_string_character_raising(
+    result: *mut u32,
+    string: *const PrismString,
+    index: i64,
+    location: *const prism_object::Location,
+) -> u64 {
+    let string = &*string;
+    let character = usize::try_from(index)
+        .ok()
+        .filter(|index| *index < string.character_count)
+        .and_then(|index| {
+            if string.character_count == string.byte_length {
+                Some(u32::from(string.bytes()[index]))
+            } else {
+                string.as_str().chars().nth(index).map(u32::from)
+            }
+        });
+    match character {
+        Some(character) => {
+            *result = character;
+            0
+        }
+        None => crate::errors::raise_string_index(index, string.character_count as i64, location).0,
+    }
+}
+
 /// `source.clone()`: a copy of the value when it owns no buffer, since nothing can change or
 /// free static text; otherwise a new, exactly sized buffer holding the same text.
 ///

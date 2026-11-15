@@ -1,0 +1,3 @@
+panic: division by zero
+  at main.prism:13:30
+  uncaught in a side effect

@@ -42,13 +42,14 @@ mod panic;
 pub mod pool;
 mod process;
 pub mod reload;
-mod stack;
+pub mod stack;
 mod string;
 pub mod type_registry;
 mod word;
 
 pub use access::{
     held_accesses, prism_rt_access_begin, prism_rt_access_depth, prism_rt_access_end,
+    prism_rt_access_truncate,
 };
 pub use allocation::{
     allocation_layout, allocation_statistics, prism_rt_allocate, prism_rt_free,

@@ -238,6 +238,8 @@ struct Case {
     /// Whether the case runs, and its dumps are checked, only with the error word on
     /// (`// error-returns: only`).
     returns_only: bool,
+    /// `--inject-error=<value>` for its runs (`// inject: <n>` or `// inject: count`).
+    inject: Option<String>,
 }
 
 /// Whether this process compiles with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
@@ -355,7 +357,11 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
     let mut headless = None;
     let mut run_returns = None;
     let mut returns_only = false;
+    let mut inject = None;
     for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("// inject:") {
+            inject = Some(rest.trim().to_string());
+        }
         if let Some(rest) = line.strip_prefix("// run-returns:") {
             let status = rest
                 .trim()
@@ -441,6 +447,7 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
         headless,
         run_returns,
         returns_only,
+        inject,
     })
 }
 
@@ -557,10 +564,126 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
             problems.push(problem);
         }
     }
+    // Every executable case balances under injection (D19 of `error-returns`).
+    if let Err(problem) = check_injection(case, entry) {
+        problems.push(problem);
+    }
     if problems.is_empty() {
         Ok(())
     } else {
         Err(problems.join("\n"))
+    }
+}
+
+/// The command that runs `case`'s entry under the allocation check with its options, from the
+/// case's directory, on the build cache `cache`, with the error word `returns`.
+fn case_command(
+    case: &Case,
+    entry: &Path,
+    cache: &Path,
+    returns: bool,
+    inject: Option<&str>,
+) -> std::process::Command {
+    let relative = entry.strip_prefix(&case.dir).unwrap_or(entry);
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
+    command.arg("run").arg("--check-allocations");
+    if let Some(inject) = inject {
+        command.arg(format!("--inject-error={}", inject));
+    }
+    if let Some(script) = &case.watch_script {
+        command.arg("--watch").arg("--edits").arg(script);
+    }
+    match &case.headless {
+        Some(size) => command.arg(format!("--headless={}", size)),
+        None if case.events.is_some() => command.arg("--headless"),
+        None => &mut command,
+    };
+    if let Some(script) = &case.events {
+        command.arg("--events").arg(script);
+    }
+    command
+        .arg(relative)
+        .current_dir(&case.dir)
+        .env("PRISM_CACHE", cache)
+        .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" });
+    command
+}
+
+/// Runs `case` with an error injected at its first function entry, at its last and at two
+/// chosen from its name, or at every entry up to 2,000 with `PRISM_INJECT=all`, under the
+/// allocation check with the error word on: a run that reports a leak or an invalid free, or
+/// ends on a signal, fails the case, whatever its status and output (the `execution`
+/// scenario "Every executable fixture balances under injection").
+fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
+    // A watch session runs `main` again and again, and a case that injects is its own test. A
+    // case that leaks by design, or drives compositions through the protocol's `Int` handles,
+    // which its code disposes by hand, leaks on an error path whatever the mechanism does.
+    let source = fs::read_to_string(&case.header).unwrap_or_default();
+    if case.watch_script.is_some()
+        || case.inject.is_some()
+        || matches!(case.run_status, Some(1) | Some(102))
+        || source.contains("import /prism/composer\n")
+    {
+        return Ok(());
+    }
+    let cache = std::env::temp_dir().join(format!(
+        "prism_fixture_cache_{}_{}_inject",
+        std::process::id(),
+        case.name.replace('/', "_")
+    ));
+    let _ = fs::remove_dir_all(&cache);
+    let counted = case_command(case, entry, &cache, true, Some("count"))
+        .output()
+        .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))?;
+    let stderr = String::from_utf8_lossy(&counted.stderr);
+    let Some(count) = stderr.lines().rev().find_map(|line| {
+        line.strip_prefix("inject: ")?
+            .strip_suffix(" function entries")?
+            .parse::<u64>()
+            .ok()
+    }) else {
+        // A run that ended with a fatal error or a misuse never reaches the count.
+        let _ = fs::remove_dir_all(&cache);
+        return Ok(());
+    };
+    let mut entries: BTreeSet<u64> = BTreeSet::new();
+    if std::env::var_os("PRISM_INJECT").is_some_and(|value| value == "all") {
+        entries.extend(1..=count.min(2000));
+    } else if count > 0 {
+        let hash = case
+            .name
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+        entries.extend([1, count, 1 + hash % count, 1 + (hash >> 32) % count]);
+    }
+    let mut problems = Vec::new();
+    for at in entries {
+        let output = case_command(case, entry, &cache, true, Some(&at.to_string()))
+            .output()
+            .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let signal = output.status.code().is_none();
+        if signal || stderr.contains("allocation check:") {
+            problems.push(format!(
+                "an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",
+                at,
+                count,
+                output.status.code(),
+                stderr
+            ));
+        }
+    }
+    let _ = fs::remove_dir_all(&cache);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} (injection): {}",
+            case.name,
+            problems.join("\n")
+        ))
     }
 }
 
@@ -582,25 +705,9 @@ fn check_run_in(case: &Case, entry: &Path, returns: bool) -> Result<(), String> 
         if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
+    let _ = relative;
     let run = || {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
-        command.arg("run").arg("--check-allocations");
-        if let Some(script) = &case.watch_script {
-            command.arg("--watch").arg("--edits").arg(script);
-        }
-        match &case.headless {
-            Some(size) => command.arg(format!("--headless={}", size)),
-            None if case.events.is_some() => command.arg("--headless"),
-            None => &mut command,
-        };
-        if let Some(script) = &case.events {
-            command.arg("--events").arg(script);
-        }
-        command
-            .arg(relative)
-            .current_dir(&case.dir)
-            .env("PRISM_CACHE", &cache)
-            .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
+        case_command(case, entry, &cache, returns, case.inject.as_deref())
             .output()
             .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))
     };

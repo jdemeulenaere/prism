@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun deep(n: Int): Int = 1 + deep(n + 1)
+fun main() {
+    runApp(width = 400, height = 300) {
+        Column {
+            Button(onClick = { println(deep(0)) }) { Text("deep") }
+            Button(onClick = { println("ok") }) { Text("ok") }
+        }
+    }
+}

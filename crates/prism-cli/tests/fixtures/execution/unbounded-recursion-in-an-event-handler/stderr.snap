@@ -1,0 +1,6 @@
+panic: stack overflow
+  at main.prism:11:1
+  uncaught in an event handler
+panic: stack overflow
+  at main.prism:11:1
+  uncaught in an event handler

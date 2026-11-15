@@ -2157,3 +2157,242 @@ fn composable_content_through_the_entry_points() {
     assert_eq!(crate::handlers::live_count(), 0);
     assert_eq!(crate::live_compositions_report(), None);
 }
+
+// Passes that raise (D13 of `error-returns`), with the error word on.
+
+/// The words of the replaceable children of the restart group of `key` under the root, in
+/// order: each child's first word slot.
+fn child_words(c: Handle) -> Vec<i64> {
+    with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        let scope = state.groups.get(root).unwrap().children[0];
+        state
+            .groups
+            .get(scope)
+            .unwrap()
+            .children
+            .iter()
+            .map(
+                |child| match state.groups.get(*child).unwrap().slots.first() {
+                    Some(crate::slot::Slot::Word { value, .. }) => *value,
+                    _ => -1,
+                },
+            )
+            .collect()
+    })
+}
+
+/// No group, slot or handler of any composition is live: the thread's state is empty.
+fn nothing_live() -> bool {
+    crate::thread::live_objects_report().is_none()
+}
+
+/// compose: "A recomposed scope that raises keeps what it had".
+#[test]
+fn a_recomposed_scope_that_raises_keeps_what_it_had() {
+    if !prism_runtime::errors::enabled() {
+        return;
+    }
+    let raise = Rc::new(Cell::new(false));
+    let generation = Rc::new(Cell::new(1));
+    let (r, g) = (raise.clone(), generation.clone());
+    let body = Rc::new(move |k: Composer| -> bool {
+        k.start_group(GroupKind::Restart, 1, 0).unwrap();
+        for child in 0..3 {
+            k.start_group(GroupKind::Replaceable, 10 + child, 0)
+                .unwrap();
+            if !k.has_word(5).unwrap() || child == 0 {
+                k.set_word(5, g.get() * 10 + child).unwrap();
+            } else {
+                k.word().unwrap();
+            }
+            k.end_group().unwrap();
+            if child == 0 && r.get() {
+                // Raises with the first child composed anew and the others not reached.
+                return true;
+            }
+        }
+        false
+    });
+    fn restart(body: Rc<dyn Fn(Composer) -> bool>) -> FunctionValue {
+        raising_content(move |k| {
+            if body(k) {
+                return true;
+            }
+            k.end_restart_group(restart(body.clone())).unwrap();
+            false
+        })
+    }
+    let root_body = body.clone();
+    let c = Composition::start(
+        tree(),
+        content(move |k| {
+            if !root_body(k) {
+                k.end_restart_group(restart(root_body.clone())).unwrap();
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(child_words(c), [10, 11, 12]);
+    raise.set(true);
+    generation.set(2);
+    let scope = with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        state.groups.get(root).unwrap().children[0]
+    });
+    invalidate(scope);
+    assert!(Composition::recompose(c).unwrap());
+    assert!(take_pass_error());
+    // The first child holds its new value, the other two what the first composition gave.
+    assert_eq!(child_words(c), [20, 11, 12]);
+    assert!(
+        with_state(|state| state.frames.is_empty()),
+        "no group stays open"
+    );
+    Composition::dispose(c).unwrap();
+    assert!(nothing_live(), "{:?}", crate::thread::live_objects_report());
+}
+
+/// compose: "A first composition that raises keeps what it composed".
+#[test]
+fn a_first_composition_that_raises_keeps_what_it_composed() {
+    if !prism_runtime::errors::enabled() {
+        return;
+    }
+    let c = Composition::start(
+        tree(),
+        raising_content(|k| {
+            k.start_group(GroupKind::Restart, 7, 0).unwrap();
+            k.start_node_group(8, 1).unwrap();
+            k.end_group().unwrap();
+            true
+        }),
+    )
+    .unwrap();
+    assert!(take_pass_error());
+    let dump = Composition::dump(c).unwrap();
+    assert!(dump.contains("restart 7"), "{}", dump);
+    assert!(dump.contains("node 8"), "{}", dump);
+    let (restart, never_ended) = with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        let group = state.groups.get(root).unwrap().children[0];
+        let record = state.groups.get(group).unwrap();
+        (record.restart.is_some(), record.never_ended)
+    });
+    assert!(!restart && never_ended, "the group has no restart function");
+    Composition::dispose(c).unwrap();
+    assert!(nothing_live(), "{:?}", crate::thread::live_objects_report());
+}
+
+/// compose: "An error inside a remember calculation": the window is closed, the slot stays
+/// missing, and a later pass that runs the calculation to its end stores the value.
+#[test]
+fn an_error_inside_a_remember_calculation() {
+    if !prism_runtime::errors::enabled() {
+        return;
+    }
+    let raise = Rc::new(Cell::new(true));
+    let r = raise.clone();
+    let c = Composition::start(
+        tree(),
+        raising_content(move |k| {
+            k.begin_remember().unwrap();
+            if r.get() {
+                return true;
+            }
+            set(k, slot_type::<i64>("Int"), 42i64);
+            k.end_remember().unwrap();
+            false
+        }),
+    )
+    .unwrap();
+    assert!(take_pass_error());
+    assert_eq!(
+        with_state(|state| state.creation_windows),
+        0,
+        "the window is closed"
+    );
+    let missing = with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        state.groups.get(root).unwrap().slots.is_empty()
+    });
+    assert!(missing, "the slot stays missing");
+    raise.set(false);
+    invalidate(Composition::root_scope(c).unwrap());
+    assert!(Composition::recompose(c).unwrap());
+    assert!(!take_pass_error());
+    let stored = with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        state.groups.get(root).unwrap().slots.len()
+    });
+    assert_eq!(stored, 1);
+    Composition::dispose(c).unwrap();
+}
+
+/// compose: "The scopes after the one that raised wait for the next pass".
+#[test]
+fn the_scopes_after_the_one_that_raised_wait_for_the_next_pass() {
+    if !prism_runtime::errors::enabled() {
+        return;
+    }
+    let calls: Log = log();
+    let raises = Rc::new(Cell::new(true));
+    fn scope(
+        calls: Log,
+        name: &'static str,
+        key: i64,
+        raises: Option<Rc<Cell<bool>>>,
+    ) -> FunctionValue {
+        raising_content(move |k| {
+            push(&calls, name);
+            k.start_group(GroupKind::Restart, key, 0).unwrap();
+            if raises.as_ref().is_some_and(|raises| raises.get()) {
+                return true;
+            }
+            k.end_restart_group(scope(calls.clone(), name, key, raises.clone()))
+                .unwrap();
+            false
+        })
+    }
+    let (l, r) = (calls.clone(), raises.clone());
+    let c = Composition::start(
+        tree(),
+        content(move |k| {
+            raises_and_scopes(k, &l, &r);
+        }),
+    )
+    .unwrap();
+    fn raises_and_scopes(k: Composer, calls: &Log, raises: &Rc<Cell<bool>>) {
+        for (index, name) in ["first", "second", "third"].into_iter().enumerate() {
+            k.start_group(GroupKind::Restart, 20 + index as i64, 0)
+                .unwrap();
+            push(calls, format!("{} composed", name));
+            let raising = (index == 1).then(|| raises.clone());
+            k.end_restart_group(scope(calls.clone(), name, 20 + index as i64, raising))
+                .unwrap();
+        }
+    }
+    calls.borrow_mut().clear();
+    let scopes = with_state(|state| {
+        let root = state.compositions.get(c).unwrap().root;
+        state.groups.get(root).unwrap().children.clone()
+    });
+    for scope in &scopes {
+        invalidate(*scope);
+    }
+    assert!(Composition::recompose(c).unwrap());
+    assert!(take_pass_error());
+    assert_eq!(*calls.borrow(), ["first", "second"]);
+    calls.borrow_mut().clear();
+    assert!(Composition::recompose(c).unwrap());
+    assert!(!take_pass_error());
+    assert_eq!(*calls.borrow(), ["third"], "the second is not invalid");
+    // Invalidated again, it runs again.
+    raises.set(false);
+    calls.borrow_mut().clear();
+    invalidate(scopes[1]);
+    assert!(Composition::recompose(c).unwrap());
+    assert_eq!(*calls.borrow(), ["second"]);
+    Composition::dispose(c).unwrap();
+    assert!(nothing_live(), "{:?}", crate::thread::live_objects_report());
+}

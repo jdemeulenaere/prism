@@ -1,0 +1,10 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/effects
+import /prism/core
+
+fun zero(): Int = 0
+compose fun Log() { SideEffect { println(1 / zero()) }; SideEffect { println("second") } }
+fun main() { val c = composition { Log() }; println("lost") }

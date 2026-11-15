@@ -219,6 +219,7 @@ impl MirFile {
                         )
                     ),
                     StatementKind::GroupEnd(group) => format!("group_end g{}", group.0),
+                    StatementKind::OnError(target) => format!("on_error bb{}", target.0),
                     StatementKind::BeginAccess {
                         place,
                         exclusive,
@@ -506,8 +507,14 @@ impl Printer<'_> {
                 destination,
                 target,
                 is_compose,
+                error,
                 ..
             } => {
+                // A call's error block follows its target (D7 of `error-returns`).
+                let error = match error {
+                    Some(error) => format!(" error bb{}", error.0),
+                    None => String::new(),
+                };
                 let callee = match callee {
                     Callee::Function(path) => {
                         format!("{}{}", path, render_type_arguments(type_arguments))
@@ -530,8 +537,8 @@ impl Printer<'_> {
                             class,
                             if *zeroed { ", zeroed" } else { "" },
                             match target {
-                                Some(target) => format!(" -> bb{}", target.0),
-                                None => String::new(),
+                                Some(target) => format!(" -> bb{}{}", target.0, error),
+                                None => error,
                             }
                         );
                     }
@@ -550,8 +557,8 @@ impl Printer<'_> {
                     Callee::Composer(operation) => composer_operation(operation),
                 };
                 let target = match target {
-                    Some(target) => format!(" -> bb{}", target.0),
-                    None => String::new(),
+                    Some(target) => format!(" -> bb{}{}", target.0, error),
+                    None => error,
                 };
                 format!(
                     "{} = call {}{}({}){}",
@@ -566,6 +573,7 @@ impl Printer<'_> {
                 format!("drop {} -> bb{}", self.place(place), target.0)
             }
             TerminatorKind::Return => "return".to_string(),
+            TerminatorKind::ReturnError => "return_error".to_string(),
             TerminatorKind::Unreachable => "unreachable".to_string(),
             TerminatorKind::Remembered {
                 composer,

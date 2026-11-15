@@ -710,7 +710,8 @@ impl Analysis for LoanFlow<'_> {
             | StatementKind::KeepShare(_)
             | StatementKind::CheckInitialized { .. }
             | StatementKind::GroupStart(_)
-            | StatementKind::GroupEnd(_) => {}
+            | StatementKind::GroupEnd(_)
+            | StatementKind::OnError(_) => {}
             // A field access ties its holder to its record (D7 of
             // `mutable-fields-through-references`).
             StatementKind::BeginAccess {

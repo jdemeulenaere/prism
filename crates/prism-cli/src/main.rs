@@ -225,6 +225,9 @@ fn run_program(args: &[String], started: std::time::Instant) {
     let mut watch = false;
     let mut edits: Option<String> = None;
     let mut screenshot: Option<std::path::PathBuf> = None;
+    // `--inject-error=<n>` raises at the n-th function entry, `count` counts them (D19 of
+    // `error-returns`); 0 counts.
+    let mut inject: Option<u64> = None;
     let mut rest = args.iter();
     let file = loop {
         match rest.next().map(String::as_str) {
@@ -238,6 +241,13 @@ fn run_program(args: &[String], started: std::time::Instant) {
             Some("--frame-stats") => frame_stats = true,
             Some("--no-cache") => no_cache = true,
             Some("--explain-cache") => explain_cache = true,
+            Some("--inject-error=count") => inject = Some(0),
+            Some(option) if option.starts_with("--inject-error=") => {
+                match option["--inject-error=".len()..].parse::<u64>() {
+                    Ok(entry) if entry > 0 => inject = Some(entry),
+                    _ => usage(),
+                }
+            }
             Some("--headless") => headless = Some(None),
             Some(option) if option.starts_with("--headless=") => {
                 match prism_cli::parse_headless_size(&option["--headless=".len()..]) {
@@ -269,6 +279,22 @@ fn run_program(args: &[String], started: std::time::Instant) {
     if edits.is_some() && !watch {
         usage();
     }
+    // A watch session runs `main` again and again: an entry number names no one entry.
+    if inject.is_some() && watch {
+        usage();
+    }
+    if let Some(entry) = inject {
+        prism_runtime::stack::arm_injection(entry);
+    }
+    // What `--inject-error=count` writes once the run ended.
+    let report_entries = move || {
+        if inject == Some(0) {
+            eprintln!(
+                "inject: {} function entries",
+                prism_runtime::stack::injected_entries()
+            );
+        }
+    };
     // `--events` drives a headless run; without `--headless` there is none.
     if events.is_some() && headless.is_none() {
         usage();
@@ -318,6 +344,7 @@ fn run_program(args: &[String], started: std::time::Instant) {
         } else {
             prism_cli::windows::run_with_windows(file, &options, server, windows)
         };
+        report_entries();
         process::exit(status);
     }
     if watch {
@@ -329,7 +356,10 @@ fn run_program(args: &[String], started: std::time::Instant) {
         process::exit(status);
     }
     match prism_cli::run_file(std::path::Path::new(file), &options) {
-        Ok(status) => process::exit(status),
+        Ok(status) => {
+            report_entries();
+            process::exit(status)
+        }
         Err(err) => {
             eprint!("{}", err.render());
             process::exit(1);

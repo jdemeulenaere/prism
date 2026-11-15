@@ -141,6 +141,23 @@ pub extern "C" fn prism_rt_access_end(start: i64, end: i64) {
     })
 }
 
+/// Ends every access from the position `position` up, then pops the ended accesses this leaves
+/// at the top: what a frame returning an error does, `position` being the lowest its access
+/// records hold, since every access above it belongs to the frame (D8 of `error-returns`).
+#[no_mangle]
+pub extern "C" fn prism_rt_access_truncate(position: i64) {
+    if position < 0 {
+        return;
+    }
+    ACCESSES.with(|accesses| {
+        let mut accesses = accesses.borrow_mut();
+        accesses.truncate(position as usize);
+        while accesses.last().is_some_and(|access| access.ended) {
+            accesses.pop();
+        }
+    })
+}
+
 /// The number of accesses this thread holds that have not ended.
 pub fn held_accesses() -> usize {
     ACCESSES.with(|accesses| {
@@ -160,6 +177,29 @@ pub(crate) fn clear_accesses() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame returning an error ends its accesses: truncation from its lowest record, and
+    /// the ended access below that it leaves on top popped too (D8 of `error-returns`).
+    #[test]
+    fn truncation_below_an_ended_access() {
+        clear_accesses();
+        let memory = [0u8; 64];
+        let address = |offset: usize| memory.as_ptr().wrapping_add(offset);
+        let caller = prism_rt_access_begin(address(0), 8, 0, std::ptr::null());
+        let ended = prism_rt_access_begin(address(8), 8, 0, std::ptr::null());
+        let frame = prism_rt_access_begin(address(16), 8, 1, std::ptr::null());
+        prism_rt_access_begin(address(24), 8, 1, std::ptr::null());
+        // The caller's second access ended while the frame's were held above it.
+        prism_rt_access_end(ended, ended + 1);
+        assert_eq!(prism_rt_access_depth(), 4);
+        prism_rt_access_truncate(frame);
+        assert_eq!(prism_rt_access_depth(), 1, "the ended access is popped");
+        assert_eq!(held_accesses(), 1);
+        prism_rt_access_end(caller, caller + 1);
+        assert_eq!(prism_rt_access_depth(), 0);
+        prism_rt_access_truncate(-1);
+        assert_eq!(prism_rt_access_depth(), 0);
+    }
 
     /// "Accesses in a Rust test" (the `code-generation` spec): nested shared accesses, an
     /// exclusive one beside them, the depth back to 0, and an exclusive access inside the first

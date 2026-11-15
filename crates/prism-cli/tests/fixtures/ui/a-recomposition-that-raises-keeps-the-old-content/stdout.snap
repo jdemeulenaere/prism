@@ -1,0 +1,16 @@
+window 400x300
+  column #1 0,0 58x100
+    text #2 0,0 24x20 "a 2"
+    text #3 0,20 32x20 "b 10"
+    text #4 0,40 24x20 "c 1"
+    box #5 0,60 58x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #6 0,60 58x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #7 25,70 8x20 "+"
+window 400x300
+  column #1 0,0 58x100
+    text #2 0,0 24x20 "a 3"
+    text #3 0,20 40x20 "b -10"
+    text #4 0,40 24x20 "c 3"
+    box #5 0,60 58x40 contentColor #FFFFFFFF background(#FF6750A4 RoundedCorner(50%)) clickable(Button)
+      row #6 0,60 58x40 arrangement Center alignment CenterVertically defaultMinSize(58x40) padding(24,8,24,8)
+        text #7 25,70 8x20 "+"

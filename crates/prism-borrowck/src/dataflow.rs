@@ -331,6 +331,25 @@ impl BitSet {
         self.bits = Bits::Sparse(Vec::new());
     }
 
+    /// The 64 bits `64 * index ..` of the set, the lowest bit first: what a pass that compares
+    /// sets word by word reads (drop elaboration's error paths, D8 of `error-returns`).
+    pub fn word(&self, index: usize) -> u64 {
+        match &self.bits {
+            Bits::Sparse(bits) => bits
+                .iter()
+                .filter(|bit| **bit as usize / 64 == index)
+                .fold(0, |word, bit| word | 1 << (*bit % 64)),
+            Bits::Chunked(chunks) => {
+                let chunk = index / CHUNK_WORDS;
+                match chunks.get(chunk) {
+                    None | Some(Chunk::Zeros) => 0,
+                    Some(Chunk::Ones) => full_words(self.chunk_size(chunk))[index % CHUNK_WORDS],
+                    Some(Chunk::Mixed(_, words)) => words[index % CHUNK_WORDS],
+                }
+            }
+        }
+    }
+
     /// The bits of the set, in increasing order.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let (sparse, chunks): (&[u32], &[Chunk]) = match &self.bits {

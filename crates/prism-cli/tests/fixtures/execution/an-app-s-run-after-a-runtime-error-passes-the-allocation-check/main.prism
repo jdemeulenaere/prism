@@ -10,10 +10,12 @@ import /prism/compose/runtime/snapshot_state_list
 import /prism/compose/ui/run_app
 import /prism/core
 
-// The first run stops on a runtime error in a handler, with its composition, its nodes and
-// 300 names live, which no drop frees; the second run starts the script again, allocates
-// more and passes the allocation check.
+// The first run stops on a runtime error in a drop hook, fatal, with its composition, its
+// nodes and 300 names live, which no drop frees; the second run starts the script again,
+// allocates more and passes the allocation check.
 fun zero(): Int = 0
+struct Bomb { val n: Int }
+operator mut fun Bomb.drop() { val q = n / zero() }
 
 compose fun Screen() {
     val names = remember { mutableStateListOf<String>() }
@@ -23,7 +25,7 @@ compose fun Screen() {
                 names.add("name " + i.toString())
             }
         }) { Text("fill") }
-        Button(onClick = { names.add("last " + (10 / zero()).toString()) }) { Text("go") }
+        Button(onClick = { val b = Bomb(1); names.add("last") }) { Text("go") }
         Button(onClick = { println(names.size) }) { Text("count") }
         for (name in names) {
             Text(name.clone())

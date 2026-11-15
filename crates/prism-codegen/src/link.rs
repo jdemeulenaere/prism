@@ -433,7 +433,7 @@ impl Linker {
         let mut builder = JITBuilder::with_isa(isa()?, default_libcall_names());
         builder.symbols(
             crate::externals::entry_points()
-                .map(|function| (function.name, function.address.as_ptr()))
+                .map(|function| (function.name, function.resolved_address().as_ptr()))
                 .chain([
                     (
                         STACK_LIMIT_SYMBOL,

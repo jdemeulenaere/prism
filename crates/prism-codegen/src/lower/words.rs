@@ -364,6 +364,15 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         let name_data = self.context.text(&name)?;
         let name_address = self.data(name_data);
         let name_length = self.builder.ins().iconst(pointer, name.len() as i64);
+        // Raised to the error block in effect (D5 of `error-returns`).
+        if self.error_returns {
+            let record = self.location_record(span)?;
+            let error = self.call_runtime(
+                "prism_rt_raise_class_cast",
+                &[word, descriptor, name_address, name_length, record],
+            )?[0];
+            return self.raise_word(error);
+        }
         let [file, file_length, line, column] = self.location_values(span)?;
         let function = self.runtime_function(word::CLASS_CAST_FAILED)?;
         self.builder.ins().call(

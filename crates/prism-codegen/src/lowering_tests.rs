@@ -1260,15 +1260,24 @@ fn content_given_to_an_external() {
     check_file(&file).expect("the signature matches the entry point's");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let start = function_ir(&dump, "prism/test::start");
-    // One address parameter and a 64-bit result: the entry's signature.
+    // One address parameter and a 64-bit result: the entry's signature; with the error word
+    // on, the raising entry's C form, the result's address first and the error word returned
+    // (D5 of `error-returns`).
+    let parameters = match crate::errors::enabled() {
+        true => "(i64, i64)",
+        false => "(i64)",
+    };
     let entry = start
         .lines()
         .find(|line| line.contains("%\"prism_compose_start_composable\""))
         .unwrap_or_else(|| panic!("no import of the entry in:\n{}", start));
     let signature = entry.rsplit(' ').next().unwrap();
     assert!(
-        start.contains(&format!("{} = (i64) -> i64 system_v", signature))
-            || start.contains(&format!("{} = (i64) -> i64 apple_aarch64", signature)),
+        start.contains(&format!("{} = {} -> i64 system_v", signature, parameters))
+            || start.contains(&format!(
+                "{} = {} -> i64 apple_aarch64",
+                signature, parameters
+            )),
         "{}",
         start
     );

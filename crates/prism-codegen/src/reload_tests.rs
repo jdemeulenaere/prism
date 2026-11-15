@@ -55,7 +55,12 @@ fn the_cold_path_of_a_stack_check() {
         .unwrap_or_else(|| panic!("no block calls the runtime:\n{}", main));
     assert!(cold.lines().next().unwrap().ends_with("cold:"), "{}", cold);
     assert!(cold.contains("brif"), "{}", cold);
-    let panic = named("prism_rt_panic");
+    // With the error word on, the overflow is raised (D17 of `error-returns`).
+    let panic = named(if crate::errors::enabled() {
+        "prism_rt_raise"
+    } else {
+        "prism_rt_panic"
+    });
     assert!(
         blocks
             .iter()

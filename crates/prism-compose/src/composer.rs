@@ -569,7 +569,26 @@ pub fn invalidate(scope: Handle) {
     with_state(|state| invalidate_in(state, scope))
 }
 
-pub(crate) fn invalidate_in(state: &mut State, scope: Handle) {
+pub(crate) fn invalidate_in(state: &mut State, mut scope: Handle) {
+    // A restart group without a restart function raised before it first ended: its nearest
+    // enclosing scope that has one recomposes it (D13 of `error-returns`).
+    while let Some(group) = state.groups.get(scope) {
+        if group.kind != GroupKind::Restart || !group.never_ended || group.restart.is_some() {
+            break;
+        }
+        // Up to the nearest enclosing restart group.
+        let mut parent = group.parent;
+        while let Some(above) = parent {
+            match state.groups.get(above) {
+                Some(record) if record.kind != GroupKind::Restart => parent = record.parent,
+                _ => break,
+            }
+        }
+        match parent {
+            Some(parent) => scope = parent,
+            None => break,
+        }
+    }
     let Some(group) = state.groups.get_mut(scope) else {
         return;
     };
@@ -979,7 +998,7 @@ fn resolve_context(state: &mut State, context: usize, composition: Handle) {
 
 /// Keeps the remaining old children of the open group at `top`, in order, and its slots, and
 /// moves the node context past their nodes, placing them again when an earlier group moved.
-fn skip_rest(state: &mut State, top: usize, pass: ActivePass) {
+pub(crate) fn skip_rest(state: &mut State, top: usize, pass: ActivePass) {
     let frame = state.frames[top];
     let context = frame.context as usize;
     for position in frame.old_start..frame.old_end {

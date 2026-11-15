@@ -1,0 +1,12 @@
+window 400x300
+  column #1 0,0 40x40
+    text #2 0,0 40x20 "above"
+    layout #3 0,20 0x0
+      text #4 0,20 0x0 "inside" unplaced
+    text #5 0,20 40x20 "below"
+window 400x300
+  column #1 0,0 40x40
+    text #2 0,0 40x20 "above"
+    layout #3 0,20 0x0
+      text #4 0,20 0x0 "inside" unplaced
+    text #5 0,20 40x20 "below"

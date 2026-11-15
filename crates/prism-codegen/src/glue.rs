@@ -1041,7 +1041,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .context
             .module
             .declare_func_in_func(failed, self.builder.func);
-        let call = self.builder.ins().call(failed, &[stack_pointer]);
+        // Glue is not an entry injection counts (D19 of `error-returns`).
+        let glue = self.builder.ins().iconst(types::I8, 1);
+        let call = self.builder.ins().call(failed, &[stack_pointer, glue]);
         let overflow = self.builder.inst_results(call)[0];
         self.builder
             .ins()

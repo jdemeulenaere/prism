@@ -1,0 +1,21 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${count.value}")
+        Button(onClick = { count.value = 5; val s = "a" + "b"; println(s.length / zero()) }) { Text("boom") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

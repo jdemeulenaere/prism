@@ -1,0 +1,8 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+fun zero(): Int = 0
+struct Tag : Clone { val n: Int }
+operator fun Tag.clone(): Tag = Tag(n / zero())
+fun main() { val t = Tag(1); val u = t.clone(); println("lost") }

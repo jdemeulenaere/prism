@@ -132,11 +132,14 @@ pub enum PanicKind {
     /// it was initialized` (D13 of `classes`). Reported at the read. It becomes Kotlin's
     /// `UninitializedPropertyAccessException` when errors become exceptions.
     UninitializedProperty = 22,
+    /// The error `prism run --inject-error` raises at a function's entry (D19 of
+    /// `error-returns`). Reported at the function's declaration.
+    Injected = 23,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 19] = [
+    pub const ALL: [PanicKind; 20] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -156,6 +159,7 @@ impl PanicKind {
         PanicKind::FieldAccessedWhileBorrowed,
         PanicKind::ClassCast,
         PanicKind::UninitializedProperty,
+        PanicKind::Injected,
     ];
 
     /// The kind with code `code`.
@@ -198,6 +202,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::FieldAccessedWhileBorrowed => "field accessed while borrowed".to_string(),
         PanicKind::ClassCast => format!("class cast: {}", detail),
         PanicKind::UninitializedProperty => format!("uninitialized property: {}", detail),
+        PanicKind::Injected => "injected error".to_string(),
     }
 }
 
@@ -427,6 +432,7 @@ mod tests {
                 "'text' of main::Greeting was read before it was initialized",
                 "uninitialized property: 'text' of main::Greeting was read before it was initialized",
             ),
+            (PanicKind::Injected, "", "injected error"),
         ];
         assert_eq!(cases.len(), PanicKind::ALL.len());
         for (kind, detail, message) in cases {

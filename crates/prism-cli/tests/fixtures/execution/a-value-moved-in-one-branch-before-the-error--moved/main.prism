@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+
+struct Noisy { val name: String }
+operator mut fun Noisy.drop() { println("drop " + name) }
+fun zero(): Int = 0
+fun take(n: Noisy) {}
+fun work(c: Bool): Int { val a = Noisy("a"); val b = Noisy("b"); if (c) take(a); return 1 / zero() }
+fun main() { println(work(true)) }

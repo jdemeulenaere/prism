@@ -12,7 +12,7 @@
 //! through a dereference (the old referent of `*r = v`) are kept: the use check proved what
 //! holds them initialized.
 
-use crate::analyses::{MaybeInitialized, ReachingUninitializations};
+use crate::analyses::{MaybeInitialized, MaybeUninitialized, ReachingUninitializations};
 use crate::dataflow::{solve, Analysis, BitSet, Results};
 use crate::location::{predecessors, Location};
 use crate::move_paths::{Effect, MoveData};
@@ -39,17 +39,31 @@ enum DropAction {
 /// initialization analyses that checked it.
 pub(crate) fn elaborate_body(
     body: &Body,
+    types: &TypeTable,
     data: &MoveData,
     maybe: &Results<MaybeInitialized>,
     reaching: &Results<ReachingUninitializations>,
 ) -> Body {
     let actions = classify_drops(body, data, maybe, reaching);
     let mut elaborated = body.clone();
-    // One flag per local with a guarded drop, in local order.
+    // The error paths, when errors propagate (D7 and D8 of `error-returns`).
+    let errors = prism_mir::error_returns_enabled().then(|| {
+        let uninitialized = solve(body, MaybeUninitialized { data });
+        crate::cleanup::error_paths(body, types, data, maybe, &uninitialized)
+    });
+    // One flag per local with a guarded drop or a flagged node on the error paths, in local
+    // order.
     let mut flags: BTreeMap<LocalId, LocalId> = BTreeMap::new();
     for action in actions.values() {
         if let DropAction::Guard(local) = action {
             flags.entry(*local).or_insert(LocalId(0));
+        }
+    }
+    if let Some(errors) = &errors {
+        for (index, node) in errors.nodes.iter().enumerate() {
+            if node.is_some_and(|node| node.flagged) {
+                flags.entry(LocalId(index as u32)).or_insert(LocalId(0));
+            }
         }
     }
     for (local, flag) in flags.iter_mut() {
@@ -80,26 +94,88 @@ pub(crate) fn elaborate_body(
         prefixes[0].push(set_flag(*flag, on_entry, body.span));
     }
     let mut new_blocks: Vec<BasicBlock> = Vec::new();
+    // The error blocks come first among the new blocks, so that their numbers are known while
+    // the blocks are rebuilt: the entry of each site, by site.
+    let mut markers: HashMap<(BlockId, crate::cleanup::SiteKind), BlockId> = HashMap::new();
+    if let Some(errors) = &errors {
+        let entries = error_blocks(
+            body,
+            errors,
+            &flags,
+            body.blocks.len() as u32,
+            &mut new_blocks,
+        );
+        for site in &errors.sites {
+            let entry = match site.entry {
+                Some(local) => entries[local.index()].expect("a node's block"),
+                None => entries[body.locals.len()].expect("the block that returns the error"),
+            };
+            markers.insert((site.block, site.kind), entry);
+        }
+    }
+    let marker = |block: BlockId, kind: crate::cleanup::SiteKind| markers.get(&(block, kind));
     let mut retargets: HashMap<BlockId, BlockId> = HashMap::new();
     for (block, block_data) in body.blocks.iter() {
         let mut statements = std::mem::take(&mut prefixes[block.index()]);
         // The copy's statements are moved into the rebuilt list, so each is cloned once.
         let copied = std::mem::take(&mut elaborated.blocks[block].statements);
         statements.reserve(copied.len());
+        // The error block in effect: an `OnError` is written where it changes.
+        let mut in_effect: Option<BlockId> = None;
+        let mut mark = |statements: &mut Vec<Statement>, entry: Option<&BlockId>, span| {
+            if let Some(entry) = entry {
+                if in_effect != Some(*entry) {
+                    statements.push(Statement {
+                        kind: StatementKind::OnError(*entry),
+                        span,
+                    });
+                    in_effect = Some(*entry);
+                }
+            }
+        };
+        // The entry's comes first, before the flags are set: the stack check raises before
+        // `bb0` runs (D17 of `error-returns`).
+        if block.index() == 0 {
+            let mut entry = Vec::new();
+            mark(
+                &mut entry,
+                marker(block, crate::cleanup::SiteKind::Entry),
+                body.span,
+            );
+            statements.splice(0..0, entry);
+        }
         for (index, statement) in copied.into_iter().enumerate() {
             let location = Location {
                 block,
                 statement: index,
             };
-            let (before, after) = flag_updates(data, location, statement.span, &flag_of);
+            let raises = marker(block, crate::cleanup::SiteKind::Statement(index));
+            // A statement that raises leaves what it moves the body's until it has run: the
+            // flags of its moves are cleared after it.
+            let (before, after) =
+                flag_updates(data, location, statement.span, &flag_of, raises.is_some());
             statements.extend(before);
+            mark(&mut statements, raises, statement.span);
             statements.push(statement);
             statements.extend(after);
         }
         let terminator = &block_data.terminator;
         let location = Location::terminator(body, block);
-        let (before, after) = flag_updates(data, location, terminator.span, &flag_of);
+        let clears_after = errors.is_some() && crate::cleanup::clears_after(body, block);
+        let (before, after) = flag_updates(data, location, terminator.span, &flag_of, clears_after);
         statements.extend(before);
+        mark(
+            &mut statements,
+            marker(block, crate::cleanup::SiteKind::Terminator),
+            terminator.span,
+        );
+        if let Some(error) = marker(block, crate::cleanup::SiteKind::Call) {
+            if let TerminatorKind::Call { error: slot, .. } =
+                &mut elaborated.blocks[block].terminator.kind
+            {
+                *slot = Some(*error);
+            }
+        }
         elaborated.blocks[block].statements = statements;
         if !after.is_empty() {
             // Only a call's destination is initialized by a terminator: its flag is set where
@@ -213,6 +289,85 @@ fn classify_drops(
     actions
 }
 
+/// Appends the blocks of the error paths of `errors` to `new_blocks`, numbered from `first`
+/// plus their count: per node, a drop of its local continuing at its parent's entry, behind a
+/// switch on the local's flag when it is flagged, and one block that returns the error. Gives
+/// each node's entry block by local, and the returning block's at the index after the locals.
+fn error_blocks(
+    body: &Body,
+    errors: &crate::cleanup::ErrorPaths,
+    flags: &BTreeMap<LocalId, LocalId>,
+    first: u32,
+    new_blocks: &mut Vec<BasicBlock>,
+) -> Vec<Option<BlockId>> {
+    let count = body.locals.len();
+    let mut entries: Vec<Option<BlockId>> = vec![None; count + 1];
+    let span = body.span;
+    let mut next = first + new_blocks.len() as u32;
+    let mut allocate = |block: BasicBlock, new_blocks: &mut Vec<BasicBlock>| {
+        new_blocks.push(block);
+        let id = BlockId(next);
+        next += 1;
+        id
+    };
+    let returning = allocate(
+        BasicBlock {
+            statements: Vec::new(),
+            terminator: Terminator {
+                kind: TerminatorKind::ReturnError,
+                span,
+            },
+        },
+        new_blocks,
+    );
+    entries[count] = Some(returning);
+    // Parents are older locals, so each parent's entry is made before its children's.
+    for (index, node) in errors.nodes.iter().enumerate() {
+        let Some(node) = node else {
+            continue;
+        };
+        let local = LocalId(index as u32);
+        let parent = match node.parent {
+            Some(parent) => entries[parent.index()].expect("a parent's block"),
+            None => returning,
+        };
+        let drop = allocate(
+            BasicBlock {
+                statements: Vec::new(),
+                terminator: Terminator {
+                    kind: TerminatorKind::Drop {
+                        place: Place::local(local),
+                        target: parent,
+                    },
+                    span: body.locals[local].span,
+                },
+            },
+            new_blocks,
+        );
+        let entry = if node.flagged {
+            let flag = flags[&local];
+            allocate(
+                BasicBlock {
+                    statements: Vec::new(),
+                    terminator: Terminator {
+                        kind: TerminatorKind::SwitchInt {
+                            value: Operand::Copy(Place::local(flag), body.locals[local].span),
+                            targets: vec![(0, parent)],
+                            otherwise: drop,
+                        },
+                        span: body.locals[local].span,
+                    },
+                },
+                new_blocks,
+            )
+        } else {
+            drop
+        };
+        entries[index] = Some(entry);
+    }
+    entries
+}
+
 /// `flag = const value`.
 fn set_flag(flag: LocalId, value: bool, span: Span) -> Statement {
     Statement {
@@ -225,12 +380,15 @@ fn set_flag(flag: LocalId, value: bool, span: Span) -> Statement {
 }
 
 /// The flag assignments before and after `location`: a move clears the moved local's flag
-/// before it, an initialization sets it after, and a storage marker clears it after.
+/// before it, or after it when `clear_after` (a raise site that has not consumed what it
+/// moves when it raises), an initialization sets it after, and a storage marker clears it
+/// after.
 fn flag_updates(
     data: &MoveData,
     location: Location,
     span: Span,
     flag_of: &impl Fn(crate::move_paths::MovePathId) -> Option<LocalId>,
+    clear_after: bool,
 ) -> (Vec<Statement>, Vec<Statement>) {
     let (mut before, mut after) = (Vec::new(), Vec::new());
     for effect in data.effects(location) {
@@ -238,7 +396,11 @@ fn flag_updates(
             Effect::Use { .. } => {}
             Effect::Move(out) => {
                 if let Some(flag) = flag_of(data.moves[*out].path) {
-                    before.push(set_flag(flag, false, span));
+                    if clear_after {
+                        after.push(set_flag(flag, false, span));
+                    } else {
+                        before.push(set_flag(flag, false, span));
+                    }
                 }
             }
             Effect::Init(init) => {
@@ -366,6 +528,25 @@ pub(crate) fn verify_body(body: &Body, types: &TypeTable) -> Vec<String> {
                         ));
                     }
                 }
+                // A call never writes its result over memory that holds a value: a callee that
+                // raises leaves it unspecified (D3 of `error-returns`).
+                TerminatorKind::Call {
+                    destination,
+                    error: Some(_),
+                    ..
+                } => {
+                    if let Some(local) = destination.as_local() {
+                        if !needs_drop(local)
+                            && is_in_memory(&body.locals[local].ty)
+                            && may_hold(state, local, Content::Value)
+                        {
+                            violations.push(format!(
+                                "bb{} calls into _{}, which may hold a value there",
+                                block.0, local.0
+                            ));
+                        }
+                    }
+                }
                 TerminatorKind::Return => {
                     for (local, declaration) in body.locals.iter() {
                         if declaration.kind == LocalKind::Argument
@@ -383,7 +564,203 @@ pub(crate) fn verify_body(body: &Body, types: &TypeTable) -> Vec<String> {
             }
         }
     }
+    violations.extend(verify_error_paths(body, types, &results));
     violations
+}
+
+/// The violations of the error paths of an elaborated `body` (D8 of `error-returns`): every
+/// raise site has an error block, every drop on the way finds a value or is under a flag that
+/// says so, and where the body returns the error no local that needs a drop may still hold a
+/// value. The states where an error arises are those of the normal flow, `results`: before a
+/// statement or a terminator that raises, and after a call's moves, without its destination,
+/// on its error edge. They are carried through the error blocks to a fixpoint.
+fn verify_error_paths(
+    body: &Body,
+    types: &TypeTable,
+    results: &Results<DropStates<'_>>,
+) -> Vec<String> {
+    let analysis = &results.analysis;
+    let has_edges = body.blocks.iter().any(|(_, data)| {
+        !data.error_targets().is_empty()
+            || matches!(data.terminator.kind, TerminatorKind::ReturnError)
+    });
+    if !has_edges {
+        return Vec::new();
+    }
+    let mut violations = Vec::new();
+    let mut entries: HashMap<BlockId, BitSet> = HashMap::new();
+    let join = |entries: &mut HashMap<BlockId, BitSet>, target: BlockId, state: &BitSet| {
+        entries
+            .entry(target)
+            .or_insert_with(|| analysis.bottom())
+            .union(state);
+    };
+    let mut cursor = results.cursor(body);
+    let reached = crate::location::reverse_postorder(body);
+    for block in reached {
+        let data = &body.blocks[block];
+        let mut in_effect: Option<BlockId> = None;
+        for (index, statement) in data.statements.iter().enumerate() {
+            if let StatementKind::OnError(target) = statement.kind {
+                in_effect = Some(target);
+                continue;
+            }
+            if !prism_mir::raise::statement_raises(body, types, statement) {
+                continue;
+            }
+            let location = Location {
+                block,
+                statement: index,
+            };
+            match in_effect {
+                Some(target) => {
+                    let state = cursor.seek(location).clone();
+                    join(&mut entries, target, &state);
+                }
+                None => violations.push(format!(
+                    "bb{}[{}] can raise and has no error block",
+                    block.0, index
+                )),
+            }
+        }
+        let location = Location::terminator(body, block);
+        if prism_mir::raise::terminator_raises(&data.terminator) {
+            match in_effect {
+                Some(target) => {
+                    let mut state = cursor.seek(location).clone();
+                    // A call with an error edge raises its operands' errors without them.
+                    if data.terminator.kind.error_successors().is_some() {
+                        apply_moves(analysis, &mut state, location);
+                    }
+                    join(&mut entries, target, &state);
+                }
+                None => violations.push(format!(
+                    "bb{}[terminator] can raise and has no error block",
+                    block.0
+                )),
+            }
+        }
+        if let TerminatorKind::Call { callee, error, .. } = &data.terminator.kind {
+            match error {
+                Some(target) => {
+                    let mut state = cursor.seek(location).clone();
+                    apply_moves(analysis, &mut state, location);
+                    join(&mut entries, *target, &state);
+                }
+                None if prism_mir::raise::call_has_error_edge(callee) => violations.push(format!(
+                    "bb{}: a call that can return an error has no error block",
+                    block.0
+                )),
+                None => {}
+            }
+        }
+    }
+    // The error blocks, to a fixpoint: each block's state where it is entered.
+    let mut pending: Vec<BlockId> = entries.keys().copied().collect();
+    pending.sort_by_key(|block| std::cmp::Reverse(block.0));
+    let needs_drop = |local: LocalId| {
+        let declaration = &body.locals[local];
+        prism_mir::needs_drop(&declaration.ty, types)
+            && !matches!(
+                declaration.kind,
+                LocalKind::Capture | LocalKind::DropFlag | LocalKind::AccessRecord
+            )
+    };
+    let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+    while let Some(block) = pending.pop() {
+        let data = &body.blocks[block];
+        let mut state = entries[&block].clone();
+        for index in 0..=data.statements.len() {
+            let location = Location {
+                block,
+                statement: index,
+            };
+            let statement = data.statements.get(index);
+            let mut problems = Vec::new();
+            if statement.is_none() {
+                match &data.terminator.kind {
+                    TerminatorKind::Drop { place, .. } => {
+                        if let Some(local) = place.as_local() {
+                            if may_hold(&state, local, Content::Nothing) {
+                                problems.push(format!(
+                                    "bb{} drops _{} on an error path, which may hold no value there",
+                                    block.0, local.0
+                                ));
+                            }
+                        }
+                    }
+                    TerminatorKind::ReturnError => {
+                        for (local, _) in body.locals.iter() {
+                            if needs_drop(local) && may_hold(&state, local, Content::Value) {
+                                problems.push(format!(
+                                    "bb{} returns an error while _{} may still hold a value",
+                                    block.0, local.0
+                                ));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut check = |state: &BitSet, step: Step| {
+                if let Step::Use(local) = step {
+                    if body.locals[local].kind != LocalKind::DropFlag
+                        && may_hold(state, local, Content::Nothing)
+                    {
+                        problems.push(format!(
+                            "bb{} uses _{} on an error path, which may hold no value there",
+                            block.0, local.0
+                        ));
+                    }
+                }
+            };
+            analysis.apply_location(&mut state, location, statement, &mut check);
+            for problem in problems {
+                if reported.insert(problem.clone()) {
+                    violations.push(problem);
+                }
+            }
+        }
+        for successor in data.terminator.kind.successors() {
+            let mut edge = state.clone();
+            analysis.apply_edge(&mut edge, block, successor);
+            let entry = entries
+                .entry(successor)
+                .or_insert_with(|| analysis.bottom());
+            if entry.union(&edge) {
+                pending.push(successor);
+            }
+        }
+    }
+    violations
+}
+
+/// Whether values of `ty` live in memory in generated code, so that a call writes its result
+/// through an address (D10 of `codegen-aggregates`).
+fn is_in_memory(ty: &Type) -> bool {
+    match ty {
+        Type::Struct { .. }
+        | Type::Enum { .. }
+        | Type::Fn { .. }
+        | Type::String
+        | Type::List(_) => true,
+        Type::Nullable(inner) => !matches!(
+            inner.as_ref(),
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any
+        ),
+        _ => false,
+    }
+}
+
+/// Applies the moves of `location` alone to `state`: what a call's error edge sees, the
+/// operands gone and the destination not written.
+fn apply_moves(analysis: &DropStates<'_>, state: &mut BitSet, location: Location) {
+    for effect in analysis.data.effects(location) {
+        if let Effect::Move(out) = effect {
+            let local = analysis.local_of(analysis.data.moves[*out].path);
+            analysis.update(state, local, |flag, _| (flag, Content::Nothing));
+        }
+    }
 }
 
 /// The flag, the target for a cleared flag and the `otherwise` target of `terminator`, when it

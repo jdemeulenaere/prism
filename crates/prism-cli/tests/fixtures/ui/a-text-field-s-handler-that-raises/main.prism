@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/text_field
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+fun zero(): Int = 0
+compose fun Form() {
+    val name = remember { mutableStateOf("") }
+    Column {
+        TextField(value = name.value, onValueChange = { text -> println(text.length / zero()) })
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Form() } }

@@ -1,0 +1,4 @@
+window 400x300
+  column #1 0,0 8x20
+    text #2 0,0 0x0 "x" layout
+    text #3 0,0 8x20 "y"

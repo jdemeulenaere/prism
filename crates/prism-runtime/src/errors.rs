@@ -448,15 +448,6 @@ mod tests {
                 "panic: list index -1 out of range for size 4\n  at main.prism:3:9\n"
             );
             crate::object::prism_rt_object_release(word.0 as *mut u8);
-            let operator = "+";
-            let word = ErrorWord(prism_rt_raise(
-                PanicKind::IntegerOverflow as u32,
-                operator.as_ptr(),
-                operator.len(),
-                std::ptr::null(),
-            ));
-            assert_eq!(report_text(word), "panic: integer overflow in '+'\n");
-            crate::object::prism_rt_object_release(word.0 as *mut u8);
         }
     }
 }

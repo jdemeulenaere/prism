@@ -83,6 +83,66 @@ impl Analysis for MaybeInitialized<'_> {
     }
 }
 
+/// The paths that may hold no value: some path from the entry reaches the point without an
+/// initialization since the path was moved, its storage started or ended, or the body began
+/// (D8 of `error-returns`). Where a path is maybe initialized and not maybe uninitialized, it
+/// certainly holds a value: what an error path drops without a flag.
+pub struct MaybeUninitialized<'a> {
+    pub data: &'a MoveData,
+}
+
+impl MaybeUninitialized<'_> {
+    /// Applies one effect to `state`.
+    pub fn apply_effect(&self, state: &mut BitSet, effect: &Effect) {
+        let data = self.data;
+        let (path, holds) = match effect {
+            Effect::Use { .. } => return,
+            Effect::Init(init) => (data.inits[*init].path, true),
+            Effect::Move(out) => (data.moves[*out].path, false),
+            Effect::StorageLive(start) => (data.root(data.storage_starts[*start].local), false),
+            Effect::StorageDead(local) => (data.root(*local), false),
+        };
+        for path in data.descendants(path) {
+            if holds {
+                state.remove(path.index());
+            } else {
+                state.insert(path.index());
+            }
+        }
+    }
+}
+
+impl Analysis for MaybeUninitialized<'_> {
+    type Domain = BitSet;
+
+    fn bottom(&self) -> BitSet {
+        BitSet::new(self.data.paths.len())
+    }
+
+    fn initialize_boundary(&self, state: &mut BitSet) {
+        for path in 0..self.data.paths.len() {
+            state.insert(path);
+        }
+        for init in self.data.entry_inits() {
+            for path in self.data.descendants(init.path) {
+                state.remove(path.index());
+            }
+        }
+    }
+
+    fn apply_statement(&self, state: &mut BitSet, _: &Statement, location: Location) {
+        for effect in self.data.effects(location) {
+            self.apply_effect(state, effect);
+        }
+    }
+
+    fn apply_terminator(&self, state: &mut BitSet, _: &Terminator, location: Location) {
+        for effect in self.data.effects(location) {
+            self.apply_effect(state, effect);
+        }
+    }
+}
+
 /// The moves and storage starts that reach a point without a later initialization of their
 /// path.
 pub struct ReachingUninitializations<'a> {

@@ -76,7 +76,8 @@ pub(crate) fn shared_variables(
                 StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
                 | StatementKind::GroupStart(_)
-                | StatementKind::GroupEnd(_) => {}
+                | StatementKind::GroupEnd(_)
+                | StatementKind::OnError(_) => {}
                 StatementKind::BeginAccess { place, record, .. } => {
                     place_reads(place, &mut |local| note(local, false));
                     note(*record, true);
@@ -119,7 +120,10 @@ pub(crate) fn shared_variables(
                 operand_reads(composer, &mut |local| note(local, false));
                 write(destination, &mut note);
             }
-            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Unreachable => {}
+            TerminatorKind::Goto(_)
+            | TerminatorKind::Return
+            | TerminatorKind::ReturnError
+            | TerminatorKind::Unreachable => {}
         }
         mentions[index] = order
             .into_iter()

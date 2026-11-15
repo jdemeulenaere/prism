@@ -195,6 +195,10 @@ pub struct State {
     /// The creation windows open now (D15 of `owned-state`): `remember` calculations and
     /// top-level initializers, which may create cells during a pass.
     pub creation_windows: u32,
+    /// The error the last pass ended with, for its driver to take (D13 of `error-returns`).
+    pub pass_error: u64,
+    /// Whether a side effect of the pass returned that error, rather than a composable.
+    pub pass_error_in_effect: bool,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
@@ -244,6 +248,8 @@ impl State {
             kept: Vec::new(),
             kept_due: Vec::new(),
             creation_windows: 0,
+            pass_error: 0,
+            pass_error_in_effect: false,
             releasing_pass: 0,
             spare_effects: Vec::new(),
             handlers: Arena::new(),

@@ -48,23 +48,72 @@ pub const STACK_RESERVE: usize = 256 * 1024;
 pub fn set_stack_limit(stack_top: usize, stack_size: usize) {
     let limit = stack_top.saturating_sub(stack_size.saturating_sub(STACK_RESERVE));
     ENDING.store(false, Ordering::SeqCst);
+    LOWERED.store(false, Ordering::SeqCst);
     REAL_LIMIT.store(limit, Ordering::SeqCst);
     STACK_LIMIT.store(limit, Ordering::SeqCst);
+    // Every entry counts while injection is armed.
+    if INJECTING.load(Ordering::SeqCst) {
+        STACK_LIMIT.store(INTERRUPT, Ordering::SeqCst);
+    }
     // A reload requested before the program thread got here must not lose its interrupt.
     if crate::reload::has_pending_interrupt() {
         interrupt();
     }
 }
 
+/// Whether a raised stack overflow is propagating: the limit is then lowered by half of
+/// [`STACK_RESERVE`], so that the cleanup of the deepest frames can call glue and hooks (D17 of
+/// `error-returns`).
+static LOWERED: AtomicBool = AtomicBool::new(false);
+
+/// How far the limit is lowered while a stack overflow propagates.
+const LOWERED_BY: usize = STACK_RESERVE / 2;
+
+/// Error injection (D19 of `error-returns`): whether it is armed, the entry that raises (0 to
+/// only count), and the entries of bodies counted so far.
+static INJECTING: AtomicBool = AtomicBool::new(false);
+static INJECT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ENTRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What [`prism_rt_stack_check_failed`] answers when the function may go on.
+pub const CONTINUE: u8 = 0;
+/// What it answers when the function must raise "stack overflow".
+pub const OVERFLOW: u8 = 1;
+/// What it answers when the function must raise the injected error.
+pub const INJECT: u8 = 2;
+
+/// Arms error injection for the next run: the `at`-th entry into a body of the program, `main`
+/// being the first, raises `injected error`, or with `at` 0 entries are only counted. The limit
+/// then stays at the interrupt sentinel, so that every entry takes the check's cold path.
+pub fn arm_injection(at: u64) {
+    INJECT_AT.store(at, Ordering::SeqCst);
+    ENTRIES.store(0, Ordering::SeqCst);
+    INJECTING.store(true, Ordering::SeqCst);
+}
+
+/// The entries into bodies counted since injection was armed.
+pub fn injected_entries() -> u64 {
+    ENTRIES.load(Ordering::SeqCst)
+}
+
 /// Called where a boundary of the runtime took a raised error: the stack limit lowered while a
 /// stack overflow propagated is restored (D17 of `error-returns`).
-pub(crate) fn error_caught() {}
+pub(crate) fn error_caught() {
+    if LOWERED.swap(false, Ordering::SeqCst) {
+        let lowered = REAL_LIMIT.load(Ordering::SeqCst);
+        let real = lowered + LOWERED_BY;
+        REAL_LIMIT.store(real, Ordering::SeqCst);
+        let _ = STACK_LIMIT.compare_exchange(lowered, real, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
 
 /// Disables the check, at the end of a run.
 pub fn clear_stack_limit() {
     REAL_LIMIT.store(0, Ordering::SeqCst);
     STACK_LIMIT.store(0, Ordering::SeqCst);
     ENDING.store(false, Ordering::SeqCst);
+    LOWERED.store(false, Ordering::SeqCst);
+    INJECTING.store(false, Ordering::SeqCst);
 }
 
 /// Keeps the limit and stops reload interrupts, once `main` returned and while the run ends:
@@ -76,6 +125,15 @@ pub fn clear_stack_limit() {
 pub fn end_interrupts() {
     ENDING.store(true, Ordering::SeqCst);
     take_interrupt();
+    // The run is over: entries are no longer counted.
+    if INJECTING.swap(false, Ordering::SeqCst) {
+        let _ = STACK_LIMIT.compare_exchange(
+            INTERRUPT,
+            REAL_LIMIT.load(Ordering::SeqCst),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
 }
 
 /// Asks the program thread to take the cold path of its next stack check, where it applies the
@@ -106,17 +164,46 @@ pub(crate) fn take_interrupt() -> bool {
 }
 
 /// The cold path of every stack check (the `code-generation` requirement "Stack Checks Are
-/// Reload Points"), called with the stack pointer of the function being entered. When the limit
-/// held the interrupt sentinel, restores the real limit and applies the pending reload. Returns
-/// 0 when the function may continue, and 1 when the stack pointer is below the real limit, so
-/// that the function raises "stack overflow".
+/// Reload Points"), called with the stack pointer of the function being entered and whether
+/// glue is entered. When the limit held the interrupt sentinel, restores the real limit and
+/// applies the pending reload. Returns [`CONTINUE`] when the function may continue,
+/// [`OVERFLOW`] when the stack pointer is below the real limit, so that the function raises
+/// "stack overflow", and [`INJECT`] at the entry injection raises at (D19 of `error-returns`).
+///
+/// With errors raised, an overflow lowers the limit while it propagates, and one below the
+/// lowered limit, which only cleanup can reach, is fatal (D17 of `error-returns`).
 #[no_mangle]
-pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize) -> u8 {
-    // An interrupt that raced with the end of the run only restores the limit.
-    if take_interrupt() && !ENDING.load(Ordering::SeqCst) {
+pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) -> u8 {
+    if INJECTING.load(Ordering::SeqCst) {
+        // The limit stays at the sentinel: every entry comes here, and a pending reload is
+        // applied as at any reload point.
+        if !ENDING.load(Ordering::SeqCst) && crate::reload::has_pending_interrupt() {
+            crate::reload::apply_pending();
+        }
+        if glue == 0 {
+            let entry = ENTRIES.fetch_add(1, Ordering::SeqCst) + 1;
+            if entry == INJECT_AT.load(Ordering::SeqCst) {
+                return INJECT;
+            }
+        }
+    } else if take_interrupt() && !ENDING.load(Ordering::SeqCst) {
+        // An interrupt that raced with the end of the run only restores the limit.
         crate::reload::apply_pending();
     }
-    u8::from(stack_pointer < REAL_LIMIT.load(Ordering::SeqCst))
+    let limit = REAL_LIMIT.load(Ordering::SeqCst);
+    if stack_pointer >= limit {
+        return CONTINUE;
+    }
+    if crate::errors::enabled() && glue == 0 {
+        if LOWERED.swap(true, Ordering::SeqCst) {
+            // Below the lowered limit: an overflow in the cleanup of an overflow.
+            crate::panic::panic_without_location(crate::PanicKind::StackOverflow, "");
+        }
+        let lowered = limit.saturating_sub(LOWERED_BY);
+        REAL_LIMIT.store(lowered, Ordering::SeqCst);
+        let _ = STACK_LIMIT.compare_exchange(limit, lowered, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    OVERFLOW
 }
 
 #[cfg(test)]
@@ -146,7 +233,7 @@ mod tests {
         set_stack_limit(0x1000_0000, 8 * 1024 * 1024);
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), INTERRUPT);
         let real = REAL_LIMIT.load(Ordering::SeqCst);
-        assert_eq!(prism_rt_stack_check_failed(real + 64), 0);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), 0);
         assert!(crate::reload::withdraw().is_none(), "the run applied it");
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
         clear_stack_limit();
@@ -167,15 +254,15 @@ mod tests {
         // A request while the run ends leaves the limit alone.
         crate::reload::request(crate::reload::PendingReload::new(Default::default));
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
-        assert_eq!(prism_rt_stack_check_failed(real + 64), 0);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), 0);
         assert_eq!(
-            prism_rt_stack_check_failed(real - 64),
+            prism_rt_stack_check_failed(real - 64, 1),
             1,
             "an overflow is one"
         );
         // One that raced with the end of the run restores the limit and applies nothing.
         STACK_LIMIT.store(INTERRUPT, Ordering::SeqCst);
-        assert_eq!(prism_rt_stack_check_failed(real + 64), 0);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), 0);
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
         assert!(
             crate::reload::is_requested(),
@@ -185,7 +272,7 @@ mod tests {
         // The next run raises the interrupt itself and applies the reload.
         set_stack_limit(0x1000_0000, 8 * 1024 * 1024);
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), INTERRUPT);
-        assert_eq!(prism_rt_stack_check_failed(real + 64), 0);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), 0);
         assert!(crate::reload::withdraw().is_none(), "the run applied it");
         clear_stack_limit();
     }
@@ -199,11 +286,56 @@ mod tests {
         let real = STACK_LIMIT.load(Ordering::SeqCst);
         interrupt();
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), INTERRUPT);
-        assert_eq!(prism_rt_stack_check_failed(real + 64), 0);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), 0);
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
-        assert_eq!(prism_rt_stack_check_failed(real - 64), 1);
+        // As glue sees it: an overflow raised by a body lowers the limit (below).
+        assert_eq!(prism_rt_stack_check_failed(real - 64, 1), 1);
         interrupt();
-        assert_eq!(prism_rt_stack_check_failed(real - 64), 1);
+        assert_eq!(prism_rt_stack_check_failed(real - 64, 1), 1);
+        assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
+        clear_stack_limit();
+    }
+
+    /// With errors raised, an overflow lowers the limit while it propagates, so that the
+    /// cleanup of the deepest frames runs, and the boundary that takes it restores the limit
+    /// (D17 of `error-returns`).
+    #[test]
+    fn an_overflow_lowers_the_limit_until_a_boundary_takes_it() {
+        if !crate::errors::enabled() {
+            return;
+        }
+        let _lock = crate::test_lock();
+        set_stack_limit(0x1000_0000, 8 * 1024 * 1024);
+        let real = STACK_LIMIT.load(Ordering::SeqCst);
+        assert_eq!(prism_rt_stack_check_failed(real - 64, 0), OVERFLOW);
+        assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real - LOWERED_BY);
+        // The cleanup's frames run between the two limits.
+        assert_eq!(prism_rt_stack_check_failed(real - 64, 0), CONTINUE);
+        error_caught();
+        assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
+        // The next deep recursion raises again.
+        assert_eq!(prism_rt_stack_check_failed(real - 64, 0), OVERFLOW);
+        error_caught();
+        clear_stack_limit();
+    }
+
+    /// Injection counts the entries of bodies, not of glue, and answers [`INJECT`] at the one
+    /// it was armed for (D19 of `error-returns`).
+    #[test]
+    fn injection_counts_the_entries_of_bodies() {
+        let _lock = crate::test_lock();
+        arm_injection(3);
+        set_stack_limit(0x1000_0000, 8 * 1024 * 1024);
+        assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), INTERRUPT);
+        let real = REAL_LIMIT.load(Ordering::SeqCst);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), CONTINUE);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 1), CONTINUE);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), CONTINUE);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), INJECT);
+        assert_eq!(prism_rt_stack_check_failed(real + 64, 0), CONTINUE);
+        assert_eq!(injected_entries(), 4);
+        assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), INTERRUPT);
+        end_interrupts();
         assert_eq!(STACK_LIMIT.load(Ordering::SeqCst), real);
         clear_stack_limit();
     }

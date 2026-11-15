@@ -55,6 +55,9 @@ pub struct Group {
     pub last_node: Option<NodeHandle>,
     /// The restart function of a restart group, or the content of a composition's root.
     pub restart: Option<FunctionValue>,
+    /// Whether the restart group raised before it first ended, so that it has no restart
+    /// function and its enclosing scope recomposes it (D13 of `error-returns`).
+    pub never_ended: bool,
     /// Whether the scope is invalid and queued for the next pass.
     pub invalid: bool,
     /// Whether the scope was invalidated during the current pass, for the next one.
@@ -88,6 +91,7 @@ impl Group {
             parent_node: None,
             last_node: None,
             restart: None,
+            never_ended: false,
             invalid: false,
             pending: false,
             removed: false,

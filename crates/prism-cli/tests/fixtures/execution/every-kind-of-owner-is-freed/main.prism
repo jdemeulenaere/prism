@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/collections/list_of
+import /prism/core
+
+struct Todo { val title: String }
+fun zero(): Int = 0
+fun main() {
+    val s = "a" + "b"
+    val xs = listOf("c" + "d", "e" + "f")
+    val h = Heap(Todo("g" + "h"))
+    val r = Rc(Todo("i" + "j"))
+    val r2 = r.clone()
+    val n: String? = "k" + "l"
+    val f: () -> Int = { r2.title.length }
+    println(f())
+    println(xs[2])
+}

@@ -1,0 +1,8 @@
+// expect: ok
+// run: 0
+// error-returns: only
+// inject: count
+import /prism/core
+
+fun size(s: String): Int = s.length
+fun main() { val a = "x" + "y"; val n = size("p" + "q") }

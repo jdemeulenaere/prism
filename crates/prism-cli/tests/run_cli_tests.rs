@@ -512,6 +512,36 @@ fn calls_directly(ir: &str, symbol: &str) -> bool {
         .is_some_and(|name| ir.contains(&format!("call {}(", name)))
 }
 
+/// `ir` without its cold blocks when errors are raised, which hold the error paths: the raise
+/// blocks and the drops of what a frame holds when an error leaves it (D9 of
+/// `error-returns`). What a test counts on the path that does not fail.
+fn hot(ir: &str) -> &'static str {
+    if !error_returns() {
+        return Box::leak(ir.to_string().into_boxed_str());
+    }
+    let mut kept = String::new();
+    for (index, block) in ir.split("\n\n").enumerate() {
+        let header = block.lines().next().unwrap_or("");
+        if index > 0 && header.trim_end().ends_with("cold:") {
+            continue;
+        }
+        kept.push_str(block);
+        kept.push_str("\n\n");
+    }
+    Box::leak(kept.into_boxed_str())
+}
+
+/// The call of the imported `symbol` in `ir`, `call fnN(`, or a call nothing matches.
+fn call_of(ir: &str, symbol: &str) -> String {
+    let import = format!(" = %\"{}\" ", symbol);
+    ir.lines()
+        .find_map(|line| {
+            let (name, _) = line.trim().split_once(&import)?;
+            Some(format!("call {}(", name))
+        })
+        .unwrap_or_else(|| format!("call <{}>(", symbol))
+}
+
 /// code-generation: "Drop glue in the IR dump".
 #[test]
 fn drop_glue_in_the_ir_dump() {
@@ -826,9 +856,10 @@ fn share_glue_in_the_ir_dump() {
     assert_eq!(stored, 1, "{}", f);
     assert!(!f.contains("prism_rt_allocate"), "{}", f);
     assert!(!f.contains("prism_rt_object_allocate"), "{}", f);
-    // The parameter is dropped by the runtime's release, by its reference or its place.
-    let releases = calls_of(f, "prism_rt_object_release").len()
-        + calls_of(f, "prism_rt_object_release_at").len();
+    // The parameter is dropped by the runtime's release, by its reference or its place, on
+    // the path that does not fail.
+    let releases = calls_of(hot(f), "prism_rt_object_release").len()
+        + calls_of(hot(f), "prism_rt_object_release_at").len();
     assert_eq!(releases, 1, "{}", f);
     fs::remove_dir_all(&directory).ok();
 }
@@ -1066,11 +1097,12 @@ fn the_bounds_check_in_the_ir_dump() {
         "{}",
         get
     );
-    assert!(
-        calls_directly(get, "prism_rt_list_index_out_of_range"),
-        "{}",
-        get
-    );
+    // The failure raises with the error word on (D5 of `error-returns`).
+    let failure = match error_returns() {
+        true => "prism_rt_raise_list_index",
+        false => "prism_rt_list_index_out_of_range",
+    };
+    assert!(calls_directly(get, failure), "{}", get);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -3374,8 +3406,23 @@ fn boxing_in_the_ir_dump() {
     let d = function_ir(&dump, "main::d");
     assert!(calls_directly(d, "prism_rt_box_double"), "{}", d);
     assert!(d.contains("symbol %\"main#location0\""), "{}", d);
-    let call = block_holding(function_blocks(&dump, "main::d"), "symbol_value.i64 gv3");
-    assert_eq!(call.matches("call fn2(").count(), 1, "{}", call);
+    let record = d
+        .lines()
+        .find_map(|line| {
+            let (name, rest) = line.trim().split_once(" = ")?;
+            (rest == "symbol %\"main#location0\"").then(|| name.to_string())
+        })
+        .expect("the location record");
+    let call = block_holding(
+        function_blocks(&dump, "main::d"),
+        &format!("symbol_value.i64 {}", record),
+    );
+    assert_eq!(
+        call.matches(&call_of(d, "prism_rt_box_double")).count(),
+        1,
+        "{}",
+        call
+    );
     assert!(!d.contains("prism_rt_box_long"), "{}", d);
     // `s` returns its parameter: a share is the word.
     let s = function_blocks(&dump, "main::s");
@@ -3491,7 +3538,10 @@ fn comparing_words_in_the_ir_dump() {
     );
     let f = function_ir(&dump, "main::f");
     assert!(calls_directly(f, "prism_rt_word_equals"), "{}", f);
-    let compare = block_holding(function_blocks(&dump, "main::f"), "call fn2(");
+    let compare = block_holding(
+        function_blocks(&dump, "main::f"),
+        &call_of(f, "prism_rt_word_equals"),
+    );
     assert_eq!(
         compare.matches("load.i64 notrap aligned").count(),
         2,
@@ -3555,19 +3605,27 @@ fn unboxing_in_the_ir_dump() {
     assert!(d.find("rotr").unwrap() < d.find("-8\n").unwrap());
     assert!(d.find("-8\n").unwrap() < d.find("load.f64").unwrap());
 
-    // Each calls the cast error only from a cold block of its own, which ends in a trap.
+    // Each calls the cast error only from a cold block of its own, which ends in a trap, or
+    // raises it with the error word on (D5 of `error-returns`).
+    let entry = match error_returns() {
+        true => "prism_rt_raise_class_cast",
+        false => "prism_rt_class_cast_failed",
+    };
     for symbol in ["main::c", "main::d"] {
         let ir = function_ir(&dump, symbol);
-        assert!(calls_directly(ir, "prism_rt_class_cast_failed"), "{}", ir);
+        assert!(calls_directly(ir, entry), "{}", ir);
+        let call = call_of(ir, entry);
         let blocks = function_blocks(&dump, symbol);
-        let failure = block_holding(blocks, "call fn2(");
+        let failure = block_holding(blocks, &call);
         assert!(
             failure.lines().next().unwrap().ends_with("cold:"),
             "{}",
             failure
         );
-        assert!(failure.contains("trap user1"), "{}", failure);
-        assert_eq!(blocks.matches("call fn2(").count(), 1, "{}", blocks);
+        if !error_returns() {
+            assert!(failure.contains("trap user1"), "{}", failure);
+        }
+        assert_eq!(blocks.matches(&call).count(), 1, "{}", blocks);
     }
 }
 
@@ -3595,18 +3653,24 @@ fn casting_to_a_share_in_the_ir_dump() {
     assert!(header.contains("icmp eq"), "{}", header);
     assert!(f.find("rotr").unwrap() < f.find("-8\n").unwrap());
     // The out-of-line test: a cold block, reached from the comparison alone.
-    let other = block_holding(f, "call fn2(");
+    let test = call_of(f_ir, "prism_rt_word_is");
+    let other = block_holding(f, &test);
     assert!(
         other.lines().next().unwrap().ends_with("cold:"),
         "{}",
         other
     );
-    assert_eq!(f.matches("call fn2(").count(), 1, "{}", f);
-    assert!(f.find("icmp eq").unwrap() < f.find("call fn2(").unwrap());
-    // The parameter is returned, and no count word is written.
-    assert!(!f.contains("0x0001_0000"), "{}", f);
-    assert!(!f.contains("store"), "{}", f);
-    assert!(!f_ir.contains("prism_rt_object_release"), "{}", f_ir);
+    assert_eq!(f.matches(&test).count(), 1, "{}", f);
+    assert!(f.find("icmp eq").unwrap() < f.find(&test).unwrap());
+    // The parameter is returned, and no count word is written, on the path that does not
+    // fail.
+    assert!(!hot(f).contains("0x0001_0000"), "{}", f);
+    assert!(!hot(f).contains("store"), "{}", f);
+    assert!(
+        calls_of(hot(f_ir), "prism_rt_object_release").is_empty(),
+        "{}",
+        f_ir
+    );
     assert!(!f_ir.contains("prism_rt_object_retain"), "{}", f_ir);
 }
 
@@ -3633,11 +3697,11 @@ fn a_safe_cast_in_the_ir_dump() {
         })
         .expect("the release entry");
     let call = format!("call {}(", release);
-    assert_eq!(f.matches(&call).count(), 1, "{}", f);
+    assert_eq!(hot(f).matches(&call).count(), 1, "{}", f);
     let after = &f[f.find(&call).unwrap()..];
     assert!(after.contains("iconst.i64 0"), "{}", after);
     // The word is tested twice: for the share, and for a reference before its release.
-    assert_eq!(f.matches("rotr").count(), 2, "{}", f);
+    assert_eq!(hot(f).matches("rotr").count(), 2, "{}", f);
     // The other path gives the parameter itself.
     assert!(!f.contains("0x0001_0000"), "{}", f);
 }

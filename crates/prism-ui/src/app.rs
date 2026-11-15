@@ -281,6 +281,7 @@ impl App {
                 return Err(misuse.into());
             }
         };
+        Self::report_pass_error();
         with_state(|state| {
             state.app = Some(RunningApp {
                 composition: Some(composition),
@@ -420,6 +421,7 @@ impl App {
         let started = self.now();
         let passes = self.counters.passes;
         while Composition::recompose(self.composition)? {
+            Self::report_pass_error();
             self.end_of_pass();
         }
         let passes = self.counters.passes - passes;
@@ -593,8 +595,31 @@ impl App {
         // SAFETY: the entry is live and its kind was checked when its node was given it; no
         // pass or release runs before the call returns.
         let error = runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
-        // SAFETY: the handler returned the word, which is null or a live error.
-        unsafe { prism_runtime::errors::fatal_if_error(error) };
+        // An error escaping a handler is reported, and the app goes on with what the handler
+        // wrote before it (D12 of `error-returns`).
+        if error.is_error() {
+            // SAFETY: the handler returned the word of a live error object.
+            unsafe {
+                prism_runtime::errors::report_uncaught(
+                    error,
+                    prism_runtime::errors::Boundary::EventHandler,
+                )
+            };
+        }
+    }
+
+    /// Reports the error the last pass of the app's composition ended with, if any, and goes
+    /// on (D13 of `error-returns`).
+    fn report_pass_error() {
+        let (error, in_effect) = Composition::take_error_and_source();
+        if error.is_error() {
+            let boundary = match in_effect {
+                true => prism_runtime::errors::Boundary::SideEffect,
+                false => prism_runtime::errors::Boundary::Composable,
+            };
+            // SAFETY: the pass returned the word of a live error object.
+            unsafe { prism_runtime::errors::report_uncaught(error, boundary) };
+        }
     }
 
     /// Rebuilds the display list when it is stale, or always when `force` is set.

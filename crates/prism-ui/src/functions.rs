@@ -21,6 +21,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_text_style",
@@ -29,6 +30,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_modifier",
@@ -37,6 +39,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_arrangement",
@@ -45,6 +48,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_alignment",
@@ -53,6 +57,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_content_color",
@@ -61,6 +66,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_enabled",
@@ -69,6 +75,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_on_value_change",
@@ -77,6 +84,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_register_click",
@@ -85,6 +93,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_register_toggle",
@@ -93,6 +102,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_register_text",
@@ -101,6 +111,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_modifier_overflow",
@@ -109,6 +120,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: true,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_register_measure_policy",
@@ -117,6 +129,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_register_layout_modifier",
@@ -125,6 +138,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_set_measure_policy",
@@ -133,6 +147,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_measure",
@@ -141,6 +156,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_measured",
@@ -149,6 +165,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_begin_placement",
@@ -157,6 +174,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_end_placement",
@@ -165,6 +183,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_layout_rest",
@@ -173,6 +192,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_place",
@@ -181,6 +201,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_line_properties",
@@ -189,6 +210,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_alignment",
@@ -197,6 +219,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_parent_data",
@@ -205,6 +228,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
     RuntimeFunction {
         name: "prism_ui_run_app",
@@ -213,6 +237,7 @@ pub static UI_FUNCTIONS: &[RuntimeFunction] = &[
         result: None,
         never_returns: false,
         raises: false,
+        raising: None,
     },
 ];
 

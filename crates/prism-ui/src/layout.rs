@@ -372,12 +372,12 @@ fn take_next(id: NodeId, c: Constraints, next: Next) -> Size {
         Next::Done(size) => size,
         Next::Window => measure_window(id),
         Next::Policy(call) => {
-            call_policy(id, &call);
-            or_raise(with_state(|state| end_policy(state, id, c)))
+            let raised = call_policy(id, &call);
+            or_raise(with_state(|state| end_policy(state, id, c, raised)))
         }
         Next::Step(call) => {
-            call_step(&call);
-            or_raise(with_state(|state| end_step(state, call.scope, c)))
+            let raised = call_step(&call);
+            or_raise(with_state(|state| end_step(state, call.scope, c, raised)))
         }
     }
 }
@@ -497,8 +497,22 @@ fn push_frame(
     });
 }
 
-/// Calls a step with no state borrowed, as a handler of the app's composition when an app runs.
-fn call_step(call: &StepCall) {
+/// Reports the error a policy or a step returned, which takes no space, and gives whether
+/// there was one (D14 of `error-returns`).
+fn report_measurement_error(error: prism_runtime::errors::ErrorWord) -> bool {
+    if error.is_none() {
+        return false;
+    }
+    // SAFETY: the policy or step returned the word of a live error object.
+    unsafe {
+        prism_runtime::errors::report_uncaught(error, prism_runtime::errors::Boundary::Measurement)
+    };
+    true
+}
+
+/// Calls a step with no state borrowed, as a handler of the app's composition when an app runs,
+/// and gives whether it raised.
+fn call_step(call: &StepCall) -> bool {
     let scope = call.scope.mirror();
     let scope = MeasureScopeMirror {
         node: scope.node,
@@ -530,20 +544,21 @@ fn call_step(call: &StepCall) {
         Some(composition) => runtime::run_handler(composition, run),
         None => run(),
     };
-    // SAFETY: the step returned the word, which is null or a live error.
-    unsafe { prism_runtime::errors::fatal_if_error(error) };
+    report_measurement_error(error)
 }
 
 /// After a step returned: pops its frame, checks that it placed the rest of its chain (D10 of
 /// `layout-in-prism`), records its size and offset in its chain entry, and gives the size,
-/// clamped into its constraints and at most `MAX_EXTENT`.
-fn end_step(state: &mut State, scope: Position, c: Constraints) -> UiResult<Size> {
+/// clamped into its constraints and at most `MAX_EXTENT`. A step that `raised` measures 0 × 0
+/// within its constraints (D14 of `error-returns`).
+fn end_step(state: &mut State, scope: Position, c: Constraints, raised: bool) -> UiResult<Size> {
     let frame = state.layout.frames.pop().expect("the step's frame");
     debug_assert!(frame.step && frame.node == scope.node && frame.element == scope.element);
-    if frame.placed == 0 {
+    if frame.placed == 0 && !raised {
         return Err(NOT_PLACED);
     }
-    let size = c.constrain(frame.size).bounded();
+    let measured = if raised { Size::ZERO } else { frame.size };
+    let size = c.constrain(measured).bounded();
     let entry = &mut state.tree.node_mut(scope.node).unwrap().chain[scope.element];
     // A step records no bounds: its entry keeps its offset and size (D6).
     entry.bounds = Rect::new(frame.origin.0, frame.origin.1, size.width, size.height);
@@ -795,8 +810,8 @@ fn prepare_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Pol
 }
 
 /// Calls a node's policy with no state borrowed, as a handler of the app's composition when an
-/// app runs (D14).
-fn call_policy(id: NodeId, call: &PolicyCall) {
+/// app runs (D14), and gives whether it raised.
+fn call_policy(id: NodeId, call: &PolicyCall) -> bool {
     let scope = MeasureScopeMirror {
         node: id.word(),
         element: call.element as i32,
@@ -812,25 +827,27 @@ fn call_policy(id: NodeId, call: &PolicyCall) {
         Some(composition) => runtime::run_handler(composition, run),
         None => run(),
     };
-    // SAFETY: the policy returned the word, which is null or a live error.
-    unsafe { prism_runtime::errors::fatal_if_error(error) };
+    report_measurement_error(error)
 }
 
 /// After a node's policy returned: pops its frame, checks that it called `layout`, forgets the
 /// last constraints of the children it did not measure, notes which it placed, and gives the
 /// size `layout` gave, clamped into the content's constraints, as the content's size.
-fn end_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Size> {
+/// A policy that `raised` measures 0 × 0 within the constraints and places nothing (D14 of
+/// `error-returns`).
+fn end_policy(state: &mut State, id: NodeId, c: Constraints, raised: bool) -> UiResult<Size> {
     let State { tree, layout, .. } = state;
     let frame = layout.frames.pop().expect("the policy's frame");
     layout.policies -= 1;
     debug_assert!(!frame.step && frame.node == id);
-    if !frame.layout_called {
+    if !frame.layout_called && !raised {
         return Err(NO_LAYOUT);
     }
-    let size = c.constrain(frame.size);
-    if !(frame.all_placed_before
-        && frame.measured == frame.children
-        && frame.placed == frame.children)
+    let size = c.constrain(if raised { Size::ZERO } else { frame.size });
+    if raised
+        || !(frame.all_placed_before
+            && frame.measured == frame.children
+            && frame.placed == frame.children)
     {
         let mut child = tree.node(id).unwrap().first_child;
         while let Some(current) = child {
@@ -841,8 +858,8 @@ fn end_policy(state: &mut State, id: NodeId, c: Constraints) -> UiResult<Size> {
                 node.needs_measure = false;
                 node.child_needs_measure = false;
             }
-            // Placed by this run or not (D7).
-            let placed = node.placed_stamp == frame.stamp;
+            // Placed by this run or not (D7); nothing, by a policy that raised.
+            let placed = node.placed_stamp == frame.stamp && !raised;
             layout.changed |= placed != node.placed;
             node.placed = placed;
             child = node.next;

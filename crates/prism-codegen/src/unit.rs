@@ -308,6 +308,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The caller location record of each line and column the unit's calls of functions
     /// annotated `@TrackCaller` pass (D6 of `library-state`).
     caller_locations: HashMap<(u32, u32), DataId>,
+    /// The location records of raise sites, apart from the caller locations, so that error
+    /// paths change the numbering of no other data object (D5 of `error-returns`).
+    error_locations: HashMap<(u32, u32), DataId>,
     runtime: HashMap<&'static str, FuncId>,
     slots: HashMap<String, DataId>,
     /// The descriptor of each closure body the unit builds a value of.
@@ -351,6 +354,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             file_name: (DataId::from_u32(0), 0),
             texts: HashMap::new(),
             caller_locations: HashMap::new(),
+            error_locations: HashMap::new(),
             runtime: HashMap::new(),
             slots: HashMap::new(),
             descriptors: HashMap::new(),
@@ -414,10 +418,33 @@ impl<'m, M: Module> UnitContext<'m, M> {
     /// use (D6 of `library-state`): the file name's address and length, then the line and the
     /// column as 32-bit words, the layout of `prism_runtime::CallerLocation`.
     pub fn caller_location(&mut self, line: u32, column: u32) -> Result<DataId, BackendError> {
-        if let Some(id) = self.caller_locations.get(&(line, column)) {
+        self.location_record(line, column, false)
+    }
+
+    /// The location record of a raise site at `line` and `column`, laid out as a caller
+    /// location, which also says where the error object was created (D4 of `error-returns`).
+    pub fn error_location(&mut self, line: u32, column: u32) -> Result<DataId, BackendError> {
+        self.location_record(line, column, true)
+    }
+
+    fn location_record(
+        &mut self,
+        line: u32,
+        column: u32,
+        error: bool,
+    ) -> Result<DataId, BackendError> {
+        let records = if error {
+            &self.error_locations
+        } else {
+            &self.caller_locations
+        };
+        if let Some(id) = records.get(&(line, column)) {
             return Ok(*id);
         }
-        let name = format!("{}#location{}", self.name, self.caller_locations.len());
+        let name = match error {
+            true => format!("{}#error-location{}", self.name, records.len()),
+            false => format!("{}#location{}", self.name, records.len()),
+        };
         let id = self
             .module
             .declare_data(&name, Linkage::Local, false, false)?;
@@ -433,7 +460,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let file = self.module.declare_data_in_data(file, &mut description);
         description.write_data_addr(0, file, 0);
         self.module.define_data(id, &description)?;
-        self.caller_locations.insert((line, column), id);
+        match error {
+            true => self.error_locations.insert((line, column), id),
+            false => self.caller_locations.insert((line, column), id),
+        };
         Ok(id)
     }
 
@@ -532,12 +562,22 @@ impl<'m, M: Module> UnitContext<'m, M> {
             RuntimeType::F64 => types::F64,
             RuntimeType::Pointer => self.pointer,
         };
+        // A raising entry's C form: its result through an address passed first, and the
+        // error word as its return value (D5 of `error-returns`).
+        let raising = function.raises_now();
+        if raising && function.result.is_some() {
+            signature.params.push(ir::AbiParam::new(self.pointer));
+        }
         for parameter in function.parameters {
             signature
                 .params
                 .push(crate::representation::abi_param(machine(*parameter)));
         }
-        if let Some(result) = function.result {
+        if raising {
+            signature
+                .returns
+                .push(ir::AbiParam::new(crate::errors::ERROR_WORD));
+        } else if let Some(result) = function.result {
             signature
                 .returns
                 .push(crate::representation::abi_param(machine(result)));
