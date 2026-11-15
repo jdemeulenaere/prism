@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+struct Name { val text: String }
+struct Other { val text: String }
+// Both take a `Name` first: it is checked against that type, and moved once.
+fun take(n: Name, tag: Int): Int = n.text.length
+fun take(n: Name, tag: String): Int = n.text.length + tag.length
+// The argument is typed alone, then moved into the function it chose.
+fun eat(n: Name): Int = n.text.length
+fun eat(o: Other): Int = o.text.length * 10
+fun eat(s: String): Int = s.length * 100
+// The same, lent.
+fun look(n: &Name): Int = n.text.length
+fun look(o: &Other): Int = o.text.length * 10
+fun total(xs: List<String>): Int = xs.size
+fun total(xs: List<Int>, extra: Int = 0): Int = xs.size * 10
+fun make(s: String): Name = Name(s + "!")
+// A lambda is checked after the choice, and owns what it captures once.
+fun run(f: () -> Int): Int = f()
+fun run(f: (Int) -> Int, x: Int): Int = f(x)
+// A value boxed for an `Any` parameter, on both roads.
+fun label(x: Any): Int = 1
+fun label(x: Int, y: Any): Int = 2
+fun label(x: Double, y: Any): Int = 3
+fun main() {
+    val a = Name("abc")
+    println(take(a, 1))
+    println(take(make("q"), "w" + "x"))
+    val c = Name("abc")
+    println(eat(c))
+    println(eat(Other("ab")))
+    println(eat("s" + "t"))
+    val e = Name("abcde")
+    println(look(e) + look(e))
+    println(eat(e))
+    println(look(make("zz")))
+    println(total(listOf("a" + "b", "c")))
+    println(total(listOf(1, 2, 3)))
+    val f = Name("captured")
+    println(run { f.text.length })
+    println(run({ n -> n + f.text.length }, 2))
+    println(look(f))
+    println(label(2.5) + label(1, 2.5) + label(2.5, 'c'))
+}
