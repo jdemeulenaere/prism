@@ -124,6 +124,11 @@ impl ExtensionsOfName {
             .find(|extension| extension.symbol.span == span)
     }
 
+    /// The contexts declared, `None` for no context, in the order they were first declared.
+    pub(super) fn declared_contexts(&self) -> &[Option<Type>] {
+        &self.order
+    }
+
     /// The context types declared, in the order they were first declared.
     fn contexts(&self) -> Vec<Type> {
         self.order.iter().flatten().cloned().collect()

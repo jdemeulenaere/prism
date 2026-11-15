@@ -606,6 +606,7 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        self.check_unpaired_accessors();
         self.assign_signatures(source_file);
     }
 

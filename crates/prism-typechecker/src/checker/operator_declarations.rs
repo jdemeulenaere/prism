@@ -807,8 +807,11 @@ impl TypeChecker {
     }
 
     /// Reports `E4035` when the file declares both a shared and a `mut` accessor `f` (`get` or
-    /// `next`) of one receiver whose parameter types or element types disagree (D9): the
-    /// shared one's result is `&E` or `E`, the `mut` one's `&mut E`.
+    /// `next`) of one receiver and of the same parameter types whose element types disagree
+    /// (D9): the shared one's result is `&E` or `E`, the `mut` one's `&mut E`. Accessors
+    /// overloaded on their indices pair by their parameter types (D1 of `overloads`); a
+    /// `mut` one that no shared one pairs with is reported once every accessor is
+    /// registered ([`Self::check_unpaired_accessors`]).
     pub(super) fn check_accessor_pair(
         &mut self,
         f: &FunctionDecl,
@@ -829,17 +832,32 @@ impl TypeChecker {
             mutable_accessor_name(&f.name)
         };
         let other_key = (key.0.clone(), other_name);
+        let Type::Fn { params, .. } = signature else {
+            return;
+        };
         let Some(other) = self
             .own_extensions
             .get(&other_key)
-            .and_then(|extensions| extensions.of_context(context).first())
-            .map(|(_, extension)| extension.clone())
+            .and_then(|extensions| {
+                extensions
+                    .of_context(context)
+                    .iter()
+                    .map(|(_, extension)| extension)
+                    .find(|extension| {
+                        extension.is_operator
+                            && matches!(
+                                &extension.symbol.kind,
+                                SymbolKind::Function {
+                                    fn_type: Type::Fn { params: other, .. },
+                                    ..
+                                } if other == params
+                            )
+                    })
+            })
+            .cloned()
         else {
             return;
         };
-        if !other.is_operator {
-            return;
-        }
         let SymbolKind::Function {
             fn_type: other_fn, ..
         } = &other.symbol.kind
@@ -883,7 +901,11 @@ impl TypeChecker {
             } => inner.as_ref(),
             other => other,
         };
-        if shared_params != mutable_params || shared_element != mutable_element {
+        debug_assert_eq!(
+            shared_params, mutable_params,
+            "paired by their parameter types"
+        );
+        if shared_element != mutable_element {
             self.errors.push(TypeError::InvalidOperatorDeclaration {
                 message: format!(
                     "the shared and the 'mut' '{}' of one type must take the same parameters and reach the same element type: one returns '{}', the other '{}'",
@@ -894,6 +916,57 @@ impl TypeChecker {
                     f.name, f.name
                 )),
                 span: f.span,
+            });
+        }
+    }
+
+    /// Reports `E4035` for each `mut` accessor (`get` or `next`) of the file that no shared
+    /// accessor of its receiver, context and parameter types pairs with, when the receiver
+    /// has shared ones: a read of the same indices would find no function to call. Run once
+    /// every extension of the file is registered, so that the order of the declarations
+    /// does not matter. A type that declares only `mut` accessors is left alone.
+    pub(super) fn check_unpaired_accessors(&mut self) {
+        let mut unpaired = Vec::new();
+        for (key, extensions) in &self.own_extensions {
+            let Some(name) = key.1.strip_suffix(MUTABLE_ACCESSOR_SUFFIX) else {
+                continue;
+            };
+            let Some(shared) = self.own_extensions.get(&(key.0.clone(), name.to_string())) else {
+                continue;
+            };
+            for context in extensions.declared_contexts() {
+                let shared = shared.of_context(context);
+                if !shared.iter().any(|(_, extension)| extension.is_operator) {
+                    continue;
+                }
+                for (_, mutable) in extensions.of_context(context) {
+                    let paired = shared.iter().any(|(_, extension)| {
+                        extension.is_operator
+                            && extension.symbol.same_parameter_types(&mutable.symbol)
+                    });
+                    if mutable.is_operator && !paired {
+                        unpaired.push((
+                            name.to_string(),
+                            mutable.symbol.overload_text(),
+                            mutable.symbol.span,
+                        ));
+                    }
+                }
+            }
+        }
+        // In source order, whatever the order of the table.
+        unpaired.sort_by_key(|(_, _, span)| span.start);
+        for (name, declared, span) in unpaired {
+            self.errors.push(TypeError::InvalidOperatorDeclaration {
+                message: format!(
+                    "the shared and the 'mut' '{}' of one type must take the same parameters and reach the same element type: no shared '{}' takes the parameters of '{}'",
+                    name, name, declared
+                ),
+                help: Some(format!(
+                    "declare the pair as 'operator fun T.{}(...): &E' and 'operator mut fun T.{}(...): &mut E'",
+                    name, name
+                )),
+                span,
             });
         }
     }

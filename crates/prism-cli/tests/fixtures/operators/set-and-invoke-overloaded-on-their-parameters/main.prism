@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections
+struct Grid { var cells: List<Int>, val width: Int }
+operator fun Grid.get(i: Int): Int = cells[i]
+operator fun Grid.get(row: Int, column: Int): Int = cells[row * width + column]
+operator mut fun Grid.set(i: Int, value: Int) { cells[i] = value }
+operator mut fun Grid.set(row: Int, column: Int, value: Int) { cells[row * width + column] = value }
+struct Counter { val base: Int }
+operator fun Counter.invoke(): Int = base
+operator fun Counter.invoke(n: Int): Int = base + n
+operator fun Counter.invoke(n: Int, f: (Int) -> Int): Int = f(base + n)
+fun main() {
+    var g = Grid(listOf(1, 2, 3, 4), 2)
+    g[0] = 10
+    g[1, 1] = 40
+    g[1] += 5
+    g[1, 0] += 7
+    println(g[0] + g[1] + g[1, 0] + g[3])
+    val c = Counter(10)
+    println(c() + c(1) + c(2) { n -> n * 2 })
+}
