@@ -1,0 +1,16 @@
+import /prism/core
+
+fun check(x: &Any, y: &Any) {
+    println(x is Double)
+    println((x.clone() as Double) + 1.0)
+    println(y is Char)
+    println(x == 1.5)
+}
+
+fun main() {
+    val d: Any = 1.5
+    val c: Any = 'c'
+    check(d, c)
+    println("made")
+    check(d, c)
+}

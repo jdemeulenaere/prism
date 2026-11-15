@@ -467,6 +467,15 @@ What the implementation settled that the decisions left open, where it differs f
 
   The cost is where D12 put it: `object-descriptors` constructs a share of 4,096 struct types, and each now has an equality function, 22 µs of `clif` and 4 µs of `lower` per type (32% and 7% of the shape); `traced-fields` constructs shares of structs with many fields, whose equality compares each. The two shapes that construct shares of few types (`library-state-uses`, whose instances construct `Rc<T>` of types that already had equality glue as slot types, and `shared-captures`) are unchanged within the noise. Every growth stays linear.
 
+**Group 7, type ids at link and across reloads.**
+
+- `UnitArtifact::type_ids` lists the asking descriptors by the names of their data objects. `Linker::define_artifact` refuses an artifact whose listed descriptor already holds a tag, is not a descriptor's size, or is not a data object of the unit: an id can only come from the registry of the process that loads.
+- What a load publishes travels with its `ReloadWrites` (`descriptors()`), and `apply` publishes it after the slots and values. `LiveProgram` keeps the pairs of the loads it made current (`published_descriptors()`) and retracts them before it frees its modules. A reload that was held and withdrawn (`settle(false)`) is retracted too, which clears nothing unless the program applied it after the session last looked: that case exists when a program is dropped with a reload it never settled.
+- The six Rust scenarios are in one file, `crates/prism-codegen/tests/type_id_tests.rs`, and not split between `link.rs` and `reload_tests.rs` as the tasks said: they build artifacts by hand, so they need neither the front end nor the reload request of the runtime, and one helper serves them all. A seventh test covers the refusals above.
+- The build cache's `FORMAT_VERSION` goes from 6 to 7, once for the packet: the MIR codec's new rvalues and type (D17) and the artifact's new list.
+- **Cached and fresh units agree.** Besides "A cached unit gets its id like a fresh one", every executable fixture of this packet runs twice, cold and from the cache (`fixture_tests` compares the two runs' output and status, and requires that the warm run writes no entry): the words, boxes, tests and casts of its 26 executable fixtures come out of cached code as out of fresh code.
+- The watch fixtures gained two forms beside the three scenarios: a safe cast of an object of a changed type (`null`, and the clone it was given is released), and a box and an immediate made before a reload, which the new code tests, unboxes and compares (the runtime's descriptors do not change with a reload).
+
 ## Landing orders: this packet and `numeric-tower`
 
 The two packets meet at D3's table and at the four rows below. Whichever lands second does the edits; the first task of this packet does them on its own delta if `numeric-tower` is already in, and otherwise adds a "Baseline update" note with this list to `openspec/changes/numeric-tower/design.md`.

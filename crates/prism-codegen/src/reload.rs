@@ -26,14 +26,19 @@ pub enum SlotKind {
 }
 
 /// The writes that make a load current, applied together on the program thread: each slot's
-/// new code address, and the symbol-to-slot and symbol-to-storage mappings later loads resolve
-/// through.
+/// new code address, the symbol-to-slot and symbol-to-storage mappings later loads resolve
+/// through, and the descriptors the load publishes for the type ids it was given (D14 of
+/// `uniform-words`).
 pub struct ReloadWrites {
     table: Arc<FunctionTable>,
     values: Arc<ValueTable>,
     slots: Vec<SlotWrite>,
     stored: Vec<(String, StoredValue)>,
+    descriptors: Vec<PublishedDescriptor>,
 }
+
+/// A type id and the address of the descriptor a load publishes for it.
+pub type PublishedDescriptor = (u32, usize);
 
 struct SlotWrite {
     symbol: String,
@@ -53,6 +58,7 @@ impl ReloadWrites {
             values,
             slots: Vec::new(),
             stored: Vec::new(),
+            descriptors: Vec::new(),
         }
     }
 
@@ -75,13 +81,29 @@ impl ReloadWrites {
         self.stored.push((symbol, stored));
     }
 
+    pub(crate) fn descriptor(
+        &mut self,
+        type_id: u32,
+        descriptor: *const prism_runtime::TypeDescriptor,
+    ) {
+        self.descriptors.push((type_id, descriptor as usize));
+    }
+
+    /// The descriptors the writes publish, each with its type id, in the order the load
+    /// defined them.
+    pub fn descriptors(&self) -> Vec<PublishedDescriptor> {
+        self.descriptors.clone()
+    }
+
     /// The number of slots the writes fill.
     pub fn slot_count(&self) -> usize {
         self.slots.len()
     }
 
     /// Writes every slot with a release store, then maps every symbol to its slot and every
-    /// value to its storage for later loads.
+    /// value to its storage for later loads, and publishes the load's descriptors in the
+    /// runtime's type-id registry: only now, so that a load that is prepared and never applied
+    /// repoints no row.
     pub fn apply(self) {
         for write in &self.slots {
             let slot = write.slot as *const AtomicUsize;
@@ -97,6 +119,12 @@ impl ReloadWrites {
         }
         for (symbol, stored) in &self.stored {
             self.values.commit(symbol, *stored);
+        }
+        for (type_id, descriptor) in &self.descriptors {
+            prism_runtime::type_registry::publish(
+                *type_id,
+                *descriptor as *const prism_runtime::TypeDescriptor,
+            );
         }
     }
 }
@@ -142,6 +170,11 @@ impl PreparedReload {
     pub fn retired_slots(&self) -> Vec<usize> {
         self.retired.clone()
     }
+
+    /// The descriptors the reload publishes once it is applied, each with its type id.
+    pub fn descriptors(&self) -> Vec<PublishedDescriptor> {
+        self.writes.descriptors()
+    }
 }
 
 /// The units of a load, by name, with the symbols whose slots each refers to.
@@ -154,8 +187,11 @@ pub struct LiveProgram {
     /// Every module whose code the program may run, the first load's first.
     modules: Vec<JITModule>,
     /// The module of the reload requested last, until the session knows whether the program
-    /// applied it.
-    pending: Option<(JITModule, LoadUnits)>,
+    /// applied it, with the descriptors it publishes when it is.
+    pending: Option<(JITModule, LoadUnits, Vec<PublishedDescriptor>)>,
+    /// The descriptors the program's loads published in the runtime's type-id registry, which
+    /// it retracts when its modules are freed (D14 of `uniform-words`).
+    published: Vec<PublishedDescriptor>,
     /// The symbols whose slots each unit of the running code refers to, by unit, for the
     /// split-safety check.
     references: HashMap<String, BTreeSet<String>>,
@@ -167,14 +203,22 @@ impl LiveProgram {
         values: Arc<ValueTable>,
         module: JITModule,
         units: Vec<(String, BTreeSet<String>)>,
+        published: Vec<PublishedDescriptor>,
     ) -> Self {
         Self {
             table,
             values,
             modules: vec![module],
             pending: None,
+            published,
             references: units.into_iter().collect(),
         }
+    }
+
+    /// The descriptors the program's loads published for the type ids they were given, in
+    /// order: the first load's first.
+    pub fn published_descriptors(&self) -> &[PublishedDescriptor] {
+        &self.published
     }
 
     /// The program's function table.
@@ -227,23 +271,39 @@ impl LiveProgram {
             }
         }
         debug_assert!(self.pending.is_none(), "a held reload was not settled");
-        self.pending = Some((module, units));
+        self.pending = Some((module, units, writes.descriptors()));
         writes
     }
 
     /// Settles the reload held last: keeps its module when the program applied it, and frees it
     /// when it was withdrawn before the program ran any of its code.
     pub fn settle(&mut self, applied: bool) {
-        let Some((module, units)) = self.pending.take() else {
+        let Some((module, units, descriptors)) = self.pending.take() else {
             return;
         };
         if applied {
             self.modules.push(module);
             self.references.extend(units);
+            self.published.extend(descriptors);
         } else {
+            // Nothing was published if the writes were never applied; a program that is being
+            // dropped may have applied them after the session last looked, and then its rows
+            // are cleared here, before the memory they point into is freed.
+            retract(&descriptors);
             // SAFETY: no slot was ever pointed at the module's code, so nothing runs it.
             unsafe { module.free_memory() };
         }
+    }
+}
+
+/// Clears the registry rows that still hold one of `descriptors`: a row a later load repointed
+/// is left alone.
+fn retract(descriptors: &[PublishedDescriptor]) {
+    for (type_id, descriptor) in descriptors {
+        prism_runtime::type_registry::retract(
+            *type_id,
+            *descriptor as *const prism_runtime::TypeDescriptor,
+        );
     }
 }
 
@@ -252,6 +312,8 @@ impl Drop for LiveProgram {
         // The program's thread has returned from `main` or is parked forever after a runtime
         // error, so none of its code runs again (D10 and D13 of `hot-reload`).
         self.settle(false);
+        // No registry row may point into the modules freed below.
+        retract(&self.published);
         for module in self.modules.drain(..) {
             // SAFETY: as above, no code of the program runs any more.
             unsafe { module.free_memory() };

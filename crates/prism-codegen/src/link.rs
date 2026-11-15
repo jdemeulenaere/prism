@@ -347,6 +347,9 @@ pub struct Linker {
     defined: Vec<DefinedFunction>,
     /// The storage each value of the load resolves to.
     stored: Vec<(String, StoredValue)>,
+    /// The descriptors of the load that asked for a type id, each with the id the registry
+    /// gave its fingerprint (D14 of `uniform-words`).
+    type_ids: Vec<(u32, DataId)>,
     /// The initializer hash of each value, which keys its storage.
     value_keys: ValueKeys,
     /// The units of the load, by name, with the symbols whose slots each refers to.
@@ -411,6 +414,7 @@ impl Linker {
             resolved,
             defined: Vec::new(),
             stored: Vec::new(),
+            type_ids: Vec::new(),
             value_keys: ValueKeys::new(),
             units: Vec::new(),
             compiled_functions: 0,
@@ -517,6 +521,12 @@ impl Linker {
     /// slot is given the slot its contract selects ([`FunctionTable::slot_for`]), and each value
     /// the storage its key selects; they are filled and made current by [`Linker::link`], or by
     /// applying [`Linker::prepare`]'s reload.
+    ///
+    /// A descriptor that asks for a type id ([`UnitArtifact::type_ids`]) is given the id the
+    /// runtime's registry has for its fingerprint, whose tag is written into the bytes
+    /// defined here, never into the artifact (D14 of `uniform-words`): this is the one path of
+    /// fresh and cached units, so both get the id the same way. The registry learns which
+    /// descriptor describes the id when the load becomes current.
     pub fn define_artifact(
         &mut self,
         unit: &str,
@@ -553,6 +563,7 @@ impl Linker {
                 name
             ))),
         };
+        let mut asking: BTreeSet<&str> = artifact.type_ids.iter().map(String::as_str).collect();
         let mut references: BTreeSet<String> = BTreeSet::new();
         for function in &artifact.functions {
             let id = function_id(&function.name)?;
@@ -615,6 +626,11 @@ impl Linker {
             let id = data_id(&object.name)?;
             let mut description = DataDescription::new();
             match &object.contents {
+                DataContents::Bytes(bytes) if asking.remove(object.name.as_str()) => {
+                    let (type_id, tagged) = tagged_descriptor(&object.name, bytes)?;
+                    self.type_ids.push((type_id, id));
+                    description.define(tagged.into_boxed_slice());
+                }
                 DataContents::Bytes(bytes) => description.define(bytes.clone().into_boxed_slice()),
                 DataContents::Zeros(size) => description.define_zeroinit(*size),
             }
@@ -649,6 +665,12 @@ impl Linker {
                 }
             }
             self.module.define_data(id, &description)?;
+        }
+        if let Some(name) = asking.first() {
+            return Err(BackendError::new(format!(
+                "{} asks for a type id and is not a type descriptor of the unit {}",
+                name, unit
+            )));
         }
         for value in &artifact.values {
             let key = value_key(
@@ -690,6 +712,10 @@ impl Linker {
         for (symbol, stored) in &self.stored {
             writes.value(symbol.clone(), *stored);
         }
+        for (type_id, data) in &self.type_ids {
+            let (address, _) = self.module.get_finalized_data(*data);
+            writes.descriptor(*type_id, address.cast());
+        }
         Ok(writes)
     }
 
@@ -697,9 +723,10 @@ impl Linker {
     /// defined function into its slot and maps every symbol and value of the load.
     pub fn link(mut self) -> Result<Program, BackendError> {
         let writes = self.finalize()?;
+        let published = writes.descriptors();
         writes.apply();
         let units = std::mem::take(&mut self.units);
-        let live = LiveProgram::new(self.table, self.values, self.module, units);
+        let live = LiveProgram::new(self.table, self.values, self.module, units, published);
         Ok(Program::new(live))
     }
 
@@ -740,6 +767,36 @@ impl Linker {
             self.units,
         ))
     }
+}
+
+/// The bytes to define for the type descriptor `name`, which asks for a type id and whose
+/// bytes in its artifact are `bytes`: the same bytes with the tag of the id the runtime's
+/// registry has for the descriptor's fingerprint, and that id (D14 of `uniform-words`). The
+/// artifact's own bytes are not touched, and their tag word must be 0: an id is the process's.
+fn tagged_descriptor(name: &str, bytes: &[u8]) -> Result<(u32, Vec<u8>), BackendError> {
+    use prism_runtime::TypeDescriptor;
+    const FINGERPRINT: usize = std::mem::offset_of!(TypeDescriptor, fingerprint);
+    const TAG: usize = std::mem::offset_of!(TypeDescriptor, tag);
+    if bytes.len() != std::mem::size_of::<TypeDescriptor>() {
+        return Err(BackendError::new(format!(
+            "{} asks for a type id and is not a type descriptor: it has {} bytes",
+            name,
+            bytes.len()
+        )));
+    }
+    if bytes[TAG..][..4] != [0; 4] {
+        return Err(BackendError::new(format!(
+            "{} asks for a type id and already has a tag in its artifact",
+            name
+        )));
+    }
+    let fingerprint: [u8; 32] = bytes[FINGERPRINT..][..32]
+        .try_into()
+        .expect("a fingerprint is 32 bytes");
+    let type_id = prism_runtime::type_registry::type_id(&fingerprint);
+    let mut tagged = bytes.to_vec();
+    tagged[TAG..][..4].copy_from_slice(&prism_runtime::word_layout::tag(type_id).to_le_bytes());
+    Ok((type_id, tagged))
 }
 
 /// A module that forwards every declaration to `inner` and records the data objects a unit
@@ -975,6 +1032,9 @@ impl<'m> ArtifactBuilder<'m> {
             functions: self.functions,
             data: self.data,
             values,
+            // No type of the language asks for an id yet: the kinds that are immediates today
+            // are the runtime's own (D14 of `uniform-words`).
+            type_ids: Vec::new(),
         }
     }
 }

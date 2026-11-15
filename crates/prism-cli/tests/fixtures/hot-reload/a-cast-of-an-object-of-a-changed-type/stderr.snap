@@ -1,0 +1,4 @@
+reload: applied main.prism
+panic: class cast: main::Ticket of another definition cannot be cast to Rc<main::Ticket>
+  at main.prism:5:30
+watch: the program stopped with a runtime error; waiting for changes

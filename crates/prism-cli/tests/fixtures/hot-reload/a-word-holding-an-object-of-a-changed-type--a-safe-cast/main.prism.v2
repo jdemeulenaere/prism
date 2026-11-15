@@ -1,0 +1,15 @@
+import /prism/core
+
+struct Ticket { val id: Int, val name: String }
+
+fun check(x: &Any) {
+    val ticket = x.clone() as? Rc<Ticket>
+    println(ticket == null)
+}
+
+fun main() {
+    val t: Any = Rc(Ticket(1, "a" + "b"))
+    check(t)
+    println("made")
+    check(t)
+}

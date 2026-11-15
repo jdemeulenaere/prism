@@ -29,6 +29,12 @@ pub struct UnitArtifact {
     pub data: Vec<DataObject>,
     /// The top-level values whose storage the unit imports (D8 of `hot-reload`).
     pub values: Vec<ValueRecord>,
+    /// The data objects that are type descriptors asking for a type id, by name (D14 of
+    /// `uniform-words`): each is a `prism_object::TypeDescriptor` whose tag word is 0 here.
+    /// The id of a type belongs to the process that loads the unit, so it is in no artifact:
+    /// the linker asks the runtime's registry for the id of the descriptor's fingerprint and
+    /// writes the tag into the bytes it defines.
+    pub type_ids: Vec<String>,
 }
 
 /// A top-level value whose storage a unit imports from the program's value table: its symbol
@@ -152,6 +158,7 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         functions,
         data,
         values,
+        type_ids,
     } = artifact;
     encoder.length(declarations.len());
     for declaration in declarations {
@@ -231,6 +238,10 @@ fn encode_artifact(artifact: &UnitArtifact, encoder: &mut Encoder) -> Option<()>
         encoder.u32(*size);
         encoder.u32(*align);
         encoder.bytes(&type_fingerprint.0);
+    }
+    encoder.length(type_ids.len());
+    for name in type_ids {
+        encoder.string(name);
     }
     Some(())
 }
@@ -313,11 +324,17 @@ fn decode_artifact(decoder: &mut Decoder) -> Option<UnitArtifact> {
             type_fingerprint: decode_hash(decoder)?,
         });
     }
+    let count = decoder.sequence_length()?;
+    let mut type_ids = Vec::new();
+    for _ in 0..count {
+        type_ids.push(decoder.string()?);
+    }
     Some(UnitArtifact {
         declarations,
         functions,
         data,
         values,
+        type_ids,
     })
 }
 
@@ -652,6 +669,7 @@ mod tests {
                 align: 8,
                 type_fingerprint: ContentHash([9; 32]),
             }],
+            type_ids: vec!["main#descriptor".to_string()],
         }
     }
 
