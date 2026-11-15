@@ -157,6 +157,9 @@ impl<'t> TypeFingerprints<'t> {
                 usize::MAX
             }
             Type::Error => tag(hasher, 16),
+            // A word: the fingerprint says nothing of how one is encoded (D17 of
+            // `uniform-words`).
+            Type::Any => tag(hasher, 19),
         }
     }
 

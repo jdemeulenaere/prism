@@ -201,6 +201,14 @@ pub(crate) struct DescriptorEntries {
 }
 
 impl DescriptorEntries {
+    /// What a type a unit only tests a word for needs: nothing. No object points at such a
+    /// record; the descriptors of objects are matched against it (D7 and D12 of
+    /// `uniform-words`).
+    pub const NONE: DescriptorEntries = DescriptorEntries {
+        drop: false,
+        trace: false,
+        equals: false,
+    };
     /// What the header of an object needs: how to drop its contents and how to trace them.
     pub const OBJECT: DescriptorEntries = DescriptorEntries {
         drop: true,
@@ -296,6 +304,9 @@ pub(crate) struct UnitContext<'m, M: Module> {
     /// The symbol of each body of the file, by id, built once ([`symbols_of`]).
     symbols: Vec<String>,
     stack_limit: Option<DataId>,
+    /// The runtime's data the unit imports by symbol: the descriptors of boxes (D3 of
+    /// `uniform-words`).
+    runtime_data: HashMap<&'static str, DataId>,
     /// The fingerprints of the file's types, for contracts and value records.
     pub fingerprints: TypeFingerprints<'m>,
     /// The top-level values the unit imports the storage of.
@@ -326,6 +337,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             access_holes: HashMap::new(),
             symbols: symbols_of(file),
             stack_limit: None,
+            runtime_data: HashMap::new(),
             fingerprints: TypeFingerprints::new(&file.types),
             values: Vec::new(),
         };
@@ -512,6 +524,20 @@ impl<'m, M: Module> UnitContext<'m, M> {
         Ok(id)
     }
 
+    /// The runtime's static data `symbol`, imported: the descriptor of the boxes of a number
+    /// type, whose address a test compares with a header's descriptor word (D3 of
+    /// `uniform-words`).
+    pub fn runtime_data(&mut self, symbol: &'static str) -> Result<DataId, BackendError> {
+        if let Some(id) = self.runtime_data.get(symbol) {
+            return Ok(*id);
+        }
+        let id = self
+            .module
+            .declare_data(symbol, Linkage::Import, false, false)?;
+        self.runtime_data.insert(symbol, id);
+        Ok(id)
+    }
+
     /// The imported runtime static holding the stack limit (D27).
     pub fn stack_limit(&mut self) -> Result<DataId, BackendError> {
         if let Some(id) = self.stack_limit {
@@ -627,6 +653,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
             None
         } else if identity {
             Some(self.identity_glue(ty)?)
+        } else if ty.is_word() {
+            // A word's equality is the runtime's: no unit generates glue for `Any` itself.
+            Some(self.runtime_function(crate::word::EQUALS_AT)?)
         } else {
             Some(self.equality_glue(ty)?)
         };

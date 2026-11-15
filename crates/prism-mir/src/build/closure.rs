@@ -441,7 +441,18 @@ impl Builder<'_> {
         if from == to || *from == Type::Error || *to == Type::Error {
             return operand;
         }
+        // A value with a word form given for a word is boxed, as the checker's coercion is
+        // (D6 of `uniform-words`): a `T` for an `Any`, a `T?` for an `Any?`.
+        let from_payload = match from {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let boxes = to.is_word()
+            && !from_payload.is_word()
+            && *from_payload != Type::Nothing
+            && (matches!(from, Type::Nullable(_)) == matches!(to, Type::Nullable(_)));
         let rvalue = match to {
+            _ if boxes => Rvalue::Box(operand),
             Type::Nullable(inner) if !matches!(from, Type::Nullable(_)) => {
                 Rvalue::WrapNullable(self.convert_operand(operand, from, inner, span))
             }

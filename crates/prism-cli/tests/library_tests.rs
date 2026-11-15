@@ -127,7 +127,8 @@ fn the_member_files_declare_members_of_built_in_types() {
             // `List<T>` without its type arguments.
             let receiver = receiver.split('<').next().unwrap_or_default().to_string();
             assert!(
-                ["Int", "Double", "Boolean", "Char", "String", "List"].contains(&receiver.as_str()),
+                ["Int", "Double", "Boolean", "Char", "String", "List", "Any"]
+                    .contains(&receiver.as_str()),
                 "{} declares a member of '{}', which is not a built-in type",
                 module,
                 receiver
@@ -138,10 +139,11 @@ fn the_member_files_declare_members_of_built_in_types() {
     }
 }
 
-/// standard-library: "Declarations of the core module" and "Conversions in the ABI of the core
-/// module", and compilation-and-abi: "The ABI of a library module": the member files export
-/// intrinsic and ordinary members, each entry with its kind, and no external; changing an
-/// entry from intrinsic to ordinary changes its file's ABI hash.
+/// standard-library: "Declarations of the core module", "Conversions in the ABI of the core
+/// module" and "Declarations of Any's members" (`uniform-words`), and compilation-and-abi: "The
+/// ABI of a library module": the member files export intrinsic and ordinary members, each
+/// entry with its kind, and no external; changing an entry from intrinsic to ordinary changes
+/// its file's ABI hash.
 #[test]
 fn declarations_of_the_core_module() {
     let library = Library::bundled();
@@ -173,6 +175,9 @@ fn declarations_of_the_core_module() {
         // standard-library: "Conversions in the ABI of the core module".
         "public intrinsic fun Int.toDouble(): Double",
         "public intrinsic fun Double.toInt(): Int",
+        // standard-library: "Declarations of Any's members".
+        "public fun Any.hashCode(): Int",
+        "public fun Any.toString(): String",
     ] {
         assert!(
             texts.contains(expected),

@@ -1,0 +1,2 @@
+// expect: E4002
+fun g(x: Any, y: Any): Boolean = x < y

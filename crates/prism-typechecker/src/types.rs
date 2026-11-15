@@ -27,6 +27,12 @@ impl TypeRelations for Type {
     /// - `&mut T <= &T` (mutable borrow can coerce to shared borrow at call sites); references are
     ///   otherwise invariant in their referent
     /// - `Heap<T>` is invariant in its contents, and `List<T>` in its elements
+    /// - `T <= Any` for a `T` that has a word form and is not nullable (D6 of `uniform-words`):
+    ///   a scalar or a share. With `T <= T?` and `T? <= U?`, they and their nullables are
+    ///   assignable to `Any?`. Nothing else involves `Any`: an `Any` is assignable to no other
+    ///   type, and an `Any?` not to `Any`. What the type alone cannot say, that a share's
+    ///   contents may carry loans, is checked where the conversion is made
+    ///   (`TypeChecker::coerce_to`).
     /// - Structs and Enums are nominal (matched by [`NominalId`])
     /// - All other types are strictly invariant (e.g. `Int` does NOT widen to `Double`)
     fn is_assignable_to(&self, expected: &Type) -> bool {
@@ -68,6 +74,12 @@ impl TypeRelations for Type {
             {
                 return true;
             }
+        }
+
+        // A value with a word form is an `Any`; a nullable one is only an `Any?`, by the two
+        // rules below.
+        if expected == &Type::Any {
+            return !matches!(self, Type::Nullable(_)) && self.has_word_form();
         }
 
         // T <= T?
@@ -216,6 +228,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             PrimKind::Char => Type::Char,
             PrimKind::String => Type::String,
             PrimKind::Nothing => Type::Nothing,
+            PrimKind::Any => Type::Any,
         },
         AbiType::Unit => Type::Unit,
         AbiType::Nominal {
@@ -398,6 +411,81 @@ mod tests {
         assert!(!Type::Int.is_assignable_to(&Type::Float));
         assert!(!Type::Float.is_assignable_to(&Type::Int));
         assert!(!Type::String.is_assignable_to(&Type::Int));
+    }
+
+    /// `uniform-words` D6: a value with a word form is an `Any`, and nothing else involves it.
+    #[test]
+    fn values_with_a_word_form_are_assignable_to_any() {
+        let nullable = |ty: Type| Type::Nullable(Box::new(ty));
+        let share = Type::Rc(Box::new(Type::String));
+        for ty in [
+            Type::Int,
+            Type::Float,
+            Type::Bool,
+            Type::Char,
+            share.clone(),
+            Type::Any,
+        ] {
+            assert!(ty.is_assignable_to(&Type::Any), "{}", ty);
+            assert!(ty.is_assignable_to(&nullable(Type::Any)), "{}", ty);
+            // A nullable is only an `Any?`.
+            assert!(
+                !nullable(ty.clone()).is_assignable_to(&Type::Any),
+                "{}?",
+                ty
+            );
+            assert!(
+                nullable(ty.clone()).is_assignable_to(&nullable(Type::Any)),
+                "{}?",
+                ty
+            );
+        }
+        // `null` is an `Any?`, and no `Any`.
+        assert!(nullable(Type::Nothing).is_assignable_to(&nullable(Type::Any)));
+        assert!(!nullable(Type::Nothing).is_assignable_to(&Type::Any));
+        // What has no word form yet.
+        let reference = Type::Reference {
+            mutable: false,
+            inner: Box::new(Type::Float),
+        };
+        for ty in [
+            Type::String,
+            Type::Unit,
+            Type::Heap(Box::new(Type::Int)),
+            Type::List(Box::new(Type::Any)),
+            Type::plain_struct(NominalId::new("main", "P")),
+            Type::function(false, Vec::new(), Type::Unit),
+            reference,
+        ] {
+            assert!(!ty.is_assignable_to(&Type::Any), "{}", ty);
+            assert!(!ty.is_assignable_to(&nullable(Type::Any)), "{}", ty);
+        }
+        // No conversion leaves `Any` but a cast.
+        for ty in [Type::Float, share, Type::Bool, nullable(Type::Float)] {
+            assert!(!Type::Any.is_assignable_to(&ty), "{}", ty);
+            assert!(!nullable(Type::Any).is_assignable_to(&ty), "{}", ty);
+        }
+        // Generic types stay invariant.
+        let list = |ty: Type| Type::List(Box::new(ty));
+        assert!(!list(Type::Float).is_assignable_to(&list(Type::Any)));
+        assert!(!Type::Rc(Box::new(Type::Float)).is_assignable_to(&Type::Rc(Box::new(Type::Any))));
+        // Branches join to `Any` when one of them is one, and never otherwise.
+        assert_eq!(Type::Any.join(&Type::Float), Some(Type::Any));
+        assert_eq!(
+            Type::Char.join(&nullable(Type::Any)),
+            Some(nullable(Type::Any))
+        );
+        assert_eq!(Type::Int.join(&Type::Char), None);
+    }
+
+    #[test]
+    fn any_comes_back_from_an_abi_as_the_built_in_type() {
+        let any = AbiType::Prim(PrimKind::Any);
+        assert_eq!(type_from_abi(&any, &[]), Type::Any);
+        assert_eq!(
+            type_from_abi(&AbiType::Nullable(Box::new(any)), &[]),
+            Type::Nullable(Box::new(Type::Any))
+        );
     }
 
     #[test]

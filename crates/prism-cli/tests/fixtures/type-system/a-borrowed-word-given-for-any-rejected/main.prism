@@ -1,0 +1,11 @@
+// expect: E4017
+// A word and a share are not `Copy`: given for a word through a borrow, they would move out of
+// it. The help names `.clone()`.
+struct Todo { val id: Int }
+
+fun show(x: Any) {}
+
+fun f(r: &Any, t: &Rc<Todo>) {
+    show(r)
+    show(t)
+}

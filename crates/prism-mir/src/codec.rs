@@ -508,6 +508,7 @@ impl Codec for Type {
                 parameter.encode(encoder);
             }
             Type::Error => encoder.u8(16),
+            Type::Any => encoder.u8(21),
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -554,6 +555,7 @@ impl Codec for Type {
             }
             15 => Type::Parameter(decoder.decode()?),
             16 => Type::Error,
+            21 => Type::Any,
             _ => return None,
         })
     }
@@ -1377,6 +1379,23 @@ impl Codec for Rvalue {
                 encoder.u8(11);
                 operand.encode(encoder);
             }
+            Rvalue::Box(operand) => {
+                encoder.u8(12);
+                operand.encode(encoder);
+            }
+            Rvalue::Unbox(operand) => {
+                encoder.u8(13);
+                operand.encode(encoder);
+            }
+            Rvalue::UnboxOrNull(operand) => {
+                encoder.u8(14);
+                operand.encode(encoder);
+            }
+            Rvalue::IsType(operand, ty) => {
+                encoder.u8(15);
+                operand.encode(encoder);
+                ty.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1400,6 +1419,10 @@ impl Codec for Rvalue {
             9 => Rvalue::Template(decoder.decode()?),
             10 => Rvalue::Bits(decoder.decode()?, decoder.decode()?, decoder.decode()?),
             11 => Rvalue::Keep(decoder.decode()?),
+            12 => Rvalue::Box(decoder.decode()?),
+            13 => Rvalue::Unbox(decoder.decode()?),
+            14 => Rvalue::UnboxOrNull(decoder.decode()?),
+            15 => Rvalue::IsType(decoder.decode()?, decoder.decode()?),
             _ => return None,
         })
     }

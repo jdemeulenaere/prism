@@ -219,7 +219,10 @@ impl<'t> LayoutTable<'t> {
             Type::Float => Layout::scalar(types::F64),
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),
-            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Layout::scalar(pointer),
+            // A word: 8 bytes, whatever it holds (D4 of `uniform-words`).
+            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => {
+                Layout::scalar(pointer)
+            }
             Type::Unit => Layout {
                 size: 0,
                 align: 1,
@@ -231,7 +234,7 @@ impl<'t> LayoutTable<'t> {
                 shape: Shape::Uninhabited,
             },
             Type::Nullable(inner) => match inner.as_ref() {
-                Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Layout {
+                Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
                     shape: Shape::NullPointer,
@@ -670,6 +673,10 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         Shape::Nullable { payload } => {
             writeln!(text, "{} ({}, tag u8 at 0)", name, size).unwrap();
             writeln!(text, "  payload {} at {}", payload.ty, payload.offset).unwrap();
+        }
+        // A word that may be `null`: the word 0, with no tag (D4 of `uniform-words`).
+        Shape::NullPointer if ty.is_word() => {
+            writeln!(text, "{} ({}, null word)", name, size).unwrap()
         }
         Shape::NullPointer => writeln!(text, "{} ({}, null pointer)", name, size).unwrap(),
         Shape::Uninhabited => writeln!(text, "{} ({}, uninhabited)", name, size).unwrap(),

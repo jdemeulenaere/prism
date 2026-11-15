@@ -357,6 +357,10 @@ impl Builder<'_> {
         match rvalue {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
+            | Rvalue::Box(operand)
+            | Rvalue::Unbox(operand)
+            | Rvalue::UnboxOrNull(operand)
+            | Rvalue::IsType(operand, _)
             | Rvalue::WrapNullable(operand)
             | Rvalue::Subtype(operand)
             | Rvalue::Keep(operand) => self.record_operand_moved(operand),

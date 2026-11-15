@@ -172,7 +172,7 @@ impl TypeChecker {
     fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
             "Int", "Float", "Double", "Bool", "Boolean", "Char", "String", "Unit", "Nothing",
-            "Heap", "List", "Rc",
+            "Heap", "List", "Rc", "Any",
         ];
         let mut seen = HashSet::new();
         for parameter in parameters {
@@ -340,7 +340,7 @@ impl TypeChecker {
                 Declaration::Var(v) => (&v.name, v.span),
                 Declaration::Function(_) | Declaration::ExtensionProperty(_) => continue,
             };
-            if name == HEAP || name == LIST || name == RC {
+            if name == HEAP || name == LIST || name == RC || name == "Any" {
                 self.errors.push(TypeError::BuiltinNameDeclared {
                     name: name.clone(),
                     span,

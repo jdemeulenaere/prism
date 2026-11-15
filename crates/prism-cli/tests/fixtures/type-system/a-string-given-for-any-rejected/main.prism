@@ -1,0 +1,9 @@
+// expect: E4002 E4004
+struct P { val x: Int }
+
+fun show(x: Any) {}
+
+fun f(s: String, p: P) {
+    val a: Any = s
+    show(p)
+}

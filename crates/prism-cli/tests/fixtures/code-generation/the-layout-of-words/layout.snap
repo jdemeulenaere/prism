@@ -1,0 +1,4 @@
+struct main::Slot (size 16, align 8)
+  value: Any at 0
+  next: Any? at 8
+nullable Any? (size 8, align 8, null word)

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun same(a: Any?, b: Any?): Boolean = a == b
+
+fun main() {
+    println(same(1.5, 1.5))
+    println(same('a', 'a'))
+    println(same(true, 'a'))
+    println(same(7, 7.0))
+    println(same(null, null))
+    println(same(null, false))
+    val nan = 0.0 / 0.0
+    println(nan == nan)
+    println(same(nan, nan))
+    println(0.0 == -0.0)
+    println(same(0.0, -0.0))
+}

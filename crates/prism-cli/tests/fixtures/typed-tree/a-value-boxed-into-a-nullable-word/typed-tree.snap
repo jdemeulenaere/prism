@@ -1,0 +1,16 @@
+module main
+fun main::f(c: Char, n: Double?): Unit @2:1
+  local %0 c: Char (parameter)
+  local %1 n: Double? (parameter)
+  local %2 a: Any? (val)
+  local %3 b: Any? (val)
+  block: Unit @2:28
+    let %2 a @3:5
+      coerce wrap nullable: Any? @3:19
+        coerce box: Any @3:19
+          copy: Char @3:19
+            local %0 c: Char @3:19
+    let %3 b @4:5
+      coerce box: Any? @4:19
+        copy: Double? @4:19
+          local %1 n: Double? @4:19

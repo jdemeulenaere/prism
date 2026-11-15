@@ -95,6 +95,26 @@ impl Builder<'_> {
             ExpressionKind::Coerce { value, kind } => {
                 self.lower_coercion(destination, *value, *kind, &ty, span)
             }
+            // A type test reads the word through a shared borrow; a negated one is the test
+            // followed by a negation (D8 of `uniform-words`).
+            ExpressionKind::TypeTest {
+                value,
+                target,
+                negated,
+            } => {
+                let (target, negated) = (target.clone(), *negated);
+                let operand = self.word_operand(*value);
+                let destination = self.destination_or_temporary(destination, &ty, span);
+                if negated {
+                    let test = self.new_temporary(Type::Bool, span);
+                    self.assign(Place::local(test), Rvalue::IsType(operand, target), span);
+                    let tested = Operand::Move(Place::local(test), span);
+                    let negation = Rvalue::Unary(prism_typed_tree::UnaryOperator::Not, tested);
+                    self.assign(destination, negation, span);
+                } else {
+                    self.assign(destination, Rvalue::IsType(operand, target), span);
+                }
+            }
             ExpressionKind::Construct {
                 kind,
                 fields,
@@ -475,6 +495,7 @@ impl Builder<'_> {
             | ExpressionKind::Borrow { place: value, .. }
             | ExpressionKind::SafeNavigation { chain: value, .. }
             | ExpressionKind::Coerce { value, .. }
+            | ExpressionKind::TypeTest { value, .. }
             | ExpressionKind::Unary { operand: value, .. } => self.may_write(*value),
             ExpressionKind::Index { base, index } => any(&[*base, *index]),
             ExpressionKind::Construct { fields, .. } => {
@@ -685,7 +706,51 @@ impl Builder<'_> {
                     self.assign(destination, Rvalue::Subtype(operand), span);
                 }
             }
+            // The converted value is consumed: copied or moved into the word (D6 of
+            // `uniform-words`).
+            CoercionKind::Box => {
+                let operand = self.operand(value);
+                let destination = self.destination_or_temporary(destination, ty, span);
+                self.assign(destination, Rvalue::Box(operand), span);
+            }
+            // The word is read in place, through a shared borrow, when the cast's type is
+            // `Copy`, and consumed otherwise (D7 of `uniform-words`).
+            CoercionKind::Unbox | CoercionKind::UnboxOrNull => {
+                let operand = if self.is_copy(ty) {
+                    self.word_operand(value)
+                } else {
+                    self.operand(value)
+                };
+                let destination = self.destination_or_temporary(destination, ty, span);
+                let rvalue = match kind {
+                    CoercionKind::Unbox => Rvalue::Unbox(operand),
+                    _ => Rvalue::UnboxOrNull(operand),
+                };
+                self.assign(destination, rvalue, span);
+            }
         }
+    }
+
+    /// The operand that reads the word `id`, an `Any` or an `Any?`, in place: a shared
+    /// `Operator` borrow of it, as a comparison borrows an operand that is not `Copy`. A place
+    /// is borrowed where it lives, and any other value in a temporary of the statement. The
+    /// whole word is borrowed, `null` included: what reads it tests it.
+    pub(super) fn word_operand(&mut self, id: ExpressionId) -> Operand {
+        let expression = self.expression(id);
+        let (ty, span) = (expression.ty.clone(), expression.span);
+        let place = self.place(id);
+        let borrow_ty = Type::Reference {
+            mutable: false,
+            inner: Box::new(ty),
+        };
+        let borrow = self.new_temporary(borrow_ty, span);
+        let rvalue = Rvalue::Borrow {
+            mutable: false,
+            origin: crate::mir::BorrowOrigin::Operator,
+            place,
+        };
+        self.assign(Place::local(borrow), rvalue, span);
+        Operand::Move(Place::local(borrow), span)
     }
 
     /// A block: its statements in a block scope, then its tail in its own temporary scope, which

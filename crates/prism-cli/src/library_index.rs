@@ -136,6 +136,7 @@ fn type_constructor(ty: &Type) -> Option<(String, bool)> {
         Type::Unit => built_in("Unit"),
         Type::Nothing => built_in("Nothing"),
         Type::List(_) => built_in("List"),
+        Type::Any => built_in("Any"),
         Type::Struct { id, .. } | Type::Enum { id, .. } => {
             Some((id.name.clone(), !is_library_module(&id.module)))
         }

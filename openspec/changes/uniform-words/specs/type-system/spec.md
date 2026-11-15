@@ -37,6 +37,24 @@ A `String`, a struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`
 - **WHEN** `fun <T> f(x: T): Any = x` is checked
 - **THEN** the type checker emits `E4005`, with help saying that a `T` is not known to have a word form, and no suggestion of `Rc(...)`
 
+### Requirement: A Share That May Hold Borrows Has No Word Form
+An `Rc<T>` whose contents may carry loans (a function value, a keeper, or a nullable, a `Heap<T>` or a share of one) MUST NOT convert to `Any` or `Any?`, nor be the type of a test or cast: an `Any` holds no borrow, and its type would hide the loans from the borrow checker. The conversion MUST be rejected with the mismatch code of its site, with help saying that the share may hold borrows.
+
+#### Scenario: A share of a function value given for Any rejected
+- **WHEN** `fun f(n: &Int) { val k = Rc({ n + 1 }); val a: Any = k }` is checked
+- **THEN** the type checker emits `E4002` at `k`, with help saying that an `Rc<() -> Int>` may hold borrows, which an `Any` cannot hold
+
+### Requirement: Values Are Copied Out of References on Their Way to Any
+A `Copy` value with a word form reached through references or a `Heap<T>` MUST convert to `Any` and `Any?` as it converts to its own type: it is copied out, then converted, so the word holds the value and no borrow. A word or a share reached through a reference is not `Copy`: given for an `Any`, it MUST be rejected with `E4017`, with help naming `.clone()`.
+
+#### Scenario: A number behind a reference given for Any
+- **WHEN** `fun show(x: Any?) {}` is declared and `fun f(n: &Double, h: Heap<Int>, c: &Char?, s: Rc<Double>) { val a: Any = n; val b: Any? = h; show(c); show(s) }` is checked
+- **THEN** the file typechecks: each number or character is copied out and converted, and the share `s` is given as it is
+
+#### Scenario: A borrowed word given for Any rejected
+- **WHEN** `struct Todo { val id: Int }` and `fun show(x: Any) {}` are declared and `fun f(r: &Any, t: &Rc<Todo>) { show(r); show(t) }` is checked
+- **THEN** the type checker emits `E4017` twice, each with help suggesting `.clone()`
+
 ### Requirement: Function Values Do Not Convert Through Any
 A function value MUST NOT convert to a function type whose parameters or result differ from its own by a conversion to `Any`: the conversion would change its representation, so its site's mismatch code MUST be reported, with help suggesting a calling closure, as for every such conversion. A named function MAY be given, since its adapter converts.
 

@@ -1,0 +1,2 @@
+// expect: E4016
+struct Bad : Copy { val value: Any }

@@ -1,0 +1,4 @@
+// expect: ok
+// No import: the members of `Any` are members, through `&` layers and after `?.`.
+fun f(x: Any, y: &Any, z: Any?): Int =
+    x.toString().length + y.hashCode() + (z?.toString()?.length ?: 0)

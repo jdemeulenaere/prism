@@ -702,6 +702,23 @@ pub enum Rvalue {
     WrapNullable(Operand),
     /// Any other subtyping step, to the type of the assigned place (D2).
     Subtype(Operand),
+    /// A value converted to a word, of the type of the assigned place, `Any` or `Any?` (D6 of
+    /// `uniform-words`): the operand, a scalar, a share or a nullable of one, is consumed. A
+    /// scalar of at most 32 bits becomes an immediate, a 64-bit number a box, a share is the
+    /// word itself and `null` is 0.
+    Box(Operand),
+    /// A word converted to a value of the type of the assigned place, checked (D7 of
+    /// `uniform-words`): a word that does not hold a value of that type ends the program with
+    /// the class-cast error, at the statement's span. The operand is a shared borrow of the
+    /// word when the type is `Copy`, and the word itself, moved, otherwise.
+    Unbox(Operand),
+    /// As [`Rvalue::Unbox`], to the nullable type of the assigned place: a word that does not
+    /// hold a value of its payload type gives `null`, and is released when the operand was
+    /// moved.
+    UnboxOrNull(Operand),
+    /// Whether the word the operand, a shared borrow, refers to holds a value of the type: a
+    /// `Boolean` (D8 of `uniform-words`). The word is neither moved nor copied.
+    IsType(Operand, Type),
     /// The value of the closure `body`, built from its captures in capture order (D13): the
     /// place of each binding it borrows, and a move or copy of each one it owns.
     Closure {

@@ -1,0 +1,6 @@
+// expect: E4005
+fun f(x: Any): Double = x
+
+fun g(x: Any?): Any = x
+
+fun h(xs: List<Double>): List<Any> = xs

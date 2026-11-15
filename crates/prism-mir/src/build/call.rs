@@ -70,6 +70,8 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         | Type::String
         | Type::Unit
         | Type::Nothing
+        // No type with a word form holds a borrow (D4 of `uniform-words`).
+        | Type::Any
         | Type::Opaque(_) => true,
         Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
             holds_no_borrow(inner)

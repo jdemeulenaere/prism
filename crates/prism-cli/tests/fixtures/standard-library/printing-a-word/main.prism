@@ -1,0 +1,8 @@
+// expect: ok
+import /prism/core
+
+fun f(x: Any, y: &Any): String {
+    println(x)
+    print(y)
+    return "x = $x"
+}

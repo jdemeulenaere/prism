@@ -1,0 +1,11 @@
+// expect: ok
+// A `Copy` value is copied out of a reference or a box on its way to a word, as on its way to
+// any other type: the word holds the number, not the borrow. A share is the word itself.
+fun show(x: Any?) {}
+
+fun f(n: &Double, h: Heap<Int>, c: &Char?, s: Rc<Double>) {
+    val a: Any = n
+    val b: Any? = h
+    show(c)
+    show(s)
+}

@@ -103,8 +103,9 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
     }
     match ty {
         // A list owns its buffer, or may come to: an empty list grows (D13 of `collections`).
-        // A share owns one count of its allocation (D5 of `shared-references`).
-        Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) => true,
+        // A share owns one count of its allocation (D5 of `shared-references`), and so does a
+        // word when it holds an object (D10 of `uniform-words`).
+        Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Any => true,
         Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
         Type::Struct { id, arguments } => types
@@ -131,16 +132,17 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
     }
 }
 
-/// Whether a value of `ty` can hold a share or a function value, in its fields, payloads,
-/// nullables, boxes and list elements: the types whose values may be part of a reference cycle
-/// (D3 of `object-headers`). A descriptor of any other type carries the "can be in no cycle"
+/// Whether a value of `ty` can hold a share, a word or a function value, in its fields,
+/// payloads, nullables, boxes and list elements: the types whose values may be part of a
+/// reference cycle (D3 of `object-headers`, D12 of `uniform-words`). A descriptor of any other type carries the "can be in no cycle"
 /// flag. A borrow holds nothing: it keeps no object alive.
 pub fn holds_reference(ty: &Type, types: &TypeTable) -> bool {
     reaches_reference(ty, types, true, &mut HashSet::new())
 }
 
-/// Whether a value of `ty` can hold a share, in its fields, payloads, nullables, boxes and list
-/// elements: the types that have trace glue (D8 of `object-headers`). A function value is not
+/// Whether a value of `ty` can hold a share or a word, in its fields, payloads, nullables,
+/// boxes and list elements: the types that have trace glue (D8 of `object-headers`, D15 of
+/// `uniform-words`). A function value is not
 /// followed: its environment is not an object yet, so a share a closure holds is one the trace
 /// cannot see, and a type that only reaches shares through closures has no trace glue.
 pub fn needs_trace(ty: &Type, types: &TypeTable) -> bool {
@@ -159,7 +161,8 @@ fn reaches_reference(
     visited: &mut HashSet<Type>,
 ) -> bool {
     match ty {
-        Type::Rc(_) => true,
+        // A word may be a reference to an object.
+        Type::Rc(_) | Type::Any => true,
         Type::Fn { .. } => functions,
         Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
             reaches_reference(inner, types, functions, visited)
@@ -365,6 +368,14 @@ impl<M: Module> UnitContext<'_, M> {
         // the object's own descriptor says how to destroy it (D6 of `object-headers`).
         if let (GlueKind::Drop, Type::Rc(_)) = (kind, ty) {
             return Ok(Some(Glue::Runtime(RELEASE_AT)));
+        }
+        // The glue of a word is the runtime's, which tests what the word holds: no unit
+        // generates drop, clone or equality glue for `Any` or `Any?` (D10 and D11 of
+        // `uniform-words`).
+        if ty.is_word() {
+            if let Some(function) = crate::word::glue_function(kind) {
+                return Ok(Some(Glue::Runtime(function)));
+            }
         }
         Ok(Some(Glue::Generated(self.generated_glue(kind, ty)?)))
     }
@@ -1507,6 +1518,20 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             Type::Rc(_) => {
                 let shared = self.builder.ins().load(pointer, flags, address, 0);
                 self.visit(visitor, shared);
+                Ok(())
+            }
+            // A word is given to the visitor when it is a reference: not `null` and not an
+            // immediate (D15 of `uniform-words`).
+            ty if ty.is_word() => {
+                let word = self.builder.ins().load(pointer, flags, address, 0);
+                let reference = crate::word::is_reference(&mut self.builder, word);
+                let present = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.ins().brif(reference, present, &[], done, &[]);
+                self.builder.switch_to_block(present);
+                self.visit(visitor, word);
+                self.builder.ins().jump(done, &[]);
+                self.builder.switch_to_block(done);
                 Ok(())
             }
             Type::Nullable(inner) if crate::representation::is_pointer(inner) => {

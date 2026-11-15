@@ -1,0 +1,10 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun show(x: Any) {}
+
+fun f(d: Double, t: Rc<Todo>, n: Double?) {
+    show(d)
+    show(t)
+    val a: Any? = n
+}

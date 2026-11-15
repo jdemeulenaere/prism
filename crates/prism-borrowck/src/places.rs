@@ -13,12 +13,9 @@ use prism_typed_tree::{Type, TypeTable};
 /// parameter: type arguments are borrow-free, and a capturing closure is never passed for one
 /// (D7 of `generics`).
 pub fn carries_loans(ty: &Type, types: &TypeTable) -> bool {
-    match ty {
-        Type::Reference { .. } | Type::Fn { .. } => true,
-        Type::Struct { .. } => ty.contains_keeper(types),
-        Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => carries_loans(inner, types),
-        _ => false,
-    }
+    // The rule lives with the type table, which also uses it to say what may be held in an
+    // `Any`: nothing that carries loans (D5 of `uniform-words`).
+    types.carries_loans(ty)
 }
 
 /// Whether a value of type `ty` holds the borrows of the calls that make it (D12 of

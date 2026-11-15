@@ -1023,6 +1023,56 @@ impl Validator<'_> {
                     }
                 }
             }
+            // A box gives a word from a value that has a word form and is not one already (D6
+            // of `uniform-words`).
+            Rvalue::Box(operand) => {
+                if !ty.is_word() {
+                    self.report(format!("{} boxes into a {}", at, ty));
+                }
+                if let Some(found) = self.operand_type(operand, at) {
+                    let nullable = matches!(found, Type::Nullable(_));
+                    if found.is_word()
+                        || !self.types.has_word_form(&found)
+                        || (nullable && *ty == Type::Any)
+                    {
+                        self.report(format!("{} boxes a {} into a {}", at, found, ty));
+                    }
+                }
+            }
+            // An unbox reads a word in place, through a shared borrow, when its result is
+            // `Copy`, and consumes the word otherwise (D7 of `uniform-words`).
+            Rvalue::Unbox(operand) | Rvalue::UnboxOrNull(operand) => {
+                let safe = matches!(rvalue, Rvalue::UnboxOrNull(_));
+                if !self.types.has_word_form(ty) || (safe && !matches!(ty, Type::Nullable(_))) {
+                    self.report(format!("{} unboxes into a {}", at, ty));
+                }
+                if let Some(found) = self.operand_type(operand, at) {
+                    let fits = match &found {
+                        Type::Reference {
+                            mutable: false,
+                            inner,
+                        } => inner.is_word() && self.types.is_copy(ty),
+                        other => other.is_word() && !self.types.is_copy(ty),
+                    };
+                    if !fits {
+                        self.report(format!("{} unboxes a {} into a {}", at, found, ty));
+                    }
+                }
+            }
+            Rvalue::IsType(operand, tested) => {
+                if !self.types.has_word_form(tested) {
+                    self.report(format!("{} tests for a {}", at, tested));
+                }
+                match self.operand_type(operand, at) {
+                    Some(Type::Reference {
+                        mutable: false,
+                        inner,
+                    }) if inner.is_word() => {}
+                    Some(found) => self.report(format!("{} tests a {} for a type", at, found)),
+                    None => {}
+                }
+                self.expect(Some(Type::Bool), ty, &what);
+            }
             Rvalue::Closure { body, captures } => {
                 let found: Vec<Option<Type>> = captures
                     .iter()
@@ -1311,6 +1361,10 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
         | Rvalue::Keep(operand) => used_by_operand(operand, used),

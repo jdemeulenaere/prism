@@ -3,7 +3,8 @@
 //!
 //! An `Int` is an `i64`, a `Double` an `f64`, a `Bool` an `i8` holding 0 or 1, a `Char` an
 //! `i32` holding a Unicode scalar value, and a reference, a `Heap<T>` and a nullable of either a
-//! pointer (0 for `null`). A one-word intrinsic struct (a state handle) is an `i64` holding its
+//! pointer (0 for `null`). An `Any` is a word that is never 0, and an `Any?` the same word, 0
+//! for `null` (D4 of `uniform-words`). A one-word intrinsic struct (a state handle) is an `i64` holding its
 //! handle. A `String`, a struct, an enum, a function value (a descriptor address
 //! and an environment address, D2 of `closures`) and any other nullable live in memory, laid out
 //! as [`crate::layout`] says. `Unit` and `Nothing` have no representation: they are left out of
@@ -45,10 +46,15 @@ pub fn representation(ty: &Type, pointer: MachineType) -> Option<Representation>
     }
 }
 
-/// Whether values of `ty` are a pointer that is never null: a reference or a `Heap<T>`, so a
-/// nullable of `ty` is a pointer whose `null` is 0 (D7 of `codegen-aggregates`).
+/// Whether values of `ty` are one word that is never 0: a reference, a `Heap<T>`, an `Rc<T>`
+/// or an `Any`, so a nullable of `ty` is the same word, whose `null` is 0, with no tag (D7 of
+/// `codegen-aggregates`, D4 of `uniform-words`). Every such type but `Any` is a pointer; an
+/// `Any` may be an immediate, so nothing is loaded through one before it is tested.
 pub fn is_pointer(ty: &Type) -> bool {
-    matches!(ty, Type::Reference { .. } | Type::Heap(_) | Type::Rc(_))
+    matches!(
+        ty,
+        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any
+    )
 }
 
 /// The machine type of a value of `ty` held in one machine value: a scalar, a reference, a
@@ -59,7 +65,7 @@ pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
         Type::Float => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),
-        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) => Some(pointer),
+        Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => Some(pointer),
         Type::Nullable(inner) if is_pointer(inner) => Some(pointer),
         _ => None,
     }

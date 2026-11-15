@@ -1,0 +1,10 @@
+// expect: ok
+fun take(y: Any?) {}
+
+fun f(c: Boolean, x: Any): Any = if (c) x else 1.5
+
+fun g(c: Boolean, x: Any?) {
+    val y = if (c) 'a' else x
+    // `y` is an `Any?`: it is given where one is expected.
+    take(y)
+}

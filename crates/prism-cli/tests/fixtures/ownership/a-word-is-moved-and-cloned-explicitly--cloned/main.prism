@@ -1,0 +1,7 @@
+// expect: ok
+fun take(x: Any) {}
+
+fun f(x: Any) {
+    take(x.clone())
+    take(x)
+}

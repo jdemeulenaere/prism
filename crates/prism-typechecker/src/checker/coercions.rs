@@ -87,6 +87,34 @@ impl TypeChecker {
             };
             return self.add(kind, expected.clone(), span);
         }
+        // A value with a word form given for a word is boxed (D6 of `uniform-words`): a `T`
+        // for an `Any`, a `T?` for an `Any?`. A `T` for an `Any?` is boxed to `Any` and wrapped,
+        // by the arm below, and `null` alone is the null word, by the last one.
+        let found_payload = match &found {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let boxes = expected.is_word()
+            && !found_payload.is_word()
+            && *found_payload != Type::Nothing
+            && (matches!(found, Type::Nullable(_)) == matches!(expected, Type::Nullable(_)));
+        if boxes {
+            // What the type alone does not say: a share whose contents may carry loans has no
+            // word form, since an `Any` holds no borrow (D4 and D5).
+            if !self.types.has_word_form(&found) {
+                let help = Some(format!(
+                    "a '{}' may hold borrows, which an 'Any' cannot hold",
+                    found
+                ));
+                self.report_mismatch_with_help(expected, found, span, help);
+                return self.wrap_error(id);
+            }
+            let kind = ExpressionKind::Coerce {
+                value: id,
+                kind: CoercionKind::Box,
+            };
+            return self.add(kind, expected.clone(), span);
+        }
         match expected {
             Type::Nullable(inner) if !matches!(found, Type::Nullable(_)) => {
                 let value = self.coerce_to(id, inner);
@@ -284,16 +312,47 @@ impl TypeChecker {
                 if found == Type::Error {
                     return found_id;
                 }
-                // A value that may be `null` where one that is not is needed says how to
-                // narrow it (D12 of `smart-casts`).
-                let help = self
-                    .nullable_mismatch_help(found_id, &found, expected)
+                // A value whose type has no word form given for a word says so (D5 of
+                // `uniform-words`); a value that may be `null` where one that is not is
+                // needed says how to narrow it (D12 of `smart-casts`).
+                let help = word_form_help(expr, &found, expected)
+                    .or_else(|| self.nullable_mismatch_help(found_id, &found, expected))
                     .or_else(|| borrow_help(expr, &found, expected, site))
                     .or_else(|| invariant_box_help(&found, expected));
                 self.report_mismatch_with_help(expected, found, expr.span, help);
                 self.wrap_error(found_id)
             }
         }
+    }
+}
+
+/// The help for a value given for an `Any` or an `Any?` whose type has no word form (D5 of
+/// `uniform-words`): a string, a struct, an enum, a list, a box or a function value is not an
+/// object yet, and can be shared; a reference and a type parameter have no such form. None
+/// when the mismatch is about something else (an `Any?` given for an `Any`).
+fn word_form_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> {
+    if !expected.is_word() {
+        return None;
+    }
+    let payload = match found {
+        Type::Nullable(inner) => inner.as_ref(),
+        other => other,
+    };
+    match payload {
+        _ if payload.has_word_form() => None,
+        Type::Parameter(parameter) => Some(format!(
+            "a '{}' is not known to have a word form, so it cannot be given for an 'Any'",
+            parameter.name
+        )),
+        Type::Reference { .. } => Some(format!(
+            "a '{}' has no word form: an 'Any' holds a value, never a borrow of one",
+            found
+        )),
+        Type::Unit | Type::Nothing => Some(format!("a '{}' has no word form", found)),
+        _ => Some(format!(
+            "a '{}' is not an object yet, so it cannot be given for an 'Any'; share it: 'Rc({})'",
+            found, expr
+        )),
     }
 }
 

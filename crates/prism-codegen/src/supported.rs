@@ -170,7 +170,8 @@ fn classify_at(
         | Type::Char
         | Type::String
         | Type::Unit
-        | Type::Nothing => None,
+        | Type::Nothing
+        | Type::Any => None,
         // A reference and a nullable are named by what they hold.
         Type::Reference { inner, .. } | Type::Nullable(inner) => {
             classify_at(inner, types, boxed, depth + 1)
@@ -316,6 +317,10 @@ impl BodyChecker<'_> {
         match rvalue {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
+            | Rvalue::Box(operand)
+            | Rvalue::Unbox(operand)
+            | Rvalue::UnboxOrNull(operand)
+            | Rvalue::IsType(operand, _)
             | Rvalue::WrapNullable(operand)
             | Rvalue::Keep(operand) => self.operand(operand),
             Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {

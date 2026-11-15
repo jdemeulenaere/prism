@@ -239,6 +239,10 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
         | Rvalue::Keep(operand) => operand_reads(operand, read),

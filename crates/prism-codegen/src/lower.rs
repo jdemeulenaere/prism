@@ -61,6 +61,8 @@ use prism_typed_tree::{BinaryOperator, BuiltinFunction, DeclarationPath, Type, U
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod words;
+
 /// The trap that ends a block after a call that never returns; it is never reached.
 const UNREACHABLE: TrapCode = match TrapCode::user(1) {
     Some(code) => code,
@@ -644,6 +646,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             self.replaced.insert(target);
             return Ok(true);
         }
+        // A replaced word is kept in a variable and released after the write, like a share.
+        if let (true, Lowered::Scalar(word)) = (ty.is_word(), old) {
+            self.span = statement.span;
+            self.assign(written, rvalue, statement.span)?;
+            self.call_runtime(crate::word::RELEASE, &[word])?;
+            self.replaced.insert(target);
+            return Ok(true);
+        }
         let temporary = self.temporary(ty)?;
         self.write_location(Location::Memory(temporary), ty, old, false)?;
         self.span = statement.span;
@@ -1100,6 +1110,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 _ => self.copy_operand(place, operand, span),
             },
             Rvalue::Use(operand) => self.copy_operand(place, operand, span),
+            // A checked unbox writes its result, in memory when the type has a tag byte, on
+            // the path where the word holds a value of the type (D7 of `uniform-words`).
+            Rvalue::Unbox(operand) => self.lower_unbox(place, operand, false, span),
+            Rvalue::UnboxOrNull(operand) => self.lower_unbox(place, operand, true, span),
             other => {
                 let value = self.rvalue(place, other, span)?;
                 self.write_place(place, value, false)
@@ -1420,6 +1434,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     ) -> Result<Lowered, BackendError> {
         match rvalue {
             Rvalue::Use(operand) | Rvalue::Subtype(operand) => self.operand(operand, span),
+            Rvalue::Box(operand) => self.lower_box(operand, span),
+            Rvalue::IsType(operand, ty) => self.lower_is_type(operand, ty, span),
             Rvalue::Borrow { place, .. } => Ok(Lowered::Scalar(self.address(place)?)),
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
             Rvalue::Binary(operator, left, right) => {
@@ -1948,6 +1964,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let shared = self.builder.ins().load(pointer, aligned(), receiver, 0);
                 crate::glue::retain_share(&mut self.builder, shared);
                 self.write_place(destination, Lowered::Scalar(shared), false)?;
+            }
+            // A word's clone: one more reference when it is one, counted in place behind one
+            // test, and the same word (D10 of `uniform-words`).
+            Callee::Builtin(BuiltinFunction::Clone) if result_type.is_word() => {
+                let receiver = self.receiver(arguments, span)?;
+                let word = self.builder.ins().load(types::I64, aligned(), receiver, 0);
+                self.retain_word(word);
+                self.write_place(destination, Lowered::Scalar(word), false)?;
             }
             Callee::Builtin(BuiltinFunction::Clone)
                 if self.context.glue(GlueKind::Clone, &result_type)?.is_some() =>
@@ -2849,6 +2873,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                             self.go_to(*target);
                             return Ok(());
                         }
+                        // A word in a variable is released by one call, which tests what it
+                        // holds (D10 of `uniform-words`).
+                        location if ty.is_word() => {
+                            let word = self.read_location(location, &ty)?.scalar()?;
+                            self.call_runtime(crate::word::RELEASE, &[word])?;
+                            self.go_to(*target);
+                            return Ok(());
+                        }
                         location => {
                             let value = self.read_location(location, &ty)?;
                             let temporary = self.temporary(&ty)?;
@@ -2951,6 +2983,10 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                     match rvalue.as_ref() {
                         Rvalue::Use(operand)
                         | Rvalue::Unary(_, operand)
+                        | Rvalue::Box(operand)
+                        | Rvalue::Unbox(operand)
+                        | Rvalue::UnboxOrNull(operand)
+                        | Rvalue::IsType(operand, _)
                         | Rvalue::WrapNullable(operand)
                         | Rvalue::Subtype(operand)
                         | Rvalue::Keep(operand) => used.extend(operand_place(operand)),

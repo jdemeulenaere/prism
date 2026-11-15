@@ -3184,3 +3184,191 @@ fn the_drop_glue_of_a_composition_calls_its_hook() {
     );
     assert!(!dump.contains("prism_compose_dispose"), "{}", dump);
 }
+
+// Words in the IR dump (`uniform-words`).
+
+/// The IR of `symbol` in `dump` from its first block on: the declarations of its imports,
+/// which name every function it may call, are left out.
+fn function_blocks<'a>(dump: &'a str, symbol: &str) -> &'a str {
+    let ir = function_ir(dump, symbol);
+    &ir[ir.find("block0").expect("a first block")..]
+}
+
+/// The body of the block of `ir` that holds `needle`: from its header to the next blank line.
+fn block_holding<'a>(ir: &'a str, needle: &str) -> &'a str {
+    let at = ir
+        .find(needle)
+        .unwrap_or_else(|| panic!("no {} in\n{}", needle, ir));
+    let start = ir[..at].rfind("\nblock").map_or(0, |start| start + 1);
+    let end = ir[at..].find("\n\n").map_or(ir.len(), |end| at + end);
+    &ir[start..end]
+}
+
+/// code-generation: "Signatures over words" (D4 of `uniform-words`): an `Any` and an `Any?`
+/// are passed and returned by value as 64-bit integers.
+#[test]
+fn signatures_over_words() {
+    let dump = clif_of(
+        "word_signatures",
+        &[],
+        "fun pick(a: Any, b: Any?): Any? = b\n",
+    );
+    let line = signature_line(&dump, "main::pick");
+    assert!(line.contains("\"main::pick\"(i64, i64) -> i64"), "{}", line);
+}
+
+/// code-generation: "Boxing in the IR dump" (D6 of `uniform-words`): an immediate kind is
+/// shifted and tagged in place, a 64-bit number is boxed by one runtime call that takes a
+/// location record, a share is the word, and a nullable with a tag byte gives 0 where its tag
+/// is 0.
+#[test]
+fn boxing_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_boxing",
+        &[],
+        "fun b(x: Boolean): Any = x\nfun c(x: Char): Any = x\nfun d(x: Double): Any = x\n\
+         fun s(x: Rc<Double>): Any = x\nfun n(x: Char?): Any? = x\n",
+    );
+    // `b` and `c`: the parameter, extended, shifted left by 32, or the tag; nothing is called
+    // but the stack check's cold path.
+    for (symbol, tag) in [("main::b", 5), ("main::c", 17)] {
+        let ir = function_ir(&dump, symbol);
+        assert!(!ir.contains("prism_rt_box"), "{}", ir);
+        let tagged = block_holding(function_blocks(&dump, symbol), "ishl");
+        assert!(tagged.contains("uextend.i64"), "{}", tagged);
+        assert!(tagged.contains("iconst.i64 32"), "{}", tagged);
+        assert!(
+            tagged.contains(&format!("iconst.i64 {}\n", tag)),
+            "{}",
+            tagged
+        );
+        assert!(tagged.contains(" = bor "), "{}", tagged);
+        assert!(!tagged.contains("call"), "{}", tagged);
+    }
+    // `d`: one call of the runtime, with the number and the address of a location record.
+    let d = function_ir(&dump, "main::d");
+    assert!(calls_directly(d, "prism_rt_box_double"), "{}", d);
+    assert!(d.contains("symbol %\"main#location0\""), "{}", d);
+    let call = block_holding(function_blocks(&dump, "main::d"), "symbol_value.i64 gv3");
+    assert_eq!(call.matches("call fn2(").count(), 1, "{}", call);
+    assert!(!d.contains("prism_rt_box_long"), "{}", d);
+    // `s` returns its parameter: a share is the word.
+    let s = function_blocks(&dump, "main::s");
+    assert!(
+        !function_ir(&dump, "main::s").contains("prism_rt_box"),
+        "{}",
+        s
+    );
+    assert!(!s.contains("ishl"), "{}", s);
+    // `n`: the tag byte is tested, and 0 goes to the join on the path where it is 0.
+    let n = function_blocks(&dump, "main::n");
+    let test = block_holding(n, "load.i8");
+    assert!(test.contains("iconst.i64 0"), "{}", test);
+    assert!(test.contains("brif"), "{}", test);
+    assert!(n.contains("iconst.i64 17"), "{}", n);
+    assert!(
+        !function_ir(&dump, "main::n").contains("prism_rt_box"),
+        "{}",
+        n
+    );
+}
+
+/// code-generation: "Counting a word in the IR dump" (D10 of `uniform-words`): a clone adds
+/// one reference in place on a path taken only when the word is a reference, a drop is one
+/// call of the runtime, and no unit generates drop or clone glue for `Any`.
+#[test]
+fn counting_a_word_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_counts",
+        &[],
+        "fun f(x: &Any): Any { val y = x.clone(); return y }\nfun g(x: Any) {}\n",
+    );
+    let f = function_blocks(&dump, "main::f");
+    // The test of the word: rotated right by one bit, it is positive only for a reference,
+    // whose bit 0 is clear and which is not 0.
+    let test = block_holding(f, "rotr");
+    assert!(test.contains("icmp sgt"), "{}", test);
+    assert!(test.contains("brif"), "{}", test);
+    // The count word, 16 bytes before the address, plus one reference, in the block the
+    // branch leads to.
+    let retain = block_holding(f, "0x0001_0000");
+    assert!(retain.contains("load.i64 notrap aligned"), "{}", retain);
+    assert!(retain.contains("-16"), "{}", retain);
+    assert!(retain.contains("iadd"), "{}", retain);
+    assert!(retain.contains("store notrap aligned"), "{}", retain);
+    assert!(!retain.contains("rotr"), "{}", retain);
+    assert!(f.find("rotr").unwrap() < f.find("0x0001_0000").unwrap());
+    assert!(!function_ir(&dump, "main::f").contains("prism_rt_word_clone_at"));
+    // `g`: one call of the release entry with the parameter.
+    let g = function_ir(&dump, "main::g");
+    assert!(calls_directly(g, "prism_rt_word_release"), "{}", g);
+    assert_eq!(
+        function_blocks(&dump, "main::g")
+            .matches("call fn2(v")
+            .count(),
+        1,
+        "{}",
+        g
+    );
+    let headers = function_headers(&dump);
+    assert!(
+        !headers
+            .iter()
+            .any(|header| header.contains("#drop(Any") || header.contains("#clone(Any")),
+        "{:?}",
+        headers
+    );
+}
+
+/// code-generation: "Glue of a list of words" (D10 of `uniform-words`): the glue of a list
+/// of words calls the runtime's entries for each element, and no glue of `Any`.
+#[test]
+fn glue_of_a_list_of_words() {
+    let dump = clif_of(
+        "word_list_glue",
+        &[],
+        "import /prism/collections\nfun f(xs: List<Any?>): List<Any?> = xs.clone()\n",
+    );
+    let clone = function_ir(&dump, "main#clone(List<Any?>)");
+    assert!(calls_directly(clone, "prism_rt_word_clone_at"), "{}", clone);
+    let drop = function_ir(&dump, "main#drop(List<Any?>)");
+    assert!(calls_directly(drop, "prism_rt_word_release_at"), "{}", drop);
+    for ir in [clone, drop] {
+        assert!(!ir.contains("#clone(Any"), "{}", ir);
+        assert!(!ir.contains("#drop(Any"), "{}", ir);
+    }
+    let headers = function_headers(&dump);
+    assert_eq!(
+        headers
+            .iter()
+            .filter(|header| header.contains('#'))
+            .collect::<Vec<_>>(),
+        [&"main#clone(List<Any?>)", &"main#drop(List<Any?>)"],
+        "{:?}",
+        headers
+    );
+}
+
+/// code-generation: "Comparing words in the IR dump" (D11 of `uniform-words`): `==` on two
+/// words loads them and calls the runtime once, with no glue and no test of its own.
+#[test]
+fn comparing_words_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_equality",
+        &[],
+        "fun f(a: &Any, b: &Any?): Boolean = a == b\n",
+    );
+    let f = function_ir(&dump, "main::f");
+    assert!(calls_directly(f, "prism_rt_word_equals"), "{}", f);
+    let compare = block_holding(function_blocks(&dump, "main::f"), "call fn2(");
+    assert_eq!(
+        compare.matches("load.i64 notrap aligned").count(),
+        2,
+        "{}",
+        compare
+    );
+    assert_eq!(compare.matches("call ").count(), 1, "{}", compare);
+    assert!(!compare.contains("brif"), "{}", compare);
+    assert!(!f.contains("#equals("), "{}", f);
+    assert_eq!(function_headers(&dump), ["main::f"]);
+}

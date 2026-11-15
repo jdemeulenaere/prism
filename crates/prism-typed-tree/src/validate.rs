@@ -677,6 +677,78 @@ impl Validator<'_> {
                         }
                     }
                     CoercionKind::Subtype => {}
+                    // A box gives a word from a value that has a word form and is not one
+                    // already; `null` alone needs none (D6 of `uniform-words`).
+                    CoercionKind::Box => {
+                        if self.error_free {
+                            let boxes = value_ty.as_ref().is_some_and(|found| {
+                                !found.is_word()
+                                    && self.types.has_word_form(found)
+                                    && !(matches!(found, Type::Nullable(_)) && ty == Type::Any)
+                            });
+                            if !ty.is_word() || !boxes {
+                                let message = format!(
+                                    "coercion {} boxes {} into {}",
+                                    id.0,
+                                    value_ty.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                                    ty
+                                );
+                                self.report(message);
+                            }
+                        }
+                    }
+                    // An unbox reads a word: in place when its result is `Copy`, consumed
+                    // otherwise (D7 of `uniform-words`).
+                    CoercionKind::Unbox | CoercionKind::UnboxOrNull => {
+                        if self.error_free {
+                            let safe = *kind == CoercionKind::UnboxOrNull;
+                            if !value_ty.as_ref().is_some_and(Type::is_word)
+                                || !self.types.has_word_form(&ty)
+                                || (safe && !matches!(ty, Type::Nullable(_)))
+                            {
+                                let message = format!(
+                                    "coercion {} unboxes {} into {}",
+                                    id.0,
+                                    value_ty.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                                    ty
+                                );
+                                self.report(message);
+                            }
+                            let consumed =
+                                matches!(self.kind(*value), Some(ExpressionKind::Move { .. }))
+                                    || self.kind(*value).is_some_and(|kind| !kind.is_place());
+                            if self.types.is_copy(&ty) {
+                                if matches!(self.kind(*value), Some(ExpressionKind::Move { .. })) {
+                                    self.report(format!(
+                                        "coercion {} moves the word it reads a {} from",
+                                        id.0, ty
+                                    ));
+                                }
+                            } else if !consumed {
+                                self.report(format!(
+                                    "coercion {} does not consume the word it casts to {}",
+                                    id.0, ty
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            ExpressionKind::TypeTest { value, target, .. } => {
+                self.expression(*value);
+                self.expect_type_of_node(id, &Type::Bool, "type test");
+                if self.error_free {
+                    if !self.type_of(*value).is_some_and(Type::is_word) {
+                        self.report(format!("type test {} of a value that is no word", id.0));
+                    }
+                    if !self.types.has_word_form(target) {
+                        self.report(format!("type test {} for {}", id.0, target));
+                    }
+                    // The operand is read in place: never moved.
+                    if matches!(self.kind(*value), Some(ExpressionKind::Move { .. })) {
+                        self.report(format!("type test {} moves its operand", id.0));
+                    }
+                    self.check_type_parameters_of(target, "a type test");
                 }
             }
             ExpressionKind::Call(call) => {

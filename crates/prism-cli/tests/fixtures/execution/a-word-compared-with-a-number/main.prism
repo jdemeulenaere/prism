@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    val x: Any = 1.5
+    // Each number compared is boxed for the comparison and freed after it.
+    println(x == 1.5)
+    println(x == 2.5)
+    println('c' != x)
+}

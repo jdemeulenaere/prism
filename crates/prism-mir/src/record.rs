@@ -217,9 +217,16 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
             match rvalue.as_ref() {
                 Rvalue::Use(o)
                 | Rvalue::Unary(_, o)
+                | Rvalue::Box(o)
+                | Rvalue::Unbox(o)
+                | Rvalue::UnboxOrNull(o)
                 | Rvalue::WrapNullable(o)
                 | Rvalue::Subtype(o)
                 | Rvalue::Keep(o) => operand(o, ids),
+                Rvalue::IsType(o, ty) => {
+                    operand(o, ids);
+                    ty.collect_nominal_ids(ids);
+                }
                 Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
                     operand(left, ids);
                     operand(right, ids);

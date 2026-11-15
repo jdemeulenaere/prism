@@ -410,6 +410,38 @@ impl Builder<'_> {
         let expression = self.expression(id);
         let (ty, span) = (expression.ty.clone(), expression.span);
         match &ty {
+            // A word is compared whole, `null` included: the word 0 compares like any other,
+            // so there is no tag to test and no payload to borrow apart (D11 of
+            // `uniform-words`). A word that is never `null`, compared with one that may be,
+            // is borrowed where it lives and read as one that may be.
+            Type::Nullable(inner) if **inner == Type::Any => {
+                let whole = self.new_temporary(shared(ty.clone()), span);
+                if let ExpressionKind::Coerce {
+                    value,
+                    kind: CoercionKind::WrapNullable,
+                } = expression.kind
+                {
+                    let place = self.place(value);
+                    let borrow = self.new_temporary(shared(Type::Any), span);
+                    let rvalue = Rvalue::Borrow {
+                        mutable: false,
+                        origin: BorrowOrigin::Operator,
+                        place,
+                    };
+                    self.assign(Place::local(borrow), rvalue, span);
+                    let widened = Rvalue::Subtype(Operand::Move(Place::local(borrow), span));
+                    self.assign(Place::local(whole), widened, span);
+                    return Operand::Move(Place::local(whole), span);
+                }
+                let place = self.place(id);
+                let rvalue = Rvalue::Borrow {
+                    mutable: false,
+                    origin: BorrowOrigin::Operator,
+                    place,
+                };
+                self.assign(Place::local(whole), rvalue, span);
+                Operand::Move(Place::local(whole), span)
+            }
             Type::Nullable(inner) => {
                 let view_ty = shared(inner.as_ref().clone()).nullable();
                 let view = self.new_temporary(view_ty.clone(), span);

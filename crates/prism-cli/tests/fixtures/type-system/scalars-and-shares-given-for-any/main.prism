@@ -1,0 +1,16 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun show(x: Any) {}
+
+fun f(t: Rc<Todo>, n: Int?, s: String): Any? {
+    val a: Any = true
+    val b: Any = 'c'
+    val c: Any = 1.5
+    val d: Any = 7
+    show(t)
+    val e: Any? = n
+    // `Rc(s)` is an `Rc<String>`, given for an `Any`.
+    val g: Any = Rc(s)
+    return a
+}

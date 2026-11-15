@@ -13,6 +13,9 @@ pub enum PrimKind {
     Char,
     String,
     Nothing,
+    /// `Any`: a value of any type that has a word form (D4 of `uniform-words`). The ABI holds
+    /// its name alone, and nothing of how a word is encoded.
+    Any,
 }
 
 impl PrimKind {
@@ -24,6 +27,7 @@ impl PrimKind {
             "Char" => PrimKind::Char,
             "String" => PrimKind::String,
             "Nothing" => PrimKind::Nothing,
+            "Any" => PrimKind::Any,
             _ => return None,
         })
     }
@@ -36,6 +40,7 @@ impl PrimKind {
             PrimKind::Char => "Char",
             PrimKind::String => "String",
             PrimKind::Nothing => "Nothing",
+            PrimKind::Any => "Any",
         }
     }
 }

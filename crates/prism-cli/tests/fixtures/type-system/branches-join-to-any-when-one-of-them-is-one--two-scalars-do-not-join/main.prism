@@ -1,0 +1,6 @@
+// expect: E4002
+// Neither branch is an `Any`: an `Int` and a `Char` have no common type, and do not silently
+// become words.
+fun f(c: Boolean) {
+    val y = if (c) 1 else 'a'
+}

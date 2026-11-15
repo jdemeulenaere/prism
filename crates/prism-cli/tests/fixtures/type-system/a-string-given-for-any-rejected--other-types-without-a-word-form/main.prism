@@ -1,0 +1,16 @@
+// expect: E4002 E4004
+import /prism/collections
+import /prism/core
+
+enum Shade { Light, Dark }
+
+fun show(x: Any?) {}
+
+fun f(xs: List<Double>, h: Heap<String>, e: Shade, r: &String, k: () -> Unit) {
+    val a: Any = xs
+    val b: Any? = h
+    show(e)
+    val c: Any = r
+    show(k)
+    val d: Any = println("x")
+}

@@ -398,10 +398,19 @@ pub enum ExpressionKind {
         chain: ExpressionId,
         origin: SafeNavigationOrigin,
     },
-    /// `value` converted to this node's type by assignability (D6).
+    /// `value` converted to this node's type by assignability (D6), or, for the unbox kinds,
+    /// by a cast (D7 of `uniform-words`).
     Coerce {
         value: ExpressionId,
         kind: CoercionKind,
+    },
+    /// `value is target`, or `value !is target` when `negated`: whether the word `value`, an
+    /// `Any` or an `Any?` read in place, holds a value of the type `target`, which is recorded
+    /// resolved (D8 of `uniform-words`). Of type `Boolean`.
+    TypeTest {
+        value: ExpressionId,
+        target: Type,
+        negated: bool,
     },
 
     // Values.
@@ -538,6 +547,7 @@ impl ExpressionKind {
             ExpressionKind::SmartCast { place } => vec![*place],
             ExpressionKind::Temporary { value }
             | ExpressionKind::Coerce { value, .. }
+            | ExpressionKind::TypeTest { value, .. }
             | ExpressionKind::Move { place: value }
             | ExpressionKind::Copy { place: value }
             | ExpressionKind::Borrow { place: value, .. }
@@ -1137,6 +1147,24 @@ pub enum CoercionKind {
     /// function-type variance. Boxes are invariant (D8 of `heap-boxes`), so no step converts
     /// one `Heap` type to another.
     Subtype,
+    /// A value with a word form to `Any`, or a nullable of one to `Any?` (D6 of
+    /// `uniform-words`): the value is consumed, and becomes the word that holds it.
+    Box,
+    /// `value as T`, where `value` is an `Any` or an `Any?` that is not assignable to `T`
+    /// (D7 of `uniform-words`): the value of type `T` the word holds, checked when the
+    /// program runs. The word is read in place when `T` is `Copy`, and consumed otherwise.
+    Unbox,
+    /// `value as? T`: as [`CoercionKind::Unbox`], with `null` for a word that holds no `T`.
+    /// The node's type is `T?`.
+    UnboxOrNull,
+}
+
+impl CoercionKind {
+    /// Whether the coercion reads a word by a cast: its value is then an `Any` or an `Any?`,
+    /// which no walk may take for the value the cast gives.
+    pub fn is_unbox(self) -> bool {
+        matches!(self, CoercionKind::Unbox | CoercionKind::UnboxOrNull)
+    }
 }
 
 /// What a [`ExpressionKind::SafeNavigation`] was written as or converts.

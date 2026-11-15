@@ -1,0 +1,437 @@
+//! Words in a body (`uniform-words`): the box and unbox coercions, type tests and counts over
+//! values of type `Any` and `Any?`, built from the sequences of [`crate::word`].
+//!
+//! - A **box** ([`BodyLowering::lower_box`], D6) gives the word of a typed value: two
+//!   instructions for an immediate kind, one runtime call for a 64-bit number, nothing for a
+//!   share. A nullable with a tag byte gives 0 on the path where its tag is 0.
+//! - An **unbox** ([`BodyLowering::lower_unbox`], D7) tests the word and reads the value out
+//!   of it. A test that fails calls `prism_rt_class_cast_failed` from a cold block of its own
+//!   (`as`), or gives `null`, after releasing the word when the cast consumed it (`as?`).
+//! - A **type test** ([`BodyLowering::lower_is_type`], D8) is the same test, as a `Bool`.
+//!
+//! Every test decides from the word alone before anything is loaded through it:
+//! [`crate::word::is_reference`] comes before the load of a header or of a box's number, on
+//! every path.
+
+use super::{aligned, BodyLowering, Lowered, UNREACHABLE};
+use crate::error::BackendError;
+use crate::layout::Shape;
+use crate::representation::{is_pointer, machine_type};
+use crate::unit::DescriptorEntries;
+use crate::word::{self, WordForm};
+use cranelift_codegen::ir::{condcodes::IntCC, types, Block, InstBuilder, Value};
+use cranelift_module::Module;
+use prism_ast::Span;
+use prism_mir::{Operand, Place};
+use prism_typed_tree::Type;
+
+impl<M: Module> BodyLowering<'_, '_, M> {
+    /// The word form of `ty`, which is not nullable.
+    fn word_form(&self, ty: &Type) -> Result<WordForm, BackendError> {
+        word::word_form(ty, machine_type(ty, self.pointer()))
+            .ok_or_else(|| BackendError::new(format!("{} has no word form", ty)))
+    }
+
+    /// The address of the location record of `span`, where a box is made: the one a body
+    /// annotated `@TrackCaller` received, or the record of the expression.
+    fn word_site(&mut self, span: Span) -> Result<Value, BackendError> {
+        match self.caller_location()? {
+            Some(location) => Ok(location),
+            None => {
+                let record = self.context.caller_location(span.line, span.column)?;
+                Ok(self.data(record))
+            }
+        }
+    }
+
+    /// `Rvalue::Box`: the word of the operand, a value with a word form or a nullable of one
+    /// (D6 of `uniform-words`).
+    pub(super) fn lower_box(
+        &mut self,
+        operand: &Operand,
+        span: Span,
+    ) -> Result<Lowered, BackendError> {
+        let ty = self
+            .operand_type(operand)
+            .ok_or_else(|| BackendError::new("a box of an operand of unknown type"))?;
+        let value = self.operand(operand, span)?;
+        Ok(Lowered::Scalar(self.box_value(&ty, value, span)?))
+    }
+
+    /// The word of `value`, of type `ty`.
+    fn box_value(&mut self, ty: &Type, value: Lowered, span: Span) -> Result<Value, BackendError> {
+        let inner = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            // An immediate kind is tagged in place; a 64-bit number is boxed by the runtime;
+            // a share and a word are the word already.
+            _ => {
+                return Ok(match self.word_form(ty)? {
+                    WordForm::Immediate { id, machine } => {
+                        word::tag(&mut self.builder, value.scalar()?, machine, id)
+                    }
+                    WordForm::Box { allocate, .. } => {
+                        let site = self.word_site(span)?;
+                        self.call_runtime(allocate, &[value.scalar()?, site])?[0]
+                    }
+                    WordForm::Share | WordForm::Word => value.scalar()?,
+                })
+            }
+        };
+        // A nullable that is one word (a share's, a word's) is the word: `null` is 0 in both.
+        if is_pointer(inner) {
+            return value.scalar();
+        }
+        // A nullable with a tag byte: 0 when the tag is 0, else the word of its payload.
+        let Lowered::Memory(address) = value else {
+            return Err(BackendError::new(format!("a box of {} out of memory", ty)));
+        };
+        let layout = self.layout(ty)?;
+        let Shape::Nullable { payload } = &layout.shape else {
+            return Err(BackendError::new(format!("a box of {}", ty)));
+        };
+        let offset = payload.offset;
+        let tag = self.builder.ins().load(types::I8, aligned(), address, 0);
+        let present = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, types::I64);
+        let null = self.builder.ins().iconst(types::I64, 0);
+        self.builder
+            .ins()
+            .brif(tag, present, &[], done, &[null.into()]);
+        self.builder.switch_to_block(present);
+        let payload_address = self.add(address, offset);
+        let payload = self.read_location(super::Location::Memory(payload_address), inner)?;
+        let boxed = self.box_value(inner, payload, span)?;
+        self.builder.ins().jump(done, &[boxed.into()]);
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Ends the current block with the test of `word` for the type `ty`, which is not
+    /// nullable: a branch to `pass` when the word holds a value of the type and to `fail`
+    /// otherwise (D7 of `uniform-words`). Nothing is loaded through the word before
+    /// [`word::is_reference`] holds.
+    fn word_check(
+        &mut self,
+        word: Value,
+        ty: &Type,
+        pass: Block,
+        fail: Block,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        match self.word_form(ty)? {
+            // The low half of the word is the tag.
+            WordForm::Immediate { id, .. } => {
+                let tagged = word::has_tag(&mut self.builder, word, id);
+                self.builder.ins().brif(tagged, pass, &[], fail, &[]);
+            }
+            // Every word but `null` is an `Any`.
+            WordForm::Word => {
+                self.builder.ins().brif(word, pass, &[], fail, &[]);
+            }
+            // A reference whose header names the runtime's descriptor of the number type:
+            // there is one per process, and only the runtime allocates with it.
+            WordForm::Box { descriptor, .. } => {
+                let load = self.builder.create_block();
+                let reference = word::is_reference(&mut self.builder, word);
+                self.builder.ins().brif(reference, load, &[], fail, &[]);
+                self.builder.switch_to_block(load);
+                let found = word::descriptor_word(&mut self.builder, pointer, word);
+                let expected = self.context.runtime_data(descriptor)?;
+                let expected = self.data(expected);
+                let same = self.builder.ins().icmp(IntCC::Equal, found, expected);
+                self.builder.ins().brif(same, pass, &[], fail, &[]);
+            }
+            // A reference whose header names this unit's descriptor of the contents, or, out
+            // of line, one that matches it: the record of the type in another unit or in an
+            // earlier load of this one.
+            WordForm::Share => {
+                let Type::Rc(contents) = ty else {
+                    return Err(BackendError::new(format!("a share test for {}", ty)));
+                };
+                let load = self.builder.create_block();
+                let other = self.builder.create_block();
+                self.builder.set_cold_block(other);
+                let reference = word::is_reference(&mut self.builder, word);
+                self.builder.ins().brif(reference, load, &[], fail, &[]);
+                self.builder.switch_to_block(load);
+                let found = word::descriptor_word(&mut self.builder, pointer, word);
+                let own = self
+                    .context
+                    .type_descriptor(contents, DescriptorEntries::NONE)?;
+                let own = self.data(own);
+                let same = self.builder.ins().icmp(IntCC::Equal, found, own);
+                self.builder.ins().brif(same, pass, &[], other, &[]);
+                self.builder.switch_to_block(other);
+                let matches = self.call_runtime(word::IS, &[word, own])?[0];
+                self.builder.ins().brif(matches, pass, &[], fail, &[]);
+            }
+        }
+        Ok(())
+    }
+
+    /// The address of the descriptor a cast to `ty`, which is not nullable, tests a word
+    /// against, for the cast error: the unit's own descriptor of a share's contents, the
+    /// runtime's of a box, and null for a type tested without one.
+    fn tested_descriptor(&mut self, ty: &Type) -> Result<Value, BackendError> {
+        let pointer = self.pointer();
+        match (self.word_form(ty)?, ty) {
+            (WordForm::Share, Type::Rc(contents)) => {
+                let own = self
+                    .context
+                    .type_descriptor(contents, DescriptorEntries::NONE)?;
+                Ok(self.data(own))
+            }
+            (WordForm::Box { descriptor, .. }, _) => {
+                let expected = self.context.runtime_data(descriptor)?;
+                Ok(self.data(expected))
+            }
+            _ => Ok(self.builder.ins().iconst(pointer, 0)),
+        }
+    }
+
+    /// The value of the type `ty`, which is not nullable, that `word` holds: `word` must have
+    /// passed [`Self::word_check`] for it. The high half of an immediate, a box's number, or
+    /// the word itself for a share and a word.
+    fn word_contents(&mut self, word: Value, ty: &Type) -> Result<Value, BackendError> {
+        Ok(match self.word_form(ty)? {
+            WordForm::Immediate { machine, .. } => word::untag(&mut self.builder, word, machine),
+            WordForm::Box { machine, .. } => self.builder.ins().load(machine, aligned(), word, 0),
+            WordForm::Share | WordForm::Word => word,
+        })
+    }
+
+    /// The word an unbox or a type test reads from `operand`: the operand itself when it is a
+    /// word, moved, and the word behind it when it is a shared borrow of one. Gives whether
+    /// the operand was the word itself.
+    fn tested_word(
+        &mut self,
+        operand: &Operand,
+        span: Span,
+    ) -> Result<(Value, bool), BackendError> {
+        let ty = self
+            .operand_type(operand)
+            .ok_or_else(|| BackendError::new("a test of an operand of unknown type"))?;
+        let value = self.operand(operand, span)?.scalar()?;
+        match ty {
+            Type::Reference { inner, .. } if inner.is_word() => Ok((
+                self.builder.ins().load(types::I64, aligned(), value, 0),
+                false,
+            )),
+            ty if ty.is_word() => Ok((value, true)),
+            other => Err(BackendError::new(format!(
+                "a test of a {}, which is not a word",
+                other
+            ))),
+        }
+    }
+
+    /// `Rvalue::Unbox` and `Rvalue::UnboxOrNull` into `place` (D7 of `uniform-words`): the
+    /// value of the place's type that the word holds. A word that does not hold one ends the
+    /// program with the class-cast error at `span`, raised from a cold block, or, for a safe
+    /// cast, gives `null`, the word released first when the operand was the word itself. A
+    /// nullable type accepts the word 0, as `null`.
+    pub(super) fn lower_unbox(
+        &mut self,
+        place: &Place,
+        operand: &Operand,
+        safe: bool,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let ty = place.ty(self.body, self.types());
+        let (word, consumed) = self.tested_word(operand, span)?;
+        let (target, nullable) = match &ty {
+            Type::Nullable(inner) => (inner.as_ref().clone(), true),
+            other => (other.clone(), false),
+        };
+        // The result is one machine value, joined in `done`, or a nullable with a tag byte,
+        // written where it lives on each path.
+        let in_memory = self.is_memory(&ty);
+        let address = if in_memory {
+            Some(self.address(place)?)
+        } else {
+            None
+        };
+        let machine = if in_memory {
+            None
+        } else {
+            Some(machine_type(&ty, self.pointer()).ok_or_else(|| {
+                BackendError::new(format!("an unbox into {}, which is no scalar", ty))
+            })?)
+        };
+        let pass = self.builder.create_block();
+        let fail = self.builder.create_block();
+        let done = self.builder.create_block();
+        if let Some(machine) = machine {
+            self.builder.append_block_param(done, machine);
+        }
+        // `null`, for a nullable type: the word 0 passes as it.
+        let null = nullable.then(|| self.builder.create_block());
+        if let Some(null) = null {
+            let test = self.builder.create_block();
+            self.builder.ins().brif(word, test, &[], null, &[]);
+            self.builder.switch_to_block(test);
+        }
+        self.word_check(word, &target, pass, fail)?;
+
+        self.builder.switch_to_block(pass);
+        let contents = self.word_contents(word, &target)?;
+        match (address, machine) {
+            (Some(address), _) => {
+                // The tag byte, then the payload, at the offset its layout gives.
+                let layout = self.layout(&ty)?;
+                let Shape::Nullable { payload } = &layout.shape else {
+                    return Err(BackendError::new(format!("an unbox into {}", ty)));
+                };
+                let offset = payload.offset as i32;
+                let one = self.builder.ins().iconst(types::I8, 1);
+                self.builder.ins().store(aligned(), one, address, 0);
+                self.builder
+                    .ins()
+                    .store(aligned(), contents, address, offset);
+                self.builder.ins().jump(done, &[]);
+            }
+            (None, _) => {
+                self.builder.ins().jump(done, &[contents.into()]);
+            }
+        }
+
+        // The paths that give `null`: the word 0 for a nullable type, and a failed safe cast.
+        let write_null = |lowering: &mut Self| -> Result<(), BackendError> {
+            match (address, machine) {
+                (Some(address), _) => {
+                    let zero = lowering.builder.ins().iconst(types::I8, 0);
+                    lowering.builder.ins().store(aligned(), zero, address, 0);
+                    lowering.builder.ins().jump(done, &[]);
+                }
+                (None, Some(machine)) => {
+                    let zero = lowering.builder.ins().iconst(machine, 0);
+                    lowering.builder.ins().jump(done, &[zero.into()]);
+                }
+                (None, None) => return Err(BackendError::new("an unbox into nothing")),
+            }
+            Ok(())
+        };
+        if let Some(null) = null {
+            self.builder.switch_to_block(null);
+            write_null(self)?;
+        }
+
+        self.builder.switch_to_block(fail);
+        if safe {
+            // The word a safe cast consumed is dropped here: what it held alone is destroyed.
+            if consumed {
+                self.call_runtime(word::RELEASE, &[word])?;
+            }
+            write_null(self)?;
+        } else {
+            self.builder.set_cold_block(fail);
+            self.class_cast_failed(word, &target, &ty, span)?;
+        }
+
+        self.builder.switch_to_block(done);
+        if machine.is_some() {
+            let result = self.builder.block_params(done)[0];
+            self.write_place(place, Lowered::Scalar(result), false)?;
+        }
+        Ok(())
+    }
+
+    /// Calls `prism_rt_class_cast_failed` for `word`, cast to the type `ty` and tested for its
+    /// payload type `target`, at `span`, and ends the block: the call never returns.
+    fn class_cast_failed(
+        &mut self,
+        word: Value,
+        target: &Type,
+        ty: &Type,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let descriptor = self.tested_descriptor(target)?;
+        // The cast's type as written, its nominal names qualified.
+        let name = ty.qualified();
+        let name_data = self.context.text(&name)?;
+        let name_address = self.data(name_data);
+        let name_length = self.builder.ins().iconst(pointer, name.len() as i64);
+        let [file, file_length, line, column] = self.location_values(span)?;
+        let function = self.runtime_function(word::CLASS_CAST_FAILED)?;
+        self.builder.ins().call(
+            function,
+            &[
+                word,
+                descriptor,
+                name_address,
+                name_length,
+                file,
+                file_length,
+                line,
+                column,
+            ],
+        );
+        self.builder.ins().trap(UNREACHABLE);
+        Ok(())
+    }
+
+    /// `Rvalue::IsType`: whether the word the operand refers to holds a value of `ty`, as a
+    /// `Bool` (D8 of `uniform-words`). A nullable type also accepts the word 0. A type tested
+    /// by its tag, and `Any`, are tested without a branch.
+    pub(super) fn lower_is_type(
+        &mut self,
+        operand: &Operand,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Lowered, BackendError> {
+        let (word, _) = self.tested_word(operand, span)?;
+        let (target, nullable) = match ty {
+            Type::Nullable(inner) => (inner.as_ref(), true),
+            other => (other, false),
+        };
+        let form = self.word_form(target)?;
+        if word::tests_in_place(form) {
+            let holds = match form {
+                WordForm::Immediate { id, .. } => word::has_tag(&mut self.builder, word, id),
+                // Every word is an `Any?`, and every word but 0 an `Any`.
+                _ if nullable => self.builder.ins().iconst(types::I8, 1),
+                _ => self.builder.ins().icmp_imm_s(IntCC::NotEqual, word, 0),
+            };
+            if !nullable || matches!(form, WordForm::Word) {
+                return Ok(Lowered::Scalar(holds));
+            }
+            let is_null = self.builder.ins().icmp_imm_s(IntCC::Equal, word, 0);
+            return Ok(Lowered::Scalar(self.builder.ins().bor(holds, is_null)));
+        }
+        let pass = self.builder.create_block();
+        let fail = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, types::I8);
+        if nullable {
+            // `null` is a value of every nullable type.
+            let test = self.builder.create_block();
+            self.builder.ins().brif(word, test, &[], pass, &[]);
+            self.builder.switch_to_block(test);
+        }
+        self.word_check(word, target, pass, fail)?;
+        self.builder.switch_to_block(pass);
+        let yes = self.builder.ins().iconst(types::I8, 1);
+        self.builder.ins().jump(done, &[yes.into()]);
+        self.builder.switch_to_block(fail);
+        let no = self.builder.ins().iconst(types::I8, 0);
+        self.builder.ins().jump(done, &[no.into()]);
+        self.builder.switch_to_block(done);
+        Ok(Lowered::Scalar(self.builder.block_params(done)[0]))
+    }
+
+    /// Takes one more reference to the object `word` refers to, in place, on a path taken only
+    /// when the word is a reference (D10 of `uniform-words`): the clone of a word held in a
+    /// variable.
+    pub(super) fn retain_word(&mut self, word: Value) {
+        let retain = self.builder.create_block();
+        let done = self.builder.create_block();
+        let reference = word::is_reference(&mut self.builder, word);
+        self.builder.ins().brif(reference, retain, &[], done, &[]);
+        self.builder.switch_to_block(retain);
+        crate::glue::retain_share(&mut self.builder, word);
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+    }
+}

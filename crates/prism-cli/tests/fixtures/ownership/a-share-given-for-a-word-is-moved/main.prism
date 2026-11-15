@@ -1,0 +1,12 @@
+// expect: E5001
+import /prism/core
+
+struct Todo { val id: Int }
+
+fun take(x: Any) {}
+
+fun f(t: Rc<Todo>) {
+    take(t.clone())
+    take(t)
+    println(t.id)
+}

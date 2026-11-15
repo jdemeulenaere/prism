@@ -626,11 +626,14 @@ impl TypeTable {
                     && self.marker_arguments_satisfy(id, arguments, |ty| self.is_copy(ty))
             }
             Type::Parameter(parameter) => parameter.bound == Some(TypeMarker::Copy),
+            // A word may hold an object, which a copy would have to count (D4 of
+            // `uniform-words`).
             Type::Fn { .. }
             | Type::String
             | Type::Heap(_)
             | Type::Rc(_)
             | Type::List(_)
+            | Type::Any
             | Type::Opaque(_) => false,
         }
     }
@@ -640,8 +643,9 @@ impl TypeTable {
     pub fn is_clone(&self, ty: &Type) -> bool {
         match ty {
             // A share is cloned by taking another share, whatever its contents (D1 of
-            // `shared-references`).
-            Type::String | Type::Rc(_) => true,
+            // `shared-references`), and a word by taking one when it holds an object (D4 of
+            // `uniform-words`).
+            Type::String | Type::Rc(_) | Type::Any => true,
             Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 self.marker(id).is_some()
@@ -650,6 +654,34 @@ impl TypeTable {
             // `Copy` implies `Clone`.
             Type::Parameter(parameter) => parameter.bound.is_some(),
             _ => self.is_copy(ty),
+        }
+    }
+
+    /// Whether values of `ty` have a word form (D5 of `uniform-words`): they convert to an
+    /// `Any`, and an `Any` is tested for them and cast to them. It is the form
+    /// [`Type::has_word_form`] reads from the type alone, except that a share whose contents
+    /// may carry loans has none ([`Self::carries_loans`]: a share of a function value, which
+    /// may borrow what it captured, or of a keeper): the type `Any` would hide those borrows
+    /// from the borrow checker, and an `Any` holds no borrow (D4).
+    pub fn has_word_form(&self, ty: &Type) -> bool {
+        ty.has_word_form() && !self.carries_loans(ty)
+    }
+
+    /// Whether a value of type `ty` may carry loans that outlive the statement creating it: a
+    /// reference, a function value (whose closure borrows its captures), a keeper struct
+    /// (`Composition`, `Modifier`, which hold the borrows of the calls that make them), or a
+    /// nullable, a `Heap<T>` or an `Rc<T>` of one. Other structs and enums never carry loans,
+    /// since their fields and payloads cannot be borrows and a capturing closure cannot be
+    /// stored in them. Neither does a value of a type parameter, nor a list, nor an `Any`.
+    /// The borrow checker tracks loans through exactly these types.
+    pub fn carries_loans(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Reference { .. } | Type::Fn { .. } => true,
+            Type::Struct { .. } => ty.contains_keeper(self),
+            Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+                self.carries_loans(inner)
+            }
+            _ => false,
         }
     }
 }
@@ -708,6 +740,10 @@ pub enum Type {
     },
     /// A type parameter of the enclosing generic declaration (`T` in `fun <T> id(x: T)`).
     Parameter(TypeParameter),
+    /// The built-in type `Any` (D4 of `uniform-words`): a value of any type that has a word
+    /// form, held as a word. `Any?` is its nullable, whose `null` is the word 0. It is never
+    /// `Copy` and always `Clone`, like an `Rc<T>`, and has no place inside it.
+    Any,
     /// Sentinel type for error recovery and downstream error suppression.
     Error,
 }
@@ -989,6 +1025,46 @@ impl Type {
         }
     }
 
+    /// Whether values of the type have a word form, as far as the type alone says (D5 of
+    /// `uniform-words`): the scalars, whose form follows their width (an immediate, or a box
+    /// for a 64-bit number), a share, which is already a reference to an object, `Any` itself,
+    /// and the nullable of one of these, whose `null` is the word 0. Strings, structs, enums,
+    /// lists, boxes, function values, `Unit`, references and type parameters get theirs from
+    /// the stage that makes them objects. The error type counts as having one, so an earlier
+    /// error is not reported again. [`TypeTable::has_word_form`] is the whole rule.
+    pub fn has_word_form(&self) -> bool {
+        match self {
+            Type::Int
+            | Type::Float
+            | Type::Bool
+            | Type::Char
+            | Type::Rc(_)
+            | Type::Any
+            | Type::Error => true,
+            Type::Nullable(inner) => inner.has_word_form(),
+            Type::String
+            | Type::Unit
+            | Type::Nothing
+            | Type::Reference { .. }
+            | Type::Heap(_)
+            | Type::List(_)
+            | Type::Struct { .. }
+            | Type::Enum { .. }
+            | Type::Opaque(_)
+            | Type::Fn { .. }
+            | Type::Parameter(_) => false,
+        }
+    }
+
+    /// Whether the type is `Any` or `Any?`: a word (D4 of `uniform-words`).
+    pub fn is_word(&self) -> bool {
+        match self {
+            Type::Any => true,
+            Type::Nullable(inner) => **inner == Type::Any,
+            _ => false,
+        }
+    }
+
     /// Whether the type is a function type or a nullable of one.
     pub fn is_function_value(&self) -> bool {
         match self {
@@ -1106,6 +1182,7 @@ impl fmt::Display for Type {
                 render_function(*is_compose, *receiver, params, kinds, ret, Type::to_string)
             ),
             Type::Parameter(parameter) => write!(f, "{}", parameter.name),
+            Type::Any => write!(f, "Any"),
             Type::Error => write!(f, "<error>"),
         }
     }
@@ -1188,6 +1265,71 @@ mod tests {
             params,
             ret: Box::new(ret),
         }
+    }
+
+    /// `uniform-words` D4 and D5: `Any` is `Clone` and never `Copy`, and which types have a
+    /// word form.
+    #[test]
+    fn any_is_clone_and_what_has_a_word_form() {
+        let types = TypeTable::default();
+        let nullable = |ty: Type| Type::Nullable(Box::new(ty));
+        assert_eq!(Type::Any.to_string(), "Any");
+        assert_eq!(nullable(Type::Any).to_string(), "Any?");
+        assert_eq!(Type::Any.qualified(), "Any");
+        assert_eq!(Type::Any.receiver_constructor(), "Any");
+        assert!(!types.is_copy(&Type::Any) && types.is_clone(&Type::Any));
+        assert!(!types.is_copy(&nullable(Type::Any)) && types.is_clone(&nullable(Type::Any)));
+        assert!(Type::Any.is_word() && nullable(Type::Any).is_word());
+        assert!(!Type::Int.is_word() && !nullable(Type::Int).is_word());
+        assert!(!reference(false, Type::Any).is_word());
+
+        let share = |ty: Type| Type::Rc(Box::new(ty));
+        for ty in [
+            Type::Int,
+            Type::Float,
+            Type::Bool,
+            Type::Char,
+            share(Type::String),
+            share(share(Type::Any)),
+            Type::Any,
+            nullable(Type::Float),
+            nullable(share(Type::Int)),
+        ] {
+            assert!(types.has_word_form(&ty), "{}", ty);
+        }
+        for ty in [
+            Type::String,
+            Type::Unit,
+            Type::Nothing,
+            Type::Heap(Box::new(Type::Int)),
+            Type::List(Box::new(Type::Int)),
+            reference(false, Type::Float),
+            function(Vec::new(), Type::Unit),
+            nullable(Type::String),
+            Type::Parameter(TypeParameter {
+                index: 0,
+                name: "T".to_string(),
+                bound: None,
+            }),
+        ] {
+            assert!(!types.has_word_form(&ty), "{}", ty);
+        }
+        // A share that may carry loans has no word form: an `Any` holds no borrow.
+        let callback = share(function(Vec::new(), Type::Unit));
+        assert!(callback.has_word_form());
+        assert!(types.carries_loans(&callback));
+        assert!(!types.has_word_form(&callback));
+        assert!(!types.has_word_form(&nullable(callback)));
+        assert!(!types.has_word_form(&share(Type::Heap(Box::new(function(
+            Vec::new(),
+            Type::Unit
+        ))))));
+        // A share of a struct or of a list never does: nothing stored there holds a borrow.
+        assert!(!types.carries_loans(&share(Type::List(Box::new(function(
+            Vec::new(),
+            Type::Unit
+        ))))));
+        assert!(!types.carries_loans(&Type::Any));
     }
 
     #[test]

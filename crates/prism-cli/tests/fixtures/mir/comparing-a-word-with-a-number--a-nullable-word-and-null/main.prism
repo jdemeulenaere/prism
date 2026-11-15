@@ -1,0 +1,4 @@
+// expect: ok
+// Two words that may be `null` are borrowed whole; a comparison with `null` reads whether the
+// word is 0 and calls nothing.
+fun f(x: Any, y: Any?): Boolean = x == y || y == null

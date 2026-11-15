@@ -1,0 +1,5 @@
+// expect: ok
+fun f(c: Char, n: Double?) {
+    val a: Any? = c
+    val b: Any? = n
+}

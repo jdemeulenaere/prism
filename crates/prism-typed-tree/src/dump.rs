@@ -310,7 +310,18 @@ impl Printer<'_> {
                 CoercionKind::WrapNullable => "coerce wrap nullable".to_string(),
                 CoercionKind::Diverge => "coerce diverge".to_string(),
                 CoercionKind::Subtype => "coerce subtype".to_string(),
+                CoercionKind::Box => "coerce box".to_string(),
+                CoercionKind::Unbox => "coerce unbox".to_string(),
+                CoercionKind::UnboxOrNull => "coerce unbox or null".to_string(),
             },
+            // The tested type is printed resolved, its nominal types qualified.
+            ExpressionKind::TypeTest {
+                target, negated, ..
+            } => format!(
+                "is {}{}",
+                if *negated { "not " } else { "" },
+                target.qualified()
+            ),
             ExpressionKind::FunctionReference(path) => format!("function {}", path),
             ExpressionKind::VariantConstructor {
                 enum_id,
@@ -488,7 +499,9 @@ impl Printer<'_> {
             }
             ExpressionKind::Borrow { place, .. } => self.expression(*place, depth, ""),
             ExpressionKind::SafeNavigation { chain, .. } => self.expression(*chain, depth, ""),
-            ExpressionKind::Coerce { value, .. } => self.expression(*value, depth, ""),
+            ExpressionKind::Coerce { value, .. } | ExpressionKind::TypeTest { value, .. } => {
+                self.expression(*value, depth, "")
+            }
             ExpressionKind::Call(call) => {
                 if let Callee::Value(callee) = &call.callee {
                     self.expression(*callee, depth, "callee");

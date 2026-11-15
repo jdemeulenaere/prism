@@ -1,0 +1,4 @@
+// expect: ok
+struct Holder : Clone { val value: Any?, val count: Int }
+
+fun twice(h: &Holder): Holder = h.clone()

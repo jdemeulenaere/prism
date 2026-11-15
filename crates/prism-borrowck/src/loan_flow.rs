@@ -424,10 +424,16 @@ impl<'a> LoanFlow<'a> {
                 .iter()
                 .flat_map(|capture| self.capture_items(state, capture))
                 .collect(),
-            // A template's result is a new string, holding no borrow of its parts.
+            // A template's result is a new string, holding no borrow of its parts. Neither
+            // does a word, nor what is read out of one: no type with a word form holds a
+            // borrow (D4 and D5 of `uniform-words`).
             Rvalue::Binary(..)
             | Rvalue::Bits(..)
             | Rvalue::Unary(..)
+            | Rvalue::Box(_)
+            | Rvalue::Unbox(_)
+            | Rvalue::UnboxOrNull(_)
+            | Rvalue::IsType(..)
             | Rvalue::Discriminant(_)
             | Rvalue::Aggregate(..)
             | Rvalue::Template(_) => Vec::new(),
@@ -637,6 +643,10 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Box(operand)
+        | Rvalue::Unbox(operand)
+        | Rvalue::UnboxOrNull(operand)
+        | Rvalue::IsType(operand, _)
         | Rvalue::WrapNullable(operand)
         | Rvalue::Subtype(operand)
         | Rvalue::Keep(operand) => vec![operand],

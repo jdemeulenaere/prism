@@ -507,6 +507,11 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 "   = help: rename the declaration; 'Rc(...)' always constructs a share\n",
             );
         }
+        TypeError::BuiltinNameDeclared { name, .. } if name == "Any" => {
+            out.push_str(
+                "   = help: rename the declaration; 'Any' is the built-in type of every value that has a word form\n",
+            );
+        }
         TypeError::BuiltinNameDeclared { name, .. } => {
             out.push_str(&format!(
                 "   = help: rename the declaration; '{}(...)' always constructs a box\n",

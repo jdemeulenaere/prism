@@ -1,0 +1,11 @@
+// expect: E4004
+fun describe(x: Any): Boolean = true
+
+fun each(f: (Char) -> Any) {}
+
+fun main() {
+    // A named function is given through its adapter, which converts.
+    each(describe)
+    val g: (Any) -> Boolean = describe
+    each(g)
+}

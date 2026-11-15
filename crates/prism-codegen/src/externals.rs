@@ -66,6 +66,8 @@ fn runtime_type(ty: &Type) -> Option<RuntimeType> {
         Type::Float => RuntimeType::F64,
         Type::Bool => RuntimeType::I8,
         Type::Char => RuntimeType::I32,
+        // A word is passed as a 64-bit integer: it may be no address (D4 of `uniform-words`).
+        ty if ty.is_word() => RuntimeType::I64,
         Type::Nullable(inner) if is_pointer(inner) => RuntimeType::Pointer,
         other if is_pointer(other) => RuntimeType::Pointer,
         _ => return None,

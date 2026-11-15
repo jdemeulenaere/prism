@@ -406,6 +406,12 @@ impl Printer<'_> {
             }
             Rvalue::WrapNullable(operand) => format!("wrap {}", self.operand(operand)),
             Rvalue::Subtype(operand) => format!("subtype {}", self.operand(operand)),
+            Rvalue::Box(operand) => format!("box {}", self.operand(operand)),
+            Rvalue::Unbox(operand) => format!("unbox {}", self.operand(operand)),
+            Rvalue::UnboxOrNull(operand) => format!("unbox or null {}", self.operand(operand)),
+            Rvalue::IsType(operand, ty) => {
+                format!("is {} {}", self.operand(operand), ty.qualified())
+            }
             Rvalue::Keep(operand) => format!("keep {}", self.operand(operand)),
             Rvalue::Closure { body, captures } => {
                 // An owned capture is an operand, `move _1` or `copy _2`; elaborated MIR prints

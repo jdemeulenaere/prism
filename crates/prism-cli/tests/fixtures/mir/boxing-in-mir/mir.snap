@@ -1,0 +1,43 @@
+module main
+fun main::show(_1: Any): Unit @4:1
+  local _0: Unit (return)
+  local _1 x: Any (argument)
+  bb0:
+    _0 = const () @4:18
+    drop _1 -> bb1 @4:1
+  bb1:
+    return @4:1
+fun main::f(_1: Double, _2: Rc<Todo>, _3: Double?): Unit @6:1
+  local _0: Unit (return)
+  local _1 d: Double (argument)
+  local _2 t: Rc<Todo> (argument)
+  local _3 n: Double? (argument)
+  local _4: Any (temporary)
+  local _5: Unit (temporary)
+  local _6: Any (temporary)
+  local _7: Unit (temporary)
+  local _8 a: Any? (user)
+  bb0:
+    storage_live _4 @7:10
+    _4 = box copy _1 @7:10
+    storage_live _5 @7:5
+    _5 = call main::show(move _4) -> bb1 @7:5
+  bb1:
+    storage_dead _5 @7:5
+    storage_dead _4 @7:5
+    storage_live _6 @8:10
+    _6 = box move _2 @8:10
+    storage_live _7 @8:5
+    _7 = call main::show(move _6) -> bb2 @8:5
+  bb2:
+    storage_dead _7 @8:5
+    storage_dead _6 @8:5
+    storage_live _8 @9:5
+    _8 = box copy _3 @9:19
+    _0 = const () @6:43
+    drop _8 -> bb3 @10:1
+  bb3:
+    storage_dead _8 @10:1
+    drop _2 -> bb4 @6:1
+  bb4:
+    return @6:1

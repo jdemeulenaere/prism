@@ -1554,3 +1554,30 @@ fn a_body_that_tests_its_argument_says_nothing() {
         abi.symbols
     );
 }
+
+/// Scenario "A signature over words in the ABI" (`uniform-words`): `Any` is a built-in type of
+/// the ABI, recorded by its name alone.
+#[test]
+fn a_signature_over_words_in_the_abi() {
+    let abi = extract("public fun describe(value: Any?): Any = value ?: false\n");
+    let symbol = &abi.symbols[0];
+    assert_eq!(
+        symbol.declaration_text().as_deref(),
+        Some("public fun describe(value: Any?): Any")
+    );
+    let ExportedSymbol::Function {
+        params,
+        return_type,
+        ..
+    } = symbol
+    else {
+        panic!("a function, found {:?}", symbol);
+    };
+    assert_eq!(
+        params[0].ty,
+        AbiType::Nullable(Box::new(AbiType::Prim(prism_abi::PrimKind::Any)))
+    );
+    assert_eq!(*return_type, AbiType::Prim(prism_abi::PrimKind::Any));
+    // Nothing of how a word is encoded is in the ABI: the type is its name.
+    assert_eq!(return_type.to_string(), "Any");
+}

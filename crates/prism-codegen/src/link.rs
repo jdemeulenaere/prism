@@ -372,10 +372,22 @@ impl Linker {
         builder.symbols(
             crate::externals::entry_points()
                 .map(|function| (function.name, function.address.as_ptr()))
-                .chain(std::iter::once((
-                    STACK_LIMIT_SYMBOL,
-                    std::ptr::addr_of!(STACK_LIMIT).cast::<u8>(),
-                ))),
+                .chain([
+                    (
+                        STACK_LIMIT_SYMBOL,
+                        std::ptr::addr_of!(STACK_LIMIT).cast::<u8>(),
+                    ),
+                    // The descriptors of boxes, whose addresses tests compare with (D3 of
+                    // `uniform-words`).
+                    (
+                        prism_runtime::LONG_DESCRIPTOR_SYMBOL,
+                        std::ptr::addr_of!(prism_runtime::LONG_DESCRIPTOR).cast::<u8>(),
+                    ),
+                    (
+                        prism_runtime::DOUBLE_DESCRIPTOR_SYMBOL,
+                        std::ptr::addr_of!(prism_runtime::DOUBLE_DESCRIPTOR).cast::<u8>(),
+                    ),
+                ]),
         );
         let resolved: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
         let lookup_resolved = Arc::clone(&resolved);

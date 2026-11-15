@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+fun main() {
+    val xs: List<Any> = listOf(true, false, 'a', 1.5, 7)
+    for (x in xs) println(x.hashCode())
+    val d: Any = 1.5
+    println(d.toString() + xs[0].toString() + xs[2].toString())
+    println("$d")
+}

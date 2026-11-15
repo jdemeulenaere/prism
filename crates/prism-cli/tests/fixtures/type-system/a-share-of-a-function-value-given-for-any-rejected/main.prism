@@ -1,0 +1,7 @@
+// expect: E4002
+// A share of a function value may hold what the function borrowed, and an `Any` holds no
+// borrow: such a share has no word form.
+fun f(n: &Int) {
+    val k = Rc({ n + 1 })
+    val a: Any = k
+}

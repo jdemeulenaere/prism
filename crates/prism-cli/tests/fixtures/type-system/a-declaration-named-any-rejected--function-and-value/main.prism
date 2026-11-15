@@ -1,0 +1,5 @@
+// expect: E4010
+// A function and a top-level value named like the built-in type would hide it too.
+fun Any(): Int = 1
+
+val Any: Int = 2

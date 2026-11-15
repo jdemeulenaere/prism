@@ -1,0 +1,5 @@
+// expect: ok
+// No import: `Any` is in scope like `Int`, as a field type, a parameter type and a nullable.
+struct Slot { val value: Any, var next: Any? }
+
+fun pick(a: Any, b: Any?): Any? = b ?: a.clone()

@@ -182,6 +182,13 @@ impl Instance<'_> {
                 }
             }
             Rvalue::Subtype(operand) => Rvalue::Subtype(self.operand(operand)),
+            Rvalue::Box(operand) => Rvalue::Box(self.operand(operand)),
+            Rvalue::Unbox(operand) => Rvalue::Unbox(self.operand(operand)),
+            Rvalue::UnboxOrNull(operand) => Rvalue::UnboxOrNull(self.operand(operand)),
+            // The tested type has the instance's type arguments (D8 of `uniform-words`).
+            Rvalue::IsType(operand, ty) => {
+                Rvalue::IsType(self.operand(operand), self.substitute(ty))
+            }
             Rvalue::Closure { body, captures } => Rvalue::Closure {
                 body: *body,
                 captures: captures

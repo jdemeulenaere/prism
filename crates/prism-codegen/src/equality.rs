@@ -220,7 +220,7 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     /// equality glue for boxed contents. Asked only of types whose weight is small.
     fn calls(&self, ty: &Type) -> Result<bool, BackendError> {
         match ty {
-            Type::String | Type::List(_) | Type::Fn { .. } => Ok(true),
+            Type::String | Type::List(_) | Type::Fn { .. } | Type::Any => Ok(true),
             Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => Ok(true),
             Type::Reference { inner, .. }
             | Type::Heap(inner)
@@ -666,6 +666,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 let left = self.read(left.scalar()?, 0, inner);
                 let right = self.read(right.scalar()?, 0, inner);
                 self.part(inner, left, right)?;
+            }
+            // Two words compare in the runtime, which reads what they hold; `null` is the word
+            // 0, compared like any other (D11 of `uniform-words`).
+            ty if ty.is_word() => {
+                let id = self.context.runtime_function(crate::word::EQUALS)?;
+                self.call(id, &[left.scalar()?, right.scalar()?])?;
             }
             Type::Nullable(inner) if is_pointer(inner) => {
                 let (left, right) = (left.scalar()?, right.scalar()?);

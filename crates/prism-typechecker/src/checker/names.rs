@@ -119,6 +119,7 @@ impl TypeChecker {
                     "String" => return Type::String,
                     "Unit" => return Type::Unit,
                     "Nothing" => return Type::Nothing,
+                    "Any" => return Type::Any,
                     "Heap" => {
                         return match type_args.as_slice() {
                             [inner] => Type::Heap(Box::new(self.lower_type(inner))),
@@ -804,7 +805,16 @@ fn this_member(member: &str, span: Span) -> Expr {
 fn is_primitive_name(name: &str) -> bool {
     matches!(
         name,
-        "Int" | "Float" | "Double" | "Bool" | "Boolean" | "Char" | "String" | "Unit" | "Nothing"
+        "Int"
+            | "Float"
+            | "Double"
+            | "Bool"
+            | "Boolean"
+            | "Char"
+            | "String"
+            | "Unit"
+            | "Nothing"
+            | "Any"
     )
 }
 
@@ -819,7 +829,8 @@ pub(crate) fn is_built_in_type(ty: &Type) -> bool {
         | Type::String
         | Type::Unit
         | Type::List(_)
-        | Type::Heap(_) => true,
+        | Type::Heap(_)
+        | Type::Any => true,
         Type::Struct { id, .. } => *id == NominalId::builtin_range(),
         _ => false,
     }

@@ -1,0 +1,4 @@
+// expect: ok
+struct Slot { val value: Any, var next: Any? }
+
+fun keep(s: Slot) {}
