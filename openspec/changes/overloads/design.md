@@ -278,6 +278,60 @@ D19 is the plan. Group 3 is where `E4010` is narrowed; between groups 3 and 4 a 
 
 Entries worth adding to `docs/decision-log.md`, for the orchestrator: a function's symbol holds its parameter types only when its name is overloaded (hard to reverse once ahead-of-time symbols and saved compositions exist); an argument whose candidates disagree is typed without its expected type (it changes what users write, in the cases D4 names).
 
+## As implemented (2026-11-15)
+
+Where the code departs from the decisions above, and what was measured.
+
+### Departures
+
+- **D2: the set is beside the binding, not a `SymbolKind`.** The first function of a name is its binding, as for a name declared once, and the others are in `ScopeStack::more_functions`; an import level keeps every function a file gives under a name. `ScopeStack::overloaded` holds the names with several callables over every level, and one test of it, which hashes nothing while it is empty, is all a call of any other name pays. *Rejected:* `SymbolKind::Overloads`, which every exhaustive match on `SymbolKind` would have had to learn. Extensions have the same shape: `ExtensionsOfName` keeps several per file and context, `TypeChecker::overloaded_extensions` holds the receivers and names with several over every layer, and `ExtensionLookup::Overloaded` sends their calls to `overloads::choose_extension`.
+- **D3 and task 4.1: a second binder.** `overloads::bind_arguments` binds a call's shape to a candidate without checking; `check_call_arguments_with` is untouched, so that no message of a name declared once could change. `a_call_binds_among_overloads_as_it_binds_alone` holds the two to the same answers over 144 pairs of signature and call. Merging them is in `ROADMAP.md`.
+- **D4: the candidates narrow as the arguments are checked.** The design computed the candidates of the call's shape once and looked for a type they all agree on. The implementation drops, after each argument typed alone, the candidates its type does not fit, so the agreed road looks at the candidates left: in `Icon(Icons.Default.Info, contentDescription = null)` the second argument is checked against the one candidate the first left, and `log(1, missing)` reports `missing` once, against `String`. The order stays the source's, and the cost the same (one type test per candidate and alone argument). *Compile time:* the candidates are listed again from the scopes after each argument instead of being cloned per call; once one is left its parameter types are kept and nothing is listed again.
+- **D4: one candidate of the call's shape.** It is called by the path of a name declared once, as designed. What that path then refuses (an argument's type, a binding error) is turned into the error that lists the overloads (`E4004`, D16), on the error path, so that `area("x")` lists `area(Double)` and `area(Double, Double)` as the scenario asks.
+- **D5: generic candidates by shape.** `has_shape` looks through references on both sides, through a nullable pattern, and into `List`, `Heap`, `Rc`, struct and enum arguments; a function type is accepted by its parameter count. Explicit type arguments filter by their number only.
+- **D7.** The lambda's parameter types are compared after replacing the type parameters that an extension's receiver fixes; type parameters fixed only by other arguments leave the call ambiguous (`E4041`).
+- **D8.** Five levels (see Reconciliation). A level that binds the name to a value or an enum ends the list of candidates.
+- **D9: an operator use chooses among the functions declared `operator` only.** A function of the convention's name that is not marked is no candidate of `a * b`, and is one of `a.times(b)`. With one operator function among them the use calls it; with none it is the `E4002` that says to mark one.
+- **D10.** An overloaded name is selected by its expected function type where it is checked against one; passed to a reference parameter of function type it is `E4041`.
+- **D13: a function named like a struct of its file always carries its parameter types**, because the constructor's path `<module>::<Struct>` names the generators of the field defaults (`#default(field)`), which a function's own (`#default(parameter)`) would collide with. An importer knows it from the exported struct, so a function that other files see must not share its name with a private struct (`E4010`, `MoreVisibleThanStruct`).
+- **D14: the pairing is by contract.** The linker pairs `m::step` with `m::step(Int)` when the new symbol has no code yet, the old one is no longer defined by the reload and their slot contracts (parameter and result fingerprints) are equal. A name that goes back to one declaration after its plain symbol already had code in the session repoints that slot and says nothing.
+- **Hot reload and state.** A composable whose name becomes overloaded gets new group keys once, at that reload, and its state is reset there; the reloads after it keep it (`hot-reload/a-name-that-becomes-overloaded--a-composable-s-state-is-reset-once`). One more consequence of D13 to know: while a composable's name *is* overloaded, editing its parameter types renames it again, so its state is reset at each such edit, where a composable of a name declared once keeps its state when its parameter list changes.
+- **`E1009`.** The package index no longer reports two files declaring functions of one name, or extensions of one name, receiver and context: an outline holds no parameter type, so equal parameter types are found where a call fits both (`E4012`). An extension function and an extension property of one name in two files are found the same way.
+- **Not done:** the integer literal's road (`numeric-tower` has not landed); overloads of the members that member files declare on built-in types; `invoke` operators overloaded on their parameters are resolved as any extension, with no fixture.
+- **Commits.** Groups 3 and 4 are one commit: between them a call of a set with several shape candidates would have been rejected, and the corpus could not have been kept green without writing the intermediate rule's fixtures.
+
+### How often an argument typed alone needs its type (D4)
+
+The six Kotlin samples of the user-code study (`docs/design/studies/user-code-samples/*.kt`, 1,269 lines) call names that Compose or the Kotlin library overloads about 110 times: `Text` 39, `padding` 15, `Icon` 5, `IconButton` 5, `listOf` 4, `TopAppBar`, `Scaffold`, `Button` 4 each, `items` 3, `OutlinedTextField` 3, and a dozen others. Their arguments are string literals and templates, names and field paths, `N.dp`, `MaterialTheme` values, `Icons` values and lambdas. None is a call that needs its expected type (`emptyList()`, a payload-free generic variant) where the overloads disagree, so none would be `E4013`. The shapes are fixtures: `execution/compose-s-overload-shapes` and `execution/compose-s-overload-shapes--text-items-and-icons`.
+
+`items(emptyList())` is not a cost of overloading: with `items(items: List<T>, …)` declared alone, one-pass inference already cannot solve `T` from the argument (`surface.md` §2). The cases overloading adds are a non-generic parameter that would have given the argument its type, beside an overload that gives it another (`take(Option.None)`), and the one-element form of a `vararg` family whose element is a generic call or a lambda (`mapOf("k" to { … })` beside `mapOf(vararg pairs)`).
+
+*Using the common shape of the candidates' parameter types as the expected type* does not help the first kind (`Option<Int>` and `Int` share nothing), and would help the second (both candidates give `Pair<K, V>`), at the price of an expected type with holes, which the inference has no notion of (`Unknowns::match_exact` takes whole types). It was not built: the narrowing above removes the common cases at no cost, and the library can avoid the second kind by declaring only the `vararg` form (a Kotlin one-element overload exists to avoid an array on the JVM). Both are in `ROADMAP.md`, with the count to take in the blind porting test.
+
+### Measurements
+
+Release build, the reference machine under load from other agents' builds (load average 9 to 30), best of at least five runs per program; the `type` stage in ms at 256, 1,024 and 4,096.
+
+| Shape | Before group 3 (two runs) | After |
+|---|---|---|
+| `many-functions` | 0.9, 3.0, 13.8 and 0.8, 3.1, 13.3 | 0.9, 3.3, 13.8 |
+| `generic-call-sites` | 0.6, 2.2, 8.4 and 0.6, 2.1, 8.5 | 0.6, 2.1, 8.5 |
+| `operator-uses` | 11.0, 44.2, 185.9 and 10.8, 43.8, 189.7 | 9.9, 40.0, 175.1 |
+| `ui-calls` | 4.5, 17.3, 71.4 and 5.0, 18.5, 73.2 | 4.6, 17.6, 74.7 |
+| `context-overloads` | 3.9, 19.3, 116.5 | 3.9, 19.3, 121.6 and 3.9, 18.0, 114.5 |
+
+Programs with no overloads are within the noise of two runs. `operator-uses` is about 7% faster: a call of the file's own extension no longer looks the extension up again when no declaration of the file waits for inference. `context-overloads`, whose extensions share a receiver and a name, grows faster than its size before and after (x5 to x6 per x4), which is not this change's; the first measurement found this change making it quadratic (4.6, 34.4, 577.8), from a pass over every pair of extension and context, removed.
+
+| New shape | `type` in ms | Growth |
+|---|---|---|
+| `overload-sets` (256, 1,024, 4,096 calls of a name with 16 overloads) | 2.8, 10.7, 43.0 | x3.92 per x4 |
+| `overload-lambdas` (calls nested in trailing lambdas, a quarter chosen by the lambda's result) | 3.7, 14.7, 60.8 | x4.03 per x4 |
+| `overload-widths` (1,024 calls of a name with 16, 64, 256 overloads) | 11.5, 29.4, 101.6 | x2.97 per x4 |
+
+The whole suite under `PRISM_ASSERT_TIMING=1`, on the same loaded machine: the three new shapes at x4.00, x3.98 and x3.24 per x4; five other shapes (`composable-lambdas`, `library-state-uses`, `durable-arguments`, `kept-callbacks`, `kotlin-spellings`) failed in the full run, on stages this change does not touch among others (`lex` x9.8, `clif` x30.5), and passed when run again alone.
+
+An overloaded call with 16 candidates costs about 10 µs in the type checker, three times a call of `many-functions`. Each argument is checked once: the debug counter of `overloads::counted` panics otherwise, over the fixture corpus and the tests of `crates/prism-typechecker/tests/overload_tests.rs`.
+
 ## Open Questions
 
 - Whether a function may share its name with an enum or a `val` (Kotlin allows a property and a function of one name): for `classes`, with companion objects.

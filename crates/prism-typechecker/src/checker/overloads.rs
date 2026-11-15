@@ -41,7 +41,13 @@ const LISTED_CANDIDATES: usize = 4;
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Source<'a> {
     Name(&'a str),
-    Extension { reached: &'a Type, name: &'a str },
+    /// The extensions `name` of the type `reached`; only those declared `operator` for an
+    /// operator use (`operators`), which no other function serves.
+    Extension {
+        reached: &'a Type,
+        name: &'a str,
+        operators: bool,
+    },
 }
 
 impl Source<'_> {
@@ -49,7 +55,7 @@ impl Source<'_> {
     fn display(&self) -> String {
         match self {
             Source::Name(name) => name.to_string(),
-            Source::Extension { reached, name } => format!("{}.{}", reached, name),
+            Source::Extension { reached, name, .. } => format!("{}.{}", reached, name),
         }
     }
 
@@ -386,7 +392,11 @@ impl TypeChecker {
                     })
                 })
                 .collect(),
-            Source::Extension { reached, name } => {
+            Source::Extension {
+                reached,
+                name,
+                operators,
+            } => {
                 let key = (ReceiverKey::of(reached), name.to_string());
                 let mut found = Vec::new();
                 for (level, extensions, own) in self.extension_layers(&key) {
@@ -394,7 +404,10 @@ impl TypeChecker {
                     if chosen.is_empty() {
                         break;
                     }
-                    found.extend(chosen.iter().map(|(module, extension)| Candidate {
+                    let served = chosen
+                        .iter()
+                        .filter(|(_, extension)| !*operators || extension.is_operator);
+                    found.extend(served.map(|(module, extension)| Candidate {
                         level,
                         module: module.as_str(),
                         symbol: Cow::Borrowed(&extension.symbol),
@@ -1242,9 +1255,27 @@ impl TypeChecker {
         if !matches!(lookup, ExtensionLookup::Overloaded) {
             return Ok((lookup, None));
         }
-        let source = Source::Extension { reached, name };
+        let source = Source::Extension {
+            reached,
+            name,
+            operators: operator,
+        };
         match self.resolve_overload(&source, type_arguments, args, operator, span) {
-            Resolution::NotOverloaded => Ok((ExtensionLookup::None, None)),
+            // One operator function among functions of the name that are not: it is the
+            // one an operator use means. None: the caller says that they are not marked.
+            Resolution::NotOverloaded => {
+                let lookup = match self.candidates(&source).as_slice() {
+                    [Candidate {
+                        extension: Some((extension, own)),
+                        ..
+                    }] => ExtensionLookup::Found {
+                        extension: Box::new((*extension).clone()),
+                        own: *own,
+                    },
+                    _ => ExtensionLookup::None,
+                };
+                Ok((lookup, None))
+            }
             Resolution::Failed(children) => Err(children),
             Resolution::Chosen(call) => match self.chosen_candidate(&source, call.index) {
                 Chosen::Extension { extension, own } => {
@@ -1276,11 +1307,15 @@ impl TypeChecker {
         name: &str,
         parameters: &[Type],
     ) -> Option<Extension> {
-        self.candidates(&Source::Extension { reached, name })
-            .into_iter()
-            .find(|candidate| !candidate.other_receiver && candidate.parts().0 == parameters)
-            .and_then(|candidate| candidate.extension)
-            .map(|(extension, _)| extension.clone())
+        self.candidates(&Source::Extension {
+            reached,
+            name,
+            operators: true,
+        })
+        .into_iter()
+        .find(|candidate| !candidate.other_receiver && candidate.parts().0 == parameters)
+        .and_then(|candidate| candidate.extension)
+        .map(|(extension, _)| extension.clone())
     }
 
     /// The function a read of the overloaded name `name` as a value means (D10 of

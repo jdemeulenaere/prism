@@ -47,15 +47,15 @@ A file MAY declare several functions of one name when their parameter types diff
 - **THEN** the type checker emits `E4010` for the second declaration
 
 ### Requirement: A Struct's Constructor Is an Overload of Its Name
-A function MAY share its name with a struct of its file: a call of the name MUST choose among the struct's constructor, whose parameters are its fields with their defaults, and those functions. A function whose parameter types are the fields' types MUST be `E4010`. The name in a type position and as a companion value MUST mean what it means without the functions.
+A function MAY share its name with a struct of its file: a call of the name MUST choose among the struct's constructor, whose parameters are its fields with their defaults, and those functions. A function whose parameter types are the fields' types, or that other files see when the struct is private, MUST be `E4010`. The name in a type position and as a companion value MUST mean what it means without the functions.
 
 #### Scenario: A constructor among functions
 - **WHEN** `struct Color : Copy { val value: Int }`, `fun Color(red: Int, green: Int, blue: Int): Color = Color(red * 65536 + green * 256 + blue)` and `fun f(): Int = Color(255).value + Color(1, 2, 3).value` are checked
 - **THEN** the file typechecks, the call with one argument building the struct, also inside the function, and the call with three calling it
 
 #### Scenario: A function with the constructor's parameter types
-- **WHEN** with that struct, a file declares `fun Color(code: Int): Color = Color(code)`
-- **THEN** the type checker emits `E4010` for the function
+- **WHEN** with that struct, a file declares `fun Color(code: Int): Color = Color(code)`, or declares `public fun Color(red: Int, green: Int, blue: Int): Int = red` beside the private struct
+- **THEN** the type checker emits `E4010` for the function in each, and no other error
 
 ### Requirement: Calls Choose by Shape, Then by Types
 A call of an overloaded name MUST keep the candidates that accept its shape (the number of positional arguments, each argument name, a trailing lambda for a last parameter of function type, every parameter without a default filled, the number of type arguments), then those whose parameter types accept its arguments as any call accepts an argument. When none is left the call MUST be `E4004`, listing up to four candidates with what each refuses.
@@ -84,7 +84,7 @@ Among the candidates that accept a call, the one whose parameter types are each 
 - **THEN** it prints `2` and `1`
 
 ### Requirement: Each Argument Is Checked Once
-Whatever the number of candidates, each argument expression MUST be checked once: against the parameter type that every candidate accepting the call's shape gives it, when they agree; otherwise alone, with no expected type, then fitted to the chosen parameter; a lambda and `null` after the choice. An error inside an argument MUST be reported once. An argument checked alone that needs its expected type MUST be `E4013`, with help naming the type argument to write.
+Each argument expression MUST be checked once, whatever the number of candidates: against the parameter type that the candidates left (those of the call's shape that accept the arguments before it) agree on; otherwise alone, with no expected type, then fitted to the chosen parameter; a lambda and `null` after the choice. An error inside an argument MUST be reported once. An argument checked alone that needs its expected type MUST be `E4013`, with help saying what to write.
 
 #### Scenario: An error in an argument is reported once
 - **WHEN** `fun log(x: Int, tag: String): Int = 1` and `fun log(x: Double, tag: String): Int = 2` are declared and `fun f(): Int = log(1, missing)` is checked

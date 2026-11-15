@@ -109,6 +109,7 @@ impl TypeChecker {
             self.find_extension_through_indirection(receiver_ty.clone(), use_.name, &mut layers);
         // Operator functions overloaded on their operands: the operands choose, as the
         // arguments of the call the operator spells (D9 of `overloads`).
+        let several = matches!(lookup, ExtensionLookup::Overloaded);
         let (lookup, overloaded) = match self.choose_extension(
             lookup,
             &reached,
@@ -129,6 +130,8 @@ impl TypeChecker {
         };
         let (extension, own) = match lookup {
             ExtensionLookup::Overloaded => return Err(OperatorMiss::Missing),
+            // Several functions of the name, none of them declared `operator`.
+            ExtensionLookup::None if several => return Err(OperatorMiss::Unmarked),
             ExtensionLookup::None | ExtensionLookup::MissingContext(_) => {
                 return Err(OperatorMiss::Missing)
             }
@@ -181,6 +184,7 @@ impl TypeChecker {
             let source = super::overloads::Source::Extension {
                 reached: &reached,
                 name: use_.name,
+                operators: true,
             };
             self.finish_overloaded_call(&source, &overloaded, &[], use_.args, true, use_.span);
         }
@@ -701,6 +705,8 @@ impl TypeChecker {
                 self.preinfer(&argument.value, node, is_place);
             }
             match self.choose_extension(lookup, &reached, name, &[], args, true, span) {
+                // Several functions of the name, none of them declared `operator`.
+                Ok((ExtensionLookup::None, _)) => return Err(Some(OperatorMiss::Unmarked)),
                 Ok((lookup, call)) => {
                     overloaded = call;
                     lookup
@@ -815,6 +821,7 @@ impl TypeChecker {
             let source = super::overloads::Source::Extension {
                 reached: &reached,
                 name,
+                operators: true,
             };
             self.finish_overloaded_call(&source, &call, &[], args, true, span);
         }

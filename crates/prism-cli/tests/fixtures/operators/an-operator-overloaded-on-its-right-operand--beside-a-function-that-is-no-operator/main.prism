@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+struct Offset : Copy { val x: Int }
+operator fun Offset.times(k: Int): Offset = Offset(x * k)
+fun Offset.times(o: Offset): Int = x * o.x
+operator fun Offset.plus(o: Offset): Offset = Offset(x + o.x)
+operator fun Offset.plus(k: Int): Offset = Offset(x + k)
+fun main() {
+    var a = Offset(3)
+    // Only the function declared `operator` serves `*`; a call by name chooses among both.
+    println((a * 2).x)
+    println(a.times(a))
+    // A compound assignment chooses its operator function by its operand.
+    a += 4
+    a += Offset(10)
+    println(a.x)
+}

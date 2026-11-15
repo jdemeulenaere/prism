@@ -324,6 +324,7 @@ impl TypeChecker {
             let source = super::overloads::Source::Extension {
                 reached: &reached,
                 name: &name,
+                operators: false,
             };
             self.finish_overloaded_call(&source, &call, type_arguments, args, false, span);
         }

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Symbols of Overloaded Functions
-A function whose name is declared once in its file MUST keep the symbol `m::name`. The functions of a name declared several times MUST be named `m::name(P1, P2)`, their parameter types written as the ABI writes them and a `vararg` parameter as `vararg E`; slots, default generators, closures and restart functions derive from that symbol. An exported function's symbol MUST depend only on the exported functions of its name, a private one's on every function of its name in the file.
+A function whose name is declared once in its file MUST keep the symbol `m::name`. The functions of a name declared several times, and a function named like a struct of its file, MUST be named `m::name(P1, P2)`, a `vararg` parameter written `vararg E`; slots, default generators, closures and restart functions derive from that symbol. An exported function's symbol MUST depend only on the exported declarations of its name, a private one's on every one of its file.
 
 #### Scenario: Symbols of two overloads
 - **WHEN** `prism dump-clif` runs on a file `main.prism` declaring `fun area(r: Double): Double = r`, `fun area(w: Double, h: Double = 1.0): Double = w * h`, `fun one(): Int = 1` and `fun main() { println(area(2.0) + area(2.0, 3.0)) }`

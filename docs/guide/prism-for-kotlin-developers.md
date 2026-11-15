@@ -69,7 +69,7 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 ## 6. Generics
 
-- When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`.
+- When the compiler asks for a type argument, write it: `buildList<String> { … }`, `emptyList<Post>()`. It asks more often than Kotlin for an argument of an overloaded function, when the overloads give that argument different types.
 - `out` and `in` are for declarations (`interface Source<out T>`). At a use (`MutableList<out T>`), add a type parameter or write `*`.
 
 ## 7. Using a Rust crate
@@ -97,6 +97,7 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 - `Int` has 32 bits and wraps; `Long`, `Float` and `Double` exist, with `1L` and `1f`.
 - A top-level declaration is private to its file unless you mark it: `internal` for the whole project, `public` across packages. A class's members are as visible as the class, as in Kotlin.
 - Smart casts follow Kotlin's rules, and also reach a `val` property of a class of another module. Three cases ask for a second test or a `val` where Kotlin does not: a `var` that a lambda assigns is never smart cast, even before the lambda is created; what a `do`/`while` body learns does not hold after the loop; and `x == y` with a non-null `y` does not make `x` non-null. A smart cast that cannot be made is reported where the variable is read as non-null, which includes `val t = s`: `t` takes the non-null type.
+- Functions, extensions and constructors overload on their parameter types, and the most specific one is called, as in Kotlin; a lambda's parameters may write their types (`{ x: Int -> x + 1 }`).
 - Strings, generics and constructors behave as in Kotlin, except that a property read before it is initialized throws `UninitializedPropertyAccessException` where Kotlin would give `null`.
 - `==` compares contents and `===` identity, except that `===` means `==` for a data class whose properties are all `val`.
 - Errors are Kotlin's exceptions. One that nothing catches in an event handler or a composable is reported, and the app keeps running.
