@@ -39,22 +39,59 @@
 //!   session prints how many of its frames ran on an efficiency core, which says which machine
 //!   it met.
 //!
-//! Where the platform counts them, a session also prints the instructions of its median frame,
-//! which are the same within a thousandth whatever the machine does: compare those across a
-//! change before believing a time.
+//! # The frames' work: instructions and allocations against their record
 //!
-//! # Targets
+//! The timed targets below say whether a frame fits its budget, and the budgets leave a
+//! margin of two to five: a frame that became twice as heavy still meets them. Measured in
+//! the review of `frame-measurement`: with 0.3 ms of work added to every recomposition, which
+//! took the toggle's processor time from 0.2 or 0.3 ms to 0.63 ms at the 99th percentile, no
+//! timed target was missed, and with one more allocation in every frame that composes, none
+//! was even undecided. What does not depend on the machine is what the frame runs. So each
+//! session has a **record** ([`Record`]): the instructions of its median frame and the
+//! allocations of its median frame, as measured on the reference machine when they last
+//! changed. They are the benchmark's first targets, and the ones that say whether a change
+//! made a frame heavier:
 //!
-//! A target compares a figure with its bound through the runs' spread: with ten runs, the
-//! second smallest and the second largest run bracket the figure 98 times in 100. A target is
-//! **met** when the second largest run is under the bound, **missed** when the second smallest
-//! is not, and **undecided** when the bound lies between them, which is printed and fails
-//! nothing: the runs do not say on which side the figure is. Fewer than six runs bracket
-//! nothing with that confidence, so they miss no target. Allocation counts are exact, and
-//! must hold in every run. With `PRISM_ASSERT_TIMING=1` the test fails on a missed target:
+//! - **Instructions**: the median over the runs of each run's median `frame instructions`
+//!   must be within 2 % of the record ([`INSTRUCTIONS_TOLERANCE`]), heavier or lighter. The
+//!   figure moves by 0.02 % between runs and between an idle and a loaded machine, so there
+//!   is no spread to judge through: it is met or missed, with one run as with ten. They are
+//!   judged where they are the record's (macOS on Apple silicon); a virtual machine, which
+//!   counts none, judges none, and a machine that should count them and does not misses.
+//! - **Allocations**: the median frame's allocations must equal the record in every run.
+//!
+//! A miss is not noise. Heavier: find what the change added, and either remove it or record
+//! the new count in the commit that explains it. Lighter: record the new count, so that the
+//! bound follows the frames down. Since a record moves only when someone writes it, changes
+//! too small to miss one cannot add up beyond the tolerance unseen. `PRISM_FRAME_RUNS=1`
+//! judges these targets in half a minute. What they do not see is time without instructions
+//! (cache misses), which the processor-time targets see at their bounds.
+//!
+//! # Timed targets
+//!
+//! A timed target compares a figure with its bound through the runs' spread: with ten runs,
+//! the second smallest and the second largest run bracket the figure 98 times in 100. A target
+//! is **met** when the second largest run is under the bound, **missed** when the second
+//! smallest is not, and **undecided** when the bound lies between them, which is printed and
+//! fails nothing: the runs do not say on which side the figure is. Fewer than six runs bracket
+//! nothing with that confidence, so they miss no timed target.
+//!
+//! The spread shows a load that comes and goes, not one that lasts: when other processes keep
+//! the cores busy for the whole benchmark, every wall-clock run waits for them and the runs
+//! agree on the machine. So the benchmark measures the share of the cores' time that other
+//! processes used during its runs ([`ProcessorTime`]), and above a third ([`BUSY`]) a
+//! **wall-clock** figure over its bound (a frame's or a stage's time, the first frame) is
+//! undecided, the machine having been busy. The thread's processor time is judged at any
+//! load. The runs that time the first frame take turns with the sessions, two without the
+//! build cache and two with it after each round.
+//!
+//! Allocation counts are exact, and must hold in every run, whatever the number of runs.
+//! With `PRISM_ASSERT_TIMING=1` the test fails on a missed target:
 //!
 //! | App and action | Measure | Target |
 //! |---|---|---|
+//! | every session | `frame instructions` median | within 2 % of its record |
+//! | every session | allocations of the median frame | its record, in every run |
 //! | counter, `click button 1` then `frame` | `frame` median, p99 | under 1 ms, under 2 ms |
 //! | `large.prism`, `click checkbox 2` then `frame` | `recomposition` median | under 1 ms |
 //! | the same | `frame cpu on performance cores` p99 | under 1 ms |
@@ -86,7 +123,9 @@ use std::process::Command;
 
 /// How many times each session runs, unless `PRISM_FRAME_RUNS` says otherwise.
 const RUNS: usize = 10;
-const FIRST_FRAME_RUNS: usize = 20;
+/// How many times each round of the sessions starts the todo app without the build cache, and
+/// with it: twenty runs of each in ten rounds.
+const FIRST_FRAMES_PER_ROUND: usize = 2;
 
 /// The `layout` median of the resize session with the native layout pass, in milliseconds, on
 /// the M4 Pro that measured `layout-primitive`'s baseline (D18).
@@ -95,6 +134,57 @@ const NATIVE_RESIZE_LAYOUT: f64 = 0.177;
 /// The `layout` median of the resize session with the policies in Prism and the layout
 /// modifiers native, in milliseconds, on the same machine, before `layout-in-prism` (D9).
 const POLICIES_RESIZE_LAYOUT: f64 = 0.528;
+
+/// How far the instructions of a session's median frame may be from its record, either way.
+///
+/// The figure is the median over the runs of each run's median frame. Over ten runs it moved
+/// by 0.005 % on a quiet machine (3,852,082 to 3,852,268 for the toggle) and its median by
+/// 0.03 % over five benchmark runs from a quiet machine to one whose cores were all busy
+/// (3,852,081 to 3,853,228). A paced session, which shares the record of its back-to-back
+/// one, read 0.15 to 0.66 % over it: the two readings of the counters around each pause, and
+/// what the kernel does on the thread's account when it wakes on a busy machine. So 2 % is a
+/// hundred times what the machine does to a back-to-back figure and three times the most a
+/// paced one read: a miss is a change of the frames' work. It is also the most the frames
+/// can drift from a record without a miss, however small the steps.
+const INSTRUCTIONS_TOLERANCE: f64 = 0.02;
+
+/// What the median frame of a session costs: recorded on the reference machine of
+/// `docs/north-star.md` (an M4 Pro, macOS 27.0, release build) at the commit that last moved
+/// one of them, and written again, with the reason, by any change that moves one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Record {
+    /// The instructions the program thread runs over the median frame.
+    instructions: u64,
+    /// The allocations of the median frame.
+    allocations: u64,
+}
+
+/// The records, as of `frame-measurement`'s archive (2026-11-15): measured at `39727e5c`, and
+/// within 0.03 % of what the archived branch runs.
+const COUNTER_CLICK: Record = Record {
+    instructions: 74_843,
+    allocations: 4,
+};
+const TODO_TOGGLE: Record = Record {
+    instructions: 3_852_152,
+    allocations: 4,
+};
+const TODO_TYPING: Record = Record {
+    instructions: 6_681_282,
+    allocations: 4,
+};
+const COUNTER_EMPTY_CLICK: Record = Record {
+    instructions: 9_815,
+    allocations: 0,
+};
+const TODO_EMPTY_CLICK: Record = Record {
+    instructions: 1_491_701,
+    allocations: 0,
+};
+const TODO_RESIZE: Record = Record {
+    instructions: 17_558_308,
+    allocations: 0,
+};
 
 /// The `examples/` workspace.
 fn examples() -> PathBuf {
@@ -275,6 +365,9 @@ enum Verdict {
     Missed,
     /// The bound lies within the runs that bracket the figure.
     Undecided,
+    /// The runs are over the bound of a wall-clock target, on a machine that other processes
+    /// kept busy ([`BUSY`]): they waited for cores, and say nothing of the program.
+    Busy,
 }
 
 impl Verdict {
@@ -304,28 +397,135 @@ impl Verdict {
             Verdict::Met => "met",
             Verdict::Missed => "MISSED",
             Verdict::Undecided => "UNDECIDED: the bound lies within the runs' spread",
+            Verdict::Busy => {
+                "UNDECIDED: over the bound in the runs, on a machine that other processes kept \
+                 busy"
+            }
+        }
+    }
+
+    /// The verdict of a wall-clock figure: a miss is one only on a machine that was not busy.
+    fn of_wall_clock(self, machine: &Machine) -> Verdict {
+        if self == Verdict::Missed && machine.busy() {
+            Verdict::Busy
+        } else {
+            self
         }
     }
 }
 
-/// A session: an app and a script, and the reports of its runs.
+/// A session: an app and a script, what its median frame is recorded to cost, and the reports
+/// of its runs.
 struct Session {
     title: &'static str,
+    /// The session's name in its targets.
+    name: &'static str,
     entry: &'static str,
-    script: PathBuf,
+    /// The script's file name and its text.
+    script: (&'static str, String),
+    record: Record,
     reports: Vec<Report>,
 }
 
-impl Session {
-    fn new(title: &'static str, entry: &'static str, script: PathBuf) -> Session {
-        Session {
-            title,
-            entry,
-            script,
-            reports: Vec::new(),
-        }
-    }
+const COUNTER: &str = "apps/counter/main.prism";
+const LARGE: &str = "apps/todo/large.prism";
 
+/// The sessions, in the order [`targets`] takes them.
+///
+/// The back-to-back and resize sessions of the todo app run 300 frames, so that a run's 99th
+/// percentile is its fourth slowest frame, the first composition aside; a paced run's 100
+/// frames take ten seconds, and its 99th percentile is its slowest frame but the first. A
+/// paced session runs its back-to-back one's frames, and shares its record. The clicks on
+/// empty space are at a point no node covers in either app: the counter's 320 × 200 window
+/// right of its buttons, and the 1,000-item list's window right of the filter row. The resize
+/// session lays out in full at every frame: a new width gives every row new constraints.
+fn sessions() -> [Session; 8] {
+    let session = |title, name, entry, file, text, record| Session {
+        title,
+        name,
+        entry,
+        script: (file, text),
+        record,
+        reports: Vec::new(),
+    };
+    [
+        session(
+            "counter, click button 1 then frame",
+            "counter click",
+            COUNTER,
+            "clicks.events",
+            "click button 1\nframe\n".repeat(200),
+            COUNTER_CLICK,
+        ),
+        session(
+            "todo of 1,000 items, click checkbox 2 then frame, back to back",
+            "todo toggle, back to back",
+            LARGE,
+            "toggles.events",
+            "click checkbox 2\nframe\n".repeat(300),
+            TODO_TOGGLE,
+        ),
+        session(
+            "todo of 1,000 items, type \"a\" then frame, back to back",
+            "todo typing, back to back",
+            LARGE,
+            "typing.events",
+            format!(
+                "click textfield\nframe\n{}",
+                "type \"a\"\nframe\n".repeat(300)
+            ),
+            TODO_TYPING,
+        ),
+        session(
+            "todo of 1,000 items, click checkbox 2, frame, pause 100",
+            "todo toggle, paced",
+            LARGE,
+            "paced-toggles.events",
+            "click checkbox 2\nframe\npause 100\n".repeat(100),
+            TODO_TOGGLE,
+        ),
+        session(
+            "todo of 1,000 items, type \"a\", frame, pause 100",
+            "todo typing, paced",
+            LARGE,
+            "paced-typing.events",
+            format!(
+                "click textfield\nframe\npause 100\n{}",
+                "type \"a\"\nframe\npause 100\n".repeat(100)
+            ),
+            TODO_TYPING,
+        ),
+        session(
+            "counter, a click on empty space then frame",
+            "counter empty click",
+            COUNTER,
+            "counter-empty.events",
+            format!("frame\n{}", "click 300 190\nframe\n".repeat(50)),
+            COUNTER_EMPTY_CLICK,
+        ),
+        session(
+            "todo of 1,000 items, a click on empty space then frame",
+            "todo empty click",
+            LARGE,
+            "todo-empty.events",
+            format!("frame\n{}", "click 600 80\nframe\n".repeat(50)),
+            TODO_EMPTY_CLICK,
+        ),
+        session(
+            "todo of 1,000 items, resized between 800 and 801 wide, frame after each",
+            "todo resize",
+            LARGE,
+            "resizes.events",
+            format!(
+                "frame\n{}",
+                "resize 801 600\nframe\nresize 800 600\nframe\n".repeat(150)
+            ),
+            TODO_RESIZE,
+        ),
+    ]
+}
+
+impl Session {
     /// The figure of `stage`'s statistic `index` over the runs whose report has that stage,
     /// if any has: a run whose frames all ran on efficiency cores has no processor time on
     /// performance cores, and is no run of that figure.
@@ -431,6 +631,291 @@ fn print_load(when: &str) {
     }
 }
 
+/// The share of the cores' time that other processes may use during the runs before the
+/// machine counts as busy: a third. Above it a wall-clock figure over its bound is no miss.
+///
+/// A wall-clock time holds the waits for a core, and the spread of the runs shows them only
+/// when the load comes and goes. Beside builds that kept 88 % of the cores busy when the
+/// benchmark started and 99 % when it ended, the cold first frame read 58 ms (52 to 67 in
+/// all but ten of twenty runs) where it takes 40 ms (39.9 to 40.5) on a quiet machine: a miss
+/// of its 50 ms by the machine alone (the review of `frame-measurement`). A third is under
+/// where the machine began to show in that figure's bracketing runs: with others on 27 and
+/// 35 % of the cores they stayed under 45.2 ms, and with others on 41 and 54 % they reached
+/// 51.5 ms.
+const BUSY: f64 = 1.0 / 3.0;
+
+/// What the machine is to the targets: whether its instruction counts are the records', and
+/// how busy other processes kept it during the runs.
+#[derive(Debug, Clone, Copy)]
+struct Machine {
+    /// Whether its counts are the records': the records are of arm64 code on macOS.
+    records_apply: bool,
+    /// Whether it must count instructions: macOS on Apple silicon outside a virtual machine,
+    /// whose kernel counts none. There a report without them is a broken measurement (the
+    /// kernel entry gone, or refused), which must not pass for a machine that cannot count.
+    counts_expected: bool,
+    /// The share of all cores' time that other processes used during the runs, where the
+    /// system tells ([`ProcessorTime`]).
+    others: Option<f64>,
+}
+
+impl Machine {
+    fn this(others: Option<f64>) -> Machine {
+        let records_apply = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        let virtual_machine = Command::new("sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "1");
+        Machine {
+            records_apply,
+            counts_expected: records_apply && !virtual_machine,
+            others,
+        }
+    }
+
+    /// Whether other processes kept the machine busy during the runs. A machine that does
+    /// not tell is taken as quiet.
+    fn busy(&self) -> bool {
+        self.others.is_some_and(|share| share > BUSY)
+    }
+}
+
+/// The time the machine's cores have spent busy and idle since it started, and the processor
+/// time of this process's finished children, the runs: what two readings differ by says how
+/// much of the cores' time other processes used between them.
+#[derive(Debug, Clone, Copy)]
+struct ProcessorTime {
+    /// Ticks of a hundredth of a second, over all cores; the kernel's counts wrap.
+    busy: u32,
+    idle: u32,
+    /// Seconds.
+    children: f64,
+}
+
+impl ProcessorTime {
+    /// The reading now, where the system gives one (macOS).
+    #[cfg(target_os = "macos")]
+    fn now() -> Option<ProcessorTime> {
+        use std::ffi::{c_int, c_long};
+        /// `struct timeval` and the start of `struct rusage`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Timeval {
+            seconds: c_long,
+            microseconds: i32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct Usage {
+            user: Timeval,
+            system: Timeval,
+            rest: [c_long; 14],
+        }
+        extern "C" {
+            fn mach_host_self() -> u32;
+            fn host_statistics(host: u32, flavor: c_int, info: *mut u32, count: *mut u32) -> c_int;
+            fn getrusage(who: c_int, usage: *mut Usage) -> c_int;
+        }
+        const HOST_CPU_LOAD_INFO: c_int = 3;
+        const RUSAGE_CHILDREN: c_int = -1;
+        // User, system, idle and nice ticks.
+        let mut ticks = [0u32; 4];
+        let mut count = ticks.len() as u32;
+        let mut usage = Usage::default();
+        // SAFETY: the buffers are locals of the calls' types, with their sizes.
+        let read = unsafe {
+            host_statistics(
+                mach_host_self(),
+                HOST_CPU_LOAD_INFO,
+                ticks.as_mut_ptr(),
+                &mut count,
+            ) == 0
+                && getrusage(RUSAGE_CHILDREN, &mut usage) == 0
+        };
+        let seconds = |time: &Timeval| time.seconds as f64 + time.microseconds as f64 / 1e6;
+        read.then(|| ProcessorTime {
+            busy: ticks[0].wrapping_add(ticks[1]).wrapping_add(ticks[3]),
+            idle: ticks[2],
+            children: seconds(&usage.user) + seconds(&usage.system),
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn now() -> Option<ProcessorTime> {
+        None
+    }
+
+    /// The share of all cores' time between `earlier` and this reading that processes other
+    /// than the runs used.
+    fn others_since(&self, earlier: &ProcessorTime) -> Option<f64> {
+        let busy = self.busy.wrapping_sub(earlier.busy) as f64 / 100.0;
+        let idle = self.idle.wrapping_sub(earlier.idle) as f64 / 100.0;
+        let own = self.children - earlier.children;
+        (busy + idle > 0.0).then(|| ((busy - own).max(0.0) / (busy + idle)).min(1.0))
+    }
+}
+
+/// The target of a session's instructions against their record: met within
+/// [`INSTRUCTIONS_TOLERANCE`] of it, missed beyond, heavier or lighter. It is judged on the
+/// figure itself, whatever the number of runs: the runs differ by a hundredth of the
+/// tolerance.
+fn recorded(name: &str, figure: &Figure, record: u64) -> (String, Verdict) {
+    let change = (figure.median - record as f64) / record as f64;
+    let met = change.abs() <= INSTRUCTIONS_TOLERANCE;
+    let advice = if met {
+        ""
+    } else if change > 0.0 {
+        ", HEAVIER: remove what the change added, or record the new count with its reason"
+    } else {
+        ", LIGHTER: record the new count"
+    };
+    (
+        format!(
+            "{}: frame instructions {:.0}, {:+.2} % of the recorded {} (within {:.0} %){}",
+            name,
+            figure.median,
+            change * 100.0,
+            record,
+            INSTRUCTIONS_TOLERANCE * 100.0,
+            advice
+        ),
+        Verdict::exact(met),
+    )
+}
+
+/// The targets and what the runs say of each: the frames' work against its record first
+/// (instructions, then allocations), then the timed targets and the exact ones. `cold` and
+/// `warm` are the first frame's figures.
+fn targets(
+    sessions: &[Session; 8],
+    cold: Figure,
+    warm: Figure,
+    machine: Machine,
+) -> Vec<(String, Verdict)> {
+    // A timed target: its name, its figure and the bound it must be under, in milliseconds.
+    let judged = |name: &str, figure: Figure, bound: f64, wall_clock: bool| {
+        let verdict = Verdict::under(&figure, bound);
+        let verdict = if wall_clock {
+            verdict.of_wall_clock(&machine)
+        } else {
+            verdict
+        };
+        (
+            format!(
+                "{}: {:.3} ms, {:.3} to {:.3} in all but {} of {} runs, bound {} ms",
+                name,
+                figure.median,
+                figure.low,
+                figure.high,
+                2 * bracket(figure.runs),
+                figure.runs,
+                bound
+            ),
+            verdict,
+        )
+    };
+    // A wall-clock figure, which holds the waits for a core, is missed only on a machine
+    // that was not busy; the thread's processor time is judged at any load.
+    let timed = |name: &str, figure: Figure, bound: f64| judged(name, figure, bound, true);
+    // The frame's work: processor time, or the frame's time where the platform has no clock
+    // per thread ([`Session::work`]).
+    let work = |name: &str, (stage, figure): (&str, Figure), bound: f64| {
+        judged(&name.replace("{}", stage), figure, bound, stage == "frame")
+    };
+    let exact = |name: &str, held: bool| (name.to_string(), Verdict::exact(held));
+    let mut targets = Vec::new();
+    for session in sessions {
+        match session.figure("frame instructions", MEDIAN) {
+            Some(figure) if machine.records_apply => {
+                targets.push(recorded(session.name, &figure, session.record.instructions));
+            }
+            // The counts of another instruction set are printed with the session, not judged.
+            Some(_) => {}
+            None if machine.counts_expected => targets.push(exact(
+                &format!(
+                    "{}: frame instructions, which this machine counts and the report lacks",
+                    session.name
+                ),
+                false,
+            )),
+            None => {}
+        }
+    }
+    for session in sessions {
+        let medians = session.reports.iter().map(|r| r.allocations_median);
+        let least = medians.clone().min().unwrap_or(0);
+        let most = medians.max().unwrap_or(0);
+        let measured = if least == most {
+            least.to_string()
+        } else {
+            format!("{} to {}", least, most)
+        };
+        targets.push(exact(
+            &format!(
+                "{}: allocations of the median frame {}, recorded {}, in every run",
+                session.name, measured, session.record.allocations
+            ),
+            least == session.record.allocations && most == session.record.allocations,
+        ));
+    }
+    let [counter, toggles, typing, paced_toggles, paced_typing, counter_idle, todo_idle, resizing] =
+        sessions;
+    targets.extend([
+        timed(
+            "counter frame median",
+            counter.figure("frame", MEDIAN).unwrap(),
+            1.0,
+        ),
+        timed(
+            "counter frame p99",
+            counter.figure("frame", P99).unwrap(),
+            2.0,
+        ),
+        timed(
+            "todo toggle recomposition median, back to back",
+            toggles.figure("recomposition", MEDIAN).unwrap(),
+            1.0,
+        ),
+        work("todo toggle {} p99, back to back", toggles.work(P99), 1.0),
+        timed(
+            "todo typing recomposition median, back to back",
+            typing.figure("recomposition", MEDIAN).unwrap(),
+            2.0,
+        ),
+        work("todo typing {} p99, back to back", typing.work(P99), 1.0),
+        timed(
+            "todo toggle frame p99, paced",
+            paced_toggles.figure("frame", P99).unwrap(),
+            8.0,
+        ),
+        timed(
+            "todo typing frame p99, paced",
+            paced_typing.figure("frame", P99).unwrap(),
+            8.0,
+        ),
+        exact(
+            "frames that change nothing allocate nothing, in every run",
+            counter_idle.frames_after_the_first_allocate_nothing()
+                && todo_idle.frames_after_the_first_allocate_nothing(),
+        ),
+        exact(
+            "live allocations constant over clicks and toggles, in every run",
+            counter.constant_live() && toggles.constant_live() && paced_toggles.constant_live(),
+        ),
+        // The resize frame is nine tenths layout, and a back-to-back session as the two
+        // above: its processor time bounds its layout's, and does not move with the
+        // machine's load as the `layout` stage's time does.
+        work("todo resize {} p99", resizing.work(P99), 4.0),
+        exact(
+            "todo resize frames after the first allocate nothing, in every run",
+            resizing.frames_after_the_first_allocate_nothing(),
+        ),
+        timed("first frame cold", cold, 50.0),
+        timed("first frame warm", warm, 20.0),
+    ]);
+    targets
+}
+
 #[test]
 fn a_figure_is_the_median_of_its_runs_bracketed_by_them() {
     assert_eq!(bracket(10), 1);
@@ -500,6 +985,267 @@ fn a_report_is_parsed() {
     assert_eq!(report.live, (95281, 95281));
 }
 
+/// A report of a run whose stages all measured `milliseconds` and whose median frame ran
+/// `instructions` and allocated as `record` says, the first frame alone allocating in a
+/// session whose median frame does not.
+fn report_of(record: Record, instructions: Option<f64>, milliseconds: f64) -> Report {
+    let mut stages: Vec<(String, [f64; 4])> = [
+        "recomposition",
+        "layout",
+        "frame",
+        "frame cpu",
+        "frame cpu on performance cores",
+    ]
+    .into_iter()
+    .map(|stage| (stage.to_string(), [milliseconds; 4]))
+    .collect();
+    if let Some(instructions) = instructions {
+        stages.push(("frame instructions".to_string(), [instructions; 4]));
+    }
+    Report {
+        frames: 100,
+        stages,
+        efficiency_frames: Some(0),
+        allocations_median: record.allocations,
+        allocations_max: 100,
+        frames_without_allocations: if record.allocations == 0 { 99 } else { 0 },
+        live: (1000, 1000),
+        first_frame_after_start: 5.0,
+    }
+}
+
+/// The sessions after `runs` runs that each measured what the records say, in 0.1 ms.
+fn measured(runs: usize) -> [Session; 8] {
+    let mut sessions = sessions();
+    for session in sessions.iter_mut() {
+        let report = report_of(
+            session.record,
+            Some(session.record.instructions as f64),
+            0.1,
+        );
+        session.reports = vec![report; runs];
+    }
+    sessions
+}
+
+/// The verdict of the target whose text starts with `name`.
+fn verdict_of(targets: &[(String, Verdict)], name: &str) -> Verdict {
+    let found: Vec<&(String, Verdict)> = targets
+        .iter()
+        .filter(|(target, _)| target.starts_with(name))
+        .collect();
+    assert_eq!(found.len(), 1, "{:?} in {:#?}", name, targets);
+    found[0].1
+}
+
+const REFERENCE: Machine = Machine {
+    records_apply: true,
+    counts_expected: true,
+    others: Some(0.15),
+};
+
+/// example-apps: "The frames' work is judged against its record". The instructions of a
+/// session's median frame are met within 2 % of their record and missed beyond, heavier or
+/// lighter, with one run as with ten; they are not judged where the counts are another
+/// machine's, and their absence is a miss only where the machine must count them.
+#[test]
+fn the_frames_work_is_judged_against_its_record() {
+    let first = Figure::of(vec![5.0; 20]);
+    const TOGGLE: &str = "todo toggle, back to back: frame instructions ";
+    for runs in [1, 10] {
+        let sessions = measured(runs);
+        let judged = targets(&sessions, first, first, REFERENCE);
+        // Eight sessions' instructions, their allocations, and the fourteen other targets.
+        assert_eq!(judged.len(), 30);
+        assert!(
+            judged.iter().all(|(_, verdict)| *verdict == Verdict::Met),
+            "{:#?}",
+            judged
+        );
+        assert!(judged[0]
+            .0
+            .starts_with("counter click: frame instructions 74843, +0.00 %"));
+        for (factor, verdict, advice) in [
+            (1.019, Verdict::Met, None),
+            (1.021, Verdict::Missed, Some("HEAVIER")),
+            (2.0, Verdict::Missed, Some("HEAVIER")),
+            (0.981, Verdict::Met, None),
+            (0.979, Verdict::Missed, Some("LIGHTER")),
+        ] {
+            let mut sessions = measured(runs);
+            let toggles = &mut sessions[1];
+            let instructions = toggles.record.instructions as f64 * factor;
+            toggles.reports = vec![report_of(toggles.record, Some(instructions), 0.1); runs];
+            let judged = targets(&sessions, first, first, REFERENCE);
+            assert_eq!(verdict_of(&judged, TOGGLE), verdict, "{} x", factor);
+            let text = &judged
+                .iter()
+                .find(|(t, _)| t.starts_with(TOGGLE))
+                .unwrap()
+                .0;
+            match advice {
+                Some(advice) => assert!(text.contains(advice), "{}", text),
+                None => assert!(text.ends_with("(within 2 %)"), "{}", text),
+            }
+            // The paced session shares the record, and its own runs still meet it.
+            assert_eq!(
+                verdict_of(&judged, "todo toggle, paced: frame instructions "),
+                Verdict::Met
+            );
+        }
+    }
+    // One run of ten that counted twice as much moves nothing: the figure is the median.
+    let mut sessions = measured(10);
+    let doubled = report_of(
+        TODO_TOGGLE,
+        Some(2.0 * TODO_TOGGLE.instructions as f64),
+        0.1,
+    );
+    sessions[1].reports[3] = doubled;
+    let judged = targets(&sessions, first, first, REFERENCE);
+    assert_eq!(verdict_of(&judged, TOGGLE), Verdict::Met);
+    // Reports without instructions: a miss per session where the machine must count them,
+    // and no target where it cannot.
+    let mut sessions = measured(10);
+    for session in sessions.iter_mut() {
+        session.reports = vec![report_of(session.record, None, 0.1); 10];
+    }
+    let uncounted = targets(&sessions, first, first, REFERENCE);
+    assert_eq!(uncounted.len(), 30);
+    assert_eq!(
+        uncounted
+            .iter()
+            .filter(|(target, verdict)| target.contains("frame instructions")
+                && *verdict == Verdict::Missed)
+            .count(),
+        8
+    );
+    let elsewhere = Machine {
+        records_apply: false,
+        counts_expected: false,
+        others: None,
+    };
+    let unjudged = targets(&sessions, first, first, elsewhere);
+    assert_eq!(unjudged.len(), 22);
+    assert!(unjudged.iter().all(|(_, verdict)| *verdict == Verdict::Met));
+    // Counts of another instruction set are not the records'.
+    let mut sessions = measured(10);
+    sessions[1].reports = vec![report_of(TODO_TOGGLE, Some(9_000_000.0), 0.1); 10];
+    let other = targets(&sessions, first, first, elsewhere);
+    assert_eq!(other.len(), 22);
+}
+
+/// example-apps: "Exact targets hold in every run, whatever their number". Three runs miss no
+/// timed target, and one run of the three that allocated where it must not misses its exact
+/// one.
+#[test]
+fn exact_targets_hold_in_every_run_whatever_their_number() {
+    let first = Figure::of(vec![5.0; 20]);
+    const NOTHING: &str = "frames that change nothing allocate nothing";
+    const WORK: &str = "todo toggle frame cpu on performance cores p99";
+    const ALLOCATIONS: &str = "todo toggle, back to back: allocations of the median frame ";
+    for runs in [3, 10] {
+        let mut sessions = measured(runs);
+        // Every run of the toggle is five times over its bound.
+        sessions[1].reports =
+            vec![report_of(TODO_TOGGLE, Some(TODO_TOGGLE.instructions as f64), 5.0); runs];
+        // One run of the clicks on empty space allocated in two frames after the first.
+        sessions[6].reports[1].frames_without_allocations = 97;
+        let judged = targets(&sessions, first, first, REFERENCE);
+        assert_eq!(verdict_of(&judged, NOTHING), Verdict::Missed);
+        assert_eq!(
+            verdict_of(&judged, WORK),
+            if runs < CONFIDENT_RUNS {
+                Verdict::Undecided
+            } else {
+                Verdict::Missed
+            }
+        );
+        assert_eq!(verdict_of(&judged, ALLOCATIONS), Verdict::Met);
+        // One run whose median frame allocated once more.
+        sessions[1].reports[2].allocations_median = 5;
+        let judged = targets(&sessions, first, first, REFERENCE);
+        assert_eq!(verdict_of(&judged, ALLOCATIONS), Verdict::Missed);
+        assert!(judged.iter().any(|(target, _)| target.starts_with(
+            "todo toggle, back to back: allocations of the median frame 4 to 5, recorded 4"
+        )));
+    }
+}
+
+/// example-apps: "A busy machine misses no wall-clock target". Runs that are all over their
+/// bounds miss every timed target on a quiet machine; on one that other processes kept busy,
+/// the wall-clock ones are undecided, and the thread's processor time is still missed.
+#[test]
+fn a_busy_machine_misses_no_wall_clock_target() {
+    let slow = Figure::of(vec![60.0; 20]);
+    let mut sessions = measured(10);
+    for session in sessions.iter_mut() {
+        let instructions = Some(session.record.instructions as f64);
+        session.reports = vec![report_of(session.record, instructions, 9.0); 10];
+    }
+    let busy = Machine {
+        others: Some(0.9),
+        ..REFERENCE
+    };
+    let untold = Machine {
+        others: None,
+        ..REFERENCE
+    };
+    assert!(busy.busy() && !REFERENCE.busy() && !untold.busy());
+    let quiet = targets(&sessions, slow, slow, REFERENCE);
+    let loaded = targets(&sessions, slow, slow, busy);
+    let unknown = targets(&sessions, slow, slow, untold);
+    for wall_clock in [
+        "counter frame median",
+        "counter frame p99",
+        "todo toggle recomposition median",
+        "todo typing recomposition median",
+        "todo toggle frame p99, paced",
+        "todo typing frame p99, paced",
+        "first frame cold",
+        "first frame warm",
+    ] {
+        assert_eq!(verdict_of(&quiet, wall_clock), Verdict::Missed);
+        assert_eq!(verdict_of(&loaded, wall_clock), Verdict::Busy);
+        assert_eq!(verdict_of(&unknown, wall_clock), Verdict::Missed);
+    }
+    for processor_time in [
+        "todo toggle frame cpu on performance cores p99",
+        "todo typing frame cpu on performance cores p99",
+        "todo resize frame cpu on performance cores p99",
+    ] {
+        assert_eq!(verdict_of(&quiet, processor_time), Verdict::Missed);
+        assert_eq!(verdict_of(&loaded, processor_time), Verdict::Missed);
+    }
+    // The records and the exact targets do not depend on the load.
+    let met = |judged: &[(String, Verdict)]| {
+        judged
+            .iter()
+            .filter(|(_, verdict)| *verdict == Verdict::Met)
+            .count()
+    };
+    assert_eq!(met(&quiet), 19);
+    assert_eq!(met(&loaded), 19);
+    // The share other processes used: of ten seconds of the cores' time, six were busy,
+    // three of them the runs' own, across a wrap of the kernel's count.
+    let earlier = ProcessorTime {
+        busy: u32::MAX - 99,
+        idle: 1000,
+        children: 2.0,
+    };
+    let later = ProcessorTime {
+        busy: 500,
+        idle: 1400,
+        children: 5.0,
+    };
+    assert_eq!(later.others_since(&earlier), Some(0.3));
+    assert_eq!(earlier.others_since(&earlier), None);
+    if cfg!(target_os = "macos") {
+        let now = ProcessorTime::now().expect("macOS tells its processors' time");
+        assert!(now.busy > 0 && now.idle > 0, "{:?}", now);
+    }
+}
+
 #[test]
 #[ignore = "a benchmark: run it on a release build with --ignored --nocapture"]
 fn the_example_apps_meet_their_frame_budgets() {
@@ -513,108 +1259,57 @@ fn the_example_apps_meet_their_frame_budgets() {
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let cache = directory.join("cache");
-    let script = |name: &str, text: String| {
-        let path = directory.join(name);
-        std::fs::write(&path, text).unwrap();
-        path
-    };
-    const COUNTER: &str = "apps/counter/main.prism";
-    const LARGE: &str = "apps/todo/large.prism";
-    // The back-to-back and resize sessions of the todo app run 300 frames, so that a run's
-    // 99th percentile is its fourth slowest frame, the first composition aside; a paced run's
-    // 100 frames take ten seconds, and its 99th percentile is its slowest frame but the first.
-    // A point no node covers in either app: the counter's 320 × 200 window right of its
-    // buttons, and the 1,000-item list's window right of the filter row. A full relayout at
-    // every frame of the resize session: a new width gives every row new constraints.
-    let mut sessions = [
-        Session::new(
-            "counter, click button 1 then frame",
-            COUNTER,
-            script("clicks.events", "click button 1\nframe\n".repeat(200)),
-        ),
-        Session::new(
-            "todo of 1,000 items, click checkbox 2 then frame, back to back",
-            LARGE,
-            script("toggles.events", "click checkbox 2\nframe\n".repeat(300)),
-        ),
-        Session::new(
-            "todo of 1,000 items, type \"a\" then frame, back to back",
-            LARGE,
-            script(
-                "typing.events",
-                format!(
-                    "click textfield\nframe\n{}",
-                    "type \"a\"\nframe\n".repeat(300)
-                ),
-            ),
-        ),
-        Session::new(
-            "todo of 1,000 items, click checkbox 2, frame, pause 100",
-            LARGE,
-            script(
-                "paced-toggles.events",
-                "click checkbox 2\nframe\npause 100\n".repeat(100),
-            ),
-        ),
-        Session::new(
-            "todo of 1,000 items, type \"a\", frame, pause 100",
-            LARGE,
-            script(
-                "paced-typing.events",
-                format!(
-                    "click textfield\nframe\npause 100\n{}",
-                    "type \"a\"\nframe\npause 100\n".repeat(100)
-                ),
-            ),
-        ),
-        Session::new(
-            "counter, a click on empty space then frame",
-            COUNTER,
-            script(
-                "counter-empty.events",
-                format!("frame\n{}", "click 300 190\nframe\n".repeat(50)),
-            ),
-        ),
-        Session::new(
-            "todo of 1,000 items, a click on empty space then frame",
-            LARGE,
-            script(
-                "todo-empty.events",
-                format!("frame\n{}", "click 600 80\nframe\n".repeat(50)),
-            ),
-        ),
-        Session::new(
-            "todo of 1,000 items, resized between 800 and 801 wide, frame after each",
-            LARGE,
-            script(
-                "resizes.events",
-                format!(
-                    "frame\n{}",
-                    "resize 801 600\nframe\nresize 800 600\nframe\n".repeat(150)
-                ),
-            ),
-        ),
-    ];
+    let mut sessions = sessions();
+    let scripts: Vec<PathBuf> = sessions
+        .iter()
+        .map(|session| {
+            let path = directory.join(session.script.0);
+            std::fs::write(&path, &session.script.1).unwrap();
+            path
+        })
+        .collect();
     let warm = cache.as_os_str();
+    const TODO: &str = "apps/todo/main.prism";
     // The first runs fill the build cache.
     run(COUNTER, None, warm);
     run(LARGE, None, warm);
+    run(TODO, None, warm);
 
     print_load("at the start");
-    // The sessions take turns, so that what the machine does meanwhile reaches them all.
+    let started = ProcessorTime::now();
+    // The sessions and the first frames take turns, so that what the machine does meanwhile
+    // reaches them all, and no busy second holds every run of one figure.
+    let (mut cold, mut warm_first) = (Vec::new(), Vec::new());
     for _ in 0..runs {
-        for session in sessions.iter_mut() {
-            let report = run(session.entry, Some(&session.script), warm);
+        for (session, script) in sessions.iter_mut().zip(&scripts) {
+            let report = run(session.entry, Some(script), warm);
             session.reports.push(report);
         }
+        for _ in 0..FIRST_FRAMES_PER_ROUND {
+            let uncached = std::ffi::OsStr::new("off");
+            cold.push(run(TODO, None, uncached).first_frame_after_start);
+            warm_first.push(run(TODO, None, warm).first_frame_after_start);
+        }
     }
-    print_load("after the sessions");
+    let others = started
+        .zip(ProcessorTime::now())
+        .and_then(|(started, ended)| ended.others_since(&started));
+    print_load("at the end");
+    if let Some(others) = others {
+        println!(
+            "other processes used {:.0} % of the cores' time during the runs: the machine was {}",
+            others * 100.0,
+            if others > BUSY {
+                "busy, and a wall-clock figure over its bound is no miss"
+            } else {
+                "quiet"
+            }
+        );
+    }
     for session in &sessions {
         session.print();
     }
-    let [counter, toggles, typing, paced_toggles, paced_typing, counter_idle, todo_idle, resizing] =
-        &sessions;
-    let resize_layout = resizing.figure("layout", MEDIAN).unwrap().median;
+    let resize_layout = sessions[7].figure("layout", MEDIAN).unwrap().median;
     println!(
         "  resize layout median {:.3} ms, {:.2} x the native layout's {:.3} ms, {:.2} x the native \
          layout modifiers' {:.3} ms (budget 1.5 x)",
@@ -625,16 +1320,7 @@ fn the_example_apps_meet_their_frame_budgets() {
         POLICIES_RESIZE_LAYOUT
     );
 
-    let first_frames = |cache: &std::ffi::OsStr| {
-        Figure::of(
-            (0..FIRST_FRAME_RUNS)
-                .map(|_| run("apps/todo/main.prism", None, cache).first_frame_after_start)
-                .collect(),
-        )
-    };
-    let cold = first_frames(std::ffi::OsStr::new("off"));
-    run("apps/todo/main.prism", None, warm);
-    let warm_first = first_frames(warm);
+    let (cold, warm_first) = (Figure::of(cold), Figure::of(warm_first));
     let build = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -643,7 +1329,7 @@ fn the_example_apps_meet_their_frame_budgets() {
     println!(
         "todo app's first frame after start, {} build, median of {} (smallest .. largest): {:.3} ms ({:.3} .. {:.3}) cold, {:.3} ms ({:.3} .. {:.3}) warm",
         build,
-        FIRST_FRAME_RUNS,
+        cold.runs,
         cold.median,
         cold.smallest,
         cold.largest,
@@ -651,108 +1337,37 @@ fn the_example_apps_meet_their_frame_budgets() {
         warm_first.smallest,
         warm_first.largest
     );
-    print_load("at the end");
     let _ = std::fs::remove_dir_all(&directory);
 
-    // A timed target: its name, its figure and the bound it must be under, in milliseconds.
-    let timed = |name: &str, figure: Figure, bound: f64| {
-        let verdict = Verdict::under(&figure, bound);
-        (
-            format!(
-                "{}: {:.3} ms, {:.3} to {:.3} in all but {} of {} runs, bound {} ms",
-                name,
-                figure.median,
-                figure.low,
-                figure.high,
-                2 * bracket(figure.runs),
-                figure.runs,
-                bound
-            ),
-            verdict,
-        )
-    };
-    let exact = |name: &str, held: bool| (name.to_string(), Verdict::exact(held));
-    let (toggle_work, toggle_figure) = toggles.work(P99);
-    let (typing_work, typing_figure) = typing.work(P99);
-    // The resize frame is nine tenths layout, and a back-to-back session as the two above:
-    // its processor time bounds its layout's, and does not move with the machine's load as
-    // the `layout` stage's time does.
-    let (resize_work, resize_figure) = resizing.work(P99);
-    let targets = [
-        timed(
-            "counter frame median",
-            counter.figure("frame", MEDIAN).unwrap(),
-            1.0,
-        ),
-        timed(
-            "counter frame p99",
-            counter.figure("frame", P99).unwrap(),
-            2.0,
-        ),
-        timed(
-            "todo toggle recomposition median, back to back",
-            toggles.figure("recomposition", MEDIAN).unwrap(),
-            1.0,
-        ),
-        timed(
-            &format!("todo toggle {} p99, back to back", toggle_work),
-            toggle_figure,
-            1.0,
-        ),
-        timed(
-            "todo typing recomposition median, back to back",
-            typing.figure("recomposition", MEDIAN).unwrap(),
-            2.0,
-        ),
-        timed(
-            &format!("todo typing {} p99, back to back", typing_work),
-            typing_figure,
-            1.0,
-        ),
-        timed(
-            "todo toggle frame p99, paced",
-            paced_toggles.figure("frame", P99).unwrap(),
-            8.0,
-        ),
-        timed(
-            "todo typing frame p99, paced",
-            paced_typing.figure("frame", P99).unwrap(),
-            8.0,
-        ),
-        exact(
-            "frames that change nothing allocate nothing, in every run",
-            counter_idle.frames_after_the_first_allocate_nothing()
-                && todo_idle.frames_after_the_first_allocate_nothing(),
-        ),
-        exact(
-            "live allocations constant over clicks and toggles, in every run",
-            counter.constant_live() && toggles.constant_live() && paced_toggles.constant_live(),
-        ),
-        timed(
-            &format!("todo resize {} p99", resize_work),
-            resize_figure,
-            4.0,
-        ),
-        exact(
-            "todo resize frames after the first allocate nothing, in every run",
-            resizing.frames_after_the_first_allocate_nothing(),
-        ),
-        timed("first frame cold", cold, 50.0),
-        timed("first frame warm", warm_first, 20.0),
-    ];
+    let machine = Machine::this(others);
+    let targets = targets(&sessions, cold, warm_first, machine);
+    if !targets
+        .iter()
+        .any(|(target, _)| target.contains("frame instructions"))
+    {
+        println!(
+            "  the frames' instructions are not judged: {}",
+            if machine.records_apply {
+                "this machine counts none (a virtual machine)"
+            } else {
+                "the records are of macOS on Apple silicon"
+            }
+        );
+    }
     for (target, verdict) in &targets {
         println!("  target: {}: {}", target, verdict.text());
     }
     let count = |wanted: Verdict| targets.iter().filter(|(_, v)| *v == wanted).count();
+    let undecided = count(Verdict::Undecided) + count(Verdict::Busy);
     println!(
         "  {} targets met, {} missed, {} undecided{}",
         count(Verdict::Met),
         count(Verdict::Missed),
-        count(Verdict::Undecided),
-        if count(Verdict::Undecided) > 0 {
+        undecided,
+        if undecided > 0 {
             ": the runs differ by more than the margin to the bound, which a busy machine \
-             does; run it again when the load average above is low, and compare the frames' \
-             instructions meanwhile"
+             does; the frames' instructions above say whether their work changed, and a run \
+             when the load average is low says the rest"
         } else {
             ""
         }
@@ -763,6 +1378,6 @@ fn the_example_apps_meet_their_frame_budgets() {
             .filter(|(_, verdict)| *verdict == Verdict::Missed)
             .map(|(target, _)| target.as_str())
             .collect();
-        assert!(missed.is_empty(), "missed targets: {:?}", missed);
+        assert!(missed.is_empty(), "missed targets: {:#?}", missed);
     }
 }
