@@ -29,8 +29,7 @@ class TodoViewModel {
     var filter: TodoFilter = TodoFilter.All
         private set
 
-    val itemsLeft: Int
-        get() = _todos.count { !it.done.value }
+    val itemsLeft: Int get() = _todos.count { !it.done.value }
 
     private var nextId = 1
 
@@ -47,9 +46,9 @@ class TodoViewModel {
     }
 
     fun add(title: String) {
-        if (title.length == 0) return
-        _todos.add(TodoItem(nextId, title))
-        nextId += 1
+        val trimmed = title
+        if (trimmed.length == 0) return
+        _todos.add(TodoItem(nextId++, trimmed))
     }
 
     fun toggle(item: TodoItem) {
