@@ -30,7 +30,7 @@ When these conflict, the order is: correctness of user programs, then 1, then 2 
 Prism is production ready when every gate holds and is checked by something that runs automatically.
 
 1. **Simple app code.**
-   - The reference apps are ports of idiomatic Kotlin/Compose with no memory-management syntax and at most 10% of lines differing from the Kotlin original (a script over paired files).
+   - The reference apps are ports of idiomatic Kotlin/Compose with no memory-management syntax and at most 10% of lines differing from the Kotlin original, import lines aside (a script over paired files).
    - A blind porting test passes: a fresh agent that knows Kotlin/Compose and reads only the short Prism guide ports unseen Compose samples, and at least 90% compile and behave correctly within two attempts.
    - Every compile error such a port hits is one a Kotlin developer would understand without the words owner, borrow, move or lifetime.
 2. **Safe by construction.**
@@ -86,6 +86,7 @@ Phases overlap where their work is disjoint. Self-hosting the compiler in Prism 
 
 Newest first. One entry per milestone reached or direction changed.
 
+- **2026-11-15, two reversals by the user.** Visibility stays private by default (D-012), and a file imports the files it depends on, with small files (D-013): Kotlin's packages, dotted imports, default imports and the library's Kotlin package names, archived the same day, are being undone by `explicit-file-imports`. Both had been accepted by the owner inside the surface design without being put to the user; founding invariants are now put to the user explicitly before they change.
 - **2026-11-15, smart casts and packages archived.** Both reviews found memory-unsafe acceptances and fixed them: seven programs that read a null as a value (places evaluated later than written), and an import beside a same-named declaration that bound signatures and bodies to different types. Each review left a generator or an edit-sequence test behind. Warm start recovered to 5.5 ms for the todo app (D-011).
 - **2026-11-15, `uniform-words` archived.** `Any`, boxing, the checked conversions and the type-id registry are on `main`. A tagged value costs 0.04 to 0.05 ns to tag, test and read back; a boxed 64-bit number 2.24 to 2.37 ns (target 2.4); an object constructed and dropped 2.6 ns. `classes` is proposed and being implemented in a worktree; `public-by-default` is proposed (the written-type rule forces a type onto 0 of the samples' 940 lines as written, 4 when split into files).
 - **2026-11-15, packages, smart casts and words implemented.** `packages-and-imports` and `smart-casts` are on `main`, `uniform-words` on its branch; each is under a fresh review in its own worktree. UI programs start later since the library is 20 files instead of 7 (todo cold 56.7 to 62.4 ms, warm 4.5 to 6.0 ms): accepted for now, because once generic code is compiled once the whole library can be precompiled with the compiler; the review looks for cheap wins on the warm path. Also running: `overloads`, a `classes` proposal, a `public-by-default` proposal, and a rework of the frame benchmarks, which were too noisy to gate on.

@@ -74,7 +74,7 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 
 ## 7. Using a Rust crate
 
-A folder with a `Cargo.toml` is a package named after the folder. Mark what the app uses with `#[prism::export]` and import it like Kotlin code; `prism run` builds the crate.
+A folder with a `Cargo.toml` is a package named after the folder. Mark what the app uses with `#[prism::export]` and import the folder like a file (`import core`); `prism run` builds the crate.
 
 ```rust
 // core/src/lib.rs
@@ -85,7 +85,7 @@ impl TodoStore {
 ```
 
 ```kotlin
-import core.TodoStore
+import core
 
 val store = TodoStore.open("todos.db")     // throws StoreError
 ```
@@ -105,6 +105,6 @@ val store = TodoStore.open("todos.db")     // throws StoreError
 ## Porting a Kotlin file
 
 1. Copy each `.kt` file to a `.prism` file in the folder of its package.
-2. Keep the imports. Replace those of `java.*`, `android.*` and third-party libraries (section 2).
+2. Rewrite the imports. A Prism file imports the files it uses, by path: `import /prism/compose/material3/button` for a library file, `import model` for a file beside it. Nothing is visible without an import, not even another file of the same folder, and there are no default imports (`import /prism/core` for `println`).
 3. Run `prism check`. Add the types it asks for (section 1), and move sealed subclasses into their parent's file (section 5).
 4. Run `prism run` on the file that has `main`.

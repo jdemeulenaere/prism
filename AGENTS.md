@@ -100,6 +100,8 @@ These weigh on every design decision, alongside the invariants of §2:
 - **Compile speed is a primary criterion.** Stay as close to Kotlin and Jetpack Compose as possible, but when an inference or analysis would be expensive (global or cross-argument inference, super-linear or unbounded passes, per-instance re-checking), prefer a slightly more verbose explicit form. Every `design.md` states each decision's compile-time cost, and new stages get shapes in `crates/prism-cli/tests/compile_timing.rs` (see `openspec/config.yaml`).
 - **Follow Jetpack Compose.** UI code mirrors Compose's APIs, parameter names, order and defaults, and its packages (`androidx.compose.{runtime,ui,foundation,material3}` and their subpackages). Document any deviation with its reason in the `ui` spec.
 - **No composed modifiers.** Modifiers are plain data elements whose state lives in UI nodes, as in Compose's `Modifier.Node`. Never add an equivalent of the deprecated `Modifier.composed { }`, or any modifier that composes or remembers.
+- **A file imports the files it depends on (2026-11-15).** A file's dependencies are exactly its import lines, so the build graph is read from the files themselves: no implicit visibility between files of a directory, no default imports, no index of names. Do not add a feature that makes a file depend on something its text does not name.
+- **Small files (2026-11-15).** The file is the compilation unit, and builds are fast because units are small and independent. Keep library and example files to one component or concept, never grow a monolithic file, and treat the compiler's per-file cost as a cost to drive down.
 - **Prefer the best long-term design.** Prism is unreleased, so breaking changes are fine when they lead to a better design.
 
 ---

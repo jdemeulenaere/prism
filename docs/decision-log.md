@@ -4,6 +4,16 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-013 (2026-11-15): A file imports the files it depends on, and files stay small (the user's decision)
+
+The user asked whether Kotlin's packages kept "our ability to understand the build graph of a file by just looking at the file", and they did not: a marked declaration of any file of the same directory was visible without an import, the compiler had to outline every file of a package to find where a name came from, a broken file that nothing used failed the build, and the cost of a run grew with the size of a package instead of with what a file used. Offered Kotlin-spelled imports resolved by a path rule, the user chose the original: "I really don't like the complexity and prefer the old syntax where we would explicitly import the files we were depending on." They added: "I want to make sure we avoid super monolithic files, the 'file is a compilation unit' is meant to make building super fast, and huge files go against that."
+
+So: a file is a module and sees only what it imports (`import model` for a sibling, `import /prism/compose/material3/button` from the root). No implicit visibility between files of a directory, no dotted or star imports, no default imports. A file's check key is its content and its direct imports' ABI hashes. The bundled library returns under `/prism/...` and is split into small files along Compose's own source files; examples and library files stay small, and the compiler's per-file cost is a cost to drive down.
+
+This reverses D-007's packages, imports and library package names, and D-011 (dependencies by mentioned name). `packages-and-imports` (archived 2026-11-15) is undone by `explicit-file-imports`, which keeps its fixes that do not depend on packages. `kotlin-sources` is withdrawn; Rust crates are imported by path (D-008 otherwise stands). Gate 1's line diff leaves import lines aside.
+
+Kept from the reversed work: `internal` (visible within one root: the workspace, or the bundled library), which small library files need for plumbing they share without exposing it to apps.
+
 ## D-012 (2026-11-15): Visibility stays private by default (the user's decision)
 
 The user asked why declarations were becoming public by default, and decided to keep Prism's default: a top-level declaration is private to its file unless marked. This reverses that part of D-007. Kotlin's keywords stay for the rest (`internal` for the workspace, `public` across packages, `protected` for classes), `package` stays as a narrower level, and a class's members are as visible as the class.
@@ -14,7 +24,7 @@ Consequences: the `public-by-default` packet is withdrawn. A marked declaration 
 
 Lesson for the owner: a founding invariant is not flipped for closeness to Kotlin without a measured benefit, and such a flip is put to the user explicitly rather than recorded among other decisions.
 
-## D-011 (2026-11-15): A file depends on the names it mentions
+## D-011 (2026-11-15): A file depends on the names it mentions (reversed by D-013)
 
 With Kotlin's packages (D-007), a file no longer lists the files it uses, so its dependencies are computed: for each name it mentions, the files that could declare it (its package, its imports, the defaults) and their ABI hashes. Adding a declaration to a package rechecks only the files that mention that name. Members need no import (`E4014` is retired), as in Kotlin. A declaration's identity stays the file that declares it, which symbols and hot-reload slots are built from. Rust packages (D-008) will fill the same form: a binding record's items are names with hashes.
 
