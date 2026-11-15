@@ -1,0 +1,8 @@
+// expect: E4004
+// run: 1
+fun inner(a: Int): Double = 1.0
+fun area(r: Double): Double = r
+fun area(w: Double, h: Double): Double = w
+fun main() {
+    area(inner())
+}

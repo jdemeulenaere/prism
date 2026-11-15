@@ -660,10 +660,10 @@ impl TypeChecker {
         };
         let result =
             self.compound_function_with(operator, target, target_ty, &argument, preinferred, span);
-        // The side tables are keyed by the argument's address, which ends here.
-        let key = &argument.value as *const Expr as usize;
-        self.preinferred_arguments.remove(&key);
-        self.finished_arguments.remove(&key);
+        // The side tables are keyed by the argument's address, which ends here, also when
+        // the function chosen among overloads was not called after all (a consuming one
+        // whose target cannot be moved, one that is not visible).
+        self.forget_arguments(std::slice::from_ref(&argument));
         result
     }
 

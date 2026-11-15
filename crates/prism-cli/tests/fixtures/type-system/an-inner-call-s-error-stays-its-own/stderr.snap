@@ -1,0 +1,5 @@
+error[E4004]: function expected 1 arguments, found 0
+  --> main.prism:7:10
+    7 |     area(inner())
+      |          ^
+   = help: verify parameter counts, argument types, or named parameters

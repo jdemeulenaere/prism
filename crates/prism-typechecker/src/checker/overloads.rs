@@ -679,7 +679,7 @@ impl TypeChecker {
                     } else {
                         self.infer_operator_operand(&arg.value)
                     };
-                    self.explain_alone_argument(source, reported);
+                    self.explain_alone_argument(source, reported, arg.value.span);
                     self.preinferred_arguments.insert(key, operand);
                     operand
                 }
@@ -755,11 +755,16 @@ impl TypeChecker {
         !matches!(self.coerce(found, ty, site), Coercion::NoFit)
     }
 
-    /// Says, for each `E4013` reported since `reported` for an argument typed alone, that the
-    /// overloads give the argument no single type (D4 and D16 of `overloads`).
-    fn explain_alone_argument(&mut self, source: &Source, reported: usize) {
+    /// Says, for an `E4013` reported since `reported` for the argument at `argument`, typed
+    /// alone, that the overloads give the argument no single type (D4 and D16 of
+    /// `overloads`). An `E4013` inside the argument keeps its own help: no expected type of
+    /// the call would have reached it.
+    fn explain_alone_argument(&mut self, source: &Source, reported: usize, argument: Span) {
         let name = source.name().to_string();
         for error in &mut self.errors[reported..] {
+            if error.span() != argument {
+                continue;
+            }
             if let TypeError::CannotInferType { help, .. } = error {
                 *help = Some(format!(
                     "the overloads of '{}' give this argument no single type to be checked against: write its type arguments, or bind it to a 'val' with its type first",
@@ -1198,6 +1203,18 @@ impl TypeChecker {
         children
     }
 
+    /// Leaves nothing of the arguments `args` of a call in the side tables, which are keyed
+    /// by the addresses of their expressions: an entry that outlived its call would be
+    /// taken for the next expression at its address.
+    pub(super) fn forget_arguments(&mut self, args: &[CallArg]) {
+        for arg in args {
+            let key = &arg.value as *const Expr as usize;
+            self.finished_arguments.remove(&key);
+            self.preinferred_arguments.remove(&key);
+        }
+        self.unwatch_arguments(args);
+    }
+
     /// Ends the overloaded call `call` of `source`, once the chosen candidate's call is
     /// built: what the only candidate of the call's shape refused becomes the error that
     /// lists the overloads (`E4004`, D16 of `overloads`), and nothing of the call is left in
@@ -1211,18 +1228,23 @@ impl TypeChecker {
         operator: bool,
         span: Span,
     ) {
-        // Nothing of the call stays in the side tables, which are keyed by address.
-        for arg in args {
-            let key = &arg.value as *const Expr as usize;
-            self.finished_arguments.remove(&key);
-            self.preinferred_arguments.remove(&key);
-        }
-        self.unwatch_arguments(args);
+        self.forget_arguments(args);
         if !call.by_shape || self.errors.len() == call.errors_before {
             return;
         }
         // The first error of the call itself: an argument its parameter refuses, or a call
-        // that does not bind.
+        // that does not bind. An argument that is itself a call reports its own binding at
+        // its own span, which is the argument's when it is passed by position: that error
+        // is the inner call's, and stays as it is.
+        let reports_no_binding = |value: &Expr| {
+            matches!(
+                value.kind,
+                ExprKind::Ident(_)
+                    | ExprKind::Literal(_)
+                    | ExprKind::This
+                    | ExprKind::MemberAccess { .. }
+            )
+        };
         let own = self.errors[call.errors_before..].iter().position(|error| {
             let at = error.span();
             match error {
@@ -1230,7 +1252,11 @@ impl TypeChecker {
                     args.iter().any(|arg| arg.value.span == at)
                 }
                 TypeError::CallSignatureMismatch { .. } => {
-                    at == span || args.iter().any(|arg| arg.span == at)
+                    at == span
+                        || args.iter().any(|arg| {
+                            arg.span == at
+                                && (arg.span != arg.value.span || reports_no_binding(&arg.value))
+                        })
                 }
                 _ => false,
             }

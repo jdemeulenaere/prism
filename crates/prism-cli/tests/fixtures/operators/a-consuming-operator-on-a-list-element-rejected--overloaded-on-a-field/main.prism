@@ -1,0 +1,8 @@
+// expect: E4017
+struct Acc { var total: Int }
+struct Holder { var acc: Acc }
+operator consuming fun Acc.plus(x: Int): Acc = Acc(total + x)
+operator consuming fun Acc.plus(x: Double): Acc = Acc(total + 1)
+fun f(h: &mut Holder) {
+    h.acc += 1
+}

@@ -72,6 +72,10 @@ A call of an overloaded name MUST keep the candidates that accept its shape (the
 - **WHEN** `fun area(r: Double): Double = r` is declared alone and `fun f(): Double = area("x")` is checked
 - **THEN** the type checker emits the `E4004` it emits today, `expected 'Double', found 'String'`, with no list of candidates
 
+#### Scenario: An inner call's error stays its own
+- **WHEN** `fun inner(a: Int): Double = 1.0`, `fun area(r: Double): Double = r` and `fun area(w: Double, h: Double): Double = w` are declared and a `main` that runs `area(inner())` is checked
+- **THEN** the type checker emits one `E4004`, at `inner()`, saying that the function expected 1 argument and found 0, with no list of the overloads of `area`, whose first accepts the call
+
 ### Requirement: The Most Specific Candidate Wins
 Among the candidates that accept a call, the one whose parameter types are each the other's, assignable to them, or met by a type parameter of the other MUST be chosen, an integer literal preferring `Int`. Ties MUST be broken, in order, by a candidate that is not generic, by the fewest parameters left to their defaults, and by having no `vararg`.
 

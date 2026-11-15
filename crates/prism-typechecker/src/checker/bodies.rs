@@ -152,6 +152,19 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        // Nothing of an overloaded call or an operator use outlives it in the tables keyed
+        // by the addresses of expressions, on any path, an erroneous call's included: a
+        // stale entry would hand an old node to the next expression at that address.
+        #[cfg(debug_assertions)]
+        assert!(
+            self.finished_arguments.is_empty()
+                && self.preinferred_arguments.is_empty()
+                && self.watched_arguments.is_empty(),
+            "arguments left in the side tables of overloaded calls: {} finished, {} inferred alone, {} watched",
+            self.finished_arguments.len(),
+            self.preinferred_arguments.len(),
+            self.watched_arguments.len()
+        );
         let file = self.finish_file(source_file);
         let recursion =
             crate::recursion::check_polymorphic_recursion(source_file, &file, &self.errors);
