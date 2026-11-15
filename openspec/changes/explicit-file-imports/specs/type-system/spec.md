@@ -1,0 +1,77 @@
+## MODIFIED Requirements
+
+### Requirement: Ambiguous Imported Names Rejected at Use
+When two imported modules export the same name and a file uses that name (as a value, callee or type), the type checker MUST reject the use with an ambiguity error (`E4012`) that names both modules. Importing both modules without using the name MUST be accepted. A top-level declaration that has the same name as an imported symbol MUST be accepted and MUST shadow the import: every use of the name in the file resolves to the local declaration, and no ambiguity is reported for it.
+
+#### Scenario: Using a name exported by two imports
+- **WHEN** `a/lib` exports `public fun helper(x: Int): Int`, `b/lib` exports `public fun helper(x: String): Int`, and a file importing both calls `helper("s")`
+- **THEN** the type checker emits `E4012` naming `a/lib` and `b/lib`, and no other error for the call
+
+#### Scenario: Unused colliding names accepted
+- **WHEN** the same two modules are imported and `helper` is never referenced
+- **THEN** the file typechecks successfully
+
+#### Scenario: Ambiguous type name in an annotation
+- **WHEN** both imported modules export `public struct User` and the file declares `fun f(u: User): Int`
+- **THEN** the type checker emits `E4012` for the annotation
+
+#### Scenario: Local declaration colliding with an import
+- **WHEN** a file imports `a/lib`, which exports `public fun helper(x: Int): Int`, declares its own `fun helper(x: String): Int`, and calls `helper("s")`
+- **THEN** the file typechecks successfully, and the call resolves to the local `helper`
+
+#### Scenario: Local declaration resolving an ambiguity
+- **WHEN** a file imports both `a/lib` and `b/lib`, which each export `helper`, declares its own `helper`, and uses it
+- **THEN** the use resolves to the local declaration and no `E4012` is reported
+
+### Requirement: Members of a Type Require Importing Its Module
+A file MUST be able to receive and pass along a value whose nominal type is defined in a module it does not import directly. Reading or writing that value's fields, matching on its enum variants, constructing it, or naming the type in an annotation MUST be rejected with `E4014`, naming the type, its defining module and the import to add. The type checker MUST read only the ABIs of the file's direct imports. A type the file may not name, a `package` type of another package or an `internal` type of the other root, MUST hide its fields and variants (`E4006`) even when its module is imported.
+
+#### Scenario: Field access on a type from an unimported module
+- **WHEN** `shop/api` exports `public fun first(): Order`, where `Order` is declared in `shop/models`, and a file that imports only `/shop/api` evaluates `first().price`
+- **THEN** the type checker emits `E4014` naming `Order`, `shop/models` and `import /shop/models`
+
+#### Scenario: Passing the value along without touching its members
+- **WHEN** the same file declares `fun keep(): Unit { send(first()) }`, where `send(o: Order)` is also exported by `shop/api`
+- **THEN** the file typechecks successfully
+
+#### Scenario: Importing the defining module
+- **WHEN** the file also imports `/shop/models` and evaluates `first().price`
+- **THEN** the access typechecks with the declared type of `price`
+
+#### Scenario: Naming an unimported type in an annotation
+- **WHEN** a file that imports only `/shop/api` declares `fun total(o: Order): Int = o.price`, or uses `Order` in any other annotation (a local, a return type, a struct field)
+- **THEN** the type checker emits `E4014` at the annotation, naming `Order`, `shop/models` and `import /shop/models`, and reports no further error for uses of `o`
+
+#### Scenario: A field of a type the file cannot see
+- **WHEN** `shop/api.prism` declares `package struct Receipt { val total: Int }` and `public fun last(): Receipt = Receipt(1)`, and a file of another package that imports `/shop/api` evaluates `last().total`
+- **THEN** the type checker emits `E4006` for `total`, while a file of the package `shop` that imports `/shop/api` reads the field
+
+### Requirement: Internal Visibility
+A declaration or field marked `internal` MUST be visible in every file of its root that imports its file, whatever their packages: the workspace for a workspace file, the bundled library for a library file. A use from the other root MUST be `E4007`. It MUST be exported as a `public` one is: in the ABI and its hash, with its types written (`E3001`).
+
+#### Scenario: An internal declaration across packages of a workspace
+- **WHEN** `lib/ids.prism` declares `package lib` and `internal fun next(): Int = 1`, and `app/main.prism` declares `package app`, `import /lib/ids` and `fun f(): Int = next()`
+- **THEN** the file typechecks
+
+#### Scenario: The library's internal declarations are hidden from programs
+- **WHEN** a file declares `import /prism/compose/ui/node` and `fun f(n: NodeId) {}`
+- **THEN** the type checker emits `E4007` at `NodeId`, saying that it is internal to the library
+
+#### Scenario: An internal declaration needs its types written
+- **WHEN** a file declares `internal fun twice(n: Int) = n * 2`
+- **THEN** ABI extraction fails with `E3001`, naming the function and its visibility
+
+## REMOVED Requirements
+
+### Requirement: Top-Level Names Resolve by Level
+**Reason**: A file has two levels again: its own declarations, which shadow, and those of the files it imports, where two imports giving one name are `E4012` at its use ("Ambiguous Imported Names Rejected at Use"). There is no package level, no star import and no default import (D-013).
+**Migration**: None.
+
+### Requirement: Variants Are Named Through Their Enum
+**Reason**: Every import is of a file again, and an imported file brings the bare names of its enums' variants as before.
+**Migration**: None.
+
+## RENAMED Requirements
+
+- FROM: `### Requirement: Members Need No Import, Names Do`
+- TO: `### Requirement: Members of a Type Require Importing Its Module`

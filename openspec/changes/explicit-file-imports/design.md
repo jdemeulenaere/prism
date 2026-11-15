@@ -1,0 +1,213 @@
+# Design: explicit-file-imports
+
+## Context
+
+`proposal.md` gives the motivation: the user's decision D-013. What the code does when this change starts (`main` at `cb1a0f31`):
+
+- **A package is a namespace.** `DependencyGraph` (`crates/prism-resolver/src/graph.rs`) outlines every file of each directory a program references (`prism_parser::outline`, `index.rs`), builds a `FileScope` of four levels per file (`scope.rs`), looks up every name the file mentions and reaches the files that declare them.
+- **A checker sees names, not files.** `typecheck_file` gives the checker the candidates of each mentioned name by level (`TypeChecker::ingest_candidates`); `ScopeStack` has an import layer per level; members need no import (`sees_type`, `E4014` retired).
+- **A check key is a list of resolved names** (`CacheKeys::check_key`), and the cache holds an index entry per package and one for the library.
+- **The library** is 23 files under `library/kotlin`, `library/androidx` and `library/prism`, with package imports of single names and a table from the nine former module paths to them (`LEGACY_MODULES`). Nearly every fixture still writes the former paths: 906 files import `/prism/core`, 299 `/prism/compose/runtime`, 282 `/prism/collections`.
+- **A watch session** watches the directories of the referenced packages and outlines what changes in them.
+
+`classes` and `overloads` are being implemented on `main` at the same time, told to use only the original import syntax and to build on a file's direct imports; `numeric-tower` is proposed and edits every library file.
+
+## Goals / Non-Goals
+
+**Goals:** the original rule, exactly: a file's dependencies are its import lines; a file nothing imports is never read; a check key is content and direct imports' ABI hashes; the library in small files along Compose's sources, each imported explicitly; every source of the repository converted; the per-unit cost of a start measured and reduced where that is contained.
+
+**Non-Goals:** precompiling the library with the compiler (D-009, `ROADMAP.md`); per-declaration ABI hashes; a shorter spelling for many imports of one directory (D7); respelling the library's sources to Kotlin's (`Bool`, `compose fun`), which `old-surface-removal` does; Rust packages.
+
+## Decisions
+
+### D1. The work starts from a revert, and what is kept is put back by hand
+
+The sixteen commits of `packages-and-imports` and its review are reverted in reverse order (`git revert -n`, the archive commit and the documents aside), which restores the resolver, the checker's import code, the binder, the keys, the watch session and the nine library files as they were, with the fixtures the change had deleted. Two reverted commits (`36be9d3c`, `0a1491ec`) carried hunks of `smart-casts` that had been staged with them; those are restored (the `when` subject in `hash_expr_span_free`, the fact annotations in `ingest_file_abi`). What is kept (D2) is then re-applied on the restored code.
+
+- *Rejected:* editing the package code down to the original rule by hand (5,000 lines touched by sixteen commits, and the original is in the history, tested); reverting the archive commit too (the main specs change by delta at archive, as every change's do).
+- *Compile time:* none.
+
+### D2. What is removed and what is kept
+
+**Removed**, each with the code that implemented it:
+
+| Item | Where |
+|---|---|
+| Implicit visibility between the files of a directory | `FileScope`'s package level, `index.rs` |
+| Dotted, star and aliased imports | `ImportKind`, `parse_import_decl`, `Extension::alias_of` |
+| Default imports | `DEFAULT_PACKAGES`, `import_defaults` |
+| The package index and the outline pass | `outline.rs`, `index.rs`, `OutlineCache`, `EntryKind::Index`, the library's index entry |
+| Resolution by level | `ImportLevel`, the import layers of `ScopeStack`, `ingest_candidates`, `FileAbi::symbols_named` |
+| Dependencies by mentioned name | `mentions_of`, the table of implied names, `SourceNode::{mentions, resolved, dependencies}`, mention keys, the corpus check `mentions_cover_what_files_use` |
+| Members need no import | `sees_type` over reachable definitions, the visibility of `AbiTypeDefinition`; `E4014` and `reject_unimported_members` return |
+| Variants named through their enum (D20 of that change) | an imported file brings its enums' bare variant names again |
+| The watch of outlined files and package directories | `watched_directories`, `outlined_files` |
+| The library under `kotlin.*` and `androidx.*`, the reserved roots other than `prism` | `RESERVED_ROOTS`, `is_reserved_root` |
+| The legacy import table | `LEGACY_MODULES` (D6: the former paths name directories now) |
+| `E1009`, `E1010` | retired in the catalog, never reused |
+
+**Kept**, each because it does not depend on packages:
+
+| Item | Why it stands alone |
+|---|---|
+| `internal` visibility | Small library files share plumbing (`NodeId`, `Node`, the `prism_ui_*` externals, `Observer`) that programs must not see; `package` visibility cannot say it across the library's directories. It means visible within one root: the workspace, or the bundled library. |
+| A type the file may not name hides its fields (`E4006`) | Before `packages-and-imports`, a file read the fields of a `package` struct of another package through a value a public function gave it. The review closed that for reached types; here it is closed for an imported file's exported types, from the visibility the ABI already records for the symbol. |
+| An entry given under another case is one file | On a file system that ignores case, `prism run app/Main.prism` and a file that imports `main` named two nodes for one file, each with its own top-level values. The entry is known by the name its directory lists. |
+| `E1003` says `declares no package` | `prism check <dir>` still compares the packages of a directory's files. |
+| A unit entry holds its file's summary | One read per unchanged file at a start instead of two; it matters more with 68 library files. |
+| A graph's nodes share their syntax trees | No tree is copied out of the store or the parsed library. |
+| The `resolve` line of `--timings` | It is the per-file cost this change must report. |
+| The cache's format is bumped | Entries of the mention-key format are never read. |
+
+- *Rejected:* keeping "members need no import" (it reads a type's fields from the ABI of a file the reader does not import, so the file would depend on something its text does not name; and the user asked for the original rule); keeping the outline pass for the import help (the help lists library declarations on the error path only, from the library's parsed files, as before).
+- *Compile time:* the graph does one path lookup per import. Nothing is lexed twice, indexed or looked up by name.
+
+### D3. Imports: the two original forms, and what a Kotlin habit gets
+
+`import /a/b` and `import b`, parsed as before (`ImportDecl { is_root, path }`). The original language had no alias, so there is none.
+
+- `import a.b.C` stays what it was, `E1006` from the resolver (a sibling import of more than one segment). Its help now says what to write: `import /a/b` from the root, or `import b` beside the importing file. A Kotlin developer types this form by habit, so the message is where the rule is taught.
+- `import a.b.*` and `import x as y` are `E2001` with a message of their own (an import names one file; an import takes no alias) instead of "expected identifier".
+- A root-anchored import that names a directory is `E1002`, as any missing file. When the directory is one of the library's (`import /prism/compose/material3`, `import /prism/collections`: what every source wrote before the split), the help lists that directory's files as the imports to choose from.
+
+- *Rejected:* making dotted paths a syntax error (the original scenario gives `E1006`, and the resolver knows the importing file's directory for the help); accepting `import a.b.C` as a spelling of a file import (two spellings of one thing, and the last segment would name a declaration that the import does not select).
+- *Compile time:* none; the help is built on the error path.
+
+### D4. A file's inputs: its imports and the member files
+
+`SourceNode` has `direct_imports` and `member_imports` again. A workspace file's Phase 2 reads the ABIs of its direct imports, then the member scope (`MemberScope`, built once per program from the member files' ABIs). Its check key is the format version, the compiler's identity, its module path, its source, its direct imports' ABI hashes in import order, and the member files' ABI hashes. A library file reads only its direct imports, the member files included ("Library Files Import What They Use").
+
+The member files are the one input a workspace file does not name. That is what "built-in types and their members are in scope everywhere" costs, and it is the original rule: they declare members of built-in types only, and a test holds them to that.
+
+- *Compile time:* per file, one ABI ingestion per import, linear in the imported ABIs, as before `packages-and-imports`. With small library files an import brings a few declarations instead of a module's.
+- *Rejected:* member files reached only when a member is used (the key would need the names a file mentions, which is the analysis D-013 removes).
+
+### D5. The library's files
+
+The library is `library/prism/`, a workspace whose root package is `prism`. "Large" is defined so that a test can hold it: **a library file holds one component or concept and at most 200 lines, comments included.** 200 lines is what the largest single components need with their defaults and comments (the measurement of a row or column, the steps of the layout modifiers, the composer protocol's 18 entry points), a file that size is checked and compiled in a few hundred microseconds, and above it a file has always turned out to hold two concepts. `library_tests.rs` fails for a longer file.
+
+File names are lower-case path segments with `_` between words (`text_field`, `material_theme`), as the repository's other multi-word Prism files are named (`tests/benchmarks/word_boxes.prism`). Declarations keep Kotlin's and Compose's names.
+
+| Directory | File | Declarations | After |
+|---|---|---|---|
+| `prism` | `core` | `print`, `println` | Kotlin's `Console.kt` |
+| | `system` | `exitProcess` | `Process.kt` |
+| | `composer` | the composer protocol (`startGroup`, `endGroup`, ...) | Compose's `Composer` |
+| `prism/core` | `primitives` | members of `Int`, `Double`, `Bool`, `Char`, `String` and `Any` (a member file) | `Primitives.kt` |
+| | `equality` | `structurallyEqual` | |
+| `prism/collections` | `list` | members of `List<T>` (a member file) | `List` |
+| | `list_of` | `listOf` | `Collections.kt` |
+| | `for_each` | `forEach`, `forEachIndexed` | |
+| | `map`, `filter`, `any`, `all`, `none`, `count`, `index_of_first`, `fold`, `sum_of`, `join_to_string` | the function of that name | |
+| `prism/compose/runtime` | `composition` | `Composition`, `composition`, `setContent`, `recompose`, `dump` | `Composition.kt` |
+| | `current_composer` | `currentComposer` | `Composables.kt` |
+| | `remember` | `remember` | `Remember.kt` |
+| | `key` | `key` | `Composables.kt` |
+| | `recompose_scope` | `RecomposeScope`, `currentRecomposeScope`, `invalidate` | `RecomposeScope.kt` |
+| | `observer` | `Observer` and the observation entry points (internal), `keepForReaders` | the snapshot observer |
+| | `state` | `State`, `MutableState`, `mutableStateOf`, `value`, `update` | `SnapshotState.kt` |
+| | `snapshot_state_list` | `SnapshotStateList` and its members, `mutableStateListOf` | `SnapshotStateList.kt` |
+| | `effects` | `SideEffect` | `Effects.kt` |
+| `prism/compose/ui` | `modifier` | `Modifier`, `ModifierElement`, `ModifierElements`, `then`; internal `append`, `element`, `textFieldFrame` | `Modifier.kt` |
+| | `handler_id` | `HandlerId` | |
+| | `alignment` | `Alignment`, `Alignments` | `Alignment.kt` |
+| | `color` | `Color`, `Colors` | `Color.kt` |
+| | `shape` | `Shape`, `RectangleShape` | `Shape.kt`, `RectangleShape.kt` |
+| | `dp` | `Dp`, `Dps`, `Int.dp` | `Dp.kt` |
+| | `text_unit` | `TextUnit`, `TextUnits`, `Int.sp` | `TextUnit.kt` |
+| | `constraints` | `Constraints` and its members | `Constraints.kt` |
+| | `text_style` | `TextStyle`, `TextStyles` | `TextStyle.kt` |
+| | `role` | `Role`, `Roles`; internal `roleCode` | `SemanticsProperties.kt` |
+| | `node` | internal: `NodeId`, `Node`, `LeafNode`, `LayoutNode`, `LeafLayoutNode`, the node kinds, the UI runtime's setters | `ComposeNode`, `LayoutNode.kt` |
+| | `measurable` | `Measurable`, `measure`; internal `ParentData`, `parentData`, `MeasuredChild` | `Measurable.kt` |
+| | `placeable` | `Placeable`, `PlacementScope`, `place`, `placeRelative` | `Placeable.kt` |
+| | `measure_scope` | `MeasureScope`, `MeasureResult`, `layout`, `Dp.roundToPx` | `MeasureScope.kt`, `MeasureResult.kt` |
+| | `layout` | `Layout` | `Layout.kt` |
+| | `layout_modifier` | `Modifier.layout`; internal `measureElement` | `LayoutModifier.kt` |
+| | `run_app` | `runApp` | |
+| `prism/compose/foundation` | `background`, `border`, `clickable`, `toggleable` | the modifier of that name | `Background.kt`, `Border.kt`, `Clickable.kt`, `Toggleable.kt` |
+| | `shapes` | `RoundedCornerShape`, `CircleShape` | `RoundedCornerShape.kt` |
+| | `basic_text` | `BasicText` | `BasicText.kt` |
+| | `basic_text_field` | `BasicTextField` | `BasicTextField.kt` |
+| `prism/compose/layout` | `arrangement` | `Arrangement`, `Arrangements`, `spacedBy` | `Arrangement.kt` |
+| | `box` | `Box`, `BoxScope`, its `align`; internal `measureBox` | `Box.kt` |
+| | `column` | `Column`, `ColumnScope`, its `weight` and `align` | `Column.kt` |
+| | `row` | `Row`, `RowScope`, its `weight` and `align` | `Row.kt` |
+| | `row_column` | internal: the measurement of a line of children | `RowColumnImpl.kt` |
+| | `spacer` | `Spacer` | `Spacer.kt` |
+| | `padding` | `Modifier.padding` | `Padding.kt` |
+| | `size` | `width`, `height`, `size`, `defaultMinSize`, `fillMaxWidth`, `fillMaxHeight`, `fillMaxSize` | `Size.kt` |
+| | `offset` | `Modifier.offset` | `Offset.kt` |
+| `prism/compose/material3` | `color_scheme` | `ColorScheme` | `ColorScheme.kt` |
+| | `typography` | `Typography` | `Typography.kt` |
+| | `material_theme` | `MaterialTheme`, `MaterialThemeValues` | `MaterialTheme.kt` |
+| | `button` | `Button`, `ButtonDefaults`, `ButtonDefaultsValues`, `ButtonColors`, `buttonColors` | `Button.kt` |
+| | `surface` | `Surface`; internal `SurfaceBox` | `Surface.kt` |
+| | `text` | `Text` | `Text.kt` |
+| | `checkbox` | `Checkbox` | `Checkbox.kt` |
+| | `text_field` | `TextField` | `TextField.kt` |
+
+68 files. Three points where this is a choice:
+
+- **`/prism/core` stays a file, and gives `print` and `println` alone.** It is the import nearly every program writes, it is what the original language and D-013's own wording use ("a file imports `/prism/core` for `println`"), and the file is one concept, the console. The members it used to declare move to the member files, and `structurallyEqual` to `/prism/core/equality`. A file `prism/core.prism` beside a directory `prism/core/` is two different paths: an import names a file, never a directory. *Rejected:* `/prism/core/console` (the rule "a module directory holds its files and nothing sits beside it" is tidier, but it changes the most written import of the language for no dependency it clarifies).
+- **Two member files, not one per built-in type.** They are an input of every workspace file (D4), so each is a unit every program loads. `primitives` (54 lines) and `list` (40 lines) are one concept each today; `numeric-tower` will split `primitives` by type when it grows it, by which time the per-unit cost must make that free (D9).
+- **One file per list helper.** `import /prism/collections/map` says which function a file uses, where a file per family (`transform`, `aggregate`) would not, and a Kotlin import names one declaration too. Variants of one operation share a file (`forEach` and `forEachIndexed`).
+
+What crosses files inside the library is `internal`: the node layer, `Modifier.append` and `element`, `roleCode`, `measureBox`, the measurement of a line, `Observer`, `SurfaceBox`, `ParentData`. An external two files need is declared once, `internal`, in the file of its concept, instead of privately in each.
+
+- *Compile time:* a program compiles the library files it imports, directly or transitively, instead of whole modules: a screen that uses `Text` and `Column` no longer compiles `Button`, `Checkbox` and `TextField`. It loads more units; D9 is about what each costs.
+- *Rejected:* keeping the nine files (three were over 350 lines, `ui` 864: the monoliths the user named); one directory level more, as Compose's packages have (`ui/unit/dp`, `ui/graphics/color`: longer imports for the same files, and the user chose the original paths over Kotlin's package names).
+
+### D6. Sources written before the split
+
+`import /prism/collections`, `/prism/compose/runtime`, `/prism/compose/ui`, `/prism/compose/foundation`, `/prism/compose/layout` and `/prism/compose/material3` named files and now name directories. No table maps them: every source of the repository is converted by a script that asks the compiler which library files each file needs (the import help of `E4001`, `E4006` and `E4014`), and the 18 specs that name the former modules are read through one rule, "Scenarios Written Before the Library Was Split" (`standard-library`).
+
+- *Rejected:* keeping the former paths as imports of every file of the directory (a directory import under another name: a file would depend on files its text does not name, and on files added later).
+
+### D7. No shorter spelling for many imports of one directory
+
+A screen that uses eight components writes eight import lines. No directory import, no re-exporting file, no grouped form (`import /prism/compose/material3/{button, text}`) is added: each would make a line stand for several files, and the first two would make a file depend on files it does not name. `prism fmt` keeps the lines sorted, so they read as a list. If the user finds the lists too long once real screens are ported, the grouped form is the candidate: it is pure syntax for several file imports, names every file, and costs nothing at compile time. It is reported as an option, not built.
+
+### D8. `prism fmt`
+
+Imports are printed with `/` between segments and sorted as one block by their text, a root-anchored path with its leading `/`, so root-anchored imports come before sibling ones, as before `packages-and-imports`. A comment among the imports keeps their written order. `internal` is printed as written.
+
+### D9. The per-unit cost
+
+A UI program imported 7 library files before `packages-and-imports`, reached 20 after it, and will reach 30 to 45 of the 68. What each cached unit costs at a warm start is measured in task group 5 with a trace of the stages (read and parse the source, Phase 1, the check key, the entry read, decoding, linking), against `d1d89842` built side by side, and the contained costs are removed. The candidates, in the order they will be tried:
+
+1. *Parsing a library file whose check and unit entries are found.* A warm start parses every reached library file to extract its ABI for the keys of its importers. The ABI hash of a library file depends on its source alone when its imports' are known, so a library file's summary can be found by the compiler's identity and its path, with no parse.
+2. *One read for a program's library units* instead of one per unit, keyed by the set of their code keys.
+3. *Linking per unit*: symbol tables and relocations of small units.
+
+What is done and what remains is recorded under "Implementation notes", with the figure per unit.
+
+- *Rejected in advance:* merging files back to lower the count (it trades the principle for the measurement).
+
+### D10. The corpus is converted by the compiler's own help
+
+Each source is converted by a script (`scripts/` is not kept: it is a one-off, described here): the former library imports are removed, the file is checked, and each `E4001`, `E4006` or `E4014` whose help names a library import adds that import, until the file's outcome is what its header expects. Cases that expect an error are compared with their snapshot before and after, the import lines' count aside. The examples are converted the same way and read by hand.
+
+- *Rejected:* a table from each former module's names to files applied to the identifiers a file writes (a local named `size` would import `/prism/compose/layout/size`).
+
+### D11. Scenarios the main specs lose in place
+
+`openspec validate --strict` refuses a MODIFIED block that drops a scenario of the main requirement. Sixteen scenarios of `packages-and-imports` state package behaviour inside requirements this change modifies and cannot be restated under their titles. They are deleted from the main specs by the implementation commit that deletes their fixtures (six specs; the list is in task 2.9), as the diagnostics catalog is edited in place. Where a title still fits, the scenario is kept with the rule of files.
+
+## Risks / Trade-offs
+
+- [Import lists are long in UI files] → D7; the guide shows a screen's imports, and the help of an unresolved name gives the line to add.
+- [More units make a start slower until the per-unit cost falls] → D9 measures it against `d1d89842` and fixes what is contained; the rest is the precompiled library of `ROADMAP.md`.
+- [`classes` and `overloads` land fixtures while this is applied] → rebase after each group; their fixtures use the original imports, so only the library paths need the conversion script.
+- [`E4014` asks for imports that feel redundant] (`MaterialTheme.colorScheme.primary` needs the file of `ColorScheme`) → it is the rule that keeps a file's dependencies in its text; its help names the import.
+- [A converted fixture keeps passing for another reason] → cases that expect errors are compared with their snapshots, and every executable case still runs.
+
+## Migration Plan
+
+One commit per task group, each green: the semantics on the nine-file library; the library's split and the conversion of every source; the per-unit cost and timing; documents. Reverting a group reverts one commit.
+
+Entry for `docs/decision-log.md`, for the orchestrator: none beyond D-013, which this implements. Worth a line there: `/prism/core` stays the import of `println` (D5), since it is what users write most.
+
+## Open Questions
+
+- Whether long import lists want the grouped form of D7: for the user, once the examples are read.
