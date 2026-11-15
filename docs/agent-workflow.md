@@ -28,6 +28,8 @@ Subagents start with no context. Every brief should contain:
 
 The brief is [`docs/agent-brief.md`](agent-brief.md); start every prompt with "Read docs/agent-brief.md first and follow it." A brief kept in `/tmp` was lost twice.
 
+**Models (the user, 2026-11-15).** The orchestrating session runs on Fable. Start subagents with `model: "opus"` and `effort: "high"` by default; use Fable for a subagent only for deep architecture or design work. Five to seven Fable subagents in parallel exhausted the weekly quota three times in two days, and when Fable runs out the orchestrator stops too. Check the plan's usage before each batch and keep the weekly all-models figure under 90%.
+
 ## 3. Proposing ahead without drifting
 
 Proposing two or three changes ahead of implementation kept agents busy, but every packet drifted as earlier changes archived: requirements were renamed or split, scenarios were added, codes were taken. Therefore:
