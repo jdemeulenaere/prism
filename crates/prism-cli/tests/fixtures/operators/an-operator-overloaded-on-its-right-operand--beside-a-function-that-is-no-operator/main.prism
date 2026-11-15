@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 struct Offset : Copy { val x: Int }
 operator fun Offset.times(k: Int): Offset = Offset(x * k)
 fun Offset.times(o: Offset): Int = x * o.x

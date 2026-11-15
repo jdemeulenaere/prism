@@ -129,15 +129,15 @@ A call that several candidates accept and none is most specific for, or whose ca
 - **THEN** the type checker emits `E4041`, with help suggesting `{ x: Int -> … }`
 
 ### Requirement: The First Level That Accepts a Call Wins
-The candidates of a call MUST be grouped by the level that declares them, in the order names resolve (package imports of the name, the file, its package's other files, star and path imports, default imports), a declaration that several levels give counting once, at the first. The first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; later groups MUST NOT be consulted. A local of function type MUST hide every function of its name.
+The candidates of a call MUST be the functions of its name that the file declares and that the files it imports give it, grouped in the order names resolve, the file's own first, a declaration that reaches the file twice counting once. The first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; later groups MUST NOT be consulted. A local of function type MUST hide every function of its name.
 
 #### Scenario: The file's own overload is preferred
 - **WHEN** `a/lib` exports `public fun describe(x: Int?): Int = 1`, and a file importing it declares `fun describe(x: Int?): Int = 2` and `fun f(): Int = describe(1)`
 - **THEN** the call resolves to the file's own function, with no `E4012`
 
 #### Scenario: A declaration reached at two levels is one candidate
-- **WHEN** a file declares `import /prism/collections`, so that `listOf` reaches it by that import and as a default import, `enum Option<T> { Some(T), None }`, and a `main` that declares `val xs: List<Option<Int>> = listOf(Option.None, Option.Some(1))` and prints `xs.size` and `listOf("a", "bc").map { s -> s.length }.size`
-- **THEN** it prints `2` and `2`: each call has one candidate, so the first argument takes its type from the expected type as for a name declared once
+- **WHEN** a file declares `import /prism/core` and `import /prism/collections`, `enum Option<T> { Some(T), None }`, and a `main` that declares `val xs: List<Option<Int>> = listOf(Option.None, Option.Some(1))` and prints `xs.size` and `listOf("a", "bc").map { s -> s.length }.size`
+- **THEN** it prints `2` and `2`: `listOf`, which also reaches the file without that import while default imports exist, is one candidate, so the first argument takes its type from the expected type as for a name declared once
 
 #### Scenario: A local function value hides the overloads
 - **WHEN** `fun twice(x: Int): Int = x * 2` and `fun twice(x: Double): Double = x` are declared and `fun f(twice: (String) -> Int): Int = twice("a")` is checked

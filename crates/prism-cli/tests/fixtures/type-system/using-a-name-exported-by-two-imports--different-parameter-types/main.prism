@@ -2,6 +2,7 @@
 // run: 0
 import /a/lib
 import /b/lib
+import /prism/core
 fun main() {
     println(helper("s"))
 }

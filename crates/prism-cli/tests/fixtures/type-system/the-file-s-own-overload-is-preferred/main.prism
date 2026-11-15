@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
 import /a/lib
+import /prism/core
 fun describe(x: Int?): Int = 2
 fun f(): Int = describe(1)
 fun main() {

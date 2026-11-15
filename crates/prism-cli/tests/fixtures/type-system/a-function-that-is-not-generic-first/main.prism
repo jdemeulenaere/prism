@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 fun <T> pick(x: &T): Int = 1
 fun pick(x: &String): Int = 2
 fun main() {

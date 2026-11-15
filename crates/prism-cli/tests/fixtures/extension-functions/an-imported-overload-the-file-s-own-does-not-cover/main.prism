@@ -2,6 +2,7 @@
 // run: 0
 import /models/user
 import /a/lib
+import /prism/core
 fun User.tag(): Int = 0
 fun f(u: User): Int = u.tag() + u.tag(2)
 fun main() {

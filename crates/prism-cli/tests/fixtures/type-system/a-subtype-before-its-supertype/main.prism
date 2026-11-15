@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 fun show(x: Int): Int = 1
 fun show(x: Int?): Int = 2
 fun pass(n: Int?): Int = show(n)

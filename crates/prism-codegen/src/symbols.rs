@@ -357,7 +357,8 @@ mod tests {
     #[test]
     fn symbols_of_two_overloads() {
         let file = lower_source(
-            "fun area(r: Double): Double = r\n\
+            "import /prism/core\n\
+             fun area(r: Double): Double = r\n\
              fun area(w: Double, h: Double = 1.0): Double = w * h\n\
              fun one(): Int = 1\n\
              fun main() { println(area(2.0) + area(2.0, 3.0)) }\n",

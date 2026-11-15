@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 fun area(r: Double): Double = r
 fun area(w: Double, h: Double = 1.0): Double = w * h
 fun one(): Int = 1

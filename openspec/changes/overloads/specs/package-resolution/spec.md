@@ -18,5 +18,5 @@ Two files of a package MUST NOT both declare a non-private value or type of one 
 - **THEN** `prism check app` fails with `E1009`
 
 #### Scenario: Functions of one name in two files
-- **WHEN** `app/a.prism` declares `package app` and `package fun helper(x: Int): Int = 1`, `app/b.prism` declares `package app` and `package fun helper(x: String): Int = 2`, and `app/main.prism`, of the same package, declares `fun main() { println(helper(1) + helper("s")) }`; and when `app/b.prism` declares `package fun helper(x: Int): Int = 2` instead
+- **WHEN** `app/a.prism` declares `package app` and `package fun helper(x: Int): Int = 1`, `app/b.prism` declares `package app` and `package fun helper(x: String): Int = 2`, and `app/main.prism`, of the same package, declares `import /prism/core`, `import a`, `import b` and `fun main() { println(helper(1) + helper("s")) }`; and when `app/b.prism` declares `package fun helper(x: Int): Int = 2` instead
 - **THEN** the first program prints `3`, and for the second `prism check app/main.prism` reports `E4012` at `helper(1)`, naming `app/a` and `app/b`

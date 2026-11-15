@@ -866,7 +866,7 @@ fn live_handlers(n: usize) -> String {
 /// (D18 of `overloads`): each call has an argument every candidate agrees on, an argument
 /// typed alone that selects the overload, and a named argument.
 fn overload_sets(n: usize) -> String {
-    let mut source = String::new();
+    let mut source = String::from("import /prism/core\n");
     for i in 0..12 {
         writeln!(
             source,
@@ -898,7 +898,7 @@ fn overload_sets(n: usize) -> String {
 /// per candidate would cost twice as much per level of nesting.
 fn overload_lambdas(n: usize) -> String {
     const CHAIN: usize = 8;
-    let mut source = String::from("struct Box : Copy { val v: Int }\n");
+    let mut source = String::from("import /prism/core\nstruct Box : Copy { val v: Int }\n");
     for i in 0..14 {
         writeln!(
             source,
@@ -933,7 +933,7 @@ fn overload_lambdas(n: usize) -> String {
 /// 1,024 calls of one name with `k` overloads over `k` struct types (D18 of `overloads`):
 /// what a call costs in the number of its candidates.
 fn overload_widths(k: usize) -> String {
-    let mut source = String::new();
+    let mut source = String::from("import /prism/core\n");
     for i in 0..k {
         writeln!(
             source,

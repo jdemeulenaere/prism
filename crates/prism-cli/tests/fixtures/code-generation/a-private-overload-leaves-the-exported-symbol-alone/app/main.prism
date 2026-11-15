@@ -2,6 +2,7 @@
 // run: 0
 package app
 import /lib/geo
+import /prism/core
 fun main() {
     println(area(2.0) + both())
 }

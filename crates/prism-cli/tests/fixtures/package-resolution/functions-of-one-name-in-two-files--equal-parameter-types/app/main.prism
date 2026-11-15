@@ -1,4 +1,7 @@
 // expect: E4012
 package app
+import /prism/core
+import a
+import b
 
 fun main() { println(helper(1)) }

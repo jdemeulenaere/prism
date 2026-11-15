@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/collections
+import /prism/core
 struct Pairs { val keys: List<String>, val values: List<Int> }
 fun Pairs.each(body: (&String, Int) -> Int): Int = body(keys[0], values[0])
 fun apply(f: (&String) -> Int): Int = f("abc")

@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 struct Color : Copy { val value: Int }
 fun Color(red: Int, green: Int, blue: Int): Color = Color(red * 65536 + green * 256 + blue)
 fun f(): Int = Color(255).value + Color(1, 2, 3).value

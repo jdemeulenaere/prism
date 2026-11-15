@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 fun each(n: Int, body: (Int) -> Int): Int = body(n)
 fun each(s: &String, body: (&String) -> Int): Int = body(s)
 fun f(): Int = each(3) { i -> i + 1 } + each("ab") { s -> s.length }

@@ -1,5 +1,6 @@
 // expect: ok
 // run: 0
+import /prism/core
 fun twice(x: Int): Int = x * 2
 fun twice(x: Double): Double = x * 2.0
 fun f(): Int { val g: (Int) -> Int = twice; return g(2) }
