@@ -31,7 +31,7 @@ What moved since this packet was proposed, and what the apply does about it.
 - **`uniform-words` reserves `E4039` and `smart-casts` took `E4040`**: `E4041` is still the next free code.
 - **Extensions of member files** (`kotlin/Strings.prism` and the like) are members of their built-in receiver types (`TypeChecker::members`), one per receiver and name. They are not overloaded by this change: the library's own overloads are `stdlib-core`'s.
 
-### Reconciliation with the restore of explicit file imports (user decision, relayed by the orchestrator on 2026-11-15)
+### Reconciliation with the restore of explicit file imports (D-013, the user's decision, relayed by the orchestrator on 2026-11-15)
 
 The user decided to restore Prism's original imports: a file imports the files it depends on (`import /prism/compose/material3` root-anchored, `import model` for a sibling), with no implicit visibility between the files of a directory, no dotted `import a.b.C` and no default imports. A packet `explicit-file-imports` will remove the package semantics of `packages-and-imports`. This change is made compatible with it now:
 
