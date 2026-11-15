@@ -17,7 +17,7 @@ Each group is one commit ("Implement frame-measurement: <group>") that leaves `c
 
 ## 3. Documents and verification
 
-- [ ] 3.1 `.github/workflows/nightly.yml`: what the frame step asserts now. `ROADMAP.md`: the item on the paced targets missed (finding F4) names what was found and what is left, and one line each for the follow-ups of `design.md`.
+- [x] 3.1 `.github/workflows/nightly.yml`: what the frame step asserts now. `ROADMAP.md`: the item on the paced targets missed (finding F4) names what was found and what is left, and one line each for the follow-ups of `design.md`. `docs/agent-workflow.md` §5: compare the frames' instructions first.
 - [ ] 3.2 Run the benchmark with `PRISM_ASSERT_TIMING=1` on the reference machine, at least once with the machine idle, and record in `design.md` every figure with its spread and the load. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh target/debug/prism`, and read the `test result:` lines.
 
 ## Workflow follow-up
