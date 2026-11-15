@@ -1,0 +1,4 @@
+// expect: ok
+fun twice(x: Int): Int = x * 2
+fun twice(x: Double): Double = x
+fun f(twice: (String) -> Int): Int = twice("a")

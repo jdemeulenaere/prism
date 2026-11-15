@@ -7,7 +7,7 @@
 //! the cursor protocol. The conventions and the checks of `operator` declarations are in
 //! `operator_declarations`.
 
-use super::extensions::{ExtensionLookup, ReceiverKey};
+use super::extensions::ExtensionLookup;
 use super::method_calls::{FoundExtension, MethodCall};
 use super::operator_declarations::{mutable_accessor_name, served, MUTABLE_ACCESSOR_SUFFIX};
 use super::{Origin, TypeChecker};
@@ -100,13 +100,35 @@ impl TypeChecker {
                 ExtensionLookup::Found { extension, .. } if extension.is_operator => {
                     OperatorMiss::Nullable
                 }
+                ExtensionLookup::Overloaded => OperatorMiss::Nullable,
                 _ => OperatorMiss::Missing,
             });
         }
         let mut layers = Vec::new();
         let (lookup, reached) =
             self.find_extension_through_indirection(receiver_ty.clone(), use_.name, &mut layers);
+        // Operator functions overloaded on their operands: the operands choose, as the
+        // arguments of the call the operator spells (D9 of `overloads`).
+        let (lookup, overloaded) = match self.choose_extension(
+            lookup,
+            &reached,
+            use_.name,
+            &[],
+            use_.args,
+            true,
+            use_.span,
+        ) {
+            Ok((lookup, overloaded)) => (
+                lookup,
+                overloaded.map(|overloaded| (overloaded, reached.clone())),
+            ),
+            Err(mut children) => {
+                children.insert(0, use_.receiver);
+                return Ok(self.error_node(children, use_.span));
+            }
+        };
         let (extension, own) = match lookup {
+            ExtensionLookup::Overloaded => return Err(OperatorMiss::Missing),
             ExtensionLookup::None | ExtensionLookup::MissingContext(_) => {
                 return Err(OperatorMiss::Missing)
             }
@@ -154,6 +176,13 @@ impl TypeChecker {
         );
         if let ExpressionKind::Call(call) = &mut self.builder.expression_mut(call).kind {
             call.operator = Some(use_.operator);
+        }
+        if let Some((overloaded, reached)) = overloaded {
+            let source = super::overloads::Source::Extension {
+                reached: &reached,
+                name: use_.name,
+            };
+            self.finish_overloaded_call(&source, &overloaded, &[], use_.args, true, use_.span);
         }
         Ok(call)
     }
@@ -618,7 +647,35 @@ impl TypeChecker {
         preinferred: Option<(ExpressionId, bool)>,
         span: Span,
     ) -> Result<(ExpressionId, prism_typed_tree::CompoundFunction), Option<OperatorMiss>> {
+        let argument = CallArg {
+            name: None,
+            value: value.clone(),
+            span: value.span,
+            is_trailing_lambda: false,
+            is_spread: false,
+        };
+        let result =
+            self.compound_function_with(operator, target, target_ty, &argument, preinferred, span);
+        // The side tables are keyed by the argument's address, which ends here.
+        let key = &argument.value as *const Expr as usize;
+        self.preinferred_arguments.remove(&key);
+        self.finished_arguments.remove(&key);
+        result
+    }
+
+    /// [`Self::compound_function`], whose value is the argument `argument` of the function's
+    /// call.
+    fn compound_function_with(
+        &mut self,
+        operator: BinaryOp,
+        target: &Expr,
+        target_ty: &Type,
+        argument: &CallArg,
+        preinferred: Option<(ExpressionId, bool)>,
+        span: Span,
+    ) -> Result<(ExpressionId, prism_typed_tree::CompoundFunction), Option<OperatorMiss>> {
         let name = arithmetic_name(operator);
+        let args = std::slice::from_ref(argument);
         if let Type::Nullable(payload) = target_ty {
             let mut layers = Vec::new();
             let (lookup, _) = self.find_extension_through_indirection(
@@ -636,6 +693,23 @@ impl TypeChecker {
         let mut layers = Vec::new();
         let (lookup, reached) =
             self.find_extension_through_indirection(target_ty.clone(), name, &mut layers);
+        // Operator functions overloaded on their operand: the operand chooses (D9 of
+        // `overloads`).
+        let mut overloaded = None;
+        let lookup = if matches!(lookup, ExtensionLookup::Overloaded) {
+            if let Some((node, is_place)) = preinferred {
+                self.preinfer(&argument.value, node, is_place);
+            }
+            match self.choose_extension(lookup, &reached, name, &[], args, true, span) {
+                Ok((lookup, call)) => {
+                    overloaded = call;
+                    lookup
+                }
+                Err(_) => return Err(None),
+            }
+        } else {
+            lookup
+        };
         let extension = match lookup {
             // The target is the receiver itself, never reached through a reference or box.
             ExtensionLookup::Found { .. } if !layers.is_empty() => {
@@ -646,16 +720,7 @@ impl TypeChecker {
             }
             ExtensionLookup::Found { extension, own } => {
                 if own {
-                    let key = super::bodies::InferenceKey::Extension {
-                        receiver: ReceiverKey::of(&reached),
-                        name: name.to_string(),
-                        context: extension.context.clone(),
-                    };
-                    self.ensure_key_inferred(&key, span);
-                    match self.find_extension(&reached, name) {
-                        ExtensionLookup::Found { extension, .. } => extension,
-                        _ => extension,
-                    }
+                    self.inferred_own_extension(extension, &reached, name, span)
                 } else {
                     extension
                 }
@@ -668,6 +733,8 @@ impl TypeChecker {
                 });
                 return Err(None);
             }
+            // Chosen by the caller, which has the operand.
+            ExtensionLookup::Overloaded => return Err(Some(OperatorMiss::Missing)),
             ExtensionLookup::None | ExtensionLookup::MissingContext(_) => {
                 return Err(Some(OperatorMiss::Missing))
             }
@@ -715,16 +782,9 @@ impl TypeChecker {
             type_parameters.clone(),
             *vararg,
         );
-        let argument = CallArg {
-            name: None,
-            value: value.clone(),
-            span: value.span,
-            is_trailing_lambda: false,
-            is_spread: false,
-        };
-        let key =
-            preinferred.map(|(node, is_place)| self.preinfer(&argument.value, node, is_place));
-        let args = std::slice::from_ref(&argument);
+        if let Some((node, is_place)) = preinferred.filter(|_| overloaded.is_none()) {
+            self.preinfer(&argument.value, node, is_place);
+        }
         let checked = if type_parameters.is_empty() {
             self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
                 .map(|normalized| (normalized, params.clone(), ret.clone(), Vec::new()))
@@ -751,8 +811,12 @@ impl TypeChecker {
                 (normalized, signature.params, ret, solution)
             })
         };
-        if let Some(key) = key {
-            self.preinferred_arguments.remove(&key);
+        if let Some(call) = overloaded {
+            let source = super::overloads::Source::Extension {
+                reached: &reached,
+                name,
+            };
+            self.finish_overloaded_call(&source, &call, &[], args, true, span);
         }
         let (normalized, params, ret, type_arguments) = match checked {
             Ok(checked) => checked,
@@ -1011,8 +1075,26 @@ impl TypeChecker {
             element
         );
         let needed = format!("declare '{}' to change the element", declaration);
-        let ExtensionLookup::Found { extension, .. } = lookup else {
-            return (None, needed);
+        let extension = match lookup {
+            ExtensionLookup::Found { extension, .. } => extension,
+            // The `mut` accessor of the same indices as the shared one called.
+            ExtensionLookup::Overloaded => {
+                let indices: Vec<Type> = shared
+                    .parameters
+                    .iter()
+                    .skip(1)
+                    .map(|(_, ty)| ty.clone())
+                    .collect();
+                match self.overload_with_parameters(
+                    &reached,
+                    &mutable_accessor_name("get"),
+                    &indices,
+                ) {
+                    Some(extension) => Box::new(extension),
+                    None => return (None, needed),
+                }
+            }
+            _ => return (None, needed),
         };
         if !extension.is_operator {
             return (None, needed);
@@ -1491,16 +1573,7 @@ impl TypeChecker {
             }
             ExtensionLookup::Found { extension, own } => {
                 let extension = if own {
-                    let key = super::bodies::InferenceKey::Extension {
-                        receiver: ReceiverKey::of(&reached),
-                        name: name.to_string(),
-                        context: extension.context.clone(),
-                    };
-                    self.ensure_key_inferred(&key, span);
-                    match self.find_extension(&reached, name) {
-                        ExtensionLookup::Found { extension, .. } => extension,
-                        _ => extension,
-                    }
+                    self.inferred_own_extension(extension, &reached, name, span)
                 } else {
                     extension
                 };

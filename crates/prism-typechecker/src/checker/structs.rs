@@ -420,7 +420,7 @@ impl TypeChecker {
             self.errors.push(error);
             let children = args
                 .iter()
-                .map(|arg| self.with_origin(Origin::Value, |c| c.infer_expr(&arg.value)))
+                .map(|arg| self.with_origin(Origin::Value, |c| c.abandoned_argument(&arg.value)))
                 .collect();
             return self.error_node(children, span);
         }
@@ -435,6 +435,15 @@ impl TypeChecker {
                 args,
                 span,
                 &mut |c, index, value| {
+                    // An overloaded call that chose the constructor left the node (D4 of
+                    // `overloads`).
+                    if c.is_finished(value) || c.is_preinferred(value) {
+                        return Some(c.check_argument(
+                            value,
+                            &field_types[index],
+                            Origin::Argument,
+                        ));
+                    }
                     Some(c.check_expr_at(value, &field_types[index], Origin::Argument))
                 },
             );

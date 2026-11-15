@@ -1,0 +1,7 @@
+// expect: ok
+// run: 0
+package app
+import /lib/geo
+fun main() {
+    println(area(2.0) + both())
+}

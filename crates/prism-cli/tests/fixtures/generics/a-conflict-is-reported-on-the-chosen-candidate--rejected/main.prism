@@ -1,0 +1,4 @@
+// expect: E4004
+fun <T> same(a: &T, b: &T): Int = 1
+fun same(a: &String, b: Int): Int = 2
+fun g(): Int = same(1, "b")

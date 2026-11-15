@@ -1,4 +1,4 @@
 // expect: E4012
 import /a/lib
 import /b/lib
-fun f(): Int = helper("s")
+fun f(): Int = helper(1)

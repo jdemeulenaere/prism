@@ -1,0 +1,6 @@
+// expect: ok
+// run: 0
+fun area(r: Double): Double = r
+fun area(w: Double, h: Double = 1.0): Double = w * h
+fun one(): Int = 1
+fun main() { println(area(2.0) + area(2.0, 3.0)) }

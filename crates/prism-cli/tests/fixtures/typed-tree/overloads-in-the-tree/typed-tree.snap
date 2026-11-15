@@ -1,0 +1,24 @@
+module main
+struct main::Shape @2:1
+  field 0 val side: Double
+fun main::area(Double)(r: Double): Double @3:1
+  local %0 r: Double (parameter)
+  binary *: Double @3:31
+    local %0 r: Double @3:31
+    local %0 r: Double @3:35
+fun main::area(&Shape)(s: &Shape): Double @4:1
+  local %0 s: &Shape (parameter)
+  copy: Double @4:31
+    field 0 side: Double @4:31
+      deref: Shape @4:31
+        local %0 s: &Shape @4:31
+fun main::one(): Int @5:1
+  literal 1: Int @5:18
+fun main::f(s: Shape): Double @6:1
+  local %0 s: Shape (parameter)
+  binary +: Double @6:27
+    call main::area(Double): Double @6:27
+      argument r: literal 2.0: Double @6:32
+    call main::area(&Shape): Double @6:39
+      argument s: borrow (argument): &Shape @6:44
+        local %0 s: Shape @6:44

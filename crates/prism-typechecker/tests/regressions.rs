@@ -746,9 +746,18 @@ const HELPER_B: (&str, &str) = ("b/lib", "package b\npublic fun helper(x: String
 
 #[test]
 fn using_a_name_exported_by_two_imports() {
-    let errors = check_with_modules(
+    // Functions of different parameter types from two imports are overloads: the call
+    // resolves to the one that accepts a `String` (D8 of `overloads`).
+    assert_import_codes(
         &[HELPER_A, HELPER_B],
         "package app\nfun g(): Int = helper(\"s\")\n",
+        &[],
+    );
+    // Functions of equal parameter types that both accept the call are ambiguous.
+    const SAME_AS_A: (&str, &str) = ("b/lib", "package b\npublic fun helper(x: Int): Int = 1\n");
+    let errors = check_with_modules(
+        &[HELPER_A, SAME_AS_A],
+        "package app\nfun g(): Int = helper(1)\n",
     );
     assert_eq!(codes(&errors), ["E4012"], "{:?}", errors);
     let message = errors[0].message();

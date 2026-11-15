@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /models/user
+import /a/lib
+fun User.tag(): Int = 0
+fun f(u: User): Int = u.tag() + u.tag(2)
+fun main() {
+    println(f(User("ada")))
+}

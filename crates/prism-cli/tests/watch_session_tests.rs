@@ -268,7 +268,8 @@ fn a_sibling_that_stops_outlining_keeps_the_code() {
 
 /// hot-reload: "A sibling that starts declaring a mentioned name reloads", for a name that
 /// moves between two files of the entry's package while the program runs (D10 and D17 of
-/// `packages-and-imports`). While both files declare it the reload fails with `E1009` and the
+/// `packages-and-imports`). While both files declare it the reload fails, the two functions of
+/// equal parameter types being ambiguous at the call (`E4012`, D8 of `overloads`), and the
 /// program keeps its code; once the first file drops it, the reload is applied, and the
 /// program's next call reaches the declaration of the second file, a new declaration since a
 /// declaration's identity is its file.
@@ -295,8 +296,8 @@ fn a_name_that_moves_between_files_of_a_package() {
         Some(SessionEvent::LineWritten(1)) => {}
         other => panic!("expected the first line, got {:?}", other),
     }
-    // The second file declares the name while the first still does: two files of a package
-    // declare one name.
+    // The second file declares the name while the first still does: two functions of one
+    // name and equal parameter types in two files of a package, which the call fits both.
     session.overlay(
         second.clone(),
         "package fun other(): Int = 0\npackage fun label(): Int = 2\n".to_string(),

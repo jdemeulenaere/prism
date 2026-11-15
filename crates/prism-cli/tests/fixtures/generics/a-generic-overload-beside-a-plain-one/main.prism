@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/collections
+fun items(count: Int, content: (Int) -> Int): Int = content(count)
+fun <T> items(list: &List<T>, content: (&T) -> Int): Int = content(list[0])
+fun f(names: &List<String>): Int = items(3) { i -> i } + items(names) { name -> name.length }
+fun main() {
+    println(f(listOf("abcd", "e")))
+}

@@ -278,6 +278,38 @@ pub enum TypeError {
     /// without one returns `Unit`.
     MissingReturnType { function_name: String, span: Span },
 
+    /// E4010: A function whose parameter types are those of an earlier function of its name
+    /// (D1 of `overloads`): `declared` and `earlier` are the two, as `size(Int)`.
+    DuplicateOverload {
+        declared: String,
+        earlier: String,
+        /// Whether the earlier declaration is a struct's constructor.
+        constructor: bool,
+        span: Span,
+    },
+
+    /// E4041: A call that several overloads accept, none of them most specific, or an
+    /// overloaded name read as a value that its expected type does not select (D6, D7 and D10
+    /// of `overloads`). `candidates` are the functions left, as `mix(Int, Int?)`, at most
+    /// four; `help` says what to write.
+    AmbiguousOverload {
+        name: String,
+        candidates: Vec<String>,
+        help: String,
+        span: Span,
+    },
+
+    /// E4004, or E4002 for an operator use: a call that no overload of its name accepts (D16
+    /// of `overloads`). `candidates` are at most four of them, each with what it refuses;
+    /// `count` is how many the name has.
+    NoMatchingOverload {
+        name: String,
+        count: usize,
+        candidates: Vec<(String, String)>,
+        operator: bool,
+        span: Span,
+    },
+
     /// E4012: A name used by the file is exported by more than one of its imports.
     AmbiguousImport {
         name: String,
@@ -774,6 +806,10 @@ impl TypeError {
             TypeError::CompositionInComposable { .. } => "E4030",
             TypeError::NonExhaustiveWhen { .. } => "E4009",
             TypeError::DuplicateSymbol { .. } => "E4010",
+            TypeError::DuplicateOverload { .. } => "E4010",
+            TypeError::AmbiguousOverload { .. } => "E4041",
+            TypeError::NoMatchingOverload { operator: true, .. } => "E4002",
+            TypeError::NoMatchingOverload { .. } => "E4004",
             TypeError::BuiltinNameDeclared { .. } => "E4010",
             TypeError::UncallableExtension { .. } => "E4010",
             TypeError::InvalidTypeParameterName { .. } => "E4010",
@@ -841,6 +877,9 @@ impl TypeError {
             TypeError::CompositionInComposable { span, .. } => *span,
             TypeError::NonExhaustiveWhen { span, .. } => *span,
             TypeError::DuplicateSymbol { span, .. } => *span,
+            TypeError::DuplicateOverload { span, .. } => *span,
+            TypeError::AmbiguousOverload { span, .. } => *span,
+            TypeError::NoMatchingOverload { span, .. } => *span,
             TypeError::BuiltinNameDeclared { span, .. } => *span,
             TypeError::UncallableExtension { span, .. } => *span,
             TypeError::InvalidTypeParameterName { span, .. } => *span,
@@ -1205,6 +1244,29 @@ impl TypeError {
             TypeError::DuplicateSymbol { name, .. } => {
                 format!("duplicate symbol declaration '{}' in the same scope", name)
             }
+            TypeError::DuplicateOverload {
+                declared,
+                earlier,
+                constructor,
+                ..
+            } => format!(
+                "duplicate declaration '{}': '{}'{} is already declared, and overloads must differ in their parameter types",
+                declared,
+                earlier,
+                if *constructor {
+                    ", the struct's constructor,"
+                } else {
+                    ""
+                }
+            ),
+            TypeError::AmbiguousOverload { name, .. } => format!(
+                "ambiguous use of '{}': several functions of that name fit, and none is more specific than the others",
+                name
+            ),
+            TypeError::NoMatchingOverload { name, count, .. } => format!(
+                "none of the {} overloads of '{}' accepts these arguments",
+                count, name
+            ),
             TypeError::MissingReturnType { function_name, .. } => {
                 format!(
                     "exported function '{}' must declare an explicit return type",

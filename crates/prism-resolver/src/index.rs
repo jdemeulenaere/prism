@@ -79,9 +79,12 @@ pub struct PackageIndex {
 
 impl PackageIndex {
     /// The index of the package `package` whose files are `files`, in name order. Two files
-    /// declaring one name that is not private fail it (`E1009`, D17): a function, value or
-    /// type of one name, or an extension of one name, receiver type name and context. A
-    /// struct and its companion value are one file's.
+    /// declaring one name that is not private fail it (`E1009`, D17): a value or a type of
+    /// one name, or a function and a value or type of its name. A struct and its companion
+    /// value are one file's. Functions of one name, and extensions of one name, receiver type
+    /// name and context, are overloads of each other whatever their files (D8 of
+    /// `overloads`): those of equal parameter types are found where a call fits both
+    /// (`E4012`), since an outline holds no parameter type.
     pub fn new(
         package: String,
         origin: SourceOrigin,
@@ -90,7 +93,11 @@ impl PackageIndex {
         let mut names: HashMap<String, Vec<Provider>> = HashMap::new();
         // What each name's declarations are, to tell a clash from two extensions of
         // different receivers: the file, and the receiver and context of an extension.
-        type Declared<'o> = (usize, Option<(&'o Option<String>, &'o Option<String>)>);
+        type Declared<'o> = (
+            usize,
+            Option<(&'o Option<String>, &'o Option<String>)>,
+            OutlineKind,
+        );
         let mut declared: HashMap<&str, Vec<Declared>> = HashMap::new();
         for (position, file) in files.iter().enumerate() {
             for declaration in &file.outline.declarations {
@@ -99,10 +106,14 @@ impl PackageIndex {
                 }
                 let shape = extension_shape(declaration);
                 let known = declared.entry(declaration.name.as_str()).or_default();
-                let clash = known
-                    .iter()
-                    .find(|(other, other_shape)| *other != position && *other_shape == shape);
-                if let Some((other, _)) = clash {
+                let overloads = |kind: OutlineKind| {
+                    kind == declaration.kind
+                        && matches!(kind, OutlineKind::Function | OutlineKind::Extension)
+                };
+                let clash = known.iter().find(|(other, other_shape, kind)| {
+                    *other != position && *other_shape == shape && !overloads(*kind)
+                });
+                if let Some((other, _, _)) = clash {
                     return Err(ResolveError::ConflictingPackageDeclarations {
                         name: declaration.name.clone(),
                         package: package.clone(),
@@ -111,7 +122,7 @@ impl PackageIndex {
                         second: file.path.clone(),
                     });
                 }
-                known.push((position, shape));
+                known.push((position, shape, declaration.kind));
                 let providers = names.entry(declaration.name.clone()).or_default();
                 match providers.last_mut() {
                     Some(provider) if provider.file == position => {
@@ -237,18 +248,15 @@ mod tests {
     #[test]
     fn two_files_declaring_one_name_clash() {
         for (first, second) in [
-            (
-                "package fun helper(): Int = 1",
-                "package fun helper(): Int = 2",
-            ),
+            ("package val limit: Int = 1", "package val limit: Int = 2"),
             (
                 "package struct Gap : Copy { val n: Int }",
                 "package val Gap: Int = 0",
             ),
             ("public fun make(): Int = 1", "internal val make: Int = 2"),
             (
-                "package fun Int.label(): String = \"a\"",
-                "package val Int.label: String get() = \"b\"",
+                "package struct Gap : Copy { val n: Int }",
+                "package fun Gap(a: Int, b: Int): Int = 0",
             ),
         ] {
             let error = index(vec![
@@ -259,16 +267,23 @@ mod tests {
             assert_eq!(error.code(), "E1009", "{}", first);
         }
         // A function and an extension of its name, and extensions that differ by context, do
-        // not.
+        // not. Neither do functions of one name, nor extensions of one name, receiver and
+        // context: they are overloads, whose parameter types an outline does not hold, so
+        // those of equal parameter types are found where a call fits both (`E4012`, D8 of
+        // `overloads`).
         index(vec![
             file(
                 "app/a.prism",
                 "package app\npackage fun label(): Int = 1\n\
+                 package fun helper(x: Int): Int = 1\n\
+                 package fun Int.double(): Int = 1\n\
                  context(scope: RowScope) package fun Modifier.weight(w: Double): Modifier = this\n",
             ),
             file(
                 "app/b.prism",
                 "package app\npackage fun Int.label(): Int = 2\n\
+                 package fun helper(x: String): Int = 2\n\
+                 package fun Int.double(times: Int): Int = 2\n\
                  context(scope: ColumnScope) package fun Modifier.weight(w: Double): Modifier = this\n",
             ),
         ])

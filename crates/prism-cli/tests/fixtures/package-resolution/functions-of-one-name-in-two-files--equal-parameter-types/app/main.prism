@@ -1,0 +1,4 @@
+// expect: E4012
+package app
+
+fun main() { println(helper(1)) }

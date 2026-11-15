@@ -1,0 +1,3 @@
+// expect: E4004
+fun area(r: Double): Double = r
+fun f(): Double = area("x")

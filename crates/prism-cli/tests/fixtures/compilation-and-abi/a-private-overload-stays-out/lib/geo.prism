@@ -1,0 +1,3 @@
+package lib
+public fun area(r: Double): Double = r
+fun area(s: &String): Double = 0.0

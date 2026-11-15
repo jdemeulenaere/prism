@@ -153,6 +153,11 @@ impl TypeChecker {
     /// `smart-casts`) and a place lent to a parameter of type `&T?` (D16). The places under
     /// it are narrowed as in any read.
     pub(super) fn infer_declared_read(&mut self, expr: &Expr) -> ExpressionId {
+        self.counted(expr, |c| c.infer_declared_read_uncounted(expr))
+    }
+
+    /// [`Self::infer_declared_read`], inside its count (`overloads::counted`).
+    fn infer_declared_read_uncounted(&mut self, expr: &Expr) -> ExpressionId {
         if let Some(field) = self.implicit_this_field(expr) {
             return self.infer_declared_read(&field);
         }
@@ -229,6 +234,11 @@ impl TypeChecker {
     /// Checks an expression against an expected type in bidirectional checking mode, returning
     /// its node.
     pub fn check_expr(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
+        self.counted(expr, |c| c.check_expr_uncounted(expr, expected))
+    }
+
+    /// [`Self::check_expr`], inside its count (`overloads::counted`).
+    fn check_expr_uncounted(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
         if let Some(field) = self.implicit_this_field(expr) {
             return self.check_expr(&field, expected);
         }
@@ -258,6 +268,15 @@ impl TypeChecker {
             } else {
                 self.report_mismatch(expected, Type::Nullable(Box::new(Type::Nothing)), expr.span);
                 return self.wrap_error(null);
+            }
+        }
+
+        // A name that several functions share is the one whose type is the expected function
+        // type (D10 of `overloads`).
+        if let ExprKind::Ident(name) = &expr.kind {
+            if self.names_overloaded_value(name) {
+                let function = self.overloaded_value_node(name, Some(expected), expr.span);
+                return self.fit(expr, function, expected, Site::Value, false);
             }
         }
 
@@ -431,6 +450,15 @@ impl TypeChecker {
     /// against, to infer the type arguments of a generic callee (D8 of `generics`); any other
     /// expression ignores it.
     pub(super) fn infer_expr_expecting(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Type>,
+    ) -> ExpressionId {
+        self.counted(expr, |c| c.infer_expr_expecting_uncounted(expr, expected))
+    }
+
+    /// [`Self::infer_expr_expecting`], inside its count (`overloads::counted`).
+    fn infer_expr_expecting_uncounted(
         &mut self,
         expr: &Expr,
         expected: Option<&Type>,

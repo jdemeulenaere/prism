@@ -617,8 +617,12 @@ impl TypeChecker {
         }
     }
 
-    /// Types an identifier read as a value.
+    /// Types an identifier read as a value. A name that several functions share is the one
+    /// its expected function type selects (D10 of `overloads`), so with none it is `E4041`.
     pub(super) fn infer_ident(&mut self, name: &str, span: Span) -> ExpressionId {
+        if self.names_overloaded_value(name) {
+            return self.overloaded_value_node(name, None, span);
+        }
         match self.resolve_ident(name, span) {
             // The node names the declaration, which an aliased import (`import a.b.C as D`)
             // gives another name in this file.
@@ -627,6 +631,45 @@ impl TypeChecker {
                 self.symbol_node(&sym, &declared, span)
             }
             None => self.error_node(Vec::new(), span),
+        }
+    }
+
+    /// The node of the overloaded name `name` read as a value where `expected` is expected:
+    /// a reference of the function that type selects, or an error node after `E4041` (D10 of
+    /// `overloads`).
+    pub(super) fn overloaded_value_node(
+        &mut self,
+        name: &str,
+        expected: Option<&Type>,
+        span: Span,
+    ) -> ExpressionId {
+        match self.overloaded_value(name, expected, span) {
+            Ok(symbol) => {
+                if !self.check_visibility(&symbol, span) {
+                    return self.error_node(Vec::new(), span);
+                }
+                if symbol.module_is(&self.module_path) {
+                    let key = super::bodies::InferenceKey::Declaration(
+                        name.to_string(),
+                        symbol.span.start,
+                    );
+                    self.ensure_key_inferred(&key, span);
+                }
+                let symbol = match self
+                    .env
+                    .own_functions(name)
+                    .find(|own| symbol.module_is(&self.module_path) && own.span == symbol.span)
+                {
+                    Some(own) => own.clone(),
+                    None => symbol,
+                };
+                let declared = symbol.name.clone();
+                self.symbol_node(&symbol, &declared, span)
+            }
+            Err(error) => {
+                self.errors.push(error);
+                self.error_node(Vec::new(), span)
+            }
         }
     }
 
@@ -717,7 +760,8 @@ impl TypeChecker {
                         return self.variant_node(ret, name, fn_type.clone(), span);
                     }
                 }
-                let path = DeclarationPath::new(module.clone(), name);
+                let path =
+                    DeclarationPath::new(module.clone(), name).with_signature(sym.signature());
                 self.add(
                     ExpressionKind::FunctionReference(path),
                     fn_type.clone(),

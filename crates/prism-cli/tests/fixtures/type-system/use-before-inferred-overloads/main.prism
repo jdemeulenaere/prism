@@ -1,0 +1,4 @@
+// expect: ok
+fun g(): Int = size(1) + size("ab")
+fun size(n: Int) = n
+fun size(s: &String) = s.length

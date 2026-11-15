@@ -5,11 +5,12 @@
 
 use super::arguments::{parameter_list, CheckedArguments, GenericSignature, NormalizedArguments};
 use super::method_calls::MethodCall;
+use super::overloads::{Chosen, Resolution, Source};
 use super::ownership::{peel_indirection, Site, HEAP, RC};
 use super::templates::TextFormUse;
 use super::{operators, Origin, TypeChecker};
 use crate::error::TypeError;
-use crate::scope::{Mutability, SymbolKind};
+use crate::scope::{Mutability, Symbol, SymbolKind};
 use crate::types::{Type, TypeParameter};
 use prism_ast::expr::{CallArg, Expr, ExprKind};
 use prism_ast::Span;
@@ -94,6 +95,22 @@ impl TypeChecker {
                 return self.infer_remember(type_arguments, args, expected.as_ref(), span);
             }
             _ => {}
+        }
+        // A name that binds several functions, or functions and a struct's constructor, is
+        // the one the call's arguments choose (D2 of `overloads`).
+        if let ExprKind::Ident(name) = &callee.kind {
+            if self.env.is_overloaded(name) {
+                if let Some(call) = self.infer_overloaded_call(
+                    name,
+                    callee,
+                    type_arguments,
+                    args,
+                    expected.as_ref(),
+                    span,
+                ) {
+                    return call;
+                }
+            }
         }
         // `recv.name(...)`: a field, the built-in `clone()` or an extension function.
         if let ExprKind::MemberAccess {
@@ -206,7 +223,98 @@ impl TypeChecker {
             args,
             expected.as_ref(),
             span,
+            None,
         )
+    }
+
+    /// Checks the call `name<type_arguments>(args)` of a name that binds an overload set:
+    /// the candidate its arguments choose is called by the path of a name declared once,
+    /// which finds the arguments already checked (D4 of `overloads`). `None` when the name
+    /// has one candidate after all, which that path then calls.
+    fn infer_overloaded_call(
+        &mut self,
+        name: &str,
+        callee: &Expr,
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<ExpressionId> {
+        let source = Source::Name(name);
+        let call = match self.choose_callable(name, type_arguments, args, span) {
+            Resolution::NotOverloaded => return None,
+            Resolution::Failed(children) => return Some(self.error_node(children, span)),
+            Resolution::Chosen(call) => call,
+        };
+        let id = match self.chosen_candidate(&source, call.index) {
+            Chosen::Constructor(symbol) => match &symbol.kind {
+                SymbolKind::Struct { id, .. } if self.check_visibility(&symbol, callee.span) => {
+                    self.construct_struct(id.clone(), type_arguments, args, expected, span)
+                }
+                _ => self.give_up_arguments(args, span),
+            },
+            Chosen::Function { symbol, own } => {
+                // The chosen function's return type, if it is inferred from its body: its
+                // parameter types, which chose it, are always written (D15 of `overloads`).
+                let symbol = if own {
+                    let key = super::bodies::InferenceKey::Declaration(
+                        name.to_string(),
+                        symbol.span.start,
+                    );
+                    self.ensure_key_inferred(&key, callee.span);
+                    match self
+                        .env
+                        .own_functions(name)
+                        .find(|function| function.span == symbol.span)
+                    {
+                        Some(inferred) => inferred.clone(),
+                        None => symbol,
+                    }
+                } else {
+                    symbol
+                };
+                if !self.check_visibility(&symbol, callee.span) {
+                    self.give_up_arguments(args, span)
+                } else {
+                    self.generic_callee = true;
+                    self.intrinsic_call = match &symbol.kind {
+                        SymbolKind::Function { module, .. } => {
+                            self.intrinsic_function(module, &symbol.name).is_some()
+                        }
+                        _ => false,
+                    };
+                    let declared = symbol.name.clone();
+                    let node = self.symbol_node(&symbol, &declared, callee.span);
+                    self.intrinsic_call = false;
+                    self.generic_callee = false;
+                    let ty = self.ty(node);
+                    self.call_with_type(
+                        callee,
+                        Some(node),
+                        ty,
+                        false,
+                        type_arguments,
+                        args,
+                        expected,
+                        span,
+                        Some(&symbol),
+                    )
+                }
+            }
+            Chosen::Extension { .. } => self.give_up_arguments(args, span),
+        };
+        self.finish_overloaded_call(&source, &call, type_arguments, args, false, span);
+        Some(id)
+    }
+
+    /// An error node for a call that is not built, keeping the nodes of its arguments.
+    fn give_up_arguments(&mut self, args: &[CallArg], span: Span) -> ExpressionId {
+        self.bound_spreads.insert(args.as_ptr() as usize);
+        let children = args
+            .iter()
+            .map(|arg| self.abandoned_argument(&arg.value))
+            .collect();
+        self.error_node(children, span)
     }
 
     /// Checks a call of the output built-in `builtin`: `print` takes one positional argument and
@@ -315,12 +423,14 @@ impl TypeChecker {
 
     /// The parameter names, defaults, type parameters and vararg index of the callee of a call:
     /// a declared function or payload variant named by `callee` (whose node is `callee_node`),
-    /// or nothing for a function-typed value, whose calls never pack (D7 of `vararg`).
+    /// the function `chosen` among the overloads of the name when the name binds several, or
+    /// nothing for a function-typed value, whose calls never pack (D7 of `vararg`).
     #[allow(clippy::type_complexity)]
     fn callee_declaration(
         &self,
         callee: &Expr,
         callee_node: Option<ExpressionId>,
+        chosen: Option<&Symbol>,
     ) -> (
         Vec<String>,
         Vec<Option<prism_ast::DefaultInputs>>,
@@ -328,13 +438,17 @@ impl TypeChecker {
         Option<usize>,
     ) {
         if let ExprKind::Ident(name) = &callee.kind {
+            let declared = match chosen {
+                Some(symbol) => Some(&symbol.kind),
+                None => self.env.lookup(name).map(|sym| &sym.kind),
+            };
             if let Some(SymbolKind::Function {
                 param_names,
                 defaults,
                 type_parameters,
                 vararg,
                 ..
-            }) = self.env.lookup(name).map(|sym| &sym.kind)
+            }) = declared
             {
                 return (
                     param_names.clone(),
@@ -357,8 +471,12 @@ impl TypeChecker {
         (Vec::new(), Vec::new(), Vec::new(), None)
     }
 
-    /// The context parameter type of the declared function `callee` names, if it has one.
-    fn callee_context(&self, callee: &Expr) -> Option<Type> {
+    /// The context parameter type of the declared function `callee` names, or of `chosen`
+    /// among the overloads of that name, if it has one.
+    fn callee_context(&self, callee: &Expr, chosen: Option<&Symbol>) -> Option<Type> {
+        if let Some(symbol) = chosen {
+            return symbol.context().cloned();
+        }
         let ExprKind::Ident(name) = &callee.kind else {
             return None;
         };
@@ -396,6 +514,8 @@ impl TypeChecker {
     // Also compose: the composable context of the call (`E4008`).
     /// Checks a call of `callee`, of type `callee_ty`, with `args`: a function or function-typed
     /// value whose node is `callee_node`, or a struct constructor when `is_constructor`.
+    /// `chosen` is the function the call chose among the overloads of its name, when the name
+    /// binds several (D4 of `overloads`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn call_with_type(
         &mut self,
@@ -407,6 +527,7 @@ impl TypeChecker {
         args: &[CallArg],
         expected: Option<&Type>,
         span: Span,
+        chosen: Option<&Symbol>,
     ) -> ExpressionId {
         match callee_ty {
             Type::Fn {
@@ -428,7 +549,7 @@ impl TypeChecker {
                 }
 
                 let (param_names, defaults, type_parameters, vararg) =
-                    self.callee_declaration(callee, callee_node);
+                    self.callee_declaration(callee, callee_node, chosen);
                 let callee_node = callee_node.expect("a function type comes from a node");
                 // A value with a receiver called without it takes the innermost `this` (D5 of
                 // `receiver-lambdas`); a declared function never has a receiver type.
@@ -447,14 +568,14 @@ impl TypeChecker {
                 }
                 // A function with a context parameter takes its context argument first (D7 of
                 // `receiver-lambdas`).
-                let context = match self.callee_context(callee) {
+                let context = match self.callee_context(callee, chosen) {
                     Some(context_ty) => {
                         match self.context_argument(&callee.to_string(), &context_ty, callee.span) {
                             Some(argument) => Some((argument, context_ty)),
                             None => {
                                 let mut children = vec![callee_node];
                                 for arg in args {
-                                    children.push(self.infer_expr(&arg.value));
+                                    children.push(self.abandoned_argument(&arg.value));
                                 }
                                 return self.error_node(children, span);
                             }
@@ -595,6 +716,7 @@ impl TypeChecker {
                     args,
                     expected,
                     span,
+                    chosen,
                 )
             }
             Type::Error => self.error_node(callee_node.into_iter().collect(), span),

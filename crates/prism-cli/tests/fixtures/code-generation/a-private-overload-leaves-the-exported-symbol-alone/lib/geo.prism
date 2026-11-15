@@ -1,0 +1,4 @@
+package lib
+public fun area(r: Double): Double = r
+fun area(s: &String): Double = area(1.0)
+public fun both(): Double = area("x") + area(2.0)

@@ -1,0 +1,6 @@
+// expect: ok
+struct Shape { val side: Double }
+fun area(r: Double): Double = r * r
+fun area(s: &Shape): Double = s.side
+fun one(): Int = 1
+fun f(s: Shape): Double = area(2.0) + area(s)

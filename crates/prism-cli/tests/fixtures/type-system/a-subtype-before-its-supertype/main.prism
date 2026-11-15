@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+fun show(x: Int): Int = 1
+fun show(x: Int?): Int = 2
+fun pass(n: Int?): Int = show(n)
+fun main() {
+    println(show(1))
+    println(pass(3))
+    println(show(null))
+}

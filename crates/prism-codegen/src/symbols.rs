@@ -353,6 +353,85 @@ mod tests {
         );
     }
 
+    /// The scenario "Symbols of two overloads" of the `code-generation` spec.
+    #[test]
+    fn symbols_of_two_overloads() {
+        let file = lower_source(
+            "fun area(r: Double): Double = r\n\
+             fun area(w: Double, h: Double = 1.0): Double = w * h\n\
+             fun one(): Int = 1\n\
+             fun main() { println(area(2.0) + area(2.0, 3.0)) }\n",
+        );
+        assert_eq!(
+            symbols(&file),
+            [
+                "main::area(Double)",
+                "main::area(Double, Double)",
+                "main::area(Double, Double)#default(h)",
+                "main::one",
+                "main::main",
+            ]
+        );
+        let main = file
+            .bodies
+            .iter()
+            .find(|(_, body)| symbol_of(body, &file) == "main::main")
+            .expect("main is lowered")
+            .1;
+        let called: Vec<String> = main
+            .blocks
+            .iter()
+            .filter_map(|(_, block)| match &block.terminator.kind {
+                TerminatorKind::Call {
+                    callee,
+                    type_arguments,
+                    ..
+                } => callee_symbol(callee, type_arguments),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(called, ["main::area(Double)", "main::area(Double, Double)"]);
+    }
+
+    /// The scenario "A private overload leaves the exported symbol alone" of the
+    /// `code-generation` spec: the exported function's symbol depends on the exported
+    /// functions of its name alone, so an importer finds it from the ABI.
+    #[test]
+    fn a_private_overload_leaves_the_exported_symbol_alone() {
+        let files = lower_files(&[
+            (
+                "lib/geo",
+                "package lib\n\
+                 public fun area(r: Double): Double = r\n\
+                 fun area(s: &String): Double = area(1.0)\n",
+            ),
+            (
+                "app/main",
+                "package app\nimport /lib/geo\nfun f(): Double = area(2.0)\n",
+            ),
+        ]);
+        assert_eq!(
+            symbols(&files[0]),
+            ["lib/geo::area", "lib/geo::area(&String)"]
+        );
+        let calls = |file: &MirFile| -> Vec<String> {
+            file.bodies
+                .iter()
+                .flat_map(|(_, body)| body.blocks.iter())
+                .filter_map(|(_, block)| match &block.terminator.kind {
+                    TerminatorKind::Call {
+                        callee,
+                        type_arguments,
+                        ..
+                    } => callee_symbol(callee, type_arguments),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(calls(&files[0]), ["lib/geo::area"]);
+        assert_eq!(calls(&files[1]), ["lib/geo::area"]);
+    }
+
     #[test]
     fn symbols_of_instances() {
         // The names of the scenario "Symbols of instances" of the `code-generation` spec.

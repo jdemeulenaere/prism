@@ -1,0 +1,4 @@
+// expect: E4004
+package app
+import /lib/geo
+fun f(): Double = area("x")

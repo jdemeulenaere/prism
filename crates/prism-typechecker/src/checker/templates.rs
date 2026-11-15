@@ -2,8 +2,7 @@
 //! arguments of `print` and `println`, are read as text, through `toString()` when their type
 //! is not built in (`E4026`).
 
-use super::bodies::InferenceKey;
-use super::extensions::{ExtensionLookup, ReceiverKey};
+use super::extensions::ExtensionLookup;
 use super::method_calls::MethodCall;
 use super::ownership::peel_indirection;
 use super::{Origin, TypeChecker};
@@ -152,21 +151,14 @@ impl TypeChecker {
             let extension = match lookup {
                 ExtensionLookup::None => return Some(NoTextFormReason::NoToString),
                 // The call of the text form reports these.
-                ExtensionLookup::Ambiguous(_) | ExtensionLookup::MissingContext(_) => return None,
-                ExtensionLookup::Found { extension, own } => {
-                    if own {
-                        let key = InferenceKey::Extension {
-                            receiver: ReceiverKey::of(&reached),
-                            name: TO_STRING.to_string(),
-                            context: extension.context.clone(),
-                        };
-                        self.ensure_key_inferred(&key, span);
-                    }
-                    match self.find_extension(&reached, TO_STRING) {
-                        ExtensionLookup::Found { extension, .. } => extension,
-                        _ => extension,
-                    }
-                }
+                ExtensionLookup::Ambiguous(_)
+                | ExtensionLookup::MissingContext(_)
+                | ExtensionLookup::Overloaded => return None,
+                ExtensionLookup::Found {
+                    extension,
+                    own: true,
+                } => self.inferred_own_extension(extension, &reached, TO_STRING, span),
+                ExtensionLookup::Found { extension, .. } => extension,
             };
             match extension.mode {
                 ReceiverMode::Shared => {}

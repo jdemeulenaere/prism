@@ -1,0 +1,5 @@
+// expect: ok
+enum Option<T> { Some(T), None }
+fun take(o: Option<Int>): Int = 1
+fun take(n: Int): Int = 2
+fun g(): Int = take(Option.Some(1)) + take(2)

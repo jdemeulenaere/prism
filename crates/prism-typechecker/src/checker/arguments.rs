@@ -85,6 +85,38 @@ pub(super) type ArgumentChecker<'a, 'b> =
     dyn FnMut(&mut TypeChecker, usize, &'a Expr) -> Option<ExpressionId> + 'b;
 
 impl TypeChecker {
+    /// Whether `expr` is an argument of an overloaded call already checked against its
+    /// parameter type (D4 of `overloads`).
+    pub(super) fn is_finished(&self, expr: &Expr) -> bool {
+        !self.finished_arguments.is_empty()
+            && self
+                .finished_arguments
+                .contains_key(&(expr as *const Expr as usize))
+    }
+
+    /// The node of the argument `expr` of an overloaded call that was checked against the
+    /// parameter type every candidate gave it.
+    pub(super) fn take_finished(&mut self, expr: &Expr) -> Option<ExpressionId> {
+        if self.finished_arguments.is_empty() {
+            return None;
+        }
+        self.finished_arguments
+            .remove(&(expr as *const Expr as usize))
+    }
+
+    /// The node of the argument `value` of a call that will not be built, an error node's
+    /// child: the one an overloaded call or an operator left for it, else the expression
+    /// inferred.
+    pub(super) fn abandoned_argument(&mut self, value: &Expr) -> ExpressionId {
+        if let Some(node) = self.take_finished(value) {
+            return node;
+        }
+        match self.take_preinferred(value) {
+            Some((node, _)) => node,
+            None => self.infer_expr(value),
+        }
+    }
+
     // Also ownership: a reference parameter borrows its argument, another consumes it.
     /// Checks a call argument (or a default value, which becomes one) against its parameter type.
     /// A by-value parameter consumes the argument. A reference parameter borrows it implicitly
@@ -98,6 +130,11 @@ impl TypeChecker {
         param_ty: &Type,
         origin: Origin,
     ) -> ExpressionId {
+        // An argument of an overloaded call that every candidate gave this type is checked
+        // already (D4 of `overloads`).
+        if let Some(node) = self.take_finished(expr) {
+            return node;
+        }
         if let Some((found, is_place)) = self.take_preinferred(expr) {
             let reference = is_reference_parameter(param_ty);
             let site = if reference {
@@ -281,7 +318,7 @@ impl TypeChecker {
         expr: &'a Expr,
     ) -> Option<ExpressionId> {
         let declared = state.params[index].clone();
-        if !state.unknowns.mentions_inexact(&declared) {
+        if !state.unknowns.mentions_inexact(&declared) || self.is_finished(expr) {
             let ty = declared.substitute(&state.unknowns.partial());
             return Some(self.check_argument(expr, &ty, Origin::Argument));
         }
@@ -466,17 +503,19 @@ impl TypeChecker {
             None if matches!(ret, Type::Parameter(_)) => ClosureReturn::InferredReferent,
             None => ClosureReturn::Inferred,
         };
-        let node = self.check_closure(
-            written,
-            arrow.is_some(),
-            body,
-            is_compose,
-            receiver,
-            &params,
-            &parameter_kinds,
-            closure_return,
-            expr.span,
-        );
+        let node = self.counted(expr, |c| {
+            c.check_closure(
+                written,
+                arrow.is_some(),
+                body,
+                is_compose,
+                receiver,
+                &params,
+                &parameter_kinds,
+                closure_return,
+                expr.span,
+            )
+        });
         if infer_return {
             if let Type::Fn { ret: found, .. } = self.ty(node) {
                 state.unknowns.match_lower(&ret, &found, expr.span);
@@ -979,7 +1018,7 @@ fn lends_a_nullable(ty: &Type) -> bool {
     matches!(ty, Type::Reference { inner, .. } if matches!(**inner, Type::Nullable(_)))
 }
 
-fn vararg_element(list: &Type) -> &Type {
+pub(super) fn vararg_element(list: &Type) -> &Type {
     match list {
         Type::List(element) => element,
         other => other,

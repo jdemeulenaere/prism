@@ -1,0 +1,8 @@
+// expect: ok
+// run: 0
+fun <T> pick(x: &T): Int = 1
+fun pick(x: &String): Int = 2
+fun main() {
+    println(pick("a"))
+    println(pick(7))
+}

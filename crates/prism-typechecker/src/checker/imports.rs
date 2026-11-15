@@ -395,7 +395,10 @@ impl TypeChecker {
                 )
                 .with_module(abi.module.clone())
                 .with_type_parameters(type_parameters.clone())
-                .with_vararg(params.iter().position(|p| p.is_vararg));
+                .with_vararg(params.iter().position(|p| p.is_vararg))
+                // The exported functions of its name say whether its path carries its
+                // parameter types (D13 of `overloads`).
+                .with_signature(abi_overloaded(abi, sym));
                 // An intrinsic is a declaration the catalog knows (checked in its own
                 // file, D6 of `standard-library`); one it does not know is left out.
                 let intrinsic = (*kind == FunctionKind::Intrinsic).then(|| {
@@ -465,24 +468,17 @@ impl TypeChecker {
                             Some(None) => return,
                             None => {}
                         }
-                        if *kind == FunctionKind::External {
-                            let path = DeclarationPath::new(abi.module.clone(), name.clone());
-                            if !self.externals.contains(&path) {
-                                self.externals.push(path);
-                            }
+                        let path = DeclarationPath::new(abi.module.clone(), name.clone())
+                            .with_signature(symbol.signature());
+                        if *kind == FunctionKind::External && !self.externals.contains(&path) {
+                            self.externals.push(path.clone());
                         }
                         if *drives_composition {
-                            self.drives_composition
-                                .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
+                            self.drives_composition.insert(path.clone());
                         }
-                        self.register_fact_function(
-                            DeclarationPath::new(abi.module.clone(), name.clone()),
-                            *asserts,
-                            *true_for_null,
-                        );
+                        self.register_fact_function(path.clone(), *asserts, *true_for_null);
                         if *track_caller {
-                            self.track_caller
-                                .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
+                            self.track_caller.insert(path);
                         }
                         let context_ty = context
                             .as_ref()
@@ -694,10 +690,51 @@ impl TypeChecker {
         {
             self.members.entry(key).or_insert(extension);
         } else {
-            self.imported_extensions[level as usize]
-                .entry(key)
+            let added = self.imported_extensions[level as usize]
+                .entry(key.clone())
                 .or_default()
                 .insert(module, extension);
+            if added {
+                self.note_extension(&key);
+            }
         }
     }
+}
+
+/// Whether the exported function `symbol` of `abi` shares its name with another exported
+/// function of its file, and its receiver type constructor, receiver mode and context for an
+/// extension: its path then carries its parameter types (D13 of `overloads`). One lookup in
+/// the ABI's index of names, which holds every exported function of the name.
+fn abi_overloaded(abi: &FileAbi, symbol: &ExportedSymbol) -> bool {
+    let ExportedSymbol::Function {
+        name,
+        receiver,
+        context,
+        is_operator,
+        ..
+    } = symbol
+    else {
+        return false;
+    };
+    let key = |receiver: &Option<prism_abi::AbiReceiver>, is_operator: bool| {
+        receiver.as_ref().map(|receiver| {
+            (
+                abi_constructor_name(&receiver.ty),
+                operator_declarations::extension_name(name, receiver.mode, is_operator),
+            )
+        })
+    };
+    let own = key(receiver, *is_operator);
+    abi.symbols_named(name)
+        .filter(|other| match other {
+            ExportedSymbol::Function {
+                receiver: other_receiver,
+                context: other_context,
+                is_operator: other_operator,
+                ..
+            } => key(other_receiver, *other_operator) == own && other_context == context,
+            _ => false,
+        })
+        .nth(1)
+        .is_some()
 }

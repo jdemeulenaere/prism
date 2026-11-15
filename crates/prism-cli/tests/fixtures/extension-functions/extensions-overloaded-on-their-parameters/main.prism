@@ -1,0 +1,6 @@
+// expect: ok
+struct User { val name: String }
+fun User.greet(): Int = 1
+fun User.greet(times: Int): Int = times
+fun User.greet(to: &User): Int = 3
+fun f(u: User, v: User): Int = u.greet() + u.greet(2) + u.greet(v)

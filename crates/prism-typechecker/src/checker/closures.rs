@@ -33,6 +33,15 @@ pub(super) struct EnclosingClosureContext {
 }
 
 impl TypeChecker {
+    /// The type a lambda's parameter writes, if it writes one (D11 of `overloads`).
+    pub(super) fn lambda_parameter_type(
+        &self,
+        parameter: &prism_ast::ClosureParameter,
+    ) -> Option<Type> {
+        let _ = parameter;
+        None
+    }
+
     // Also ownership (a borrowed result is copied out) and compose (the closure's context).
     /// Checks the closure `{ params -> body }` against a function type with parameter types
     /// `exp_params`, whose kinds `exp_kinds` its parameters take, and, when known,

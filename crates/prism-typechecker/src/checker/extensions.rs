@@ -62,26 +62,40 @@ pub(crate) struct ExtensionsOfName {
 }
 
 impl ExtensionsOfName {
-    /// Adds `extension` of `module`, unless that module already declares one of its context;
-    /// returns whether it was added.
+    /// Adds `extension` of `module`, unless that module already declares one of its context
+    /// that it does not overload ([`Self::duplicate`]); returns whether it was added.
     pub(crate) fn insert(&mut self, module: &str, extension: Extension) -> bool {
+        if self.duplicate(module, &extension).is_some() {
+            return false;
+        }
         if !self.by_context.contains_key(&extension.context) {
             self.order.push(extension.context.clone());
         }
-        let declared = self
-            .by_context
+        self.by_context
             .entry(extension.context.clone())
-            .or_default();
-        if declared.iter().any(|(m, _)| m == module) {
-            return false;
-        }
-        declared.push((module.to_string(), extension));
+            .or_default()
+            .push((module.to_string(), extension));
         true
     }
 
-    /// Whether an extension of the context `context` is declared.
-    pub(super) fn declares(&self, context: &Option<Type>) -> bool {
-        self.by_context.contains_key(context)
+    /// The extension of `module` and of the context of `extension` that `extension` would
+    /// duplicate (D1 of `overloads`): one of equal parameter types, or any when either is a
+    /// property, which has no parameter to differ by.
+    pub(crate) fn duplicate(&self, module: &str, extension: &Extension) -> Option<&Extension> {
+        self.of_context(&extension.context)
+            .iter()
+            .filter(|(declaring, _)| declaring == module)
+            .map(|(_, declared)| declared)
+            .find(|declared| {
+                declared.property
+                    || extension.property
+                    || declared.symbol.same_parameter_types(&extension.symbol)
+            })
+    }
+
+    /// Every extension of the name, of any context, with its module, mutably.
+    pub(super) fn all_mut(&mut self) -> impl Iterator<Item = &mut (String, Extension)> {
+        self.by_context.values_mut().flatten()
     }
 
     /// The extensions of the context `context`, with their modules.
@@ -89,12 +103,17 @@ impl ExtensionsOfName {
         self.by_context.get(context).map_or(&[], Vec::as_slice)
     }
 
-    /// The extension of the context `context`, mutably, when one module declares it.
-    pub(super) fn of_context_mut(&mut self, context: &Option<Type>) -> Option<&mut Extension> {
-        match self.by_context.get_mut(context)?.as_mut_slice() {
-            [(_, extension)] => Some(extension),
-            _ => None,
-        }
+    /// The extension of the context `context` declared at `span`, mutably.
+    pub(super) fn of_context_mut(
+        &mut self,
+        context: &Option<Type>,
+        span: Span,
+    ) -> Option<&mut Extension> {
+        self.by_context
+            .get_mut(context)?
+            .iter_mut()
+            .map(|(_, extension)| extension)
+            .find(|extension| extension.symbol.span == span)
     }
 
     /// The context types declared, in the order they were first declared.
@@ -114,6 +133,7 @@ impl Extension {
         );
         DeclarationPath::extension(self.module.clone(), self.receiver.clone(), name)
             .with_context(self.context.clone())
+            .with_signature(self.symbol.signature())
     }
 
     /// The name the extension is kept under in an extension table: `name`, or the `mut`
@@ -163,6 +183,9 @@ pub(super) enum ExtensionLookup {
     },
     /// Several imports export a matching extension; holds their module paths (`E4012`).
     Ambiguous(Vec<String>),
+    /// Several extensions of the receiver and name may be meant, over every layer: the call's
+    /// arguments choose among them (`overloads::choose_extension`, D9 of `overloads`).
+    Overloaded,
     /// The first layer declaring an extension of the receiver and name declares it only for
     /// contexts the call does not have; holds those context types (`E4034`, D8 of
     /// `receiver-lambdas`).
@@ -201,8 +224,81 @@ impl TypeChecker {
     pub(super) fn find_extension(&self, receiver: &Type, name: &str) -> ExtensionLookup {
         let key = (ReceiverKey::of(receiver), name.to_string());
         match self.extension_layer(&key) {
+            Some(_)
+                if !self.overloaded_extensions.is_empty()
+                    && self.overloaded_extensions.contains(&key) =>
+            {
+                self.overloaded_lookup(&key)
+            }
             Some((extensions, own)) => self.choose_by_context(extensions, own),
             None => ExtensionLookup::None,
+        }
+    }
+
+    /// The lookup of a receiver and name that several extensions are declared for, over
+    /// every layer and context: the one the call's context leaves, if it leaves one, else
+    /// that the call's arguments choose (D8 and D9 of `overloads`). The first layer decides
+    /// a missing context, as for any name.
+    fn overloaded_lookup(&self, key: &(ReceiverKey, String)) -> ExtensionLookup {
+        let mut count = 0;
+        let mut single = None;
+        for (_, extensions, own) in self.extension_layers(key) {
+            let chosen = self.context_choice(extensions);
+            if chosen.is_empty() {
+                if count == 0 {
+                    return ExtensionLookup::MissingContext(extensions.contexts());
+                }
+                break;
+            }
+            // A property is read by name alone: the first layer that has it decides.
+            if count == 0 && chosen.iter().any(|(_, extension)| extension.property) {
+                return self.choose_by_context(extensions, own);
+            }
+            count += chosen.len();
+            single = Some((&chosen[0].1, own));
+        }
+        match (count, single) {
+            (1, Some((extension, own))) => ExtensionLookup::Found {
+                extension: Box::new(extension.clone()),
+                own,
+            },
+            (0, _) | (_, None) => ExtensionLookup::None,
+            _ => ExtensionLookup::Overloaded,
+        }
+    }
+
+    /// The layers that declare an extension of `key`, in the order names resolve, each with
+    /// its level (`scope::Callable::level`) and whether it is the file's own.
+    pub(super) fn extension_layers(
+        &self,
+        key: &(ReceiverKey, String),
+    ) -> Vec<(u8, &ExtensionsOfName, bool)> {
+        let (explicit, others) = self.imported_extensions.split_at(1);
+        let mut layers = Vec::new();
+        layers.extend(
+            explicit[0]
+                .get(key)
+                .map(|extensions| (0, extensions, false)),
+        );
+        layers.extend(
+            self.own_extensions
+                .get(key)
+                .map(|extensions| (crate::scope::OWN_LEVEL, extensions, true)),
+        );
+        layers.extend(others.iter().enumerate().filter_map(|(index, level)| {
+            level
+                .get(key)
+                .map(|extensions| (index as u8 + 2, extensions, false))
+        }));
+        layers
+    }
+
+    /// Records that an extension is declared for `key`, in any layer and context.
+    pub(super) fn note_extension(&mut self, key: &(ReceiverKey, String)) {
+        if self.extension_keys.contains(key) {
+            self.overloaded_extensions.insert(key.clone());
+        } else {
+            self.extension_keys.insert(key.clone());
         }
     }
 
@@ -309,20 +405,35 @@ impl TypeChecker {
     /// one, else the one without a context, else none, naming the layer's contexts. A context
     /// several modules declare is an ambiguity (`E4012`).
     fn choose_by_context(&self, extensions: &ExtensionsOfName, own: bool) -> ExtensionLookup {
-        let chosen = self
-            .context_candidates
-            .iter()
-            .map(|candidate| extensions.of_context(&Some(candidate.referent.clone())))
-            .find(|declared| !declared.is_empty())
-            .unwrap_or_else(|| extensions.of_context(&None));
+        let chosen = self.context_choice(extensions);
         match chosen {
             [] => ExtensionLookup::MissingContext(extensions.contexts()),
             [(_, extension)] => ExtensionLookup::Found {
                 extension: Box::new(extension.clone()),
                 own,
             },
-            many => ExtensionLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect()),
+            // A property has no argument to be chosen by: several files giving one is an
+            // ambiguity (`E4012`).
+            many if many.iter().any(|(_, extension)| extension.property) => {
+                ExtensionLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect())
+            }
+            // Several functions of one layer: the call's arguments choose among them.
+            _ => ExtensionLookup::Overloaded,
         }
+    }
+
+    /// The extensions of one layer's `extensions` that a call in the current context may
+    /// mean: those whose context type is the referent of the first context candidate that has
+    /// some, else those without a context.
+    pub(super) fn context_choice<'a>(
+        &self,
+        extensions: &'a ExtensionsOfName,
+    ) -> &'a [(String, Extension)] {
+        self.context_candidates
+            .iter()
+            .map(|candidate| extensions.of_context(&Some(candidate.referent.clone())))
+            .find(|declared| !declared.is_empty())
+            .unwrap_or_else(|| extensions.of_context(&None))
     }
 
     // Also ownership: the reference, box and share layers looked through.

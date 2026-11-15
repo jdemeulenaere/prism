@@ -25,13 +25,16 @@ use std::collections::HashMap;
 /// Identifies an unannotated private declaration whose type is inferred on demand.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum InferenceKey {
-    /// A top-level function or `val`, by name.
-    Declaration(String),
-    /// An extension function, by receiver type constructor, name and context type.
+    /// A top-level function or `val`, by name and by where it is declared (the start of its
+    /// span), which tells the overloads of a name apart (D15 of `overloads`).
+    Declaration(String, usize),
+    /// An extension function, by receiver type constructor, name and context type, and by
+    /// where it is declared.
     Extension {
         receiver: ReceiverKey,
         name: String,
         context: Option<Type>,
+        at: usize,
     },
 }
 
@@ -99,13 +102,14 @@ impl TypeChecker {
                                 f.is_operator,
                             ),
                             context: f.context.as_ref().map(|c| self.lower_type(&c.ty)),
+                            at: f.span.start,
                         },
-                        None => InferenceKey::Declaration(f.name.clone()),
+                        None => InferenceKey::Declaration(f.name.clone(), f.span.start),
                     };
                     (key, Box::new(PendingDecl::Function(f.clone())))
                 }
                 Declaration::Var(v) if v.visibility == Visibility::Private && v.ty.is_none() => (
-                    InferenceKey::Declaration(v.name.clone()),
+                    InferenceKey::Declaration(v.name.clone(), v.span.start),
                     Box::new(PendingDecl::Var(v.clone())),
                 ),
                 _ => continue,
@@ -523,10 +527,15 @@ impl TypeChecker {
     /// which reports `E4013` once per declaration. The use then sees the declaration's provisional
     /// type, whose inferred part (a function's return type, a variable's type) is the error type.
     pub(super) fn ensure_inferred(&mut self, name: &str, span: Span) {
-        if !self.env.resolves_at_module_level(name) {
+        if self.inference.is_empty() || !self.env.resolves_at_module_level(name) {
             return;
         }
-        self.ensure_key_inferred(&InferenceKey::Declaration(name.to_string()), span);
+        // The declaration the name means where it is not overloaded: an overloaded call
+        // infers the function it chose (D15 of `overloads`).
+        let Some(at) = self.env.lookup(name).map(|symbol| symbol.span.start) else {
+            return;
+        };
+        self.ensure_key_inferred(&InferenceKey::Declaration(name.to_string(), at), span);
     }
 
     /// Like [`Self::ensure_inferred`], for the declaration or own extension `key`.
@@ -535,7 +544,7 @@ impl TypeChecker {
             Some(Inference::Pending(_)) => self.infer_declaration(key),
             Some(Inference::InProgress) if self.recursive_inference.insert(key.clone()) => {
                 let name = match key {
-                    InferenceKey::Declaration(name) => name.clone(),
+                    InferenceKey::Declaration(name, _) => name.clone(),
                     InferenceKey::Extension { receiver, name, .. } => match receiver {
                         ReceiverKey::Nominal(id) => format!("{}.{}", id.name, name),
                         ReceiverKey::List => format!("{}.{}", LIST, name),
@@ -553,6 +562,31 @@ impl TypeChecker {
             }
             _ => {}
         }
+    }
+
+    /// The parameter types the path of the file's own extension `f` carries, when its name
+    /// is overloaded (D13 of `overloads`): those its symbol was given when the declarations
+    /// were registered.
+    fn own_extension_signature(
+        &self,
+        f: &FunctionDecl,
+        receiver_ty: &Type,
+        context: &Option<Type>,
+    ) -> Option<prism_typed_tree::Signature> {
+        let receiver = f.receiver.as_ref()?;
+        let key = (
+            ReceiverKey::of(receiver_ty),
+            operator_declarations::extension_name(&f.name, receiver.mode, f.is_operator),
+        );
+        if !self.overloaded_extensions.contains(&key) {
+            return None;
+        }
+        self.own_extensions
+            .get(&key)?
+            .of_context(context)
+            .iter()
+            .find(|(_, extension)| extension.symbol.span == f.span)
+            .and_then(|(_, extension)| extension.symbol.signature())
     }
 
     /// Typechecks an individual function declaration body, with its type parameters in scope:
@@ -578,8 +612,9 @@ impl TypeChecker {
                 receiver_ty.clone(),
                 operator_declarations::extension_name(&f.name, receiver.mode, f.is_operator),
             )
-            .with_context(context_ty.clone()),
-            _ => DeclarationPath::new(self.module_path.clone(), &f.name),
+            .with_context(context_ty.clone())
+            .with_signature(self.own_extension_signature(f, receiver_ty, &context_ty)),
+            _ => self.own_function_path(f),
         };
         let previous = self.start_body(path.clone());
         let prev_in_func = self.in_function;
@@ -771,7 +806,7 @@ impl TypeChecker {
                                 if let Some(extension) = self
                                     .own_extensions
                                     .get_mut(&key)
-                                    .and_then(|all| all.of_context_mut(&context))
+                                    .and_then(|all| all.of_context_mut(&context, f.span))
                                 {
                                     if let SymbolKind::Function { fn_type, .. } =
                                         &mut extension.symbol.kind
@@ -781,7 +816,13 @@ impl TypeChecker {
                                 }
                             }
                             None => {
-                                self.env.update_type(&f.name, inferred);
+                                if let Some(SymbolKind::Function { fn_type, .. }) = self
+                                    .env
+                                    .own_function_mut(&f.name, f.span)
+                                    .map(|symbol| &mut symbol.kind)
+                                {
+                                    *fn_type = inferred;
+                                }
                             }
                         }
                     }

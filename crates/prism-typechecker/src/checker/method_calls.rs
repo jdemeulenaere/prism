@@ -161,6 +161,7 @@ impl TypeChecker {
                 args,
                 expected,
                 span,
+                None,
             );
         }
 
@@ -265,7 +266,120 @@ impl TypeChecker {
         if self.names_extension_property(&reached, member) {
             lookup = ExtensionLookup::None;
         }
+        // Several extensions of the name: the call's arguments choose (D9 of `overloads`).
+        let mut overloaded = None;
+        if matches!(lookup, ExtensionLookup::Overloaded) {
+            let name = self.overloaded_table_name(&reached, member);
+            if through_nullable && !is_safe_nav {
+                // Reported below, as for one extension.
+                lookup = match self.any_overload(&reached, &name) {
+                    Some(extension) => ExtensionLookup::Found {
+                        extension: Box::new(extension),
+                        own: false,
+                    },
+                    None => ExtensionLookup::None,
+                };
+            } else {
+                match self.choose_extension(
+                    lookup,
+                    &reached,
+                    &name,
+                    type_arguments,
+                    args,
+                    false,
+                    span,
+                ) {
+                    Ok((found, call)) => {
+                        lookup = found;
+                        overloaded = call.map(|call| (call, name));
+                    }
+                    Err(mut children) => {
+                        children.insert(0, receiver);
+                        return self.error_node(children, span);
+                    }
+                }
+            }
+        }
+        let id = self.call_looked_up_extension(
+            MethodCall {
+                callee,
+                target,
+                member,
+                is_safe_nav,
+                type_arguments,
+                args,
+                expected,
+            },
+            lookup,
+            reached.clone(),
+            receiver,
+            receiver_ty,
+            is_place,
+            writable,
+            &layers,
+            through_nullable,
+            span,
+        );
+        if let Some((call, name)) = overloaded {
+            let source = super::overloads::Source::Extension {
+                reached: &reached,
+                name: &name,
+            };
+            self.finish_overloaded_call(&source, &call, type_arguments, args, false, span);
+        }
+        id
+    }
+
+    /// The name the overloads of `member` on `reached` are kept under in the extension
+    /// tables: `member`, or the `mut` accessor's own name when only it is declared.
+    fn overloaded_table_name(&self, reached: &Type, member: &str) -> String {
+        let mutable = operator_declarations::mutable_accessor_name(member);
+        let declared =
+            |name: &str| !matches!(self.find_extension(reached, name), ExtensionLookup::None);
+        if !declared(member) && (member == "get" || member == "next") && declared(&mutable) {
+            mutable
+        } else {
+            member.to_string()
+        }
+    }
+
+    /// One of the extensions `member` of `reached`, for an error that names the extension
+    /// whichever it is.
+    pub(super) fn any_overload(&self, reached: &Type, member: &str) -> Option<Extension> {
+        let key = (ReceiverKey::of(reached), member.to_string());
+        self.extension_layers(&key)
+            .into_iter()
+            .find_map(|(_, extensions, _)| self.context_choice(extensions).first())
+            .map(|(_, extension)| extension.clone())
+    }
+
+    /// Calls what the lookup `lookup` of the extension `call.member` on `reached` found, or
+    /// reports why there is nothing to call.
+    #[allow(clippy::too_many_arguments)]
+    fn call_looked_up_extension(
+        &mut self,
+        call: MethodCall,
+        lookup: ExtensionLookup,
+        reached: Type,
+        receiver: ExpressionId,
+        receiver_ty: Type,
+        is_place: bool,
+        writable: bool,
+        layers: &[Layer],
+        through_nullable: bool,
+        span: Span,
+    ) -> ExpressionId {
+        let MethodCall {
+            callee,
+            target,
+            member,
+            is_safe_nav,
+            type_arguments,
+            args,
+            expected,
+        } = call;
         match lookup {
+            ExtensionLookup::Overloaded => self.give_up_call(receiver, args, span),
             ExtensionLookup::Ambiguous(modules) => {
                 let call = self.give_up_call(receiver, args, span);
                 self.errors.push(TypeError::AmbiguousImport {
@@ -321,7 +435,7 @@ impl TypeChecker {
                     receiver_ty,
                     is_place,
                     writable,
-                    layers: &layers,
+                    layers,
                     through_nullable,
                 },
                 span,
@@ -356,9 +470,44 @@ impl TypeChecker {
                     args,
                     expected,
                     span,
+                    None,
                 )
             }
         }
+    }
+
+    /// The file's own extension `extension`, kept under `name` for `reached`, once its type
+    /// is inferred if it comes from its body (D5 of `typechecker-soundness`): the extension
+    /// declared where `extension` is, which tells the overloads of a name apart (D15 of
+    /// `overloads`).
+    pub(super) fn inferred_own_extension(
+        &mut self,
+        extension: Box<Extension>,
+        reached: &Type,
+        name: &str,
+        span: Span,
+    ) -> Box<Extension> {
+        if self.inference.is_empty() {
+            return extension;
+        }
+        let table = (ReceiverKey::of(reached), name.to_string());
+        let key = InferenceKey::Extension {
+            receiver: table.0.clone(),
+            name: name.to_string(),
+            context: extension.context.clone(),
+            at: extension.symbol.span.start,
+        };
+        self.ensure_key_inferred(&key, span);
+        // Inference may have refined the return type.
+        self.own_extensions
+            .get(&table)
+            .and_then(|all| {
+                all.of_context(&extension.context)
+                    .iter()
+                    .find(|(_, declared)| declared.symbol.span == extension.symbol.span)
+            })
+            .map(|(_, declared)| Box::new(declared.clone()))
+            .unwrap_or(extension)
     }
 
     /// Calls the extension `found` found for the method call `call` on its receiver: refines an
@@ -393,17 +542,7 @@ impl TypeChecker {
         } = found;
         let extension = if own {
             let name = extension.table_name(member);
-            let key = InferenceKey::Extension {
-                receiver: ReceiverKey::of(&reached),
-                name: name.clone(),
-                context: extension.context.clone(),
-            };
-            self.ensure_key_inferred(&key, callee.span);
-            // Inference may have refined the return type.
-            match self.find_extension(&reached, &name) {
-                ExtensionLookup::Found { extension, .. } => extension,
-                _ => extension,
-            }
+            self.inferred_own_extension(extension, &reached, &name, callee.span)
         } else {
             extension
         };
@@ -480,11 +619,7 @@ impl TypeChecker {
     ) -> ExpressionId {
         let mut children = vec![receiver];
         for arg in args {
-            let child = match self.take_preinferred(&arg.value) {
-                Some((child, _)) => child,
-                None => self.infer_expr(&arg.value),
-            };
-            children.push(child);
+            children.push(self.abandoned_argument(&arg.value));
         }
         self.error_node(children, span)
     }
@@ -779,7 +914,7 @@ impl TypeChecker {
                 None => {
                     let mut children = vec![receiver_argument];
                     for arg in args {
-                        children.push(self.infer_expr(&arg.value));
+                        children.push(self.abandoned_argument(&arg.value));
                     }
                     return self.error_node(children, span);
                 }

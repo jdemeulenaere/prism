@@ -1,0 +1,4 @@
+// expect: ok
+fun <T> same(a: &T, b: &T): Int = 1
+fun same(a: &String, b: Int): Int = 2
+fun f(): Int = same("a", "b") + same("a", 1)

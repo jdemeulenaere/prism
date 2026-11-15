@@ -1,0 +1,3 @@
+// expect: E4010
+struct Color : Copy { val value: Int }
+fun Color(code: Int): Color = Color(code)

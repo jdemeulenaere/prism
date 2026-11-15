@@ -1,0 +1,5 @@
+// expect: ok
+enum Option<T> { Some(T), None }
+fun put(o: Option<Int>, at: Int): Int = 1
+fun put(o: Option<Int>, at: String): Int = 2
+fun f(): Int = put(Option.None, 1) + put(Option.None, "a")

@@ -4,8 +4,9 @@ use crate::error::TypeError;
 use crate::types::{NominalId, Type};
 use prism_ast::{Span, Visibility};
 use prism_typed_tree::LocalId;
+use prism_typed_tree::Signature;
 use prism_typed_tree::TypeParameter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Declared mutability of a binding (`val` vs `var`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,9 @@ pub enum SymbolKind {
         /// packs its elements into (D7 of `vararg`); a property of the declaration, like
         /// `param_names` and `defaults`.
         vararg: Option<usize>,
+        /// The function's parameter types, when its name is overloaded in its file, which its
+        /// declaration path then carries (D13 of `overloads`); `None` for a name declared once.
+        signature: Option<Box<Signature>>,
     },
     /// Struct declaration. Its fields live in the checker's type table under `id`.
     Struct {
@@ -126,6 +130,7 @@ impl Symbol {
                 module: String::new(),
                 context: None,
                 vararg: None,
+                signature: None,
             },
             span,
         }
@@ -152,6 +157,7 @@ impl Symbol {
                 module: String::new(),
                 context: None,
                 vararg: None,
+                signature: None,
             },
             span,
         }
@@ -213,6 +219,110 @@ impl Symbol {
             *vararg = index;
         }
         self
+    }
+
+    /// The parameter types of a function symbol and the index of its `vararg` parameter: what
+    /// tells the overloads of one name apart (D1 of `overloads`).
+    pub fn parameter_signature(&self) -> Option<Signature> {
+        match &self.kind {
+            SymbolKind::Function {
+                fn_type: Type::Fn { params, .. },
+                vararg,
+                ..
+            } => Some(Signature {
+                parameters: params.clone(),
+                vararg: *vararg,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The function symbol carrying its parameter types in its path when `overloaded` (D13 of
+    /// `overloads`), and not otherwise.
+    pub fn with_signature(mut self, overloaded: bool) -> Self {
+        self.set_signature(overloaded);
+        self
+    }
+
+    /// [`Self::with_signature`], in place.
+    pub fn set_signature(&mut self, overloaded: bool) {
+        let own = if overloaded {
+            self.parameter_signature().map(Box::new)
+        } else {
+            None
+        };
+        if let SymbolKind::Function { signature, .. } = &mut self.kind {
+            *signature = own;
+        }
+    }
+
+    /// The parameter types the path of a function symbol carries: `Some` when its name is
+    /// overloaded in its file.
+    pub fn signature(&self) -> Option<Signature> {
+        match &self.kind {
+            SymbolKind::Function { signature, .. } => signature.as_deref().cloned(),
+            _ => None,
+        }
+    }
+
+    /// Whether `self` and `other`, two function symbols, have equal parameter types (D1 of
+    /// `overloads`): the same number of parameters, each of the same type, type parameters
+    /// compared by position, and the same parameter `vararg`. Names, defaults, kinds and the
+    /// return type do not count.
+    pub fn same_parameter_types(&self, other: &Symbol) -> bool {
+        let (
+            SymbolKind::Function {
+                fn_type: Type::Fn { params: a, .. },
+                vararg: a_vararg,
+                type_parameters: a_parameters,
+                ..
+            },
+            SymbolKind::Function {
+                fn_type: Type::Fn { params: b, .. },
+                vararg: b_vararg,
+                type_parameters: b_parameters,
+                ..
+            },
+        ) = (&self.kind, &other.kind)
+        else {
+            return false;
+        };
+        if a.len() != b.len() || a_vararg != b_vararg {
+            return false;
+        }
+        if a_parameters.is_empty() && b_parameters.is_empty() {
+            return a == b;
+        }
+        // Type parameters are told apart by their position alone.
+        let positions = |count: usize| -> Vec<Type> {
+            (0..count as u32)
+                .map(|index| {
+                    Type::Parameter(TypeParameter {
+                        index,
+                        name: String::new(),
+                        bound: None,
+                    })
+                })
+                .collect()
+        };
+        let (a_positions, b_positions) =
+            (positions(a_parameters.len()), positions(b_parameters.len()));
+        a.iter()
+            .zip(b)
+            .all(|(a, b)| a.substitute(&a_positions) == b.substitute(&b_positions))
+    }
+
+    /// A function symbol as an error message names an overload: `area(Double, &Shape)`.
+    pub fn overload_text(&self) -> String {
+        match self.parameter_signature() {
+            Some(signature) => format!("{}{}", self.name, signature.text(Type::to_string)),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Whether the symbol is a function declared by the module `module`.
+    pub fn module_is(&self, module: &str) -> bool {
+        matches!(&self.kind, SymbolKind::Function { module: own, .. } if own == module)
     }
 
     /// The index of a function symbol's vararg parameter, if it has one.
@@ -321,7 +431,35 @@ pub struct ScopeStack {
     /// decides, and a name with several candidates there is ambiguous at use. The package
     /// imports come before the module scope, the other levels after it.
     imports: [HashMap<String, Vec<(String, Symbol)>>; IMPORT_LEVELS],
+    /// The functions of the module scope that share their name with an earlier function of it,
+    /// in declaration order (D2 of `overloads`): the first function of a name is its binding,
+    /// as for a name declared once, and the others are here.
+    more_functions: HashMap<String, Vec<Symbol>>,
+    /// The names that functions or structs the file's scope brings are declared under, with
+    /// how many of them each has.
+    imported_callables: HashMap<String, u32>,
+    /// The names that bind an overload set (D2 of `overloads`): those with several functions,
+    /// or a function and a struct, over the module scope and the levels of the file's scope.
+    /// A call of any other name takes the path it took before overloading, after one test of
+    /// this set, which hashes nothing while it is empty.
+    overloaded: HashSet<String>,
 }
+
+/// One function or struct constructor a call of a bare name may mean (D2 of `overloads`).
+#[derive(Debug, Clone, Copy)]
+pub struct Callable<'a> {
+    /// The level that declares it, in the order names resolve: 0 for the file's package
+    /// imports of the name, 1 for the file, then its package's other files, its star and path
+    /// imports and the default imports.
+    pub level: u8,
+    /// The declaring module of an imported callable; `None` for the file's own.
+    pub module: Option<&'a str>,
+    /// A function, or a struct, which stands for its constructor.
+    pub symbol: &'a Symbol,
+}
+
+/// The level of the file's own declarations among those of [`Callable::level`].
+pub const OWN_LEVEL: u8 = 1;
 
 /// The number of levels of a file's scope.
 pub const IMPORT_LEVELS: usize = 4;
@@ -382,6 +520,9 @@ impl ScopeStack {
             levels: vec![Vec::new()],
             hidden_through: 0,
             imports: Default::default(),
+            more_functions: HashMap::new(),
+            imported_callables: HashMap::new(),
+            overloaded: HashSet::new(),
         }
     }
 
@@ -396,7 +537,9 @@ impl ScopeStack {
     /// under the name `visible`: the symbol's own, or the alias of an import
     /// (`import a.b.C as D`), the symbol keeping the name it is declared under. A module
     /// contributes at most one candidate per name and level, except a struct and its companion
-    /// value (D4 of `ui-toolkit`), which it contributes both.
+    /// value (D4 of `ui-toolkit`), which it contributes both, and the functions of the name,
+    /// overloads of each other and of the struct's constructor (D2 of `overloads`), which it
+    /// contributes all.
     pub fn define_import_at(
         &mut self,
         level: ImportLevel,
@@ -407,19 +550,228 @@ impl ScopeStack {
         let candidates = self.imports[level as usize]
             .entry(visible.to_string())
             .or_default();
-        let companion = |other: &Symbol| {
+        let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
+        let coexists = |other: &Symbol| {
             matches!(
                 (&other.kind, &symbol.kind),
                 (SymbolKind::Struct { .. }, SymbolKind::Variable { .. })
                     | (SymbolKind::Variable { .. }, SymbolKind::Struct { .. })
-            )
+                    | (SymbolKind::Struct { .. }, SymbolKind::Function { .. })
+                    | (SymbolKind::Function { .. }, SymbolKind::Struct { .. })
+            ) || (is_function(other)
+                && is_function(&symbol)
+                && !other.same_parameter_types(&symbol))
         };
-        if !candidates
+        if candidates
             .iter()
-            .any(|(m, other)| m == module && !companion(other))
+            .any(|(m, other)| m == module && !coexists(other))
         {
-            candidates.push((module.to_string(), symbol));
+            return;
         }
+        let callable = is_callable(&symbol);
+        candidates.push((module.to_string(), symbol));
+        if callable {
+            let count = self
+                .imported_callables
+                .entry(visible.to_string())
+                .or_insert(0);
+            *count += 1;
+            let own = self.bindings.get(visible).is_some_and(|bindings| {
+                bindings
+                    .iter()
+                    .any(|(level, symbol)| *level == 0 && is_callable(symbol))
+            });
+            if *count > 1 || own {
+                self.overloaded.insert(visible.to_string());
+            }
+        }
+    }
+
+    /// Whether `name` binds an overload set: a call of it chooses among [`Self::callables`].
+    pub fn is_overloaded(&self, name: &str) -> bool {
+        !self.overloaded.is_empty() && self.overloaded.contains(name) && self.local(name).is_none()
+    }
+
+    /// What a call of the bare name `name` may mean, level by level (D2 and D8 of
+    /// `overloads`): the functions of the name and the constructor of a struct of the name
+    /// that each level declares. A local hides them all (the result is empty), and a level
+    /// that binds the name to a value or an enum ends the list. One hash lookup per level.
+    pub fn callables(&self, name: &str) -> Vec<Callable<'_>> {
+        let mut found = Vec::new();
+        if self.local(name).is_some() {
+            return found;
+        }
+        if !self.level_callables(0, name, &mut found) {
+            return found;
+        }
+        let own: Vec<&Symbol> = self
+            .bindings
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|(level, _)| *level == 0)
+            .map(|(_, symbol)| symbol)
+            .collect();
+        let has_struct = own
+            .iter()
+            .any(|symbol| matches!(symbol.kind, SymbolKind::Struct { .. }));
+        if own.iter().any(|symbol| !is_callable(symbol)) && !has_struct {
+            return found;
+        }
+        let more = self.more_functions.get(name).into_iter().flatten();
+        found.extend(
+            own.into_iter()
+                .filter(|symbol| is_callable(symbol))
+                .chain(more)
+                .map(|symbol| Callable {
+                    level: OWN_LEVEL,
+                    module: None,
+                    symbol,
+                }),
+        );
+        for level in 1..IMPORT_LEVELS {
+            if !self.level_callables(level, name, &mut found) {
+                break;
+            }
+        }
+        found
+    }
+
+    /// Adds to `found` the callables that the level `level` of the file's scope gives `name`,
+    /// or returns `false` when that level binds the name to a value or an enum, which ends
+    /// the list. A struct's companion value is no callable and ends nothing.
+    fn level_callables<'a>(
+        &'a self,
+        level: usize,
+        name: &str,
+        found: &mut Vec<Callable<'a>>,
+    ) -> bool {
+        let Some(declared) = self.imports[level].get(name) else {
+            return true;
+        };
+        let lone_value = declared.iter().any(|(module, symbol)| {
+            !is_callable(symbol)
+                && !declared.iter().any(|(other, sibling)| {
+                    other == module && matches!(sibling.kind, SymbolKind::Struct { .. })
+                })
+        });
+        if lone_value {
+            return false;
+        }
+        let number = if level == 0 { 0 } else { level as u8 + 1 };
+        found.extend(
+            declared
+                .iter()
+                .filter(|(_, symbol)| is_callable(symbol))
+                .map(|(module, symbol)| Callable {
+                    level: number,
+                    module: Some(module.as_str()),
+                    symbol,
+                }),
+        );
+        true
+    }
+
+    /// The file's own functions named `name`, in declaration order.
+    pub fn own_functions(&self, name: &str) -> impl Iterator<Item = &Symbol> {
+        self.bindings
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|(level, symbol)| {
+                *level == 0 && matches!(symbol.kind, SymbolKind::Function { .. })
+            })
+            .map(|(_, symbol)| symbol)
+            .chain(self.more_functions.get(name).into_iter().flatten())
+    }
+
+    /// The file's own function named `name` declared at `span`, mutably.
+    pub fn own_function_mut(&mut self, name: &str, span: Span) -> Option<&mut Symbol> {
+        let first = self
+            .bindings
+            .get_mut(name)
+            .into_iter()
+            .flatten()
+            .filter(|(level, symbol)| {
+                *level == 0 && matches!(symbol.kind, SymbolKind::Function { .. })
+            })
+            .map(|(_, symbol)| symbol);
+        first
+            .chain(self.more_functions.get_mut(name).into_iter().flatten())
+            .find(|symbol| symbol.span == span)
+    }
+
+    /// Every own function of the module scope that shares its name with another, by name:
+    /// the overload sets of the file (D13 of `overloads`).
+    pub fn own_overload_names(&self) -> Vec<String> {
+        self.more_functions.keys().cloned().collect()
+    }
+
+    /// Defines the top-level function `symbol` in the module scope (D1 and D2 of
+    /// `overloads`). A first function of its name is its binding, beside a struct of the name
+    /// if the file declares one, whose constructor it overloads; a later one joins the set
+    /// when its parameter types differ from those of every earlier one, and is `E4010`
+    /// otherwise. A function named like a value or an enum of the file is `E4010`.
+    #[allow(clippy::result_large_err)]
+    pub fn define_function(&mut self, symbol: Symbol) -> Result<(), TypeError> {
+        let name = symbol.name.clone();
+        let own: Vec<&Symbol> = self
+            .bindings
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .filter(|(level, _)| *level == 0)
+            .map(|(_, symbol)| symbol)
+            .collect();
+        let has_struct = own
+            .iter()
+            .any(|other| matches!(other.kind, SymbolKind::Struct { .. }));
+        let first = own
+            .iter()
+            .find(|other| matches!(other.kind, SymbolKind::Function { .. }))
+            .copied();
+        let value_or_enum = own.iter().any(|other| {
+            matches!(other.kind, SymbolKind::Enum { .. })
+                || (matches!(other.kind, SymbolKind::Variable { .. }) && !has_struct)
+        });
+        if value_or_enum {
+            return Err(TypeError::DuplicateSymbol {
+                name,
+                span: symbol.span,
+            });
+        }
+        let Some(first) = first else {
+            if has_struct || self.imported_callables.contains_key(&name) {
+                self.overloaded.insert(name.clone());
+            }
+            // The function comes before the struct's companion value, which the name means
+            // where a value is read.
+            let bindings = self.bindings.entry(name.clone()).or_default();
+            let position = bindings
+                .iter()
+                .position(|(level, other)| {
+                    *level == 0 && matches!(other.kind, SymbolKind::Variable { .. })
+                })
+                .unwrap_or(bindings.len());
+            bindings.insert(position, (0, symbol));
+            self.levels[0].push(name);
+            return Ok(());
+        };
+        let more = self.more_functions.get(&name).into_iter().flatten();
+        if let Some(same) = std::iter::once(first)
+            .chain(more)
+            .find(|other| other.same_parameter_types(&symbol))
+        {
+            return Err(TypeError::DuplicateOverload {
+                declared: symbol.overload_text(),
+                earlier: same.overload_text(),
+                constructor: false,
+                span: symbol.span,
+            });
+        }
+        self.overloaded.insert(name.clone());
+        self.more_functions.entry(name).or_default().push(symbol);
+        Ok(())
     }
 
     /// Looks `name` up among the levels of the file's scope, keeping only candidates accepted
@@ -443,8 +795,8 @@ impl ScopeStack {
             };
             let mut candidates: Vec<&(String, Symbol)> =
                 declared.iter().filter(|(_, sym)| keep(sym)).collect();
-            if candidates.len() == 2 && candidates[0].0 == candidates[1].0 {
-                candidates.retain(|(_, symbol)| !is_type_symbol(symbol));
+            if candidates.len() > 1 {
+                value_meanings(&mut candidates);
             }
             match candidates.as_slice() {
                 [] => continue,
@@ -544,6 +896,14 @@ impl ScopeStack {
                 span: symbol.span,
             });
         }
+        // A struct's constructor and the imported functions of its name are one overload set
+        // (D2 of `overloads`).
+        if level == 0
+            && matches!(symbol.kind, SymbolKind::Struct { .. })
+            && self.imported_callables.contains_key(&symbol.name)
+        {
+            self.overloaded.insert(symbol.name.clone());
+        }
         self.levels[level].push(symbol.name.clone());
         bindings.push((level, symbol));
         Ok(())
@@ -555,6 +915,7 @@ impl ScopeStack {
     /// Without such a struct it is [`Self::define`], so every other pair is still `E4010`.
     #[allow(clippy::result_large_err)]
     pub fn define_companion(&mut self, symbol: Symbol) -> Result<(), TypeError> {
+        // The struct alone, or with the functions that overload its constructor.
         let has_struct = self.current_level() == 0
             && self.bindings.get(&symbol.name).is_some_and(|bindings| {
                 matches!(
@@ -565,7 +926,22 @@ impl ScopeStack {
                             kind: SymbolKind::Struct { .. },
                             ..
                         }
-                    )]
+                    )] | [
+                        (
+                            0,
+                            Symbol {
+                                kind: SymbolKind::Struct { .. },
+                                ..
+                            }
+                        ),
+                        (
+                            0,
+                            Symbol {
+                                kind: SymbolKind::Function { .. },
+                                ..
+                            }
+                        )
+                    ]
                 )
             });
         if !has_struct {
@@ -594,12 +970,15 @@ impl ScopeStack {
         if let Some((level, symbol)) = visible.next() {
             return match &symbol.kind {
                 SymbolKind::Struct { .. } => Some(symbol),
-                SymbolKind::Variable { local: None, .. } if *level == 0 => visible
-                    .next()
-                    .filter(|(level, other)| {
-                        *level == 0 && matches!(other.kind, SymbolKind::Struct { .. })
-                    })
-                    .map(|(_, other)| other),
+                // The struct's companion value, or a function that overloads its constructor.
+                SymbolKind::Variable { local: None, .. } | SymbolKind::Function { .. }
+                    if *level == 0 =>
+                {
+                    visible
+                        .take_while(|(level, _)| *level == 0)
+                        .map(|(_, other)| other)
+                        .find(|other| matches!(other.kind, SymbolKind::Struct { .. }))
+                }
                 _ => None,
             };
         }
@@ -612,13 +991,15 @@ impl ScopeStack {
         let candidates = self.imports[levels]
             .iter()
             .find_map(|level| level.get(name))?;
-        match candidates.as_slice() {
-            [(_, symbol)] => matches!(symbol.kind, SymbolKind::Struct { .. }).then_some(symbol),
-            [(first, a), (second, b)] if first == second => [a, b]
-                .into_iter()
-                .find(|symbol| matches!(symbol.kind, SymbolKind::Struct { .. })),
-            _ => None,
+        // One module's struct, with its companion value and the functions of its name.
+        let (first, _) = candidates.first()?;
+        if candidates.iter().any(|(module, _)| module != first) {
+            return None;
         }
+        candidates
+            .iter()
+            .map(|(_, symbol)| symbol)
+            .find(|symbol| matches!(symbol.kind, SymbolKind::Struct { .. }))
     }
 
     /// Looks up an identifier starting from the innermost scope outwards without emitting an error.
@@ -787,6 +1168,37 @@ impl ScopeStack {
     }
 }
 
+/// Whether a call of a name may mean `symbol`: a function, or a struct, by its constructor.
+fn is_callable(symbol: &Symbol) -> bool {
+    matches!(
+        symbol.kind,
+        SymbolKind::Function { .. } | SymbolKind::Struct { .. }
+    )
+}
+
+/// Keeps, of the candidates one level gives a name, what each module means by it where a
+/// value is read: its value (a struct's companion), else the first of its functions, else its
+/// type. A module that gives one candidate, the usual case, keeps it.
+fn value_meanings(candidates: &mut Vec<&(String, Symbol)>) {
+    let rank = |symbol: &Symbol| match symbol.kind {
+        SymbolKind::Variable { .. } => 0,
+        SymbolKind::Function { .. } => 1,
+        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => 2,
+    };
+    let mut kept: Vec<&(String, Symbol)> = Vec::with_capacity(candidates.len());
+    for candidate in candidates.iter() {
+        match kept.iter_mut().find(|(module, _)| *module == candidate.0) {
+            Some(best) => {
+                if rank(&candidate.1) < rank(&best.1) {
+                    *best = candidate;
+                }
+            }
+            None => kept.push(candidate),
+        }
+    }
+    *candidates = kept;
+}
+
 /// Whether `symbol` declares a nominal type (a struct or an enum).
 pub fn is_type_symbol(symbol: &Symbol) -> bool {
     matches!(
@@ -804,6 +1216,136 @@ impl Default for ScopeStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn overload(name: &str, params: Vec<Type>) -> Symbol {
+        Symbol::function(
+            name,
+            Type::function(false, params, Type::Int),
+            Visibility::Private,
+            None,
+            Span::dummy(),
+        )
+        .with_module("main")
+    }
+
+    /// D1 and D2 of `overloads`: functions of one name whose parameter types differ are a
+    /// set; equal parameter types are a duplicate, whatever the return type.
+    #[test]
+    fn functions_of_one_name_bind_a_set() {
+        let mut env = ScopeStack::new();
+        env.define_function(overload("once", vec![Type::Int]))
+            .unwrap();
+        assert!(!env.is_overloaded("once"));
+        env.define_function(overload("area", vec![Type::Float]))
+            .unwrap();
+        env.define_function(overload("area", vec![Type::Float, Type::Float]))
+            .unwrap();
+        let duplicate = env
+            .define_function(overload("area", vec![Type::Float]))
+            .unwrap_err();
+        assert_eq!(duplicate.code(), "E4010");
+        assert!(
+            duplicate.to_string().matches("area(Double)").count() == 2,
+            "{}",
+            duplicate
+        );
+        assert!(env.is_overloaded("area"));
+        let callables = env.callables("area");
+        assert_eq!(callables.len(), 2);
+        assert!(callables
+            .iter()
+            .all(|c| c.level == OWN_LEVEL && c.module.is_none()));
+        assert_eq!(env.own_functions("area").count(), 2);
+        // A value read still finds the first function, as for a name declared once.
+        assert!(matches!(
+            env.lookup("area").map(|symbol| &symbol.kind),
+            Some(SymbolKind::Function { .. })
+        ));
+    }
+
+    /// A vararg parameter differs from a list parameter, and type parameters are compared by
+    /// position.
+    #[test]
+    fn parameter_types_compare_as_declared() {
+        let list = Type::List(Box::new(Type::Int));
+        let vararg = overload("sum", vec![list.clone()]).with_vararg(Some(0));
+        let plain = overload("sum", vec![list]);
+        assert!(!vararg.same_parameter_types(&plain));
+        let parameter = |name: &str| TypeParameter {
+            index: 0,
+            name: name.to_string(),
+            bound: None,
+        };
+        let generic = |name: &str| {
+            overload("keep", vec![parameter(name).as_type()])
+                .with_type_parameters(vec![parameter(name)])
+        };
+        assert!(generic("T").same_parameter_types(&generic("U")));
+        assert!(!generic("T").same_parameter_types(&overload("keep", vec![Type::Int])));
+    }
+
+    /// A local hides every function of its name, a function named like a value is a
+    /// duplicate, and a struct's constructor and the functions of its name are one set.
+    #[test]
+    fn callables_by_level() {
+        let mut env = ScopeStack::new();
+        let color = NominalId::new("main", "Color");
+        env.define(Symbol::struct_decl(
+            color,
+            Visibility::Private,
+            None,
+            Span::dummy(),
+        ))
+        .unwrap();
+        env.define_function(overload("Color", vec![Type::Int, Type::Int, Type::Int]))
+            .unwrap();
+        assert!(env.is_overloaded("Color"));
+        assert_eq!(env.callables("Color").len(), 2);
+        assert!(env.lookup_constructor("Color").is_some());
+        assert!(env.lookup_type("Color").is_some());
+
+        env.define(Symbol::variable(
+            "limit",
+            Type::Int,
+            Mutability::Val,
+            Span::dummy(),
+        ))
+        .unwrap();
+        let clash = env.define_function(overload("limit", vec![Type::Int]));
+        assert_eq!(clash.unwrap_err().code(), "E4010");
+
+        // The file's own function, then the functions two imports give under the name.
+        env.define_function(overload("helper", vec![Type::String]))
+            .unwrap();
+        env.define_import("a/lib", overload("helper", vec![Type::Int]));
+        env.define_import("a/lib", overload("helper", vec![Type::Float]));
+        env.define_import("a/lib", overload("helper", vec![Type::Float]));
+        env.define_import("b/lib", overload("helper", vec![Type::Int]));
+        let levels: Vec<(u8, Option<&str>)> = env
+            .callables("helper")
+            .iter()
+            .map(|callable| (callable.level, callable.module))
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                (OWN_LEVEL, None),
+                (3, Some("a/lib")),
+                (3, Some("a/lib")),
+                (3, Some("b/lib"))
+            ]
+        );
+        env.enter_scope();
+        env.define(Symbol::variable(
+            "helper",
+            Type::Int,
+            Mutability::Val,
+            Span::dummy(),
+        ))
+        .unwrap();
+        assert!(!env.is_overloaded("helper"));
+        assert!(env.callables("helper").is_empty());
+    }
 
     #[test]
     fn test_define_and_resolve_local_symbol() {

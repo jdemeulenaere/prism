@@ -1,0 +1,4 @@
+// expect: E4001
+fun log(x: Int, tag: String): Int = 1
+fun log(x: Double, tag: String): Int = 2
+fun f(): Int = log(1, missing)

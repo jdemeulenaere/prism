@@ -606,6 +606,7 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        self.assign_signatures(source_file);
     }
 
     /// Checks the intrinsic declaration whose path is `module::receiver.name` and whose text
@@ -824,25 +825,147 @@ impl TypeChecker {
             }
         } else if f.is_external() {
             self.check_external(f);
-            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
-            if !self.externals.contains(&path) {
-                self.externals.push(path);
-            }
-        }
-        if f.drives_composition() {
-            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
-            self.drives_composition.insert(path);
-        }
-        if f.asserts() || f.is_true_for_null() {
-            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
-            self.register_fact_function(path, f.asserts(), f.is_true_for_null());
-        }
-        if f.tracks_caller() {
-            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
-            self.track_caller.insert(path);
         }
         let sym = self.function_symbol(f);
-        self.define_top_level(sym);
+        // A bare variant's constructor is no overload of a function (D1 of `overloads`).
+        if self.variant_owners.contains_key(&f.name) || self.ambiguous_variants.contains(&f.name) {
+            self.errors.push(TypeError::DuplicateSymbol {
+                name: f.name.clone(),
+                span: f.span,
+            });
+            return;
+        }
+        if let Err(err) = self.env.define_function(sym) {
+            self.errors.push(err);
+        }
+    }
+
+    /// Gives the file's own functions and extensions that share their name the parameter
+    /// types their paths carry (D13 of `overloads`), then records each annotated or external
+    /// function under its path. A function other files can see carries its signature when
+    /// another such function shares its name (and, for an extension, its receiver type
+    /// constructor and context); a private one when any other function does. So the symbol
+    /// of an exported function depends on exported declarations alone, and an importer finds
+    /// it from the ABI. A name declared once costs nothing here.
+    fn assign_signatures(&mut self, source_file: &SourceFile) {
+        let exported = |symbol: &Symbol| symbol.visibility() != Visibility::Private;
+        for name in self.env.own_overload_names() {
+            let visible = self
+                .env
+                .own_functions(&name)
+                .filter(|s| exported(s))
+                .count();
+            let spans: Vec<Span> = self.env.own_functions(&name).map(|s| s.span).collect();
+            for span in spans {
+                if let Some(symbol) = self.env.own_function_mut(&name, span) {
+                    let overloaded = !exported(symbol) || visible > 1;
+                    symbol.set_signature(overloaded);
+                }
+            }
+        }
+        let keys: Vec<(ReceiverKey, String)> = self
+            .own_extensions
+            .keys()
+            .filter(|key| self.overloaded_extensions.contains(*key))
+            .cloned()
+            .collect();
+        for key in keys {
+            let Some(extensions) = self.own_extensions.get_mut(&key) else {
+                continue;
+            };
+            let contexts: Vec<Option<Type>> = extensions
+                .all_mut()
+                .map(|(_, extension)| extension.context.clone())
+                .collect();
+            for context in contexts {
+                let (all, visible) = {
+                    let declared = extensions.of_context(&context);
+                    (
+                        declared.len(),
+                        declared
+                            .iter()
+                            .filter(|(_, extension)| exported(&extension.symbol))
+                            .count(),
+                    )
+                };
+                for (_, extension) in extensions.all_mut() {
+                    if extension.context == context {
+                        let overloaded = all > 1 && (!exported(&extension.symbol) || visible > 1);
+                        extension.symbol.set_signature(overloaded);
+                    }
+                }
+            }
+        }
+        for decl in &source_file.declarations {
+            let Declaration::Function(f) = decl else {
+                continue;
+            };
+            if f.receiver.is_some() {
+                continue;
+            }
+            self.check_constructor_overload(f);
+            let annotated = f.is_external()
+                || f.drives_composition()
+                || f.asserts()
+                || f.is_true_for_null()
+                || f.tracks_caller();
+            if !annotated || f.is_intrinsic() {
+                continue;
+            }
+            let path = self.own_function_path(f);
+            if f.is_external() && !self.externals.contains(&path) {
+                self.externals.push(path.clone());
+            }
+            if f.drives_composition() {
+                self.drives_composition.insert(path.clone());
+            }
+            if f.asserts() || f.is_true_for_null() {
+                self.register_fact_function(path.clone(), f.asserts(), f.is_true_for_null());
+            }
+            if f.tracks_caller() {
+                self.track_caller.insert(path);
+            }
+        }
+    }
+
+    /// Reports `E4010` for the function `f` when it is named like a struct of the file and
+    /// takes the types of the struct's fields: it would be the constructor's duplicate (D1 of
+    /// `overloads`). Checked once every struct's fields are known.
+    fn check_constructor_overload(&mut self, f: &FunctionDecl) {
+        let Some(structure) = self.env.lookup_constructor(&f.name).cloned() else {
+            return;
+        };
+        if !matches!(&structure.kind, SymbolKind::Struct { id, .. } if id.module == self.module_path)
+        {
+            return;
+        }
+        let Some(constructor) = self.constructor_signature(&structure) else {
+            return;
+        };
+        let duplicate = self
+            .env
+            .own_functions(&f.name)
+            .find(|symbol| symbol.span == f.span)
+            .is_some_and(|symbol| symbol.same_parameter_types(&constructor));
+        if duplicate {
+            self.errors.push(TypeError::DuplicateOverload {
+                declared: constructor.overload_text(),
+                earlier: constructor.overload_text(),
+                constructor: true,
+                span: f.span,
+            });
+        }
+    }
+
+    /// The path of the file's own plain function `f`: with its parameter types when its name
+    /// is overloaded (D13 of `overloads`).
+    pub(super) fn own_function_path(&self, f: &FunctionDecl) -> DeclarationPath {
+        let signature = self
+            .env
+            .own_functions(&f.name)
+            .find(|symbol| symbol.span == f.span)
+            .and_then(Symbol::signature);
+        DeclarationPath::new(self.module_path.clone(), &f.name).with_signature(signature)
     }
 
     /// The symbol of function `f`: its signature, parameter names, defaults and visibility. An
@@ -988,11 +1111,24 @@ impl TypeChecker {
         // `standard-library`).
         let member_clash = self.member(&receiver_ty, &f.name).map(|m| m.module.clone());
         let context = symbol.context().cloned();
+        let extension = Extension {
+            mode: receiver.mode,
+            receiver: receiver_ty.clone(),
+            module: self.module_path.clone(),
+            symbol,
+            builtin: None,
+            property,
+            context: context.clone(),
+            is_operator: f.is_operator,
+            alias_of: None,
+        };
+        let module = self.module_path.clone();
         let duplicate = self
             .own_extensions
             .get(&key)
-            .is_some_and(|extensions| extensions.declares(&context));
-        if duplicate {
+            .and_then(|extensions| extensions.duplicate(&module, &extension))
+            .map(|earlier| (earlier.property, earlier.symbol.overload_text()));
+        if let Some((earlier_property, earlier)) = duplicate {
             // Extensions are keyed by the receiver's type constructor (D10 of `generics`), so
             // `Box<Int>.size` and `Box<T>.size` are one name.
             let constructor = match &key.0 {
@@ -1001,12 +1137,31 @@ impl TypeChecker {
                 ReceiverKey::Other(ty) => ty.to_string(),
             };
             let context = context.map_or(String::new(), |c| format!(" with the context '{}'", c));
-            self.errors.push(TypeError::DuplicateSymbol {
-                name: format!("{}.{}{}", constructor, f.name, context),
-                span: f.span,
-            });
+            // Two functions of equal parameter types show both (D1 of `overloads`); a
+            // property has no parameter to differ by.
+            let has_parameters = !f.params.is_empty();
+            self.errors
+                .push(if property || earlier_property || !has_parameters {
+                    TypeError::DuplicateSymbol {
+                        name: format!("{}.{}{}", constructor, f.name, context),
+                        span: f.span,
+                    }
+                } else {
+                    TypeError::DuplicateOverload {
+                        declared: format!(
+                            "{}.{}{}",
+                            constructor,
+                            extension.symbol.overload_text(),
+                            context
+                        ),
+                        earlier: format!("{}.{}", constructor, earlier),
+                        constructor: false,
+                        span: f.span,
+                    }
+                });
             return;
         }
+        let symbol = extension.symbol.clone();
         let (what, used) = if property {
             ("extension property", "read")
         } else {
@@ -1069,19 +1224,11 @@ impl TypeChecker {
         }
         if let SymbolKind::Function { fn_type, .. } = &symbol.kind {
             let fn_type = fn_type.clone();
-            self.check_accessor_pair(f, &key, &context, &fn_type);
+            self.check_accessor_pair(f, &key, &extension.context, &fn_type);
         }
-        let extension = Extension {
-            mode: receiver.mode,
-            receiver: receiver_ty,
-            module: self.module_path.clone(),
-            symbol,
-            builtin: None,
-            property,
-            context,
-            is_operator: f.is_operator,
-            alias_of: None,
-        };
+        // The library's annotated extensions are not overloaded: their paths carry no
+        // signature, so they are recorded here (the bundled library's own overloads come
+        // with `stdlib-core`).
         if f.drives_composition() {
             self.drives_composition.insert(extension.path(&f.name));
         }
@@ -1096,7 +1243,7 @@ impl TypeChecker {
         if prism_ast::has_annotation(&f.annotations, prism_ast::OBSERVABLE_READ_ANNOTATION) {
             self.observable_read.insert(extension.path(&f.name));
         }
-        let module = self.module_path.clone();
+        self.note_extension(&key);
         self.own_extensions
             .entry(key)
             .or_default()

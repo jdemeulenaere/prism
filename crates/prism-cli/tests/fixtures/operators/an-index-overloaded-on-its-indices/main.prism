@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/collections
+struct Grid { val cells: List<Int>, val width: Int }
+operator fun Grid.get(i: Int): Int = cells[i]
+operator fun Grid.get(row: Int, column: Int): Int = cells[row * width + column]
+fun f(g: &Grid): Int = g[3] + g[1, 1]
+fun main() {
+    val g = Grid(listOf(1, 2, 3, 4), 2)
+    println(f(g))
+}

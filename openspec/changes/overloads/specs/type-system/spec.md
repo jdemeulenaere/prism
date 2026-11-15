@@ -76,7 +76,7 @@ A call of an overloaded name MUST keep the candidates that accept its shape (the
 Among the candidates that accept a call, the one whose parameter types are each the other's, assignable to them, or met by a type parameter of the other MUST be chosen, an integer literal preferring `Int`. Ties MUST be broken, in order, by a candidate that is not generic, by the fewest parameters left to their defaults, and by having no `vararg`.
 
 #### Scenario: A subtype before its supertype
-- **WHEN** `fun show(x: Int): Int = 1`, `fun show(x: Int?): Int = 2` and a `main` that declares `val n: Int? = 3` and prints `show(1)`, `show(n)` and `show(null)` run
+- **WHEN** `fun show(x: Int): Int = 1`, `fun show(x: Int?): Int = 2`, `fun pass(n: Int?): Int = show(n)` and a `main` that prints `show(1)`, `pass(3)` and `show(null)` run
 - **THEN** it prints `1`, `2` and `2`
 
 #### Scenario: A function that is not generic first

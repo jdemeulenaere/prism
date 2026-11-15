@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+struct Offset : Copy { val x: Int }
+operator fun Offset.times(k: Int): Offset = Offset(x * k)
+operator fun Offset.times(o: Offset): Int = x * o.x
+fun f(a: Offset): Int = (a * 2).x + a * a
+fun main() {
+    println(f(Offset(3)))
+}

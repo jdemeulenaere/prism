@@ -16,6 +16,7 @@
 //! - `calls` and `arguments`: calls, and the binding of their arguments (defaults, `vararg`,
 //!   trailing lambdas, the inference of type arguments);
 //! - `extensions` and `method_calls`: extension tables and lookup, and calls on a receiver;
+//! - `overloads`: the choice among the functions, extensions and constructors of one name;
 //! - `expressions`, `closures` and `templates`: the dispatch on expressions, lambdas, string
 //!   templates;
 //! - `statements` and `assignments`: blocks, loops, `when`, and writes;
@@ -59,6 +60,7 @@ mod method_calls;
 mod names;
 mod operator_declarations;
 mod operators;
+mod overloads;
 mod ownership;
 mod patterns;
 mod properties;
@@ -125,6 +127,25 @@ pub struct TypeChecker {
     /// place read in place (D4 of `operator-conventions`). An argument check takes its entry
     /// instead of inferring the expression again.
     preinferred_arguments: HashMap<usize, (ExpressionId, bool)>,
+    /// Arguments of an overloaded call already checked against the parameter type every
+    /// candidate gave them, by the address of their expression (D4 of `overloads`). The call
+    /// of the chosen candidate takes each node as it is.
+    finished_arguments: HashMap<usize, ExpressionId>,
+    /// The receiver type constructors and names the file's own and imported extensions are
+    /// declared for, and those of them with several extensions over every layer and context:
+    /// only a call of one of these looks beyond the first layer that declares one (D2 and D8
+    /// of `overloads`).
+    extension_keys: HashSet<(ReceiverKey, String)>,
+    overloaded_extensions: HashSet<(ReceiverKey, String)>,
+    /// The arguments of the overloaded calls being resolved, by the address of their
+    /// expression, with how many times each was checked and how deep in its own check the
+    /// checker is (`overloads::counted`).
+    #[cfg(debug_assertions)]
+    watched_arguments: HashMap<usize, (u32, u32)>,
+    /// How many arguments of overloaded calls were watched, and how many checks of them were
+    /// counted: equal when each was checked once.
+    #[cfg(debug_assertions)]
+    overload_argument_checks: (u64, u64),
     /// Index targets already inferred while looking for a `set` operator, by the address of
     /// their expression, with whether each is a place and may be written (D10 of
     /// `operator-conventions`).
@@ -286,6 +307,13 @@ impl TypeChecker {
             consuming: false,
             parent_consuming: false,
             preinferred_arguments: HashMap::new(),
+            finished_arguments: HashMap::new(),
+            extension_keys: HashSet::new(),
+            overloaded_extensions: HashSet::new(),
+            #[cfg(debug_assertions)]
+            watched_arguments: HashMap::new(),
+            #[cfg(debug_assertions)]
+            overload_argument_checks: (0, 0),
             preinferred_places: HashMap::new(),
             synthesized_names: 0,
             setter_names: HashSet::new(),
@@ -359,6 +387,14 @@ impl TypeChecker {
     #[cfg(test)]
     pub(crate) fn into_members(self) -> HashMap<(ReceiverKey, String), Extension> {
         self.members
+    }
+
+    /// How many arguments of overloaded calls this checker watched, and how many checks of
+    /// them it counted (debug builds): equal when each argument was checked once, whatever
+    /// the number of candidates (the `type-system` spec, "Each Argument Is Checked Once").
+    #[cfg(debug_assertions)]
+    pub fn overload_argument_checks(&self) -> (u64, u64) {
+        self.overload_argument_checks
     }
 
     /// The type of node `id` of the body being built.

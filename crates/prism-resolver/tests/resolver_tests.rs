@@ -383,15 +383,15 @@ fn graph_error(entry: &Path) -> (String, String) {
     (error.code().to_string(), error.to_string())
 }
 
-/// package-resolution: "A name declared by two files", in each form: a function, a value, a
-/// type, and an extension of one receiver.
+/// package-resolution: "A name declared by two files", in each form: two values, a value and
+/// a function, and two types.
 #[test]
 fn a_name_declared_by_two_files() {
     for (form, first, second) in [
         (
-            "function",
-            "package fun helper(): Int = 1",
-            "package fun helper(): Int = 1",
+            "values",
+            "package val helper: Int = 1",
+            "package val helper: Int = 1",
         ),
         (
             "value",
@@ -403,11 +403,6 @@ fn a_name_declared_by_two_files() {
             "public struct helper { val n: Int }",
             "public enum helper { A }",
         ),
-        (
-            "extension",
-            "package fun Int.helper(): Int = 1",
-            "package fun Int.helper(): Int = 2",
-        ),
     ] {
         let ws = TestWorkspace::new(&format!("two_files_{}", form));
         ws.write_file("app/a.prism", &format!("package app\n{}\n", first));
@@ -418,6 +413,37 @@ fn a_name_declared_by_two_files() {
         for part in ["helper", "a.prism", "b.prism", "the package 'app'"] {
             assert!(message.contains(part), "{}: {}", form, message);
         }
+    }
+}
+
+/// package-resolution: "Functions of one name in two files": functions of one name, and
+/// extensions of one name and receiver, are overloads whatever their files, so the package's
+/// index is built; those of equal parameter types are found by the type checker where a call
+/// fits both (`E4012`).
+#[test]
+fn functions_of_one_name_in_two_files() {
+    for (form, first, second) in [
+        (
+            "functions",
+            "package fun helper(x: Int): Int = 1",
+            "package fun helper(x: String): Int = 2",
+        ),
+        (
+            "equal",
+            "package fun helper(): Int = 1",
+            "package fun helper(): Int = 2",
+        ),
+        (
+            "extensions",
+            "package fun Int.helper(): Int = 1",
+            "package fun Int.helper(times: Int): Int = 2",
+        ),
+    ] {
+        let ws = TestWorkspace::new(&format!("overloads_in_two_files_{}", form));
+        let a = ws.write_file("app/a.prism", &format!("package app\n{}\n", first));
+        let b = ws.write_file("app/b.prism", &format!("package app\n{}\n", second));
+        let graph = DependencyGraph::from_entries(&[&a, &b]).unwrap();
+        assert_eq!(workspace_len(&graph), 2, "{}", form);
     }
 }
 

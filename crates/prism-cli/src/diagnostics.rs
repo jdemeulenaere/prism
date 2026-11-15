@@ -534,6 +534,33 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 "   = help: verify parameter counts, argument types, or named parameters\n",
             );
         }
+        TypeError::NoMatchingOverload {
+            count, candidates, ..
+        } => {
+            for (candidate, refusal) in candidates {
+                out.push_str(&format!("   = note: '{}': {}\n", candidate, refusal));
+            }
+            if *count > candidates.len() {
+                out.push_str(&format!(
+                    "   = note: and {} more\n",
+                    count - candidates.len()
+                ));
+            }
+            out.push_str(
+                "   = help: pass arguments that one of these functions takes, or declare an overload for them\n",
+            );
+        }
+        TypeError::AmbiguousOverload {
+            candidates, help, ..
+        } => {
+            for candidate in candidates {
+                out.push_str(&format!("   = note: it may be '{}'\n", candidate));
+            }
+            out.push_str(&format!("   = help: {}\n", help));
+        }
+        TypeError::DuplicateOverload { .. } => {
+            out.push_str("   = help: functions of one name differ in the number or the types of their parameters; names, defaults and the return type do not tell them apart\n");
+        }
         TypeError::BuiltinFunctionAsValue { name, .. } if name == "Heap" => {
             out.push_str("   = help: 'Heap' is the built-in box constructor and can only be called, as in 'Heap(x)'\n");
         }

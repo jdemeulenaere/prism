@@ -815,10 +815,14 @@ impl TypeChecker {
     /// Whether the type `ty` has an operator function `name`, as an operator use finds it.
     fn has_operator_function(&self, ty: &Type, name: &str) -> bool {
         let mut layers = Vec::new();
-        matches!(
-            self.find_extension_through_indirection(ty.clone(), name, &mut layers).0,
-            ExtensionLookup::Found { extension, .. } if extension.is_operator
-        )
+        match self.find_extension_through_indirection(ty.clone(), name, &mut layers) {
+            (ExtensionLookup::Found { extension, .. }, _) => extension.is_operator,
+            // Operator functions overloaded on their operand (D9 of `overloads`).
+            (ExtensionLookup::Overloaded, reached) => self
+                .any_overload(&reached, name)
+                .is_some_and(|extension| extension.is_operator),
+            _ => false,
+        }
     }
 
     /// `target op= value` through an operator function (D13 of `operator-conventions`): the

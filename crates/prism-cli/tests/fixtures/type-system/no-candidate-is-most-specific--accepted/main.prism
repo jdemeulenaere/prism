@@ -1,0 +1,4 @@
+// expect: ok
+fun mix(a: Int, b: Int?): Int = 1
+fun mix(a: Int?, b: Int): Int = 2
+fun g(): Int = mix(1, null) + mix(a = null, b = 2)
