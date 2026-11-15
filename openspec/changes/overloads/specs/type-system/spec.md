@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Ambiguous Imported Names Rejected at Use
-When two imported modules export the same name and a file uses it as a value or a type, or calls it with arguments that a function of each accepts with equal parameter types, the type checker MUST reject the use with `E4012`, naming both modules. Importing both without using the name MUST be accepted. A file's own declaration of the name MUST be tried first: a use resolves to it, or, for a call it does not accept, to an imported function that does.
+When two imports of one level ("Top-Level Names Resolve by Level") give the same name from different files and a file uses that name as a value or a type, or calls it with arguments that a function of each accepts with equal parameter types, the type checker MUST reject the use with `E4012`, naming both files. Importing both without using the name MUST be accepted. A top-level declaration of the file with the name of a star-imported or path-imported symbol MUST be accepted and tried first.
 
 #### Scenario: Using a name exported by two imports
 - **WHEN** `a/lib` exports `public fun helper(x: Int): Int`, `b/lib` exports `public fun helper(x: String): Int`, and a file importing both calls `helper("s")`; and when `b/lib` exports `public fun helper(x: Int): Int` instead and the file calls `helper(1)`
@@ -129,7 +129,7 @@ A call that several candidates accept and none is most specific for, or whose ca
 - **THEN** the type checker emits `E4041`, with help suggesting `{ x: Int -> … }`
 
 ### Requirement: The First Level That Accepts a Call Wins
-The candidates of a call MUST be grouped by where they are declared, in the order names resolve (the file, then its imports), and the first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; later groups MUST NOT be consulted. A local of function type MUST hide every function of its name.
+The candidates of a call MUST be grouped by the level that declares them, in the order names resolve (the file's package imports of the name, the file, its package's other files, its star and path imports, the default imports), and the first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; later groups MUST NOT be consulted. A local of function type MUST hide every function of its name.
 
 #### Scenario: The file's own overload is preferred
 - **WHEN** `a/lib` exports `public fun describe(x: Int?): Int = 1`, and a file importing it declares `fun describe(x: Int?): Int = 2` and `fun f(): Int = describe(1)`
