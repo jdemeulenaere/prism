@@ -156,3 +156,348 @@ fn a_call_binds_among_overloads_as_it_binds_alone() {
         }
     }
 }
+
+/// A deterministic generator (xorshift), so that a failure names the seed that reproduces it.
+struct Generator(u64);
+
+impl Generator {
+    fn new(seed: u64) -> Self {
+        Generator(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+}
+
+/// The types of generated parameters, each with a literal of it and the struct a twin
+/// overload takes in its place.
+const GENERATED_TYPES: [(&str, &str, &str); 5] = [
+    ("Int", "1", "Z0"),
+    ("Double", "2.5", "Z1"),
+    ("String", "\"s\"", "Z2"),
+    ("Char", "'c'", "Z3"),
+    ("Boolean", "true", "Z4"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum GeneratedKind {
+    Plain,
+    Vararg,
+    Function,
+}
+
+#[derive(Clone, Copy)]
+struct GeneratedParameter {
+    name: &'static str,
+    ty: usize,
+    kind: GeneratedKind,
+    default: bool,
+}
+
+/// A generated function `f`: up to four parameters of distinct types, some with defaults, at
+/// most one `vararg`, the last one sometimes of function type.
+fn generated_signature(generator: &mut Generator) -> Vec<GeneratedParameter> {
+    let count = generator.below(5);
+    let start = generator.below(GENERATED_TYPES.len());
+    let vararg = generator.chance(40).then(|| generator.below(count.max(1)));
+    (0..count)
+        .map(|index| {
+            let kind = if index + 1 == count && generator.chance(35) {
+                GeneratedKind::Function
+            } else if vararg == Some(index) {
+                GeneratedKind::Vararg
+            } else {
+                GeneratedKind::Plain
+            };
+            GeneratedParameter {
+                name: ["a", "b", "c", "d"][index],
+                ty: (start + index) % GENERATED_TYPES.len(),
+                kind,
+                default: kind != GeneratedKind::Vararg && generator.chance(45),
+            }
+        })
+        .collect()
+}
+
+/// The declaration of the generated function, the parameters `twins` taking their twin
+/// struct in place of their type.
+fn render_signature(parameters: &[GeneratedParameter], twins: &[bool]) -> String {
+    let written: Vec<String> = parameters
+        .iter()
+        .zip(twins)
+        .map(|(parameter, twin)| {
+            let (ty, literal, twin_ty) = GENERATED_TYPES[parameter.ty];
+            let (ty, literal) = if *twin {
+                (twin_ty.to_string(), format!("{}()", twin_ty))
+            } else {
+                (ty.to_string(), literal.to_string())
+            };
+            match parameter.kind {
+                GeneratedKind::Vararg => format!("vararg {}: {}", parameter.name, ty),
+                GeneratedKind::Function if parameter.default => {
+                    format!("{}: (Int) -> Int = {{ x -> x }}", parameter.name)
+                }
+                GeneratedKind::Function => format!("{}: (Int) -> Int", parameter.name),
+                GeneratedKind::Plain if parameter.default => {
+                    format!("{}: {} = {}", parameter.name, ty, literal)
+                }
+                GeneratedKind::Plain => format!("{}: {}", parameter.name, ty),
+            }
+        })
+        .collect();
+    format!("fun f({}): Int = 0\n", written.join(", "))
+}
+
+/// A call of the generated function: one that binds, by position, by name, with the
+/// `vararg`'s elements or a spread and a trailing lambda, its named arguments in any order
+/// and among the positional ones; then, some of the time, changed into one that may not.
+fn generated_call(generator: &mut Generator, parameters: &[GeneratedParameter]) -> String {
+    let literal = |parameter: &GeneratedParameter| GENERATED_TYPES[parameter.ty].1;
+    let lambda = "{ x -> x }";
+    let mut positional: Vec<String> = Vec::new();
+    let mut named: Vec<String> = Vec::new();
+    let mut trailing = None;
+    let by_position = generator.below(parameters.len() + 1);
+    let mut next = 0;
+    while next < by_position {
+        let parameter = &parameters[next];
+        next += 1;
+        match parameter.kind {
+            GeneratedKind::Plain => positional.push(literal(parameter).to_string()),
+            GeneratedKind::Function => positional.push(lambda.to_string()),
+            GeneratedKind::Vararg => {
+                if generator.chance(30) {
+                    positional.push(format!("*listOf({})", literal(parameter)));
+                } else {
+                    for _ in 0..generator.below(4) {
+                        positional.push(literal(parameter).to_string());
+                    }
+                }
+                break;
+            }
+        }
+    }
+    for (index, parameter) in parameters.iter().enumerate().skip(next) {
+        let last = index + 1 == parameters.len();
+        match parameter.kind {
+            GeneratedKind::Function if last && generator.chance(60) => {
+                trailing = Some(lambda.to_string())
+            }
+            GeneratedKind::Vararg if generator.chance(50) => {}
+            _ if parameter.default && generator.chance(50) => {}
+            GeneratedKind::Vararg => named.push(format!(
+                "{} = *listOf({})",
+                parameter.name,
+                literal(parameter)
+            )),
+            GeneratedKind::Function => named.push(format!("{} = {}", parameter.name, lambda)),
+            GeneratedKind::Plain => {
+                named.push(format!("{} = {}", parameter.name, literal(parameter)))
+            }
+        }
+    }
+    // Named arguments in any order, and sometimes among the positional ones.
+    for index in (1..named.len()).rev() {
+        named.swap(index, generator.below(index + 1));
+    }
+    let mut written = positional;
+    for argument in named {
+        let at = if generator.chance(25) {
+            generator.below(written.len() + 1)
+        } else {
+            written.len()
+        };
+        written.insert(at, argument);
+    }
+    if generator.chance(40) {
+        let any = |generator: &mut Generator| {
+            GENERATED_TYPES[generator.below(GENERATED_TYPES.len())]
+                .1
+                .to_string()
+        };
+        match generator.below(7) {
+            0 if !written.is_empty() => {
+                written.remove(generator.below(written.len()));
+            }
+            1 if !written.is_empty() => {
+                let copy = written[generator.below(written.len())].clone();
+                written.push(copy);
+            }
+            2 => written.push(any(generator)),
+            3 => written.push(format!("zz = {}", any(generator))),
+            4 if !written.is_empty() => {
+                let at = generator.below(written.len());
+                written[at] = any(generator);
+            }
+            5 => trailing = Some(lambda.to_string()),
+            6 if written.len() > 1 => {
+                let (first, second) = (
+                    generator.below(written.len()),
+                    generator.below(written.len()),
+                );
+                written.swap(first, second);
+            }
+            _ => {}
+        }
+    }
+    match trailing {
+        Some(lambda) if written.is_empty() => format!("f {}", lambda),
+        Some(lambda) => format!("f({}) {}", written.join(", "), lambda),
+        None => format!("f({})", written.join(", ")),
+    }
+}
+
+/// The dump of the body of `use`, the function a generated source declares first, with the
+/// parameter types that the path of an overloaded `f` carries left out.
+fn generated_use(tree: &TypedFile) -> String {
+    let dump = tree.dump();
+    let body: Vec<&str> = dump
+        .lines()
+        .skip_while(|line| !line.starts_with("fun main::use("))
+        .skip(1)
+        .take_while(|line| line.starts_with(' '))
+        .collect();
+    let mut text = body.join("\n");
+    while let Some(start) = text.find("main::f(") {
+        let open = start + "main::f".len();
+        let mut depth = 0;
+        let mut end = open;
+        for (offset, character) in text[open..].char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                end = open + offset + 1;
+                break;
+            }
+        }
+        text.replace_range(open..end, "");
+    }
+    text
+}
+
+/// The second binder against the first, over generated signatures and calls (D3 of
+/// `overloads`): a call of a function among overloads binds, and is built, exactly as the
+/// call of that function declared alone. The twin overload has the function's parameter
+/// names, defaults and `vararg`, so it accepts every shape the function accepts, and takes a
+/// struct where the function takes a built-in type: for every parameter, so that the first
+/// argument typed alone drops it, or for one, so that the arguments before it are checked
+/// against the type both give them. An argument bound to another parameter than the one the
+/// first binder gives it would be refused, or checked against that parameter's type, since
+/// the parameters' types all differ. `PRISM_OVERLOAD_SEEDS` runs more seeds than the 300 of
+/// every run.
+#[test]
+fn generated_calls_bind_among_overloads_as_they_bind_alone() {
+    let seeds: u64 = std::env::var("PRISM_OVERLOAD_SEEDS")
+        .ok()
+        .and_then(|seeds| seeds.parse().ok())
+        .unwrap_or(300);
+    let structs: String = GENERATED_TYPES
+        .iter()
+        .map(|(_, _, twin)| format!("struct {} : Copy {{}}\n", twin))
+        .collect();
+    let (mut accepted, mut rejected, mut ambiguous) = (0, 0, 0);
+    for seed in 0..seeds {
+        let mut generator = Generator::new(seed);
+        let parameters = generated_signature(&mut generator);
+        let signature = render_signature(&parameters, &vec![false; parameters.len()]);
+        let plain: Vec<usize> = (0..parameters.len())
+            .filter(|index| parameters[*index].kind != GeneratedKind::Function)
+            .collect();
+        for _ in 0..3 {
+            let call = generated_call(&mut generator, &parameters);
+            let head = format!("fun use(): Int = {}\n{}", call, signature);
+            let file = prism_parser::parse_source(&format!("{}{}", head, structs))
+                .unwrap_or_else(|error| panic!("seed {}: '{}': {:?}", seed, call, error));
+            let mut alone = TypeChecker::new(None, "main").with_library_imports();
+            let alone_tree = alone.check_module(&file);
+            // Every parameter's type differs in the twin, then one parameter's only. A
+            // function with no such parameter has no twin: it would be its duplicate.
+            let mut twins = Vec::new();
+            if !plain.is_empty() {
+                twins.push(plain.clone());
+                twins.push(vec![plain[generator.below(plain.len())]]);
+            }
+            for differing in twins {
+                let flags: Vec<bool> = (0..parameters.len())
+                    .map(|index| differing.contains(&index))
+                    .collect();
+                let twin = render_signature(&parameters, &flags);
+                let source = format!("{}{}{}", head, twin, structs);
+                let file = prism_parser::parse_source(&source).expect("the twin parses");
+                let mut among = TypeChecker::new(None, "main").with_library_imports();
+                let among_tree = among.check_module(&file);
+                let context = || {
+                    format!(
+                        "seed {}: '{}' of '{}' beside '{}': alone {:?}, among overloads {:?}",
+                        seed,
+                        call,
+                        signature.trim_end(),
+                        twin.trim_end(),
+                        alone.errors,
+                        among.errors
+                    )
+                };
+                #[cfg(debug_assertions)]
+                {
+                    let (watched, checks) = among.overload_argument_checks();
+                    assert!(checks <= watched, "{}", context());
+                }
+                if !alone.errors.is_empty() {
+                    assert!(!among.errors.is_empty(), "{}", context());
+                    rejected += 1;
+                    continue;
+                }
+                // A call that gives no argument to a parameter the two functions differ in
+                // fits both equally.
+                let distinguished = differing
+                    .iter()
+                    .any(|index| call.contains(GENERATED_TYPES[parameters[*index].ty].1));
+                let codes: Vec<&str> = among.errors.iter().map(|error| error.code()).collect();
+                if !distinguished && codes == ["E4041"] {
+                    ambiguous += 1;
+                    continue;
+                }
+                assert!(among.errors.is_empty(), "{}", context());
+                assert_eq!(
+                    generated_use(&alone_tree),
+                    generated_use(&among_tree),
+                    "{}",
+                    context()
+                );
+                #[cfg(debug_assertions)]
+                {
+                    let (watched, checks) = among.overload_argument_checks();
+                    assert_eq!(watched, checks, "{}", context());
+                }
+                accepted += 1;
+            }
+        }
+    }
+    // The generator reaches the three outcomes, whatever the number of seeds.
+    println!(
+        "{} seeds: {} calls accepted alike, {} rejected alike, {} ambiguous",
+        seeds, accepted, rejected, ambiguous
+    );
+    assert!(
+        accepted > seeds && rejected > seeds / 2 && ambiguous > 0,
+        "{} accepted, {} rejected, {} ambiguous",
+        accepted,
+        rejected,
+        ambiguous
+    );
+}
