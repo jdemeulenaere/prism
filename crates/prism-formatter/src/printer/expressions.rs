@@ -1131,7 +1131,8 @@ impl<'a> Printer<'a> {
         } else if parameters.is_empty() {
             " ->".to_string()
         } else {
-            let names: Vec<&str> = parameters.iter().map(|p| p.name.as_str()).collect();
+            // A parameter's written type follows its name (D11 of `overloads`).
+            let names: Vec<String> = parameters.iter().map(|p| p.to_string()).collect();
             format!(" {} ->", names.join(", "))
         };
         let single_item = body.statements.len() + usize::from(body.tail.is_some()) == 1;

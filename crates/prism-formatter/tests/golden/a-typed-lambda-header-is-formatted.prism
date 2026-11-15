@@ -1,0 +1,4 @@
+val f = {x:Int,y :Int->x+y}
+
+fun g(): Int = on{s:&String,body : (Int)->Int->
+    body(s.length)}

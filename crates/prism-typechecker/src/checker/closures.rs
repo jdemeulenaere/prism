@@ -38,8 +38,35 @@ impl TypeChecker {
         &self,
         parameter: &prism_ast::ClosureParameter,
     ) -> Option<Type> {
-        let _ = parameter;
-        None
+        parameter.ty.as_ref().map(|ty| self.lower_type(ty))
+    }
+
+    /// Checks the types the parameters `params` of a lambda write against `expected`, the
+    /// types the function type it is checked against gives them (D11 of `overloads`): a
+    /// written type must be the expected one, `E4002` at the type otherwise.
+    fn check_written_parameter_types(
+        &mut self,
+        params: &[prism_ast::ClosureParameter],
+        expected: &[Type],
+    ) {
+        for (parameter, expected) in params.iter().zip(expected) {
+            let Some(written) = &parameter.ty else {
+                continue;
+            };
+            self.check_annotation_names(written);
+            let found = self.lower_type(written);
+            if &found != expected && found != Type::Error && *expected != Type::Error {
+                self.errors.push(TypeError::TypeMismatch {
+                    expected: expected.clone(),
+                    found,
+                    span: written.span,
+                    help: Some(format!(
+                        "the function type this lambda is passed for gives '{}' the type '{}': write that type, or none",
+                        parameter.name, expected
+                    )),
+                });
+            }
+        }
     }
 
     // Also ownership (a borrowed result is copied out) and compose (the closure's context).
@@ -79,6 +106,9 @@ impl TypeChecker {
                 span,
             });
             return self.error_node(Vec::new(), span);
+        }
+        if !implicit {
+            self.check_written_parameter_types(params, others);
         }
 
         // The implicit `it` and the receiver are declared at the closure's `{` (D5 of

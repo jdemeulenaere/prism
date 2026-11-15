@@ -379,6 +379,9 @@ fn erase_expression(expression: &mut Expr) {
         } => {
             for parameter in params {
                 erase(&mut parameter.span);
+                if let Some(ty) = &mut parameter.ty {
+                    erase_type(ty);
+                }
             }
             if let Some(arrow) = arrow {
                 erase(arrow);

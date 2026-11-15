@@ -1,0 +1,4 @@
+// expect: ok
+fun twice(f: () -> Int): Int = f() * 2
+fun twice(f: () -> Double): Double = f() * 2.0
+fun g(): Double { val a: Int = twice { 1 }; return twice { 1.5 } }

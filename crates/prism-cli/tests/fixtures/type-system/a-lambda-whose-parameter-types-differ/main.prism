@@ -1,0 +1,4 @@
+// expect: E4041
+fun on(f: (Int) -> Int): Int = f(1)
+fun on(f: (&String) -> Int): Int = f("ab")
+fun g(): Int = on { x -> 1 }

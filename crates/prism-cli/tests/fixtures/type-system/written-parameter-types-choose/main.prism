@@ -1,0 +1,8 @@
+// expect: ok
+// run: 0
+fun on(f: (Int) -> Int): Int = f(1)
+fun on(f: (&String) -> Int): Int = f("ab")
+fun g(): Int = on { n: Int -> n + 1 } + on { s: &String -> s.length }
+fun main() {
+    println(g())
+}

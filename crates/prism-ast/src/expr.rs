@@ -407,7 +407,19 @@ pub enum TemplatePart {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClosureParameter {
     pub name: String,
+    /// The type the parameter writes, as in `{ x: Int -> x + 1 }` (D11 of `overloads`);
+    /// `None` when it takes its type from the function type the lambda is checked against.
+    pub ty: Option<crate::types::Type>,
     pub span: Span,
+}
+
+impl fmt::Display for ClosureParameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.ty {
+            Some(ty) => write!(f, "{}: {}", self.name, ty),
+            None => write!(f, "{}", self.name),
+        }
+    }
 }
 
 /// A complete expression node with its source span.
@@ -563,7 +575,7 @@ impl fmt::Display for Expr {
                 if params.is_empty() && arrow.is_some() {
                     write!(f, "-> ")?;
                 } else if !params.is_empty() {
-                    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+                    let names: Vec<String> = params.iter().map(|p| p.to_string()).collect();
                     write!(f, "{} -> ", names.join(", "))?;
                 }
                 write!(f, "{} }}", body.summary())

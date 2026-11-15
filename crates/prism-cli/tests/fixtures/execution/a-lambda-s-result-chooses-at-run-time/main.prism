@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun twice(f: () -> Int): Int = f() * 2
+fun twice(f: () -> Double): Double = f() * 2.0
+fun main() {
+    println(twice { 4 })
+    println(twice { 1.5 })
+}

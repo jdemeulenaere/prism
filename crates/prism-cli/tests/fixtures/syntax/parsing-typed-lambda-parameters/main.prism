@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections
+struct Pairs { val keys: List<String>, val values: List<Int> }
+fun Pairs.each(body: (&String, Int) -> Int): Int = body(keys[0], values[0])
+fun apply(f: (&String) -> Int): Int = f("abc")
+fun main() {
+    val f = { x: Int, y: (Int) -> Int -> y(x) }
+    println(f(3, { n -> n * 2 }))
+    println(apply { name: &String -> name.length })
+    val pairs = Pairs(listOf("k"), listOf(7))
+    println(pairs.each { key, value: Int -> value })
+}

@@ -283,6 +283,7 @@ fn test_closure_checking_against_fn_type() {
     let closure = expr(ExprKind::Closure {
         params: vec![prism_ast::ClosureParameter {
             name: "n".to_string(),
+            ty: None,
             span: Span::dummy(),
         }],
         arrow: Some(Span::dummy()),

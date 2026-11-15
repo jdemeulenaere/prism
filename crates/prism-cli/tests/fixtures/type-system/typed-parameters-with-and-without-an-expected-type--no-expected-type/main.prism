@@ -1,0 +1,6 @@
+// expect: ok
+// run: 0
+fun b(): Int { val f = { x: Int, y: Int -> x + y }; return f(1, 2) }
+fun main() {
+    println(b())
+}

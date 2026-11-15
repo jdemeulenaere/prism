@@ -699,33 +699,39 @@ impl TypeChecker {
                 let is_compose = expr.is_composable_lambda();
                 let prev = self.enter_closure(is_compose, None, Some(missing));
 
-                // Without an expected function type, nothing gives the parameters a type (D6 of
-                // `typechecker-soundness`). They are bound to the error type so the body is still
-                // checked for other errors.
+                // Without an expected function type, only a parameter that writes its type has
+                // one (D11 of `overloads`); nothing gives the others a type (D6 of
+                // `typechecker-soundness`), which are bound to the error type so the body is
+                // still checked for other errors.
                 let mut param_types = Vec::new();
                 let mut parameters = Vec::new();
                 for parameter in params {
                     let name = &parameter.name;
+                    let written = parameter.ty.as_ref().map(|ty| {
+                        self.check_annotation_names(ty);
+                        self.lower_type(ty)
+                    });
                     let sym = self.bind_local(
                         name,
-                        Type::Error,
+                        written.clone().unwrap_or(Type::Error),
                         Mutability::Val,
                         LocalKind::ClosureParameter,
                         parameter.span,
                     );
                     parameters.push(Self::local_of(&sym).expect("a bound local"));
                     match self.env.define(sym) {
+                        Ok(()) if written.is_some() => {}
                         Ok(()) => self.errors.push(TypeError::CannotInferType {
                             help: None,
                             message: format!(
-                                "cannot infer the type of closure parameter '{}'; pass the closure where a function type is expected",
-                                name
+                                "cannot infer the type of closure parameter '{}'; write its type, as in '{{ {}: Int -> ... }}', or pass the closure where a function type is expected",
+                                name, name
                             ),
                             span: expr.span,
                         }),
                         Err(err) => self.errors.push(err),
                     }
-                    param_types.push(Type::Error);
+                    param_types.push(written.unwrap_or(Type::Error));
                 }
                 // The body's value is what the closure returns.
                 let body_id = self.with_consuming(true, |c| c.check_block(body, None));

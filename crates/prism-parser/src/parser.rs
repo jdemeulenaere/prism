@@ -2998,6 +2998,9 @@ impl Parser {
         )
     }
 
+    /// Whether the `{` at the cursor opens a lambda with a header: the names after it,
+    /// separated by commas, are followed by `->`, or by the `:` of a parameter's type (D11 of
+    /// `overloads`), which no statement begins with after a name.
     fn is_closure_with_arrow_ahead(&self) -> bool {
         let mut idx = self.cursor + 1;
         let mut has_arrow = false;
@@ -3009,8 +3012,10 @@ impl Parser {
                 }
                 TokenKind::Ident(_) | TokenKind::Compose => {
                     idx += 1;
-                    if idx < self.tokens.len() && self.tokens[idx].kind == TokenKind::Comma {
-                        idx += 1;
+                    match self.tokens.get(idx).map(|token| &token.kind) {
+                        Some(TokenKind::Comma) => idx += 1,
+                        Some(TokenKind::Colon) => return true,
+                        _ => {}
                     }
                 }
                 _ => return false,
@@ -3020,7 +3025,8 @@ impl Parser {
     }
 
     /// A closure `{ a, b -> ... }`, `{ -> ... }` declaring zero parameters, or `{ ... }` with no
-    /// header, whose parameters the type checker decides (D1 of `implicit-it`).
+    /// header, whose parameters the type checker decides (D1 of `implicit-it`). A parameter
+    /// may write its type, `{ x: Int, y -> ... }` (D11 of `overloads`).
     fn parse_closure(&mut self) -> Result<Expr, ParseError> {
         let has_header = self.is_closure_with_arrow_ahead();
         let start = self.expect(TokenKind::LBrace)?.span;
@@ -3036,12 +3042,27 @@ impl Parser {
                     ));
                 }
                 let (name, span) = self.expect_ident()?;
-                params.push(ClosureParameter { name, span });
+                // A function type's own `->` belongs to the type; the next one at the
+                // list's level ends the header.
+                let ty = if self.peek_kind() == &TokenKind::Colon {
+                    self.bump();
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                params.push(ClosureParameter { name, ty, span });
                 if self.peek_kind() == &TokenKind::Comma {
                     self.bump();
                 } else {
                     break;
                 }
+            }
+            if self.peek_kind() != &TokenKind::Arrow {
+                return Err(ParseError::new(
+                    "a lambda's parameter list ends with '->', as in '{ x: Int -> x + 1 }'"
+                        .to_string(),
+                    self.peek().span,
+                ));
             }
             arrow = Some(self.expect(TokenKind::Arrow)?.span);
         }

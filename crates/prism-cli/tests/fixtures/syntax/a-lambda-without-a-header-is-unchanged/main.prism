@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+fun run(f: () -> Int): Int = f()
+fun both(f: (Int, Int) -> Int): Int = f(1, 2)
+fun main() {
+    val count = 5
+    println(run { count })
+    println(both { a, b -> a })
+    println(run { -> 1 })
+}

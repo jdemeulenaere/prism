@@ -1983,6 +1983,11 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
             hasher.write_u64(params.len() as u64);
             for p in params {
                 hasher.write_str(&p.name);
+                // A written type (D11 of `overloads`), by its text, which holds no span.
+                if let Some(ty) = &p.ty {
+                    hasher.write_u8(1);
+                    hasher.write_str(&ty.to_string());
+                }
             }
             hash_block_span_free(body, hasher);
         }
