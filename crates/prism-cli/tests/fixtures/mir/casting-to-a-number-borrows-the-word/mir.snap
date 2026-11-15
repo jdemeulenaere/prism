@@ -1,0 +1,13 @@
+module main
+fun main::f(_1: Any): Double @2:1
+  local _0: Double (return)
+  local _1 x: Any (argument)
+  local _2: &Any (temporary)
+  bb0:
+    storage_live _2 @2:25
+    _2 = &_1 (operator) @2:25
+    _0 = unbox move _2 @2:25
+    storage_dead _2 @2:25
+    drop _1 -> bb1 @2:1
+  bb1:
+    return @2:1

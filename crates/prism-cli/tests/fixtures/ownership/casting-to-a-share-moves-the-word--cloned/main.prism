@@ -1,0 +1,8 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun g(x: Any): Int {
+    val t = x.clone() as Rc<Todo>
+    val u = x as Rc<Todo>
+    return t.id + u.id
+}

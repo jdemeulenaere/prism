@@ -1,0 +1,12 @@
+module main
+struct main::Todo @2:1
+  field 0 val id: Int
+fun main::f(x: Any, y: &Any?): Boolean @4:1
+  local %0 x: Any (parameter)
+  local %1 y: &Any? (parameter)
+  logical &&: Boolean @4:36
+    is Rc<main::Todo>: Boolean @4:36
+      local %0 x: Any @4:36
+    is not Char?: Boolean @4:53
+      deref: Any? @4:53
+        local %1 y: &Any? @4:53

@@ -1,0 +1,3 @@
+// expect: ok
+// Each cast copies the number out of the word, which stays usable.
+fun f(x: Any, r: &Any): Double = (x as Double) + (x as Double) + (r as Double)

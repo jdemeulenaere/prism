@@ -1,0 +1,6 @@
+// expect: ok
+fun f(x: Any, y: Any?): Boolean = x is Double && y !is Char
+
+fun g(x: Any): Double = x as Double
+
+fun h(x: Any?): Char? = x as? Char

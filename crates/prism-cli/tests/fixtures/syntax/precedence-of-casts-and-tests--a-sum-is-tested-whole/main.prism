@@ -1,0 +1,3 @@
+// expect: E4039
+// `a + b is Double` is `(a + b) is Double`: the sum, a `Double`, is no word.
+fun f(a: Double, b: Double): Boolean = a + b is Double

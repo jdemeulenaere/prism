@@ -3145,3 +3145,217 @@ fn malformed_subject_declarations_rejected() {
         );
     }
 }
+
+// --- Type tests and casts (`uniform-words` D7 and D8)
+
+/// The operand and the type, as written, of a type test, with whether it is negated.
+#[track_caller]
+fn type_test(e: &Expr) -> (&Expr, String, bool) {
+    match &e.kind {
+        ExprKind::TypeTest { expr, ty, negated } => (expr, ty.to_string(), *negated),
+        other => panic!("expected a type test, got {:?}", other),
+    }
+}
+
+/// The operand and the type, as written, of a cast, with whether it is safe.
+#[track_caller]
+fn cast(e: &Expr) -> (&Expr, String, bool) {
+    match &e.kind {
+        ExprKind::Cast { expr, ty, safe } => (expr, ty.to_string(), *safe),
+        other => panic!("expected a cast, got {:?}", other),
+    }
+}
+
+#[track_caller]
+fn binary(e: &Expr) -> (BinaryOp, &Expr, &Expr) {
+    match &e.kind {
+        ExprKind::Binary { op, left, right } => (*op, left, right),
+        other => panic!("expected a binary operator, got {:?}", other),
+    }
+}
+
+/// syntax: "Type tests and casts parse".
+#[test]
+fn type_tests_and_casts_parse() {
+    let body = expr_body("fun f(x: Any, y: Any?): Boolean = x is Double && y !is Char");
+    let (op, left, right) = binary(&body);
+    assert_eq!(op, BinaryOp::And);
+    let (operand, ty, negated) = type_test(left);
+    assert_eq!(
+        (ident(operand), ty.as_str(), negated),
+        ("x", "Double", false)
+    );
+    let (operand, ty, negated) = type_test(right);
+    assert_eq!((ident(operand), ty.as_str(), negated), ("y", "Char", true));
+
+    let body = expr_body("fun g(x: Any): Double = x as Double");
+    let (operand, ty, safe) = cast(&body);
+    assert_eq!((ident(operand), ty.as_str(), safe), ("x", "Double", false));
+    // The cast spans its operand and its type.
+    assert_eq!(body.span.end - body.span.start, "x as Double".len());
+
+    let body = expr_body("fun h(x: Any?): Char? = x as? Char");
+    let (operand, ty, safe) = cast(&body);
+    assert_eq!((ident(operand), ty.as_str(), safe), ("x", "Char", true));
+    // `as?` is `as` directly followed by `?`; the type may be nullable itself.
+    let body = expr_body("fun h(x: Any?): Char? = x as? Char?");
+    assert_eq!(cast(&body).1, "Char?");
+    let body = expr_body("fun h(x: Any?): Boolean = x !is Char?");
+    assert_eq!(type_test(&body).1, "Char?");
+}
+
+/// syntax: "A test or cast without a type rejected".
+#[test]
+fn a_test_or_cast_without_a_type_rejected() {
+    for (source, operator, found) in [
+        ("fun f(x: Any): Boolean = x is 1", "is", "1"),
+        ("fun f(x: Any): Boolean = x !is 1", "!is", "1"),
+        ("fun g(x: Any): Double = x as", "as", "<EOF>"),
+        ("fun g(x: Any): Double? = x as? )", "as?", ")"),
+        // A `?` apart from `as` is no safe cast, and starts no type.
+        ("fun g(x: Any): Double? = x as ? Double", "as", "?"),
+    ] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        let expected = format!("Expected a type after '{}'", operator);
+        assert!(
+            error.message.contains(&expected) && error.message.contains(found),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+    // The error is at the token after the operator.
+    let error = parse_source("fun f(x: Any): Boolean = x is 1").expect_err("no type");
+    assert_eq!(error.span.column, 31);
+}
+
+/// syntax: "Precedence of casts and tests".
+#[test]
+fn precedence_of_casts_and_tests() {
+    let body = |expression: &str| expr_body(&format!("fun f() = {}", expression));
+
+    // `a * b as Double` is `a * (b as Double)`.
+    let product = body("a * b as Double");
+    let (op, left, right) = binary(&product);
+    assert_eq!((op, ident(left)), (BinaryOp::Mul, "a"));
+    assert_eq!(ident(cast(right).0), "b");
+
+    // `-a as Double` is `(-a) as Double`.
+    let negated = body("-a as Double");
+    let (operand, ty, _) = cast(&negated);
+    assert_eq!(ty, "Double");
+    assert!(matches!(
+        &operand.kind,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            ..
+        }
+    ));
+
+    // `x as Any as Double` is `(x as Any) as Double`.
+    let twice = body("x as Any as Double");
+    let (inner, ty, _) = cast(&twice);
+    assert_eq!(ty, "Double");
+    let (operand, ty, _) = cast(inner);
+    assert_eq!((ident(operand), ty.as_str()), ("x", "Any"));
+
+    // `x as? Double ?: 0.0` is `(x as? Double) ?: 0.0`.
+    let fallback = body("x as? Double ?: 0.0");
+    let (op, left, _) = binary(&fallback);
+    assert_eq!(op, BinaryOp::Elvis);
+    assert_eq!(cast(left), (cast(left).0, "Double".to_string(), true));
+
+    // `a + b is Double` is `(a + b) is Double`.
+    let sum = body("a + b is Double");
+    let (operand, ty, negated) = type_test(&sum);
+    assert_eq!((ty.as_str(), negated), ("Double", false));
+    assert_eq!(binary(operand).0, BinaryOp::Add);
+
+    // `x is Double == true` is `(x is Double) == true`.
+    let compared = body("x is Double == true");
+    let (op, left, _) = binary(&compared);
+    assert_eq!(op, BinaryOp::Eq);
+    assert_eq!(ident(type_test(left).0), "x");
+
+    // Tests bind tighter than comparisons and looser than `?:` and ranges.
+    let elvis = body("x ?: y is Double");
+    assert_eq!(binary(type_test(&elvis).0).0, BinaryOp::Elvis);
+    let both = body("x is Double && y as Double > 1.0");
+    let (op, left, right) = binary(&both);
+    assert_eq!(op, BinaryOp::And);
+    type_test(left);
+    let (op, left, _) = binary(right);
+    assert_eq!(op, BinaryOp::Gt);
+    cast(left);
+    // Tests chain to the left: the right operand is a type.
+    let chained = body("x is A is B");
+    assert_eq!(type_test(&chained).1, "B");
+    assert_eq!(type_test(type_test(&chained).0).1, "A");
+}
+
+/// syntax: "Type arguments after a cast".
+#[test]
+fn type_arguments_after_a_cast() {
+    let body = expr_body("fun f(x: Any): Rc<List<Any?>> = x as Rc<List<Any?>>");
+    let (operand, ty, safe) = cast(&body);
+    assert_eq!(
+        (ident(operand), ty.as_str(), safe),
+        ("x", "Rc<List<Any?>>", false)
+    );
+    // A `<` directly after the type's name starts type arguments, so a comparison of a cast
+    // is written with parentheses.
+    assert!(parse_source("fun f(x: Any, y: Double): Boolean = x as Double < y").is_err());
+    let compared = expr_body("fun f(x: Any, y: Double): Boolean = (x as Double) < y");
+    assert_eq!(binary(&compared).0, BinaryOp::Lt);
+}
+
+/// syntax: "is and as as names".
+#[test]
+fn is_and_as_as_names() {
+    let statements = block_stmts(
+        "fun f(u: User): Int { val (name as n, email) = u; val as = 1; val is = as + n.length; return is }",
+    );
+    assert_eq!(statements.len(), 4);
+    // A destructuring with the entry `name as n`.
+    let StatementKind::Destructure { entries, .. } = &statements[0].kind else {
+        panic!("expected a destructuring, got {:?}", statements[0].kind);
+    };
+    assert_eq!(entries.len(), 2);
+    // A binding named `as`, and one named `is` whose value is the sum of `as` and `n.length`.
+    let StatementKind::Local { name, .. } = &statements[1].kind else {
+        panic!("expected a declaration, got {:?}", statements[1].kind);
+    };
+    assert_eq!(name, "as");
+    let StatementKind::Local {
+        name, initializer, ..
+    } = &statements[2].kind
+    else {
+        panic!("expected a declaration, got {:?}", statements[2].kind);
+    };
+    assert_eq!(name, "is");
+    let (op, left, right) = binary(initializer);
+    assert_eq!((op, ident(left)), (BinaryOp::Add, "as"));
+    assert!(matches!(&right.kind, ExprKind::MemberAccess { member, .. } if member == "length"));
+    // `is` and `as` are names at the start of an expression, as arguments and as callees.
+    let call = expr_body("fun g(is: Int, as: Int): Int = as(is, as)");
+    assert!(matches!(&call.kind, ExprKind::Call { args, .. } if args.len() == 2));
+}
+
+/// syntax: "A line that starts with as".
+#[test]
+fn a_line_that_starts_with_as() {
+    let statements = block_stmts("fun f(x: Int) {\n    val a = x\n    as(1)\n}");
+    assert_eq!(statements.len(), 2);
+    // The first line binds `a` to `x`: a cast does not continue onto a new line.
+    let StatementKind::Local { initializer, .. } = &statements[0].kind else {
+        panic!("expected a declaration, got {:?}", statements[0].kind);
+    };
+    assert_eq!(ident(initializer), "x");
+    // The second is a call of `as`.
+    let call = expr_of(&statements[1]);
+    assert!(matches!(&call.kind, ExprKind::Call { callee, .. } if ident(callee) == "as"));
+    // Neither does a test: `is` on a new line starts a statement.
+    let statements = block_stmts("fun f(x: Int) {\n    val a = x\n    is(1)\n}");
+    assert_eq!(statements.len(), 2);
+}

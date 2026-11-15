@@ -1,0 +1,11 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun f(x: Any, y: Any?, r: &Any): Double {
+    val c: Char? = y as Char?
+    val t: Rc<Todo>? = y as? Rc<Todo>
+    // `1.5 as Any?` is the conversion of `1.5` to `Any?`.
+    val up: Any? = 1.5 as Any?
+    val b: Boolean = r as Boolean
+    return x as Double
+}

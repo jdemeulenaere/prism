@@ -1,0 +1,4 @@
+// expect: ok
+fun make(): Any = 1.5
+
+fun f(): Double = make() as Double

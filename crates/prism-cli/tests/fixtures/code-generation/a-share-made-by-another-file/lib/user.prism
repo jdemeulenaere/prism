@@ -1,0 +1,5 @@
+package lib
+
+public struct User { val name: String }
+
+public fun make(): Any = Rc(User("a" + "b"))

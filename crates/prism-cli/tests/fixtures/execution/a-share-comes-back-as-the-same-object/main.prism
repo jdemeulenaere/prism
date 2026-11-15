@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Counter { var n: Int }
+
+fun main() {
+    val c = Rc(Counter(1))
+    val x: Any = c.clone()
+    val d = x as Rc<Counter>
+    d.n += 41
+    println(c.n)
+}

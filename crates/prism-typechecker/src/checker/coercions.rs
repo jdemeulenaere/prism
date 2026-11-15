@@ -316,6 +316,7 @@ impl TypeChecker {
                 // `uniform-words`); a value that may be `null` where one that is not is
                 // needed says how to narrow it (D12 of `smart-casts`).
                 let help = word_form_help(expr, &found, expected)
+                    .or_else(|| word_cast_help(expr, &found, expected))
                     .or_else(|| self.nullable_mismatch_help(found_id, &found, expected))
                     .or_else(|| borrow_help(expr, &found, expected, site))
                     .or_else(|| invariant_box_help(&found, expected));
@@ -354,6 +355,22 @@ fn word_form_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> 
             found, expr
         )),
     }
+}
+
+/// The help for an `Any` or an `Any?` given where a value of a type with a word form is
+/// expected (D7 of `uniform-words`): only a cast reads a word as a value of a type.
+fn word_cast_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> {
+    let mut word = found;
+    while let Type::Reference { inner, .. } = word {
+        word = inner;
+    }
+    if !word.is_word() || expected.is_word() || !expected.has_word_form() {
+        return None;
+    }
+    Some(format!(
+        "an '{}' is read as a '{}' by a cast, checked when the program runs: '{} as {}'",
+        word, expected, expr, expected
+    ))
 }
 
 /// The help for a function value that would change representation when converted (D8 of

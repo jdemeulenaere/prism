@@ -1286,6 +1286,45 @@ fn unit_artifact(file: &MirFile) -> crate::UnitArtifact {
         .unwrap_or_else(|error| panic!("{}", error))
 }
 
+/// code-generation: "A unit that only tests for a share" (D7 and D12 of `uniform-words`): a
+/// unit that tests a word for `Rc<T>` and constructs none defines the descriptor of `T` with
+/// no entry. No object points at it; the descriptors of objects are matched against it.
+#[test]
+fn a_unit_that_only_tests_for_a_share() {
+    use prism_runtime::TypeDescriptor;
+    use std::mem::offset_of;
+    let file = lower_source(
+        "struct Todo { val title: String }\nfun isTodo(x: &Any): Boolean = x is Rc<Todo>\n",
+    );
+    let artifact = unit_artifact(&file);
+    let todo = emitted_descriptor(&artifact, "main#type(main::Todo)").expect("a descriptor");
+    assert_eq!(todo.record.size, 32);
+    assert_eq!(todo.record.alignment, 8);
+    assert_eq!(todo.name, b"main::Todo");
+    let ty = prism_typed_tree::Type::plain_struct(prism_typed_tree::NominalId::new("main", "Todo"));
+    let fingerprint = crate::contract::TypeFingerprints::new(&file.types).fingerprint(&ty);
+    assert_eq!(todo.record.fingerprint, fingerprint.0);
+    assert_eq!(todo.record.tag, 0);
+    // No entry: the only relocation is the name's.
+    for (word, offset) in [
+        ("drop", offset_of!(TypeDescriptor, drop)),
+        ("trace", offset_of!(TypeDescriptor, trace)),
+        ("equals", offset_of!(TypeDescriptor, equals)),
+        ("hash", offset_of!(TypeDescriptor, hash)),
+        ("text", offset_of!(TypeDescriptor, text)),
+    ] {
+        assert_eq!(todo.entry(offset), None, "the {} word", word);
+    }
+    assert_eq!(todo.relocations.len(), 1, "{:?}", todo.relocations);
+    // And the unit has no glue for the contents it never makes, drops or compares.
+    let functions: Vec<&str> = artifact
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    assert_eq!(functions, ["main::isTodo"]);
+}
+
 /// The descriptor `symbol` of `artifact`, or `None` when the unit defines none of that name.
 fn emitted_descriptor(artifact: &crate::UnitArtifact, symbol: &str) -> Option<EmittedDescriptor> {
     use crate::artifact::{DataContents, RelocationTarget};

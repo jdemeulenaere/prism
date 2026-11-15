@@ -208,6 +208,11 @@ impl<'a> Lexer<'a> {
                     self.bump();
                     self.bump();
                     TokenKind::NotIn
+                } else if self.at_not_is() {
+                    // `!is` is one token unless `is` starts a longer name (`!isEmpty()`).
+                    self.bump();
+                    self.bump();
+                    TokenKind::NotIs
                 } else {
                     TokenKind::Bang
                 }
@@ -943,6 +948,16 @@ impl<'a> Lexer<'a> {
     fn at_not_in(&self) -> bool {
         let rest = &self.bytes[self.cursor..];
         rest.starts_with(b"in")
+            && rest
+                .get(2)
+                .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))
+    }
+
+    /// Whether the input continues with `is` not followed by a character that could continue an
+    /// identifier, right after a `!`.
+    fn at_not_is(&self) -> bool {
+        let rest = &self.bytes[self.cursor..];
+        rest.starts_with(b"is")
             && rest
                 .get(2)
                 .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))

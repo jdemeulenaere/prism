@@ -367,6 +367,20 @@ pub enum ExprKind {
         /// The operator is written before its target.
         prefix: bool,
     },
+    /// `expr is ty`, or `expr !is ty` when `negated` (D8 of `uniform-words`): whether the
+    /// value holds a value of the type.
+    TypeTest {
+        expr: Box<Expr>,
+        ty: Type,
+        negated: bool,
+    },
+    /// `expr as ty`, or `expr as? ty` when `safe` (D7 of `uniform-words`): the value read as a
+    /// value of the type, which fails, or gives `null`, when it holds none.
+    Cast {
+        expr: Box<Expr>,
+        ty: Type,
+        safe: bool,
+    },
 }
 
 impl ExprKind {
@@ -523,6 +537,18 @@ impl fmt::Display for Expr {
                     }
                 }
                 write!(f, "{{ ... {} branches }}", branches.len())
+            }
+            ExprKind::TypeTest { expr, ty, negated } => {
+                write!(
+                    f,
+                    "({} {} {})",
+                    expr,
+                    if *negated { "!is" } else { "is" },
+                    ty
+                )
+            }
+            ExprKind::Cast { expr, ty, safe } => {
+                write!(f, "({} {} {})", expr, if *safe { "as?" } else { "as" }, ty)
             }
             ExprKind::Return(Some(val)) => write!(f, "return {}", val),
             ExprKind::Return(None) => write!(f, "return"),

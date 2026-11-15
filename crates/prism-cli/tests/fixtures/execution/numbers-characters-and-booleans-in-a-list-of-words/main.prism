@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+fun main() {
+    val xs: List<Any> = listOf(true, 'c', 1.5, 7)
+    for (x in xs) println(x)
+    val d = (xs[2] as Double) + 1.0
+    println(d)
+    println(xs[1] as Char)
+    println(xs[0] as Boolean && xs[3] as Int == 7)
+}

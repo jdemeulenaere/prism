@@ -1,0 +1,6 @@
+fun f(x: Any, y: Any?): Boolean = x is Double && y !is Char? || (x as? Char) == null
+
+fun g(x: Any): Double = -(x as Double) * (x as Any as Double)
+
+fun h(x: Any, xs: &List<Any>): Boolean =
+    (x is Double) == true || x as Double + 1.0 > 2.0 || (x as Rc<Int>).clone() is Rc<Int>

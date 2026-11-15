@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    val boxed: Any = 7
+    val shared: Any = Rc(7)
+    println(boxed is Int)
+    println(shared is Int)
+    println(boxed is Rc<Int>)
+    println(shared is Rc<Int>)
+    println(boxed == shared)
+}

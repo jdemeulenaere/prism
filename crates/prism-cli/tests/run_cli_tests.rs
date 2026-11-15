@@ -3372,3 +3372,138 @@ fn comparing_words_in_the_ir_dump() {
     assert!(!f.contains("#equals("), "{}", f);
     assert_eq!(function_headers(&dump), ["main::f"]);
 }
+
+/// code-generation: "Unboxing in the IR dump" (D7 of `uniform-words`): an immediate kind is
+/// tested by the low half of the word and read by a shift; a box is tested as a reference
+/// before its header is loaded, then by the address of the runtime's descriptor; and the cast
+/// error is raised from a cold block of its own.
+#[test]
+fn unboxing_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_unboxing",
+        &[],
+        "fun c(x: Any): Char = x as Char\nfun d(x: &Any?): Double = x as Double\n",
+    );
+    // `c`: the low 32 bits compared with the tag of `Char`, 17, and the word shifted right.
+    let c = function_blocks(&dump, "main::c");
+    let test = block_holding(c, "ireduce.i32");
+    assert!(test.contains("iconst.i32 17"), "{}", test);
+    assert!(test.contains("icmp eq"), "{}", test);
+    assert!(test.contains("brif"), "{}", test);
+    let read = block_holding(c, "ushr");
+    assert!(read.contains("iconst.i64 32"), "{}", read);
+    // Nothing is loaded through the word: it has no header.
+    assert!(!c.contains("-8\n") && !c.contains("-16\n"), "{}", c);
+    assert!(c.find("ireduce.i32").unwrap() < c.find("ushr").unwrap());
+
+    // `d`: the word is loaded from the borrow, tested for a reference (not 0 and bit 0
+    // clear: positive once rotated right by one bit), and only then is the descriptor word,
+    // 8 bytes before the address, loaded and compared with the runtime's descriptor.
+    let d_ir = function_ir(&dump, "main::d");
+    assert!(
+        d_ir.contains("symbol %\"prism_rt_double_descriptor\""),
+        "{}",
+        d_ir
+    );
+    let d = function_blocks(&dump, "main::d");
+    let test = block_holding(d, "rotr");
+    assert!(test.contains("icmp sgt"), "{}", test);
+    assert!(test.contains("brif"), "{}", test);
+    assert!(!test.contains("-8"), "{}", test);
+    let header = block_holding(d, "-8\n");
+    assert!(header.contains("load.i64 notrap aligned"), "{}", header);
+    assert!(header.contains("symbol_value.i64"), "{}", header);
+    assert!(header.contains("icmp eq"), "{}", header);
+    assert!(!header.contains("rotr"), "{}", header);
+    let number = block_holding(d, "load.f64");
+    assert!(
+        !number.contains("rotr") && !number.contains("-8"),
+        "{}",
+        number
+    );
+    assert!(d.find("rotr").unwrap() < d.find("-8\n").unwrap());
+    assert!(d.find("-8\n").unwrap() < d.find("load.f64").unwrap());
+
+    // Each calls the cast error only from a cold block of its own, which ends in a trap.
+    for symbol in ["main::c", "main::d"] {
+        let ir = function_ir(&dump, symbol);
+        assert!(calls_directly(ir, "prism_rt_class_cast_failed"), "{}", ir);
+        let blocks = function_blocks(&dump, symbol);
+        let failure = block_holding(blocks, "call fn2(");
+        assert!(
+            failure.lines().next().unwrap().ends_with("cold:"),
+            "{}",
+            failure
+        );
+        assert!(failure.contains("trap user1"), "{}", failure);
+        assert_eq!(blocks.matches("call fn2(").count(), 1, "{}", blocks);
+    }
+}
+
+/// code-generation: "Casting to a share in the IR dump" (D7 of `uniform-words`): the header's
+/// descriptor word is compared with the unit's own descriptor of the contents, the runtime is
+/// asked only where they differ, and the word itself is the share: no count changes.
+#[test]
+fn casting_to_a_share_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_share_cast",
+        &[],
+        "struct Todo { val id: Int }\nfun f(x: Any): Rc<Todo> = x as Rc<Todo>\n",
+    );
+    let f_ir = function_ir(&dump, "main::f");
+    assert!(
+        f_ir.contains("symbol %\"main#type(main::Todo)\""),
+        "{}",
+        f_ir
+    );
+    assert!(calls_directly(f_ir, "prism_rt_word_is"), "{}", f_ir);
+    let f = function_blocks(&dump, "main::f");
+    // The test for a reference, then the descriptor word against the unit's own record.
+    let header = block_holding(f, "-8\n");
+    assert!(header.contains("symbol_value.i64"), "{}", header);
+    assert!(header.contains("icmp eq"), "{}", header);
+    assert!(f.find("rotr").unwrap() < f.find("-8\n").unwrap());
+    // The out-of-line test: a cold block, reached from the comparison alone.
+    let other = block_holding(f, "call fn2(");
+    assert!(
+        other.lines().next().unwrap().ends_with("cold:"),
+        "{}",
+        other
+    );
+    assert_eq!(f.matches("call fn2(").count(), 1, "{}", f);
+    assert!(f.find("icmp eq").unwrap() < f.find("call fn2(").unwrap());
+    // The parameter is returned, and no count word is written.
+    assert!(!f.contains("0x0001_0000"), "{}", f);
+    assert!(!f.contains("store"), "{}", f);
+    assert!(!f_ir.contains("prism_rt_word_release"), "{}", f_ir);
+    assert!(!f_ir.contains("prism_rt_object_retain"), "{}", f_ir);
+}
+
+/// code-generation: "A safe cast in the IR dump" (D7 of `uniform-words`): a failed safe cast
+/// releases the word it consumed and gives 0; it never raises the cast error.
+#[test]
+fn a_safe_cast_in_the_ir_dump() {
+    let dump = clif_of(
+        "word_safe_cast",
+        &[],
+        "struct Todo { val id: Int }\nfun f(x: Any): Rc<Todo>? = x as? Rc<Todo>\n",
+    );
+    let f_ir = function_ir(&dump, "main::f");
+    assert!(calls_directly(f_ir, "prism_rt_word_release"), "{}", f_ir);
+    assert!(!f_ir.contains("prism_rt_class_cast_failed"), "{}", f_ir);
+    let f = function_blocks(&dump, "main::f");
+    // The path where the test fails: the release of the parameter, then 0 to the join.
+    let release = f_ir
+        .lines()
+        .find_map(|line| {
+            let (name, _) = line.trim().split_once(" = %\"prism_rt_word_release\" ")?;
+            Some(name.to_string())
+        })
+        .expect("the release entry");
+    let failed = block_holding(f, &format!("call {}(", release));
+    assert!(failed.contains("iconst.i64 0"), "{}", failed);
+    assert!(failed.contains("jump"), "{}", failed);
+    assert_eq!(f.matches(&format!("call {}(", release)).count(), 1, "{}", f);
+    // The other path gives the parameter itself.
+    assert!(!f.contains("0x0001_0000"), "{}", f);
+}

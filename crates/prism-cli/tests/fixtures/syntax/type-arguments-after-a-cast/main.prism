@@ -1,0 +1,4 @@
+// expect: ok
+import /prism/collections
+
+fun f(x: Any): Rc<List<Any?>> = x as Rc<List<Any?>>

@@ -633,11 +633,18 @@ impl<'m, M: Module> UnitContext<'m, M> {
         // referent (D8 of `composable-arguments-outlive`).
         let identity = crate::representation::is_identity_type(ty);
         let entries = pending.entries;
-        let drop = match self.glue(GlueKind::Drop, ty)? {
-            _ if identity || !entries.drop => None,
-            Some(crate::glue::Glue::Runtime(function)) => Some(self.runtime_function(function)?),
-            Some(crate::glue::Glue::Generated(id)) => Some(id),
-            None => None,
+        // Only a record that was asked for it names, and so queues, drop glue: a type the
+        // unit only tests a word for gets none (D12 of `uniform-words`).
+        let drop = if identity || !entries.drop {
+            None
+        } else {
+            match self.glue(GlueKind::Drop, ty)? {
+                Some(crate::glue::Glue::Runtime(function)) => {
+                    Some(self.runtime_function(function)?)
+                }
+                Some(crate::glue::Glue::Generated(id)) => Some(id),
+                None => None,
+            }
         };
         // The trace entry, for a type that can hold a share (D8 of `object-headers`).
         // Only a record that was asked for it names, and so queues, trace glue.

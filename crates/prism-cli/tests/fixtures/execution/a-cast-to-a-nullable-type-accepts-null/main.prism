@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    val y: Any? = null
+    val c = y as Char?
+    println(c == null)
+    val d = y as? Double
+    println(d ?: 0.5)
+}

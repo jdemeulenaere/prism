@@ -604,6 +604,18 @@ impl TypeChecker {
                 prefix,
             } => self.infer_increment_value(target, *decrement, *prefix, expr.span),
 
+            // Type tests and casts of words (`words.rs`).
+            ExprKind::TypeTest {
+                expr: operand,
+                ty,
+                negated,
+            } => self.infer_type_test(operand, ty, *negated, expr.span),
+            ExprKind::Cast {
+                expr: operand,
+                ty,
+                safe,
+            } => self.infer_cast(operand, ty, *safe, expr.span),
+
             ExprKind::Closure {
                 params,
                 arrow,

@@ -23,8 +23,8 @@ pub mod types;
 
 pub use checker::TypeChecker;
 pub use error::{
-    closure_parameter_count_help, CaptureRefusal, HiddenFieldUse, MissingImplicitParameter,
-    NoTextFormReason, TypeError,
+    closure_parameter_count_help, CaptureRefusal, HiddenFieldUse, InvalidTypeTestReason,
+    MissingImplicitParameter, NoTextFormReason, TypeError,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use members::test_library_imports;

@@ -97,7 +97,9 @@ impl Reader<'_> {
                 true
             }
             ExprKind::Binary { left, right, .. } => self.expression(left) && self.expression(right),
-            ExprKind::Unary { expr, .. } => self.expression(expr),
+            ExprKind::Unary { expr, .. }
+            | ExprKind::TypeTest { expr, .. }
+            | ExprKind::Cast { expr, .. } => self.expression(expr),
             ExprKind::Call { callee, args, .. } => {
                 self.expression(callee) && args.iter().all(|arg| self.expression(&arg.value))
             }

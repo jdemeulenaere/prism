@@ -597,6 +597,69 @@ fn not_in_tokens() {
     );
 }
 
+/// Scenario "The negated test is one token" (`syntax`, "Type Tests and Casts Are Infix
+/// Operators", `uniform-words`).
+#[test]
+fn the_negated_test_is_one_token() {
+    let ident = |name: &str| TokenKind::Ident(name.to_string());
+    let not_is = vec![
+        ident("x"),
+        TokenKind::NotIs,
+        ident("Double"),
+        TokenKind::Eof,
+    ];
+    assert_eq!(kinds("x !is Double"), not_is);
+    assert_eq!(kinds("x!is Double"), not_is);
+    // `is` starts a longer name: the `!` is the prefix operator.
+    assert_eq!(
+        kinds("!isReady(x)"),
+        vec![
+            TokenKind::Bang,
+            ident("isReady"),
+            TokenKind::LParen,
+            ident("x"),
+            TokenKind::RParen,
+            TokenKind::Eof
+        ]
+    );
+    assert_eq!(kinds("!xs.isEmpty()")[..2], [TokenKind::Bang, ident("xs")]);
+    assert_eq!(
+        kinds("!is_"),
+        vec![TokenKind::Bang, ident("is_"), TokenKind::Eof]
+    );
+    assert_eq!(
+        kinds("!is("),
+        vec![TokenKind::NotIs, TokenKind::LParen, TokenKind::Eof]
+    );
+    // The whole line of the scenario: one `!is`, two prefix `!`.
+    let line = kinds("x !is Double && !xs.isEmpty() && !isReady(x)");
+    assert_eq!(
+        line.iter()
+            .filter(|kind| **kind == TokenKind::NotIs)
+            .count(),
+        1
+    );
+    assert_eq!(
+        line.iter().filter(|kind| **kind == TokenKind::Bang).count(),
+        2
+    );
+    // `is` and `as` themselves are identifiers: the parser reads them as operators where an
+    // operand precedes them.
+    assert_eq!(
+        kinds("x is Double as? Char"),
+        vec![
+            ident("x"),
+            ident("is"),
+            ident("Double"),
+            ident("as"),
+            TokenKind::Question,
+            ident("Char"),
+            TokenKind::Eof
+        ]
+    );
+    assert_eq!(TokenKind::NotIs.to_string(), "!is");
+}
+
 // --- kotlin-spellings: annotations are one token (D4) ---
 
 /// The annotation token `@target:name(arguments)`.

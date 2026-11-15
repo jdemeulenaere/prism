@@ -1,0 +1,8 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun f(x: Any, y: Any): Double? {
+    val t = y as Rc<Todo>
+    val up = 1.5 as Any
+    return x as? Double
+}

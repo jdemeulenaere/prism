@@ -1953,5 +1953,19 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
             hasher.write_u8(u8::from(*prefix));
             hash_expr_span_free(target, hasher);
         }
+        // A type test and a cast: the operand and the type as written (D8 of
+        // `uniform-words`).
+        ExprKind::TypeTest { expr, ty, negated } => {
+            hasher.write_u8(36);
+            hasher.write_u8(u8::from(*negated));
+            hash_expr_span_free(expr, hasher);
+            hasher.write_str(&ty.to_string());
+        }
+        ExprKind::Cast { expr, ty, safe } => {
+            hasher.write_u8(37);
+            hasher.write_u8(u8::from(*safe));
+            hash_expr_span_free(expr, hasher);
+            hasher.write_str(&ty.to_string());
+        }
     }
 }

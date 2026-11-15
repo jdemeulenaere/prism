@@ -1,0 +1,4 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun f(x: Any): Rc<Todo>? = x as? Rc<Todo>

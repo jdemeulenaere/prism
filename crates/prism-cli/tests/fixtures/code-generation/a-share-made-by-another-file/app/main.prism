@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/user
+import /prism/core
+
+fun main() {
+    val u = make() as Rc<User>
+    println(u.name)
+}

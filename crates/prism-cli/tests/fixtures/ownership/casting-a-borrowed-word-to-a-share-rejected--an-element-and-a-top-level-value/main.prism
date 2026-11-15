@@ -1,0 +1,12 @@
+// expect: E4017
+import /prism/collections
+
+struct Todo { val id: Int }
+
+val KEPT: Any = Rc(Todo(1))
+
+fun f(xs: &List<Any>) {
+    val a = xs[0] as Rc<Todo>
+    val b = KEPT as? Rc<Todo>
+    val c = KEPT as Any?
+}

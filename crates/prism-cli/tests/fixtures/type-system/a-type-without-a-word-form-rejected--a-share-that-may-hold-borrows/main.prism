@@ -1,0 +1,4 @@
+// expect: E4039
+// A share of a function value may hold what the function borrowed: no `Any` holds one, so no
+// word is tested for it.
+fun f(x: &Any): Boolean = x is Rc<() -> Unit>

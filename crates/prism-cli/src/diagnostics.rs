@@ -457,6 +457,33 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::IncrementMismatch { help, .. } => {
             out.push_str(&format!("   = help: {}\n", help));
         }
+        TypeError::InvalidTypeTest { reason, .. } => {
+            use prism_typechecker::InvalidTypeTestReason;
+            let help = match reason {
+                InvalidTypeTestReason::OperandNotAWord(_) => {
+                    "a value of any other type has the type it is declared with; convert it first, as in 'val word: Any = value'".to_string()
+                }
+                InvalidTypeTestReason::NoWordForm(target) => match target {
+                    Type::Reference { .. } => format!(
+                        "a '{}' has no word form: an 'Any' holds a value, never a borrow of one",
+                        target
+                    ),
+                    _ => format!(
+                        "a '{0}' is not an object yet, so no 'Any' holds one; a shared one is tested with 'Rc<{0}>'",
+                        target
+                    ),
+                },
+                InvalidTypeTestReason::MayHoldBorrows(target) => format!(
+                    "a '{}' may hold borrows of what it captured, and an 'Any' holds no borrow",
+                    target
+                ),
+                InvalidTypeTestReason::TypeParameter(name) => format!(
+                    "'{}' is not known when the program runs: generic code runs for every type; test for a type that is written out",
+                    name
+                ),
+            };
+            out.push_str(&format!("   = help: {}\n", help));
+        }
         TypeError::NotAConstant { .. } => {
             out.push_str("   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else\n");
         }

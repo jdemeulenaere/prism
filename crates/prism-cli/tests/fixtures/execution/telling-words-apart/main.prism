@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Todo { val id: Int }
+
+fun kind(x: Any?): String =
+    if (x is Boolean) "boolean"
+    else if (x is Char) "char"
+    else if (x is Double) "double"
+    else if (x is Rc<Todo>) "todo"
+    else if (x !is Any) "null"
+    else "other"
+
+fun main() {
+    println(kind(true))
+    println(kind('c'))
+    println(kind(1.5))
+    println(kind(Rc(Todo(1))))
+    println(kind(null))
+    println(kind(Rc(1.5)))
+}

@@ -1,0 +1,6 @@
+// expect: E4039
+fun f(n: Int, s: String) {
+    val a = n is Int
+    val b = s as? Char
+    val c = n as Double
+}

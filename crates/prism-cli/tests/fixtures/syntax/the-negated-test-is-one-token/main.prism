@@ -1,0 +1,6 @@
+// expect: ok
+import /prism/collections
+
+fun isReady(x: &Any): Boolean = true
+
+fun f(x: Any, xs: &List<Int>): Boolean = x !is Double && !xs.isEmpty() && !isReady(x)

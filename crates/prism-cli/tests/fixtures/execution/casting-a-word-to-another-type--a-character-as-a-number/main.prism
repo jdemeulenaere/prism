@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+struct Todo { val id: Int }
+
+fun main() {
+    println("before")
+    val x: Any = 'c'
+    println(x as Double)
+}

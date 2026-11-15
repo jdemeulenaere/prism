@@ -1,0 +1,45 @@
+module main
+fun <T> main::holds(_1: &Any, _2: &T): Boolean @3:1
+  local _0: Boolean (return)
+  local _1 x: &Any (argument)
+  local _2 like: &T (argument)
+  local _3: &Any (temporary)
+  bb0:
+    storage_live _3 @3:45
+    _3 = &(*_1) (operator) @3:45
+    _0 = is move _3 Rc<T> @3:45
+    storage_dead _3 @3:45
+    return @3:1
+fun main::main(): Unit @5:1
+  local _0: Unit (return)
+  local _1 x: Any (user)
+  local _2: Rc<Int> (temporary)
+  local _3: &Any (temporary)
+  local _4: &Int (temporary)
+  local _5: Int (temporary)
+  local _6: Boolean (temporary)
+  bb0:
+    storage_live _1 @6:5
+    storage_live _2 @6:18
+    _2 = call builtin Rc<Int>(const 1) -> bb1 @6:18
+  bb1:
+    _1 = box move _2 @6:18
+    storage_dead _2 @6:5
+    storage_live _3 @7:11
+    _3 = &_1 (argument) @7:11
+    storage_live _4 @7:14
+    storage_live _5 @7:14
+    _5 = const 2 @7:14
+    _4 = &_5 (argument) @7:14
+    storage_live _6 @7:5
+    _6 = call main::holds<Int>(move _3, move _4) -> bb2 @7:5
+  bb2:
+    storage_dead _6 @7:5
+    storage_dead _5 @7:5
+    storage_dead _4 @7:5
+    storage_dead _3 @7:5
+    _0 = const () @5:12
+    drop _1 -> bb3 @8:1
+  bb3:
+    storage_dead _1 @8:1
+    return @5:1

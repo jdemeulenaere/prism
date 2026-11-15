@@ -17,9 +17,10 @@ pub enum Precedence {
     Range = 8,      // ..
     Sum = 9,        // +, -
     Product = 10,   // *, /, %
-    Prefix = 11,    // -, !, &, &mut
-    Postfix = 12,   // ., ?.
-    Call = 13,      // ()
+    Cast = 11,      // as, as?
+    Prefix = 12,    // -, !, &, &mut
+    Postfix = 13,   // ., ?.
+    Call = 14,      // ()
 }
 
 /// The deepest nesting of expressions and types the parser accepts.
@@ -2664,7 +2665,11 @@ impl Parser {
             TokenKind::Lt | TokenKind::LtEq | TokenKind::Gt | TokenKind::GtEq => {
                 Precedence::Comparison
             }
-            TokenKind::In | TokenKind::NotIn => Precedence::Membership,
+            TokenKind::In | TokenKind::NotIn | TokenKind::NotIs => Precedence::Membership,
+            // `is` and `as` are operators only here, after an operand and on its line; they
+            // are ordinary identifiers everywhere else (D8 of `uniform-words`).
+            TokenKind::Ident(name) if name == "is" => Precedence::Membership,
+            TokenKind::Ident(name) if name == "as" => Precedence::Cast,
             TokenKind::QuestionColon => Precedence::Elvis,
             TokenKind::DotDot | TokenKind::DotDotLess => Precedence::Range,
             TokenKind::Plus | TokenKind::Minus => Precedence::Sum,
@@ -3075,6 +3080,10 @@ impl Parser {
                 let operator = self.bump();
                 Self::increment(left, operator, false)
             }
+            // Type tests and casts: `x is T`, `x !is T`, `x as T`, `x as? T`.
+            TokenKind::NotIs => self.parse_type_test(left),
+            TokenKind::Ident(name) if name == "is" => self.parse_type_test(left),
+            TokenKind::Ident(name) if name == "as" => self.parse_cast(left),
             // Assignments are statements, parsed by `parse_statement_or_expression`.
             kind if is_assignment_operator(kind) => Err(ParseError::new(
                 "An assignment is a statement, not an expression; it cannot be used as a value",
@@ -3083,6 +3092,70 @@ impl Parser {
             // Binary operators
             _ => self.parse_binary(left),
         }
+    }
+
+    /// `left is Type` or `left !is Type`, at the operator (D8 of `uniform-words`). The right
+    /// operand is a type, so tests chain to the left: `x is A == true` is `(x is A) == true`.
+    fn parse_type_test(&mut self, left: Expr) -> Result<Expr, ParseError> {
+        let operator = self.bump();
+        let negated = operator.kind == TokenKind::NotIs;
+        let ty = self.parse_operator_type(if negated { "!is" } else { "is" })?;
+        let span = left.span.merge(ty.span);
+        Ok(Expr::new(
+            ExprKind::TypeTest {
+                expr: Box::new(left),
+                ty,
+                negated,
+            },
+            span,
+        ))
+    }
+
+    /// `left as Type`, or `left as? Type` when a `?` directly follows `as` (D7 of
+    /// `uniform-words`).
+    fn parse_cast(&mut self, left: Expr) -> Result<Expr, ParseError> {
+        let operator = self.bump();
+        let safe =
+            self.peek_kind() == &TokenKind::Question && self.peek().span.start == operator.span.end;
+        if safe {
+            self.bump();
+        }
+        let ty = self.parse_operator_type(if safe { "as?" } else { "as" })?;
+        let span = left.span.merge(ty.span);
+        Ok(Expr::new(
+            ExprKind::Cast {
+                expr: Box::new(left),
+                ty,
+                safe,
+            },
+            span,
+        ))
+    }
+
+    /// The type after the type test or cast operator `operator`: a token that starts no type
+    /// is an error at that token, saying that a type is expected.
+    fn parse_operator_type(&mut self, operator: &str) -> Result<Type, ParseError> {
+        let starts_type = matches!(
+            self.peek_kind(),
+            TokenKind::Ident(_)
+                | TokenKind::LParen
+                | TokenKind::Amp
+                | TokenKind::AmpAmp
+                | TokenKind::Compose
+                | TokenKind::Mut
+                | TokenKind::Annotation { .. }
+        );
+        if !starts_type {
+            return Err(ParseError::new(
+                format!(
+                    "Expected a type after '{0}', as in 'x {0} Double', found '{1}'",
+                    operator,
+                    self.peek_kind()
+                ),
+                self.peek().span,
+            ));
+        }
+        self.parse_type()
     }
 
     fn parse_member_access(&mut self, left: Expr) -> Result<Expr, ParseError> {

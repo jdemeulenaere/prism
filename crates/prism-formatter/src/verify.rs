@@ -308,6 +308,10 @@ fn erase_expression(expression: &mut Expr) {
             erase_expression(right);
         }
         ExprKind::Unary { expr, .. } => erase_expression(expr),
+        ExprKind::TypeTest { expr, ty, .. } | ExprKind::Cast { expr, ty, .. } => {
+            erase_expression(expr);
+            erase_type(ty);
+        }
         ExprKind::Increment { target, .. } => erase_expression(target),
         ExprKind::Call {
             callee,

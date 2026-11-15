@@ -1,0 +1,13 @@
+val total =
+    first as Double +
+            second as Double +
+            third as Double +
+            fourth as Double +
+            fifth as Double +
+            sixth as Double +
+            seventh as Double +
+            eighth as Double +
+            ninth as Double +
+            tenth as Double +
+            eleventh as Double +
+            twelfth as Double

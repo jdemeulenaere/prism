@@ -1,0 +1,12 @@
+// expect: E4039
+import /prism/collections
+
+struct P { val x: Int }
+
+fun f(x: Any) {
+    val a = x is String
+    val b = x as? P
+    val c = x as List<Any>
+}
+
+fun <T> g(x: Any): Boolean = x is T

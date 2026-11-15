@@ -1,0 +1,11 @@
+// expect: ok
+import /prism/core
+
+fun as(n: Int) {
+    println(n)
+}
+
+fun f(x: Int) {
+    val a = x
+    as(1)
+}

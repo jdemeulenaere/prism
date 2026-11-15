@@ -1,0 +1,2 @@
+// expect: E2001
+fun f(x: Any): Boolean = x is 1

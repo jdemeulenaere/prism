@@ -1,0 +1,8 @@
+// expect: ok
+// The tested type has the instance's type arguments: `Rc<T>` is `Rc<Int>` in `holds<Int>`.
+fun <T> holds(x: &Any, like: &T): Boolean = x is Rc<T>
+
+fun main() {
+    val x: Any = Rc(1)
+    holds(x, 2)
+}

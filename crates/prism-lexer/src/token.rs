@@ -73,6 +73,9 @@ pub enum TokenKind {
     /// `!in`, the negated membership operator, lexed as one token when `in` is not the start of
     /// a longer name.
     NotIn,
+    /// `!is`, the negated type test, lexed as one token when `is` is not the start of a longer
+    /// name (D8 of `uniform-words`).
+    NotIs,
     Amp,           // &
     Dot,           // .
     DotDot,        // ..
@@ -213,6 +216,7 @@ impl fmt::Display for TokenKind {
             TokenKind::PipePipe => write!(f, "||"),
             TokenKind::Bang => write!(f, "!"),
             TokenKind::NotIn => write!(f, "!in"),
+            TokenKind::NotIs => write!(f, "!is"),
             TokenKind::Amp => write!(f, "&"),
             TokenKind::Dot => write!(f, "."),
             TokenKind::DotDot => write!(f, ".."),

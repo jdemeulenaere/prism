@@ -1,0 +1,11 @@
+fun main::holds<Int>(_1: &Any, _2: &Int): Boolean @3:1
+  local _0: Boolean (return)
+  local _1 x: &Any (argument)
+  local _2 like: &Int (argument)
+  local _3: &Any (temporary)
+  bb0:
+    storage_live _3 @3:45
+    _3 = &(*_1) (operator) @3:45
+    _0 = is move _3 Rc<Int> @3:45
+    storage_dead _3 @3:45
+    return @3:1

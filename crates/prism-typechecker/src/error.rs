@@ -39,6 +39,16 @@ pub enum TypeError {
     /// is not a constant expression (D9 of `kotlin-spellings`). `message` says which.
     NotAConstant { message: String, span: Span },
 
+    /// E4039: A type test or a cast that cannot be checked (D9 of `uniform-words`): the
+    /// operand of `operator` (`is`, `!is`, `as`, `as?`) is not an `Any` or an `Any?`, or the
+    /// type it names has no word form. `reason` says which; the span is the operand's or the
+    /// type's.
+    InvalidTypeTest {
+        operator: &'static str,
+        reason: InvalidTypeTestReason,
+        span: Span,
+    },
+
     /// E4040: A read that a fact narrowed to `ty`, of the local `name` that a lambda assigns
     /// (`in_lambda`) or that the loop around the read assigns, at `assignment` (D6, D7 and D12
     /// of `smart-casts`).
@@ -704,6 +714,20 @@ pub enum NoTextFormReason {
     ToStringReceiver { mutable: bool },
 }
 
+/// Why a type test or a cast cannot be checked (`E4039`, D9 of `uniform-words`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvalidTypeTestReason {
+    /// The operand, of this type, is neither an `Any` nor an `Any?`.
+    OperandNotAWord(Type),
+    /// The type named has no word form yet: a string, a struct, an enum, a list, a box, a
+    /// function value, `Unit` or a reference.
+    NoWordForm(Type),
+    /// The type named is a share whose contents may carry loans, which no `Any` holds.
+    MayHoldBorrows(Type),
+    /// The type named is this type parameter, which does not exist when the program runs.
+    TypeParameter(String),
+}
+
 impl TypeError {
     /// Returns the diagnostic error code (e.g. "E4001").
     pub fn code(&self) -> &'static str {
@@ -712,6 +736,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { .. } => "E4001",
             TypeError::UnresolvedAnnotation { .. } => "E4001",
             TypeError::NotAConstant { .. } => "E4038",
+            TypeError::InvalidTypeTest { .. } => "E4039",
             TypeError::SmartCastImpossible { .. } => "E4040",
             TypeError::IncrementMismatch { .. } => "E4002",
             TypeError::OuterReceiverName { .. } => "E4001",
@@ -776,6 +801,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { span, .. } => *span,
             TypeError::UnresolvedAnnotation { span, .. } => *span,
             TypeError::NotAConstant { span, .. } => *span,
+            TypeError::InvalidTypeTest { span, .. } => *span,
             TypeError::SmartCastImpossible { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
@@ -846,6 +872,26 @@ impl TypeError {
                 format!("unresolved annotation '@{}'", name)
             }
             TypeError::NotAConstant { message, .. } => message.clone(),
+            TypeError::InvalidTypeTest {
+                operator, reason, ..
+            } => match reason {
+                InvalidTypeTestReason::OperandNotAWord(found) => format!(
+                    "'{}' cannot test or cast a '{}': only an 'Any' or an 'Any?' is tested or cast",
+                    operator, found
+                ),
+                InvalidTypeTestReason::NoWordForm(target) => format!(
+                    "'{}' cannot check for '{}': no 'Any' holds a value of that type",
+                    operator, target
+                ),
+                InvalidTypeTestReason::MayHoldBorrows(target) => format!(
+                    "'{}' cannot check for '{}': no 'Any' holds a value that may hold borrows",
+                    operator, target
+                ),
+                InvalidTypeTestReason::TypeParameter(name) => format!(
+                    "'{}' cannot check for the type parameter '{}'",
+                    operator, name
+                ),
+            },
             TypeError::SmartCastImpossible {
                 name,
                 ty,

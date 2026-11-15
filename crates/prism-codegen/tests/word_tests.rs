@@ -12,7 +12,7 @@ use prism_codegen::{check_file, Program};
 use prism_runtime::word_layout::{is_reference, narrow, BOOLEAN, CHAR};
 use prism_runtime::{
     allocation_statistics, box_counts, prism_rt_word_release, reset_box_counts, ObjectHeader,
-    LONG_DESCRIPTOR, NEW_COUNT_WORD,
+    LONG_DESCRIPTOR, NEW_COUNT_WORD, ONE_REFERENCE,
 };
 use test_support::lower_source;
 
@@ -139,5 +139,282 @@ fn nothing_is_counted_without_the_options() {
     start(false);
     box_three_and_tag_two(&program);
     assert_eq!(box_counts(), Vec::new());
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
+/// The count word of the object `word` refers to.
+unsafe fn count_word(word: u64) -> u64 {
+    (*ObjectHeader::of(word as *mut u8)).count
+}
+
+/// code-generation: "Every kind of word against every kind of type" (D7 and D8 of
+/// `uniform-words`): each test passes for the words of its type and for no other, whatever
+/// the word is, and reads nothing through a word that is no reference. The words that are no
+/// addresses (0, the immediates) would fault a test that loaded through them.
+#[test]
+fn every_kind_of_word_against_every_kind_of_type() {
+    let _lock = prism_runtime::test_lock();
+    start(true);
+    let program = compile(
+        "struct Todo { val id: Int }\n\
+         fun isBoolean(x: &Any?): Boolean = x is Boolean\n\
+         fun isChar(x: &Any?): Boolean = x is Char\n\
+         fun isDouble(x: &Any?): Boolean = x is Double\n\
+         fun isInt(x: &Any?): Boolean = x is Int\n\
+         fun isShare(x: &Any?): Boolean = x is Rc<Int>\n\
+         fun isTodo(x: &Any?): Boolean = x is Rc<Todo>\n\
+         fun isAny(x: &Any?): Boolean = x is Any\n\
+         fun isNullableDouble(x: &Any?): Boolean = x is Double?\n\
+         fun isNullableShare(x: &Any?): Boolean = x is Rc<Int>?\n\
+         fun isNullableAny(x: &Any?): Boolean = x is Any?\n\
+         fun isNotChar(x: &Any?): Boolean = x !is Char\n\
+         fun isNotShare(x: &Any?): Boolean = x !is Rc<Int>\n\
+         fun asDouble(x: &Any?): Double = (x as? Double) ?: -1.0\n\
+         fun asInt(x: &Any?): Int = (x as? Int) ?: -1\n\
+         fun asChar(x: &Any?): Char = (x as? Char) ?: '?'\n\
+         fun asBoolean(x: &Any?): Int = if ((x as? Boolean) ?: false) 1 else 0\n\
+         fun asShare(x: Any?): Rc<Int>? = x as? Rc<Int>\n\
+         fun asTodo(x: Any?): Rc<Todo>? = x as? Rc<Todo>\n\
+         fun asAny(x: Any?): Any? = x as? Any\n\
+         fun share(n: Int): Any = Rc(n)\n\
+         fun todo(n: Int): Any = Rc(Todo(n))\n\
+         fun boxInt(n: Int): Any = n\n\
+         fun boxDouble(d: Double): Any = d\n",
+    );
+    // SAFETY: the signatures are those of the functions above; every word that is a
+    // reference refers to a live object until its release at the end.
+    unsafe {
+        let make_int: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "share"));
+        let make_todo: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "todo"));
+        let box_int: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "boxInt"));
+        let box_double: extern "C" fn(f64) -> u64 =
+            std::mem::transmute(address(&program, "boxDouble"));
+        let test = |name: &str, word: u64| -> bool {
+            let function: extern "C" fn(*const u64) -> u8 =
+                std::mem::transmute(address(&program, name));
+            function(&word) != 0
+        };
+
+        let (yes, letter) = (narrow(BOOLEAN, 1), narrow(CHAR, 'a' as u32));
+        let half = box_double(1.5);
+        let seven = box_int(7);
+        let shared_seven = make_int(7);
+        let a_todo = make_todo(7);
+        let words = [
+            ("null", 0u64),
+            ("true", yes),
+            ("false", narrow(BOOLEAN, 0)),
+            ("'a'", letter),
+            ("a boxed 1.5", half),
+            ("a boxed 7", seven),
+            ("a share of 7", shared_seven),
+            ("a share of a Todo", a_todo),
+        ];
+        // For each test, the words it passes for.
+        let passes: [(&str, &[&str]); 12] = [
+            ("isBoolean", &["true", "false"]),
+            ("isChar", &["'a'"]),
+            ("isDouble", &["a boxed 1.5"]),
+            ("isInt", &["a boxed 7"]),
+            ("isShare", &["a share of 7"]),
+            ("isTodo", &["a share of a Todo"]),
+            (
+                "isAny",
+                &[
+                    "true",
+                    "false",
+                    "'a'",
+                    "a boxed 1.5",
+                    "a boxed 7",
+                    "a share of 7",
+                    "a share of a Todo",
+                ],
+            ),
+            ("isNullableDouble", &["null", "a boxed 1.5"]),
+            ("isNullableShare", &["null", "a share of 7"]),
+            (
+                "isNullableAny",
+                &[
+                    "null",
+                    "true",
+                    "false",
+                    "'a'",
+                    "a boxed 1.5",
+                    "a boxed 7",
+                    "a share of 7",
+                    "a share of a Todo",
+                ],
+            ),
+            (
+                "isNotChar",
+                &[
+                    "null",
+                    "true",
+                    "false",
+                    "a boxed 1.5",
+                    "a boxed 7",
+                    "a share of 7",
+                    "a share of a Todo",
+                ],
+            ),
+            (
+                "isNotShare",
+                &[
+                    "null",
+                    "true",
+                    "false",
+                    "'a'",
+                    "a boxed 1.5",
+                    "a boxed 7",
+                    "a share of a Todo",
+                ],
+            ),
+        ];
+        for (function, passing) in passes {
+            for (name, word) in words {
+                assert_eq!(
+                    test(function, word),
+                    passing.contains(&name),
+                    "{} of {}",
+                    function,
+                    name
+                );
+            }
+        }
+        // A wide immediate, which nothing builds, and an immediate of an id nothing is
+        // registered for: no test loads through them, and only `Any` passes.
+        for word in [
+            0b111u64,
+            0xFFFF_FFFF_FFFF_FFF7,
+            narrow(9, 1),
+            narrow(1 << 20, 3),
+        ] {
+            for (function, _) in passes {
+                let expected =
+                    matches!(function, "isAny" | "isNullableAny") || function.starts_with("isNot");
+                assert_eq!(
+                    test(function, word),
+                    expected,
+                    "{} of {:#x}",
+                    function,
+                    word
+                );
+            }
+        }
+
+        // Safe casts that read the word in place: the value for the word of the type, and
+        // the fallback for every other word.
+        let as_double: extern "C" fn(*const u64) -> f64 =
+            std::mem::transmute(address(&program, "asDouble"));
+        let as_int: extern "C" fn(*const u64) -> i64 =
+            std::mem::transmute(address(&program, "asInt"));
+        let as_char: extern "C" fn(*const u64) -> u32 =
+            std::mem::transmute(address(&program, "asChar"));
+        let as_boolean: extern "C" fn(*const u64) -> i64 =
+            std::mem::transmute(address(&program, "asBoolean"));
+        for (name, word) in words {
+            let double = if name == "a boxed 1.5" { 1.5 } else { -1.0 };
+            assert_eq!(as_double(&word), double, "asDouble of {}", name);
+            let int = if name == "a boxed 7" { 7 } else { -1 };
+            assert_eq!(as_int(&word), int, "asInt of {}", name);
+            let character = if name == "'a'" { 'a' } else { '?' };
+            assert_eq!(as_char(&word), character as u32, "asChar of {}", name);
+            assert_eq!(as_boolean(&word), i64::from(name == "true"), "{}", name);
+        }
+
+        // No test and no cast that reads in place changed a count.
+        for word in [half, seven, shared_seven, a_todo] {
+            assert_eq!(count_word(word), ONE_REFERENCE);
+        }
+
+        // Safe casts that consume the word: the share itself for a word of the type, and
+        // `null` for any other, whose reference is given up.
+        let as_share: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asShare"));
+        let as_todo: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asTodo"));
+        let as_any: extern "C" fn(u64) -> u64 = std::mem::transmute(address(&program, "asAny"));
+        for (name, word) in words {
+            // One more reference, which the cast consumes.
+            prism_runtime::prism_rt_word_retain(word);
+            let share = as_share(word);
+            assert_eq!(
+                share,
+                if name == "a share of 7" { word } else { 0 },
+                "{}",
+                name
+            );
+            prism_rt_word_release(share);
+            prism_runtime::prism_rt_word_retain(word);
+            let todo = as_todo(word);
+            assert_eq!(
+                todo,
+                if name == "a share of a Todo" { word } else { 0 },
+                "{}",
+                name
+            );
+            prism_rt_word_release(todo);
+            // Every word but `null` is an `Any`.
+            prism_runtime::prism_rt_word_retain(word);
+            assert_eq!(as_any(word), word, "asAny of {}", name);
+            prism_rt_word_release(word);
+        }
+        for word in [half, seven, shared_seven, a_todo] {
+            assert_eq!(count_word(word), ONE_REFERENCE);
+            prism_rt_word_release(word);
+        }
+    }
+    let statistics = allocation_statistics();
+    assert_eq!(statistics.live_allocations, 0);
+    // Finishing the run reports an invalid free or a write to freed memory, if any.
+    assert_eq!(prism_runtime::finish(), 0);
+}
+
+/// The out-of-line share test (D7 of `uniform-words`): an object whose descriptor is another
+/// record of the same type, as another unit or an earlier load defines it, is of the type; one
+/// of another fingerprint is not, whatever its name and size.
+#[test]
+fn a_share_of_another_units_record_passes_the_test() {
+    let _lock = prism_runtime::test_lock();
+    start(true);
+    let program = compile(
+        "struct Todo { val id: Int }\n\
+         fun isTodo(x: &Any?): Boolean = x is Rc<Todo>\n\
+         fun todo(n: Int): Any = Rc(Todo(n))\n",
+    );
+    // SAFETY: the signatures are those of the functions above; the objects are live until
+    // their releases.
+    unsafe {
+        let make_todo: extern "C" fn(i64) -> u64 = std::mem::transmute(address(&program, "todo"));
+        let is_todo: extern "C" fn(*const u64) -> u8 =
+            std::mem::transmute(address(&program, "isTodo"));
+        let own = make_todo(1);
+        let own_record = &*(*ObjectHeader::of(own as *mut u8)).descriptor;
+        // The same type as another unit would describe it: a record of its own, with the
+        // fingerprint, the size and the alignment.
+        let elsewhere: &'static prism_runtime::TypeDescriptor =
+            Box::leak(Box::new(prism_runtime::TypeDescriptor {
+                fingerprint: own_record.fingerprint,
+                ..prism_runtime::TypeDescriptor::new("main::Todo", own_record.size, 8, [0; 32])
+            }));
+        let foreign = prism_runtime::prism_rt_object_allocate(elsewhere, std::ptr::null()) as u64;
+        (foreign as *mut i64).write(2);
+        assert_eq!(is_todo(&own), 1);
+        assert_eq!(is_todo(&foreign), 1);
+        // The type a reload changed: the same name, another fingerprint.
+        let mut changed_fingerprint = own_record.fingerprint;
+        changed_fingerprint[0] ^= 1;
+        let changed: &'static prism_runtime::TypeDescriptor =
+            Box::leak(Box::new(prism_runtime::TypeDescriptor::new(
+                "main::Todo",
+                own_record.size,
+                8,
+                changed_fingerprint,
+            )));
+        let stale = prism_runtime::prism_rt_object_allocate(changed, std::ptr::null()) as u64;
+        assert_eq!(is_todo(&stale), 0);
+        for word in [own, foreign, stale] {
+            prism_rt_word_release(word);
+        }
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
     assert_eq!(prism_runtime::finish(), 0);
 }

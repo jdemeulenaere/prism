@@ -155,6 +155,7 @@ impl<'a> Printer<'a> {
             ExprKind::Binary { left, .. } => Some(left),
             ExprKind::Call { callee, .. } => Some(callee),
             ExprKind::MemberAccess { target, .. } | ExprKind::Index { target, .. } => Some(target),
+            ExprKind::TypeTest { expr, .. } | ExprKind::Cast { expr, .. } => Some(expr),
             _ => None,
         };
         match leftmost {
@@ -171,6 +172,7 @@ impl<'a> Printer<'a> {
             ExprKind::Binary { left, .. } => Some(left),
             ExprKind::Call { callee, .. } => Some(callee),
             ExprKind::MemberAccess { target, .. } | ExprKind::Index { target, .. } => Some(target),
+            ExprKind::TypeTest { expr, .. } | ExprKind::Cast { expr, .. } => Some(expr),
             _ => None,
         };
         // The `(`s before the expression's own first token.
@@ -201,7 +203,11 @@ impl<'a> Printer<'a> {
             ExprKind::Continue => text("continue"),
             ExprKind::Binary { .. } => self.binary(expression),
             ExprKind::Unary { op, expr } => {
-                let needs_parentheses = matches!(expr.kind, ExprKind::Binary { .. });
+                // A cast binds looser than a prefix operator: `-(x as Double)`.
+                let needs_parentheses = matches!(
+                    expr.kind,
+                    ExprKind::Binary { .. } | ExprKind::TypeTest { .. } | ExprKind::Cast { .. }
+                );
                 let starts_with_minus = *op == UnaryOp::Neg && self.starts_with_minus(expr);
                 let operator = if starts_with_minus { "- " } else { op.as_str() };
                 concat(vec![
@@ -246,7 +252,37 @@ impl<'a> Printer<'a> {
                 decrement,
                 prefix,
             } => self.increment(target, *decrement, *prefix),
+            // A type test binds like `in`: an operand that binds no tighter is in parentheses.
+            ExprKind::TypeTest { expr, ty, negated } => {
+                let needed = match &expr.kind {
+                    ExprKind::Binary { op, .. } => precedence(*op) <= MEMBERSHIP,
+                    _ => is_open_ended(expr),
+                };
+                self.type_operator(expr, needed, if *negated { " !is " } else { " is " }, ty)
+            }
+            // A cast binds tighter than every binary operator and looser than a prefix one.
+            ExprKind::Cast { expr, ty, safe } => {
+                let needed = matches!(
+                    expr.kind,
+                    ExprKind::Binary { .. } | ExprKind::TypeTest { .. }
+                ) || is_open_ended(expr);
+                self.type_operator(expr, needed, if *safe { " as? " } else { " as " }, ty)
+            }
         }
+    }
+
+    /// A type test or a cast (`formatting`, "Type Tests and Casts Are Printed"): the operand,
+    /// the operator with one space on each side, and the type, with no place for a line break
+    /// between them: a break before the operator would end the expression.
+    fn type_operator(
+        &mut self,
+        operand: &Expr,
+        needs_parentheses: bool,
+        operator: &'static str,
+        ty: &Type,
+    ) -> Document {
+        let operand = self.expression_in_parentheses_if(operand, needs_parentheses);
+        concat(vec![operand, text(operator), self.ty(ty)])
     }
 
     // --- String templates ---
@@ -529,6 +565,11 @@ impl<'a> Printer<'a> {
                     || inner == level
                         && (side == Side::Right || level == COMPARISON || level == MEMBERSHIP)
             }
+            // A type test binds like `in`; its right operand is a type, so it chains to the
+            // left.
+            ExprKind::TypeTest { .. } => {
+                MEMBERSHIP < level || MEMBERSHIP == level && side == Side::Right
+            }
             _ => side == Side::Left && is_open_ended(operand),
         };
         if !needed
@@ -584,6 +625,8 @@ impl<'a> Printer<'a> {
             root.kind,
             ExprKind::Binary { .. }
                 | ExprKind::Unary { .. }
+                | ExprKind::TypeTest { .. }
+                | ExprKind::Cast { .. }
                 | ExprKind::If { .. }
                 | ExprKind::Return(_)
         ) || matches!(root.kind, ExprKind::Literal(_))

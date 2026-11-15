@@ -1,0 +1,11 @@
+// expect: ok
+// `a * (b as Double)`, `(-a) as Double`, `(x as Any) as Double`, `(x as? Double) ?: 0.0`,
+// `(a + b) is Double` and `(x is Double) == true`: each line typechecks only when it is read
+// that way.
+fun f(a: Double, b: Any, x: Any, y: &Any) {
+    val p: Double = a * b as Double
+    val n: Any = -a as Any
+    val q: Double = x.clone() as Any as Double
+    val r: Double = x as? Double ?: 0.0
+    val t: Boolean = y is Double == true
+}

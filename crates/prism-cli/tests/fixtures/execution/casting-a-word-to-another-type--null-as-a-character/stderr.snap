@@ -1,0 +1,2 @@
+panic: class cast: null cannot be cast to Char
+  at main.prism:10:13

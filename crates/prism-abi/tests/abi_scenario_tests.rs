@@ -1581,3 +1581,31 @@ fn a_signature_over_words_in_the_abi() {
     // Nothing of how a word is encoded is in the ABI: the type is its name.
     assert_eq!(return_type.to_string(), "Any");
 }
+
+/// Scenario "Any and its nullable differ in the hash, bodies do not" (`uniform-words`): the
+/// ABI hash covers `Any` as it covers every built-in type, and no body.
+#[test]
+fn any_and_its_nullable_differ_in_the_hash_bodies_do_not() {
+    let plain = "public fun pick(value: Any): Boolean = value is Double\n";
+    assert_hash_differs(
+        plain,
+        "public fun pick(value: Any?): Boolean = value is Double\n",
+        "a parameter becoming nullable",
+    );
+    assert_hash_equal(
+        plain,
+        "public fun pick(value: Any): Boolean = value is Char\n",
+        "a body testing for another type",
+    );
+    assert_hash_equal(
+        plain,
+        "public fun pick(value: Any): Boolean = (value.clone() as? Rc<Double>) != null\n",
+        "a body casting instead of testing",
+    );
+    // `Any` is not another built-in type's hash.
+    assert_hash_differs(
+        plain,
+        "public fun pick(value: Double): Boolean = true\n",
+        "a parameter of another built-in type",
+    );
+}

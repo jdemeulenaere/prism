@@ -1,0 +1,11 @@
+// expect: ok
+struct Todo { val id: Int }
+
+fun use(x: Any) {}
+
+fun f(x: Any, y: &Any?): Boolean {
+    val result = x is Double || x !is Rc<Todo> || y is Char? || y is Any
+    // `x` is still usable after the tests.
+    use(x)
+    return result
+}
