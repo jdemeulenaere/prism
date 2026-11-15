@@ -225,6 +225,33 @@ impl DirectoryListings {
         self.listing(parent).names.contains(OsStr::new(segment))
     }
 
+    /// The source file `path` under the name its directory lists it by. A file system that
+    /// ignores case opens `app/Main.prism` for a file named `main.prism`; the package's index
+    /// lists the file by its real name, so an entry kept under the spelling it was given would
+    /// be a second file of its own package, compiled twice with two copies of its top-level
+    /// values (D1 of `packages-and-imports`: a declaration is identified by its file). A path
+    /// the directory lists as given, or lists under no spelling or several, is returned as it
+    /// is.
+    pub fn listed_spelling(&mut self, path: &Path) -> PathBuf {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(OsStr::to_str))
+        else {
+            return path.to_path_buf();
+        };
+        if self.contains(parent, name) {
+            return path.to_path_buf();
+        }
+        let lowered = name.to_lowercase();
+        let mut spellings = self
+            .listing(parent)
+            .sources
+            .iter()
+            .filter(|source| source.to_lowercase() == lowered);
+        match (spellings.next(), spellings.next()) {
+            (Some(listed), None) => parent.join(listed),
+            _ => path.to_path_buf(),
+        }
+    }
+
     /// The `.prism` files directly in `directory`, by path, in name order: those on disk and
     /// those of the overlay. The files of a package are these (D1 of `packages-and-imports`).
     pub fn source_files(&mut self, directory: &Path) -> Vec<PathBuf> {

@@ -979,7 +979,7 @@ pub fn file_abi(entry: &Path) -> Result<FileAbi, WorkspaceError> {
     let graph = DependencyGraph::from_entry(entry)?;
     assert_workspace_boundary(&graph)?;
     let (mut abis, _) = extract_abis(&graph)?;
-    let entry = prism_resolver::absolute_path(entry);
+    let entry = crate::run::entry_in_graph(&graph, entry)?;
     abis.files.remove(&entry).ok_or_else(|| WorkspaceError::Io {
         path: entry,
         message: "the entry file is not in its own dependency graph".to_string(),

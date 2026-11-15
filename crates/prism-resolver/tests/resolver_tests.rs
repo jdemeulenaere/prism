@@ -590,6 +590,28 @@ fn files_of_the_root_package() {
     assert_eq!(graph.get_node(&main).unwrap().dependencies, vec![util]);
 }
 
+/// package-resolution: "An entry given under another case": on a file system that ignores
+/// case, an entry opened as `app/Main.prism` is the file its directory lists, `main.prism`.
+/// Kept under the spelling it was given, it would not be the file its package's index names,
+/// so its own non-private names would resolve into a second copy of itself.
+#[test]
+fn an_entry_given_under_another_case() {
+    let ws = TestWorkspace::new("entry_case");
+    let main = ws.write_file(
+        "app/main.prism",
+        "package app\npackage fun helper(): Int = 1\nfun main(): Int = helper()\n",
+    );
+    let given = ws.root.join("app/Main.prism");
+    if !given.exists() {
+        // The file system tells the two names apart: there is no such entry to give.
+        return;
+    }
+    let graph = DependencyGraph::from_entry(&given).unwrap();
+    assert_eq!(workspace_len(&graph), 1, "the entry is one file");
+    let node = graph.get_node(&main).expect("under its listed name");
+    assert!(node.dependencies.is_empty(), "{:?}", node.dependencies);
+}
+
 // ---------------------------------------------------------------------------
 // Acceptance Fixture 7: Mutual Recursion in SCC
 // ---------------------------------------------------------------------------

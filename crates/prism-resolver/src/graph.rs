@@ -215,7 +215,17 @@ impl DependencyGraph {
         }
         // Every directory the resolution looks into is read once (compile speed).
         store.listings = DirectoryListings::with_virtual_files(store.overlay.keys().cloned());
-        let first_entry = absolute_path(entry_files[0].as_ref());
+        // An entry is known by the name its directory lists it under, as its package's index
+        // knows it: on a file system that ignores case it may have been given under another.
+        let entries: Vec<PathBuf> = entry_files
+            .iter()
+            .map(|entry| {
+                store
+                    .listings
+                    .listed_spelling(&absolute_path(entry.as_ref()))
+            })
+            .collect();
+        let first_entry = entries[0].clone();
         let first = store.read(&first_entry)?;
         let workspace_root = discover_root_with(
             &first_entry,
@@ -231,11 +241,7 @@ impl DependencyGraph {
             library_packages: HashMap::new(),
             nodes: HashMap::new(),
         };
-        builder.reach(
-            entry_files
-                .iter()
-                .map(|entry| absolute_path(entry.as_ref())),
-        )?;
+        builder.reach(entries.into_iter())?;
         let Builder {
             workspace_root,
             workspace_packages,

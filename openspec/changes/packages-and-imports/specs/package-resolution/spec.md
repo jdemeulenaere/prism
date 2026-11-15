@@ -15,6 +15,10 @@ The files of the package `a.b` MUST be the `.prism` files directly in `<root>/a/
 - **WHEN** `/workspace/util.prism` declares `public fun twice(n: Int): Int = n * 2` and `/workspace/main.prism` declares `fun main(): Int = twice(2)`, neither with a package declaration
 - **THEN** `prism check /workspace/main.prism` succeeds
 
+#### Scenario: An entry given under another case
+- **WHEN** on a file system that ignores case, `app/main.prism` declares `package app`, `package fun helper(): Int = 1` and `fun main(): Int = helper()`, and a Rust test of the resolver builds the graph of `app/Main.prism`
+- **THEN** the graph holds one workspace file, `app/main.prism` as its directory lists it, which depends on no other: the entry is not a second file of its own package
+
 ### Requirement: A Directory Holds One Package
 Every `.prism` file of a directory whose package a program references MUST declare the package that the directory's path from the workspace root gives. A file that declares another one MUST fail resolution with `PackageHeterogeneity` (`E1003`), naming the file, whether or not a name resolves into it.
 
