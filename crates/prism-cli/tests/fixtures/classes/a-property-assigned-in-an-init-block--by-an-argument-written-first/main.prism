@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+// The argument written first assigns `text` on every path, and the one written after it
+// reads it, though its parameter is declared before: arguments are evaluated as written.
+import /prism/core
+
+fun pick(a: Int, b: Int): Int = a * 10 + b
+
+class Label(long: Boolean) {
+    val text: String
+    val size: Int
+
+    init {
+        size = pick(
+            b = if (long) {
+                text = "hello" + "!"
+                1
+            } else {
+                text = "hi"
+                2
+            },
+            a = text.length,
+        )
+    }
+}
+
+fun main() {
+    val label = Label(true)
+    println(label.size)
+    println(label.text)
+    println(Label(false).size)
+}

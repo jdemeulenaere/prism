@@ -1,0 +1,25 @@
+// expect: E4042
+// `a in b` calls `b.contains(a)` and evaluates `a` first: `text.length` is read before the
+// right operand assigns `text`.
+import /prism/collections/list_of
+import /prism/core
+
+class Label(long: Boolean) {
+    val text: String
+    val known: Boolean
+
+    init {
+        val sizes = listOf(2, 5)
+        known = text.length in if (long) {
+            text = "hello"
+            sizes
+        } else {
+            text = "hi"
+            sizes
+        }
+    }
+}
+
+fun main() {
+    println(Label(true).known)
+}

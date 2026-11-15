@@ -24,7 +24,7 @@
 use crate::error::TypeError;
 use prism_ast::Span;
 use prism_typed_tree::{
-    Body, BuiltinFunction, Callee, ExpressionId, ExpressionKind, LocalId, StatementId,
+    Argument, Body, BuiltinFunction, Callee, ExpressionId, ExpressionKind, LocalId, StatementId,
     StatementKind,
 };
 use std::collections::HashMap;
@@ -536,12 +536,64 @@ impl<'a> Pass<'a> {
     /// Walks the children of `id` in evaluation order.
     fn children(&mut self, id: ExpressionId) {
         let mut statements = Vec::new();
-        let children = self.kind(id).children(&mut statements);
+        let children = self.evaluated_children(id, &mut statements);
         for statement in statements {
             self.statement(statement);
         }
         for child in children {
             self.expression(child);
+        }
+    }
+
+    /// The children of `id` in the order they are evaluated. A call's arguments and a
+    /// construction's fields are listed in parameter and declaration order and evaluated in
+    /// the order they are written (`f(b = ..., a = ...)`, `a in b`): a write in one of them
+    /// initializes a property for the ones written after it, not for those declared after
+    /// it.
+    fn evaluated_children(
+        &self,
+        id: ExpressionId,
+        statements: &mut Vec<StatementId>,
+    ) -> Vec<ExpressionId> {
+        let written = |argument: &Argument| match argument {
+            Argument::Written(value) => Some(*value),
+            Argument::Default(_) => None,
+        };
+        match self.kind(id) {
+            ExpressionKind::Call(call) => {
+                let callee = match call.callee {
+                    Callee::Value(callee) => Some(callee),
+                    _ => None,
+                };
+                let ordered = call
+                    .evaluation_order
+                    .iter()
+                    .filter_map(|&index| call.arguments.get(index).and_then(written));
+                // Every written argument is in the order; one that is not is still walked.
+                let rest = call
+                    .arguments
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !call.evaluation_order.contains(index))
+                    .filter_map(|(_, argument)| written(argument));
+                callee.into_iter().chain(ordered).chain(rest).collect()
+            }
+            ExpressionKind::Construct {
+                fields,
+                evaluation_order,
+                ..
+            } => {
+                let ordered = evaluation_order
+                    .iter()
+                    .filter_map(|&index| fields.get(index).and_then(|field| written(&field.value)));
+                let rest = fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !evaluation_order.contains(index))
+                    .filter_map(|(_, field)| written(&field.value));
+                ordered.chain(rest).collect()
+            }
+            kind => kind.children(statements),
         }
     }
 

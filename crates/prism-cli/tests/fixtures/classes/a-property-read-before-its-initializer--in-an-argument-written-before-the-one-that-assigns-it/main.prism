@@ -1,0 +1,53 @@
+// expect: E4042
+// Arguments are evaluated in the order they are written, whatever the order of the
+// parameters: `text.length` is read before the argument written after it assigns `text`.
+// The same holds for the fields of a construction.
+import /prism/core
+
+fun pick(a: Int, b: Int): Int = a * 10 + b
+
+struct Sizes {
+    val a: Int
+    val b: Int
+}
+
+class Label(long: Boolean) {
+    val text: String
+    val size: Int
+
+    init {
+        size = pick(
+            b = text.length,
+            a = if (long) {
+                text = "hello"
+                1
+            } else {
+                text = "hi"
+                2
+            },
+        )
+    }
+}
+
+class Other(long: Boolean) {
+    val text: String
+    val sizes: Sizes
+
+    init {
+        sizes = Sizes(
+            b = text.length,
+            a = if (long) {
+                text = "hello"
+                1
+            } else {
+                text = "hi"
+                2
+            },
+        )
+    }
+}
+
+fun main() {
+    println(Label(true).size)
+    println(Other(true).sizes.b)
+}
