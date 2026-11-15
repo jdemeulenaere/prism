@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+// What is not private is used by an extension as by a member, and a private setter does
+// not hide the read.
+import /prism/core
+
+class Account(private val id: Int) {
+    var balance: Int = 3
+        private set
+
+    fun valid(): Boolean = id > 0
+
+    fun deposit(amount: Int) {
+        balance += amount
+    }
+}
+
+fun Account.report(): Int {
+    deposit(4)
+    return if (valid()) balance else 0
+}
+
+fun main() {
+    println(Account(1).report())
+}

@@ -1,0 +1,22 @@
+// expect: E4007 E4003
+// An extension on a class is written outside its body: through `this`, written or not, it
+// sees what any other code of the file sees.
+class Account(private val id: Int) {
+    var balance: Int = 0
+        private set
+
+    private fun check(): Boolean = id > 0
+
+    fun valid(): Boolean = check()
+}
+
+fun Account.peek(): Int = this.id
+
+fun Account.run(): Boolean = this.check()
+
+fun Account.fill() {
+    this.balance = 5
+}
+
+val Account.shown: Int
+    get() = this.id

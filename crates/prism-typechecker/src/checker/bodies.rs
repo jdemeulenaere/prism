@@ -646,8 +646,13 @@ impl TypeChecker {
         self.in_function = true;
         // A member's body is in the scope of its class and of the classes around it, and
         // constructs nothing, wherever its check was asked from (D14 and D15 of `classes`).
+        // An extension on the class is written outside its body and sees no private member:
+        // it is the declaration `class_receiver_declaration` rewrote, where a member arrives
+        // as the function its class built.
         let class_scope = match &receiver_ty {
-            Some(Type::Class { id, .. }) if self.classes.get(id).is_some_and(|info| info.own) => {
+            Some(Type::Class { id, .. })
+                if on_class.is_none() && self.classes.get(id).is_some_and(|info| info.own) =>
+            {
                 self.class_chain(id)
             }
             _ => Vec::new(),

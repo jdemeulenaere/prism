@@ -162,11 +162,15 @@ A read of a property that construction has not yet initialized, reached through 
 - **THEN** stderr is `panic: uninitialized property: 'pet' of main::Owner was read before it was initialized`, located in `pet()`, and the exit status is 101
 
 ### Requirement: Members Are Visible Where Their Modifier Allows
-A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
+A member and a constructor MUST take the visibility modifiers of declarations. An unmarked member MUST be visible wherever its class is. A `private` member MUST be visible only in the body of its class, the classes nested in it and the lambdas written there: an extension on the class, and a lambda with the class as its receiver written outside that body, MUST NOT see it, through `this` or through a bare name, and a bare name that only a hidden member has MUST be reported as hidden (`E4007`), not as unknown. A use of a member or constructor where it is not visible MUST be rejected with `E4007`, naming the member and its visibility, and a member that is not visible MUST NOT take part in resolving a name.
 
 #### Scenario: A private property and a private function
 - **WHEN** `class Account(private val id: Int) { private fun check(): Boolean = id > 0; fun valid(): Boolean = check() }`, `fun peek(a: Account): Int = a.id` and `fun run(a: Account): Boolean = a.check()` are declared in one file
 - **THEN** the type checker emits `E4007` at `a.id` and at `a.check()`, and accepts `valid`
+
+#### Scenario: An extension does not see private members
+- **WHEN** a class `Account(private val id: Int)` declaring `var balance: Int = 0` with `private set` and `private fun check(): Boolean = id > 0` is followed, in the same file, by `fun Account.peek(): Int = this.id`, `fun Account.run(): Boolean = this.check()`, `fun Account.fill() { this.balance = 5 }` and `val Account.shown: Int get() = this.id`
+- **THEN** the type checker emits `E4007` at each use of `id` and of `check`, and `E4003` at the assignment: an extension is written outside the body of the class, and the same holds when the names are written without `this`
 
 #### Scenario: A private constructor
 - **WHEN** `class Token private constructor(val text: String) { constructor() : this("empty") }` is declared and `fun a(): Token = Token()` and `fun b(): Token = Token("x")` are checked

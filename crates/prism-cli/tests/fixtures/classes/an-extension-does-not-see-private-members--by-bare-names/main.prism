@@ -1,0 +1,24 @@
+// expect: E4007 E4003
+// A bare name that only a hidden member of the receiver's class has is reported as hidden,
+// not as unknown, in an extension and in a lambda with the class as its receiver.
+class Account(private val id: Int) {
+    var balance: Int = 0
+        private set
+
+    private fun check(): Boolean = id > 0
+
+    fun valid(): Boolean = check()
+}
+
+fun Account.peek(): Int = id
+
+fun Account.run(): Boolean = check()
+
+fun Account.fill() {
+    balance = 5
+}
+
+fun outside(account: Account): Int {
+    val read: Account.() -> Int = { id }
+    return read(account)
+}

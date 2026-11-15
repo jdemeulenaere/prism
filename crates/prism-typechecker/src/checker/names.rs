@@ -293,6 +293,18 @@ impl TypeChecker {
                 None
             }
             Err(TypeError::UnresolvedSymbol { .. })
+                if self.hidden_receiver_member(name, span).is_some() =>
+            {
+                // A member of a receiver's class that is hidden here takes no part in
+                // resolving the name, and nothing else has it: say that it is hidden rather
+                // than unknown (D14 of `classes`).
+                let error = self
+                    .hidden_receiver_member(name, span)
+                    .expect("checked above");
+                self.errors.push(error);
+                None
+            }
+            Err(TypeError::UnresolvedSymbol { .. })
                 if self.unimported_type_named(name).is_some() =>
             {
                 // The name is a type that reached this file through an import's signature: to
@@ -807,6 +819,19 @@ impl TypeChecker {
                 (self.has_field(receiver, name) || self.names_extension_property(receiver, name))
                     .then(|| receiver_member(position, name, expr.span))
             })
+    }
+
+    /// The `E4007` for a bare name `name` at `span` that nothing resolves, when a class among
+    /// the receivers in scope, innermost first, has a member of that name hidden here: in an
+    /// extension on the class or a lambda with it as receiver, written outside its body.
+    fn hidden_receiver_member(&self, name: &str, span: Span) -> Option<TypeError> {
+        self.receiver_types().find_map(|receiver| {
+            let Type::Class { id, .. } = receiver else {
+                return None;
+            };
+            let visibility = self.hidden_class_member(id, name)?;
+            Some(self.hidden_member_error(id, name, visibility, span))
+        })
     }
 
     /// The types of the receivers in scope, innermost first, references peeled.
