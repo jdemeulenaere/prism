@@ -569,6 +569,8 @@ fn run_abi(path: &str) {
                 is_operator,
                 drives_composition,
                 track_caller,
+                asserts,
+                true_for_null,
                 receiver,
                 context,
                 name,
@@ -577,13 +579,15 @@ fn run_abi(path: &str) {
                 return_type,
             } => {
                 let annotation = format!(
-                    "{}{}",
+                    "{}{}{}{}",
                     if *drives_composition {
                         "@DrivesComposition "
                     } else {
                         ""
                     },
-                    if *track_caller { "@TrackCaller " } else { "" }
+                    if *track_caller { "@TrackCaller " } else { "" },
+                    if *asserts { "@Asserts " } else { "" },
+                    if *true_for_null { "@TrueForNull " } else { "" }
                 );
                 let context = context
                     .as_ref()

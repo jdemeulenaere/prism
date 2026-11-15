@@ -1,0 +1,5 @@
+error[E3002]: annotation '@Asserts' outside the bundled library
+  --> main.prism:3:1
+    3 | @Asserts
+      | ^
+   = help: only the bundled library may write annotations

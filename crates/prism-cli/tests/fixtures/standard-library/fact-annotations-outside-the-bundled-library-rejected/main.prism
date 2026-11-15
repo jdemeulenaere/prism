@@ -1,0 +1,6 @@
+// expect: E3002
+// run: 1
+@Asserts
+fun require(value: Boolean) {}
+
+fun main() {}

@@ -1453,3 +1453,106 @@ fn definitions_record_their_type_s_visibility() {
     let root = parse_source("public struct Top { val n: Int }").unwrap();
     assert_eq!(type_definitions(&root, "top", &no_imports)[0].package(), "");
 }
+
+// --- smart-casts
+
+/// The ABI of a file of the bundled library.
+fn extract_library(src: &str) -> FileAbi {
+    FileAbi::extract_with_origin(
+        &parse_source(src).expect("source must parse"),
+        "prism/test",
+        &no_imports,
+        &|_, _| None,
+        true,
+    )
+    .expect("ABI must extract")
+}
+
+/// Scenario "Fact annotations change the ABI hash": each of `@Asserts` and `@TrueForNull` is a
+/// flag of its function's entry, hashed and printed as the annotation.
+#[test]
+fn fact_annotations_change_the_abi_hash() {
+    let texts = |abi: &FileAbi| -> Vec<String> {
+        abi.symbols
+            .iter()
+            .filter_map(ExportedSymbol::declaration_text)
+            .collect()
+    };
+    let annotated = extract_library("@Asserts public fun require(value: Boolean): Unit {}\n");
+    let plain = extract_library("public fun require(value: Boolean): Unit {}\n");
+    assert_ne!(annotated.abi_hash, plain.abi_hash);
+    assert!(
+        matches!(
+            &annotated.symbols[..],
+            [ExportedSymbol::Function {
+                asserts: true,
+                true_for_null: false,
+                ..
+            }]
+        ),
+        "{:?}",
+        annotated.symbols
+    );
+    assert!(
+        texts(&annotated)[0].starts_with("@Asserts public fun require"),
+        "{:?}",
+        texts(&annotated)
+    );
+    assert!(
+        texts(&plain)[0].starts_with("public fun require"),
+        "{:?}",
+        texts(&plain)
+    );
+
+    let annotated =
+        extract_library("@TrueForNull public fun isNullOrEmpty(value: &String?): Boolean = true\n");
+    let plain = extract_library("public fun isNullOrEmpty(value: &String?): Boolean = true\n");
+    assert_ne!(annotated.abi_hash, plain.abi_hash);
+    assert!(
+        texts(&annotated)[0].starts_with("@TrueForNull public fun isNullOrEmpty"),
+        "{:?}",
+        texts(&annotated)
+    );
+    // The two annotations are two flags.
+    let asserts =
+        extract_library("@Asserts public fun isNullOrEmpty(value: &String?): Boolean = true\n");
+    assert_ne!(annotated.abi_hash, asserts.abi_hash);
+    // A workspace file may write neither (`E3002`).
+    for source in [
+        "@Asserts fun require(value: Boolean) {}\n",
+        "@TrueForNull fun empty(value: &String?): Boolean = true\n",
+    ] {
+        assert!(
+            matches!(
+                extract_err(source),
+                AbiError::LibraryOnlyDeclaration { .. }
+            ),
+            "{}",
+            source
+        );
+    }
+}
+
+/// Scenario "A body that tests its argument says nothing": what a body tests is no part of
+/// its function's entry, so editing it changes no hash.
+#[test]
+fn a_body_that_tests_its_argument_says_nothing() {
+    assert_hash_equal(
+        "public fun mustExist(s: &String?) { if (s == null) { stop() } }\nfun stop() {}\n",
+        "public fun mustExist(s: &String?) {}\nfun stop() {}\n",
+        "removing the test of a body",
+    );
+    let abi = extract("public fun mustExist(s: &String?) { if (s == null) { stop() } }\nfun stop() {}\n");
+    assert!(
+        matches!(
+            &abi.symbols[..],
+            [ExportedSymbol::Function {
+                asserts: false,
+                true_for_null: false,
+                ..
+            }]
+        ),
+        "{:?}",
+        abi.symbols
+    );
+}

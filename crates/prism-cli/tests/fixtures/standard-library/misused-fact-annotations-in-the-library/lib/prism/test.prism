@@ -1,0 +1,13 @@
+package prism
+
+@Asserts
+public fun a(n: Int): Unit {}
+
+@Asserts
+public fun b(): Unit {}
+
+@TrueForNull
+public fun c(s: &String?): Int = 1
+
+@TrueForNull
+public fun d(s: String): Boolean = true

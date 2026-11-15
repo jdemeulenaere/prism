@@ -297,6 +297,16 @@ pub const TRACK_CALLER_ANNOTATION: &str = "TrackCaller";
 /// composables (D13 of `library-state`).
 pub const OBSERVABLE_READ_ANNOTATION: &str = "ObservableRead";
 
+/// `@Asserts`: a function of the library whose return proves its first argument: a `Boolean`
+/// that is true (`require`), or a nullable that is not `null` (`requireNotNull`), which
+/// smart casts follow (D11 of `smart-casts`).
+pub const ASSERTS_ANNOTATION: &str = "Asserts";
+
+/// `@TrueForNull`: a function of the library that returns `true` whenever its first argument
+/// is `null` (`isNullOrEmpty`), so that the argument is not `null` where it returned `false`
+/// (D11 of `smart-casts`).
+pub const TRUE_FOR_NULL_ANNOTATION: &str = "TrueForNull";
+
 /// Whether `annotations` hold one named `name`.
 pub fn has_annotation(annotations: &[Annotation], name: &str) -> bool {
     annotations.iter().any(|annotation| annotation.name == name)
@@ -314,6 +324,8 @@ pub fn is_library_annotation(name: &str) -> bool {
             | EMBEDDED_ANNOTATION
             | TRACK_CALLER_ANNOTATION
             | OBSERVABLE_READ_ANNOTATION
+            | ASSERTS_ANNOTATION
+            | TRUE_FOR_NULL_ANNOTATION
     )
 }
 
@@ -377,6 +389,16 @@ impl FunctionDecl {
     /// Whether it is annotated `@DrivesComposition`.
     pub fn drives_composition(&self) -> bool {
         has_annotation(&self.annotations, DRIVES_COMPOSITION_ANNOTATION)
+    }
+
+    /// Whether it is annotated `@Asserts`.
+    pub fn asserts(&self) -> bool {
+        has_annotation(&self.annotations, ASSERTS_ANNOTATION)
+    }
+
+    /// Whether it is annotated `@TrueForNull`.
+    pub fn is_true_for_null(&self) -> bool {
+        has_annotation(&self.annotations, TRUE_FOR_NULL_ANNOTATION)
     }
 
     /// Whether it is annotated `@ExplicitGroupsComposable`.

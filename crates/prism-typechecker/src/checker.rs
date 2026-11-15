@@ -158,6 +158,9 @@ pub struct TypeChecker {
     intrinsic_functions: HashMap<(String, String), BuiltinFunction>,
     /// The external functions the file declares or imports (D5 of `standard-library`).
     externals: Vec<DeclarationPath>,
+    /// The functions annotated `@Asserts` or `@TrueForNull` the file declares or imports, whose
+    /// calls give facts about their first argument (D11 of `smart-casts`).
+    fact_functions: HashMap<DeclarationPath, smart_casts::FactAnnotations>,
     /// The functions annotated `@DrivesComposition` the file declares or imports, whose direct
     /// calls in a composable context are `E4030` (D6 of `compose-library-in-prism`).
     drives_composition: HashSet<DeclarationPath>,
@@ -295,6 +298,7 @@ impl TypeChecker {
             members: HashMap::new(),
             intrinsic_functions: HashMap::new(),
             externals: Vec::new(),
+            fact_functions: HashMap::new(),
             drives_composition: HashSet::new(),
             track_caller: HashSet::new(),
             observable_read: HashSet::new(),

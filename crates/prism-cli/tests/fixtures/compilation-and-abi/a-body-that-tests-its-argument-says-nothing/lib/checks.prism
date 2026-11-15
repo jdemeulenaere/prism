@@ -1,0 +1,9 @@
+package lib
+
+import /prism/system
+
+public fun mustExist(s: &String?) {
+    if (s == null) {
+        exitProcess(1)
+    }
+}

@@ -1,0 +1,10 @@
+package prism
+
+@Asserts
+public fun require(value: Boolean): Unit {}
+
+@Asserts
+public fun <T> requireNotNull(value: &T?): Unit {}
+
+@TrueForNull
+public fun isNullOrEmpty(value: &String?): Boolean = true

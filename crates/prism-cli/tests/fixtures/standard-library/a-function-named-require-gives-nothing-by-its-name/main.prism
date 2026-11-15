@@ -1,0 +1,7 @@
+// expect: E4006
+fun require(value: Boolean) {}
+
+fun f(s: String?): Int {
+    require(s != null)
+    return s.length
+}

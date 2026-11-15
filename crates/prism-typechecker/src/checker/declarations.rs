@@ -108,6 +108,10 @@ impl TypeChecker {
                         "'@{}' applies only to a struct's 'val' field",
                         name
                     )),
+                    // The fact annotations of `smart-casts` (D11).
+                    prism_ast::ASSERTS_ANNOTATION | prism_ast::TRUE_FOR_NULL_ANNOTATION => {
+                        super::smart_casts::fact_annotation_problem(name, declaration)
+                    }
                     _ => None,
                 };
                 if let Some(message) = problem {
@@ -829,6 +833,10 @@ impl TypeChecker {
             let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
             self.drives_composition.insert(path);
         }
+        if f.asserts() || f.is_true_for_null() {
+            let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
+            self.register_fact_function(path, f.asserts(), f.is_true_for_null());
+        }
         if f.tracks_caller() {
             let path = DeclarationPath::new(self.module_path.clone(), f.name.clone());
             self.track_caller.insert(path);
@@ -1076,6 +1084,10 @@ impl TypeChecker {
         };
         if f.drives_composition() {
             self.drives_composition.insert(extension.path(&f.name));
+        }
+        if f.asserts() || f.is_true_for_null() {
+            let path = extension.path(&f.name);
+            self.register_fact_function(path, f.asserts(), f.is_true_for_null());
         }
         if f.tracks_caller() {
             self.track_caller.insert(extension.path(&f.name));

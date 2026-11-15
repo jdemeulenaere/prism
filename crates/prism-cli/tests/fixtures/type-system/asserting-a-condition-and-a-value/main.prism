@@ -1,0 +1,9 @@
+// expect: ok
+// library: lib
+import /prism/test
+
+fun f(a: String?, b: String?): Int {
+    require(a != null)
+    requireNotNull(b)
+    return a.length + b.length
+}

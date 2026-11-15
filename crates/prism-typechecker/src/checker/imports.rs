@@ -358,6 +358,8 @@ impl TypeChecker {
                 is_operator,
                 drives_composition,
                 track_caller,
+                asserts,
+                true_for_null,
                 receiver,
                 context,
                 name,
@@ -448,6 +450,11 @@ impl TypeChecker {
                         if *drives_composition {
                             self.drives_composition.insert(extension.path(name));
                         }
+                        self.register_fact_function(
+                            extension.path(name),
+                            *asserts,
+                            *true_for_null,
+                        );
                         if *track_caller {
                             self.track_caller.insert(extension.path(name));
                         }
@@ -472,6 +479,11 @@ impl TypeChecker {
                             self.drives_composition
                                 .insert(DeclarationPath::new(abi.module.clone(), name.clone()));
                         }
+                        self.register_fact_function(
+                            DeclarationPath::new(abi.module.clone(), name.clone()),
+                            *asserts,
+                            *true_for_null,
+                        );
                         if *track_caller {
                             self.track_caller
                                 .insert(DeclarationPath::new(abi.module.clone(), name.clone()));

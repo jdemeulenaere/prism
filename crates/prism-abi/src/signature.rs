@@ -108,6 +108,12 @@ pub enum ExportedSymbol {
         /// Whether it is annotated `@TrackCaller`, so its calls pass their location (D6 of
         /// `library-state`).
         track_caller: bool,
+        /// Whether it is annotated `@Asserts`: its return proves its first argument (D11 of
+        /// `smart-casts`).
+        asserts: bool,
+        /// Whether it is annotated `@TrueForNull`: it returns `true` whenever its first argument
+        /// is `null` (D11 of `smart-casts`).
+        true_for_null: bool,
         /// The receiver of an extension function (`fun User.greet()`), `None` for a plain one.
         receiver: Option<AbiReceiver>,
         /// The type of the context parameter (`context(scope: RowScope)`), bound like any
@@ -211,6 +217,8 @@ impl ExportedSymbol {
                 is_operator,
                 drives_composition,
                 track_caller,
+                asserts,
+                true_for_null,
                 receiver,
                 context,
                 name,
@@ -238,6 +246,13 @@ impl ExportedSymbol {
                 // And one without `@TrackCaller` (D6 of `library-state`).
                 if *track_caller {
                     hasher.write_str("track caller");
+                }
+                // And one without a fact annotation (D11 of `smart-casts`).
+                if *asserts {
+                    hasher.write_str("asserts");
+                }
+                if *true_for_null {
+                    hasher.write_str("true for null");
                 }
                 match receiver {
                     Some(receiver) => {
@@ -443,6 +458,8 @@ impl ExportedSymbol {
                 is_operator,
                 drives_composition,
                 track_caller,
+                asserts,
+                true_for_null,
                 receiver,
                 context,
                 name,
@@ -456,6 +473,12 @@ impl ExportedSymbol {
                 }
                 if *track_caller {
                     text.push_str("@TrackCaller ");
+                }
+                if *asserts {
+                    text.push_str("@Asserts ");
+                }
+                if *true_for_null {
+                    text.push_str("@TrueForNull ");
                 }
                 if let Some(context) = context {
                     text.push_str(&format!("context({}) ", context));
@@ -1386,6 +1409,8 @@ impl FileAbi {
                         is_operator: f.is_operator,
                         drives_composition: f.drives_composition(),
                         track_caller: f.tracks_caller(),
+                        asserts: f.asserts(),
+                        true_for_null: f.is_true_for_null(),
                         receiver,
                         context: f.context.as_ref().map(|c| lower(&c.ty)),
                         name: f.name.clone(),

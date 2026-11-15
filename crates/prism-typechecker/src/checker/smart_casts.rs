@@ -11,12 +11,131 @@ use super::TypeChecker;
 use crate::error::TypeError;
 use crate::flow::{Fact, FactList, Impossible, Implications, PathId};
 use crate::types::Type;
+use prism_ast::decl::Declaration;
+use prism_ast::types::TypeKind;
 use prism_ast::Span;
 use prism_typed_tree::{
-    Argument, CoercionKind, ExpressionId, ExpressionKind, LocalId, Pattern, SafeNavigationOrigin,
+    Argument, CoercionKind, DeclarationPath, ExpressionId, ExpressionKind, LocalId, Pattern,
+    SafeNavigationOrigin,
 };
 
+/// The fact annotations of a library function (D11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FactAnnotations {
+    /// `@Asserts`: a call that returns has proved its first argument.
+    pub(super) asserts: bool,
+    /// `@TrueForNull`: a call returns `true` whenever its first argument is `null`.
+    pub(super) true_for_null: bool,
+}
+
+/// What breaks the rule of the fact annotation `name` on `declaration`, if anything (`E4029`):
+/// `@Asserts` needs a first parameter that is a `Boolean`, a nullable or a reference to a
+/// nullable; `@TrueForNull` needs one that is a nullable or a reference to one, and a
+/// `Boolean` result. The first parameter of an extension is its receiver.
+pub(super) fn fact_annotation_problem(name: &str, declaration: &Declaration) -> Option<String> {
+    let Declaration::Function(function) = declaration else {
+        return Some(format!("'@{}' applies only to a function", name));
+    };
+    let first = match &function.receiver {
+        Some(receiver) => Some(&receiver.ty),
+        None => function.params.first().map(|parameter| &parameter.ty),
+    };
+    let is_boolean = |ty: &prism_ast::Type| {
+        matches!(&ty.kind, TypeKind::Named { name, type_args } if type_args.is_empty() && (name == "Boolean" || name == "Bool"))
+    };
+    let is_nullable = |ty: &prism_ast::Type| match &ty.kind {
+        TypeKind::Nullable(_) => true,
+        TypeKind::Reference { inner, .. } => matches!(inner.kind, TypeKind::Nullable(_)),
+        _ => false,
+    };
+    if name == prism_ast::ASSERTS_ANNOTATION {
+        return match first {
+            Some(first) if is_boolean(first) || is_nullable(first) => None,
+            _ => Some(format!(
+                "'@{}' applies only to a function whose first parameter is a 'Boolean', a nullable ('T?') or a reference to one ('&T?'): its return proves that argument",
+                name
+            )),
+        };
+    }
+    if !first.is_some_and(is_nullable) {
+        return Some(format!(
+            "'@{}' applies only to a function whose first parameter is a nullable ('T?') or a reference to one ('&T?'): it returns 'true' whenever that argument is 'null'",
+            name
+        ));
+    }
+    if !function.return_type.as_ref().is_some_and(is_boolean) {
+        return Some(format!(
+            "'@{}' applies only to a function that returns 'Boolean': it returns 'true' whenever its first argument is 'null'",
+            name
+        ));
+    }
+    None
+}
+
 impl TypeChecker {
+    /// Records the fact annotations of the function `path`, declared by the file or by an
+    /// import (D11).
+    pub(super) fn register_fact_function(
+        &mut self,
+        path: DeclarationPath,
+        asserts: bool,
+        true_for_null: bool,
+    ) {
+        if asserts || true_for_null {
+            self.fact_functions.insert(
+                path,
+                FactAnnotations {
+                    asserts,
+                    true_for_null,
+                },
+            );
+        }
+    }
+
+    /// Gives what the call node `call` of the function `path` proves, when `path` is annotated
+    /// with a fact (D11): after a call of an `@Asserts` function, what its first argument gives
+    /// when true, or that it is not `null`; for a call of a `@TrueForNull` function, that its
+    /// first argument is not `null` when the call is false. The compiler knows no function by
+    /// its name for this.
+    pub(super) fn learn_from_fact_call(&mut self, path: &DeclarationPath, call: ExpressionId) {
+        if self.fact_functions.is_empty() {
+            return;
+        }
+        let Some(annotations) = self.fact_functions.get(path).copied() else {
+            return;
+        };
+        let ExpressionKind::Call(built) = self.builder.kind(call) else {
+            return;
+        };
+        // The first argument: after the context, the receiver of an extension.
+        let index = usize::from(built.has_context);
+        let (Some(Argument::Written(argument)), Some((_, parameter))) =
+            (built.arguments.get(index), built.parameters.get(index))
+        else {
+            return;
+        };
+        let (argument, is_condition) = (*argument, *parameter == Type::Bool);
+        if annotations.asserts {
+            if is_condition {
+                let implications = self.builder.flow.take_condition(argument);
+                self.builder.flow.assume(&implications.when_true);
+            } else {
+                let proved = self.non_null_facts(argument);
+                self.builder.flow.assume(&proved);
+            }
+        }
+        if annotations.true_for_null {
+            let when_false = self.non_null_facts(argument);
+            self.builder.flow.set_condition(
+                call,
+                Implications {
+                    when_true: FactList::default(),
+                    when_false,
+                },
+            );
+        }
+    }
+
     /// The stable path the place node `id` reads (D1): a binding, a top-level value, or a
     /// `val` field of a stable path, reached through the references, boxes and shares around
     /// it and, inside a safe navigation (`in_chain`), through the payloads its `?.` opened.

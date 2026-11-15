@@ -663,6 +663,7 @@ impl TypeChecker {
                 } else {
                     None
                 };
+                let fact_path = (!self.fact_functions.is_empty()).then(|| path.clone());
                 let callee = if let Some(builtin) = intrinsic {
                     Callee::Builtin(builtin)
                 } else if self.is_external(&path) {
@@ -688,6 +689,11 @@ impl TypeChecker {
                 };
                 self.builder
                     .replace(callee_node, ExpressionKind::Call(call), ret, span);
+                // A call of an `@Asserts` or `@TrueForNull` function gives facts about its
+                // first argument (D11 of `smart-casts`).
+                if let Some(path) = fact_path {
+                    self.learn_from_fact_call(&path, callee_node);
+                }
                 callee_node
             }
             ExpressionKind::VariantConstructor {

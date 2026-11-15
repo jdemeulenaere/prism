@@ -1,0 +1,7 @@
+// expect: ok
+// library: lib
+import /prism/test
+
+fun f(s: String?): Int = if (isNullOrEmpty(s)) 0 else s.length
+
+fun g(s: String?): Int = if (!isNullOrEmpty(s)) s.length else 0

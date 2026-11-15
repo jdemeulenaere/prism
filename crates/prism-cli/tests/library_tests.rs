@@ -886,3 +886,44 @@ fn list_of_is_written_in_prism() {
         .iter()
         .all(|intrinsic| intrinsic.name != "listOf"));
 }
+
+/// standard-library: "Misused fact annotations in the library". Each of the four is `E4029`,
+/// naming the rule it breaks.
+#[test]
+fn misused_fact_annotations_in_the_library() {
+    let library = Library::with_modules(vec![(
+        "prism/test".to_string(),
+        "package prism\n\n\
+         @Asserts public fun a(n: Int): Unit {}\n\
+         @Asserts public fun b(): Unit {}\n\
+         @TrueForNull public fun c(s: &String?): Int = 1\n\
+         @TrueForNull public fun d(s: String): Boolean = true\n\
+         @Asserts public fun fine(value: Boolean): Unit {}\n\
+         @Asserts public fun <T> present(value: &T?): Unit {}\n\
+         @TrueForNull public fun empty(s: &String?): Boolean = true\n"
+            .to_string(),
+    )]);
+    let error = prism_cli::check_library(&library).expect_err("four annotations are misused");
+    let rendered = error.render();
+    assert_eq!(rendered.matches("error[E4029]").count(), 4, "{}", rendered);
+    assert_eq!(
+        rendered
+            .matches("'@Asserts' applies only to a function whose first parameter is a 'Boolean', a nullable ('T?') or a reference to one ('&T?')")
+            .count(),
+        2,
+        "{}",
+        rendered
+    );
+    assert!(
+        rendered.contains("'@TrueForNull' applies only to a function that returns 'Boolean'"),
+        "{}",
+        rendered
+    );
+    assert!(
+        rendered.contains(
+            "'@TrueForNull' applies only to a function whose first parameter is a nullable ('T?') or a reference to one ('&T?')"
+        ),
+        "{}",
+        rendered
+    );
+}

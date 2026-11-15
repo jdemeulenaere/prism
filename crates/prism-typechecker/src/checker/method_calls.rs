@@ -876,12 +876,16 @@ impl TypeChecker {
                         });
                     }
                 }
+                let mut fact_path = None;
                 let callee = match extension.builtin {
                     Some(builtin) => Callee::Builtin(builtin),
                     None => {
                         let path = extension.path(member);
                         if self.drives_composition.contains(&path) {
                             self.reject_driving_call(&path, span);
+                        }
+                        if !self.fact_functions.is_empty() {
+                            fact_path = Some(path.clone());
                         }
                         Callee::Function(path)
                     }
@@ -910,7 +914,13 @@ impl TypeChecker {
                     operator: None,
                     keeps: Vec::new(),
                 };
-                self.add(ExpressionKind::Call(call), ret, span)
+                let call = self.add(ExpressionKind::Call(call), ret, span);
+                // An annotated extension gives facts about its receiver (D11 of
+                // `smart-casts`).
+                if let Some(path) = fact_path {
+                    self.learn_from_fact_call(&path, call);
+                }
+                call
             }
         }
     }
