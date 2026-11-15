@@ -57,7 +57,7 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 9. Final checks
 
-- [ ] 9.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, read the `test result:` lines, and run `openspec validate uniform-words --strict`.
+- [x] 9.1 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, read the `test result:` lines, and run `openspec validate uniform-words --strict`.
 
 ## Workflow follow-up
 

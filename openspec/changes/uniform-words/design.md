@@ -476,6 +476,12 @@ What the implementation settled that the decisions left open, where it differs f
 - **Cached and fresh units agree.** Besides "A cached unit gets its id like a fresh one", every executable fixture of this packet runs twice, cold and from the cache (`fixture_tests` compares the two runs' output and status, and requires that the warm run writes no entry): the words, boxes, tests and casts of its 26 executable fixtures come out of cached code as out of fresh code.
 - The watch fixtures gained two forms beside the three scenarios: a safe cast of an object of a changed type (`null`, and the clone it was given is released), and a box and an immediate made before a reload, which the new code tests, unboxes and compares (the runtime's descriptors do not change with a reload).
 
+**Group 9, the final checks** (2026-11-15, on `main` at `3a0c43ea`, which holds `packages-and-imports` up to "the index entry and watched packages" and `smart-casts` up to "timing").
+
+- `cargo test --workspace`: 106 result lines, all `ok`, 5,023 tests passed, none failed. `cargo clippy --workspace --all-targets -- -D warnings` is clean, `bash .github/scripts/check-examples.sh` prints `examples: ok`, and this change and `numeric-tower` validate with `--strict`.
+- `cargo fmt --all -- --check` reports three files, none of this change's: `crates/prism-abi/tests/abi_scenario_tests.rs` (lines of `smart-casts`), `crates/prism-typechecker/src/checker/imports.rs` and `checker/smart_casts.rs`. They are left to their owners.
+- `word_timing` once more on the final code (release; load average 12 to 14 from other work, 91% of the CPU idle): a tag, a checked untag and the drop 0.05 ns (best runs 0.05); a box, a checked unbox and the release 3.39 ns (best runs 3.16); a word cloned and dropped 0.25 ns holding a `Char` and 0.75 ns holding a box; `==` on two boxed words 1.71 ns; `is` on a boxed word 0.26 ns. The figures of group 5 stand.
+
 ## Landing orders: this packet and `numeric-tower`
 
 The two packets meet at D3's table and at the four rows below. Whichever lands second does the edits; the first task of this packet does them on its own delta if `numeric-tower` is already in, and otherwise adds a "Baseline update" note with this list to `openspec/changes/numeric-tower/design.md`.
