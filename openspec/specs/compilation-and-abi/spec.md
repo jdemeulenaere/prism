@@ -277,6 +277,10 @@ Each exported generic struct or enum, and each reference to a nominal type in an
 - **WHEN** in that workspace `app/d.prism` is added, declaring `package fun unused(): Int = 0`
 - **THEN** the next `prism check --explain-cache app/main.prism` reuses every file, and does not list `app/d.prism`
 
+#### Scenario: Edits to the files of a package re-check the files whose names moved
+- **WHEN** `app/main.prism` prints `label()`, which `app/a.prism` declares, and `show().length`, where `app/user.prism` declares `import shop.*` and `package fun show(): String = first().describe()` over `shop`'s `first(): Order` and `Order.describe()`, and a Rust test of `cache_tests.rs` follows each of these edits by `prism check --explain-cache app/main.prism` and a run: `label` moves to `app/b.prism`; `app/a.prism`, now only outlined, gains, renames and loses a declaration nothing mentions; it declares `package fun Order.describe()`, then makes it private; `app/c.prism` is created declaring `package fun println(n: Int)`, then deleted
+- **THEN** the move re-checks `app/b.prism` and `app/main.prism` alone; the three edits of the outlined file re-check nothing; the extension re-checks `app/a.prism` and `app/user.prism`, and the program prints its result; hiding it re-checks nothing, the verdicts of before being found again; the new `println` re-checks `app/c.prism` and `app/main.prism`, whose lines it then prints; and deleting it re-checks nothing
+
 ### Requirement: Reachable Type Changes Re-Check Importers
 A change to a struct or enum MUST re-check every file whose direct import's ABI records that type, as a symbol or as a reachable definition, through the ABI-hash keys of the build cache, and no other file because of it.
 

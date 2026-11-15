@@ -2645,6 +2645,124 @@ fn an_unchanged_program_reads_one_entry_per_file() {
     );
 }
 
+/// compilation-and-abi: "Edits to the files of a package re-check the files whose names
+/// moved": a sequence of edits to the files of a package, each followed by a check that says
+/// what it re-checked and a run that says which declaration the program reached. A stale key
+/// would show as a file reused that should have been checked, and as the output of old code.
+#[test]
+fn edits_to_the_files_of_a_package_re_check_the_files_whose_names_moved() {
+    let workspace = Workspace::new(
+        "package_edits",
+        &[
+            (
+                "shop/models.prism",
+                "package shop\n\npublic struct Order { val price: Int }\n\
+                 public fun first(): Order = Order(5)\n\
+                 public fun Order.describe(): String = \"order\"\n",
+            ),
+            ("app/a.prism", "package app\n\npackage fun label(): Int = 1\n"),
+            ("app/b.prism", "package app\n\npackage fun other(): Int = 0\n"),
+            (
+                "app/user.prism",
+                "package app\n\nimport shop.*\n\npackage fun show(): String = first().describe()\n",
+            ),
+            (
+                "app/main.prism",
+                "package app\n\nfun main() {\n    println(label())\n    println(show().length)\n}\n",
+            ),
+        ],
+    );
+    // What the next check re-checks, sorted, and what the program then prints.
+    let step = |what: &str| {
+        let mut checked: Vec<String> = workspace
+            .explain("app/main.prism")
+            .into_iter()
+            .filter_map(|line| line.strip_prefix("checked ").map(str::to_string))
+            .collect();
+        checked.sort();
+        let output = workspace.run(&["run", "app/main.prism"]);
+        assert_success(&output);
+        let printed = String::from_utf8_lossy(&output.stdout).to_string();
+        (checked, printed, what.to_string())
+    };
+    let expect =
+        |(checked, printed, what): (Vec<String>, String, String), files: &[&str], output: &str| {
+            assert_eq!(checked, lines(files), "{}", what);
+            assert_eq!(printed, output, "{}", what);
+        };
+    expect(
+        step("the first check"),
+        &[
+            "app/a.prism",
+            "app/main.prism",
+            "app/user.prism",
+            "shop/models.prism",
+        ],
+        "1\n5\n",
+    );
+
+    // A declaration moves between two files of the package.
+    workspace.write(
+        "app/a.prism",
+        "package app\n\npackage fun unused(): Int = 1\n",
+    );
+    workspace.write(
+        "app/b.prism",
+        "package app\n\npackage fun other(): Int = 0\npackage fun label(): Int = 11\n",
+    );
+    expect(
+        step("label moved from a to b"),
+        &["app/b.prism", "app/main.prism"],
+        "11\n5\n",
+    );
+
+    // A file the program only outlines gains, renames and loses a declaration nothing mentions.
+    for (what, extra) in [
+        ("added", "package fun extra(): Int = 2\n"),
+        ("renamed", "package fun renamed(): Int = 2\n"),
+        ("removed", ""),
+    ] {
+        workspace.write(
+            "app/a.prism",
+            &format!("package app\n\npackage fun unused(): Int = 1\n{}", extra),
+        );
+        expect(step(what), &[], "11\n5\n");
+    }
+
+    // It declares an extension that another file calls on a value whose type it never names:
+    // the package's comes before the star import's.
+    workspace.write(
+        "app/a.prism",
+        "package app\n\nimport shop.Order\n\npackage fun unused(): Int = 1\n\
+         package fun Order.describe(): String = \"mine\"\n",
+    );
+    expect(
+        step("an extension in the package"),
+        &["app/a.prism", "app/user.prism"],
+        "11\n4\n",
+    );
+    // Private, it is the file's alone: the verdicts of before are found again.
+    workspace.write(
+        "app/a.prism",
+        "package app\n\nimport shop.Order\n\npackage fun unused(): Int = 1\n\
+         fun Order.describe(): String = \"mine\"\n",
+    );
+    expect(step("the extension made private"), &[], "11\n5\n");
+
+    // A file is created declaring a name the default imports gave, then deleted.
+    workspace.write(
+        "app/c.prism",
+        "package app\n\npackage fun println(n: Int) {\n    print(n + 100)\n    print(\"\\n\")\n}\n",
+    );
+    expect(
+        step("println declared in the package"),
+        &["app/c.prism", "app/main.prism"],
+        "111\n105\n",
+    );
+    fs::remove_file(workspace.root.join("app/c.prism")).unwrap();
+    expect(step("the file deleted"), &[], "11\n5\n");
+}
+
 // --- Package indexes (packages-and-imports, D5)
 
 /// A workspace whose entry file's package has 50 other files, none of whose names it mentions.
