@@ -190,6 +190,12 @@ pub fn mentions_of(tokens: &[Token]) -> Vec<String> {
             TokenKind::Ident(name) | TokenKind::TemplateName(name) => {
                 names.insert(name);
             }
+            // `!is` is one token, and where an operand starts it is `!` before the name
+            // `is` (D8 of `uniform-words`): it may mention both.
+            TokenKind::NotIs => {
+                names.insert("is");
+                groups[implied_group(&TokenKind::Bang)] = true;
+            }
             other => groups[implied_group(other)] = true,
         }
     }
@@ -356,12 +362,23 @@ impl Scanner<'_> {
         }
     }
 
+    /// Whether the token at `at` can be the last of an expression, a type or a declaration
+    /// ([`can_end`]). A `!is` can when an operand starts there, since it is then `!` before
+    /// the name `is`, which the parser splits it into (D8 of `uniform-words`); after an
+    /// operand it is the infix test, which a type follows.
+    fn can_end_at(&self, at: usize) -> bool {
+        match self.kind(at) {
+            TokenKind::NotIs => at == 0 || !can_end(self.kind(at - 1)),
+            kind => can_end(kind),
+        }
+    }
+
     /// Whether the declaration being skipped ends before the token at `at`, which is at depth
     /// 0: it follows a token that can end the declaration and starts another one, on a new line
     /// or with a keyword no expression holds; or it starts a line no expression continues on,
     /// which the next declaration then reports.
     fn ends_before(&self, at: usize) -> bool {
-        if at == 0 || !can_end(self.kind(at - 1)) {
+        if at == 0 || !self.can_end_at(at - 1) {
             return false;
         }
         if !self.starts_declaration(at) {

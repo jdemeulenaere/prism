@@ -241,12 +241,15 @@ impl Parser {
         }
     }
 
-    /// Consumes a prefix `&`, splitting `&&` into two borrows.
+    /// Consumes a prefix `&`, splitting `&&` into two borrows, or a prefix `!`, splitting a
+    /// `!is` that starts an operand into the negation and the name `is`.
     fn bump_amp(&mut self) -> Token {
-        if self.peek_kind() == &TokenKind::AmpAmp {
-            self.split_token(TokenKind::Amp, TokenKind::Amp)
-        } else {
-            self.bump()
+        match self.peek_kind() {
+            TokenKind::AmpAmp => self.split_token(TokenKind::Amp, TokenKind::Amp),
+            TokenKind::NotIs => {
+                self.split_token(TokenKind::Bang, TokenKind::Ident("is".to_string()))
+            }
+            _ => self.bump(),
         }
     }
 
@@ -2701,10 +2704,13 @@ impl Parser {
 
             TokenKind::TemplateStart => self.parse_template(),
 
-            // Unary operators
-            TokenKind::Minus | TokenKind::Bang | TokenKind::Amp | TokenKind::AmpAmp => {
-                self.parse_unary()
-            }
+            // Unary operators. A `!is` where an operand starts is `!` before the name `is`:
+            // the two are one token only as an infix operator (D8 of `uniform-words`).
+            TokenKind::Minus
+            | TokenKind::Bang
+            | TokenKind::Amp
+            | TokenKind::AmpAmp
+            | TokenKind::NotIs => self.parse_unary(),
 
             // Prefix increment and decrement: `++x`, `--x` (D10 of `kotlin-spellings`).
             TokenKind::PlusPlus | TokenKind::MinusMinus => self.parse_prefix_increment(),
@@ -2975,6 +2981,7 @@ impl Parser {
                 | TokenKind::Compose
                 | TokenKind::Minus
                 | TokenKind::Bang
+                | TokenKind::NotIs
                 | TokenKind::Amp
                 | TokenKind::AmpAmp
                 | TokenKind::Star

@@ -3359,3 +3359,38 @@ fn a_line_that_starts_with_as() {
     let statements = block_stmts("fun f(x: Int) {\n    val a = x\n    is(1)\n}");
     assert_eq!(statements.len(), 2);
 }
+
+/// syntax: "A negation of a value named is": `!is` is one token only as an infix operator;
+/// where an operand starts, it is `!` before the name `is`, as before type tests existed.
+#[test]
+fn a_negation_of_a_value_named_is() {
+    let body = expr_body("fun f(is: Boolean, x: Any): Boolean = !is || x !is Double");
+    let (op, left, right) = binary(&body);
+    assert_eq!(op, BinaryOp::Or);
+    let ExprKind::Unary { op, expr } = &left.kind else {
+        panic!("expected a negation, got {:?}", left.kind);
+    };
+    assert_eq!((*op, ident(expr)), (UnaryOp::Not, "is"));
+    // The negation covers the two characters of `!` and the name after it.
+    assert_eq!(
+        (left.span.start, left.span.end, expr.span.start),
+        (38, 41, 39)
+    );
+    assert!(matches!(
+        &right.kind,
+        ExprKind::TypeTest { negated: true, expr, .. } if ident(expr) == "x"
+    ));
+    // The name is an operand like any other: a callee, a receiver, an argument.
+    let call = expr_body("fun g(is: () -> Boolean): Boolean = !is()");
+    assert!(matches!(
+        &call.kind,
+        ExprKind::Unary { op: UnaryOp::Not, expr } if matches!(&expr.kind, ExprKind::Call { .. })
+    ));
+    let returned = block_stmts("fun h(is: Boolean): Boolean { return !is }");
+    assert_eq!(returned.len(), 1);
+    // The file's mentions hold the name, which resolving an imported `is` needs.
+    let source = "fun f(): Boolean = !is\n";
+    let outlined = prism_parser::parse_source_with_outline(source).expect("it parses");
+    assert!(outlined.mentions.contains(&"is".to_string()));
+    assert!(outlined.mentions.contains(&"not".to_string()));
+}

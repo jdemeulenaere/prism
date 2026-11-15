@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/core
+
+// `!is` is one token only as an infix operator. Where an operand starts it is `!` before the
+// name `is`, as it was before type tests existed.
+fun f(is: Boolean, x: Any): Boolean = !is || x !is Double
+
+fun negate(is: Boolean): Boolean = !is
+
+fun main() {
+    println(f(true, 1.5))
+    println(f(true, 'c'))
+    println(negate(false))
+    val is = false
+    if (!is) {
+        println("not")
+    }
+    val both = listOf(!is, !is)
+    println(both[1])
+}
