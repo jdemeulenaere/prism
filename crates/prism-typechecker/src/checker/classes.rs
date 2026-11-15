@@ -301,7 +301,7 @@ impl TypeChecker {
             // They are resolved as overloads, among the class's constructors (D9 and D12).
             self.invalid_class(
                 format!(
-                    "class '{}': secondary constructors are not supported until functions can be overloaded",
+                    "class '{}': secondary constructors are not supported yet",
                     class.name
                 ),
                 Some("give the primary constructor default values, or declare a function that constructs the object".to_string()),
