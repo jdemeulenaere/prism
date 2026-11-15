@@ -1,0 +1,7 @@
+// expect: E4044
+interface Listener { fun onEvent(id: Int): Int }
+open class Base(val n: Int)
+fun main() {
+    val l = object : Listener, Base(1) { val seen: Int = 0; override fun onEvent(id: Int): Int = id }
+    val o = object { val x: Int = 1 }
+}

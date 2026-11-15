@@ -218,6 +218,7 @@ impl TypeChecker {
                     }
                 }
                 Declaration::Class(c) => self.class_items(c, &mut file.items, &mut items),
+                Declaration::Interface(_) => {}
                 // A getter is a function item; an intrinsic property has no code: its reads
                 // are lowered where they are.
                 Declaration::ExtensionProperty(p) => {

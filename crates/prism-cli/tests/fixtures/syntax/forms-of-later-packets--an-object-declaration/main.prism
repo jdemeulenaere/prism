@@ -1,2 +1,2 @@
 // expect: E2001
-open class A
+object Registry

@@ -917,6 +917,7 @@ fn visibility_prefix(visibility: Visibility) -> &'static str {
         Visibility::Package => "package ",
         Visibility::Internal => "internal ",
         Visibility::Public => "public ",
+        Visibility::Protected => "protected ",
     }
 }
 

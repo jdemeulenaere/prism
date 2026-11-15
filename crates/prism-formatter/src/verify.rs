@@ -151,6 +151,14 @@ fn erase_declaration(declaration: &mut Declaration) {
             erase_expression(&mut variable.initializer);
         }
         Declaration::Class(class) => erase_class(class),
+        Declaration::Interface(interface) => {
+            erase(&mut interface.span);
+            erase(&mut interface.name_span);
+            erase_annotations(&mut interface.annotations);
+            erase_type_parameters(&mut interface.type_parameters);
+            erase_supertypes(&mut interface.supertypes);
+            erase_members(&mut interface.members);
+        }
         Declaration::ExtensionProperty(property) => {
             erase(&mut property.span);
             if let Some(library) = &mut property.library {
@@ -200,6 +208,17 @@ fn erase_parameter(parameter: &mut Param) {
 }
 
 /// Erases the spans of a class, of its members and of the classes nested in it.
+fn erase_supertypes(supertypes: &mut [Supertype]) {
+    for supertype in supertypes {
+        erase(&mut supertype.span);
+        erase_type(&mut supertype.ty);
+        for argument in supertype.arguments.iter_mut().flatten() {
+            erase(&mut argument.span);
+            erase_expression(&mut argument.value);
+        }
+    }
+}
+
 fn erase_class(class: &mut ClassDecl) {
     erase(&mut class.span);
     erase(&mut class.name_span);
@@ -211,7 +230,12 @@ fn erase_class(class: &mut ClassDecl) {
             erase_parameter(&mut parameter.param);
         }
     }
-    for member in &mut class.members {
+    erase_supertypes(&mut class.supertypes);
+    erase_members(&mut class.members);
+}
+
+fn erase_members(members: &mut [ClassMember]) {
+    for member in members {
         match member {
             ClassMember::Property(property) => {
                 erase(&mut property.span);
@@ -398,6 +422,16 @@ fn erase_expression(expression: &mut Expr) {
         | ExprKind::This
         | ExprKind::Break
         | ExprKind::Continue => {}
+        ExprKind::Super { qualifier } => {
+            if let Some((_, span)) = qualifier {
+                erase(span);
+            }
+        }
+        ExprKind::Object(object) => {
+            erase(&mut object.object_span);
+            erase_supertypes(&mut object.supertypes);
+            erase_members(&mut object.members);
+        }
         ExprKind::Binary { left, right, .. } => {
             erase_expression(left);
             erase_expression(right);

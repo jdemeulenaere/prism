@@ -334,6 +334,15 @@ pub enum ExprKind {
     Ident(String),
     /// `this`: the receiver inside an extension function.
     This,
+    /// `super` or `super<Name>`, only as the target of a member access in the body of a class,
+    /// an interface or an object expression (D1 of `interfaces-and-inheritance`): the member
+    /// the class inherits, called without dispatch.
+    Super {
+        /// The supertype written in angle brackets, with its span.
+        qualifier: Option<(String, Span)>,
+    },
+    /// `object : Supertypes { members }` (D18 of `interfaces-and-inheritance`).
+    Object(Box<crate::class::ObjectExpr>),
     Binary {
         op: BinaryOp,
         left: Box<Expr>,
@@ -533,6 +542,11 @@ impl fmt::Display for Expr {
             ExprKind::Literal(Literal::Null) => write!(f, "null"),
             ExprKind::Ident(id) => write!(f, "{}", id),
             ExprKind::This => write!(f, "this"),
+            ExprKind::Super { qualifier: None } => write!(f, "super"),
+            ExprKind::Super {
+                qualifier: Some((name, _)),
+            } => write!(f, "super<{}>", name),
+            ExprKind::Object(_) => write!(f, "object {{ ... }}"),
             ExprKind::Binary { op, left, right } => {
                 write!(f, "({} {} {})", left, op.as_str(), right)
             }

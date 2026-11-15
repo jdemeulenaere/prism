@@ -282,11 +282,15 @@ fn identity_operators_parse() {
 fn class_forms_of_later_packets_are_rejected() {
     for (source, named) in [
         ("class Box<T>(val value: T)", "Type parameters on a class"),
-        ("class Vm : ViewModel()", "Supertypes"),
+        ("interface Source<out T>", "Variance"),
         ("data class P(val x: Int)", "'data' classes"),
-        ("open class A", "'open' classes"),
-        ("class B { override fun f() { } }", "'override'"),
+        ("sealed interface Expr", "'sealed' classes and interfaces"),
         ("class C { companion object { } }", "'companion object'"),
+        ("object Registry", "'object' declarations"),
+        (
+            "class F(l: Listener) : Listener by l",
+            "Delegation to an object ('by')",
+        ),
         ("class D { val x by lazy { 1 } }", "'by'"),
         (
             "class E { fun Int.twice(): Int = this * 2 }",

@@ -1,0 +1,3 @@
+// expect: E2001
+interface Listener
+class F(l: Listener) : Listener by l

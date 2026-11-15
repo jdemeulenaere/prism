@@ -1,0 +1,8 @@
+// expect: E4044
+open class ViewModel
+open class Exception(val message: String)
+interface Listener
+interface Source<T>
+interface ChatRepository
+class ChatViewModel(private val repository: ChatRepository) : ViewModel(), Listener, Source<Int>
+class ParseException(message: String, val position: Int) : Exception(message)

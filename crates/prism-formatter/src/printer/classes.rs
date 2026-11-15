@@ -15,11 +15,35 @@ fn written_visibility(visibility: Option<Visibility>) -> Document {
     }
 }
 
+/// A visibility and the inheritance modifiers in the order they are written, each with its
+/// space (the `formatting` spec, "Inheritance Modifiers Are Printed as Written").
+fn written_modifiers(visibility: Option<Visibility>, modifiers: &Modifiers) -> Document {
+    let mut written = String::new();
+    for (index, word) in modifiers.written().enumerate() {
+        if index == usize::from(modifiers.before_visibility) {
+            if let Some(visibility) = visibility {
+                written.push_str(&format!("{} ", visibility));
+            }
+        }
+        written.push_str(word);
+        written.push(' ');
+    }
+    if usize::from(modifiers.before_visibility) >= modifiers.written().count() {
+        if let Some(visibility) = visibility {
+            written.push_str(&format!("{} ", visibility));
+        }
+    }
+    text(written)
+}
+
 impl<'a> Printer<'a> {
     /// A class: its header, then its body when one is written.
     pub(crate) fn class(&mut self, class: &ClassDecl) -> Document {
         let mut parts = vec![
-            written_visibility(class.visibility_written.then_some(class.visibility)),
+            written_modifiers(
+                class.visibility_written.then_some(class.visibility),
+                &class.modifiers,
+            ),
             text(format!("class {}", class.name)),
         ];
         if let Some(constructor) = &class.constructor {
@@ -40,19 +64,99 @@ impl<'a> Printer<'a> {
                 },
             ));
         }
+        parts.push(self.supertype_list(&class.supertypes));
         if class.has_body {
             parts.push(text(" "));
-            let close = class.span.end - 1;
-            let members = self.vertical_list(
-                &class.members,
-                ClassMember::span,
-                |printer, member| printer.class_member(member),
-                close,
-                |_| BlankLine::AsWritten,
-            );
-            parts.push(self.braced(members));
+            parts.push(self.class_member_body(&class.members, class.span.end - 1));
         }
         concat(parts)
+    }
+
+    /// The braced members of a class, an interface or an object expression body, whose
+    /// closing brace is at `close`.
+    fn class_member_body(&mut self, members: &[ClassMember], close: usize) -> Document {
+        let members = self.vertical_list(
+            members,
+            ClassMember::span,
+            |printer, member| printer.class_member(member),
+            close,
+            |_| BlankLine::AsWritten,
+        );
+        self.braced(members)
+    }
+
+    /// ` : A(), B` after a header, or nothing (the `formatting` spec, "Supertype Lists Are
+    /// Printed"): a list that does not fit breaks after its commas, and a break written after
+    /// a comma is kept.
+    fn supertype_list(&mut self, supertypes: &[Supertype]) -> Document {
+        if supertypes.is_empty() {
+            return Document::Empty;
+        }
+        let mut items = vec![text(" : ")];
+        let mut rest = Vec::new();
+        for (index, supertype) in supertypes.iter().enumerate() {
+            let entry = self.supertype(supertype);
+            if index == 0 {
+                items.push(entry);
+                continue;
+            }
+            rest.push(text(","));
+            rest.push(if self.breaks_before(supertype.ty.span.start) {
+                hard_line()
+            } else {
+                line()
+            });
+            rest.push(entry);
+        }
+        items.push(indent(concat(rest)));
+        group(concat(items))
+    }
+
+    /// One supertype: its type, and its constructor's arguments when written.
+    fn supertype(&mut self, supertype: &Supertype) -> Document {
+        let ty = self.ty(&supertype.ty);
+        let Some(arguments) = &supertype.arguments else {
+            return ty;
+        };
+        let call = Expr::new(
+            ExprKind::Call {
+                callee: Box::new(Expr::new(ExprKind::Ident(String::new()), supertype.ty.span)),
+                type_arguments: Vec::new(),
+                args: arguments.clone(),
+            },
+            supertype.span,
+        );
+        concat(vec![ty, self.call_suffix(&call)])
+    }
+
+    /// An interface (the `formatting` spec, "Interfaces Are Printed").
+    pub(crate) fn interface(&mut self, interface: &InterfaceDecl) -> Document {
+        let mut parts = vec![
+            written_visibility(interface.visibility_written.then_some(interface.visibility)),
+            text(if interface.is_fun {
+                "fun interface "
+            } else {
+                "interface "
+            }),
+            text(interface.name.clone()),
+            self.type_parameters(&interface.type_parameters),
+            self.supertype_list(&interface.supertypes),
+        ];
+        if interface.has_body {
+            parts.push(text(" "));
+            parts.push(self.class_member_body(&interface.members, interface.span.end - 1));
+        }
+        concat(parts)
+    }
+
+    /// An object expression: `object`, its supertypes and its body.
+    pub(crate) fn object_expression(&mut self, object: &ObjectExpr, span: Span) -> Document {
+        concat(vec![
+            text("object"),
+            self.supertype_list(&object.supertypes),
+            text(" "),
+            self.class_member_body(&object.members, span.end - 1),
+        ])
     }
 
     /// A parameter of a primary constructor, with its visibility and `val` or `var` as
@@ -67,7 +171,7 @@ impl<'a> Printer<'a> {
         plain.annotations.clear();
         concat(vec![
             text(annotations),
-            written_visibility(property.visibility),
+            written_modifiers(property.visibility, &parameter.modifiers),
             text(if property.is_var { "var " } else { "val " }),
             self.parameter(&plain),
         ])
@@ -107,8 +211,10 @@ impl<'a> Printer<'a> {
                 if spells_composable(annotations) {
                     function.is_compose = false;
                 }
-                let visibility =
-                    written_visibility(member.visibility_written.then_some(function.visibility));
+                let visibility = written_modifiers(
+                    member.visibility_written.then_some(function.visibility),
+                    &member.modifiers,
+                );
                 self.function_after_visibility(&function, visibility)
             }
             ClassMember::Constructor(constructor) => self.secondary_constructor(constructor),
@@ -174,7 +280,7 @@ impl<'a> Printer<'a> {
     /// An accessor after an initializer starts the next line; a setter always does.
     fn member_property(&mut self, property: &PropertyDecl) -> Document {
         let mut parts = vec![
-            written_visibility(property.visibility),
+            written_modifiers(property.visibility, &property.modifiers),
             text(format!(
                 "{} {}",
                 if property.is_var { "var" } else { "val" },

@@ -498,6 +498,14 @@ impl TypeChecker {
     // Also ownership: blocks, branches and returned values take the consuming mode.
     fn infer_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ExpressionId {
         match &expr.kind {
+            ExprKind::Super { .. } | ExprKind::Object(_) => {
+                self.errors.push(TypeError::InvalidClassDeclaration {
+                    message: "interfaces and supertypes are not checked yet".to_string(),
+                    help: None,
+                    span: expr.span,
+                });
+                self.error_node(Vec::new(), expr.span)
+            }
             // An integer literal takes its type from its value and what is expected (D3 of
             // `numeric-tower`).
             ExprKind::Literal(Literal::Int(value)) => {

@@ -108,6 +108,12 @@ pub struct Parser {
     split_log: Vec<(usize, Token)>,
     /// Every annotation taken so far, in source order ([`SourceFile::annotation_uses`]).
     annotation_uses: Vec<AnnotationUse>,
+    /// How many bodies of classes, interfaces and object expressions enclose the cursor:
+    /// `super` is a word inside one (D1 of `interfaces-and-inheritance`).
+    class_body_depth: usize,
+    /// Whether the function being parsed is a member, which may have no body: an abstract
+    /// member.
+    member_body_optional: bool,
 }
 
 /// A file's header ([`Parser::parse_header`]).
@@ -136,6 +142,8 @@ impl Parser {
             speculating: false,
             split_log: Vec::new(),
             annotation_uses: Vec::new(),
+            class_body_depth: 0,
+            member_body_optional: false,
         }
     }
 
@@ -532,6 +540,7 @@ impl Parser {
                 Declaration::Var(v) => v.span = start.merge(v.span),
                 Declaration::ExtensionProperty(p) => p.span = start.merge(p.span),
                 Declaration::Class(c) => c.span = start.merge(c.span),
+                Declaration::Interface(i) => i.span = start.merge(i.span),
             }
         }
         *declaration.annotations_mut() = annotations;
@@ -733,15 +742,42 @@ impl Parser {
                 self.peek().span,
             ));
         }
-        if self.at_class_word() {
+        let visibility_written = self.cursor != unmarked;
+        let modifiers_start = self.peek().span;
+        let modifiers = self.parse_declaration_modifiers()?;
+        if self.at_unsupported_class_modifier() {
+            return Err(self
+                .unsupported_class_modifier()
+                .expect("an unsupported modifier is at the cursor"));
+        }
+        if self.at_class_word() || self.at_interface_declaration() || !modifiers.is_empty() {
             if let Some(context) = &context {
                 return Err(ParseError::new(
                     "A context parameter applies to a function declaration, as in 'context(scope: RowScope) fun Modifier.weight()'",
                     context.span,
                 ));
             }
-            let class = self.parse_class(visibility, self.cursor != unmarked, None, start_span)?;
+        }
+        if self.at_interface_declaration() {
+            if !modifiers.is_empty() {
+                return Err(ParseError::new(
+                    "An interface is always open, and abstract: write 'interface Name' without 'open' or 'abstract'",
+                    modifiers_start,
+                ));
+            }
+            let interface = self.parse_interface(visibility, visibility_written, start_span)?;
+            return Ok(Declaration::Interface(interface));
+        }
+        if self.at_class_word() {
+            let class =
+                self.parse_class(visibility, visibility_written, modifiers, None, start_span)?;
             return Ok(Declaration::Class(class));
+        }
+        if !modifiers.is_empty() {
+            return Err(ParseError::new(
+                "'open' and 'abstract' mark a class at the top level, as in 'open class Base'; a function or a value has no subclass",
+                modifiers_start,
+            ));
         }
 
         // `const val` (D9 of `kotlin-spellings`): `const` after the visibility and directly
@@ -1058,7 +1094,7 @@ impl Parser {
                     self.peek().span,
                 ));
             }
-            None if !has_body => {
+            None if !has_body && !self.member_body_optional => {
                 return Err(ParseError::new(
                     format!(
                         "A function needs a body: write '= expression' or '{{ ... }}' after the signature of '{}'",
@@ -1780,6 +1816,9 @@ impl Parser {
                             | "operator"
                             | "consuming"
                             | "class"
+                            | "interface"
+                            | "open"
+                            | "abstract"
                             | INTERNAL
                     ),
                     _ => false,
@@ -2707,6 +2746,17 @@ impl Parser {
     // `parse_infix`, so they only dispatch: each construct gets its own method
     // and its temporaries stay out of the recursive frames.
     fn parse_prefix(&mut self) -> Result<Expr, ParseError> {
+        // `object :` or `object {` starts an object expression, and `super.` or `super<` a
+        // super expression in a class body (D1 of `interfaces-and-inheritance`); both words
+        // are names everywhere else.
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == classes::OBJECT)
+            && matches!(self.peek_ahead(1), TokenKind::Colon | TokenKind::LBrace)
+        {
+            return self.parse_object_expression();
+        }
+        if self.at_super_expression() {
+            return self.parse_super();
+        }
         match self.peek_kind() {
             TokenKind::Int(_)
             | TokenKind::Long(_)

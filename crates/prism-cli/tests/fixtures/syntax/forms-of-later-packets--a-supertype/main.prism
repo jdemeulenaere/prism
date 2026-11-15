@@ -1,2 +1,0 @@
-// expect: E2001
-class Vm : ViewModel()

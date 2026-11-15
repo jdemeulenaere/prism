@@ -1,0 +1,8 @@
+interface PostsRepository {
+    fun loadPosts(): Int
+    val size: Int get() = 0
+}
+
+fun interface Transform<T> : Named {
+    fun apply(value: T): T
+}

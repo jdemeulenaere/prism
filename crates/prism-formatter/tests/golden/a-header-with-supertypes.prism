@@ -1,0 +1,3 @@
+class ChatViewModel( private val repository:ChatRepository ):ViewModel( ),Listener
+
+class ParseException(message: String, val position: Int): Exception( message )

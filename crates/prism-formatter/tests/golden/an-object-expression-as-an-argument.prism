@@ -1,0 +1,3 @@
+fun f() {
+    button.listener=object:Listener{override fun fire( ):Int=super< Listener >.fire( )+1}
+}

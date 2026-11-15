@@ -3,7 +3,9 @@
 //!
 //! `class`, `init`, `constructor`, `get`, `set` and `field` are no keywords: each is read as
 //! its construct only where a declaration, a member or an accessor may start, and is an
-//! identifier everywhere else.
+//! identifier everywhere else. So are the words of inheritance (D1 of
+//! `interfaces-and-inheritance`): `interface`, `open`, `abstract`, `override`, `final`,
+//! `protected`, and `super` and `object` where an expression starts.
 
 use super::{AnnotationPlace, Parser};
 use crate::error::ParseError;
@@ -19,19 +21,26 @@ const INIT: &str = "init";
 const CONSTRUCTOR: &str = "constructor";
 /// The name of the backing field in an accessor.
 const FIELD: &str = "field";
+/// The word that starts an interface declaration where a declaration may start, alone or
+/// after `fun`.
+pub(super) const INTERFACE: &str = "interface";
+/// The word that starts an object expression where an expression starts, before `:` or `{`.
+pub(super) const OBJECT: &str = "object";
+/// The word of a super expression in the body of a class, an interface or an object.
+pub(super) const SUPER: &str = "super";
+/// The visibility of a member visible in its class's subclasses.
+const PROTECTED: &str = "protected";
+/// The inheritance modifiers (D1 of `interfaces-and-inheritance`).
+const INHERITANCE_MODIFIERS: [&str; 4] = ["open", "abstract", "override", "final"];
 
 /// The modifiers of Kotlin that a class or a member cannot take yet, each with what it is
 /// called in the error.
 const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
-    ("open", "'open' classes and members"),
-    ("abstract", "'abstract' classes and members"),
-    ("sealed", "'sealed' classes"),
+    ("sealed", "'sealed' classes and interfaces"),
     ("data", "'data' classes"),
     ("value", "'value' classes"),
     ("inner", "'inner' classes"),
     ("annotation", "'annotation' classes"),
-    ("override", "'override'"),
-    ("protected", "'protected'"),
     ("lateinit", "'lateinit'"),
     ("inline", "'inline'"),
     ("infix", "'infix'"),
@@ -40,15 +49,104 @@ const UNSUPPORTED_MODIFIERS: &[(&str, &str)] = &[
     ("object", "'object' declarations"),
 ];
 
+/// Where a member is declared: what a body admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MemberPlace {
+    Class,
+    Interface,
+    Object,
+}
+
 /// The error for a form of Kotlin's classes that a later change brings.
 fn not_supported_yet(what: &str, span: Span) -> ParseError {
     ParseError::new(format!("{} are not supported yet", what), span)
+}
+
+/// Whether `word` is one of the inheritance modifiers.
+fn is_inheritance_modifier(word: &str) -> bool {
+    INHERITANCE_MODIFIERS.contains(&word)
 }
 
 impl Parser {
     /// Whether the word `class` stands at the cursor.
     pub(super) fn at_class_word(&self) -> bool {
         matches!(self.peek_kind(), TokenKind::Ident(word) if word == CLASS)
+    }
+
+    /// Whether an interface declaration starts at the cursor: `interface Name`, or
+    /// `fun interface Name`.
+    pub(super) fn at_interface_declaration(&self) -> bool {
+        let ahead = usize::from(self.peek_kind() == &TokenKind::Fun);
+        matches!(self.peek_ahead(ahead), TokenKind::Ident(word) if word == INTERFACE)
+            && matches!(self.peek_ahead(ahead + 1), TokenKind::Ident(_))
+    }
+
+    /// Whether the token `ahead` tokens after the cursor continues a declaration after a
+    /// modifier: `class`, `interface`, `fun`, `val`, `var`, `constructor`, `operator`, a
+    /// visibility or another modifier.
+    fn continues_declaration(&self, ahead: usize) -> bool {
+        match self.peek_ahead(ahead) {
+            TokenKind::Fun
+            | TokenKind::Val
+            | TokenKind::Var
+            | TokenKind::Private
+            | TokenKind::Public
+            | TokenKind::Package
+            | TokenKind::Compose => true,
+            TokenKind::Ident(word) => {
+                word == CLASS
+                    || word == INTERFACE
+                    || word == CONSTRUCTOR
+                    || word == "operator"
+                    || word == super::INTERNAL
+                    || word == PROTECTED
+                    || is_inheritance_modifier(word)
+                    || UNSUPPORTED_MODIFIERS
+                        .iter()
+                        .any(|(modifier, _)| modifier == word)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether an inheritance modifier stands at the cursor, before something a declaration
+    /// continues with.
+    fn at_inheritance_modifier(&self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(word) if is_inheritance_modifier(word))
+            && self.continues_declaration(1)
+    }
+
+    /// Takes the inheritance modifier at the cursor into `modifiers`, rejecting one written
+    /// twice.
+    fn take_inheritance_modifier(&mut self, modifiers: &mut Modifiers) -> Result<(), ParseError> {
+        let token = self.bump();
+        let TokenKind::Ident(word) = token.kind else {
+            unreachable!("the caller saw a modifier");
+        };
+        if !modifiers.add(&word) {
+            return Err(ParseError::new(
+                format!("'{}' is written twice", word),
+                token.span,
+            ));
+        }
+        Ok(())
+    }
+
+    /// The modifiers before a top-level `class` or `interface`: `open` and `abstract`, in any
+    /// order. `override` and `final` are members' and are rejected here.
+    pub(super) fn parse_declaration_modifiers(&mut self) -> Result<Modifiers, ParseError> {
+        let mut modifiers = Modifiers::default();
+        while self.at_inheritance_modifier() {
+            let span = self.peek().span;
+            self.take_inheritance_modifier(&mut modifiers)?;
+            if modifiers.is_override || modifiers.is_final {
+                return Err(ParseError::new(
+                    "'override' and 'final' mark a member of a class; a class is final unless it is 'open' or 'abstract'",
+                    span,
+                ));
+            }
+        }
+        Ok(modifiers)
     }
 
     /// The modifier of [`UNSUPPORTED_MODIFIERS`] at the cursor, when a class or a member
@@ -60,6 +158,9 @@ impl Parser {
         let (_, what) = UNSUPPORTED_MODIFIERS
             .iter()
             .find(|(modifier, _)| modifier == word)?;
+        if *word == OBJECT && matches!(self.peek_ahead(1), TokenKind::Colon | TokenKind::LBrace) {
+            return None;
+        }
         Some(not_supported_yet(&capitalized(what), self.peek().span))
     }
 
@@ -78,11 +179,13 @@ impl Parser {
         }
         match self.peek_ahead(1) {
             TokenKind::Fun | TokenKind::Val | TokenKind::Var | TokenKind::Enum => true,
-            TokenKind::LBrace => word == "object" || word == "companion",
+            TokenKind::LBrace => word == "companion",
             TokenKind::Ident(next) => {
                 next == CLASS
-                    || word == "object"
+                    || next == INTERFACE
+                    || word == OBJECT
                     || word == "companion"
+                    || is_inheritance_modifier(next)
                     || UNSUPPORTED_MODIFIERS
                         .iter()
                         .any(|(modifier, _)| modifier == next)
@@ -91,12 +194,196 @@ impl Parser {
         }
     }
 
+    /// A list of supertypes after `:` (D1 of `interfaces-and-inheritance`): types separated
+    /// by commas, each optionally followed by its constructor's arguments. The list may go on
+    /// to the next line after a comma.
+    pub(super) fn parse_supertypes(&mut self) -> Result<Vec<Supertype>, ParseError> {
+        self.bump(); // `:`
+        let mut supertypes = Vec::new();
+        loop {
+            let ty = self.parse_type()?;
+            let mut span = ty.span;
+            let arguments = if self.peek_kind() == &TokenKind::LParen && !self.at_line_break() {
+                self.bump();
+                let arguments = self.with_newlines(false, Self::parse_call_args)?;
+                span = span.merge(self.expect(TokenKind::RParen)?.span);
+                Some(arguments)
+            } else {
+                None
+            };
+            if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "by")
+                && !self.at_line_break()
+            {
+                return Err(not_supported_yet(
+                    "Delegation to an object ('by')",
+                    self.peek().span,
+                ));
+            }
+            supertypes.push(Supertype {
+                ty,
+                arguments,
+                span,
+            });
+            if self.peek_kind() == &TokenKind::Comma {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(supertypes)
+    }
+
+    /// The members of a body in braces, from `{` to `}`: of a class (`outer` its qualified
+    /// name), an interface or an object expression.
+    fn parse_member_block(
+        &mut self,
+        outer: &str,
+        place: MemberPlace,
+    ) -> Result<(Vec<ClassMember>, Span), ParseError> {
+        self.bump(); // `{`
+        let mut members = Vec::new();
+        self.class_body_depth += 1;
+        let parsed = self.with_newlines(true, |parser| {
+            while parser.peek_kind() != &TokenKind::RBrace && !parser.is_eof() {
+                members.push(parser.parse_class_member(outer, place)?);
+                if parser.peek_kind() == &TokenKind::Semicolon {
+                    parser.bump();
+                } else {
+                    parser.expect_separated("members", "a newline or ';'")?;
+                }
+            }
+            Ok(())
+        });
+        self.class_body_depth -= 1;
+        parsed?;
+        let end = self.expect(TokenKind::RBrace)?.span;
+        Ok((members, end))
+    }
+
+    /// An interface declaration from `fun` or the word `interface` on (D1 of
+    /// `interfaces-and-inheritance`).
+    pub(super) fn parse_interface(
+        &mut self,
+        visibility: Visibility,
+        visibility_written: bool,
+        start_span: Span,
+    ) -> Result<InterfaceDecl, ParseError> {
+        let is_fun = self.peek_kind() == &TokenKind::Fun;
+        if is_fun {
+            self.bump();
+        }
+        self.bump(); // `interface`
+        let (name, name_span) = self.expect_ident()?;
+        let mut end_span = name_span;
+        let type_parameters = if self.peek_kind() == &TokenKind::Lt {
+            if let TokenKind::Ident(word) = self.peek_ahead(1) {
+                if (word == "out" || word == "in")
+                    && matches!(self.peek_ahead(2), TokenKind::Ident(_))
+                {
+                    return Err(not_supported_yet(
+                        "Variance ('out' and 'in') on the type parameters of an interface",
+                        self.peek_ahead_span(1),
+                    ));
+                }
+            }
+            let parameters = self.parse_type_parameter_list(false)?;
+            end_span = self.tokens[self.cursor - 1].span;
+            parameters
+        } else {
+            Vec::new()
+        };
+        let supertypes = if self.peek_kind() == &TokenKind::Colon && !self.at_line_break() {
+            let supertypes = self.parse_supertypes()?;
+            end_span = supertypes.last().map_or(end_span, |last| last.span);
+            supertypes
+        } else {
+            Vec::new()
+        };
+        let has_body = self.peek_kind() == &TokenKind::LBrace;
+        let members = if has_body {
+            let (members, end) = self.parse_member_block(&name, MemberPlace::Interface)?;
+            end_span = end;
+            members
+        } else {
+            Vec::new()
+        };
+        Ok(InterfaceDecl {
+            annotations: Vec::new(),
+            visibility,
+            visibility_written,
+            is_fun,
+            name,
+            name_span,
+            type_parameters,
+            supertypes,
+            has_body,
+            members,
+            span: start_span.merge(end_span),
+        })
+    }
+
+    /// An object expression from the word `object` on (D18 of `interfaces-and-inheritance`).
+    pub(super) fn parse_object_expression(&mut self) -> Result<Expr, ParseError> {
+        let object_span = self.bump().span; // `object`
+        let supertypes = if self.peek_kind() == &TokenKind::Colon {
+            self.parse_supertypes()?
+        } else {
+            Vec::new()
+        };
+        if self.peek_kind() != &TokenKind::LBrace {
+            return Err(ParseError::new(
+                format!(
+                    "Expected the body of the object expression, '{{ ... }}', found '{}'",
+                    self.peek_kind()
+                ),
+                self.peek().span,
+            ));
+        }
+        let (members, end) = self.parse_member_block("object", MemberPlace::Object)?;
+        Ok(Expr::new(
+            ExprKind::Object(Box::new(ObjectExpr {
+                supertypes,
+                members,
+                object_span,
+            })),
+            object_span.merge(end),
+        ))
+    }
+
+    /// `super.name` or `super<Type>.name` in a body where `super` is a word (D1 of
+    /// `interfaces-and-inheritance`), from `super` on to before the `.`.
+    pub(super) fn at_super_expression(&self) -> bool {
+        self.class_body_depth > 0
+            && matches!(self.peek_kind(), TokenKind::Ident(word) if word == SUPER)
+            && matches!(self.peek_ahead(1), TokenKind::Dot | TokenKind::Lt)
+    }
+
+    /// The super expression at the cursor ([`Self::at_super_expression`]).
+    pub(super) fn parse_super(&mut self) -> Result<Expr, ParseError> {
+        let mut span = self.bump().span; // `super`
+        let mut qualifier = None;
+        if self.peek_kind() == &TokenKind::Lt {
+            self.bump();
+            let (name, name_span) = self.expect_ident()?;
+            span = span.merge(self.expect_closing_angle()?.span);
+            qualifier = Some((name, name_span));
+        }
+        if self.peek_kind() != &TokenKind::Dot {
+            return Err(ParseError::new(
+                "'super' names a member the class inherits: write 'super.name' or 'super<Type>.name'",
+                span,
+            ));
+        }
+        Ok(Expr::new(ExprKind::Super { qualifier }, span))
+    }
+
     /// A class declaration from the word `class` on. `outer` is the qualified name of the
     /// class whose body holds it.
     pub(super) fn parse_class(
         &mut self,
         visibility: Visibility,
         visibility_written: bool,
+        modifiers: Modifiers,
         outer: Option<&str>,
         start_span: Span,
     ) -> Result<ClassDecl, ParseError> {
@@ -156,35 +443,31 @@ impl Parser {
             } else {
                 None
             };
-        if self.peek_kind() == &TokenKind::Colon && !self.at_line_break() {
-            return Err(not_supported_yet("Supertypes", self.peek().span));
-        }
+        let supertypes = if self.peek_kind() == &TokenKind::Colon && !self.at_line_break() {
+            let supertypes = self.parse_supertypes()?;
+            end_span = supertypes.last().map_or(end_span, |last| last.span);
+            supertypes
+        } else {
+            Vec::new()
+        };
 
         let mut members = Vec::new();
         let has_body = self.peek_kind() == &TokenKind::LBrace;
         if has_body {
-            self.bump();
-            self.with_newlines(true, |parser| {
-                while parser.peek_kind() != &TokenKind::RBrace && !parser.is_eof() {
-                    members.push(parser.parse_class_member(&qualified_name)?);
-                    if parser.peek_kind() == &TokenKind::Semicolon {
-                        parser.bump();
-                    } else {
-                        parser.expect_separated("class members", "a newline or ';'")?;
-                    }
-                }
-                Ok(())
-            })?;
-            end_span = self.expect(TokenKind::RBrace)?.span;
+            let (parsed, end) = self.parse_member_block(&qualified_name, MemberPlace::Class)?;
+            members = parsed;
+            end_span = end;
         }
         Ok(ClassDecl {
             annotations: Vec::new(),
+            modifiers,
             visibility,
             visibility_written,
             name,
             qualified_name,
             name_span,
             constructor,
+            supertypes,
             has_body,
             members,
             span: start_span.merge(end_span),
@@ -196,6 +479,9 @@ impl Parser {
     fn at_member_visibility(&self) -> Option<Visibility> {
         match self.peek_kind() {
             TokenKind::Ident(word) if word == super::INTERNAL => Some(Visibility::Internal),
+            TokenKind::Ident(word) if word == PROTECTED && self.continues_declaration(1) => {
+                Some(Visibility::Protected)
+            }
             other => Self::visibility_of(other),
         }
     }
@@ -209,7 +495,7 @@ impl Parser {
         self.bump();
         if self.at_member_visibility().is_some() {
             return Err(ParseError::new(
-                "A member takes one visibility modifier: 'public', 'internal', 'package' or 'private'",
+                "A member takes one visibility modifier: 'public', 'internal', 'package', 'protected' or 'private'",
                 self.peek().span,
             ));
         }
@@ -228,16 +514,50 @@ impl Parser {
             // Annotations of a property parameter stand before its modifiers.
             let ahead = self.annotations_ahead();
             let annotated_property = ahead > 0
-                && matches!(
+                && (matches!(
                     self.peek_ahead(ahead),
                     TokenKind::Val | TokenKind::Var | TokenKind::Private | TokenKind::Public
-                );
+                ) || matches!(self.peek_ahead(ahead), TokenKind::Ident(word)
+                        if (is_inheritance_modifier(word) || word == PROTECTED)
+                            && self.continues_declaration(ahead + 1)));
             let leading = if annotated_property {
                 self.parse_annotations(AnnotationPlace::Parameter)?
             } else {
                 Vec::new()
             };
-            let visibility = self.parse_member_visibility()?;
+            // A visibility and the modifiers `override`, `open` and `final`, in any order.
+            let mut visibility = None;
+            let mut modifiers = Modifiers::default();
+            loop {
+                if self.at_inheritance_modifier() {
+                    let span = self.peek().span;
+                    self.take_inheritance_modifier(&mut modifiers)?;
+                    if modifiers.is_abstract {
+                        return Err(ParseError::new(
+                            "A constructor property has a value, so it cannot be 'abstract'",
+                            span,
+                        ));
+                    }
+                } else if self.at_member_visibility().is_some() {
+                    if visibility.is_some() {
+                        return Err(ParseError::new(
+                            "A member takes one visibility modifier: 'public', 'internal', 'package', 'protected' or 'private'",
+                            self.peek().span,
+                        ));
+                    }
+                    modifiers.visibility_written_here();
+                    visibility = self.parse_member_visibility()?;
+                } else {
+                    break;
+                }
+            }
+            if !modifiers.is_empty() && !matches!(self.peek_kind(), TokenKind::Val | TokenKind::Var)
+            {
+                return Err(ParseError::new(
+                    "An inheritance modifier before a constructor parameter is followed by 'val' or 'var', which make it a property, as in 'override val id: Int'",
+                    self.peek().span,
+                ));
+            }
             let property = match self.peek_kind() {
                 TokenKind::Val | TokenKind::Var => {
                     let is_var = self.bump().kind == TokenKind::Var;
@@ -269,6 +589,7 @@ impl Parser {
             let span = start.merge(param.span);
             params.push(ConstructorParam {
                 property,
+                modifiers,
                 param,
                 span,
             });
@@ -282,19 +603,64 @@ impl Parser {
     }
 
     /// One member of the body of the class `class`: a property, an initializer block, a
-    /// function, a secondary constructor or a nested class.
-    fn parse_class_member(&mut self, class: &str) -> Result<ClassMember, ParseError> {
+    /// function, a secondary constructor or a nested class; of an interface, a function or a
+    /// property; of an object expression, a member of a class but a constructor or a class.
+    fn parse_class_member(
+        &mut self,
+        class: &str,
+        place: MemberPlace,
+    ) -> Result<ClassMember, ParseError> {
         let annotations = self.parse_annotations(AnnotationPlace::Declaration)?;
         let composable = Self::composable_annotation(&annotations)?;
         let start_span = annotations
             .first()
             .map_or(self.peek().span, |annotation| annotation.span);
+        // A visibility and the inheritance modifiers, in any order (D1 of
+        // `interfaces-and-inheritance`).
+        let mut visibility = None;
+        let mut modifiers = Modifiers::default();
+        let modifiers_start = self.peek().span;
+        loop {
+            if let Some(error) = self.unsupported_class_modifier() {
+                return Err(error);
+            }
+            if self.at_inheritance_modifier() {
+                self.take_inheritance_modifier(&mut modifiers)?;
+            } else if self.at_member_visibility().is_some() {
+                if visibility.is_some() {
+                    return Err(ParseError::new(
+                        "A member takes one visibility modifier: 'public', 'internal', 'package', 'protected' or 'private'",
+                        self.peek().span,
+                    ));
+                }
+                modifiers.visibility_written_here();
+                visibility = self.parse_member_visibility()?;
+            } else {
+                break;
+            }
+        }
         if let Some(error) = self.unsupported_class_modifier() {
             return Err(error);
         }
-        let visibility = self.parse_member_visibility()?;
-        if let Some(error) = self.unsupported_class_modifier() {
-            return Err(error);
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == INTERFACE)
+            || (self.peek_kind() == &TokenKind::Fun
+                && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == INTERFACE)
+                && matches!(self.peek_ahead(2), TokenKind::Ident(_)))
+        {
+            return Err(not_supported_yet(
+                "Interfaces declared in a body",
+                self.peek().span,
+            ));
+        }
+        let takes_modifiers = matches!(
+            self.peek_kind(),
+            TokenKind::Fun | TokenKind::Val | TokenKind::Var
+        ) || matches!(self.peek_kind(), TokenKind::Ident(word) if word == "operator");
+        if !modifiers.is_empty() && !takes_modifiers {
+            return Err(ParseError::new(
+                "'open', 'abstract', 'override' and 'final' mark a member function or property, or a class at the top level",
+                modifiers_start,
+            ));
         }
         if self.peek_kind() == &TokenKind::Enum {
             return Err(not_supported_yet("'enum' classes", self.peek().span));
@@ -315,6 +681,12 @@ impl Parser {
 
         match self.peek_kind().clone() {
             TokenKind::Ident(word) if word == INIT && self.peek_ahead(1) == &TokenKind::LBrace => {
+                if place == MemberPlace::Interface {
+                    return Err(ParseError::new(
+                        "An interface holds no state: it has no 'init' block",
+                        self.peek().span,
+                    ));
+                }
                 no_modifiers("An initializer block", self)?;
                 if visibility.is_some() {
                     return Err(ParseError::new(
@@ -328,6 +700,15 @@ impl Parser {
                 Ok(ClassMember::Init(InitBlock { block, span }))
             }
             TokenKind::Ident(word) if word == CONSTRUCTOR => {
+                if place != MemberPlace::Class {
+                    return Err(ParseError::new(
+                        match place {
+                            MemberPlace::Interface => "An interface has no constructor",
+                            _ => "An object expression has no constructor: its object is made where it is written",
+                        },
+                        self.peek().span,
+                    ));
+                }
                 if let Some(span) = composable {
                     return Err(Self::composable_marks_nothing(span));
                 }
@@ -336,12 +717,22 @@ impl Parser {
                 Ok(ClassMember::Constructor(constructor))
             }
             TokenKind::Ident(word) if word == CLASS => {
+                if place != MemberPlace::Class {
+                    return Err(not_supported_yet(
+                        match place {
+                            MemberPlace::Interface => "Classes declared in an interface",
+                            _ => "Classes declared in an object expression",
+                        },
+                        self.peek().span,
+                    ));
+                }
                 if let Some(span) = composable {
                     return Err(Self::composable_marks_nothing(span));
                 }
                 let mut nested = self.parse_class(
                     visibility.unwrap_or(Visibility::Public),
                     visibility.is_some(),
+                    Modifiers::default(),
                     Some(class),
                     start_span,
                 )?;
@@ -369,13 +760,16 @@ impl Parser {
                         self.peek_ahead_span(1),
                     ));
                 }
-                let mut function = self.parse_function(
+                let saved = std::mem::replace(&mut self.member_body_optional, true);
+                let function = self.parse_function(
                     visibility.unwrap_or(Visibility::Public),
                     composable.is_some(),
                     None,
                     None,
                     start_span,
-                )?;
+                );
+                self.member_body_optional = saved;
+                let mut function = function?;
                 if let Some(receiver) = &function.receiver {
                     return Err(not_supported_yet(
                         "Members with a receiver (extensions declared in a class)",
@@ -387,6 +781,7 @@ impl Parser {
                 function.annotations = annotations;
                 Ok(ClassMember::Function(MemberFunction {
                     visibility_written: visibility.is_some(),
+                    modifiers,
                     function,
                 }))
             }
@@ -394,15 +789,22 @@ impl Parser {
                 if let Some(span) = composable {
                     return Err(Self::composable_marks_nothing(span));
                 }
-                let mut property = self.parse_member_property(visibility, start_span)?;
+                let mut property =
+                    self.parse_member_property(visibility, modifiers, place, start_span)?;
                 property.annotations = annotations;
                 Ok(ClassMember::Property(property))
             }
             other => Err(ParseError::new(
-                format!(
-                    "Expected a member of the class (val, var, fun, init, constructor, class), found '{}'",
-                    other
-                ),
+                match place {
+                    MemberPlace::Interface => format!(
+                        "Expected a member of the interface (val, var, fun), found '{}'",
+                        other
+                    ),
+                    _ => format!(
+                        "Expected a member of the class (val, var, fun, init, constructor, class), found '{}'",
+                        other
+                    ),
+                },
                 self.peek().span,
             )),
         }
@@ -477,6 +879,8 @@ impl Parser {
     fn parse_member_property(
         &mut self,
         visibility: Option<Visibility>,
+        modifiers: Modifiers,
+        place: MemberPlace,
         start_span: Span,
     ) -> Result<PropertyDecl, ParseError> {
         if self.at_extension_property() {
@@ -517,6 +921,14 @@ impl Parser {
         let mut getter_first = true;
         let mut uses_field = false;
         loop {
+            // Accessors on one line may be separated by `;`, as in Kotlin.
+            if self.peek_kind() == &TokenKind::Semicolon
+                && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == "get" || word == "set")
+                && self.peek_ahead(2) == &TokenKind::LParen
+                && (getter.is_some() || setter.is_some())
+            {
+                self.bump();
+            }
             let ahead = self.annotations_ahead();
             let has_visibility = match self.peek_ahead(ahead) {
                 TokenKind::Ident(word) if word == super::INTERNAL => true,
@@ -627,6 +1039,7 @@ impl Parser {
                 });
             }
         }
+        let _ = place;
         if ty.is_none() && initializer.is_none() {
             return Err(ParseError::new(
                 format!(
@@ -639,6 +1052,7 @@ impl Parser {
         Ok(PropertyDecl {
             annotations: Vec::new(),
             visibility,
+            modifiers,
             is_var,
             name,
             name_span,

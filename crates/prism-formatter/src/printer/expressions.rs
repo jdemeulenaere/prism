@@ -211,6 +211,11 @@ impl<'a> Printer<'a> {
             ExprKind::Literal(_) => text(self.literal_text(expression)),
             ExprKind::Ident(name) => text(name.clone()),
             ExprKind::This => text("this"),
+            ExprKind::Super { qualifier: None } => text("super"),
+            ExprKind::Super {
+                qualifier: Some((name, _)),
+            } => text(format!("super<{}>", name)),
+            ExprKind::Object(object) => self.object_expression(object, expression.span),
             ExprKind::Break => text("break"),
             ExprKind::Continue => text("continue"),
             ExprKind::Binary { .. } => self.binary(expression),
@@ -790,7 +795,7 @@ impl<'a> Printer<'a> {
 
     /// A call's type arguments, argument list and trailing lambda. An empty argument list
     /// before a trailing lambda is dropped (D5).
-    fn call_suffix(&mut self, call: &Expr) -> Document {
+    pub(crate) fn call_suffix(&mut self, call: &Expr) -> Document {
         let ExprKind::Call {
             type_arguments,
             args,

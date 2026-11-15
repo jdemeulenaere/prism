@@ -333,6 +333,7 @@ impl ExportedSymbol {
                         Visibility::Private => 1,
                         Visibility::Package => 2,
                         Visibility::Internal => 3,
+                        Visibility::Protected => 4,
                     };
                     hasher.write_u8(u8::from(*is_var) | hidden << 1);
                     fty.hash_into(hasher);
@@ -1383,6 +1384,7 @@ impl FileAbi {
                 Declaration::Struct(s) => &s.type_parameters[..],
                 Declaration::Enum(e) => &e.type_parameters[..],
                 Declaration::ExtensionProperty(p) => &p.type_parameters[..],
+                Declaration::Interface(i) => &i.type_parameters[..],
                 Declaration::Var(_) | Declaration::Class(_) => &[],
             }
             .iter()
@@ -1535,7 +1537,7 @@ impl FileAbi {
                 }
 
                 // Classes are recorded below, with the classes nested in them.
-                Declaration::Class(_) => {}
+                Declaration::Class(_) | Declaration::Interface(_) => {}
                 Declaration::Var(v) => {
                     let ty = match &v.ty {
                         Some(t) => lower(t),
@@ -1838,6 +1840,18 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
         ExprKind::Ident(id) => {
             hasher.write_u8(11);
             hasher.write_str(id);
+        }
+        ExprKind::Super { qualifier } => {
+            hasher.write_u8(38);
+            if let Some((name, _)) = qualifier {
+                hasher.write_str(name);
+            }
+        }
+        ExprKind::Object(object) => {
+            // Rare in a default value: its whole tree, spans included, which at worst
+            // recompiles a dependent when only the default's layout moved.
+            hasher.write_u8(39);
+            hasher.write_str(&format!("{:?}", object));
         }
         ExprKind::Binary { op, left, right } => {
             hasher.write_u8(12);

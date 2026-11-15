@@ -1,0 +1,2 @@
+// expect: ok
+fun f(object: Int): Int = object + 1

@@ -1,0 +1,2 @@
+// expect: ok
+fun f(interface: Int): Int { val open = interface + 1; return open }

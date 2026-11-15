@@ -1,0 +1,4 @@
+abstract class Screen(open val id: Int) {
+    protected abstract fun title(): Int
+    final override fun toString(): String = "s"
+}

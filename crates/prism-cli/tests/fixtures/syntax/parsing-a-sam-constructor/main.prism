@@ -1,0 +1,6 @@
+// expect: E4001
+fun main() {
+    val f = { n: Int -> n }
+    val t = Transform { it + 1 }
+    val u = Transform(f)
+}

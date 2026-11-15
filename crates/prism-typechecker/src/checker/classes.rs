@@ -116,9 +116,10 @@ pub(crate) struct PendingProperty {
 fn rank(visibility: Visibility) -> u8 {
     match visibility {
         Visibility::Private => 0,
-        Visibility::Package => 1,
-        Visibility::Internal => 2,
-        Visibility::Public => 3,
+        Visibility::Protected => 1,
+        Visibility::Package => 2,
+        Visibility::Internal => 3,
+        Visibility::Public => 4,
     }
 }
 
@@ -161,6 +162,40 @@ impl TypeChecker {
     /// annotation is lowered: an empty class record that [`Self::register_class_members`]
     /// fills.
     pub(super) fn register_class_names(&mut self, file: &SourceFile) {
+        for declaration in &file.declarations {
+            if let Declaration::Interface(interface) = declaration {
+                self.not_checked_yet(interface.name_span);
+            }
+            let Declaration::Class(top) = declaration else {
+                continue;
+            };
+            for class in top.with_nested() {
+                if !class.supertypes.is_empty() || !class.modifiers.is_empty() {
+                    self.not_checked_yet(class.name_span);
+                }
+                for parameter in class.constructor.iter().flat_map(|c| &c.params) {
+                    if !parameter.modifiers.is_empty()
+                        || parameter.property.and_then(|p| p.visibility)
+                            == Some(Visibility::Protected)
+                    {
+                        self.not_checked_yet(parameter.span);
+                    }
+                }
+                for member in &class.members {
+                    let (modifiers, visibility, span) = match member {
+                        ClassMember::Property(p) => (p.modifiers, p.visibility, p.span),
+                        ClassMember::Function(f) => {
+                            (f.modifiers, Some(f.function.visibility), f.function.span)
+                        }
+                        ClassMember::Constructor(c) => (Default::default(), c.visibility, c.span),
+                        _ => continue,
+                    };
+                    if !modifiers.is_empty() || visibility == Some(Visibility::Protected) {
+                        self.not_checked_yet(span);
+                    }
+                }
+            }
+        }
         for declaration in &file.declarations {
             let Declaration::Class(top) = declaration else {
                 continue;
@@ -263,6 +298,16 @@ impl TypeChecker {
             context: None,
             is_operator: declaration.is_operator,
         }
+    }
+
+    /// Until group 3 of `interfaces-and-inheritance`: the forms of inheritance parse, and
+    /// are reported here.
+    fn not_checked_yet(&mut self, span: Span) {
+        self.invalid_class(
+            "interfaces and supertypes are not checked yet".to_string(),
+            None,
+            span,
+        );
     }
 
     fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
@@ -729,7 +774,7 @@ impl TypeChecker {
             Visibility::Public => true,
             Visibility::Internal => in_library == self.in_library,
             Visibility::Package => package == self.current_package.as_deref().unwrap_or(""),
-            Visibility::Private => false,
+            Visibility::Private | Visibility::Protected => false,
         };
         let outer = id
             .name
@@ -908,6 +953,9 @@ impl TypeChecker {
             Visibility::Private => self.class_scope.contains(id),
             Visibility::Internal => info.in_library == self.in_library,
             Visibility::Package => info.package == self.current_package.as_deref().unwrap_or(""),
+            // Until `interfaces-and-inheritance` checks it, `protected` is reported where it
+            // is declared and is visible in the class only.
+            Visibility::Protected => self.class_scope.contains(id),
         }
     }
 

@@ -95,6 +95,11 @@ impl LibraryIndex {
                         index.add_name(&class.name, &module.path);
                         index.add_type(&class.name, &module.path);
                     }
+                    // An interface is named as a type, and called as a SAM conversion.
+                    Declaration::Interface(interface) => {
+                        index.add_name(&interface.name, &module.path);
+                        index.add_type(&interface.name, &module.path);
+                    }
                     Declaration::Var(value) => index.add_name(&value.name, &module.path),
                 }
             }

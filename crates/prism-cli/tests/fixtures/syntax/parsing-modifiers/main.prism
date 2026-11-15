@@ -1,0 +1,3 @@
+// expect: E4044
+abstract class Screen(open val id: Int) { protected abstract fun title(): Int; final override fun toString(): String = "s"; open var depth: Int = 0 }
+class Home(override val id: Int) : Screen(id) { override fun title(): Int = 1 }

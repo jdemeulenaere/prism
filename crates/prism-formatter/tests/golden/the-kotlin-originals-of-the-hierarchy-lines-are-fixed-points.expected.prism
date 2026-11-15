@@ -1,0 +1,19 @@
+interface PostsRepository {
+    fun loadPosts(): List<Post>
+}
+
+class FakePostsRepository : PostsRepository {
+    private var requests = 0
+
+    override fun loadPosts(): List<Post> = List(30) { index -> Post(index) }
+}
+
+class TodoViewModel : ViewModel()
+
+class ChatViewModel(private val repository: ChatRepository) : ViewModel()
+
+class SettingsViewModel : ViewModel()
+
+class ParseException(message: String, val position: Int) : Exception(message)
+
+class EvalException(message: String) : Exception(message)

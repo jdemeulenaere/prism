@@ -1,0 +1,4 @@
+// expect: E4044
+open class B { open fun f(): Int = 1; open var n: Int = 0 }
+interface I { fun g(): Int = 2 }
+class A : B(), I { override fun f(): Int = super.f() + super<I>.g(); override var n: Int get() = super.n; set(value) { super.n = value } }

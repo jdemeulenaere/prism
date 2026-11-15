@@ -22,6 +22,9 @@ pub enum Visibility {
     Internal,
     /// Accessible across any package via imports (`public`).
     Public,
+    /// A member visible in the bodies of its class and of its subclasses (`protected`, D5 of
+    /// `interfaces-and-inheritance`). Only members and constructors are protected.
+    Protected,
 }
 
 impl Visibility {
@@ -31,6 +34,7 @@ impl Visibility {
             Visibility::Package => "package",
             Visibility::Internal => "internal",
             Visibility::Public => "public",
+            Visibility::Protected => "protected",
         }
     }
 }
@@ -678,6 +682,7 @@ pub enum Declaration {
     Var(TopLevelVarDecl),
     ExtensionProperty(ExtensionPropertyDecl),
     Class(crate::class::ClassDecl),
+    Interface(crate::class::InterfaceDecl),
 }
 
 impl Declaration {
@@ -689,6 +694,7 @@ impl Declaration {
             Declaration::Var(v) => v.visibility,
             Declaration::ExtensionProperty(p) => p.visibility,
             Declaration::Class(c) => c.visibility,
+            Declaration::Interface(i) => i.visibility,
         }
     }
 
@@ -700,6 +706,7 @@ impl Declaration {
             Declaration::Var(v) => &v.name,
             Declaration::ExtensionProperty(p) => &p.name,
             Declaration::Class(c) => &c.name,
+            Declaration::Interface(i) => &i.name,
         }
     }
 
@@ -711,6 +718,7 @@ impl Declaration {
             Declaration::Var(v) => v.span,
             Declaration::ExtensionProperty(p) => p.span,
             Declaration::Class(c) => c.span,
+            Declaration::Interface(i) => i.span,
         }
     }
 
@@ -723,6 +731,7 @@ impl Declaration {
             Declaration::Var(v) => &v.annotations,
             Declaration::ExtensionProperty(p) => &p.annotations,
             Declaration::Class(c) => &c.annotations,
+            Declaration::Interface(i) => &i.annotations,
         }
     }
 
@@ -735,6 +744,7 @@ impl Declaration {
             Declaration::Var(v) => &mut v.annotations,
             Declaration::ExtensionProperty(p) => &mut p.annotations,
             Declaration::Class(c) => &mut c.annotations,
+            Declaration::Interface(i) => &mut i.annotations,
         }
     }
 
@@ -746,7 +756,8 @@ impl Declaration {
             Declaration::Struct(_)
             | Declaration::Enum(_)
             | Declaration::Var(_)
-            | Declaration::Class(_) => None,
+            | Declaration::Class(_)
+            | Declaration::Interface(_) => None,
         }
     }
 }

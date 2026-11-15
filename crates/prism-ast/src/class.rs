@@ -1,6 +1,7 @@
 //! Class declarations (D1 of `classes`): Kotlin's `class`, with a primary constructor, member
 //! properties and their accessors, `init` blocks, member functions, secondary constructors and
-//! nested classes.
+//! nested classes; interfaces, supertype lists, the inheritance modifiers and object
+//! expressions (D1 of `interfaces-and-inheritance`).
 //!
 //! A member function, a written getter and a written setter are checked and compiled as
 //! functions whose receiver is the class ([`ClassDecl::member_function`],
@@ -16,11 +17,143 @@ use crate::span::Span;
 use crate::statement::Block;
 use crate::types::{ParameterKind, Type};
 
+/// The inheritance modifiers written before a class, a member or a constructor property
+/// (D1 of `interfaces-and-inheritance`), in any order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Modifiers {
+    pub is_open: bool,
+    pub is_abstract: bool,
+    pub is_override: bool,
+    pub is_final: bool,
+    /// The order the modifiers are written in, for the formatter.
+    pub order: ModifierOrder,
+    /// How many of the modifiers are written before the member's visibility, for the
+    /// formatter: `override protected fun` has one.
+    pub before_visibility: u8,
+}
+
+/// The written order of a declaration's inheritance modifiers: up to four words, packed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ModifierOrder {
+    words: [u8; 4],
+    length: u8,
+}
+
+/// The inheritance modifiers, as [`ModifierOrder`] packs them.
+pub const MODIFIER_WORDS: [&str; 4] = ["open", "abstract", "override", "final"];
+
+impl Modifiers {
+    /// Whether no modifier is written.
+    pub fn is_empty(&self) -> bool {
+        !(self.is_open || self.is_abstract || self.is_override || self.is_final)
+    }
+
+    /// Records the modifier `word`, one of [`MODIFIER_WORDS`]; `false` when it is written
+    /// already or is no modifier.
+    pub fn add(&mut self, word: &str) -> bool {
+        let flag = match word {
+            "open" => &mut self.is_open,
+            "abstract" => &mut self.is_abstract,
+            "override" => &mut self.is_override,
+            "final" => &mut self.is_final,
+            _ => return false,
+        };
+        if *flag {
+            return false;
+        }
+        *flag = true;
+        let index = MODIFIER_WORDS
+            .iter()
+            .position(|known| *known == word)
+            .expect("a modifier word") as u8;
+        let order = &mut self.order;
+        order.words[usize::from(order.length)] = index;
+        order.length += 1;
+        true
+    }
+
+    /// Records that the visibility is written now, after the modifiers seen so far.
+    pub fn visibility_written_here(&mut self) {
+        self.before_visibility = self.order.length;
+    }
+
+    /// The modifiers in the order they are written.
+    pub fn written(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.order.words[..usize::from(self.order.length)]
+            .iter()
+            .map(|index| MODIFIER_WORDS[usize::from(*index)])
+    }
+}
+
+/// A supertype of a class, an interface or an object expression: `ViewModel()`, `Listener`,
+/// `Source<Int>`. The form with arguments names the superclass and calls its constructor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Supertype {
+    pub ty: Type,
+    /// The constructor arguments, when a parenthesized list is written (it may be empty).
+    pub arguments: Option<Vec<CallArg>>,
+    /// From the type to the closing parenthesis, when written.
+    pub span: Span,
+}
+
+/// An interface declaration: `[fun] interface Name<T> : Supertypes { members }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InterfaceDecl {
+    /// The annotations written before the declaration, in order.
+    pub annotations: Vec<Annotation>,
+    pub visibility: Visibility,
+    /// Whether a visibility modifier is written before `interface`.
+    pub visibility_written: bool,
+    /// Whether it is a `fun interface`, which a lambda converts to.
+    pub is_fun: bool,
+    pub name: String,
+    pub name_span: Span,
+    pub type_parameters: Vec<crate::decl::TypeParameter>,
+    pub supertypes: Vec<Supertype>,
+    /// Whether a body in braces is written, empty or not.
+    pub has_body: bool,
+    /// Its functions and properties; the parser admits no other member.
+    pub members: Vec<ClassMember>,
+    pub span: Span,
+}
+
+impl InterfaceDecl {
+    /// The member functions of the interface body, in declaration order.
+    pub fn functions(&self) -> impl Iterator<Item = &MemberFunction> {
+        self.members.iter().filter_map(|member| match member {
+            ClassMember::Function(function) => Some(function),
+            _ => None,
+        })
+    }
+
+    /// The member properties of the interface body, in declaration order.
+    pub fn properties(&self) -> impl Iterator<Item = &PropertyDecl> {
+        self.members.iter().filter_map(|member| match member {
+            ClassMember::Property(property) => Some(property),
+            _ => None,
+        })
+    }
+}
+
+/// An object expression: `object : Listener, Base(1) { members }`, the declaration of a final
+/// class without a name and the construction of one object of it (D18 of
+/// `interfaces-and-inheritance`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ObjectExpr {
+    pub supertypes: Vec<Supertype>,
+    /// The members of a class body, without constructors.
+    pub members: Vec<ClassMember>,
+    /// The span of the word `object`.
+    pub object_span: Span,
+}
+
 /// A class declaration: `class Todo(val id: Int, var title: String) { ... }`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClassDecl {
     /// The annotations written before the declaration, in order.
     pub annotations: Vec<Annotation>,
+    /// `open` or `abstract` before `class`.
+    pub modifiers: Modifiers,
     /// The visibility the class has: the one written, or the default of the place it is
     /// declared at (a top-level declaration's, or `public` for a nested class).
     pub visibility: Visibility,
@@ -36,6 +169,8 @@ pub struct ClassDecl {
     /// The primary constructor, when a parameter list is written. A class without one and
     /// without a secondary constructor has a constructor without parameters.
     pub constructor: Option<PrimaryConstructor>,
+    /// The supertypes listed after `:`, in written order.
+    pub supertypes: Vec<Supertype>,
     /// Whether a body in braces is written, empty or not.
     pub has_body: bool,
     pub members: Vec<ClassMember>,
@@ -67,6 +202,8 @@ pub struct PropertyModifier {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConstructorParam {
     pub property: Option<PropertyModifier>,
+    /// `override`, `open` or `final` before `val` or `var`.
+    pub modifiers: Modifiers,
     pub param: Param,
     /// From the visibility or `val`/`var`, when written, to the end of the parameter.
     pub span: Span,
@@ -109,6 +246,9 @@ pub struct InitBlock {
 pub struct MemberFunction {
     /// Whether a visibility modifier is written.
     pub visibility_written: bool,
+    /// `open`, `abstract`, `override` and `final`. A member function without a body is
+    /// abstract, which an interface's member is without the word.
+    pub modifiers: Modifiers,
     pub function: FunctionDecl,
 }
 
@@ -119,6 +259,8 @@ pub struct PropertyDecl {
     pub annotations: Vec<Annotation>,
     /// The visibility written; an unmarked property is visible wherever its class is.
     pub visibility: Option<Visibility>,
+    /// `open`, `abstract`, `override` and `final`.
+    pub modifiers: Modifiers,
     pub is_var: bool,
     pub name: String,
     pub name_span: Span,

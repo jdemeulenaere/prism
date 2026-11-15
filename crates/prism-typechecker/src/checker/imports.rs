@@ -166,7 +166,7 @@ impl TypeChecker {
                     prism_ast::Visibility::Public => true,
                     prism_ast::Visibility::Internal => abi.in_library == self.in_library,
                     prism_ast::Visibility::Package => abi.package == self.current_package,
-                    prism_ast::Visibility::Private => false,
+                    prism_ast::Visibility::Private | prism_ast::Visibility::Protected => false,
                 };
                 if visible {
                     self.exported_nominals.insert(id);

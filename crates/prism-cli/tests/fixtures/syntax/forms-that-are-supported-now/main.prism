@@ -1,0 +1,6 @@
+// expect: E4044
+open class ViewModel
+class Vm : ViewModel()
+open class A
+class B : A() { override fun toString(): String = "b" }
+abstract class S { protected abstract fun f(): Int }

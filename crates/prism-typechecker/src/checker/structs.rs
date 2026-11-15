@@ -36,7 +36,7 @@ impl FieldVisibilities {
         fields: impl Iterator<Item = Visibility>,
     ) -> Option<Self> {
         let rank = |visibility: Visibility| match visibility {
-            Visibility::Private => 0,
+            Visibility::Private | Visibility::Protected => 0,
             Visibility::Package => 1,
             Visibility::Internal => 2,
             Visibility::Public => 3,
@@ -90,7 +90,10 @@ impl TypeChecker {
         let record = self.field_visibilities.get(id)?;
         match record.fields.get(index)? {
             Visibility::Public => None,
-            Visibility::Private => (id.module != self.module_path).then_some(Visibility::Private),
+            // A struct field is never `protected`: the parser reads no such modifier there.
+            Visibility::Private | Visibility::Protected => {
+                (id.module != self.module_path).then_some(Visibility::Private)
+            }
             Visibility::Package => {
                 let package = record.package.as_deref().unwrap_or("");
                 (package != self.current_package.as_deref().unwrap_or(""))

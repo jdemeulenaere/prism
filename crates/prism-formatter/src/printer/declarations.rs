@@ -155,6 +155,7 @@ impl<'a> Printer<'a> {
             Declaration::Var(v) => v.span.start = rest_start,
             Declaration::ExtensionProperty(p) => p.span.start = rest_start,
             Declaration::Class(c) => c.span.start = rest_start,
+            Declaration::Interface(i) => i.span.start = rest_start,
         }
         parts.push(self.declaration_after_annotations(&rest));
         concat(parts)
@@ -166,6 +167,7 @@ impl<'a> Printer<'a> {
             Declaration::Struct(structure) => self.structure(structure),
             Declaration::Enum(enumeration) => self.enumeration(enumeration),
             Declaration::Class(class) => self.class(class),
+            Declaration::Interface(interface) => self.interface(interface),
             Declaration::Var(variable) => {
                 let mut parts = vec![self.visibility(variable.visibility, variable.span)];
                 let constant = if variable.is_const { "const " } else { "" };
@@ -282,10 +284,11 @@ impl<'a> Printer<'a> {
                 text("private ")
             }
             Visibility::Private => Document::Empty,
+            Visibility::Protected => text("protected "),
         }
     }
 
-    fn type_parameters(&mut self, parameters: &[TypeParameter]) -> Document {
+    pub(crate) fn type_parameters(&mut self, parameters: &[TypeParameter]) -> Document {
         if parameters.is_empty() {
             return Document::Empty;
         }
