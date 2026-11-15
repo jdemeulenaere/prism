@@ -18,7 +18,7 @@ pub mod summary;
 pub mod types;
 pub mod validate;
 
-pub use build::{lower_file, merge_goto_blocks};
+pub use build::{lower_file, lower_owned_file, merge_goto_blocks};
 pub use instantiate::instantiate;
 pub use mir::*;
 pub use record::GenericRecord;

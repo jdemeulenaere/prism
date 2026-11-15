@@ -119,11 +119,21 @@ fn lower_body(body: &mut Body) {
 
 impl TypedFile {
     /// The file with every class type replaced by the share of its contents
-    /// ([`Type::lowered_classes`]): in its items' signatures, in its bodies' bindings and
-    /// nodes, and in its type table. Linear in the file.
+    /// ([`Self::lower_classes`], on a copy of the file): for a caller that still reads the
+    /// tree with its class types, such as a dump.
     pub fn with_lowered_classes(&self) -> TypedFile {
         let mut file = self.clone();
-        file.types = self.types.lowered_classes().into_owned();
+        file.lower_classes();
+        file
+    }
+
+    /// Replaces every class type of the file by the share of its contents
+    /// ([`Type::lowered_classes`]), in place: in its items' signatures, in its bodies'
+    /// bindings and nodes, and in its type table. Linear in the file, and without the copy
+    /// of the tree, which costs more than the rewrite.
+    pub fn lower_classes(&mut self) {
+        let file = self;
+        file.types = file.types.lowered_classes().into_owned();
         for item in &mut file.items {
             match item {
                 Item::Function(function) => {
@@ -159,6 +169,5 @@ impl TypedFile {
         for (_, body) in file.bodies.iter_mut() {
             lower_body(body);
         }
-        file
     }
 }

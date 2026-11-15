@@ -658,7 +658,7 @@ pub(crate) fn elaborate_file(
             errors,
         });
     }
-    let mir = prism_mir::lower_file(&tree);
+    let mir = prism_mir::lower_owned_file(tree);
     let elaborated = prism_borrowck::check_file(&mir).map_err(|errors| {
         let source = source_of(graph, file_path);
         WorkspaceError::Borrow {

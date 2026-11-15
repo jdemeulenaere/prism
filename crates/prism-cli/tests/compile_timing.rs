@@ -2075,7 +2075,7 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Duration>; 10] {
     });
     times[3] = Some(time);
     assert!(errors.is_empty(), "type errors: {:?}", errors);
-    let (mir, time) = timed(|| prism_mir::lower_file(&tree));
+    let (mir, time) = timed(|| prism_mir::lower_owned_file(tree));
     times[4] = Some(time);
     let (elaborated, time) = timed(|| prism_borrowck::check_file(&mir));
     times[5] = Some(time);

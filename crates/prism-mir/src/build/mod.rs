@@ -45,13 +45,25 @@ pub const CALLER_LOCATION: &str = "#location";
 pub fn lower_file(file: &TypedFile) -> MirFile {
     // From here on a class value is the share of its contents (D2 of `classes`): a file that
     // knows a class is lowered from a copy of its tree with every class type replaced.
-    let lowered;
-    let file = if file.types.has_classes() {
-        lowered = file.with_lowered_classes();
-        &lowered
-    } else {
-        file
-    };
+    if file.types.has_classes() {
+        return lower_lowered_file(&file.with_lowered_classes());
+    }
+    lower_lowered_file(file)
+}
+
+/// [`lower_file`] of a tree its caller reads no more: the class types are replaced in the
+/// tree itself. The copy `lower_file` makes of a tree that knows a class is a third of the
+/// time of lowering it, and what a compilation pays when it goes on to check and compile
+/// the MIR.
+pub fn lower_owned_file(mut file: TypedFile) -> MirFile {
+    if file.types.has_classes() {
+        file.lower_classes();
+    }
+    lower_lowered_file(&file)
+}
+
+/// Lowers `file`, whose class types are already the shares of their contents.
+fn lower_lowered_file(file: &TypedFile) -> MirFile {
     let types = mir_type_table(&file.types);
     let mut bodies = BodySlots::default();
     for item in &file.items {
