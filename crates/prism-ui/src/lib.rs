@@ -49,6 +49,7 @@ pub mod statistics;
 pub mod test_support;
 pub mod text;
 pub mod thread;
+pub mod thread_clock;
 pub mod tree;
 
 pub use app::{run_app, App};

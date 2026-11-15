@@ -334,21 +334,38 @@ impl App {
         }
     }
 
-    /// Runs `f`, which the statistics do not measure: neither its time nor its allocations
-    /// and frees count in the frame or in the live allocations (dumps, edits, waits for
-    /// reloads, and what an event script does for itself).
+    /// Runs `f`, which the statistics do not measure: neither its time, nor what the thread
+    /// used for it, nor its allocations and frees count in the frame or in the live
+    /// allocations (dumps, edits, waits for reloads, pauses, and finding the node a script's
+    /// target names).
     fn unmeasured<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
         let Some(statistics) = self.statistics.take() else {
             return f(self);
         };
         let started = Instant::now();
+        let usage = statistics.usage();
         let (allocations, frees) = thread_counts();
         let result = f(self);
         let mut statistics = statistics;
         let (allocations_after, frees_after) = thread_counts();
         statistics.exclude(allocations_after - allocations, frees_after - frees);
+        statistics.exclude_usage(usage);
         self.excluded += started.elapsed();
         self.statistics = Some(statistics);
+        result
+    }
+
+    /// Runs `f`, whose allocations and frees are not the app's: they count neither in the
+    /// frame nor in the live allocations. Its time, a few nanoseconds, is not taken out, which
+    /// would cost more than it takes (freeing a script's line once it ran).
+    fn uncounted<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let Some(statistics) = self.statistics.as_mut() else {
+            return f();
+        };
+        let (allocations, frees) = thread_counts();
+        let result = f();
+        let (allocations_after, frees_after) = thread_counts();
+        statistics.exclude(allocations_after - allocations, frees_after - frees);
         result
     }
 
@@ -679,7 +696,7 @@ impl App {
         let result = self.run_line(&line);
         // The line's text was allocated for the script, and its free is no free of the app:
         // the live allocations after a frame do not fall with each `click "<text>"`.
-        self.unmeasured(|_| drop(line));
+        self.uncounted(|| drop(line));
         result
     }
 
@@ -715,9 +732,17 @@ impl App {
             }
             ScriptCommand::Resize(width, height) => self.input(HostEvent::Resize(*width, *height)),
             ScriptCommand::Frame => self.handle(HostEvent::Frame)?,
-            // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`).
+            // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`), and
+            // the report says how long it slept (D5 of `frame-measurement`).
             ScriptCommand::Pause(milliseconds) => {
-                self.unmeasured(|_| std::thread::sleep(Duration::from_millis(*milliseconds)))
+                let slept = self.unmeasured(|_| {
+                    let started = Instant::now();
+                    std::thread::sleep(Duration::from_millis(*milliseconds));
+                    started.elapsed()
+                });
+                if let Some(statistics) = self.statistics.as_mut() {
+                    statistics.pause(slept);
+                }
             }
             ScriptCommand::Dump(kind) => self.unmeasured(|app| app.print_dump(*kind)),
             // The session requests the reload, which the loop's reload point applies next

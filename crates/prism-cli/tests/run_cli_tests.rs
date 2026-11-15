@@ -2556,6 +2556,45 @@ fn report_lines(stderr: &str) -> Vec<String> {
         .collect()
 }
 
+/// The prefixes of the lines a report holds only where the platform counts what the program
+/// thread uses, in the order the report gives them (ui, "The Report Gives the Program
+/// Thread's Own Counters").
+const THREAD_LINES: [&str; 3] = [
+    "frame cpu ",
+    "frame instructions ",
+    "frames on efficiency cores ",
+];
+
+/// Whether `line` is one of the program thread's own lines.
+fn is_thread_line(line: &str) -> bool {
+    THREAD_LINES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+/// The median, 90th percentile, 99th percentile and maximum of the line `<name> median <a> ms,
+/// p90 <b> ms, p99 <c> ms, max <d> ms` of a report.
+fn stage_numbers(lines: &[String], name: &str) -> [f64; 4] {
+    let prefix = format!("{} median ", name);
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no {} line in {:?}", name, lines));
+    let rest = line.strip_prefix(&prefix).unwrap();
+    let parts: Vec<&str> = rest.split(", ").collect();
+    assert_eq!(parts.len(), 4, "{}", line);
+    let number = |part: &str, label: &str| -> f64 {
+        part.strip_prefix(label)
+            .and_then(|rest| rest.strip_suffix(" ms"))
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("{:?} is not {:?}<number> ms in {}", part, label, line))
+    };
+    [
+        number(parts[0], ""),
+        number(parts[1], "p90 "),
+        number(parts[2], "p99 "),
+        number(parts[3], "max "),
+    ]
+}
+
 /// execution: "Frame statistics without an app".
 #[test]
 fn frame_statistics_without_an_app() {
@@ -2579,7 +2618,13 @@ fn frame_statistics_of_a_headless_app() {
         "{}",
         stderr
     );
-    assert_eq!(report_lines(&stderr).len(), 8, "{}", stderr);
+    // The lines every platform gives; the thread's own are checked by
+    // `processor_time_of_a_counters_frames`.
+    let lines: Vec<String> = report_lines(&stderr)
+        .into_iter()
+        .filter(|line| !is_thread_line(line))
+        .collect();
+    assert_eq!(lines.len(), 8, "{}", stderr);
 }
 
 /// ui: "Two clicks and one frame".
@@ -2596,51 +2641,42 @@ fn two_clicks_and_one_frame() {
     );
 }
 
-/// ui: "Paced clicks" (`strong-skipping`): a pause sleeps the program thread outside every
-/// frame. The fastest of five runs with the pause is at least 50 ms slower than the fastest of
-/// five without it, and no frame holds the pause.
+/// ui: "Paced clicks" (`strong-skipping`, `frame-measurement`): a pause sleeps the program
+/// thread outside every frame. The report counts the pause with the time the thread slept, at
+/// least the pause's, and no frame holds it; a script without a pause has no such line. The
+/// sleep is read from the report, not from how long the process took, which a busy machine
+/// changes by more than a short pause.
 #[test]
 fn paced_clicks() {
-    let paced = "click \"+\"\nframe\npause 50\nclick \"+\"\nframe\n";
-    let unpaced = "click \"+\"\nframe\nclick \"+\"\nframe\n";
-    // Interleaved runs, the fastest of five each, so that a busy moment of the machine slows
-    // both kinds alike.
-    let time = |name: &str, script: &str| {
-        let started = std::time::Instant::now();
-        let stderr = counter_frame_stats(name, script);
-        (started.elapsed(), stderr)
-    };
-    let mut unpaced_time = std::time::Duration::MAX;
-    let mut paced_time = std::time::Duration::MAX;
-    let mut stderr = String::new();
-    for run in 0..5 {
-        unpaced_time = unpaced_time.min(time(&format!("paced_clicks_without_{}", run), unpaced).0);
-        let (elapsed, report) = time(&format!("paced_clicks_with_{}", run), paced);
-        paced_time = paced_time.min(elapsed);
-        stderr = report;
-    }
-    assert!(
-        paced_time >= unpaced_time + std::time::Duration::from_millis(50),
-        "{:?} against {:?}",
-        paced_time,
-        unpaced_time
+    let stderr = counter_frame_stats(
+        "paced_clicks_with",
+        "click \"+\"\nframe\npause 300\nclick \"+\"\nframe\n",
     );
     assert!(
         stderr.starts_with("frame stats: frames 2, events 4, passes 3, "),
         "{}",
         stderr
     );
-    let frame = report_lines(&stderr)
-        .into_iter()
-        .find(|line| line.starts_with("frame median "))
-        .unwrap();
-    let maximum: f64 = frame
-        .rsplit("max ")
-        .next()
-        .and_then(|rest| rest.strip_suffix(" ms"))
+    let lines = report_lines(&stderr);
+    let pauses = lines
+        .iter()
+        .find(|line| line.starts_with("pauses "))
+        .unwrap_or_else(|| panic!("no pauses line in {}", stderr));
+    let asleep: f64 = pauses
+        .strip_prefix("pauses 1, ")
+        .and_then(|rest| rest.strip_suffix(" ms asleep"))
         .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| panic!("no maximum in {}", frame));
-    assert!(maximum < 50.0, "{}", frame);
+        .unwrap_or_else(|| panic!("not one pause: {}", pauses));
+    assert!(asleep >= 300.0, "{}", pauses);
+    assert!(stage_numbers(&lines, "frame")[3] < 300.0, "{}", stderr);
+    // The pause comes after the thread's lines and before the allocations.
+    let position = lines.iter().position(|line| line == pauses).unwrap();
+    assert_eq!(position, lines.len() - 3, "{}", stderr);
+    let unpaced = counter_frame_stats(
+        "paced_clicks_without",
+        "click \"+\"\nframe\nclick \"+\"\nframe\n",
+    );
+    assert!(!unpaced.contains("pauses "), "{}", unpaced);
 }
 
 /// ui: "Dumps are not measured".
@@ -2670,29 +2706,138 @@ fn the_lines_of_a_report() {
     let script = "click \"+\"\nframe\n".repeat(10);
     let stderr = counter_frame_stats("frame_stats_lines", &script);
     let lines = report_lines(&stderr);
-    let prefixes = [
-        "frames 10, ",
-        "events median ",
-        "recomposition median ",
-        "layout median ",
-        "display list median ",
-        "frame median ",
-        "allocations per frame median ",
-        "live allocations after each frame from ",
-    ];
-    assert_eq!(lines.len(), prefixes.len(), "{}", stderr);
-    for (line, prefix) in lines.iter().zip(prefixes) {
+    let stages = ["events", "recomposition", "layout", "display list", "frame"];
+    assert!(lines[0].starts_with("frames 10, "), "{}", stderr);
+    for (line, stage) in lines[1..].iter().zip(stages) {
         assert!(
-            line.starts_with(prefix),
-            "{:?} does not start with {:?}",
+            line.starts_with(&format!("{} median ", stage)),
+            "{:?} is not the {} line",
             line,
-            prefix
+            stage
+        );
+        // Median, 90th and 99th percentile and maximum, in order.
+        let numbers = stage_numbers(&lines, stage);
+        assert!(
+            numbers.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{}",
+            line
+        );
+    }
+    // Then the thread's own lines, those the platform gives, in their order, and the
+    // allocations last.
+    let rest = &lines[1 + stages.len()..];
+    let thread: Vec<&String> = rest.iter().filter(|line| is_thread_line(line)).collect();
+    assert_eq!(rest.len(), thread.len() + 2, "{}", stderr);
+    let mut order = THREAD_LINES.iter();
+    for line in &thread {
+        assert!(
+            order.any(|prefix| line.starts_with(prefix)),
+            "{:?} is out of order in {}",
+            line,
+            stderr
         );
     }
     assert!(
-        !lines.iter().any(|line| line.starts_with("reload ")),
+        rest[thread.len()].starts_with("allocations per frame median "),
         "{}",
         stderr
+    );
+    assert!(
+        rest[thread.len() + 1].starts_with("live allocations after each frame from "),
+        "{}",
+        stderr
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.starts_with("reload ") || line.starts_with("pauses ")),
+        "{}",
+        stderr
+    );
+}
+
+/// ui: "Processor time of a counter's frames". Where the platform has a clock per thread, the
+/// report gives the processor time of the frames after their time, and a frame that slept
+/// through a script's pause used no more of it for that.
+#[test]
+fn processor_time_of_a_counters_frames() {
+    let script = "click \"+\"\nframe\npause 100\n".repeat(3);
+    let stderr = counter_frame_stats("frame_stats_processor_time", &script);
+    let lines = report_lines(&stderr);
+    let frame = lines
+        .iter()
+        .position(|line| line.starts_with("frame median "))
+        .unwrap();
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert!(!lines.iter().any(|line| is_thread_line(line)), "{}", stderr);
+        return;
+    }
+    assert!(
+        lines[frame + 1].starts_with("frame cpu median "),
+        "{}",
+        stderr
+    );
+    let cpu = stage_numbers(&lines, "frame cpu");
+    assert!(cpu[0] > 0.0, "{}", stderr);
+    // Three pauses of 100 ms lie between the frames: none of their time is processor time of
+    // a frame, whose largest holds the first composition.
+    assert!(cpu[3] < 100.0, "{}", stderr);
+}
+
+/// The median of a report's `frame instructions` line, where the platform counts them.
+fn frame_instructions(stderr: &str) -> Option<f64> {
+    let lines = report_lines(stderr);
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with("frame instructions median "))?;
+    let median = line
+        .strip_prefix("frame instructions median ")?
+        .split(',')
+        .next()?;
+    Some(
+        median
+            .parse()
+            .unwrap_or_else(|_| panic!("not a count: {}", line)),
+    )
+}
+
+/// ui: "The same clicks run the same instructions". Where the platform counts a thread's
+/// instructions, the median frame of the same clicks runs the same number of them from one
+/// run to the next, within a fiftieth, and within a tenth when the clicks come 20 ms apart
+/// instead of one after the other: the count is the program's work, whatever the machine does
+/// meanwhile. Measured with the machine busy (load average 20), thirty runs each: the runs of
+/// one script differ by 0.03 %, and a pause adds 2 to 6 % to a counter's frame, what reading
+/// the thread's counters around it costs.
+#[test]
+fn the_same_clicks_run_the_same_instructions() {
+    let together = "click \"+\"\nframe\n".repeat(30);
+    let apart = "click \"+\"\nframe\npause 20\n".repeat(30);
+    let first = counter_frame_stats("frame_stats_instructions_first", &together);
+    let second = counter_frame_stats("frame_stats_instructions_second", &together);
+    let paced = counter_frame_stats("frame_stats_instructions_paced", &apart);
+    let (Some(first), Some(second), Some(paced)) = (
+        frame_instructions(&first),
+        frame_instructions(&second),
+        frame_instructions(&paced),
+    ) else {
+        // The platform does not count them: no report has the line.
+        for stderr in [&first, &second, &paced] {
+            assert!(!stderr.contains("frame instructions"), "{}", stderr);
+        }
+        return;
+    };
+    assert!(first > 0.0);
+    assert!(
+        (second - first).abs() <= first / 50.0,
+        "{} against {} instructions, the same script",
+        second,
+        first
+    );
+    assert!(
+        (paced - first).abs() <= first / 10.0,
+        "{} against {} instructions, paced",
+        paced,
+        first
     );
 }
 
