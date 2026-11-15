@@ -647,6 +647,16 @@ Follow-ups of `smart-casts`:
 - [ ] Decide whether a `do`/`while` loop keeps its body's facts after the loop (difference 4), with the first port that needs it.
 - [ ] Profile the type checker on one body of 4,096 statements of nested `if`s, assignments, loops and lambdas: it grows x4.6 then x5.2 per x4 with no nullable in it, before and after the flow pass (`smart-casts`, D13: `control-assignments`), which is the growth `smart-cast-assignments` shows.
 
+Follow-ups of `uniform-words`:
+- [ ] A box, its checked unbox and its release cost 3.3 ns against the 2.4 ns target (`word_timing`; 1.6 ns in `docs/design/generics.md`): two calls and two thread-local accesses. The allocation's fast path in generated code needs the thread's cache at hand, which generated code cannot reach without a call today: a per-thread context it holds (a pinned register or a hidden argument), to decide with the error word's convention (D-010) and the pool's item above. The other remedy is wide immediates, which remove the box of every 64-bit integer that fits 62 bits and of most doubles (D18).
+- [ ] A `--frame-stats` line for the boxes made per frame, by type: the counts exist per thread (`box_counts`) and only tests read them. Stage 4's exit test (D16).
+- [ ] A word compared with a typed operand without boxing it (`x == 1.5` boxes the number for the comparison and frees it), and the release behind a word's drop in place: the test for a reference is in place since the apply, the release is still a call (stage 5, with the item of `object-headers` above; D10, D11).
+- [ ] The runtime table's `box`, `unbox` and "tag of a fingerprint" entries, for foreign code that builds and reads words (interop's `rust-packages`; D12, D14).
+- [ ] `Int?` as the word, with the flag layouts and flattening deleted (stage 7; D13).
+- [ ] `as` continuing an expression onto a new line: the operator must be on its operand's line today, as `is` (`old-surface-removal`; D8).
+- [ ] A test or cast of a word behind a box or a share (`h is Double` with `h: Heap<Any>` is `E4039`), and `==` between a word and a share (`x == t` with `t: Rc<Todo>` is `E4002`; `x == (t.clone() as Any)` compares them): both read through the object today, as every operator does. Classes make the share itself the value, which settles it (found in the apply).
+- [ ] A share whose contents may hold borrows (`Rc<() -> Unit>`, a share of a keeper) has no word form, so it cannot be an `Any`: shared function values that own their captures (stage 2) lift it (found in the apply).
+
 Follow-ups of `comparable-borrowing-lambdas` (superseded by `composable-arguments-outlive`, which replaced kept lambdas by function references):
 - [ ] Nullable plain function parameters of composables (`f: (() -> Int)?`) kept by their lambda's identity (non-goal of the change).
 - [ ] Owning closures (an `escaping` value lent to a plain parameter) and plain views of attached values kept when given to a plain function parameter of a composable: today they are not comparable, and the call runs in a replaceable group (non-goal).

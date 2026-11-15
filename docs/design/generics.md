@@ -260,7 +260,7 @@ In the specs: seven requirements of `compilation-and-abi` (generic records, inst
 
 ## Not verified
 
-- Cranelift's code for any sequence.
+- Cranelift's code for the sequences of section 2 other than these two, measured by `uniform-words` (`word_timing`, release, 2026-11-15, medians of 15 interleaved runs): a `Char` tagged, cast back with its check and dropped costs 0.04 ns over the `Char` (0.02 to 0.18 here), with the drop's test in place (0.33 to 0.50 ns when every drop was a call); a `Double` boxed, cast back and released costs 3.3 ns (1.6 here for a box), of which the checked unbox is 0.26 ns and the rest two calls and two thread-local accesses, since the allocation's fast path is not in generated code.
 - The list of §3.7 is read from Compose's API, not from a port.
 - The todo app's instance share (two indirect methods), and the line counts of §4.
 - JEP 401's own text (the server refused the fetch; its status is from [JEP 401 news]), and the Dart commit beyond its summary.

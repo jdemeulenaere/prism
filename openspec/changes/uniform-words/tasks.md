@@ -52,8 +52,8 @@ Fixtures go under `crates/prism-cli/tests/fixtures/<spec>/`, one case per scenar
 
 ## 8. Documents
 
-- [ ] 8.1 Update the lines of `AGENTS.md` §3 for `syntax`, `type-system`, `ownership`, `typed-tree`, `mir`, `code-generation`, `execution`, `hot-reload` and `standard-library` to name `Any`, the word, the two coercions, type tests and casts, the registry and box counts (small targeted edits: the file is shared). Mark `uniform-words` in the stage table of `docs/design/memory-model.md`, and replace the line "Cranelift's code for any sequence" under "Not verified" of `docs/design/generics.md` by the figures of 5.1. Verify that `AGENTS.md` names `E4039`.
-- [ ] 8.2 Add to `ROADMAP.md`, one line each: a `--frame-stats` line for boxes per frame (stage 4's exit test); comparing a word with a typed operand without boxing, and the immediate test in place at drops (stage 5); the runtime table's `box`, `unbox` and "tag of a fingerprint" entries (interop's `rust-packages`); `Int?` as the word (stage 7, with the flag layouts); `as` continuing an expression onto a new line (`old-surface-removal`).
+- [x] 8.1 Update the lines of `AGENTS.md` §3 for `syntax`, `type-system`, `ownership`, `typed-tree`, `mir`, `code-generation`, `execution`, `hot-reload` and `standard-library` to name `Any`, the word, the two coercions, type tests and casts, the registry and box counts (small targeted edits: the file is shared). Mark `uniform-words` in the stage table of `docs/design/memory-model.md`, and replace the line "Cranelift's code for any sequence" under "Not verified" of `docs/design/generics.md` by the figures of 5.1. Verify that `AGENTS.md` names `E4039`.
+- [x] 8.2 Add to `ROADMAP.md`, one line each: a `--frame-stats` line for boxes per frame (stage 4's exit test); comparing a word with a typed operand without boxing, and the immediate test in place at drops (stage 5); the runtime table's `box`, `unbox` and "tag of a fingerprint" entries (interop's `rust-packages`); `Int?` as the word (stage 7, with the flag layouts); `as` continuing an expression onto a new line (`old-surface-removal`).
 
 ## 9. Final checks
 
