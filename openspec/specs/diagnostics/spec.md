@@ -36,19 +36,23 @@ When a diagnostic has a label for its primary location or related locations, suc
 - **THEN** after the header, the location and snippet of the second `s` labelled "value used here after move", it prints the location and snippet of the first `s` labelled "value moved here", then a `note` line and a `help` line
 
 ### Requirement: Unresolved Library Names Suggest Their Import
-When a bare name or a type named in an annotation (`E4001`), or a member or extension (`E4006`), is not found, and a package import would bring a visible declaration of that name from the library or an indexed package, the diagnostic MUST carry a help line per such declaration naming its import (`import kotlin.system.exitProcess`). An extension MUST match only when its receiver type constructor is the receiver's, a library type, or a type parameter. A name no package declares MUST get no help.
+When a bare name or a type named in an annotation (`E4001`), or a member or extension (`E4006`), is not found, and a public declaration of that name in a library file would be found after importing it, the diagnostic MUST carry one help line per such file naming its import (`import /prism/core`). An extension MUST match only when its receiver type constructor is the receiver's, a library type, or a type parameter. A name no library file declares MUST get no such help.
 
 #### Scenario: An unimported library function
-- **WHEN** a file without imports declares `fun main() { exitProcess(1) }`
-- **THEN** `prism check` reports `E4001` for `exitProcess` with the help line `'exitProcess' is declared in 'kotlin.system': add 'import kotlin.system.exitProcess'`
+- **WHEN** a file without imports declares `fun main() { println(1) }`
+- **THEN** `prism check` reports `E4001` for `println` with the help line `'println' is declared by the library module '/prism/core': add 'import /prism/core'`
 
 #### Scenario: An unimported library extension
-- **WHEN** a file without imports declares `fun f(n: Int): Int = n.dp.value` and `fun g(s: &String): Int = s.dp.value`, and another declares its own `struct Composition(val n: Int)` and `fun h(c: &Composition): Bool = c.recompose()`
-- **THEN** the `E4006` for `dp` in `f` carries help naming `import androidx.compose.ui.unit.dp`, and those in `g` and `h` carry none, since the library declares no `dp` on `String` and no `recompose` on the file's own `Composition`
+- **WHEN** a file without imports declares `fun f(xs: &List<Int>): Int = xs.sumOf { x -> x }` and `fun g(n: Int): Int = n.sumOf { x -> x }`, and another declares its own `struct Composition(val n: Int)` and `fun h(c: &Composition): Bool = c.recompose()`
+- **THEN** the `E4006` for `sumOf` in `f` carries help naming `import /prism/collections/sum_of`, and those in `g` and `h` carry none, since no library file declares `sumOf` on `Int` or `recompose` on the file's own `Composition`
 
 #### Scenario: A name the library does not declare
 - **WHEN** a file without imports declares `fun main() { printn(1) }`
 - **THEN** `prism check` reports `E4001` for `printn` with no help naming an import
+
+#### Scenario: A name of a small library file
+- **WHEN** a file that declares `import /prism/compose/material3/text` declares `@Composable fun Screen() { Column { Text("a") } }`
+- **THEN** `prism check` reports `E4001` for `Column` with the help line `'Column' is declared by the library module '/prism/compose/layout/column': add 'import /prism/compose/layout/column'`
 
 ## Catalog
 

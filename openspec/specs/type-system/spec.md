@@ -498,7 +498,7 @@ The inferred type of an unannotated private top-level function or variable MUST 
 - **THEN** the type checker emits `E4001` exactly once
 
 ### Requirement: Ambiguous Imported Names Rejected at Use
-When two imports of one level ("Top-Level Names Resolve by Level") give the same name from different files and a file uses that name as a value or a type, or calls it with arguments that a function of each accepts with equal parameter types, the type checker MUST reject the use with `E4012`, naming both files. Importing both without using the name MUST be accepted. A top-level declaration of the file with the name of a star-imported or path-imported symbol MUST be accepted and tried first.
+When two imported modules export the same name and a file uses that name as a value or a type, or calls it with arguments that a function of each accepts with equal parameter types, the type checker MUST reject the use with `E4012`, naming both modules. Importing both modules without using the name MUST be accepted. A top-level declaration of the file with the name of an imported symbol MUST be accepted and tried first.
 
 #### Scenario: Using a name exported by two imports
 - **WHEN** `a/lib` exports `public fun helper(x: Int): Int`, `b/lib` exports `public fun helper(x: String): Int`, and a file importing both calls `helper("s")`; and when `b/lib` exports `public fun helper(x: Int): Int` instead and the file calls `helper(1)`
@@ -539,12 +539,12 @@ The final expression of a block body whose value is discarded MUST be typechecke
 - **WHEN** `fun g(): Int = 1` is declared and `fun f(): Unit = g()` is checked
 - **THEN** the type checker emits `E4005`
 
-### Requirement: Members Need No Import, Names Do
-A file MUST be able to receive a value whose nominal type it does not name, pass it along, and read and write its fields, from the definition that the ABI of the declaration giving the value records: when the type is visible to the file, and under each field's own visibility. Naming the type (an annotation, a construction, a variant) MUST need it in scope like any name: `E4001` otherwise, with help naming its import.
+### Requirement: Members of a Type Require Importing Its Module
+A file MUST be able to receive and pass along a value of a nominal type whose module it does not import. Reading or writing its fields, matching on its variants, constructing it or naming its type MUST be `E4014`, naming the type, its module and the import to add. The type checker MUST read only the ABIs of the file's direct imports. A type the file may not name (`package` of another package, `internal` of the other root) MUST hide its fields and variants (`E4006`) even when imported.
 
 #### Scenario: Field access on a type from an unimported module
 - **WHEN** `shop/api` exports `public fun first(): Order`, where `Order` is declared in `shop/models`, and a file that imports only `/shop/api` evaluates `first().price`
-- **THEN** the access typechecks with the declared type of `price`: reading a field of a value needs no import of its type
+- **THEN** the type checker emits `E4014` naming `Order`, `shop/models` and `import /shop/models`
 
 #### Scenario: Passing the value along without touching its members
 - **WHEN** the same file declares `fun keep(): Unit { send(first()) }`, where `send(o: Order)` is also exported by `shop/api`
@@ -556,11 +556,15 @@ A file MUST be able to receive a value whose nominal type it does not name, pass
 
 #### Scenario: Naming an unimported type in an annotation
 - **WHEN** a file that imports only `/shop/api` declares `fun total(o: Order): Int = o.price`, or uses `Order` in any other annotation (a local, a return type, a struct field)
-- **THEN** the type checker emits `E4001` at the annotation, with help naming `import shop.Order`, and reports no further error for uses of `o`
+- **THEN** the type checker emits `E4014` at the annotation, naming `Order`, `shop/models` and `import /shop/models`, and reports no further error for uses of `o`
 
 #### Scenario: A field of a type the file cannot see
-- **WHEN** `shop/api.prism` declares `package struct Receipt { val total: Int }` and `public fun last(): Receipt = Receipt(1)`, and a file of another package that imports `shop.last` evaluates `last().total`
-- **THEN** the type checker emits `E4006` for `total`: the definition of a type hidden from the file serves layout alone
+- **WHEN** `shop/api.prism` declares `package struct Receipt { val total: Int }` and `public fun last(): Receipt = Receipt(1)`, and a file of another package that imports `/shop/api` evaluates `last().total`
+- **THEN** the type checker emits `E4006` for `total`, while a file of the package `shop` that imports `/shop/api` reads the field
+
+#### Scenario: A class's members need its file's import
+- **WHEN** `lib/todo.prism` exports `public class Todo(val id: Int) { var done: Boolean = false; fun label(): Int = id * 2 }`, `lib/make.prism` imports it and exports `public fun make(): Todo = Todo(7)` and `public fun show(t: Todo): Int = t.label()`, and a file importing only `/lib/make` and `/prism/core` holds `val t = make()`, prints `show(t)`, then reads `t.id`, calls `t.label()`, writes `t.done = true` and constructs `Todo(1)`
+- **THEN** the type checker emits `E4014` for the read, the call, the write and the construction, each naming `lib/todo` with the help `add 'import /lib/todo'`, and none for holding the object and passing it on; with `import /lib/todo` the file runs
 
 ### Requirement: Half-Open Ranges
 A half-open range `a..<b` MUST be typed exactly like a closed range `a..b`: both operands are checked as `Int`, and the result has the built-in `Range` type. An `in a..<b` pattern in a `when` MUST be checked like `in a..b`, with both bounds checked against the subject's type.
@@ -1129,7 +1133,7 @@ When the value of an increment is used, its target MUST be a variable, a field p
 - **THEN** the type checker emits `E4003` for `f`, with help saying to hold `make()` in a local, and accepts `g`
 
 ### Requirement: Any Is a Built-In Type
-`Any` MUST be a built-in type name in scope in every file, the type of a value of any type that has a word form, and `Any?` its nullable. A top-level function, struct, enum or `val`, or a type parameter, named `Any` MUST be rejected with `E4010`. An `Any` MUST have no fields, and no members but `clone()` and those the library's member file `kotlin/Primitives.prism` declares for it (`standard-library`).
+`Any` MUST be a built-in type name in scope in every file, the type of a value of any type that has a word form, and `Any?` its nullable. A top-level function, struct, enum or `val`, or a type parameter, named `Any` MUST be rejected with `E4010`. An `Any` MUST have no fields, and no members but `clone()` and those the library's member file `prism/core/primitives.prism` declares for it (`standard-library`).
 
 #### Scenario: Any names a built-in type
 - **WHEN** a file without imports declares `struct Slot { val value: Any, var next: Any? }` and `fun pick(a: Any, b: Any?): Any? = b ?: a.clone()`
@@ -1544,41 +1548,15 @@ Tracking facts MUST cost a constant number of steps per test, assignment, branch
 - **WHEN** a test of the type checker checks generated bodies with the pass and with a reference that copies every fact at every branch
 - **THEN** the two narrow the same reads and report the same `E4040`s
 
-### Requirement: Top-Level Names Resolve by Level
-A name that no local scope declares MUST resolve in the first of these levels that has a declaration of the kind wanted (a type, a value or function, an extension of the receiver): the file's package imports of that name; its package, the file's own declarations before its other files'; its star imports and its root-anchored and sibling imports; the default imports. Two declarations of one level in different files MUST be `E4012` at the use.
-
-#### Scenario: A package import wins over the package
-- **WHEN** `lib/text.prism` declares `public fun label(): Int = 1`, `app/names.prism` declares `package app` and `package fun label(): Int = 2`, and `app/main.prism` declares `package app`, `import lib.label` and `fun main() { println(label()) }`
-- **THEN** `prism run app/main.prism` prints `1`
-
-#### Scenario: The file's own declaration wins over its package's
-- **WHEN** `app/names.prism` declares `package app` and `package fun label(): Int = 2`, and `app/main.prism` declares `package app`, its own `fun label(): Int = 3` and `fun main() { println(label()) }`
-- **THEN** `prism run app/main.prism` prints `3`, and no error is reported for the two declarations
-
-#### Scenario: A file's declaration wins over a default import
-- **WHEN** a file without imports declares `fun listOf(n: Int): Int = n` and `fun f(): Int = listOf(3)`
-- **THEN** it typechecks, the call resolving to the file's own `listOf`
-
-#### Scenario: Two star imports of one name
-- **WHEN** `a/lib.prism` and `b/lib.prism` each declare `public fun helper(): Int = 1`, and a file declares `import a.*`, `import b.*` and `fun f(): Int = helper()`
-- **THEN** the type checker emits `E4012` naming `a/lib` and `b/lib`, and the file typechecks when `helper` is never used
-
-### Requirement: Variants Are Named Through Their Enum
-The bare name of a variant MUST be in scope only in the file that declares its enum and in a file that imports that file by a root-anchored or sibling import. Anywhere else a variant MUST be written `Enum.Variant`, its enum being in scope as any type name is; a `when` pattern over a value of the enum MUST still accept its bare variant names.
-
-#### Scenario: A variant of an enum of another file of the package
-- **WHEN** `app/colors.prism` declares `package app`, `package enum Color : Copy { Red, Green }` and `package fun pick(): Color = Color.Green`, and `app/main.prism`, of the same package and with no import, declares `val c: Color = Color.Red` and `when (pick()) { Red -> 3; Green -> 4 }`, or declares `fun f(): Color = Red`, or declares that `f` after `import colors`
-- **THEN** the first typechecks, the second is rejected with `E4001` for `Red`, and the third typechecks, the sibling import bringing every name of its file
-
 ### Requirement: Internal Visibility
-A declaration or field marked `internal` MUST be visible in every file of the workspace when a workspace file declares it, and in every file of the bundled library when a library file does, whatever their packages; a use from the other side MUST be `E4007`. It MUST be exported as a `public` one is: in the ABI and its hash, with its types written (`E3001`).
+A declaration or field marked `internal` MUST be visible in every file of its root that imports its file, whatever their packages: the workspace for a workspace file, the bundled library for a library file. A use from the other root MUST be `E4007`. It MUST be exported as a `public` one is: in the ABI and its hash, with its types written (`E3001`).
 
 #### Scenario: An internal declaration across packages of a workspace
-- **WHEN** `lib/ids.prism` declares `package lib` and `internal fun next(): Int = 1`, and `app/main.prism` declares `package app`, `import lib.next` and `fun f(): Int = next()`
+- **WHEN** `lib/ids.prism` declares `package lib` and `internal fun next(): Int = 1`, and `app/main.prism` declares `package app`, `import /lib/ids` and `fun f(): Int = next()`
 - **THEN** the file typechecks
 
 #### Scenario: The library's internal declarations are hidden from programs
-- **WHEN** a file declares `import androidx.compose.ui.node.NodeId` and `fun f(n: NodeId) {}`
+- **WHEN** a file declares `import /prism/compose/ui/node` and `fun f(n: NodeId) {}`
 - **THEN** the type checker emits `E4007` at `NodeId`, saying that it is internal to the library
 
 #### Scenario: An internal declaration needs its types written
@@ -1706,11 +1684,15 @@ A call that several candidates accept and none is most specific for, or whose ca
 - **THEN** the type checker emits `E4041`, with help suggesting `{ x: Int -> … }`
 
 ### Requirement: The First Level That Accepts a Call Wins
-The candidates of a call MUST be the functions of its name that the file declares and that the files it imports give it, grouped in the order names resolve, the file's own first, a declaration that reaches the file twice counting once. The first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; later groups MUST NOT be consulted. A local of function type MUST hide every function of its name.
+The candidates of a call MUST be the functions of its name that the file declares and that the files it imports give it, in two groups: the file's own, then its imports', a file imported under two spellings counting once. The first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; the other MUST NOT be consulted. A local of function type MUST hide every function of its name.
 
 #### Scenario: The file's own overload is preferred
 - **WHEN** `a/lib` exports `public fun describe(x: Int?): Int = 1`, and a file importing it declares `fun describe(x: Int?): Int = 2` and `fun f(): Int = describe(1)`
 - **THEN** the call resolves to the file's own function, with no `E4012`
+
+#### Scenario: A file imported under two spellings is one candidate
+- **WHEN** `a/lib.prism` declares `package a`, `public fun helper(x: Int): Int = x + 1`, `public struct P { val x: Int }` and `public fun P.twice(): Int = x * 2`, and `a/main.prism` declares `package a`, `import /a/lib`, `import /prism/core`, `import lib` and a `main` that prints `helper(1)` and `P(2).twice()`
+- **THEN** it prints `2` and `4`, with no `E4012`: the two imports name one file, which the file imports once
 
 #### Scenario: A local function value hides the overloads
 - **WHEN** `fun twice(x: Int): Int = x * 2` and `fun twice(x: Double): Double = x` are declared and `fun f(twice: (String) -> Int): Int = twice("a")` is checked

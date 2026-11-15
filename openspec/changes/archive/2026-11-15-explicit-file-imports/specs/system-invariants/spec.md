@@ -20,7 +20,7 @@ Any `.prism` source file MUST compile independently into native machine code, wi
 - **THEN** each use is an unresolved name (`E4001`), and the help of `println` names the import to add (user decision 2026-11-15, D-013)
 
 ### Requirement: Zero Mandatory Build Files and Zero Marker Files
-A Prism workspace MUST require no build configuration files (`build.gradle`, `Cargo.toml`, `CMakeLists.txt`) and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, `import /core/fmt` from the root and `import doo` beside the importing file, with no index of a directory and no analysis of the names a file uses.
+A Prism workspace MUST require no build configuration files (`build.gradle`, `Cargo.toml`, `CMakeLists.txt`) and no marker files (`.prism-root`, `.git`). The build graph MUST be readable from the files themselves: a file's dependencies are the files its import lines name, `import /core/fmt` from the root and `import doo` beside the importing file, and the library's two member files, which declare the members of the built-in types, with no index of a directory and no analysis of the names a file uses.
 
 #### Scenario: Pure path workspace root discovery
 - **WHEN** the compiler discovers a project root

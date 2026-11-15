@@ -31,7 +31,7 @@ The key of a file's check entry MUST be a BLAKE3 hash of the cache format versio
 - **THEN** the first check prints the lines of `prism/collections/list.prism`, `prism/core/primitives.prism` and `prism/core.prism` (`checked`, or `reused` when another workspace already checked them) and of no other library file, then `  checked lib/box.prism`, `  checked app/main.prism` and `  instantiate lib/box::keep<Int>`, and the second prints `  reused lib/box.prism`, `  reused app/main.prism` and `  reused instance lib/box::keep<Int>`
 
 ### Requirement: A File's Unit Entry Holds Its Summary
-A file's code entry MUST hold the file's summary with its code. A program that starts MUST take a file's summary and code from its unit entry, read by itself or within the program's library entry ("A Program's Library Units Are Read Together"), without reading the file's check entry: an unchanged workspace file costs one entry read. A reload, which loads the code of the changed units alone, and `prism check` MUST read summaries from check entries.
+A file's code entry MUST hold the file's summary with its code. A program that starts MUST take a file's summary and code from its unit entry, read by itself or within the program's library entry ("A Program's Library Units Are Read Together"), without reading the file's check entry: an unchanged workspace file costs one entry read. A reload, which loads the code of the changed units alone, and `prism check` MUST read summaries from check entries, a check those of library files within its library entry ("A Check Reads Its Library Files' Check Entries Together").
 
 #### Scenario: An unchanged program reads one entry per file
 - **WHEN** a Rust test of `cache_tests.rs` compiles twice, with one cache, a program of two directories that calls a generic of the library, a third file beside them being imported by nothing
@@ -40,7 +40,7 @@ A file's code entry MUST hold the file's summary with its code. A program that s
 ## ADDED Requirements
 
 ### Requirement: A Program's Library Units Are Read Together
-A program that starts MUST read the unit entries of its library files with one read when the cache holds its library entry: an entry keyed by those files' unit keys in check order, holding their bodies. A start that finds no valid one MUST read or compile each unit as without it, then write it. A reload and `prism check` MUST NOT read it, and a workspace file's edit MUST NOT change its key.
+A program that starts MUST read the unit entries of its library files with one read when the cache holds its valid library entry: one per program, named by its workspace root and entry files, holding those files' unit keys in check order with their bodies, valid when the keys are the program's. A start that finds none MUST read or compile each unit, then write the entry in place of any old one. A reload MUST NOT read it.
 
 #### Scenario: A library entry stands for its unit entries
 - **WHEN** a program has started once with a cache, every unit entry is then removed from the cache, and the program starts again
@@ -49,6 +49,17 @@ A program that starts MUST read the unit entries of its library files with one r
 #### Scenario: A damaged library entry is ignored
 - **WHEN** one byte of a program's library entry is changed and the program starts twice
 - **THEN** the first start compiles no function, reads one unit entry per file and writes the library entry again, and the second reads the library's units with one read
+
+#### Scenario: A program keeps one library entry
+- **WHEN** a Rust test of `cache_tests.rs` starts a program, then adds an import of a library file it did not reach, then two more, then removes one, starting it twice after each edit, then truncates its library entry and starts it again, and then starts another program of the workspace that reaches the same library files
+- **THEN** after each edit the cache holds one library entry and the second start reads it with one read and compiles nothing; the truncated entry is read as none and written again; and the other program writes a library entry of its own
+
+### Requirement: A Check Reads Its Library Files' Check Entries Together
+`prism check` MUST read the check entries of its library files with one read when the cache holds a valid library entry of the program for them, as a start reads their units, and MUST otherwise read or write each check entry, then write the library entry.
+
+#### Scenario: A check reads its library files' check entries together
+- **WHEN** a Rust test of `cache_tests.rs` checks a program twice with one cache, then changes one byte of its library entry of check entries and checks it again
+- **THEN** the second check writes nothing and reads one entry per workspace file and one for its library files, and the third reads one check entry per file and writes the library entry again
 
 ## REMOVED Requirements
 

@@ -1093,15 +1093,15 @@ The subject of a `when` MAY be a declaration `val name = expression` or `val nam
 - **THEN** the parser reports `E2001` for each, saying that a `when` subject declares one `val` with an initializer
 
 ### Requirement: Import Declarations
-An import MUST be one of: a package import, two or more identifiers separated by dots, which MAY end in `.*` or be followed by `as` and an identifier; a root-anchored import, `/` and identifiers separated by `/`; or a sibling import, one identifier. `as` MUST be a keyword only there. Separators MUST NOT be mixed, and `.*` and `as` MUST NOT be combined (`E2001`).
+An import MUST be a root-anchored import, `/` and identifiers separated by `/` (`import /core/fmt`), or a sibling import, one identifier (`import doo`). A path with a dot (`import a.b.C`), a sibling path with a `/`, a `*` in place of a name, and an `as` after the path MUST each be rejected with `E2001`, whose message says that an import names one file and, for a dotted path, the import to write.
 
 #### Scenario: The import forms
-- **WHEN** parsing `import a.b.C`, `import a.b.*`, `import a.b.C as D`, `import /a/b` and `import b`
-- **THEN** they are a package import of `C` in `a.b`, a star import of `a.b`, a package import of `C` in `a.b` under the name `D`, a root-anchored import of `a/b` and a sibling import of `b`
+- **WHEN** parsing `import /a/b` and `import b`
+- **THEN** they are a root-anchored import of `a/b` and a sibling import of `b`
 
 #### Scenario: Malformed imports rejected
-- **WHEN** parsing `import /a.b`, `import a/b`, `import a.*.b`, `import a.b.* as c` or `import a.b as`
-- **THEN** the parser reports `E2001` for each
+- **WHEN** parsing `import a.b.*`, `import *`, `import a.b.C as D`, `import /a/b as c`, `import a.b.C`, `import /a.b` or `import a/b`
+- **THEN** the parser reports `E2001` for each, the first two saying that an import names one file, the next two that an import takes no alias, and the last three that an import names a file, with the root-anchored and the sibling import to write
 
 #### Scenario: The word as stays an identifier
 - **WHEN** parsing `fun f(as: Int): Int = as + 1`

@@ -82,7 +82,7 @@ Phase 1 MUST record every type in an exported signature (parameter, return, stru
 - **THEN** the first records a function type returning `Int?`, the second records a nullable function type, and their ABI hashes differ
 
 ### Requirement: Module-Qualified Nominal Types in the ABI
-The ABI MUST record the file's module path (its root-relative path without extension). Each nominal type name in an exported signature MUST be bound to its defining module, using only the file's own declarations and the type declarations that its scope gives the name (its imports, its package and the default imports, by level), never a function body. A name that is ambiguous or not found MUST be recorded unbound.
+The ABI MUST record the file's module path (its root-relative path without extension). Each nominal type name in an exported signature MUST be bound to its defining module, using only the file's own declarations and the type names exported by its direct imports, never a function body. A name that is ambiguous or not found MUST be recorded unbound.
 
 #### Scenario: Locally declared type bound to the file's module
 - **WHEN** `a/lib.prism` declares `public struct User` and `public struct Order { val user: User }`
@@ -97,12 +97,12 @@ The ABI MUST record the file's module path (its root-relative path without exten
 - **THEN** the importer's ABI and ABI hash are unchanged
 
 #### Scenario: Unknown type name recorded unbound
-- **WHEN** an exported signature names a type that is neither declared in the file nor given by its scope
+- **WHEN** an exported signature names a type that is neither declared in the file nor exported by a direct import
 - **THEN** ABI extraction succeeds and records the name unbound
 
 #### Scenario: A type of another file of the package is bound to its file
-- **WHEN** `shop/models.prism` declares `package shop` and `public struct Order { val price: Int }`, and `shop/api.prism` declares `package shop` and `public fun first(): Order = Order(1)`, with no import
-- **THEN** the ABI of `shop/api` records the return type as `Order` from module `shop/models`
+- **WHEN** `shop/models.prism` declares `package shop` and `public struct Order { val price: Int }`, and `shop/api.prism` declares `package shop`, `import models` and `public fun first(): Order = Order(1)`
+- **THEN** the ABI of `shop/api` records the return type as `Order` from module `shop/models`, and records it unbound when the import is removed
 
 ### Requirement: Copy and Clone Markers in the ABI
 The ABI MUST record each exported struct's and enum's marker (`Copy`, `Clone` or none), and the ABI hash MUST cover it. A marker is part of the type's exported contract, so adding, removing or changing it MUST change the ABI hash, as changing a field type does.
@@ -146,7 +146,7 @@ Each file's ABI MUST record the definition (kind, type parameters, marker, and f
 - **THEN** the interface and ABI hashes of `geo/core` and `geo/shapes` change, or those of `lib/a`, while changing the private `Helper` changes no hash
 
 ### Requirement: Reachable Definitions Serve Layout Alone
-A definition a file knows only through the ABI of a file that reaches it MUST serve layout alone when its type is not visible to the file (a private type, a `package` one of another package, an `internal` one of the library): its fields and variants MUST stay unknown to the file's type checker. The definition of a type the file can see MUST also give its fields (type-system, "Members Need No Import, Names Do").
+A definition an importer knows only through the ABI of a file that reaches it MUST serve layout alone: its fields and variants MUST stay unknown to the importer's type checker, as if the definition were absent.
 
 #### Scenario: A reachable private type keeps its members hidden
 - **WHEN** `lib/a.prism` declares `struct Secret : Copy { val k: Int }`, `enum Mode : Copy { On, Off }`, `public struct Outer : Copy { val s: Secret, val m: Mode }` and `public fun make(): Outer = Outer(Secret(1), Mode.On)`, and `app/main.prism` imports `/lib/a` and prints `make().s.k`, or prints `when (make().m) { On -> 1; else -> 2 }`
@@ -235,7 +235,7 @@ Each exported generic struct or enum, and each reference to a nominal type in an
 - **THEN** the ABI of `lib/state` records `Handle` with no marker parameter and `Box` with type parameter 0, the ABI of `app/api` records both return types with the same marker parameters, and `prism check app/main.prism` emits `E5001` at the second use of `b` only, because `Handle<String>` is `Copy` and `Box<String>` is not
 
 ### Requirement: Compilation Avoidance via ABI Hashes
-`prism check` and `prism run` MUST skip Phase 2 (type checking, MIR lowering and borrow checking) for a file whose content, module path and resolved names (`build-cache`) are those of an earlier successful check by the same compiler, recorded in the build cache (the `build-cache` spec), unless `prism run` needs the file's MIR to build an instance whose record entry is missing. They MUST run Phase 2 for every other file. The report and the exit status MUST be the same either way.
+`prism check` and `prism run` MUST skip Phase 2 (type checking, MIR lowering and borrow checking) for a file whose content, module path and direct imports' ABI hashes are those of an earlier successful check by the same compiler, recorded in the build cache (the `build-cache` spec), unless `prism run` needs the file's MIR to build an instance whose record entry is missing. They MUST run Phase 2 for every other file. The report and the exit status MUST be the same either way.
 
 #### Scenario: Modifying non-generic function body
 - **WHEN** `lib/text.prism` exports `public fun shout(s: &String): String`, `app/main.prism` imports `/lib/text`, both have been checked, and the body of `shout` changes
@@ -264,6 +264,14 @@ Each exported generic struct or enum, and each reference to a nominal type in an
 #### Scenario: Cached and uncached checks agree
 - **WHEN** a workspace is checked once with the cache disabled and once from a warm cache
 - **THEN** both runs print the same report and exit with the same status
+
+#### Scenario: A file that nothing imports re-checks nothing
+- **WHEN** `app/main.prism` imports `/lib/text`, both have been checked, and a Rust test of `cache_tests.rs` follows each of these edits by `prism check --explain-cache app/main.prism` and a run: `app/draft.prism` is created declaring `public fun shout(s: &String): String`, the name `lib/text` exports; a declaration is added to it, then renamed; it is replaced by text that does not parse; `lib/unused.prism` is created beside `lib/text.prism`; and `app/draft.prism` is deleted
+- **THEN** every check prints `reused` for `lib/text.prism` and `app/main.prism`, lists neither `app/draft.prism` nor `lib/unused.prism`, reports nothing, and every run prints what the first printed
+
+#### Scenario: An import line is the dependency
+- **WHEN** in that workspace `app/main.prism` gains the line `import draft` for a file `app/draft.prism` that declares `public fun extra(): Int = 1`, is checked, and the signature of `extra` then changes while `app/main.prism` calls nothing of it
+- **THEN** adding the line re-checks `app/main.prism` and checks `app/draft.prism`, and the change of signature re-checks both: the file depends on what its import lines name, used or not
 
 ### Requirement: Reachable Type Changes Re-Check Importers
 A change to a struct or enum MUST re-check every file whose direct import's ABI records that type, as a symbol or as a reachable definition, through the ABI-hash keys of the build cache, and no other file because of it.
@@ -429,20 +437,20 @@ A public struct and its public companion value MUST both be exported, as two sym
 - **WHEN** `public val Gap: Gaps = Gaps(Gap(0))` is added to a file that declares `public struct Gap` and `public struct Gaps`
 - **THEN** the file's ABI hash changes
 
-### Requirement: Members of Built-In Types Are Found by Name
-Phase 2 of a file, of the workspace or of the library, MUST see the declarations that the names it mentions resolve to, from the ABIs of their files, and nothing else of any file. The members of the built-in types, which the library's member files declare (`standard-library`, "Member Files"), MUST be found by name like default imports, so a file that mentions none depends on no member file. Instances of the generic members a file calls MUST be planned for the program as those of any generic.
+### Requirement: Member Modules Are Inputs of Every Workspace File
+Phase 2 of a workspace file MUST see the ABIs of its direct imports and, after them, the members of the built-in types that the member modules `/prism/core/primitives` and `/prism/collections/list` declare, and nothing else of the library. Instances of the generic members it calls MUST be planned as an import's generics are. Phase 2 of a library file MUST see only the ABIs of its direct imports.
 
 #### Scenario: Instances of imported library generics
-- **WHEN** `import /prism/collections`, `import /prism/core` and `fun main() { println(listOf(1, 2).map { x -> x + 1 }.size) }` are run
-- **THEN** the program's instances include `kotlin/collections/Collections::List.map<Int, Int>`, compiled into its own unit, and the program prints `2`
+- **WHEN** `import /prism/collections/list_of`, `import /prism/collections/map`, `import /prism/core` and `fun main() { println(listOf(1, 2).map { x -> x + 1 }.size) }` are run
+- **THEN** the program's instances include `prism/collections/map::List.map<Int, Int>`, compiled into its own unit, and the program prints `2`
 
 #### Scenario: Member modules give members only
-- **WHEN** a file without imports declares `fun f(xs: &List<Int>): Int = xs.size` and `fun g() { exitProcess(1) }`
-- **THEN** `f` typechecks, and `g` is rejected with `E4001` for `exitProcess`, which `kotlin.system` declares and no default import brings
+- **WHEN** a file without imports declares `fun f(xs: &List<Int>): Int = xs.size` and `fun g(): Int = listOf(1).size`
+- **THEN** `f` typechecks, and `g` is rejected with `E4001` for `listOf`, which `/prism/collections/list_of` declares
 
 #### Scenario: Instances of generic members
-- **WHEN** a file importing `/prism/collections` and `/prism/system`, and not `/prism/core`, declares `fun main() { val xs = listOf("a"); exitProcess(if (xs.isNotEmpty()) 3 else 4) }` and runs with `prism run --explain-cache`
-- **THEN** the program's instances include `kotlin/collections/List::List.isNotEmpty<String>`, and the exit status is 3
+- **WHEN** a file importing `/prism/collections/list_of` and `/prism/system`, and not `/prism/core`, declares `fun main() { val xs = listOf("a"); exitProcess(if (xs.isNotEmpty()) 3 else 4) }` and runs with `prism run --explain-cache`
+- **THEN** the program's instances include `prism/collections/list::List.isNotEmpty<String>`, and the exit status is 3
 
 ### Requirement: Operator Functions and Equality Operators in the ABI
 Phase 1 MUST record whether an exported function is `operator`, and, in the record of an exported struct or enum and in its definition among the reachable types, whether it has an `equals` operator; the ABI hash and the structural hash of definitions MUST cover both. Editing an operator function's body MUST change neither.
@@ -583,32 +591,6 @@ An exported function annotated `@Asserts` or `@TrueForNull` MUST carry that flag
 #### Scenario: A body that tests its argument says nothing
 - **WHEN** `lib/checks.prism` exports `public fun mustExist(s: &String?) { if (s == null) { exitProcess(1) } }`, importing `/prism/system`, and `app/main.prism` imports it and declares `fun f(s: String?): Int { mustExist(s); return s.length }`
 - **THEN** the type checker emits `E4006` for `s.length`, and editing the body of `mustExist` leaves the ABI hash of `lib/checks` unchanged
-
-### Requirement: Definitions Record Their Type's Visibility
-Each reachable type definition in an ABI MUST record the visibility its type is declared with, covered by the ABI hash, so that a file reading the definition knows whether it may use the type's fields. Changing only that visibility MUST change the ABI hash of every file that reaches the type, and MUST change no layout, slot contract or type fingerprint.
-
-#### Scenario: A reachable public type gives its fields
-- **WHEN** `shop/models.prism` declares `public struct Order { val price: Int }`, `shop/api.prism` declares `public fun first(): Order = Order(1)`, and `prism abi shop/api.prism` runs
-- **THEN** the reachable types hold the definition of `Order` from module `shop/models`, marked `public`, with its field `price: Int`
-
-#### Scenario: Hiding a reached type re-checks its users
-- **WHEN** `app/main.prism`, of another package, declares `import shop.first` and `fun f(): Int = first().price`, the workspace has been checked, and `Order` becomes `package struct Order`
-- **THEN** the next `prism check` re-checks `shop/api` and `app/main`, and reports `E4006` for `price` in `app/main`, although it was not edited
-
-### Requirement: Mentioned Names Include the Names Conventions Call
-The names a file mentions MUST be the identifiers written after its header, the word `compose` where it stands for a name, and the names its conventions call without writing them: the operator functions of each operator token, `invoke` for a call with parentheses or with a trailing lambda alone, `iterator`, `hasNext` and `next` for `for`, and `toString` for a template, `print` and `println`. A file MUST reach the file that declares such a function as that of a name it writes.
-
-#### Scenario: An operator declared by another file of the package
-- **WHEN** `geo/vec.prism` declares `package geo` and `package struct Vec : Copy { val x: Int }`, `geo/ops.prism` declares `package operator fun Vec.plus(other: Vec): Vec = Vec(x + other.x)`, the cursor protocol of `Vec` counting from 0 below `x`, and `package fun Vec.toString(): String = "Vec"`, and `geo/main.prism`, with no import, runs `val sum = Vec(1) + Vec(2)`, prints `sum.x`, each step of `for (step in Vec(2))` and `"$sum"`
-- **THEN** it prints `3`, `0`, `1` and `Vec`: `geo/ops.prism` is reached through `+`, `for` and the template, none of which writes the name of a function
-
-#### Scenario: A trailing lambda calls invoke
-- **WHEN** `geo/twice.prism` declares `package geo`, `package struct Twicer : Copy { val k: Int }`, `package operator fun Twicer.invoke(f: () -> Int): Int = f() * k` and `package val twice: Twicer = Twicer(2)`, `geo/answer.prism` holds only `package geo` and `package val answer: Int = twice { 21 }`, a file with no parenthesis, and `geo/main.prism` prints `answer`
-- **THEN** it prints `42`
-
-#### Scenario: A declaration named compose
-- **WHEN** `app/names.prism` declares `package app` and `package fun compose(n: Int): Int = n + 1`, and `app/main.prism`, of the same package and with no import, prints `compose(1)`
-- **THEN** it prints `2`: the outline of `app/names.prism` names the declaration as its parse does, and `app/main.prism` mentions it
 
 ### Requirement: Overloads in the ABI
 Phase 1 MUST record each exported function of an overloaded name as its own entry, identified by its name, receiver, context and written parameter types. The ABI hash MUST order the entries of one name by their parameter types, so that reordering overloads never changes it, and `prism abi` MUST print each overload. A private overload MUST NOT be in the ABI, nor change the entry or the symbol of an exported function of its name.

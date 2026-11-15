@@ -26,7 +26,7 @@ Arguments after `--` MUST be passed to the program and never interpreted by `pri
 
 #### Scenario: Reporting timings
 - **WHEN** `prism run --timings main.prism` runs on `fun main() { println(1) }`
-- **THEN** stderr holds a `timing: resolve` line, the time spent reading and parsing the program's files, indexing the packages it references and looking up the names it mentions, then one line per stage and one line with the total time to `main`, each in milliseconds, and stdout holds `1`
+- **THEN** stderr holds a `timing: resolve` line, the time spent reading and parsing the program's files and following their imports, then one line per stage and one line with the total time to `main`, each in milliseconds, and stdout holds `1`
 
 #### Scenario: Cache options before the file
 - **WHEN** `prism run --no-cache --explain-cache main.prism` runs on `fun main() { println(1) }`

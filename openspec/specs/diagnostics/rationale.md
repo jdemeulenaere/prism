@@ -43,6 +43,10 @@ Decisions from `kotlin-spellings` (packet 1 of `docs/design/surface.md`, D-005 o
 
 - **One new code** (D8, D9, D10): `E4038` for a `const val` that holds no constant. An unknown annotation reuses `E4001`, an increment of another type `E4002`, and the value of an increment of a computed target `E4003`.
 
-Decisions from `packages-and-imports` (packet 4 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's packages and imports; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15):
+Decisions from `packages-and-imports` (packet 4 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`; 2026-11-14 and 15), reversed the next day by `explicit-file-imports` (D-013, the user's decision), which restored the rule that a file sees only the files it imports. `E1009` and `E1010` are retired with it and never reused, and `E4014` lives again. What stands:
 
-- **Two new codes, one retired** (D17): `E1009` for one name declared by two files of a package and `E1010` for an import that names nothing; `E4014` is retired with the rule it reported and is not reused. Messages that named a module to import name the import to write (`add 'import kotlin.system.exitProcess'`), computed on the error path from the library's index and the indexes the run built (D15). `E1003` says `declares no package` for a file without a declaration, the likely case now that a directory is a package (review).
+- **`E1003` says `declares no package`** for a file without a declaration (review), since `prism check <dir>` still compares the packages of a directory's files.
+
+Decisions from `explicit-file-imports` (D-013 of `docs/decision-log.md`, the user's decision: a file imports the files it depends on, and files stay small; decided while proposing, implementing and reviewing the change, 2026-11-15):
+
+- **Help names the import to write, computed on the error path** (D3): from the library's parsed files for `E4001`, `E4006` and `E4014`, and for a dotted import (`import a.b.C`, `E2001`) the file import a Kotlin developer meant, `import /a/b` from the root or `import b` beside the file. A Kotlin habit is where the rule is taught. A library directory imported as a file (`import /prism/compose/material3`, what every program wrote before the split) is `E1002` with the directory's files as the imports to choose from.

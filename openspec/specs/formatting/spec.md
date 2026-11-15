@@ -327,7 +327,7 @@ Where the input has one or more blank lines between two declarations, members, s
 - **THEN** the result is `val a = 1\nval b = 2\n\nfun f() {}\n\nstruct S {}\n`
 
 ### Requirement: File Structure
-The formatter MUST put exactly one blank line after the package declaration and after the last import when something follows them, and print import paths with `/` or `.` between segments. The output MUST end with exactly one newline, and an input without declarations or comments MUST format to the empty file. Every line MUST end with `\n`: `\r\n` line endings, in code and in comments, are normalized. A leading byte order mark is dropped, as `rustfmt` does, so the output never starts with one.
+The formatter MUST put exactly one blank line after the package declaration and after the last import when something follows them, and print import paths with `/` between segments. The output MUST end with exactly one newline, and an input without declarations or comments MUST format to the empty file. Every line MUST end with `\n`: `\r\n` line endings, in code and in comments, are normalized. A leading byte order mark is dropped, as `rustfmt` does, so the output never starts with one.
 
 #### Scenario: Package and imports separated
 - **WHEN** formatting `package app\nimport /core/fmt\nimport util\nfun main() {}`
@@ -488,11 +488,11 @@ The formatter MUST print a function type's receiver as written, with no space ar
 - **THEN** the result is `fun g(p: &(MeasureScope.(Int) -> Int), q: &mut (Builder.() -> Unit)) {}`, which parses to the same types: without its parentheses, the reference would read as the function type's receiver
 
 ### Requirement: Imports Are Sorted
-The formatter MUST print a file's imports sorted by the text printed after `import`, a root-anchored path (`/a/b`) comparing with its leading `/`, so root-anchored imports come first, and imports of the same path keeping their order. When a comment lies between the first and the last import, the formatter MUST keep the imports in their written order.
+The formatter MUST print a file's imports sorted by path, a root-anchored path (`/a/b`) comparing as its text with the leading `/`, so root-anchored imports come before sibling ones, and imports of the same path keeping their order. When a comment lies between the first and the last import, the formatter MUST keep the imports in their written order.
 
 #### Scenario: Imports sorted by path
-- **WHEN** formatting `package app\nimport widgets\nimport /prism/core\nimport /app/model\nimport /prism/collections\nfun main() {}`
-- **THEN** the result is `package app\n\nimport /app/model\nimport /prism/collections\nimport /prism/core\nimport widgets\n\nfun main() {}\n`
+- **WHEN** formatting `package app\nimport widgets\nimport /prism/core\nimport /app/model\nimport /prism/collections/map\nfun main() {}`
+- **THEN** the result is `package app\n\nimport /app/model\nimport /prism/collections/map\nimport /prism/core\nimport widgets\n\nfun main() {}\n`
 
 #### Scenario: Imports with comments among them are kept in order
 - **WHEN** formatting `import widgets\n// The core.\nimport /prism/core\nfun main() {}`
