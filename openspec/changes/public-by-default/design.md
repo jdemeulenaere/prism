@@ -12,7 +12,7 @@ See `proposal.md` for the motivation. What the code does today, at `4c878121`:
 - **Three rules name the absence of a modifier.** A drop or clone hook is declared "without a visibility modifier" (`E4035`, tested as `f.visibility != Visibility::Private`); an `external fun` must not be `public` (`E4029`); a type's `equals` has the type's visibility (`E4035`).
 - **The library writes its modifiers.** Of its 301 top-level declarations, 192 are `public`, 42 `internal` and 64 `private`; the 3 unmarked ones are drop hooks.
 
-Baselines assumed: `packages-and-imports` and `smart-casts` are implemented and not archived; the MODIFIED blocks here are written against the main specs with their deltas applied. `numeric-tower`, `overloads` and `uniform-words` are proposed. The first task reconciles.
+Baselines assumed: `packages-and-imports` and `smart-casts` are implemented and not archived; the MODIFIED blocks here are written against the main specs with their deltas applied. `numeric-tower`, `overloads`, `uniform-words` and `classes` are proposed; `classes` applies the written-type rule to members with this change's error and the same source for the type to print (the declaring file's check entry), and defers to this change for both. The first task reconciles.
 
 ## Goals / Non-Goals
 
@@ -271,7 +271,7 @@ The rule comes before the flip because the flip alone would turn the 29 unmarked
 
 | Code | Change |
 |---|---|
-| `E4042` `TypeNotWritten` | New: a use, from another file, of a declaration whose type is not written. `E4039` is `uniform-words`', `E4040` `smart-casts`', `E4041` `overloads`'; the first task checks that `E4042` is still free. |
+| `E4042` `TypeNotWritten` | New: a use, from another file, of a declaration whose type is not written. `E4039` is `uniform-words`', `E4040` `smart-casts`', `E4041` `overloads`'. `classes`, proposed the same day, lists `E4042` to `E4044`, its `E4043` being this same error for members: this packet lands first (stage 1) and takes the next free code, and `classes` renumbers its two other codes and reuses this one, as its tasks 1.1 and 1.2 say. The first task checks which code is free. |
 | `E3001` | Retired by this change; do not reuse. |
 | `E4011` | Retired by this change; do not reuse. Its exemption in `UNFIXTURED_CODES` goes. |
 | `E1009` | "not private" now includes unmarked declarations; the entry point is exempt. |

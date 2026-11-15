@@ -5,7 +5,7 @@ Each group is one commit, with `cargo test --workspace` green on the staged snap
 ## 1. Reconcile
 
 - [ ] 1.1 Check that `packages-and-imports` and `smart-casts` are archived, and whether `overloads`, `numeric-tower` or `uniform-words` landed since `4c878121`. Re-base every MODIFIED block of `specs/` on the current main text, keeping every scenario of each main requirement; the blocks on "Files of a Package Share a Namespace", "Package Imports", "Two Files of a Package Do Not Declare One Name", "Internal Visibility", "Top-Level Names Resolve by Level", "Reachable Definitions Serve Layout Alone", "Compilation Avoidance via ABI Hashes" and "Extensions Resolve Through the File and Its Imports" were written against the deltas of `packages-and-imports`. Verified by `openspec validate public-by-default --strict` printing no error and no "Archive would refuse" line.
-- [ ] 1.2 Check that `E4042` is free in `openspec/specs/diagnostics/spec.md` and in every active change, and that the cache format is still 7 (`FORMAT_VERSION`, `crates/prism-cli/src/cache.rs`); if `overloads` landed, re-read D6 against how a call's candidates are chosen. Record the outcome in `design.md` under "Reconciliation".
+- [ ] 1.2 Check that `E4042` is free in `openspec/specs/diagnostics/spec.md` and in every change that has landed (`classes`, which lists `E4042` to `E4044`, lands after this one and renumbers; if it landed first, take its `TypeNotWritten` code and extend that error to top-level declarations), and that the cache format is still 7 (`FORMAT_VERSION`, `crates/prism-cli/src/cache.rs`); if `overloads` landed, re-read D6 against how a call's candidates are chosen. Record the outcome in `design.md` under "Reconciliation".
 
 ## 2. The modifier as written
 
