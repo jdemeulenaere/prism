@@ -704,7 +704,6 @@ pub enum NoTextFormReason {
     ToStringReceiver { mutable: bool },
 }
 
-            TypeError::SmartCastImpossible { .. } => "E4040",
 impl TypeError {
     /// Returns the diagnostic error code (e.g. "E4001").
     pub fn code(&self) -> &'static str {
@@ -713,6 +712,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { .. } => "E4001",
             TypeError::UnresolvedAnnotation { .. } => "E4001",
             TypeError::NotAConstant { .. } => "E4038",
+            TypeError::SmartCastImpossible { .. } => "E4040",
             TypeError::IncrementMismatch { .. } => "E4002",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
@@ -767,7 +767,6 @@ impl TypeError {
             TypeError::ArgumentDoesNotOutliveComposable { .. } => "E4037",
             TypeError::MissingContext { .. } => "E4034",
         }
-            TypeError::SmartCastImpossible { span, .. } => *span,
     }
 
     /// Primary source span associated with this error.
@@ -777,6 +776,7 @@ impl TypeError {
             TypeError::UnresolvedTypeName { span, .. } => *span,
             TypeError::UnresolvedAnnotation { span, .. } => *span,
             TypeError::NotAConstant { span, .. } => *span,
+            TypeError::SmartCastImpossible { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
@@ -836,6 +836,16 @@ impl TypeError {
     /// User-facing descriptive error message.
     pub fn message(&self) -> String {
         match self {
+            TypeError::UnresolvedSymbol { name, .. } => {
+                format!("unresolved symbol '{}'", name)
+            }
+            TypeError::UnresolvedTypeName { name, .. } => {
+                format!("unresolved type '{}'", name)
+            }
+            TypeError::UnresolvedAnnotation { name, .. } => {
+                format!("unresolved annotation '@{}'", name)
+            }
+            TypeError::NotAConstant { message, .. } => message.clone(),
             TypeError::SmartCastImpossible {
                 name,
                 ty,
@@ -851,16 +861,6 @@ impl TypeError {
                     "by this loop"
                 }
             ),
-            TypeError::UnresolvedSymbol { name, .. } => {
-                format!("unresolved symbol '{}'", name)
-            }
-            TypeError::UnresolvedTypeName { name, .. } => {
-                format!("unresolved type '{}'", name)
-            }
-            TypeError::UnresolvedAnnotation { name, .. } => {
-                format!("unresolved annotation '@{}'", name)
-            }
-            TypeError::NotAConstant { message, .. } => message.clone(),
             TypeError::IncrementMismatch { operator, ty, .. } => {
                 format!("operator '{}' cannot be applied to '{}'", operator, ty)
             }
