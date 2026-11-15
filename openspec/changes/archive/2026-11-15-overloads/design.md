@@ -349,6 +349,51 @@ The whole suite under `PRISM_ASSERT_TIMING=1`, on the same loaded machine, at th
 
 An overloaded call with 16 candidates costs about 10 µs in the type checker, three times a call of `many-functions`. Each argument is checked once: the debug counter of `overloads::counted` panics otherwise, over the fixture corpus and the tests of `crates/prism-typechecker/tests/overload_tests.rs`.
 
+## Review (2026-11-15)
+
+A fresh reviewer probed the change with about fifty small programs, a generator and watch sessions, before archiving it. What it found and fixed, each with a fixture:
+
+- **R1. Accessors overloaded on their indices could not have their `mut` forms.** `check_accessor_pair` took the first accessor of the other mode, not the one of equal parameter types (task 3.2), so `get(i)` beside `get(row, column)`, each with its `mut` accessor, was `E4035`, and so was a shared `get` of other indices that needs no `mut` one. A `mut` accessor now pairs with the shared one of its parameter types, and one that no shared accessor pairs with is `E4035` when the type has shared ones, found once every extension of the file is registered (`check_unpaired_accessors`), so that the order of the declarations does not matter. Overloaded `set` and `invoke` had no fixture and were right. *Compile time:* one pass over the file's `mut` accessors.
+- **R2. The parameters of lambdas and of `null` took no part in the most-specific rule** (D6 said so), which chose silently where Kotlin reports an ambiguity: `on(1) { 3 }` for `on(x: Int, f: (Int) -> Int)` beside `on(x: Int?, f: (&String) -> Int)` called the first, the lambda getting an `Int`. Every written argument's parameter now counts: `null`'s by its type (`top(null)` chooses `top(Int?)` over `top(Any?)`, which was `E4041`), and a lambda's by the parameter types its function type gives it, more specific when they accept the other's, as Kotlin's function subtyping reads. The result of the function type is still left to the lambda's own result (D7), which Kotlin does only for functions it annotates. *Rejected:* comparing whole function types, results included, which would choose `twice(f: () -> Int)` over `twice(f: () -> Int?)` before the lambda is seen. *Compile time:* the same comparisons, over all the arguments.
+- **R3. A generic candidate made a call ambiguous that the `generics` delta, and Kotlin, give to the function that is not generic.** D6 preferred a function that is not generic only between candidates equally specific. When no candidate is most specific and some are not generic, the most specific of those is now chosen whatever the generic ones take (Kotlin's second pass): `deep(Box(listOf(1)), 1)` for `<T> deep(Box<List<T>>, Int)` beside `deep(Box<List<Int>>, Int?)`. *Compile time:* a second scan of the candidates, only for a call that would have been `E4041`.
+- **R4. An inner call's error was shown as the outer call's.** `finish_overloaded_call` took the first `E4004` at an argument's span for the call's own, and an argument passed by position that is itself a call reports its binding at that span: `area(inner())`, with `inner` missing an argument, said that no overload of `area` accepts these arguments. Only an error of the call itself is rewritten now. The help of an argument typed alone is likewise kept for the argument's own `E4013`.
+- **R5. An argument stayed in the table of watched arguments** when a compound assignment chose an overloaded operator function and then did not call it (a consuming one whose target cannot be moved, one that is not visible): the key is an address on the stack, so the next expression checked twice there would have panicked in a debug build. `forget_arguments` empties the three tables on those paths, and a debug assertion at the end of `check_module` holds them empty, over every fixture, erroneous ones included.
+
+What the review checked and found right:
+
+- **The two binders agree.** `generated_calls_bind_among_overloads_as_they_bind_alone` generates signatures and calls (named arguments in any order and among the positional ones, defaults, a `vararg`'s elements and spreads, trailing lambdas, then one change in two calls of five) and checks each call against the function alone and beside a twin with the same shape and other types: 40,000 seeds, 107,161 calls accepted alike with the same nodes and each argument checked once, 53,194 rejected alike. Breaking one comparison of `bind_arguments` fails it at seed 1.
+- **Moves and borrows.** An argument moved or lent on each road is moved or lent once (`execution/arguments-are-evaluated-once--moves-borrows-and-boxes`, under the allocation check), a use after the move is `E5001` and a move of a lent argument `E5005`, as for a name declared once.
+- **`has_shape`.** A generic candidate accepted by shape never beats a function that is not generic and accepts the call; when it is the only one left and its type arguments conflict, the error is the generic call's own (`E4004` at the argument).
+- **The debug counter** is compiled in every debug build, which the fixtures and the tests run, and wraps every entry by which an argument is checked (`check_expr`, `infer_expr_expecting`, `infer_declared_read`, the deferred closure of a generic call and the lambda that decides); spreads and `vararg` elements are arguments of their own, and a default is no argument: its generator is checked once, with its declaration.
+- **Composables.** Each overload has its own groups, remembered values and skipping (`execution/compose-s-overload-shapes--composables`).
+- **Hot reload.** As the implementer reported: a composable whose name becomes overloaded has its state made again once; while overloaded, editing its parameter types makes it another function, whose state is made again, the other overloads keeping theirs (`hot-reload/editing-an-overload-s-parameter-types`); a body edit of one overload resets nothing (`hot-reload/editing-one-overload-s-body--a-composable-keeps-its-state`). A reload with an erroneous overloaded call is not applied and the fix after it is.
+- **The cache.** A private overload added to an imported file re-checks that file alone, the importer's cached code still calling the exported function's slot; exporting it re-checks the importer; reordering the overloads re-checks nothing else; each earlier state is found again in the cache.
+
+Differences from Kotlin that stay, each an error or more lenient, none a silent other choice:
+
+- An argument typed alone loses its expected type (D4). It also covers a name of several functions passed to an overloaded call whose candidates give it different function types (`apply(twice, 5)` is `E4041`, where Kotlin resolves `::twice` against each candidate): with callable references (packet 10).
+- A function of the file named like `print`, `println` or `remember` hides the library's instead of overloading it, since those are typed by a rule: until `stdlib-core` writes them in Prism.
+- A lambda's result chooses between candidates that give it the same parameter types (D7); Kotlin does so only under `@OverloadResolutionByLambdaReturnType` and reports the rest as ambiguous.
+- The file's own functions come before the imports' (D8).
+
+One risk outside this change: `is` gives no fact yet, so `if (x is Int) show(x)` for an `x: Any` calls `show(Any)` where Kotlin calls `show(Int)`. Without overloading that program did not compile; with it, it runs the other function. `ROADMAP.md` puts type facts before the first port that relies on them.
+
+### Measurements of the review
+
+Release builds of `compile_timing` at the commit before the change (cb1a0f31) and at the reviewed head, run in turn three times on the reference machine while other agents built (load average 9 to 22); the `type` stage in ms at 256, 1,024 and 4,096, the fastest of the three rounds.
+
+| Shape | Before | After |
+|---|---|---|
+| `many-functions` | 0.8, 3.1, 13.7 | 0.8, 3.1, 14.3 |
+| `generic-call-sites` | 0.6, 2.1, 8.7 | 0.6, 2.1, 8.6 |
+| `operator-uses` | 11.3, 46.3, 195.6 | 10.0, 40.8, 176.8 |
+| `ui-calls` | 4.6, 18.5, 77.0 | 4.7, 18.3, 76.0 |
+| `context-overloads` | 3.8, 18.9, 117.4 | 3.9, 18.7, 113.0 |
+
+Programs with no overloads cost what they cost: `many-functions` at 4,096 ran 13.7 to 15.5 before and 14.3 to 15.3 after over the rounds, and `operator-uses` is 10% faster, as the implementer measured.
+
+The whole suite under `PRISM_ASSERT_TIMING=1` at the reviewed head, load average 7 rising to 20 during the run: the three shapes of the change hold their bound (`overload-sets` 2.8, 11.1, 43.3 ms, x3.96 per x4; `overload-lambdas` 4.3, 16.9, 69.1 ms, x4.02 per x4; `overload-widths` 11.6, 30.1, 100.3 ms for 16, 64 and 256 overloads, x2.94 per x4), and four of the five tests pass. `every_stage_compiles_in_linear_time` failed in that run on two shapes this change does not touch, in stages after the type checker (`when-patterns`: `borrow` x7.25 per x4; `word-coercions`: `borrow`, `lower` and `clif`), and both passed when run again alone (`when-patterns` `borrow` x4.72, `word-coercions` at most x4.48).
+
 ## Open Questions
 
 - Whether a function may share its name with an enum or a `val` (Kotlin allows a property and a function of one name): for `classes`, with companion objects.

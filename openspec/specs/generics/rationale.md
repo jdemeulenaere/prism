@@ -26,3 +26,7 @@ Decisions from `collections` (planned autonomously on 2026-10-18, refined while 
 Decisions from `instance-cache` (planned autonomously on 2026-10-17, implemented and reviewed on 2026-10-18, and logged in `docs/decisions-for-review.md`):
 
 - **`E6004` stays, and `prism check` reports it** (D7). Every file's check entry holds a summary of its generics' calls, so a whole-program step over the summaries finds a growing cycle across files, also when every verdict is reused, in `prism check` as in `prism run`. It keeps its code rather than becoming a cross-file `E4027`: it is the same mistake, but found by a program-level step over several files' summaries rather than by one file's type checker, and its code range says which stage reports it.
+
+Decisions from `overloads` (packet 6 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's overloading by parameter types; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15):
+
+- **A generic candidate is accepted by shape and inferred once** (D5 of the change), and a function that is not generic is preferred to it: between equally specific candidates, and, since the review (R3), whenever no candidate is most specific, as Kotlin's second pass does. A generic candidate that is the only one left reports its own conflicts. Overloads by bounds and by the receiver's type arguments wait for `generics-surface`.

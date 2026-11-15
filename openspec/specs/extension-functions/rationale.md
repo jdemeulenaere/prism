@@ -46,3 +46,8 @@ Decisions from `writable-extension-properties` (C9, agreed with the user on 2026
 Decisions from `packages-and-imports` (packet 4 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's packages and imports; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15):
 
 - **Extensions resolve through the levels of names, and a type in scope does not bring its extensions** (D7): `import androidx.compose.runtime.MutableState` does not give `state.value`, which needs its own import or the star import, as in Kotlin. It stops mattering for the library's types when their functions become members (`classes`).
+
+Decisions from `overloads` (packet 6 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's overloading by parameter types; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15; the rules of the choice are in `type-system`):
+
+- **Extensions keep their key and overload within it** (D1, D9): receiver type constructor, name and context, then parameter types. The receiver's first layer with an extension of the name gives the candidates and the context is chosen before the overloads, since neither uses an argument; `receiver_matches` is part of a candidate's shape. `Box<Int>.size()` beside `<T> Box<T>.size()` stays one declaration until `generics-surface`.
+- **A file's own extension no longer hides an imported one its arguments do not fit** (D8): the first level with a candidate that accepts the call wins, as for functions.

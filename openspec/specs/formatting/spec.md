@@ -613,3 +613,10 @@ The formatter MUST print `internal` where it is written, before a top-level decl
 #### Scenario: Internal declarations and fields
 - **WHEN** formatting `internal   fun f(): Int = 1` and `struct S { internal  val n: Int }`
 - **THEN** the results are `internal fun f(): Int = 1` and `struct S { internal val n: Int }`
+
+### Requirement: Lambda Parameter Types Are Printed
+`prism fmt` MUST print a lambda parameter's written type after its name as `name: Type`, with no space before the colon and one after, parameters separated by `, ` and the header ended by ` ->`, and MUST print a parameter without a type as today.
+
+#### Scenario: A typed lambda header is formatted
+- **WHEN** `prism fmt` formats `val f = {x:Int,y :Int->x+y}`
+- **THEN** it prints `val f = { x: Int, y: Int -> x + y }`, and formatting its output again changes nothing

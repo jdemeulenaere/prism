@@ -20,3 +20,8 @@ Decisions from `operator-conventions` (part L1 of agreed item A4 of the post–M
 Decision from `library-state`'s review (2026-10-22, logged in `docs/decisions-for-review.md`):
 
 - **A `set` operator may have a shared receiver** (D15 of `library-state`). A type that changes through its `var` fields, as Compose's `SnapshotStateList` does, is written through any reference, so its `set` takes a shared receiver and `list[i] = v` works on a `val` or a list a composition holds; only a consuming `set` is `E4035`. Rejected: a plain `set` function for such types (`list.set(i, v)`, unlike Kotlin), and a separate convention name.
+
+Decisions from `overloads` (packet 6 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's overloading by parameter types; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15; the rules of the choice are in `type-system`):
+
+- **An operator use chooses among the functions declared `operator`** (D9): its operands are inferred before the function is looked up, so they are arguments typed alone, and a function of the convention's name that is not marked is a candidate of `a.times(b)` only. Built-in operators still come first, and a type has one `equals`.
+- **Accessors pair by their parameter types** (R1 of the review): a `mut` `get` pairs with the shared `get` of the same indices and reaches its element type; one that no shared `get` pairs with is `E4035` when the type has shared ones, since a read of those indices would find nothing; a shared `get` needs no `mut` one. The check runs once every extension of the file is registered, so the order of the declarations does not matter.

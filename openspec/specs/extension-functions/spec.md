@@ -112,11 +112,11 @@ Inside a lambda with a receiver, `this` MUST be the lambda's receiver (`type-sys
 - **THEN** the file typechecks successfully: `add("a")` calls `this.add("a")` with a mutable reborrow of the lambda's receiver, and `items` reads `this.items`
 
 ### Requirement: Extension Declarations Are Checked
-Two extensions in one file with the same receiver type constructor (`Box` for `Box<Int>` and `Box<T>`), name and context MUST be rejected with `E4010`. So MUST an extension that could never be called: one named like a field of its receiver struct, `clone` on a `Clone` type, or a member of its receiver type (`toString` on `Int`, `isEmpty` on `List`; `standard-library`). Extensions on different receivers or with different contexts, and an extension and a top-level function, MAY share a name.
+Two extensions of one file with the same receiver type constructor (`Box` for `Box<Int>` and `Box<T>`), name, context and parameter types MUST be `E4010`. So MUST an extension that could never be called: one named like a field of its receiver struct, `clone` on a `Clone` type, or a member of its receiver type (`toString` on `Int`, `isEmpty` on `List`; `standard-library`). Extensions differing in receiver, context or parameter types, and an extension and a top-level function, MAY share a name.
 
 #### Scenario: Duplicate extension rejected
-- **WHEN** a file declares `fun User.greet(): String = "a"` and `fun User.greet(x: Int): String = "b"`
-- **THEN** the type checker emits `E4010` for the second declaration
+- **WHEN** a file declares `fun User.greet(): String = "a"` and `fun User.greet(): Int = 1`, or `fun Box<Int>.size(): Int = 1` and `fun <T> Box<T>.size(): Int = 2` for a `struct Box<T>(val v: T)`
+- **THEN** the type checker emits `E4010` for the second declaration of each pair
 
 #### Scenario: Extension shadowed by a field rejected
 - **WHEN** a file declares `struct User { val name: String }` and `fun User.name(): String = "x"`
@@ -133,6 +133,10 @@ Two extensions in one file with the same receiver type constructor (`Box` for `B
 #### Scenario: Use before an inferred extension declaration
 - **WHEN** `fun g(u: User): String { val s: String = u.size(); return s }` precedes `fun User.size() = 42`
 - **THEN** the type checker emits `E4002`, exactly as when the declarations are swapped
+
+#### Scenario: Extensions overloaded on their parameters
+- **WHEN** `struct User { val name: String }`, `fun User.greet(): Int = 1`, `fun User.greet(times: Int): Int = times` and `fun User.greet(to: &User): Int = 3` are declared and `fun f(u: User, v: User): Int = u.greet() + u.greet(2) + u.greet(v)` is checked
+- **THEN** the file typechecks, each call resolving to the extension its arguments fit
 
 ### Requirement: Extension Receiver Types Follow Type Annotations
 The receiver type of an extension MUST follow the rules of type annotations (`E4001`, `E4007`, `E4012`).
@@ -202,7 +206,7 @@ The context of a position MUST be the `this` of the innermost lambda with a rece
 - **THEN** the type checker emits `E4034` at each call of `weight`, saying that it needs a `RowScope` and that the innermost receiver is a `BoxScope`
 
 ### Requirement: Extensions Differing Only by Context
-Extensions of one receiver type constructor and name MAY coexist when their contexts differ, one of them possibly without a context. A call MUST resolve to the one whose context matches a candidate of the call's context, else to the one without a context. Two such extensions of one file with the same context (both none, or the same type) MUST be `E4010`, and so MUST two top-level functions of one name, whatever their contexts.
+Extensions of one receiver type constructor and name MAY coexist when their contexts differ, one of them possibly without a context. A call MUST resolve among those whose context matches a candidate of the call's context, else among those without a context. Two such extensions of one file with the same context (both none, or the same type) and parameter types MUST be `E4010`, and so MUST two top-level functions of one name and parameter types, whatever their contexts.
 
 #### Scenario: The context chooses the extension
 - **WHEN** `struct Modifier : Copy { val fraction: Double }`, `struct RowScope : Copy {}`, `struct ColumnScope : Copy {}`, `fun row(f: RowScope.() -> Unit) { f(RowScope()) }`, `fun column(f: ColumnScope.() -> Unit) { f(ColumnScope()) }`, `context(scope: RowScope) fun Modifier.weight(w: Double): Modifier = Modifier(w)`, `context(scope: ColumnScope) fun Modifier.weight(w: Double): Bool = true` and `fun use(m: Modifier) {}` are declared, and `fun f() { row { use(Modifier(0.0).weight(1.0)) }; column { val b: Bool = Modifier(0.0).weight(1.0) } }` is checked
@@ -217,7 +221,7 @@ Extensions of one receiver type constructor and name MAY coexist when their cont
 - **THEN** the type checker emits `E4010` for the second `weight` and for the second `divider`
 
 ### Requirement: Context Extensions Resolve Layer by Layer
-A call MUST resolve in the first layer (the levels of type-system's "Top-Level Names Resolve by Level", the file's own extensions before its package's) that declares an extension of its receiver and name, by the rule of "Extensions Differing Only by Context", and MUST be rejected with `E4034` when that layer has no match, naming the contexts it declares. Several imports exporting a matching extension of one receiver, name and context MUST be `E4012`.
+At each layer (the levels of type-system's "Top-Level Names Resolve by Level", the file's own extensions before its package's) that declares an extension of the call's receiver and name, the context MUST be chosen by the rule of "Extensions Differing Only by Context", and the first layer that has no extension for the call's context MUST be `E4034`, naming the contexts it declares. Several files of one layer giving a matching extension of equal parameter types MUST be `E4012`.
 
 #### Scenario: The file's own extension shadows an imported context extension
 - **WHEN** `layout/scope.prism` exports `public struct Modifier : Copy { val fraction: Double }`, `public struct RowScope : Copy {}`, `public fun row(f: RowScope.() -> Unit): Unit { f(RowScope()) }` and `context(scope: RowScope) public fun Modifier.weight(w: Double): Modifier = Modifier(w)`, and a file importing `/layout/scope` declares `fun Modifier.weight(w: Double): Bool = true` and `fun f() { row { val b: Bool = Modifier(0.0).weight(1.0) } }`
@@ -232,7 +236,7 @@ A call MUST resolve in the first layer (the levels of type-system's "Top-Level N
 - **THEN** the type checker emits `E4012` naming `a/lib` and `b/lib`, and the file typechecks successfully when `b/lib`'s extension is declared for the context `ColumnScope` instead
 
 ### Requirement: Extensions Resolve Through the File and Its Imports
-A call `value.name(...)` MUST resolve to an extension `name` on the value's type after `&`, `&mut` and `Heap<T>` layers, in the first level of type-system's "Top-Level Names Resolve by Level" that has one. Several matches of one level from different files MUST be `E4012` at use, naming the files, and none `E4006`. Calling an extension MUST NOT need its receiver type in scope, and that type in scope MUST NOT bring its extensions.
+A call `value.name(...)` MUST resolve to an extension `name` on the value's type after `&`, `&mut` and `Heap<T>` layers, in the first level of type-system's "Top-Level Names Resolve by Level" that has one accepting the call, the file's own before its package's. Matches of one level from several files with equal parameter types MUST be `E4012` at use, naming them, and none `E4006`. Calling an extension MUST NOT need its receiver type in scope, and that type in scope MUST NOT bring its extensions.
 
 #### Scenario: Extension declared in another package
 - **WHEN** `models` exports `public struct User { val name: String }`, package `ui` imports `/models` and declares `public fun User.shout(): String`, and `app` imports `/models` and `/ui` and calls `u.shout()` for `u: User`
@@ -273,6 +277,10 @@ A call `value.name(...)` MUST resolve to an extension `name` on the value's type
 #### Scenario: Importing a type does not import its extensions
 - **WHEN** a file declares `import androidx.compose.runtime.MutableState` and `fun f(s: &MutableState<Int>): Int = s.value`, and the same file then declares `import androidx.compose.runtime.*` instead
 - **THEN** the first is rejected with `E4006` for `value`, with help naming `import androidx.compose.runtime.value`, and the second typechecks
+
+#### Scenario: An imported overload the file's own does not cover
+- **WHEN** `models` exports `public struct User { val name: String }`, `a/lib` imports it and exports `public fun User.tag(n: Int): Int = n`, and a file importing both declares its own `fun User.tag(): Int = 0` and `fun f(u: User): Int = u.tag() + u.tag(2)`
+- **THEN** the file typechecks, the first call resolving to the file's own extension and the second to `a/lib`'s
 
 ### Requirement: Extension Properties Are Read Like Fields
 A read `value.name`, without a call, whose receiver's type after its `&`, `&mut` and `Heap<T>` layers has no field `name` MUST read a property: a member property of the type (`standard-library`, "Intrinsic Extensions Are Members"), else an extension property `name` of the file or of a direct import, found by receiver type constructor and name as an extension function is. The file's own MUST shadow imported ones; several imported MUST be `E4012`, and none `E4006`.
