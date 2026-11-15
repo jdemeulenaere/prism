@@ -1,0 +1,3 @@
+// expect: ok
+// error-returns: only
+fun name(s: String): String = s

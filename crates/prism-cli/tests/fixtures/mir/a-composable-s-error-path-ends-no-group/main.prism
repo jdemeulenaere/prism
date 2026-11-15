@@ -1,0 +1,5 @@
+// expect: ok
+// error-returns: only
+fun size(s: &String): Int = s.length
+compose fun Label(n: Int) {}
+compose fun Row(s: String) { Label(size(s)) }

@@ -1,0 +1,5 @@
+// expect: ok
+// error-returns: only
+fun take(s: String) {}
+fun g() {}
+fun f() { val a = "a"; val b = "b"; take(a); g() }

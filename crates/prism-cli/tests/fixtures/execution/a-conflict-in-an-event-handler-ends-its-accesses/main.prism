@@ -1,0 +1,23 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/collections/list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
+import /prism/core
+
+struct Bag { var items: List<String> }
+fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }
+fun main() {
+    runApp(width = 400, height = 300) {
+        val bag = remember { Bag(listOf("a")) }
+        Column {
+            Button(onClick = { clear(bag, bag) }) { Text("clear") }
+            Button(onClick = { bag.items = listOf("b", "c"); println(bag.items.size) }) { Text("set") }
+        }
+    }
+}

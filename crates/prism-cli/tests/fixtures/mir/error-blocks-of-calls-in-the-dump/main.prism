@@ -1,0 +1,6 @@
+// expect: ok
+// error-returns: only
+fun g(): String = "g"
+fun k(): String = "k"
+fun h(a: String, b: String): Int = a.length + b.length
+fun main() { val n = h(g(), k()) }

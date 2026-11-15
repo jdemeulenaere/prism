@@ -1,0 +1,7 @@
+// expect: ok
+// error-returns: only
+import /prism/core
+
+struct Noisy { val name: String }
+operator mut fun Noisy.drop() { println("drop " + name) }
+fun make(): Noisy { val n = Noisy("n"); return Noisy("r") }

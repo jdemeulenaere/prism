@@ -215,6 +215,8 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
     /// their code and data come after the normal path's.
     deferred_raises: Vec<DeferredRaise>,
+    /// The budget over which long-lived scalars live in the frame ([`crate::variables`]).
+    frame_budget: usize,
 }
 
 /// A cold block that raises an inline check's error, filled after the body.
@@ -271,6 +273,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             error_entries: HashMap::new(),
             error_slot: None,
             deferred_raises: Vec::new(),
+            frame_budget: frame_budget(),
         };
         lowering.framed = lowering.framed_closures();
         lowering.lower_body()?;
@@ -474,14 +477,26 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 },
             )
             .collect();
-        let (classes, class_types) = shared_variables(self.body, &candidates);
-        let shared: Vec<Variable> = class_types
+        // With a block per call, the long-lived scalars of a very large body live in the frame
+        // (D10 of `error-returns`).
+        let budget = self.error_returns.then_some(self.frame_budget);
+        let variables = shared_variables(self.body, &candidates, budget);
+        let classes = variables.classes;
+        let shared: Vec<Variable> = variables
+            .types
             .into_iter()
             .map(|machine| self.builder.declare_var(machine))
             .collect();
         for (local, declaration) in self.body.locals.iter() {
             if let Some(class) = classes[local.0 as usize] {
                 self.locals.push(Storage::Variable(shared[class]));
+                continue;
+            }
+            if variables.in_frame[local.0 as usize] {
+                let layout = self.layout(&declaration.ty)?;
+                let slot = self.slot(&layout);
+                self.locals.push(Storage::Slot(slot));
+                FRAME_LOCALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             let storage = match self.representation(&declaration.ty) {
@@ -3659,6 +3674,32 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         Ok(())
     }
+}
+
+thread_local! {
+    /// A budget that replaces [`crate::variables::FRAME_BUDGET`] on this thread, for tests that
+    /// compile one body on each side of it.
+    static BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// How many scalars of all the bodies lowered so far live in the frame by the budget.
+static FRAME_LOCALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Replaces the frame budget on this thread, `None` restoring the default.
+pub fn set_frame_budget(budget: Option<usize>) {
+    BUDGET.with(|cell| cell.set(budget));
+}
+
+/// How many scalars the frame budget put in frame slots in this process, over every body
+/// lowered: what a test of the reference apps reads.
+pub fn frame_locals() -> usize {
+    FRAME_LOCALS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn frame_budget() -> usize {
+    BUDGET
+        .with(|cell| cell.get())
+        .unwrap_or(crate::variables::FRAME_BUDGET)
 }
 
 /// The blocks of `body` that are reached only through error edges (D7 of `error-returns`):

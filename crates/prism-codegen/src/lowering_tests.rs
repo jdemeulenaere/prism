@@ -1727,3 +1727,37 @@ fn the_test_in_the_ir_dump() {
         assert_eq!(tested, calls, "{}", ir);
     }
 }
+
+/// code-generation: "A body on each side of the budget" (D10 of `error-returns`): one body of
+/// 2,000 integers live across 2,000 calls keeps them in frame slots under the default budget
+/// and in variables under a budget no body exceeds, and computes the same sum either way.
+#[test]
+fn a_body_on_each_side_of_the_budget() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let mut source = String::from("fun g(): Int = 1\nfun f(): Int {\n");
+    for i in 0..2000 {
+        source.push_str(&format!("    val n{} = g() + {}\n", i, i));
+    }
+    source.push_str("    var total = 0\n");
+    for i in 0..2000 {
+        source.push_str(&format!("    total = total + n{}\n", i));
+    }
+    source.push_str("    return total\n}\n");
+    let expected: i64 = (0..2000).map(|i| 1 + i).sum();
+    let before = crate::frame_locals();
+    let program = compile(&source);
+    let f: extern "C" fn() -> i64 = function(&program, "main::f");
+    assert_eq!(f(), expected);
+    let in_frame = crate::frame_locals() - before;
+    // Those live in more than 16 blocks: all but the last few.
+    assert!(in_frame >= 1900, "{} scalars in the frame", in_frame);
+    crate::set_frame_budget(Some(usize::MAX));
+    let before = crate::frame_locals();
+    let program = compile(&source);
+    let f: extern "C" fn() -> i64 = function(&program, "main::f");
+    assert_eq!(f(), expected);
+    crate::set_frame_budget(None);
+    assert_eq!(crate::frame_locals(), before, "no scalar in the frame");
+}

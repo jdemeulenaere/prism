@@ -42,6 +42,7 @@ pub use instances::{
 };
 pub use layout::{dump_layouts, Layout, LayoutTable};
 pub use link::{FunctionTable, Linker, SlotChange, ValueKeys, ValueTable};
+pub use lower::{frame_locals, set_frame_budget};
 pub use program::{Program, RunningProgram, PROGRAM_STACK_SIZE};
 pub use reload::{LiveProgram, PreparedReload, ReloadWrites, SlotKind};
 pub use supported::check_file;

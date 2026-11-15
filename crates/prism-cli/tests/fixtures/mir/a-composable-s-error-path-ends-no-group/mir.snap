@@ -1,0 +1,40 @@
+module main
+fun main::size(_1: &String): Int @3:1
+  local _0: Int (return)
+  local _1 s: &String (argument)
+  local _2: &String (temporary)
+  bb0:
+    storage_live _2 @3:29
+    _2 = &(*_1) (receiver) @3:29
+    _0 = call builtin length(move _2) -> bb1 @3:29
+  bb1:
+    storage_dead _2 @3:29
+    return @3:1
+compose fun main::Label(_1: Int): Unit @4:1
+  local _0: Unit (return)
+  local _1 n: Int (argument)
+  bb0:
+    _0 = const () @4:27
+    return @4:1
+compose fun main::Row(_1: String): Unit @5:1
+  local _0: Unit (return)
+  local _1 s: String (argument)
+  local _2: Int (temporary)
+  local _3: &String (temporary)
+  local _4: Unit (temporary)
+  bb0:
+    storage_live _2 @5:36
+    storage_live _3 @5:41
+    _3 = &_1 (argument) @5:41
+    _2 = call main::size(move _3) -> bb1 @5:36
+  bb1:
+    storage_live _4 @5:30
+    _4 = call compose main::Label(move _2) -> bb2 @5:30
+  bb2:
+    storage_dead _4 @5:30
+    storage_dead _3 @5:30
+    storage_dead _2 @5:30
+    _0 = const () @5:28
+    drop _1 -> bb3 @5:1
+  bb3:
+    return @5:1

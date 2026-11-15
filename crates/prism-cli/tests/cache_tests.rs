@@ -2783,3 +2783,43 @@ fn edits_of_a_class_that_change_the_hash() {
         assert!(!reused, "{}: the importer is checked again", what);
     }
 }
+
+/// code-generation: "A body that starts raising changes no hash" (D2 of `error-returns`): the
+/// error word is in every signature, so a body that starts to raise rechecks only its file.
+#[test]
+fn a_body_that_starts_raising_changes_no_hash() {
+    let workspace = Workspace::new(
+        "starts-raising",
+        &[
+            ("lib/math.prism", "package lib\npublic fun half(n: Int): Int = n\n"),
+            (
+                "app/main.prism",
+                "package app\nimport /lib/math\nimport /prism/core\nfun main() { println(half(4)) }\n",
+            ),
+        ],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "4\n");
+    let (before, _) = abi_of(&workspace, "lib/math.prism");
+    workspace.write(
+        "lib/math.prism",
+        "package lib\npublic fun half(n: Int): Int = n / (n - 4)\n",
+    );
+    let (after, _) = abi_of(&workspace, "lib/math.prism");
+    assert_eq!(before, after);
+    let output = workspace.run(&["run", "--explain-cache", "app/main.prism"]);
+    assert_eq!(output.status.code(), Some(101), "{}", report(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("panic: division by zero\n"), "{}", stderr);
+    let explained = run_explanation(&output);
+    assert!(
+        explained.contains(&"checked lib/math.prism".to_string()),
+        "{:?}",
+        explained
+    );
+    assert!(
+        explained.contains(&"reused app/main.prism".to_string()),
+        "{:?}",
+        explained
+    );
+}

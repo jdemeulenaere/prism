@@ -1183,3 +1183,26 @@ fn misused_fact_annotations_in_the_library() {
         rendered
     );
 }
+
+/// code-generation: "The reference apps stay under the budget" (D10 of `error-returns`): no body
+/// of the counter app, the todo app, its 1,000-item screen, the toolkit tour or the bundled
+/// library keeps a scalar in the frame for its size.
+#[test]
+fn the_reference_apps_stay_under_the_budget() {
+    if !prism_runtime::errors::enabled() {
+        return;
+    }
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let before = prism_codegen::frame_locals();
+    for entry in [
+        "apps/counter/main.prism",
+        "apps/todo/main.prism",
+        "apps/todo/large.prism",
+        "demo/ui/ui.prism",
+    ] {
+        let program = prism_cli::compile_program(&examples.join(entry))
+            .unwrap_or_else(|error| panic!("{}: {}", entry, error.render()));
+        drop(program);
+    }
+    assert_eq!(prism_codegen::frame_locals(), before);
+}

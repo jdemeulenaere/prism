@@ -1,0 +1,202 @@
+//! The error benchmark (D20 of `error-returns`): what the error word costs a program that never
+//! raises, and what a raised error costs.
+//!
+//! - **The test after each call**: the wall time of `prism run` on naive `fib(40)`, a loop of
+//!   500 million small calls, a loop of 20 million iterations that allocate and call, and a loop
+//!   of 300 million calls of a function value, each the fastest of 16 runs interleaved with the
+//!   error word off and on (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 2% and 12%.
+//! - **A raised error**: a Rust function calling generated code, the boundary, a million times,
+//!   with an index out of range 2 and 22 frames below it, each frame holding a string, and
+//!   releasing the error it gets; against the same calls returning normally. Targets: 60 ns to
+//!   raise and release, 5 ns per frame left.
+//!
+//! Ignored by default; run it on a release build of an idle machine with
+//!
+//! ```text
+//! cargo test --release -p prism-cli --test error_timing -- --ignored --nocapture
+//! ```
+//!
+//! It fails on a figure over its target only with `PRISM_ASSERT_TIMING=1`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+const RUNS: usize = 16;
+
+/// The programs whose run time the test after each call may change, with their output and
+/// their target growth.
+const PROGRAMS: [(&str, &str, &str, f64); 4] = [
+    (
+        "fib",
+        "import /prism/core\nfun fib(n: Int): Int = if (n < 2) n else fib(n - 1) + fib(n - 2)\nfun main() { println(fib(40)) }\n",
+        "102334155\n",
+        0.02,
+    ),
+    (
+        "calls",
+        "import /prism/core\nfun step(x: Int, i: Int): Int = if (i < x) x - i else x + i\nfun main() {\n    var x = 0\n    for (i in 0..<500000000) x = step(x, i)\n    println(x)\n}\n",
+        "",
+        0.02,
+    ),
+    (
+        "allocating-calls",
+        "import /prism/collections/list_of\nimport /prism/core\nstruct Item { val title: String\n val tags: List<Int> }\nfun score(item: &Item): Int = item.title.length + item.tags.size\nfun first(item: &Item): Int = item.tags[0]\nfun weigh(item: &Item, bias: Int): Int = score(item) + first(item) + bias\nfun main() {\n    var total = 0\n    for (i in 0..<20000000) {\n        val item = Item(\"item\".clone(), listOf(i, 2, 3))\n        total = (total + weigh(item, i)) % 1000003\n    }\n    println(total)\n}\n",
+        "",
+        0.02,
+    ),
+    (
+        "function-values",
+        "import /prism/core\nfun apply(f: &(Int) -> Int, n: Int): Int {\n    var x = 0\n    for (i in 0..<n) x = f(x)\n    return x\n}\nfun main() {\n    val base = 3\n    println(apply({ x -> if (x > 1000000) x - 999983 else x + base }, 300000000))\n}\n",
+        "",
+        0.12,
+    ),
+];
+
+/// A directory of its own for this run's programs.
+fn directory() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("prism_error_timing_{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// The wall time of one `prism run` of `file`, in milliseconds, with the error word `on`.
+fn run_once(root: &Path, file: &str, on: bool, expected: &str) -> f64 {
+    let start = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", "off")
+        .env("PRISM_ERROR_RETURNS", if on { "1" } else { "0" })
+        .args(["run", file])
+        .current_dir(root)
+        .output()
+        .expect("failed to run prism");
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(output.status.code(), Some(0), "{}", file);
+    if !expected.is_empty() {
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{}",
+            file
+        );
+    }
+    elapsed
+}
+
+/// The raise rows run in a child with the error word on, which calls generated code itself.
+const CHILD: &str = "PRISM_ERROR_TIMING_CHILD";
+
+/// The program whose `once` the boundary calls: `down` recurses `depth` frames, each holding a
+/// string, to an element read of index `i % 3 + fail`.
+const RAISING: &str = "import /prism/collections/list_of\nimport /prism/core\nfun pick(xs: &List<Int>, i: Int): Int = xs[i]\nfun down(xs: &List<Int>, i: Int, depth: Int): Int {\n    val label = \"frame\".clone()\n    val below = if (depth == 0) pick(xs, i) else down(xs, i, depth - 1)\n    return below + label.length\n}\nfun once(xs: &List<Int>, i: Int, depth: Int, fail: Int): Int = down(xs, i % 3 + fail, depth)\nfun main() {\n    val xs = listOf(1, 2, 3)\n    println(once(xs, 1, 0, 0))\n}\n";
+
+/// A result and the error word, as a function with an `Int` result returns them.
+#[repr(C)]
+struct IntAndError {
+    value: i64,
+    error: u64,
+}
+
+/// In the child: the nanoseconds per call of `once` through `depth` frames, raising when
+/// `fail`, the fastest of `RUNS` rounds of a million calls.
+fn raise_rounds(root: &Path) {
+    let compiled =
+        prism_cli::compile_program(&root.join("raising.prism")).expect("the program compiles");
+    let once = compiled
+        .program
+        .function_address("raising::once")
+        .expect("once is linked");
+    // SAFETY: `once` takes a list's address and three `Int`s and returns an `Int` and the
+    // error word, with the host's C calling convention.
+    let once: extern "C" fn(*const u8, i64, i64, i64) -> IntAndError =
+        unsafe { std::mem::transmute(once) };
+    prism_runtime::start(Vec::new(), false);
+    // A list of three elements, laid out as generated code lays it out.
+    let elements: Box<[i64; 3]> = Box::new([1, 2, 3]);
+    let list: [usize; 3] = [Box::into_raw(elements) as usize, 3, 3];
+    for (depth, label) in [(0, "2 frames"), (20, "22 frames")] {
+        for fail in [0, 3] {
+            let mut best = f64::MAX;
+            for _ in 0..RUNS {
+                let start = Instant::now();
+                for i in 0..1_000_000i64 {
+                    let result = once(list.as_ptr().cast(), i, depth, fail);
+                    if result.error != 0 {
+                        // SAFETY: the error word is the reference of a live error object.
+                        unsafe { prism_runtime::prism_rt_object_release(result.error as *mut u8) };
+                    }
+                }
+                best = best.min(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            println!("RAISE {} {} {:.3}", label, fail, best);
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn error_timing() {
+    if std::env::var_os(CHILD).is_some() {
+        raise_rounds(Path::new(&std::env::var(CHILD).unwrap()));
+        return;
+    }
+    let assert = std::env::var_os("PRISM_ASSERT_TIMING").is_some();
+    let root = directory();
+    let mut failures = Vec::new();
+    for (name, source, expected, target) in PROGRAMS {
+        let file = format!("{}.prism", name.replace('-', "_"));
+        std::fs::write(root.join(&file), source).unwrap();
+        let (mut off, mut on) = (f64::MAX, f64::MAX);
+        for _ in 0..RUNS {
+            off = off.min(run_once(&root, &file, false, expected));
+            on = on.min(run_once(&root, &file, true, expected));
+        }
+        let growth = on / off - 1.0;
+        println!(
+            "{:<18} off {:>8.1} ms  on {:>8.1} ms  {:+6.2}%  (target {:+.0}%)",
+            name,
+            off,
+            on,
+            growth * 100.0,
+            target * 100.0
+        );
+        if growth > target {
+            failures.push(format!("{}: {:+.2}%", name, growth * 100.0));
+        }
+    }
+    std::fs::write(root.join("raising.prism"), RAISING).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "error_timing", "--ignored", "--nocapture"])
+        .env(CHILD, &root)
+        .env("PRISM_ERROR_RETURNS", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    let figure = |label: &str, fail: u32| -> f64 {
+        text.lines()
+            .find_map(|line| {
+                let rest = line.strip_prefix("RAISE ")?.strip_prefix(label)?;
+                let mut parts = rest.split_whitespace();
+                (parts.next()? == fail.to_string()).then(|| parts.next()?.parse().ok())?
+            })
+            .unwrap_or_else(|| panic!("no figure {} {} in\n{}", label, fail, text))
+    };
+    // Milliseconds for a million calls are nanoseconds per call.
+    let near = figure("2 frames", 3) - figure("2 frames", 0);
+    let far = figure("22 frames", 3) - figure("22 frames", 0);
+    let per_frame = (far - near) / 20.0;
+    println!(
+        "raise and release   {:>6.1} ns through 2 frames (target 60), {:>5.2} ns per frame left (target 5)",
+        near, per_frame
+    );
+    if near > 60.0 {
+        failures.push(format!("raise and release: {:.1} ns", near));
+    }
+    if per_frame > 5.0 {
+        failures.push(format!("per frame: {:.2} ns", per_frame));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    if assert {
+        assert!(failures.is_empty(), "over target: {:?}", failures);
+    }
+}

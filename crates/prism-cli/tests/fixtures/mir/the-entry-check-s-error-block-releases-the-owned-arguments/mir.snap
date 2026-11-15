@@ -1,0 +1,9 @@
+module main
+fun main::name(_1: String): String @3:1
+  local _0: String (return)
+  local _1 s: String (argument)
+  bb0:
+    _0 = move _1 @3:31
+    drop _1 -> bb1 @3:1
+  bb1:
+    return @3:1

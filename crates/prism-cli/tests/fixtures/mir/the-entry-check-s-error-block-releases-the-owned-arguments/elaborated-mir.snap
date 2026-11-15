@@ -1,0 +1,13 @@
+module main
+phase elaborated
+fun main::name(_1: String): String @3:1
+  local _0: String (return)
+  local _1 s: String (argument)
+  bb0:
+    on_error bb2 @3:1
+    _0 = move _1 @3:31
+    return @3:1
+  bb1:
+    return_error @3:1
+  bb2:
+    drop _1 -> bb1 @3:10

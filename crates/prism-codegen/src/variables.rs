@@ -31,13 +31,32 @@ const REUSE_CANDIDATES: usize = 16;
 /// How many blocks a local may be live in and still share a variable.
 const SHARED_LIVE_BLOCKS: usize = 16;
 
+/// The budget of a body's blocks times its long-lived scalars above which those scalars live in
+/// frame slots (D10 of `error-returns`): with a block per call, Cranelift's SSA builder and
+/// register allocators charge every variable each block it is live in, so a body of thousands
+/// of values live across thousands of calls would compile in quadratic time. 512 long-lived
+/// scalars across 512 blocks is at the budget.
+pub(crate) const FRAME_BUDGET: usize = 1 << 18;
+
+/// What [`shared_variables`] decides for the candidates: the variable each shares, by index
+/// into `types`, and whether it lives in a frame slot instead.
+pub(crate) struct Variables {
+    pub classes: Vec<Option<usize>>,
+    pub types: Vec<MachineType>,
+    /// The long-lived candidates of a body over [`FRAME_BUDGET`], kept in frame slots.
+    pub in_frame: Vec<bool>,
+}
+
 /// The variable each candidate local shares, by index into the returned machine types: one
-/// entry per local, `None` for a local that is not a candidate. A candidate is a local held in
-/// a variable of the machine type `candidates` gives it.
+/// entry per local, `None` for a local that is not a candidate or lives in the frame. A
+/// candidate is a local held in a variable of the machine type `candidates` gives it. With
+/// `budget`, the long-lived candidates of a body whose blocks times their number exceed it
+/// live in frame slots.
 pub(crate) fn shared_variables(
     body: &Body,
     candidates: &[Option<MachineType>],
-) -> (Vec<Option<usize>>, Vec<MachineType>) {
+    budget: Option<usize>,
+) -> Variables {
     let count = body.blocks.len();
     // For each block, the candidates it mentions, each with whether it is read before it is
     // wholly written there (live into the block).
@@ -172,6 +191,15 @@ pub(crate) fn shared_variables(
             long_lived[local] = true;
         }
     }
+    let long_lived_count = (0..candidates.len())
+        .filter(|local| long_lived[*local] && candidates[*local].is_some())
+        .count();
+    let in_frame: Vec<bool> = match budget {
+        Some(budget) if count.saturating_mul(long_lived_count) > budget => (0..candidates.len())
+            .map(|local| long_lived[local] && candidates[local].is_some())
+            .collect(),
+        _ => vec![false; candidates.len()],
+    };
     // A variable of the local's type that no local given one occupies in its blocks, among the
     // few last given one; otherwise a new variable. Looking at only those keeps the assignment
     // linear when many locals live at once, and finds the variables of the loop or statement
@@ -184,6 +212,9 @@ pub(crate) fn shared_variables(
         let Some(machine) = machine else {
             continue;
         };
+        if in_frame[local] {
+            continue;
+        }
         if long_lived[local] {
             types.push(*machine);
             classes[local] = Some(types.len() - 1);
@@ -212,7 +243,11 @@ pub(crate) fn shared_variables(
         }
         classes[local] = Some(class);
     }
-    (classes, types)
+    Variables {
+        classes,
+        types,
+        in_frame,
+    }
 }
 
 /// Notes a write of `place`: a definition of a whole local, or a read of the local whose part

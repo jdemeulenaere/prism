@@ -363,3 +363,59 @@ fn leaked_objects_and_their_cycle_follow_the_leak_line() {
     );
     assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
 }
+
+/// code-generation: "An error that is never released" (D4 of `error-returns`): an error object
+/// is counted like any object, its creation site the location that raised it.
+#[test]
+fn an_error_that_is_never_released() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("main.prism", 3, 9);
+    let name = "an_error_that_is_never_released";
+    if is_child(name) {
+        prism_runtime::start(Vec::new(), true);
+        // SAFETY: a static location; the word is kept, never released.
+        let word = unsafe {
+            prism_runtime::errors::prism_rt_raise(
+                prism_runtime::PanicKind::DivisionByZero as u32,
+                std::ptr::null(),
+                0,
+                &SITE,
+            )
+        };
+        assert_ne!(word, 0);
+        std::process::exit(prism_runtime::finish());
+    }
+    let (_, stderr, status) = run_child(name);
+    assert!(
+        stderr.contains("  prism::RuntimeError, created at main.prism:3:9: 1\n"),
+        "{}",
+        stderr
+    );
+    assert_eq!(status, Some(ALLOCATION_CHECK_EXIT_STATUS));
+}
+
+/// code-generation: "An error reported at a boundary is freed" (D4 and D11 of `error-returns`).
+#[test]
+fn an_error_reported_at_a_boundary_is_freed() {
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("main.prism", 3, 9);
+    let name = "an_error_reported_at_a_boundary_is_freed";
+    if is_child(name) {
+        prism_runtime::start(Vec::new(), true);
+        // SAFETY: a static location; the report takes the word over.
+        unsafe {
+            let word = prism_runtime::errors::prism_rt_raise(
+                prism_runtime::PanicKind::DivisionByZero as u32,
+                std::ptr::null(),
+                0,
+                &SITE,
+            );
+            prism_runtime::errors::report_uncaught(
+                prism_runtime::errors::ErrorWord(word),
+                prism_runtime::errors::Boundary::Entry,
+            );
+        }
+        std::process::exit(prism_runtime::finish());
+    }
+    let (_, stderr, status) = run_child(name);
+    assert_eq!(stderr, "panic: division by zero\n  at main.prism:3:9\n");
+    assert_eq!(status, Some(0));
+}

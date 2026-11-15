@@ -1103,6 +1103,36 @@ fn live_borrows(n: usize) -> String {
     format!("fun main() {{\n{body}}}\n")
 }
 
+/// `n` strings live across `n` calls that can raise, moved away in creation order between
+/// them: D8's hole pattern of `error-returns`, whose error paths must hold at most one drop per
+/// string, with flags rather than a chain per call.
+fn error_edges(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(body, "    val s{i} = {i}.toString()").unwrap();
+    }
+    for i in 0..n {
+        writeln!(body, "    g()").unwrap();
+        writeln!(body, "    take(s{i})").unwrap();
+    }
+    format!("fun take(s: String) {{}}\nfun g() {{}}\nfun f() {{\n{body}}}\nfun main() {{ f() }}\n")
+}
+
+/// `n` run-time checks (a division, an element read) among `n` live strings (`error-returns`).
+fn raise_sites(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(body, "    val s{i} = {i}.toString()").unwrap();
+        writeln!(body, "    total = total + xs[{i} % 3] / (d + {i})").unwrap();
+    }
+    for i in 0..n {
+        writeln!(body, "    println(s{i})").unwrap();
+    }
+    format!(
+        "import /prism/collections/list_of\nfun f(d: Int): Int {{\n    val xs = listOf(1, 2, 3)\n    var total = 0\n{body}    return total\n}}\nfun main() {{ println(f(1)) }}\n"
+    )
+}
+
 /// `n` strings, half of them moved on one path only, so that their drops need flags.
 fn moves_and_drops(n: usize) -> String {
     let mut body = String::new();
@@ -1986,6 +2016,8 @@ fn shapes() -> Vec<Shape> {
         shape("string-concatenation", true, SIZES, string_concatenation),
         shape("live-borrows", true, SIZES, live_borrows),
         shape("moves-and-drops", true, SIZES, moves_and_drops),
+        shape("error-edges", true, SIZES, error_edges),
+        shape("raise-sites", true, SIZES, raise_sites),
         shape("template-parts", true, SIZES, template_parts),
         shape(
             "template-computed-parts",
