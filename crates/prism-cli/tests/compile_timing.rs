@@ -45,6 +45,12 @@
 //! `instances_are_collected_in_linear_time` times the `inst` stage alone, warm, on the shapes of
 //! [`LINEAR_INSTANCES`], and fails when one grows on average faster than x4.6 per x4 under
 //! `PRISM_ASSERT_TIMING=1`.
+//!
+//! `packages_resolve_in_linear_time` times programs of several files, each a directory written
+//! for the measure (D18 of `packages-and-imports`): the shapes of [`PACKAGE_SHAPES`], whose
+//! resolution (listing, reading, outlining, indexing and looking names up), cold and warm from
+//! the build cache's index entries, and whose whole check are held to near-linear growth under
+//! `PRISM_ASSERT_TIMING=1`.
 
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -2374,4 +2380,313 @@ fn instances_are_collected_in_linear_time() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+// --- Programs of several files (D18 of `packages-and-imports`)
+
+/// A program of several files: each file by its path under the workspace root, and the entry.
+struct GeneratedWorkspace {
+    files: Vec<(String, String)>,
+    entry: &'static str,
+    /// The number of workspace files the program reaches, when the shape fixes it.
+    reached: Option<usize>,
+}
+
+/// `package-files`: a package of `n` files, each declaring four functions, and an entry file
+/// of the package that calls one function of eight of them. The program reaches nine files
+/// whatever `n` is; the others are listed, read and outlined for the package's index.
+fn package_files(n: usize) -> GeneratedWorkspace {
+    let mut files: Vec<(String, String)> = (0..n)
+        .map(|i| {
+            (
+                format!("app/file{i}.prism"),
+                format!(
+                    "package app\n\n{}",
+                    join(4, "", |k| format!(
+                        "package fun f{i}_{k}(x: Int): Int {{\n    val y = x + {k}\n    return y * 2\n}}\n"
+                    ))
+                ),
+            )
+        })
+        .collect();
+    let step = n / 8;
+    files.push((
+        "app/main.prism".to_string(),
+        format!(
+            "package app\n\nfun main() {{\n    var total = 0\n{}}}\n",
+            join(8, "", |j| format!(
+                "    total += f{}_{}(total)\n",
+                j * step,
+                j % 4
+            ))
+        ),
+    ));
+    GeneratedWorkspace {
+        files,
+        entry: "app/main.prism",
+        reached: Some(9),
+    }
+}
+
+/// `mentioned-names`: an entry file that mentions `n` distinct names, declared four per file
+/// across its own package and two star-imported packages. Every file is reached: the shape
+/// measures the lookups, the candidate lists, the ingestion by level and the keys.
+fn mentioned_names(n: usize) -> GeneratedWorkspace {
+    let packages = ["app", "one", "two"];
+    let mut files: Vec<(String, String)> = (0..n / 4)
+        .map(|i| {
+            let package = packages[i % 3];
+            let visibility = if package == "app" {
+                "package"
+            } else {
+                "public"
+            };
+            (
+                format!("{package}/file{i}.prism"),
+                format!(
+                    "package {package}\n\n{}",
+                    join(4, "", |k| format!(
+                        "{visibility} fun f{i}_{k}(x: Int): Int = x + {k}\n"
+                    ))
+                ),
+            )
+        })
+        .collect();
+    files.push((
+        "app/main.prism".to_string(),
+        format!(
+            "package app\n\nimport one.*\nimport two.*\n\nfun main() {{\n    var total = 0\n{}}}\n",
+            join(n, "", |m| format!(
+                "    total += f{}_{}(total)\n",
+                m / 4,
+                m % 4
+            ))
+        ),
+    ));
+    GeneratedWorkspace {
+        files,
+        entry: "app/main.prism",
+        reached: Some(n / 4 + 1),
+    }
+}
+
+/// `star-imports`: a file with `n / 16` star imports of small packages, each one file of
+/// sixteen functions, and 256 mentions spread over them. Each mention is looked up in every
+/// star-imported package, so the cost per mention is linear in the number of star imports.
+fn star_imports(n: usize) -> GeneratedWorkspace {
+    let packages = n / 16;
+    let mut files: Vec<(String, String)> = (0..packages)
+        .map(|p| {
+            (
+                format!("p{p}/names.prism"),
+                format!(
+                    "package p{p}\n\n{}",
+                    join(16, "", |k| format!(
+                        "public fun g{p}_{k}(x: Int): Int = x + {k}\n"
+                    ))
+                ),
+            )
+        })
+        .collect();
+    files.push((
+        "app/main.prism".to_string(),
+        format!(
+            "package app\n\n{}\nfun main() {{\n    var total = 0\n{}}}\n",
+            join(packages, "", |p| format!("import p{p}.*\n")),
+            join(256, "", |m| format!(
+                "    total += g{}_{}(total)\n",
+                m % packages,
+                (m / packages) % 16
+            ))
+        ),
+    ));
+    GeneratedWorkspace {
+        files,
+        entry: "app/main.prism",
+        reached: None,
+    }
+}
+
+/// A shape of several files' generator: its program at a size.
+type WorkspaceGenerator = fn(usize) -> GeneratedWorkspace;
+
+/// The shapes of several files, each held to near-linear growth of its resolution, cold and
+/// warm, and of its whole check: at most `PACKAGE_GROWTH` per x4 on average from the smallest
+/// size to the largest, for a time of at least 5 ms at the largest.
+const PACKAGE_SHAPES: [(&str, WorkspaceGenerator); 3] = [
+    ("package-files", package_files),
+    ("mentioned-names", mentioned_names),
+    ("star-imports", star_imports),
+];
+const PACKAGE_GROWTH: f64 = 4.6;
+
+fn package_benchmark() {
+    let filter: Option<Vec<String>> = std::env::var("PRISM_TIMING_SHAPES")
+        .ok()
+        .map(|names| names.split(',').map(str::to_string).collect());
+    let base = std::env::temp_dir().join(format!("prism_package_timing_{}", std::process::id()));
+    println!(
+        "  {:<22} {:>6} {:>8} {:>14} {:>14} {:>10} {:>10}",
+        "shape", "files", "reached", "resolve cold", "resolve warm", "outlined", "check"
+    );
+    let mut too_fast_growth = Vec::new();
+    for (name, generate) in PACKAGE_SHAPES {
+        if filter
+            .as_ref()
+            .is_some_and(|names| !names.iter().any(|wanted| name.contains(wanted.as_str())))
+        {
+            continue;
+        }
+        // The times of each size: resolution cold, resolution warm, the whole check.
+        let mut times: Vec<[Duration; 3]> = Vec::new();
+        for size in SIZES {
+            let workspace = generate(*size);
+            let root = base.join(format!("{}-{}", name, size));
+            for (path, source) in &workspace.files {
+                let path = root.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, source).unwrap();
+            }
+            let entry = root.join(workspace.entry);
+            let cache = prism_cli::cache::BuildCache::open(
+                root.join(".cache"),
+                prism_abi::ContentHash::of(b"the benchmark's compiler"),
+            );
+            // One resolution of the program, as a new process does it: every file read, the
+            // reached ones parsed and the others outlined, from their tokens or from the
+            // index entries of `cache`.
+            let resolve = |cache: Option<&prism_cli::cache::BuildCache>| {
+                let mut store = prism_resolver::SourceStore::new();
+                let start = Instant::now();
+                let graph = prism_resolver::DependencyGraph::from_entries_cached(
+                    &[&entry],
+                    &mut store,
+                    prism_library::Library::bundled(),
+                    cache.map(|cache| cache as &dyn prism_resolver::OutlineCache),
+                )
+                .unwrap_or_else(|error| panic!("{:?}", error));
+                let time = start.elapsed();
+                let reached = graph
+                    .nodes
+                    .values()
+                    .filter(|node| !node.is_library())
+                    .count();
+                (time, reached, store.outlines())
+            };
+            let (_, reached, outlined) = resolve(None);
+            if let Some(expected) = workspace.reached {
+                assert_eq!(reached, expected, "{}-{} reaches other files", name, size);
+            }
+            let cold = (0..5).map(|_| resolve(None).0).min().unwrap();
+            // The first resolution with the cache writes the index entries.
+            resolve(Some(&cache));
+            let (_, _, warm_outlined) = resolve(Some(&cache));
+            assert_eq!(
+                warm_outlined, 0,
+                "{}-{}: a warm index lexes no file",
+                name, size
+            );
+            let warm = (0..5).map(|_| resolve(Some(&cache)).0).min().unwrap();
+            let check = (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    prism_cli::check_path_with(&entry, &prism_cli::CheckOptions::default())
+                        .unwrap_or_else(|error| panic!("{}", error.render()));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap();
+            println!(
+                "  {:<22} {:>6} {:>8} {:>11.3} ms {:>11.3} ms {:>10} {:>7.1} ms",
+                format!("{}-{}", name, size),
+                workspace.files.len(),
+                reached,
+                milliseconds(cold),
+                milliseconds(warm),
+                outlined,
+                milliseconds(check)
+            );
+            times.push([cold, warm, check]);
+            std::fs::remove_dir_all(&root).ok();
+        }
+        let steps = (SIZES[SIZES.len() - 1] as f64 / SIZES[0] as f64).log(4.0);
+        for (stage, label) in ["resolve cold", "resolve warm", "check"].iter().enumerate() {
+            let (first, last) = (times[0][stage], times[times.len() - 1][stage]);
+            let growth = (last.as_secs_f64() / first.as_secs_f64()).powf(1.0 / steps);
+            println!("  {:<22} {} x{:.2} per x4 on average", name, label, growth);
+            if growth > PACKAGE_GROWTH && last >= Duration::from_millis(5) {
+                too_fast_growth.push(format!("{} ({} x{:.2} per x4)", name, label, growth));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&base).ok();
+    if std::env::var_os("PRISM_ASSERT_TIMING").is_some_and(|value| value == "1") {
+        assert!(
+            too_fast_growth.is_empty(),
+            "resolution grows super-linearly for {:?}",
+            too_fast_growth
+        );
+    }
+}
+
+#[test]
+#[ignore = "a benchmark: run it with --ignored --nocapture"]
+fn packages_resolve_in_linear_time() {
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(package_benchmark)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// D5 of `packages-and-imports`: what a process pays for the library's package indexes, which
+/// are built from the embedded sources on the first reference to each package. Reported for
+/// the default packages, which every program references, and for every package of the
+/// library, best of 200 builds each; a library that is not the bundled one is not memoized,
+/// so each build outlines its files again.
+fn library_index_benchmark() {
+    let library = prism_library::Library::with_modules(Vec::new());
+    assert!(!library.is_bundled());
+    let every: std::collections::BTreeSet<Vec<String>> = library
+        .modules()
+        .iter()
+        .filter_map(|module| module.path.rsplit_once('/'))
+        .map(|(directory, _)| directory.split('/').map(str::to_string).collect())
+        .collect();
+    let defaults: Vec<Vec<String>> = prism_library::DEFAULT_PACKAGES
+        .iter()
+        .map(|package| package.split('.').map(str::to_string).collect())
+        .collect();
+    let build = |packages: &[Vec<String>]| {
+        let start = Instant::now();
+        let mut files = 0;
+        for package in packages {
+            let index = prism_resolver::library_package_index(&library, package)
+                .unwrap_or_else(|error| panic!("{:?}", error));
+            files += index.map_or(0, |index| index.files.len());
+        }
+        (start.elapsed(), files)
+    };
+    let every: Vec<Vec<String>> = every.into_iter().collect();
+    for (label, packages) in [
+        ("the default packages", &defaults),
+        ("every package", &every),
+    ] {
+        let (_, files) = build(packages);
+        let best = (0..200).map(|_| build(packages).0).min().unwrap();
+        println!(
+            "the library's index, {}: {} packages asked, {} files outlined, {:.3} ms",
+            label,
+            packages.len(),
+            files,
+            milliseconds(best)
+        );
+    }
+}
+
+#[test]
+#[ignore = "a benchmark: run it with --ignored --nocapture"]
+fn library_index_cost() {
+    library_index_benchmark();
 }

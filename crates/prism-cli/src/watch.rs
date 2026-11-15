@@ -396,6 +396,7 @@ impl WatchSession {
         if self.options.timings {
             print_load_timings(
                 crate::Timings {
+                    resolve: graph_time,
                     front_end: graph_time + build.front_end,
                     code_generation: build.code_generation,
                     linking,

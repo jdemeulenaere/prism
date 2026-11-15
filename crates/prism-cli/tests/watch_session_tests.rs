@@ -256,3 +256,62 @@ fn a_sibling_that_stops_outlining_keeps_the_code() {
     assert_eq!(session.live_modules(), Some(1), "no reload was applied");
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// hot-reload: "A sibling that starts declaring a mentioned name reloads", for a name that
+/// moves between two files of the entry's package while the program runs (D10 and D17 of
+/// `packages-and-imports`). While both files declare it the reload fails with `E1009` and the
+/// program keeps its code; once the first file drops it, the reload is applied, and the
+/// program's next call reaches the declaration of the second file, a new declaration since a
+/// declaration's identity is its file.
+#[test]
+fn a_name_that_moves_between_files_of_a_package() {
+    let _lock = one_at_a_time();
+    // `main` returns only if `current` gives the moved declaration's value.
+    let root = workspace(
+        "name_moves",
+        "fun zero(): Int = 0\nfun current(): Int = label()\n\
+         fun main() { println(0); if (current() != 2) { println(1 / zero()) } }\n",
+    );
+    let first = prism_resolver::absolute_path(&root.join("first.prism"));
+    let second = prism_resolver::absolute_path(&root.join("second.prism"));
+    std::fs::write(&first, "package fun label(): Int = 1\n").unwrap();
+    std::fs::write(&second, "package fun other(): Int = 0\n").unwrap();
+    let entry = prism_resolver::absolute_path(&root.join("main.prism"));
+    let mut session = WatchSession::new(&entry, RunOptions::default());
+    session.install_stop_handler();
+    session.install_line_hook();
+    session.stop_at_line(1);
+    assert_eq!(session.start(), ReloadOutcome::Started);
+    match session.next_event() {
+        Some(SessionEvent::LineWritten(1)) => {}
+        other => panic!("expected the first line, got {:?}", other),
+    }
+    // The second file declares the name while the first still does: two files of a package
+    // declare one name.
+    session.overlay(
+        second.clone(),
+        "package fun other(): Int = 0\npackage fun label(): Int = 2\n".to_string(),
+    );
+    assert_eq!(
+        session.reload(std::slice::from_ref(&second), Instant::now()),
+        ReloadOutcome::Failed
+    );
+    // The first file drops it: the name now resolves to the second file's declaration.
+    session.overlay(first.clone(), "package fun unused(): Int = 1\n".to_string());
+    assert_eq!(
+        session.reload(std::slice::from_ref(&first), Instant::now()),
+        ReloadOutcome::Requested
+    );
+    session.resume();
+    match session.next_event() {
+        Some(SessionEvent::MainReturned(status)) => session.program_ended(status, false),
+        other => panic!("expected main to return, got {:?}", other),
+    }
+    assert_eq!(
+        session.exit_status(),
+        0,
+        "the program called the moved declaration"
+    );
+    assert_eq!(session.live_modules(), Some(2), "one reload was applied");
+    std::fs::remove_dir_all(&root).ok();
+}

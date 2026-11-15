@@ -402,6 +402,55 @@ What the implementation decided beyond the decisions above, group by group. Each
 - *`hot-reload/an-edit-to-a-file-outside-the-program-does-nothing`* had its edit create `notes.prism` declaring a second `main`, a name the entry mentions; it now declares `note`, as the scenario's WHEN says. Its outcome was the same either way, the declaration being private.
 - *A running `main` keeps its body,* so the test of "A file created in a referenced package is seen" has `main` reach the name that moves through a function, whose new body the reload gives it.
 
+**Group 7 (timing).**
+
+Measured on 2026-11-15 on release builds, the machine at a load of 1 to 2. "Before" is the commit before group 5 (`d1d89842`), built from a clean export and run back to back with the working tree, so the two differ by the library's packages, the index entry and the watched packages alone.
+
+*The three shapes* (`packages_resolve_in_linear_time`, held to x4.6 per x4 on average under `PRISM_ASSERT_TIMING=1`, which the whole of `compile_timing` passes). "Resolve" is the dependency graph of a new process: listing, reading, parsing the reached files, outlining the others, the indexes and the lookups; "warm" takes the outlines from the index entries.
+
+| Shape | Size | Files | Reached | Resolve cold | Resolve warm | Whole check |
+|---|---|---|---|---|---|---|
+| `package-files` | 256 | 257 | 9 | 3.72 ms | 3.27 ms | 4.2 ms |
+| | 1,024 | 1,025 | 9 | 15.65 ms | 14.32 ms | 15.5 ms |
+| | 4,096 | 4,097 | 9 | 64.53 ms | 56.61 ms | 67.5 ms |
+| | per x4 | | | x4.16 | x4.16 | x4.01 |
+| `mentioned-names` | 256 | 65 | 65 | 1.88 ms | 1.85 ms | 5.6 ms |
+| | 1,024 | 257 | 257 | 7.32 ms | 7.11 ms | 22.2 ms |
+| | 4,096 | 1,025 | 1,025 | 30.64 ms | 29.39 ms | 93.9 ms |
+| | per x4 | | | x4.04 | x3.99 | x4.10 |
+| `star-imports` | 256 | 17 | 17 | 1.26 ms | 1.41 ms | 4.1 ms |
+| | 1,024 | 65 | 65 | 4.16 ms | 4.82 ms | 11.8 ms |
+| | 4,096 | 257 | 257 | 16.28 ms | 18.94 ms | 42.3 ms |
+| | per x4 | | | x3.60 | x3.67 | x3.20 |
+
+- `package-files`: a file that is only outlined costs about 15 µs cold and 14 µs warm. Reading and hashing a file costs nearly what reading and lexing it does, so the index entry saves an eighth: reads dominate, which is the case D5 names for an index memo by file metadata (`ROADMAP.md`).
+- `star-imports`: with one small file per package the warm resolution is slower than the cold one, an entry read per package costing more than lexing sixteen lines. Asking for an entry only when the files to outline are large enough is a follow-up; the requirement says every package has its entry.
+- `library_imports_cost_per_file`, now the default imports: 25.6, 25.6 and 25.9 µs per file at 256, 1,024 and 4,096 files (x1.01), a file being given the declarations of the five names it mentions from four library files; the members alone 8.7 µs.
+
+*The library's index* (`library_index_cost`): 0.030 ms for the default packages, which every program references (4 files outlined), and 0.42 ms for all 22 packages (23 files). A UI program references most of them, so it pays about 0.4 ms per process, above the 0.3 ms of D5 and task 7.2.
+
+*Start-up*, total to `main`, before then after:
+
+| Program | Cold | Warm |
+|---|---|---|
+| `examples/run/main.prism`, `run_timing` (two rounds) | 11.96 and 12.41 ms, then 12.19 and 12.17 ms | 2.53 and 2.66 ms, then 2.83 and 2.81 ms |
+| `examples/run/main.prism`, a new cache per cold run (15 runs, interleaved) | 29.98 ms, then 31.69 ms (+6%) | 2.50 ms, then 2.86 ms (+14%) |
+| `examples/apps/counter/main.prism --headless` | 43.47 ms, then 51.33 ms (+18%) | 3.25 ms, then 4.82 ms (+48%) |
+| `examples/apps/todo/main.prism --headless` | 56.73 ms, then 62.37 ms (+10%) | 4.54 ms, then 6.00 ms (+32%) |
+
+The 15 ms target of `examples/run/main.prism` is met as before. A UI program starts 1.5 ms later warm and 6 to 8 ms later cold. The todo app loads 20 library files and code units where it loaded 7 (25 instances, as before); its warm front end is 3.39 ms against 2.26 ms, of which the new `resolve` line shows 2.25 ms. What grew: the library's index (0.4 ms, each referenced file lexed once more than its parse); thirteen more check entries and thirteen more unit entries read, or written on a cold run; and thirteen more Phase 1 extractions and check keys. The examples still import whole former modules, so they reach every file of each; with package imports the todo app would still mention a name of most of them.
+
+*An uncached check* (`prism check --no-cache`, wall time of the process, 15 runs interleaved): the todo app 16.82 ms then 17.87 ms (+6%), the counter app 14.33 ms then 16.16 ms (+13%), `examples/run/main.prism` 9.50 ms then 9.80 ms, the whole `examples/` directory 27.78 ms then 28.34 ms.
+
+*Reloads*: `reload_timing` (one body edit in 100 files) 33.56 ms then 34.88 ms from write to applied (front end 7.40 then 7.77 ms); `ui_reload_timing` (the counter app, two rounds) 27.82 and 26.47 ms then 29.22 and 28.38 ms from write to frame (+6%); `ui_run_timing` 0.185 ms per click before and after.
+
+*Not tuned away, as task 7.2 asks; the options:*
+
+- D5's: the library's index as a table generated when the compiler is built, checked against the sources by `library_tests.rs`. The resolved names of the library's files depend on the library alone and could be generated with it. Removes about 0.4 ms from a UI program's start.
+- Keeping the tokens of a library file between its outline and its parse (the second lexing pass, about 0.3 ms of the above), and memoizing per process the nodes and ABIs of library files, which a watch session computes again at every reload.
+- D13's: fewer, larger entries. A package is a directory, so Compose's 22 packages are at least 22 files; what can change is the unit that is cached, one check entry and one code entry for the library files a program reaches, keyed by their set, in place of one per file. That is the entry reads (and, cold, the entry writes and per-unit work) that 13 more files cost.
+- Converting the examples to package imports (`old-surface-removal`), which reaches only the files whose names a program mentions.
+
 ## Risks / Trade-offs
 
 - [The table of implied names misses a convention, and a call stops resolving] → the failure is a compile error, never a stale cache hit, and the corpus test of D6 compares mentions with resolved declarations over every fixture.

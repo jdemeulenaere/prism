@@ -95,7 +95,14 @@ fn reporting_timings() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "1\n");
     let lines: Vec<String> = stderr(&output).lines().map(str::to_string).collect();
-    let stages = ["front end", "code generation", "linking", "total to main"];
+    // The resolution's time is part of the front end's (D9 of `packages-and-imports`).
+    let stages = [
+        "resolve",
+        "front end",
+        "code generation",
+        "linking",
+        "total to main",
+    ];
     assert_eq!(lines.len(), stages.len(), "{:?}", lines);
     for (line, stage) in lines.iter().zip(stages) {
         let value = line

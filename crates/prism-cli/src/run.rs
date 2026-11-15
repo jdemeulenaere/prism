@@ -166,6 +166,10 @@ impl RunOptions {
 /// The time each stage of `prism run` took.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Timings {
+    /// The part of the front end spent resolving the program: reading and parsing its files,
+    /// outlining and indexing the packages it references, and looking up the names it
+    /// mentions (D5 and D6 of `packages-and-imports`).
+    pub resolve: Duration,
     /// Resolution, parsing, Phase 1 and Phase 2 of every file, or reading its cached verdict
     /// and code.
     pub front_end: Duration,
@@ -680,6 +684,7 @@ pub fn compile_program_with(
         program,
         main: build.main,
         timings: Timings {
+            resolve: graph_time,
             front_end: graph_time + build.front_end,
             code_generation: build.code_generation,
             linking,
@@ -929,9 +934,11 @@ pub fn start_run(
         .map_err(WorkspaceError::Backend)
 }
 
-/// Prints the time of each stage of a load and the total time to `main` (`--timings`).
+/// Prints the time of each stage of a load and the total time to `main` (`--timings`), and
+/// before the front end's the part of it spent resolving the program.
 pub(crate) fn print_load_timings(timings: Timings, options: &RunOptions) {
     let milliseconds = |duration: Duration| duration.as_secs_f64() * 1000.0;
+    eprintln!("timing: resolve {:.3} ms", milliseconds(timings.resolve));
     eprintln!(
         "timing: front end {:.3} ms",
         milliseconds(timings.front_end)
