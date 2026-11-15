@@ -1,0 +1,6 @@
+package lib
+
+public class Todo(val id: Int) {
+    var done: Boolean = false
+    fun label(): Int = id * 2
+}

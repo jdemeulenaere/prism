@@ -1,5 +1,5 @@
 // expect: E4003
-import /prism/collections
+import /prism/collections/list_of
 
 class Model(val tags: List<Int>) {
     var items: List<Int> = listOf()

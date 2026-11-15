@@ -1,6 +1,6 @@
 package app
 
-import /prism/collections
+import /prism/collections/list_of
 
 public class Model {
     val items = listOf(1, 2)

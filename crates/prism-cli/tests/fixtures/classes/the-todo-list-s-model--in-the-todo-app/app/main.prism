@@ -7,7 +7,7 @@
 // recomposed by the same events.
 package app
 
-import /prism/compose/ui
+import /prism/compose/ui/run_app
 import screen
 
 fun main() {

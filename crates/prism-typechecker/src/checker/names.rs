@@ -378,7 +378,9 @@ impl TypeChecker {
     /// Computed on error paths only.
     pub(super) fn unimported_module_help(&self, ty: &Type) -> Option<String> {
         match peel_indirection(ty) {
-            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. }
+                if self.is_unimported(id) =>
+            {
                 Some(format!(
                     "'{}' is defined in module '{}', which this file does not import: add 'import /{}'",
                     id.name, id.module, id.module
@@ -403,11 +405,13 @@ impl TypeChecker {
         }
     }
 
-    /// Reports `E4014` and returns `true` if `ty` is a struct or enum whose defining module is
-    /// not a direct import, so its members cannot be used.
+    /// Reports `E4014` and returns `true` if `ty` is a struct, enum or class whose defining
+    /// module is not a direct import, so its members cannot be used.
     pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {
         match ty {
-            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. }
+                if self.is_unimported(id) =>
+            {
                 self.errors.push(TypeError::MemberOfUnimportedType {
                     type_name: id.name.clone(),
                     module: id.module.clone(),

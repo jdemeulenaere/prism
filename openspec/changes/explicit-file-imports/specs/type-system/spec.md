@@ -61,6 +61,10 @@ A file MUST be able to receive and pass along a value whose nominal type is defi
 - **WHEN** `shop/api.prism` declares `package struct Receipt { val total: Int }` and `public fun last(): Receipt = Receipt(1)`, and a file of another package that imports `/shop/api` evaluates `last().total`
 - **THEN** the type checker emits `E4006` for `total`, while a file of the package `shop` that imports `/shop/api` reads the field
 
+#### Scenario: A class's members need its file's import
+- **WHEN** `lib/todo.prism` exports `public class Todo(val id: Int) { var done: Boolean = false; fun label(): Int = id * 2 }`, `lib/make.prism` imports it and exports `public fun make(): Todo = Todo(7)` and `public fun show(t: Todo): Int = t.label()`, and a file importing only `/lib/make` and `/prism/core` holds `val t = make()`, prints `show(t)`, then reads `t.id`, calls `t.label()`, writes `t.done = true` and constructs `Todo(1)`
+- **THEN** the type checker emits `E4014` for the read, the call, the write and the construction, each naming `lib/todo` with the help `add 'import /lib/todo'`, and none for holding the object and passing it on; with `import /lib/todo` the file runs
+
 ### Requirement: Internal Visibility
 A declaration or field marked `internal` MUST be visible in every file of its root that imports its file, whatever their packages: the workspace for a workspace file, the bundled library for a library file. A use from the other root MUST be `E4007`. It MUST be exported as a `public` one is: in the ABI and its hash, with its types written (`E3001`).
 

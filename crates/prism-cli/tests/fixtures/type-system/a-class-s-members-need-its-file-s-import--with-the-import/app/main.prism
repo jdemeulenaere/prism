@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/make
+import /lib/todo
+import /prism/core
+
+fun main() {
+    val t = make()
+    println(show(t))
+    t.done = true
+    println(t.id + t.label())
+    println(Todo(1).done)
+}

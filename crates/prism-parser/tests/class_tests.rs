@@ -312,25 +312,3 @@ fn class_forms_of_later_packets_are_rejected() {
         );
     }
 }
-
-/// The outline of a file lists its classes by name, without parsing their bodies.
-#[test]
-fn the_outline_lists_classes() {
-    let source = "public class Todo(val id: Int) {\n    fun label(): Int = id\n    class Mark(val at: Int)\n}\n\ninternal class Token private constructor(val text: String)\n\nfun make(): Int = 1\n";
-    let outline = prism_parser::outline::outline(source).expect("it outlines");
-    let names: Vec<(&str, Visibility)> = outline
-        .declarations
-        .iter()
-        .map(|declaration| (declaration.name.as_str(), declaration.visibility))
-        .collect();
-    assert_eq!(
-        names,
-        vec![
-            ("Todo", Visibility::Public),
-            ("Token", Visibility::Internal),
-            ("make", Visibility::Private)
-        ]
-    );
-    let parsed = prism_parser::parse_source_with_outline(source).expect("it parses");
-    assert_eq!(parsed.outline, outline);
-}

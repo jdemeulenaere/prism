@@ -1,0 +1,16 @@
+// expect: E4014
+// run: 1
+// entry: app/main.prism
+package app
+
+import /lib/make
+import /prism/core
+
+fun main() {
+    val t = make()
+    println(show(t))
+    println(t.id)
+    println(t.label())
+    t.done = true
+    val u = Todo(1)
+}

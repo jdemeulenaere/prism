@@ -1,6 +1,6 @@
 package lib
 
-import /prism/collections
+import /prism/collections/list_of
 
 public class Tag(val name: String)
 
