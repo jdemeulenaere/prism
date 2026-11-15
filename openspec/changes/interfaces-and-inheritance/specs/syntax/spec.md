@@ -59,7 +59,7 @@ A call of a name with a trailing lambda and no parenthesized arguments, or with 
 ## MODIFIED Requirements
 
 ### Requirement: Class Forms That Are Not Supported Yet Are Rejected
-The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a class; `out` or `in` on a type parameter of an interface; the modifiers `sealed`, `data`, `enum`, `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a class, an interface or a member; `object` and `companion object` declarations; a property delegate (`by`), also after a supertype; a member with a receiver; a class in a function body; and `this@` with a label.
+The parser MUST reject with `E2001`, naming the form as not supported yet: a type parameter list on a class or a member function; `out` or `in` on a type parameter of an interface; the modifiers `sealed`, `data`, `enum`, `value`, `inner`, `annotation`, `lateinit`, `inline`, `infix` and `suspend` on a class, an interface or a member; `object` and `companion object` declarations; a property delegate (`by`), also after a supertype; a member with a receiver; a class in a function body; and `this@` with a label.
 
 #### Scenario: Forms of later packets
 - **WHEN** parsing `class Box<T>(val value: T)`, `interface Source<out T>`, `data class P(val x: Int)`, `sealed interface Expr`, `class C { companion object { } }`, `object Registry`, `class D { val x by lazy { 1 } }`, `class F(l: Listener) : Listener by l`, `class E { fun Int.twice(): Int = this * 2 }` or `fun f() { class Local }`

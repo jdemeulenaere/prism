@@ -12,19 +12,19 @@ The member file of `Any` MUST declare three `internal` functions that are the in
 ## MODIFIED Requirements
 
 ### Requirement: Any Is a Built-In Type With Members in a Member File
-`Any` MUST be in scope in every file without an import, like the other built-in types. The library's member file `kotlin/Primitives.prism` MUST declare its members `equals(other: Any?): Boolean`, `hashCode(): Int` and `toString(): String` as public extensions of `Any`, written in Prism over private externals of the runtime. They MUST be members: usable without an import, through `&` layers, and before any extension. A use on an `Any` or an interface value MUST be a call of the declaration.
+`Any` MUST be in scope in every file without an import, like the other built-in types. The library's member file `prism/core/primitives.prism` MUST declare its members, `public fun Any.equals(other: Any?): Boolean`, `public fun Any.hashCode(): Int` and `public fun Any.toString(): String`, written in Prism over private externals of the runtime that take a `&Any`. They MUST be members: usable without an import, through `&` layers, and before any extension. A use on an `Any` or an interface value MUST be a call of the declaration.
 
 #### Scenario: Members of Any need no import
 - **WHEN** a file without imports declares `fun f(x: Any, y: &Any, z: Any?): Int = x.toString().length + y.hashCode() + (z?.toString()?.length ?: 0) + (if (x.equals(z)) 1 else 0)`
 - **THEN** the file typechecks, `z?.toString()` having the type `String?`
 
 #### Scenario: Declarations of Any's members
-- **WHEN** `prism abi` prints the ABI of the member file `kotlin/Primitives.prism`
+- **WHEN** `prism abi` prints the ABI of the member file `prism/core/primitives.prism`
 - **THEN** it holds `public fun Any.equals(other: Any?): Boolean`, `public fun Any.hashCode(): Int` and `public fun Any.toString(): String`, and no external
 
 #### Scenario: Members of Any are calls of their declarations
 - **WHEN** `prism dump-typed-tree` runs on `fun f(x: &Any): Int = x.toString().length + x.hashCode()`
-- **THEN** the body calls `kotlin/Primitives::Any.toString` and `kotlin/Primitives::Any.hashCode`, each with a shared receiver borrow of the dereferenced binding `x`, and no built-in
+- **THEN** the body calls `prism/core/primitives::Any.toString` and `prism/core/primitives::Any.hashCode`, each with a shared receiver borrow of the dereferenced binding `x`, and no built-in
 
 #### Scenario: A member of Any on an interface value runs the object's override
 - **WHEN** `interface Named`, `class Tag(val n: Int) : Named { override fun toString(): String = "tag $n"; override fun equals(other: Any?): Boolean = other is Tag && other.n == n; override fun hashCode(): Int = n }` and `fun main() { val a: Named = Tag(1); val b: Named = Tag(1); println(a.toString()); println(a.equals(b)); println(a == b); println(a.hashCode()) }` run with `--check-allocations`
