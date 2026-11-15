@@ -4,6 +4,14 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-011 (2026-11-15): A file depends on the names it mentions
+
+With Kotlin's packages (D-007), a file no longer lists the files it uses, so its dependencies are computed: for each name it mentions, the files that could declare it (its package, its imports, the defaults) and their ABI hashes. Adding a declaration to a package rechecks only the files that mention that name. Members need no import (`E4014` is retired), as in Kotlin. A declaration's identity stays the file that declares it, which symbols and hot-reload slots are built from. Rust packages (D-008) will fill the same form: a binding record's items are names with hashes.
+
+Accepted cost: UI programs load 20 library files instead of 7, so the todo app starts in 5.5 ms warm (4.6 before) and 62 ms cold (57 before). The cold cost goes away when the bundled library is precompiled with the compiler, which D-009 makes possible once instances are deleted; the cold start's breakdown is in `ROADMAP.md`.
+
+Would reverse the identity choice: ahead-of-time builds needing symbols that survive a declaration moving between files of a package.
+
 ## D-010 (2026-11-14): Errors are Kotlin's exceptions over one error-return convention
 
 Every function returns an error word in a second return register, which its caller tests after the call; a body's cleanup paths are shared. `throw`, `try`/`catch`/`finally` and Kotlin's exception classes are built on it; run-time errors (index out of range, a failed cast, division by zero) are thrown the same way; an exception escaping an event handler or a composable is caught by the runtime at that boundary, so it does not end the app. Since every function has the error word, "may throw" is in no signature and no ABI hash. The measurements are in [`design/studies/errors.md`](design/studies/errors.md); the throwaway prototype is on the branch `worktree-agent-ad0570b146aa1ff8c`.
