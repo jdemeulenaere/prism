@@ -1,0 +1,97 @@
+The scratch model of design.md, "Measurements": measurements/dispatch.rs, built with
+
+    rustc -C opt-level=3 -C no-vectorize-loops -C no-vectorize-slp -o dispatch dispatch.rs
+    ./dispatch 100000 15
+
+on the reference machine (Apple M4 Pro, 14 cores, rustc 1.99.0), 2026-11-15 13:25, the thread
+in the user-interactive class. Other agents were building: `top -l 1 -o cpu` gave load averages
+4.23, 4.00, 5.80 and 73% idle at the start, and 8.43, 4.96, 5.93 with no idle time at the end,
+so the last rows ran on a busy machine. Each figure is the best of 15 rounds, every benchmark
+run once per round. The run before it (load averages 3.96 to 4.32, 72% to 74% idle throughout)
+gave the same figures for "the chosen layout" within 0.01 ns.
+
+calls, one receiver class (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.763  +0.000
+  virtual, table after the descriptor             0.765  +0.002
+  virtual, table behind the methods word          0.766  +0.003
+  virtual, table of code addresses                0.765  +0.002
+  interface, hashed (mask)                        0.816  +0.052
+  interface, hashed (mask), after descriptor      0.764  +0.001
+  interface, hashed (shift and mask)              0.822  +0.059
+  interface, hashed (shift), after descriptor     0.763  -0.000
+  interface, hashed (mask), word receiver         1.019  +0.256
+  interface, hashed (shift), word receiver        1.018  +0.255
+  interface, dense index from a cell              0.911  +0.148
+  interface, inline cache then search             0.766  +0.003
+  interface, search: 1 interface                  0.826  +0.063
+  interface, search: 4, target first              0.824  +0.061
+  interface, search: 4, target last               1.529  +0.766
+  interface, search: 8, target fourth             1.531  +0.768
+  interface, search: 8, target last               2.539  +1.776
+  interface, search after descriptor: 1           0.764  +0.000
+  interface, search after descriptor: 8, last     2.544  +1.781
+calls, four classes at random over 65,536 objects (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.756  +0.000
+  virtual, table after the descriptor             5.922  +5.166
+  virtual, table behind the methods word          6.509  +5.753
+  interface, hashed (mask)                        7.581  +6.825
+  interface, hashed (shift and mask)              7.571  +6.815
+  interface, search (4 interfaces)                5.315  +4.559
+  interface, dense index from a cell              8.072  +7.316
+  interface, inline cache then search             4.900  +4.144
+calls, four classes in runs of 256 (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.766  +0.000
+  virtual, table after the descriptor             0.820  +0.055
+  virtual, table behind the methods word          0.833  +0.067
+  interface, hashed (mask)                        0.920  +0.154
+  interface, hashed (shift and mask)              0.921  +0.155
+  interface, search (4 interfaces)                1.295  +0.529
+  interface, dense index from a cell              1.025  +0.259
+  interface, inline cache then search             0.822  +0.057
+calls, one class over 65,536 objects (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.758  +0.000
+  virtual, table after the descriptor             0.757  -0.001
+  virtual, table behind the methods word          0.759  +0.001
+  interface, hashed (mask)                        0.899  +0.141
+  interface, hashed (shift and mask)              0.905  +0.147
+  interface, search (4 interfaces)                1.010  +0.253
+  interface, dense index from a cell              0.986  +0.228
+  interface, inline cache then search             0.761  +0.003
+subtype tests (ns each, best of 15 interleaved rounds; and over the first row):
+  class, own descriptor (today)                   0.286  +0.000
+  class, display after descriptor                 0.279  -0.007
+  class, display behind methods word              0.440  +0.154
+  class on a word, display after descriptor       0.413  +0.127
+  class on a word, display behind methods         0.478  +0.192
+  interface, hashed (mask), hit                   0.516  +0.230
+  interface, hashed (mask), miss                  0.514  +0.228
+  interface, hashed (shift), hit                  0.513  +0.227
+  interface, hashed (shift), miss                 0.514  +0.228
+  interface, search of 1, hit                     0.604  +0.317
+  interface, search of 8, hit at last             2.543  +2.257
+  interface, search of 8, miss                    2.393  +2.107
+  class on a word, four classes at random         0.497  +0.211
+  interface hashed (shift), four at random        0.574  +0.288
+  interface search, four at random                4.990  +4.704
+the chosen layout, one receiver class (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.765  +0.000
+  virtual call                                    0.765  +0.000
+  interface call, class of 1 interface            1.019  +0.253
+  interface call without the word's tests         0.767  +0.002
+  interface call, class of 7 interfaces           1.018  +0.253
+the chosen layout, four classes at random over 65,536 objects (ns each, best of 15 interleaved rounds; and over the first row):
+  direct through a slot (today)                   0.758  +0.000
+  virtual call                                    5.922  +5.164
+  interface call                                  6.979  +6.221
+the chosen layout, tests (ns each, best of 15 interleaved rounds; and over the first row):
+  read of a field (baseline of the cast)          0.260  +0.000
+  is class, on a value of class type              0.279  +0.019
+  is class, on a word                             0.414  +0.154
+  as class on a word, then the read               0.452  +0.192
+  as class on a class value, then the read        0.345  +0.084
+  is interface, hit                               0.518  +0.258
+  is interface, miss                              0.516  +0.256
+  is interface, class of 7 interfaces, hit        0.519  +0.259
+  is class on a word, four classes at random      0.464  +0.203
+  is interface, four classes at random            0.507  +0.246
+misses counted: 0
