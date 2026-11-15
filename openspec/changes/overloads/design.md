@@ -325,25 +325,27 @@ The six Kotlin samples of the user-code study (`docs/design/studies/user-code-sa
 
 ### Measurements
 
-Release build, the reference machine under load from other agents' builds (load average 9 to 30), best of at least five runs per program; the `type` stage in ms at 256, 1,024 and 4,096.
+Release build, the reference machine under load from other agents' builds (load average 7 to 30), best of at least five runs per program; the `type` stage in ms at 256, 1,024 and 4,096. "Before" is `main` at the commit this branch is rebased on (0fd7e7e4 and its documents-only successor), two runs; "after" is the head of this change.
 
-| Shape | Before group 3 (two runs) | After |
+| Shape | Before (two runs) | After |
 |---|---|---|
-| `many-functions` | 0.9, 3.0, 13.8 and 0.8, 3.1, 13.3 | 0.9, 3.3, 13.8 |
-| `generic-call-sites` | 0.6, 2.2, 8.4 and 0.6, 2.1, 8.5 | 0.6, 2.1, 8.5 |
-| `operator-uses` | 11.0, 44.2, 185.9 and 10.8, 43.8, 189.7 | 9.9, 40.0, 175.1 |
-| `ui-calls` | 4.5, 17.3, 71.4 and 5.0, 18.5, 73.2 | 4.6, 17.6, 74.7 |
-| `context-overloads` | 3.9, 19.3, 116.5 | 3.9, 19.3, 121.6 and 3.9, 18.0, 114.5 |
+| `many-functions` | 0.8, 3.1, 14.2 and 0.9, 3.1, 14.8 | 0.8, 3.2, 14.7 |
+| `generic-call-sites` | 0.6, 2.2, 8.8 and 0.6, 2.2, 9.1 | 0.6, 2.1, 8.7 |
+| `operator-uses` | 11.0, 45.1, 198.4 and 11.3, 45.9, 198.0 | 10.4, 41.2, 179.2 |
+| `ui-calls` | 4.7, 18.3, 76.4 and 4.6, 18.5, 75.4 | 4.7, 18.3, 77.7 |
+| `context-overloads` | 3.9, 19.3, 116.5 (before the last rebase) | 4.0, 19.2, 120.0 |
 
-Programs with no overloads are within the noise of two runs. `operator-uses` is about 7% faster: a call of the file's own extension no longer looks the extension up again when no declaration of the file waits for inference. `context-overloads`, whose extensions share a receiver and a name, grows faster than its size before and after (x5 to x6 per x4), which is not this change's; the first measurement found this change making it quadratic (4.6, 34.4, 577.8), from a pass over every pair of extension and context, removed.
+Programs with no overloads are within the noise of two runs (`ui-calls` at 4,096 is 2% above the mean of the two, with its other stages moving as much between runs). `operator-uses` is about 10% faster: a call of the file's own extension no longer looks the extension up again when no declaration of the file waits for inference. `context-overloads`, whose extensions share a receiver and a name, grows faster than its size before and after (x5 to x6 per x4), which is not this change's.
+
+What measuring found and removed, each a cost that the shapes without overloads would have paid: a pass over every pair of extension and context of a name (`context-overloads` 4.6, 34.4, 577.8); a list built and a struct looked up for every function declaration (`many-functions` +20% in one run); a hash of the receiver and name for every method call once any extension name was overloaded, which the toolkit's context extensions make true of every UI program; a lookup for every identifier read once any name was overloaded; and, for overloaded calls, the candidates listed again for each argument after one was left, the key of an intrinsic built per candidate, and every candidate compared with every other for a declaration given twice.
 
 | New shape | `type` in ms | Growth |
 |---|---|---|
-| `overload-sets` (256, 1,024, 4,096 calls of a name with 16 overloads) | 2.8, 10.7, 43.0 | x3.92 per x4 |
-| `overload-lambdas` (calls nested in trailing lambdas, a quarter chosen by the lambda's result) | 3.7, 14.7, 60.8 | x4.03 per x4 |
-| `overload-widths` (1,024 calls of a name with 16, 64, 256 overloads) | 11.5, 29.4, 101.6 | x2.97 per x4 |
+| `overload-sets` (256, 1,024, 4,096 calls of a name with 16 overloads) | 2.8, 10.4, 43.0 | x3.98 per x4 |
+| `overload-lambdas` (calls nested in trailing lambdas, a quarter chosen by the lambda's result) | 4.3, 16.8, 69.3 | x4.04 per x4 |
+| `overload-widths` (1,024 calls of a name with 16, 64, 256 overloads) | 11.6, 30.5, 100.6 | x2.94 per x4 |
 
-The whole suite under `PRISM_ASSERT_TIMING=1`, on the same loaded machine: the three new shapes at x4.00, x3.98 and x3.24 per x4; five other shapes (`composable-lambdas`, `library-state-uses`, `durable-arguments`, `kept-callbacks`, `kotlin-spellings`) failed in the full run, on stages this change does not touch among others (`lex` x9.8, `clif` x30.5), and passed when run again alone.
+The whole suite under `PRISM_ASSERT_TIMING=1`, on the same loaded machine, at the commit before the last two rebases: the three new shapes within their bound; five other shapes (`composable-lambdas`, `library-state-uses`, `durable-arguments`, `kept-callbacks`, `kotlin-spellings`) failed in the full run, on stages this change does not touch among others (`lex` x9.8, `clif` x30.5), and passed when run again alone. The shapes of the tables above were run again at the head.
 
 An overloaded call with 16 candidates costs about 10 µs in the type checker, three times a call of `many-functions`. Each argument is checked once: the debug counter of `overloads::counted` panics otherwise, over the fixture corpus and the tests of `crates/prism-typechecker/tests/overload_tests.rs`.
 

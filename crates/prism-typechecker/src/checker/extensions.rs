@@ -292,9 +292,12 @@ impl TypeChecker {
             if chosen.is_empty() {
                 break;
             }
+            // Only an earlier layer can have given a declaration of this one already: the
+            // extensions of one layer are compared with none of their own.
+            let earlier = found.len();
             for (module, extension) in chosen {
-                let given = found.iter().any(|(_, earlier, declared, _)| {
-                    earlier == module && same_extension(declared, extension)
+                let given = found[..earlier].iter().any(|(_, giving, declared, _)| {
+                    giving == module && same_extension(declared, extension)
                 });
                 if !given {
                     found.push((level, module.as_str(), extension, own));

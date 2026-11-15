@@ -670,9 +670,11 @@ impl ScopeStack {
             return false;
         }
         let number = if level == 0 { 0 } else { level as u8 + 1 };
+        // A declaration an earlier level gave already is the same candidate; those of this
+        // level are compared with none of their own.
+        let earlier = found.len();
         for (module, symbol) in declared.iter().filter(|(_, symbol)| is_callable(symbol)) {
-            // A declaration an earlier level gave already is the same candidate.
-            let given = found.iter().any(|earlier| {
+            let given = found[..earlier].iter().any(|earlier| {
                 earlier.module == Some(module.as_str()) && same_declaration(earlier.symbol, symbol)
             });
             if !given {
