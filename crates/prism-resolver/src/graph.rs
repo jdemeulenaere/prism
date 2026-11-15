@@ -251,7 +251,10 @@ impl DependencyGraph {
                 });
             }
 
+            // A file imported under two spellings is one import. The set keeps a file of `n`
+            // import lines linear in them (compile speed).
             let mut direct_imports = Vec::new();
+            let mut imported: HashSet<PathBuf> = HashSet::new();
             for import_decl in &source_file.imports {
                 let resolved_target = match resolve_library_import(import_decl, library) {
                     LibraryImport::Module(key) => {
@@ -266,7 +269,7 @@ impl DependencyGraph {
                         &mut listings,
                     )?,
                 };
-                if !direct_imports.contains(&resolved_target) {
+                if imported.insert(resolved_target.clone()) {
                     direct_imports.push(resolved_target.clone());
                 }
                 if !visited.contains(&resolved_target) {

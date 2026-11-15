@@ -27,8 +27,28 @@ The key of a file's check entry MUST be a BLAKE3 hash of the cache format versio
 `prism check --explain-cache` MUST print, after a successful check's report, a line `Cache: <directory>` (or `Cache: off`). Then, for each file in check order, library files first, it MUST print `  checked <path>` or `  reused <path>`. The path is relative to the workspace root with `/` separators, or for a library file its module path and `.prism` (`prism/core.prism`). Last come the program's instances, as "Instances Explained Once per Program" states.
 
 #### Scenario: Explaining a warm check
-- **WHEN** `app/main.prism` imports `/lib/box`, which exports `public fun <T> keep(x: T): T`, `app/main` calls `keep(1)`, and `prism check --explain-cache app/main.prism` runs, then `prism run app/main.prism`, then `prism check --explain-cache app/main.prism` again with no edit
-- **THEN** the first check prints `  checked prism/core/primitives.prism` and `  checked prism/collections/list.prism` (or `reused`, when another workspace already checked them) and no other library file, `  checked lib/box.prism`, `  checked app/main.prism` and `  instantiate lib/box::keep<Int>`, and the second prints `  reused lib/box.prism`, `  reused app/main.prism` and `  reused instance lib/box::keep<Int>`
+- **WHEN** `app/main.prism` imports `/lib/box`, which exports `public fun <T> keep(x: T): T`, and `/prism/core`, `app/main` prints `keep(1)`, and `prism check --explain-cache app/main.prism` runs, then `prism run app/main.prism`, then `prism check --explain-cache app/main.prism` again with no edit
+- **THEN** the first check prints the lines of `prism/collections/list.prism`, `prism/core/primitives.prism` and `prism/core.prism` (`checked`, or `reused` when another workspace already checked them) and of no other library file, then `  checked lib/box.prism`, `  checked app/main.prism` and `  instantiate lib/box::keep<Int>`, and the second prints `  reused lib/box.prism`, `  reused app/main.prism` and `  reused instance lib/box::keep<Int>`
+
+### Requirement: A File's Unit Entry Holds Its Summary
+A file's code entry MUST hold the file's summary with its code. A program that starts MUST take a file's summary and code from its unit entry, read by itself or within the program's library entry ("A Program's Library Units Are Read Together"), without reading the file's check entry: an unchanged workspace file costs one entry read. A reload, which loads the code of the changed units alone, and `prism check` MUST read summaries from check entries.
+
+#### Scenario: An unchanged program reads one entry per file
+- **WHEN** a Rust test of `cache_tests.rs` compiles twice, with one cache, a program of two directories that calls a generic of the library, a third file beside them being imported by nothing
+- **THEN** the second start compiles no function, writes no entry, never names the file nothing imports, and reads one entry per workspace file, one per instance and one for its library files together
+
+## ADDED Requirements
+
+### Requirement: A Program's Library Units Are Read Together
+A program that starts MUST read the unit entries of its library files with one read when the cache holds its library entry: an entry keyed by those files' unit keys in check order, holding their bodies. A start that finds no valid one MUST read or compile each unit as without it, then write it. A reload and `prism check` MUST NOT read it, and a workspace file's edit MUST NOT change its key.
+
+#### Scenario: A library entry stands for its unit entries
+- **WHEN** a program has started once with a cache, every unit entry is then removed from the cache, and the program starts again
+- **THEN** the second start takes the code of every library file from the library entry (`reused`), compiles the workspace files' units again and writes only their two unit entries
+
+#### Scenario: A damaged library entry is ignored
+- **WHEN** one byte of a program's library entry is changed and the program starts twice
+- **THEN** the first start compiles no function, reads one unit entry per file and writes the library entry again, and the second reads the library's units with one read
 
 ## REMOVED Requirements
 

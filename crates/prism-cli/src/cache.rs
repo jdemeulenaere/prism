@@ -46,6 +46,9 @@ pub enum EntryKind {
     Unit,
     /// The compiled code of an instance's unit.
     Instance,
+    /// The unit entries of the library files a program reaches, together (D9 of
+    /// `explicit-file-imports`).
+    Library,
     /// The hash of the compiler executable, keyed by its path and file metadata, so that a
     /// process need not read and hash its whole executable to know its identity.
     Executable,
@@ -58,6 +61,7 @@ impl EntryKind {
             EntryKind::Record => "record",
             EntryKind::Unit => "unit",
             EntryKind::Instance => "instance",
+            EntryKind::Library => "library",
             EntryKind::Executable => "executable",
         }
     }
@@ -136,6 +140,18 @@ impl CacheKeys {
         hasher.write_str(symbol);
         hasher.write_hash(record_hash);
         hasher.write_hash(definitions_hash);
+        hasher.finish()
+    }
+
+    /// The key of the library entry of a program: the unit keys of the library files it
+    /// reaches, in check order (D9 of `explicit-file-imports`). Two programs that reach the
+    /// same library files share it, and an edit of a workspace file never changes it.
+    pub fn library_key(&self, unit_keys: &[ContentHash]) -> ContentHash {
+        let mut hasher = self.hasher(EntryKind::Library);
+        hasher.write_u64(unit_keys.len() as u64);
+        for key in unit_keys {
+            hasher.write_hash(key);
+        }
         hasher.finish()
     }
 

@@ -2375,13 +2375,11 @@ fn an_import_line_is_the_dependency() {
     );
 }
 
-/// build-cache: "An unchanged program reads one entry per file": a file's unit entry holds its
-/// summary with its code, so the second start of a program reads one entry for each file and
-/// one for each instance, and no check entry.
-#[test]
-fn an_unchanged_program_reads_one_entry_per_file() {
-    let workspace = Workspace::new(
-        "unit_summaries",
+/// The program of the tests of what a start reads: two directories, a generic of the library,
+/// and a file that nothing imports.
+fn unit_entries_workspace(name: &str) -> Workspace {
+    Workspace::new(
+        name,
         &[
             (
                 "app/main.prism",
@@ -2396,24 +2394,45 @@ fn an_unchanged_program_reads_one_entry_per_file() {
                 "package lib\n\npublic fun unused(): Int = 2\n",
             ),
         ],
-    );
-    let entry = workspace.root.join("app/main.prism");
-    let start = || {
-        let options = prism_cli::RunOptions {
-            cache: Some(prism_cli::cache::BuildCache::open(
-                workspace.cache.join("in-process"),
-                prism_abi::ContentHash::of(b"a compiler"),
-            )),
-            ..prism_cli::RunOptions::default()
-        };
-        let program = prism_cli::compile_program_with(&entry, &options)
-            .unwrap_or_else(|error| panic!("{}", error.render()));
-        let cache = options.cache.as_ref().expect("the cache");
-        (program, cache.reads(), cache.writes())
+    )
+}
+
+/// One start of `workspace`'s program in this process, with the cache `in-process` of the
+/// workspace: the program, and what the start read and wrote.
+fn start_in_process(workspace: &Workspace) -> (prism_cli::CompiledProgram, usize, usize) {
+    let options = prism_cli::RunOptions {
+        cache: Some(prism_cli::cache::BuildCache::open(
+            workspace.cache.join("in-process"),
+            prism_abi::ContentHash::of(b"a compiler"),
+        )),
+        ..prism_cli::RunOptions::default()
     };
-    let (first, _, written) = start();
+    let program = prism_cli::compile_program_with(&workspace.root.join("app/main.prism"), &options)
+        .unwrap_or_else(|error| panic!("{}", error.render()));
+    let cache = options.cache.as_ref().expect("the cache");
+    (program, cache.reads() as usize, cache.writes() as usize)
+}
+
+/// The number of the program's files that are the library's.
+fn library_files(program: &prism_cli::CompiledProgram) -> usize {
+    program
+        .files
+        .iter()
+        .filter(|file| file.0.starts_with("prism/"))
+        .count()
+}
+
+/// build-cache: "An unchanged program reads one entry per file" and "The library's units are
+/// read once": a file's unit entry holds its summary with its code, and the library entry the
+/// units of the program's library files, so the second start of a program reads one entry for
+/// each workspace file, one for each instance and one for the library, and no check entry.
+#[test]
+fn an_unchanged_program_reads_one_entry_per_file() {
+    let workspace = unit_entries_workspace("unit_summaries");
+    let (first, _, written) = start_in_process(&workspace);
     assert!(first.compiled_functions > 0 && written > 0);
-    let (second, reads, written) = start();
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
+    let (second, reads, written) = start_in_process(&workspace);
     assert_eq!(second.compiled_functions, 0);
     assert_eq!(written, 0, "a warm start writes nothing");
     assert!(second.files.len() >= 4 && !second.instances.is_empty());
@@ -2425,13 +2444,107 @@ fn an_unchanged_program_reads_one_entry_per_file() {
         "{:?}",
         second.files
     );
-    // One entry per file and per instance.
+    let library = library_files(&second);
+    assert!(library >= 3, "{:?}", second.files);
+    // One entry per workspace file and per instance, and one for the library's files.
     assert_eq!(
-        reads as usize,
-        second.files.len() + second.instances.len(),
+        reads,
+        second.files.len() - library + 1 + second.instances.len(),
         "{:?} {:?}",
         second.files,
         second.instances
+    );
+}
+
+/// Every file of `directory`, recursively.
+fn files_under(directory: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut directories = vec![directory.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// The entries of `workspace`'s in-process cache whose header names the kind `kind`.
+fn entries_of_kind(workspace: &Workspace, kind: &str) -> Vec<PathBuf> {
+    let line = format!("\nkind {}\n", kind);
+    files_under(&workspace.cache.join("in-process"))
+        .into_iter()
+        .filter(|path| {
+            fs::read(path)
+                .map(|bytes| {
+                    let header = &bytes[..bytes.len().min(64)];
+                    header.starts_with(b"prism-cache ")
+                        && String::from_utf8_lossy(header).contains(&line)
+                })
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// build-cache: "A library entry stands for its unit entries": once the library entry is
+/// written, a start needs none of the unit entries it holds.
+#[test]
+fn a_library_entry_stands_for_its_unit_entries() {
+    let workspace = unit_entries_workspace("library_entry_alone");
+    let (second, _, _) = start_in_process(&workspace);
+    assert_eq!(entries_of_kind(&workspace, "library").len(), 1);
+    // Every unit entry is removed, the library files' and the two workspace files': the
+    // start takes the library's code from the library entry and compiles the two files again.
+    let units = entries_of_kind(&workspace, "unit");
+    assert_eq!(units.len(), second.files.len());
+    for unit in &units {
+        fs::remove_file(unit).unwrap();
+    }
+    let (third, _, written) = start_in_process(&workspace);
+    assert_eq!(written, 2, "the two workspace files' unit entries");
+    for (path, outcome) in &third.files {
+        let expected = if path.starts_with("prism/") {
+            prism_cli::CacheOutcome::Reused
+        } else {
+            prism_cli::CacheOutcome::Compiled
+        };
+        assert_eq!(*outcome, expected, "{}", path.display());
+    }
+    assert_eq!(
+        third.files.iter().map(|file| &file.0).collect::<Vec<_>>(),
+        second.files.iter().map(|file| &file.0).collect::<Vec<_>>()
+    );
+}
+
+/// build-cache: "A damaged library entry is ignored": the start reads each unit entry instead
+/// and writes the library entry again.
+#[test]
+fn a_damaged_library_entry_is_ignored() {
+    let workspace = unit_entries_workspace("library_entry_damaged");
+    let (second, _, _) = start_in_process(&workspace);
+    let entries = entries_of_kind(&workspace, "library");
+    assert_eq!(entries.len(), 1);
+    let mut bytes = fs::read(&entries[0]).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&entries[0], &bytes).unwrap();
+    let (third, reads, written) = start_in_process(&workspace);
+    assert_eq!(third.compiled_functions, 0);
+    assert_eq!(
+        third.files.iter().map(|file| &file.0).collect::<Vec<_>>(),
+        second.files.iter().map(|file| &file.0).collect::<Vec<_>>()
+    );
+    assert_eq!(reads, third.files.len() + third.instances.len());
+    assert_eq!(written, 1, "the library entry is written again");
+    let (fourth, reads, written) = start_in_process(&workspace);
+    assert_eq!(written, 0);
+    assert_eq!(
+        reads,
+        fourth.files.len() - library_files(&fourth) + 1 + fourth.instances.len()
     );
 }
 

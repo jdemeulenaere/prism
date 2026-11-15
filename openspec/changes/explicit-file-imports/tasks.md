@@ -33,9 +33,9 @@ One commit: the library's flag day.
 
 ## 4. The per-unit cost and timing (D9)
 
-- [ ] 4.1 Build `d1d89842` in a scratch export and this branch in release, and record in `design.md`, interleaved, with the machine's load: cold and warm starts of `examples/run/main.prism`, the counter and the todo app (`--headless`), an uncached and a cached check of the todo app and of `examples/`, the library files and code units each loads, and the warm start's trace by stage.
-- [ ] 4.2 From the trace, state the cost per cached unit (microseconds, by stage), remove what is contained (D9's candidates in order, each with its test in `cache_tests.rs` or `run_cli_tests.rs`), and record what remains and why.
-- [ ] 4.3 `crates/prism-cli/tests/compile_timing.rs`: remove the shapes `package-files`, `mentioned-names` and `star-imports`; keep or add `many-imports` (one file importing `n` files) and `small-files` (a program of `n` small files in a chain of directories), held to near-linear growth; move `library_imports_cost_per_file` back to explicit imports. Run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine and record the shapes' growth in `design.md`.
+- [x] 4.1 Build `d1d89842` in a scratch export and this branch in release, and record in `design.md`, interleaved, with the machine's load: cold and warm starts of `examples/run/main.prism`, the counter and the todo app (`--headless`), an uncached and a cached check of the todo app and of `examples/`, the library files and code units each loads, and the warm start's trace by stage.
+- [x] 4.2 From the trace, state the cost per cached unit (microseconds, by stage), remove what is contained (D9's candidates in order, each with its test in `cache_tests.rs` or `run_cli_tests.rs`), and record what remains and why.
+- [x] 4.3 `crates/prism-cli/tests/compile_timing.rs`: remove the shapes `package-files`, `mentioned-names` and `star-imports`; keep or add `many-imports` (one file importing `n` files) and `small-files` (a program of `n` small files in a chain of directories), held to near-linear growth; move `library_imports_cost_per_file` back to explicit imports. Run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine and record the shapes' growth in `design.md`.
 
 ## 5. Documents and final checks
 
