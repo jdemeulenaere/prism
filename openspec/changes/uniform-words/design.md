@@ -127,7 +127,7 @@ Under today's ownership rules, until the count pass replaces them (stage 5):
 - an `Any` holds no borrow: a `&T` has no word form (D5);
 - dropping an `Any` releases it (D10).
 
-`Any` has two members, declared in `/prism/core` (D11), and the built-in `clone()`. It has `==` and `!=` (D11). It is an ordinary type argument: `List<Any>`, `Rc<Any>`, `Heap<Any>`, a struct field of type `Any?` and an instance of a generic at `Any` need nothing new, since drop, clone, equality and trace of an `Any` are glue like any other (D10, D11, D15).
+`Any` has two members, declared in the member file `kotlin/Primitives.prism` (D11), and the built-in `clone()`. It has `==` and `!=` (D11). It is an ordinary type argument: `List<Any>`, `Rc<Any>`, `Heap<Any>`, a struct field of type `Any?` and an instance of a generic at `Any` need nothing new, since drop, clone, equality and trace of an `Any` are glue like any other (D10, D11, D15).
 
 In the ABI an `Any` is `PrimKind::Any` (`crates/prism-abi/src/abi_type.rs`); its type fingerprint is a new tag in `TypeFingerprints::hash_type`. Neither mentions the word's encoding.
 
@@ -276,7 +276,7 @@ Since one operand converts to the other's type, `x == 1.5` with `x: Any` boxes `
 - `hash: fn(value) -> i32`. The hash is the low 32 bits of the result register, so an entry may be a compiled function returning a 64-bit `Int` today and a 32-bit one after `numeric-tower`;
 - `text: fn(result, value)`, which writes a `String` (the runtime's four-word string, owned by the caller) to `result`: the machine signature of a Prism function from a borrowed value to a `String`, so that a class's `toString` can be the entry itself. When strings become objects (stage 3) the entry returns a reference instead, with the language's own convention, and the layout version rises.
 
-**The members** are written in Prism in `library/prism/core.prism`, like `Int.toString()`: `public fun Any.hashCode(): Int = prism_rt_word_hash(this)` and `public fun Any.toString(): String = prism_rt_word_to_string(this)`, over two private externals that take a `&Any`. So `print`, `println` and string templates accept an `Any` through the existing rule (a value with a `toString()`), with no new built-in.
+**The members** are written in Prism in `library/kotlin/Primitives.prism`, like `Int.toString()`: `public fun Any.hashCode(): Int = prism_rt_word_hash(this)` and `public fun Any.toString(): String = prism_rt_word_to_string(this)`, over two private externals that take a `&Any`. So `print`, `println` and string templates accept an `Any` through the existing rule (a value with a `toString()`), with no new built-in.
 
 "Inline for the built-in immediates" means: in the runtime's own code, by the tag, reading no descriptor and no registry row. Immediates of ids from 16 go through the registry's row (D14).
 
@@ -389,6 +389,8 @@ The functions are called, not expanded, so Cranelift cannot fold a tag into its 
 **Compile time.** A `word-coercions` shape in `compile_timing.rs`: `n` functions, each boxing a `Boolean`, a `Char` and a `Double`, testing and casting an `Any` parameter three ways, comparing two words and cloning one. `type`, `mir`, `borrow`, `lower` and `clif` must each grow at most x4.6 per x4. Existing shapes to compare before and after group 6, which gives shares their equality entry: `object-descriptors`, `traced-fields`, `library-state-uses`, `shared-captures`.
 
 ## Implementation notes and measurements (apply)
+
+**Reconciled with `packages-and-imports` (2026-11-15, between groups 6 and 7).** That change's "the library's packages" landed on `main` while this packet was applied: `library/prism/core.prism` is gone, and the members of the built-in types are declared by the member files `kotlin/Primitives.prism` and `kotlin/collections/List.prism`. `Any.hashCode()` and `Any.toString()`, with their two externals, moved to `kotlin/Primitives.prism`, beside `Int.toString()`; the typed tree names them `kotlin/Primitives::Any.toString` and `kotlin/Primitives::Any.hashCode`. The `standard-library` and `type-system` deltas, D5 and D11 say "the member file" where they said `/prism/core`; nothing else changed. This packet's fixtures still write `import /prism/core` and `import /prism/collections`, which that change keeps working until `old-surface-removal` rewrites every fixture at once.
 
 What the implementation settled that the decisions left open, where it differs from them, and every figure D18 asks for. Figures are from the 14-core machine the suite runs on, release builds, while two other implementers (`packages-and-imports`, `smart-casts`) built and tested in the shared checkout: the load is stated with each.
 

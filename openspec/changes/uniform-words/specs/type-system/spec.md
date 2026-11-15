@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Any Is a Built-In Type
-`Any` MUST be a built-in type name in scope in every file, the type of a value of any type that has a word form, and `Any?` its nullable. A top-level function, struct, enum or `val`, or a type parameter, named `Any` MUST be rejected with `E4010`. An `Any` MUST have no fields, and no members but `clone()` and those `/prism/core` declares for it (`standard-library`).
+`Any` MUST be a built-in type name in scope in every file, the type of a value of any type that has a word form, and `Any?` its nullable. A top-level function, struct, enum or `val`, or a type parameter, named `Any` MUST be rejected with `E4010`. An `Any` MUST have no fields, and no members but `clone()` and those the library's member file `kotlin/Primitives.prism` declares for it (`standard-library`).
 
 #### Scenario: Any names a built-in type
 - **WHEN** a file without imports declares `struct Slot { val value: Any, var next: Any? }` and `fun pick(a: Any, b: Any?): Any? = b ?: a.clone()`

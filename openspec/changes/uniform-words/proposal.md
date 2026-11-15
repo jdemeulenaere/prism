@@ -42,7 +42,7 @@ None.
 - `code-generation`: the word and its constants, word forms of scalars, boxes, the generated sequences, counts over words, descriptors (tag word, hash and text entries, equality of shares, flags), trace glue over words, the registry and type ids at link.
 - `execution`: what boxing, casts, tests, equality, hash and text do when a program runs; the cast error; words in the leak report; box counts.
 - `hot-reload`: type ids across reloads; an object of a changed type held in an `Any`.
-- `standard-library`: `Any` as a built-in type, its members in `/prism/core`.
+- `standard-library`: `Any` as a built-in type, its members in the member file `kotlin/Primitives.prism`.
 - `compilation-and-abi`: `Any` in signatures and the ABI hash; nothing of the word's encoding in the ABI.
 - `formatting`: type tests and casts printed.
 - `diagnostics` (catalog rows, edited in place as its changes always are): the new `E4039`, and the rows of `E4002`, `E4004`, `E4005`, `E4010` and `E4017`.
@@ -55,7 +55,7 @@ None.
 - `crates/prism-typed-tree`: `Type::Any`, `CoercionKind::Box`, `Unbox` and `UnboxOrNull`, `ExpressionKind::TypeTest`; `crates/prism-typechecker`: assignability to `Any`, `coerce_to`, tests and casts, `E4039`; `crates/prism-abi`: `PrimKind::Any`.
 - `crates/prism-mir`: three rvalues, the builder, validator, dump, codec (a new format version), instantiation; `crates/prism-borrowck` and `crates/prism-compose-transform`: the new rvalues in their visitors.
 - `crates/prism-codegen`: `representation.rs`, `layout.rs`, a new `word.rs`, `lower.rs`, `equality.rs`, `glue.rs` (trace), `unit.rs` (descriptors), `contract.rs`, `supported.rs`, `artifact.rs`, `link.rs` and `reload.rs` (type ids).
-- `library/prism/core.prism`: `Any.hashCode()` and `Any.toString()`.
+- `library/kotlin/Primitives.prism`: `Any.hashCode()` and `Any.toString()`.
 - Tests: about 60 fixtures and Rust tests, `crates/prism-cli/tests/word_timing.rs` with four benchmark programs, one `compile_timing` shape.
 - Compile time: a coercion costs a constant in the checker, one rvalue in MIR and two to six instructions of code; a unit gets one equality function per type it constructs a share of. No stage or analysis is added.
 - Other packets: `numeric-tower` and this one meet at the word forms of numbers (design, "Landing orders"); `object-headers` must be applied first.
