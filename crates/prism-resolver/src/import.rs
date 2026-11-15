@@ -113,10 +113,12 @@ pub fn resolve_import_with(
         workspace_root
     };
 
-    if normalized_candidate.exists() && effective_root.exists() {
-        if let (Ok(canon_target), Ok(canon_root)) = (
+    // One status of the candidate serves the boundary check and the existence check.
+    let candidate_metadata = std::fs::metadata(&normalized_candidate).ok();
+    if candidate_metadata.is_some() {
+        if let (Ok(canon_target), Some(canon_root)) = (
             normalized_candidate.canonicalize(),
-            effective_root.canonicalize(),
+            listings.canonical_root(effective_root),
         ) {
             if !canon_target.starts_with(&canon_root) {
                 return Err(ResolveError::WorkspaceBoundaryViolation {
@@ -134,15 +136,16 @@ pub fn resolve_import_with(
     }
 
     // 4. Candidate existence and regular file check
-    if !normalized_candidate.exists() || !normalized_candidate.is_file() {
+    if !candidate_metadata.is_some_and(|metadata| metadata.is_file()) {
         return Err(ResolveError::FileNotFound {
             import_path: import_str,
             target_path: normalized_candidate,
         });
     }
 
-    // 5. Strict Case-Sensitivity Enforcement on disk
-    if base_dir.exists() {
+    // 5. Strict Case-Sensitivity Enforcement on disk (the candidate exists, so its base
+    // directory does)
+    {
         let mut curr = base_dir;
         for dir in relative_dirs {
             if !listings.contains(&curr, dir) {

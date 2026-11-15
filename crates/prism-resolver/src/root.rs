@@ -149,6 +149,8 @@ pub struct DirectoryListings {
     virtual_files: HashSet<PathBuf>,
     /// The directories read so far, in the order they were read.
     read: Vec<PathBuf>,
+    /// The canonical form of each workspace root a resolution checked an import against.
+    canonical_roots: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 impl DirectoryListings {
@@ -159,10 +161,19 @@ impl DirectoryListings {
     /// Listings in which each of `files` exists besides what is on disk.
     pub fn with_virtual_files(files: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
-            listings: HashMap::new(),
             virtual_files: files.into_iter().collect(),
-            read: Vec::new(),
+            ..Self::default()
         }
+    }
+
+    /// The canonical path of the workspace root `root`, resolved once per resolution: every
+    /// import of a program is checked against the same root, and resolving it costs a system
+    /// call per path segment (review of `explicit-file-imports`, R3).
+    pub fn canonical_root(&mut self, root: &Path) -> Option<PathBuf> {
+        self.canonical_roots
+            .entry(root.to_path_buf())
+            .or_insert_with(|| root.canonicalize().ok())
+            .clone()
     }
 
     /// Whether `path` exists only in the overlay these listings were given.

@@ -47,9 +47,15 @@ fn render_labelled_snippet(source: &str, span: Span, label: &str) -> Option<Stri
 /// How a path is shown to the user: relative to the current directory when it lies inside it
 /// (`ui/main.prism`), and as is otherwise. The resolver works on absolute paths (a relative entry
 /// is resolved before root discovery), so this brings them back to the spelling the user typed.
+/// The current directory is read once per process: a report shows every file of a program, and
+/// asking the system for it costs about 9 µs a call on macOS, more than checking a small file
+/// from the cache (review of `explicit-file-imports`, R3).
 pub fn display_path(path: &Path) -> String {
-    let relative = std::env::current_dir()
-        .ok()
+    static CURRENT_DIRECTORY: std::sync::OnceLock<Option<std::path::PathBuf>> =
+        std::sync::OnceLock::new();
+    let relative = CURRENT_DIRECTORY
+        .get_or_init(|| std::env::current_dir().ok())
+        .as_ref()
         .and_then(|current_dir| path.strip_prefix(current_dir).ok().map(Path::to_path_buf));
     match relative {
         Some(relative) if relative.as_os_str().is_empty() => ".".to_string(),
