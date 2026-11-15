@@ -135,4 +135,23 @@ mod tests {
         .join()
         .unwrap();
     }
+
+    /// ui: "Only the app's thread gets the class". A thread started by one that has the class
+    /// has a new thread's class, not its starter's: what an app's thread starts while it runs
+    /// is not scheduled as the thread a person waits on.
+    #[test]
+    fn a_thread_started_by_a_user_interactive_one_has_a_new_threads_class() {
+        std::thread::spawn(|| {
+            let new_thread = scheduling_class();
+            let _class = user_interactive();
+            assert_eq!(scheduling_class(), USER_INTERACTIVE);
+            let started = std::thread::spawn(scheduling_class).join().unwrap();
+            assert_eq!(started, new_thread);
+            if cfg!(target_os = "macos") {
+                assert_ne!(started, USER_INTERACTIVE);
+            }
+        })
+        .join()
+        .unwrap();
+    }
 }

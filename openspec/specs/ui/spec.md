@@ -31,11 +31,15 @@ The toolkit MUST be declared by four bundled modules, one per Jetpack Compose ar
 - **THEN** stdout is `after` and a newline, and the exit status is 0
 
 ### Requirement: An App's Thread Is User-Interactive While It Runs
-While `runApp` runs, its thread MUST have the scheduling class the platform gives the threads a person waits on, where a process may ask for one: on macOS, the user-interactive quality-of-service class. When `runApp` returns, the thread MUST have its previous class again.
+While `runApp` runs, its thread MUST have the scheduling class the platform gives the threads a person waits on, where a process may ask for one: on macOS, the user-interactive quality-of-service class. When `runApp` returns, the thread MUST have its previous class again. The request MUST give the class to that thread alone: a thread it starts has a new thread's class.
 
 #### Scenario: An app's thread is user-interactive while it runs
 - **WHEN** a Rust test of `prism-ui` runs a headless app on a new thread, whose content and whose button's handler each record the thread's scheduling class, with the script `click "+"` and `frame`
 - **THEN** both recorded the user-interactive class, and after the app the thread has the class it had before; on macOS the two differ
+
+#### Scenario: Only the app's thread gets the class
+- **WHEN** a Rust test of `prism-ui` asks for the class on a new thread and starts another thread from it
+- **THEN** the thread it started has the class a new thread has, which on macOS is not the user-interactive one
 
 ### Requirement: One App at a Time
 A thread MUST run at most one app. Calling `runApp` while an app runs on the thread, for instance from a handler, MUST end the program with `ui misuse: runApp called while an app is running`.
