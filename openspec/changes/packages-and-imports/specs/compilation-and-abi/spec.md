@@ -11,6 +11,21 @@ Each reachable type definition in an ABI MUST record the visibility its type is 
 - **WHEN** `app/main.prism`, of another package, declares `import shop.first` and `fun f(): Int = first().price`, the workspace has been checked, and `Order` becomes `package struct Order`
 - **THEN** the next `prism check` re-checks `shop/api` and `app/main`, and reports `E4006` for `price` in `app/main`, although it was not edited
 
+### Requirement: Mentioned Names Include the Names Conventions Call
+The names a file mentions MUST be the identifiers written after its header, the word `compose` where it stands for a name, and the names its conventions call without writing them: for each operator token the functions it may call (`plus` and `unaryPlus` for `+` and `+=`, `minus` and `unaryMinus`, `times`, `div`, `rem`, `inc` and `dec` with `plus` and `minus` for `++` and `--`, `not`, `equals` for `==` and `!=`, `compareTo` for the four comparisons, `contains` for `in` and `!in`, `get` and `set` for `[`), `invoke` for a call, written with parentheses or with a trailing lambda alone, `iterator`, `hasNext` and `next` for `for`, and `toString` for a string template and for `print` and `println`. A file MUST therefore reach the file that declares an operator function it uses, wherever its scope gives it, as it reaches the file of a name it writes.
+
+#### Scenario: An operator declared by another file of the package
+- **WHEN** `geo/vec.prism` declares `package geo` and `package struct Vec : Copy { val x: Int }`, `geo/ops.prism` declares `package operator fun Vec.plus(other: Vec): Vec = Vec(x + other.x)`, the cursor protocol of `Vec` counting from 0 below `x`, and `package fun Vec.toString(): String = "Vec"`, and `geo/main.prism`, with no import, runs `val sum = Vec(1) + Vec(2)`, prints `sum.x`, each step of `for (step in Vec(2))` and `"$sum"`
+- **THEN** it prints `3`, `0`, `1` and `Vec`: `geo/ops.prism` is reached through `+`, `for` and the template, none of which writes the name of a function
+
+#### Scenario: A trailing lambda calls invoke
+- **WHEN** `geo/twice.prism` declares `package geo`, `package struct Twicer : Copy { val k: Int }`, `package operator fun Twicer.invoke(f: () -> Int): Int = f() * k` and `package val twice: Twicer = Twicer(2)`, `geo/answer.prism` holds only `package geo` and `package val answer: Int = twice { 21 }`, a file with no parenthesis, and `geo/main.prism` prints `answer`
+- **THEN** it prints `42`
+
+#### Scenario: A declaration named compose
+- **WHEN** `app/names.prism` declares `package app` and `package fun compose(n: Int): Int = n + 1`, and `app/main.prism`, of the same package and with no import, prints `compose(1)`
+- **THEN** it prints `2`: the outline of `app/names.prism` names the declaration as its parse does, and `app/main.prism` mentions it
+
 ## MODIFIED Requirements
 
 ### Requirement: Phase 1 Exported Surface Extraction

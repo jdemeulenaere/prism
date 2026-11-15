@@ -172,12 +172,17 @@ fn implied_group(kind: &TokenKind) -> usize {
         TokenKind::Lt | TokenKind::LtEq | TokenKind::Gt | TokenKind::GtEq => 10,
         TokenKind::In | TokenKind::NotIn => 11,
         TokenKind::LBracket => 12,
-        TokenKind::LParen => 13,
+        // A call is written with parentheses or with a trailing lambda alone (`twice { 21 }`).
+        TokenKind::LParen | TokenKind::LBrace => 13,
         TokenKind::For => 14,
         TokenKind::TemplateStart => 15,
         _ => 0,
     }
 }
+
+/// The word of the `compose` modifier, which the lexer gives a token of its own and the parser
+/// also reads as an identifier.
+const COMPOSE: &str = "compose";
 
 /// The names `tokens` mention, sorted and distinct: every identifier and template name, and
 /// the names their operators stand for. `print` and `println` write the text form of their
@@ -195,6 +200,10 @@ pub fn mentions_of(tokens: &[Token]) -> Vec<String> {
             TokenKind::NotIs => {
                 names.insert("is");
                 groups[implied_group(&TokenKind::Bang)] = true;
+            }
+            // The modifier's word is also a name, wherever the parser reads an identifier.
+            TokenKind::Compose => {
+                names.insert(COMPOSE);
             }
             other => groups[implied_group(other)] = true,
         }
@@ -472,6 +481,11 @@ impl Scanner<'_> {
                 let name = name.clone();
                 self.at += 1;
                 Ok(name)
+            }
+            // As the parser's `expect_ident` reads it: a declaration may be named `compose`.
+            TokenKind::Compose => {
+                self.at += 1;
+                Ok(COMPOSE.to_string())
             }
             other => Err(self.error(self.at, format!("Expected {}, found '{}'", what, other))),
         }

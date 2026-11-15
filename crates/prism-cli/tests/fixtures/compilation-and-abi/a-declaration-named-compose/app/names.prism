@@ -1,0 +1,3 @@
+package app
+
+package fun compose(n: Int): Int = n + 1

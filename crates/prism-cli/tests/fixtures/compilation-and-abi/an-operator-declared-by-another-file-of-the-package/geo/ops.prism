@@ -1,0 +1,15 @@
+package geo
+
+package operator fun Vec.plus(other: Vec): Vec = Vec(x + other.x)
+
+package operator fun Vec.iterator(): Int = 0
+
+package operator fun Vec.hasNext(cursor: &Int): Bool = cursor < x
+
+package operator fun Vec.next(cursor: &mut Int): Int {
+    val step: Int = cursor
+    *cursor = step + 1
+    return step
+}
+
+package fun Vec.toString(): String = "Vec"

@@ -1,0 +1,5 @@
+package geo
+
+package struct Vec : Copy {
+    val x: Int
+}

@@ -1,0 +1,3 @@
+package geo
+
+package val answer: Int = twice { 21 }

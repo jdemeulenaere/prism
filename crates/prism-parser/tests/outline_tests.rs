@@ -277,6 +277,8 @@ fn the_implied_names_of_each_token() {
     assert_eq!(implied("a !in b"), ["contains"]);
     assert_eq!(implied("a[i]"), ["get", "set"]);
     assert_eq!(implied("a()"), ["invoke"]);
+    // A call written with a trailing lambda alone has no parenthesis.
+    assert_eq!(implied("a { 1 }"), ["invoke"]);
     assert_eq!(
         implied("for (x in xs) {}"),
         ["contains", "hasNext", "invoke", "iterator", "next"]
@@ -296,4 +298,24 @@ fn the_implied_names_of_each_token() {
         .expect("it parses");
     // The header mentions nothing: `app` and `lib` are no names of a declaration.
     assert_eq!(outlined.mentions, ["helper", "invoke", "main"]);
+}
+
+/// "The outline of every source agrees with its parse", for a declaration named `compose`: the
+/// lexer gives the modifier's word a token of its own, which the parser also reads as an
+/// identifier, so the outline names the declaration and a file that uses it mentions it.
+#[test]
+fn a_declaration_named_compose_is_outlined_and_mentioned() {
+    let source = "package app\n\npackage fun compose(n: Int): Int = n\n\
+        package val total: Int = compose(1)\ncompose fun Screen() {}\n";
+    let parsed = parse_source_with_outline(source).expect("it parses");
+    let outlined = outline(source).expect("it outlines");
+    assert_eq!(outlined, parsed.outline);
+    assert_eq!(
+        names(&outlined)
+            .iter()
+            .map(|(name, ..)| *name)
+            .collect::<Vec<_>>(),
+        vec!["compose", "total", "Screen"]
+    );
+    assert!(parsed.mentions.iter().any(|name| name == "compose"));
 }
