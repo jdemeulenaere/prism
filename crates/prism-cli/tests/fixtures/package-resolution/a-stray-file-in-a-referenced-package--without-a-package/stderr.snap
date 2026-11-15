@@ -1,0 +1,4 @@
+error[E1003]: conflicting package in directory
+  --> app/scratch.prism:1:1
+   = note: file in directory 'app' declares no package but expected package 'app'
+   = help: Ensure all files in a folder share the same package.

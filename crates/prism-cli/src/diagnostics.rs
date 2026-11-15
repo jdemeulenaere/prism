@@ -120,11 +120,18 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
                 code
             ));
             out.push_str(&format!("  --> {}:1:1\n", display_path(file)));
+            // A file without a package declaration beside the files of a package is the
+            // likely case since a directory is a package: say so rather than quote an empty
+            // name.
+            let named = |package: &str| match package.is_empty() {
+                true => "no package".to_string(),
+                false => format!("package '{}'", package),
+            };
             out.push_str(&format!(
-                "   = note: file in directory '{}' declares package '{}' but expected package '{}'\n",
+                "   = note: file in directory '{}' declares {} but expected {}\n",
                 display_path(package_dir),
-                declared_package,
-                expected_package
+                named(declared_package),
+                named(expected_package)
             ));
         }
         ResolveError::InconsistentWorkspaceRoot {
