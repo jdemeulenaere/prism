@@ -40,6 +40,7 @@ pub mod input;
 pub mod layout;
 pub mod modifier;
 pub mod node;
+pub mod platform;
 pub mod properties;
 pub mod runtime;
 pub mod script;

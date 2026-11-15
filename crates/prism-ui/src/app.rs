@@ -170,6 +170,8 @@ fn run_app_from(
     called: Instant,
     element_measurer: HandlerId,
 ) -> UiResult<Counters> {
+    // The thread is the app's UI thread until the app ends ([`crate::platform`]).
+    let _class = crate::platform::user_interactive();
     // Reloads wait for the frame loop's reload point while the app runs, and apply at the
     // program's next call again once it ends, a pending one included (D2 of
     // `compose-hot-reload`).
@@ -891,6 +893,46 @@ mod tests {
         })();
         let text = output.borrow().clone();
         (result, text)
+    }
+
+    /// ui: "An app's thread is user-interactive while it runs". The app composes, handles a
+    /// click and presents on a thread of the platform's user-interactive class, and the thread
+    /// has its class of before once the app has ended.
+    #[test]
+    fn an_apps_thread_is_user_interactive_while_it_runs() {
+        use crate::platform::{scheduling_class, USER_INTERACTIVE};
+        // A thread of its own, so that the class of before is a new thread's.
+        std::thread::spawn(|| {
+            let before = scheduling_class();
+            let classes = Rc::new(RefCell::new(Vec::new()));
+            let (composed, clicked) = (classes.clone(), classes.clone());
+            let content = content(move |k| {
+                composed.borrow_mut().push(scheduling_class());
+                let clicked = clicked.clone();
+                button(
+                    k,
+                    10,
+                    "+",
+                    handler("class", move || {
+                        clicked.borrow_mut().push(scheduling_class())
+                    }),
+                );
+            });
+            run_app_with(
+                headless("click \"+\"\nframe"),
+                Box::new(FixedAdvanceMetrics),
+                content,
+            )
+            .unwrap();
+            assert_eq!(*classes.borrow(), [USER_INTERACTIVE, USER_INTERACTIVE]);
+            assert_eq!(scheduling_class(), before);
+            if cfg!(target_os = "macos") {
+                assert_eq!(USER_INTERACTIVE, 0x21);
+                assert_ne!(before, USER_INTERACTIVE);
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
