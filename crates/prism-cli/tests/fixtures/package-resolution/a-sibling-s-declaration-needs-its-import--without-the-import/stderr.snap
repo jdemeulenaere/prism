@@ -1,0 +1,4 @@
+error[E4001]: unresolved symbol 'label'
+  --> app/main.prism:8:13
+    8 |     println(label())
+      |             ^

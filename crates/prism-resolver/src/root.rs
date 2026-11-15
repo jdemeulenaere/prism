@@ -143,44 +143,12 @@ pub fn verify_disk_casing_exists(parent: &Path, segment: &str) -> bool {
 /// would otherwise be read `n` times). A directory that cannot be read has no entries.
 #[derive(Debug, Default)]
 pub struct DirectoryListings {
-    listings: HashMap<PathBuf, Listing>,
+    listings: HashMap<PathBuf, HashSet<OsString>>,
     /// Files that exist only in a watch session's overlay (D16 of `hot-reload`), which
     /// resolution treats as present.
     virtual_files: HashSet<PathBuf>,
     /// The directories read so far, in the order they were read.
     read: Vec<PathBuf>,
-}
-
-/// What one directory holds: every entry's name, and its source files.
-#[derive(Debug, Default)]
-struct Listing {
-    names: HashSet<OsString>,
-    /// The names of the `.prism` files directly in the directory, sorted: no directory, and no
-    /// hidden file (D5 of `packages-and-imports`).
-    sources: Vec<String>,
-}
-
-impl Listing {
-    fn read(directory: &Path) -> Self {
-        let mut listing = Listing::default();
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return listing;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if let Some(text) = name.to_str() {
-                let is_source = text.ends_with(".prism")
-                    && !text.starts_with('.')
-                    && !entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if is_source {
-                    listing.sources.push(text.to_string());
-                }
-            }
-            listing.names.insert(name);
-        }
-        listing.sources.sort_unstable();
-        listing
-    }
 }
 
 impl DirectoryListings {
@@ -202,36 +170,39 @@ impl DirectoryListings {
         self.virtual_files.contains(path)
     }
 
-    /// The directories read so far, each once, in the order they were first looked into.
-    pub fn directories_read(&self) -> &[PathBuf] {
-        &self.read
-    }
-
-    fn listing(&mut self, directory: &Path) -> &Listing {
-        if !self.listings.contains_key(directory) {
-            self.read.push(directory.to_path_buf());
-            self.listings
-                .insert(directory.to_path_buf(), Listing::read(directory));
-        }
-        &self.listings[directory]
-    }
-
     /// Whether an entry named exactly `segment`, with its exact case, exists inside `parent`, as
     /// [`verify_disk_casing_exists`] checks it.
     pub fn contains(&mut self, parent: &Path, segment: &str) -> bool {
         if !self.virtual_files.is_empty() && self.virtual_files.contains(&parent.join(segment)) {
             return true;
         }
-        self.listing(parent).names.contains(OsStr::new(segment))
+        self.listing(parent).contains(OsStr::new(segment))
     }
 
-    /// The source file `path` under the name its directory lists it by. A file system that
-    /// ignores case opens `app/Main.prism` for a file named `main.prism`; the package's index
-    /// lists the file by its real name, so an entry kept under the spelling it was given would
-    /// be a second file of its own package, compiled twice with two copies of its top-level
-    /// values (D1 of `packages-and-imports`: a declaration is identified by its file). A path
-    /// the directory lists as given, or lists under no spelling or several, is returned as it
-    /// is.
+    /// The directories read so far, each once, in the order they were first looked into.
+    pub fn directories_read(&self) -> &[PathBuf] {
+        &self.read
+    }
+
+    /// The names of the entries of `directory`, read once.
+    fn listing(&mut self, directory: &Path) -> &HashSet<OsString> {
+        if !self.listings.contains_key(directory) {
+            self.read.push(directory.to_path_buf());
+            let names = match std::fs::read_dir(directory) {
+                Ok(entries) => entries.flatten().map(|entry| entry.file_name()).collect(),
+                Err(_) => HashSet::new(),
+            };
+            self.listings.insert(directory.to_path_buf(), names);
+        }
+        &self.listings[directory]
+    }
+
+    /// The file `path` under the name its directory lists it by. A file system that ignores
+    /// case opens `app/Main.prism` for a file named `main.prism`, which a file that imports
+    /// `main` names by its real spelling: an entry kept under the spelling it was given would
+    /// be a second node for one file, compiled twice with two copies of its top-level values.
+    /// A path its directory lists as given, or lists under no spelling or several, is returned
+    /// as it is.
     pub fn listed_spelling(&mut self, path: &Path) -> PathBuf {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(OsStr::to_str))
         else {
@@ -243,35 +214,13 @@ impl DirectoryListings {
         let lowered = name.to_lowercase();
         let mut spellings = self
             .listing(parent)
-            .sources
             .iter()
-            .filter(|source| source.to_lowercase() == lowered);
+            .filter_map(|listed| listed.to_str())
+            .filter(|listed| listed.to_lowercase() == lowered);
         match (spellings.next(), spellings.next()) {
             (Some(listed), None) => parent.join(listed),
             _ => path.to_path_buf(),
         }
-    }
-
-    /// The `.prism` files directly in `directory`, by path, in name order: those on disk and
-    /// those of the overlay. The files of a package are these (D1 of `packages-and-imports`).
-    pub fn source_files(&mut self, directory: &Path) -> Vec<PathBuf> {
-        let mut names: Vec<String> = self.listing(directory).sources.clone();
-        if !self.virtual_files.is_empty() {
-            let mut added = false;
-            for file in &self.virtual_files {
-                let name = file.file_name().and_then(OsStr::to_str);
-                if let (Some(name), true) = (name, file.parent() == Some(directory)) {
-                    if name.ends_with(".prism") && !names.iter().any(|known| known == name) {
-                        names.push(name.to_string());
-                        added = true;
-                    }
-                }
-            }
-            if added {
-                names.sort_unstable();
-            }
-        }
-        names.into_iter().map(|name| directory.join(name)).collect()
     }
 }
 

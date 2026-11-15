@@ -1,5 +1,0 @@
-// expect: ok
-// run: 3
-import kotlin.system.exitProcess
-
-fun main() { exitProcess(3) }

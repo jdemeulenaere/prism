@@ -27,10 +27,6 @@ A Prism workspace MUST require no build configuration files (`build.gradle`, `Ca
 - **WHEN** the compiler discovers a project root
 - **THEN** it derives the root path strictly by matching the file path against its declared package statement
 
-#### Scenario: A package's files are found by its name
-- **WHEN** the compiler needs the declarations of the package `a.b`
-- **THEN** it reads the `.prism` files of the directory `a/b` under the discovered root, and no index, manifest or marker file in the workspace
-
 ### Requirement: Deterministic Hermetic Builds and Compilation Avoidance
 The compilation artifact of any source file MUST be a pure, deterministic function of the file content, the declaring files and ABI hashes of the names it mentions, compiler version, and target triple.
 

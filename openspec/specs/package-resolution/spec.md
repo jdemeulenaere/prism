@@ -74,20 +74,12 @@ The compiler MUST parse, check and compile only the files reached from the entry
 - **WHEN** a file in package `app.ui` imports a file in package `app.models` and accesses a declaration marked with `package` visibility
 - **THEN** the compiler MUST emit a visibility access error
 
-#### Scenario: A file is reached through a name
-- **WHEN** `app/main.prism` declares `package app` and `fun main(): Int = button()`, `app/widgets.prism` declares `package fun button(): Int = 1`, `app/extra.prism` declares `package fun unused(): Int = 2`, and `prism check --explain-cache app/main.prism` runs
-- **THEN** its file lines name `app/widgets.prism` and `app/main.prism`, and not `app/extra.prism`
-
 ### Requirement: Dependency Graph and SCC Cycle Decomposition
 The resolver MUST build the dependency graph of the reached files, with an edge from a file to each file that declares a name it mentions or that it imports by path, and decompose cycles into Strongly Connected Components (SCCs).
 
 #### Scenario: Mutually recursive sibling imports
 - **WHEN** file `a.prism` imports `b` and file `b.prism` imports `a`
 - **THEN** both files are grouped into a single SCC cluster of size 2, and declaration extraction succeeds in Phase 1
-
-#### Scenario: Two files of a package that use each other
-- **WHEN** `app/a.prism` declares `package app` and `package fun ping(n: Int): Int = if (n == 0) 0 else pong(n - 1)`, and `app/b.prism` declares `package app` and `package fun pong(n: Int): Int = ping(n)`, with no import
-- **THEN** both files are grouped into a single SCC cluster of size 2, and `prism check app` succeeds
 
 ### Requirement: CLI Directory Scanner Homogeneity
 When running batch analysis on a folder (`prism check <dir>`), the scanner MUST verify that all direct `.prism` files declare the identical package.
@@ -142,20 +134,12 @@ The root packages `kotlin`, `kotlinx`, `androidx` and `prism` MUST name the bund
 - **WHEN** the compiler repository's `library/` directory is copied to `/copy/library/` and `prism check /copy/library/kotlin/io/Console.prism` runs
 - **THEN** resolution fails with `ReservedPackage` (`E1008`): the sources are compiled only as the bundled library, embedded in the executable
 
-#### Scenario: A workspace directory under a reserved root is not a package
-- **WHEN** `/workspace/androidx/compose/runtime/Mine.prism` exists and `/workspace/app/main.prism` declares `import androidx.compose.runtime.remember`, or declares `package kotlin.text` in a file of `/workspace/kotlin/text/`
-- **THEN** the import resolves to the library's `remember` and the workspace file is not read, and the package declaration is rejected with `E1008`
-
 ### Requirement: Library Files Resolve Only Library Imports
 A library file MUST resolve every name and import in the library alone: its package's other files, library packages and the default imports. A package import naming no library declaration MUST be rejected with `E1010`, and a root-anchored or sibling import of anything but a library file with `FileNotFound` (`E1002`). Library files MUST NOT take part in workspace root discovery, the root consistency check (`E1004`) or boundary checks (`E1005`).
 
 #### Scenario: A library file imports a workspace module
 - **WHEN** a library test module declares `import /app/util`
 - **THEN** resolution fails with `FileNotFound` (`E1002`), saying that library files import only library modules
-
-#### Scenario: A library file imports a workspace package
-- **WHEN** a library test module declares `import app.util.helper`, where the workspace has a package `app.util`
-- **THEN** resolution fails with `E1010`, saying that the library has no package `app.util`
 
 ### Requirement: Library Files Are Shown by Module Path
 Diagnostics, `--explain-cache` and runtime error locations MUST show a library file by its module path followed by `.prism` (`kotlin/collections/Collections.prism`), which no workspace file can be shown by.

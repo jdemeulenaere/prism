@@ -33,11 +33,10 @@ fn unique_temp_dir(name: &str) -> PathBuf {
 
 /// A workspace and a cache, both in temporary directories removed on drop.
 ///
-/// The cache starts with the entries of the library files that took over `/prism/core`, which
-/// a check and a run of a program importing it in another directory write: the library's
-/// entries are shared by every workspace (the `build-cache` spec, "Library entries are shared
-/// between workspaces"), so [`Workspace::entries`] leaves them out and the explanations leave
-/// out the library's lines.
+/// The cache starts with the entries of the bundled library, which a check and a run of a
+/// one-line program in another directory write: the library's entries are shared by every
+/// workspace (the `build-cache` spec, "Library entries are shared between workspaces"), so
+/// [`Workspace::entries`] leaves them out and the explanations leave out the library's lines.
 struct Workspace {
     root: PathBuf,
     cache: PathBuf,
@@ -55,11 +54,7 @@ impl Workspace {
         };
         let warm_up = base.join("warm-up");
         fs::create_dir_all(&warm_up).unwrap();
-        fs::write(
-            warm_up.join("main.prism"),
-            "import /prism/core\nfun main() {}\n",
-        )
-        .unwrap();
+        fs::write(warm_up.join("main.prism"), "fun main() {}\n").unwrap();
         for command in ["check", "run"] {
             let output = Command::new(env!("CARGO_BIN_EXE_prism"))
                 .current_dir(&warm_up)
@@ -126,19 +121,6 @@ impl Workspace {
         self.all_entries()
             .difference(&self.library_entries)
             .cloned()
-            .collect()
-    }
-
-    /// The entries of [`Self::entries`] whose header names the kind `kind` (`index`).
-    fn entries_of_kind(&self, kind: &str) -> Vec<PathBuf> {
-        let header = format!(
-            "prism-cache {}\nkind {}\n",
-            prism_cli::cache::FORMAT_VERSION,
-            kind
-        );
-        self.entries()
-            .into_iter()
-            .filter(|entry| fs::read(entry).is_ok_and(|bytes| bytes.starts_with(header.as_bytes())))
             .collect()
     }
 
@@ -211,14 +193,10 @@ fn run_explanation(output: &Output) -> Vec<String> {
         .collect()
 }
 
-/// Whether an explanation line is about a library file or an instance of a library generic:
-/// its path is under one of the reserved roots (D13 of `packages-and-imports`).
+/// Whether an explanation line is about a library module or an instance of a library generic.
 fn is_library_line(line: &str) -> bool {
-    line.split_once(' ').is_some_and(|(_, rest)| {
-        rest.trim_start_matches("instance ")
-            .split_once('/')
-            .is_some_and(|(root, _)| prism_library::is_reserved_root(root))
-    })
+    line.split_once(' ')
+        .is_some_and(|(_, rest)| rest.trim_start_matches("instance ").starts_with("prism/"))
 }
 
 /// The report without the explanation.
@@ -437,8 +415,7 @@ fn a_body_edit_beside_a_field_default() {
 }
 
 /// compilation-and-abi: "Instances of generic members": `isEmpty`, `isNotEmpty` and `indices`
-/// are generics of the member file `kotlin/collections/List`, which files call without
-/// importing it, directly or through
+/// are generics of `/prism/core`, which files call without importing it, directly or through
 /// another generic, and whose instances are planned for the program and cached like an import's
 /// (D4 of `core-library-in-prism`).
 #[test]
@@ -471,9 +448,9 @@ fn instances_of_generic_members() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "true\n");
         let explained = all_lines(&output);
         for instance in [
-            "kotlin/collections/List::List.isEmpty<String>",
-            "kotlin/collections/List::List.isNotEmpty<String>",
-            "kotlin/collections/List::List.indices<String>",
+            "prism/core::List.isEmpty<String>",
+            "prism/core::List.isNotEmpty<String>",
+            "prism/core::List.indices<String>",
             "lib/check::count<String>",
         ] {
             let line = format!("{} {}", verb, instance);
@@ -931,23 +908,13 @@ fn comment_only_edit_re_checks_the_file_alone() {
     );
 }
 
-/// build-cache: "Corrupt entry is a miss", for the check entries of the two files and for the
-/// index entry of the entry's package, whose other file the program only outlines.
+/// build-cache: "Corrupt entry is a miss".
 #[test]
 fn corrupt_entry_is_a_miss() {
     let workspace = text_workspace("corrupt");
-    // A file large enough for its package's outlines to be worth an index entry.
-    workspace.write(
-        "app/draft.prism",
-        &format!(
-            "package app\nfun draft(): Int = 1\n// {}\n",
-            "x".repeat(8 * 1024)
-        ),
-    );
     workspace.explain("app/main.prism");
     let entries = workspace.entries();
-    assert_eq!(entries.len(), 3);
-    assert_eq!(workspace.entries_of_kind("index").len(), 1);
+    assert_eq!(entries.len(), 2);
     for (index, entry) in entries.iter().enumerate() {
         if index == 0 {
             let text = fs::read(entry).unwrap();
@@ -995,11 +962,7 @@ fn concurrent_checks_share_a_cache() {
         "concurrent",
         &[
             ("lib/box.prism", BOX),
-            // Large enough for the outlines of `lib` to be worth an index entry.
-            (
-                "lib/text.prism",
-                &format!("{}// {}\n", TEXT, "x".repeat(8 * 1024)),
-            ),
+            ("lib/text.prism", TEXT),
             (
                 "app/main.prism",
                 "package app\nimport /lib/text\nimport /lib/box\nfun f(s: String): String = keep(shout(s))\n",
@@ -1026,9 +989,6 @@ fn concurrent_checks_share_a_cache() {
         assert_success(output);
         assert_eq!(output.stdout, outputs[0].stdout);
     }
-    // The eight processes also wrote and read the index entry of `lib`, whose second file is
-    // outlined before it is parsed.
-    assert_eq!(workspace.entries_of_kind("index").len(), 1);
     assert_eq!(
         workspace.explain("."),
         lines(&[
@@ -1175,35 +1135,15 @@ fn explaining_a_warm_check() {
     let output = workspace.run(&["run", "app/main.prism"]);
     assert_success(&output);
     assert_eq!(workspace.explain("app/main.prism"), lines(&WARM));
-    // The library files come first, reused here: the workspace's cache already holds the
-    // entries another workspace wrote for the files of the former `/prism/core`, which the
-    // program imports.
+    // The library modules come first, reused here: the workspace's cache already holds the
+    // entries another workspace wrote for them.
     let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     let all = all_explanation_lines(&output);
+    // `/prism/core` alone: the program imports no library module (D3 of
+    // `core-library-in-prism`).
     assert_eq!(
-        all[..5],
-        lines(&[
-            "reused kotlin/Primitives.prism",
-            "reused kotlin/collections/List.prism",
-            "reused kotlin/io/Console.prism",
-            "reused prism/Equality.prism",
-            "reused lib/box.prism"
-        ])
-    );
-    // A program that mentions no library name lists no library file: no file of the library
-    // is an input of every program (D13 of `packages-and-imports`).
-    workspace.write(
-        "app/main.prism",
-        "package app\nimport /lib/box\nfun main() { keep(1) }\n",
-    );
-    let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
-    assert_eq!(
-        all_explanation_lines(&output),
-        lines(&[
-            "reused lib/box.prism",
-            "checked app/main.prism",
-            "reused instance lib/box::keep<Int>"
-        ])
+        all[..2],
+        lines(&["reused prism/core.prism", "reused lib/box.prism"])
     );
 }
 
@@ -1218,75 +1158,50 @@ fn all_explanation_lines(output: &Output) -> Vec<String> {
         .collect()
 }
 
-/// The explanation lines of `prism check --explain-cache main.prism` on a file holding
-/// `source`, alone in a new workspace with a cache no workspace used before.
-fn explain_alone(name: &str, source: &str) -> Vec<String> {
-    let base = unique_temp_dir(name);
-    fs::write(base.join("main.prism"), source).unwrap();
+/// standard-library: "Unreached modules are not parsed", and build-cache: "Explaining a warm
+/// check", on a cache no workspace used before.
+#[test]
+fn unreached_modules_are_not_parsed() {
+    let base = unique_temp_dir("unreached");
+    fs::write(base.join("main.prism"), "fun main() {}\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_prism"))
         .current_dir(&base)
         .env("PRISM_CACHE", base.join("cache"))
         .args(["check", "--explain-cache", "main.prism"])
         .output()
         .unwrap();
-    let explained = all_explanation_lines(&output);
-    fs::remove_dir_all(&base).ok();
-    explained
-}
-
-/// standard-library: "Unreached modules are not parsed", compilation-and-abi: "A file that
-/// mentions no member depends on no member file", and build-cache: "Explaining a warm
-/// check", on a cache no workspace used before: a program reaches the library files that
-/// declare a name it mentions, and no other.
-#[test]
-fn unreached_modules_are_not_parsed() {
     assert_eq!(
-        explain_alone("unreached", "fun main() {}\n"),
-        lines(&["checked main.prism"])
+        all_explanation_lines(&output),
+        lines(&["checked prism/core.prism", "checked main.prism"])
     );
-    let printing = explain_alone("unreached_println", "fun main() { println(1) }\n");
-    assert!(
-        printing.contains(&"checked kotlin/io/Console.prism".to_string()),
-        "{:?}",
-        printing
-    );
-    assert_eq!(printing.last().unwrap(), "checked main.prism");
-    assert!(
-        !printing.iter().any(|line| line.contains(" androidx/")),
-        "{:?}",
-        printing
-    );
+    fs::remove_dir_all(&base).ok();
 }
 
-/// standard-library: "An imported module is parsed" (`explicit-library`, D13 of
-/// `packages-and-imports`): an import of a former module reaches the files that took it
-/// over, the files their mentions reach, and no other.
+/// standard-library: "An imported module is parsed" (`explicit-library`): an imported library
+/// module is parsed beside the member modules, and no other.
 #[test]
 fn an_imported_module_is_parsed() {
-    let explained = explain_alone(
-        "imported_module",
+    let base = unique_temp_dir("imported_module");
+    fs::write(
+        base.join("main.prism"),
         "import /prism/compose/runtime\n\nfun main() {}\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .current_dir(&base)
+        .env("PRISM_CACHE", base.join("cache"))
+        .args(["check", "--explain-cache", "main.prism"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        all_explanation_lines(&output),
+        lines(&[
+            "checked prism/core.prism",
+            "checked prism/compose/runtime.prism",
+            "checked main.prism",
+        ])
     );
-    for file in [
-        "androidx/compose/runtime/Runtime.prism",
-        "androidx/compose/runtime/snapshots/SnapshotStateList.prism",
-        "main.prism",
-    ] {
-        assert!(
-            explained.contains(&format!("checked {}", file)),
-            "{} in {:?}",
-            file,
-            explained
-        );
-    }
-    assert!(
-        !explained
-            .iter()
-            .any(|line| line.contains("androidx/compose/ui")
-                || line.contains("androidx/compose/material3")),
-        "{:?}",
-        explained
-    );
+    fs::remove_dir_all(&base).ok();
 }
 
 /// build-cache: "Reordering imports changes only the key" (`explicit-library`, D9 and D14):
@@ -1346,61 +1261,77 @@ fn reordering_imports_changes_only_the_key() {
 }
 
 /// standard-library: "The composer module is not in the prelude" (`compose-runtime`): a file
-/// without imports never reaches the composer protocol, and one importing its former module
-/// reaches the file that took it over.
+/// without imports never reaches `/prism/composer`, and one importing it does.
 #[test]
 fn the_composer_module_is_not_in_the_prelude() {
-    let without = explain_alone("composer_module", "fun main() {}\n").join("\n");
-    assert!(
-        !without.contains("prism/compose/Composer.prism"),
-        "{}",
-        without
-    );
-    let with = explain_alone(
-        "composer_module_imported",
-        "import /prism/composer\n\nfun main() { invalidate(0) }\n",
-    )
-    .join("\n");
-    assert!(with.contains("prism/compose/Composer.prism"), "{}", with);
+    let base = unique_temp_dir("composer_module");
+    let explain = |source: &str| {
+        fs::write(base.join("main.prism"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .current_dir(&base)
+            .env("PRISM_CACHE", base.join("cache"))
+            .args(["check", "--explain-cache", "main.prism"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        all_explanation_lines(&output).join("\n")
+    };
+    let without = explain("fun main() {}\n");
+    assert!(!without.contains("prism/composer.prism"), "{}", without);
+    let with = explain("import /prism/composer\n\nfun main() { invalidate(0) }\n");
+    assert!(with.contains("prism/composer.prism"), "{}", with);
+    fs::remove_dir_all(&base).ok();
 }
 
 /// standard-library: "The UI modules are not in the prelude" (`ui-toolkit`,
-/// `explicit-library`): a file without imports reaches no file under `androidx/`, and one
-/// importing the former material3 module reaches the file that took it over and the toolkit
-/// and runtime files it reaches, and not the composer protocol.
+/// `explicit-library`): a file without imports reaches no module of `prism/compose/`, and one
+/// importing material3 reaches the four toolkit modules and the runtime module, which
+/// `/prism/compose/ui` imports for `currentComposer` (`compose-library-in-prism` D3), and not the
+/// composer protocol.
 #[test]
 fn the_ui_modules_are_not_in_the_prelude() {
-    let without = explain_alone("ui_modules", "fun main() {}\n");
-    assert!(
-        !without.iter().any(|line| line.contains(" androidx/")),
-        "{:?}",
-        without
+    let base = unique_temp_dir("ui_modules");
+    let explain = |source: &str| {
+        fs::write(base.join("main.prism"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .current_dir(&base)
+            .env("PRISM_CACHE", base.join("cache"))
+            .args(["check", "--explain-cache", "main.prism"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        all_explanation_lines(&output)
+    };
+    let modules = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line.split_once(' ').map(|(_, path)| path.to_string()))
+            .filter(|path| path.starts_with("prism/compose/"))
+            .collect()
+    };
+    let without = explain("fun main() {}\n");
+    assert!(modules(&without).is_empty(), "{:?}", without);
+    let with = explain("import /prism/compose/material3\n\nfun main() {}\n");
+    let mut reached = modules(&with);
+    reached.sort();
+    assert_eq!(
+        reached,
+        [
+            "prism/compose/foundation.prism",
+            "prism/compose/layout.prism",
+            "prism/compose/material3.prism",
+            "prism/compose/runtime.prism",
+            "prism/compose/ui.prism",
+        ]
     );
-    let with = explain_alone(
-        "ui_modules_imported",
-        "import /prism/compose/material3\n\nfun main() {}\n",
-    );
-    for file in [
-        "androidx/compose/material3/Material3.prism",
-        "androidx/compose/ui/node/Nodes.prism",
-        "androidx/compose/ui/Modifier.prism",
-        "androidx/compose/foundation/layout/Layout.prism",
-        "androidx/compose/runtime/Runtime.prism",
-    ] {
-        assert!(
-            with.contains(&format!("checked {}", file)),
-            "{} in {:?}",
-            file,
-            with
-        );
-    }
     assert!(
         !with
             .iter()
-            .any(|line| line.ends_with("prism/compose/Composer.prism")),
+            .any(|line| line.ends_with("prism/composer.prism")),
         "{:?}",
         with
     );
+    fs::remove_dir_all(&base).ok();
 }
 
 /// build-cache: "Library entries are shared between workspaces".
@@ -1428,29 +1359,28 @@ fn library_entries_are_shared_between_workspaces() {
             .unwrap();
         outputs.push(all_explanation_lines(&output));
     }
-    // The files that took over the three former modules, in check order.
-    let library = [
-        "kotlin/Primitives.prism",
-        "kotlin/collections/List.prism",
-        "kotlin/collections/Collections.prism",
-        "prism/Equality.prism",
-        "androidx/compose/runtime/Runtime.prism",
-        "androidx/compose/runtime/snapshots/SnapshotStateList.prism",
-        "kotlin/io/Console.prism",
-    ];
-    let expected = |verb: &str| -> Vec<String> {
-        let mut expected: Vec<String> = library
-            .iter()
-            .map(|file| format!("{} {}", verb, file))
-            .collect();
-        expected.push("checked main.prism".to_string());
-        // `listOf` is a library generic (D10 of `vararg`), instantiated for the program; a
-        // check plans instances without caching their code.
-        expected.push("instantiate kotlin/collections/Collections::listOf<String>".to_string());
-        expected
-    };
-    assert_eq!(outputs[0], expected("checked"));
-    assert_eq!(outputs[1], expected("reused"));
+    assert_eq!(
+        outputs[0],
+        lines(&[
+            "checked prism/core.prism",
+            "checked prism/collections.prism",
+            "checked prism/compose/runtime.prism",
+            "checked main.prism",
+            // `listOf` is a library generic (D10 of `vararg`), instantiated for the program.
+            "instantiate prism/collections::listOf<String>",
+        ])
+    );
+    assert_eq!(
+        outputs[1],
+        lines(&[
+            "reused prism/core.prism",
+            "reused prism/collections.prism",
+            "reused prism/compose/runtime.prism",
+            "checked main.prism",
+            // A check plans instances without caching their code.
+            "instantiate prism/collections::listOf<String>",
+        ])
+    );
     fs::remove_dir_all(&base).ok();
 }
 
@@ -2087,7 +2017,7 @@ fn a_reachable_type_s_hook_is_recorded() {
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("  private struct lib/a::Secret { val k: Int } with a drop hook\n"),
+        stdout.contains("  struct lib/a::Secret { val k: Int } with a drop hook\n"),
         "{}",
         stdout
     );
@@ -2205,7 +2135,7 @@ fn list_of_instances_are_cached() {
         String::from_utf8_lossy(&output.stderr)
             .lines()
             .map(str::trim)
-            .filter(|line| line.contains("kotlin/collections/Collections::listOf"))
+            .filter(|line| line.contains("prism/collections::listOf"))
             .map(str::to_string)
             .collect()
     };
@@ -2214,8 +2144,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&first),
         lines(&[
-            "instantiate kotlin/collections/Collections::listOf<Int>",
-            "instantiate kotlin/collections/Collections::listOf<String>"
+            "instantiate prism/collections::listOf<Int>",
+            "instantiate prism/collections::listOf<String>"
         ])
     );
     let second = workspace.run(&["run", "--explain-cache", "main.prism"]);
@@ -2223,8 +2153,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&second),
         lines(&[
-            "reused instance kotlin/collections/Collections::listOf<Int>",
-            "reused instance kotlin/collections/Collections::listOf<String>"
+            "reused instance prism/collections::listOf<Int>",
+            "reused instance prism/collections::listOf<String>"
         ])
     );
 }
@@ -2285,312 +2215,153 @@ fn the_abi_shows_field_modifiers() {
     );
 }
 
-// --- Packages: dependencies by mentioned name (`packages-and-imports`)
+// --- explicit-file-imports: a file's dependencies are its import lines
 
-/// The workspace of "A declaration added to a package re-checks the files that mention its
-/// name" (`compilation-and-abi`): two files of `app` star-import `lib`, and one mentions
-/// `shout`.
-fn package_workspace(name: &str) -> Workspace {
-    Workspace::new(
-        name,
+/// compilation-and-abi: "A file that nothing imports re-checks nothing". A file beside a
+/// program's files that none of them imports is never read: creating it, changing it, breaking
+/// it and deleting it leave every check reusing every file, list no line for it, report
+/// nothing, and leave the program's output as it was.
+#[test]
+fn a_file_that_nothing_imports_re_checks_nothing() {
+    let workspace = Workspace::new(
+        "unimported_file",
         &[
-            (
-                "lib/text.prism",
-                "package lib\npublic fun shout(): Int = 1\n",
-            ),
-            (
-                "app/a.prism",
-                "package app\nimport lib.*\npackage fun f(): Int = shout()\n",
-            ),
-            (
-                "app/b.prism",
-                "package app\nimport lib.*\npackage fun g(): Int = 2\n",
-            ),
+            ("lib/text.prism", TEXT),
             (
                 "app/main.prism",
-                "package app\nimport /prism/core\nfun main() { println(f() + g()) }\n",
-            ),
-        ],
-    )
-}
-
-fn sorted(mut lines: Vec<String>) -> Vec<String> {
-    lines.sort();
-    lines
-}
-
-/// compilation-and-abi: "A declaration added to a package re-checks the files that mention its
-/// name": a file added to the package that declares `shout` re-checks the one file that
-/// mentions the name, where it now resolves in the package, and nothing else.
-#[test]
-fn a_declaration_added_to_a_package_re_checks_the_files_that_mention_its_name() {
-    let workspace = package_workspace("added-declaration");
-    assert_eq!(
-        sorted(workspace.explain("app/main.prism")),
-        lines(&[
-            "checked app/a.prism",
-            "checked app/b.prism",
-            "checked app/main.prism",
-            "checked lib/text.prism",
-        ])
-    );
-    let (stdout, _) = workspace.run_explain("app/main.prism");
-    assert_eq!(stdout, "3\n");
-    workspace.write("app/c.prism", "package app\npackage fun shout(): Int = 3\n");
-    assert_eq!(
-        sorted(workspace.explain("app/main.prism")),
-        lines(&[
-            "checked app/a.prism",
-            "checked app/c.prism",
-            "reused app/b.prism",
-            "reused app/main.prism",
-            "reused lib/text.prism",
-        ])
-    );
-    let (stdout, explained) = workspace.run_explain("app/main.prism");
-    assert_eq!(
-        stdout, "5\n",
-        "the package's 'shout' wins over the star import's"
-    );
-    // The run compiles the two files it checked again and nothing else.
-    assert!(
-        explained.contains(&"reused app/b.prism".to_string())
-            && explained.contains(&"reused app/main.prism".to_string()),
-        "{:?}",
-        explained
-    );
-}
-
-/// compilation-and-abi: "A new file that declares nothing mentioned re-checks nothing": the
-/// file is outlined for its package's index, is not listed, and changes no key.
-#[test]
-fn a_new_file_that_declares_nothing_mentioned_re_checks_nothing() {
-    let workspace = package_workspace("unmentioned-file");
-    workspace.explain("app/main.prism");
-    workspace.write(
-        "app/d.prism",
-        "package app\npackage fun unused(): Int = 0\n",
-    );
-    assert_eq!(
-        sorted(workspace.explain("app/main.prism")),
-        lines(&[
-            "reused app/a.prism",
-            "reused app/b.prism",
-            "reused app/main.prism",
-            "reused lib/text.prism",
-        ])
-    );
-}
-
-/// compilation-and-abi: "Modifying non-generic function body", for a file reached through a
-/// name: editing the body of a declaration of another file of the package re-checks that file
-/// alone.
-#[test]
-fn a_body_edit_in_a_package_re_checks_its_file_alone() {
-    let workspace = package_workspace("package-body");
-    workspace.explain("app/main.prism");
-    workspace.write(
-        "app/a.prism",
-        "package app\nimport lib.*\npackage fun f(): Int {\n    val n = shout()\n    return n\n}\n",
-    );
-    workspace.write(
-        "lib/text.prism",
-        "package lib\npublic fun shout(): Int = 1 + 0\n",
-    );
-    assert_eq!(
-        sorted(workspace.explain("app/main.prism")),
-        lines(&[
-            "checked app/a.prism",
-            "checked lib/text.prism",
-            "reused app/b.prism",
-            "reused app/main.prism",
-        ])
-    );
-    // A signature change re-checks the files that mention a name of the file, and no other.
-    workspace.write(
-        "app/a.prism",
-        "package app\nimport lib.*\npackage fun f(extra: Int = 0): Int = shout() + extra\n",
-    );
-    assert_eq!(
-        sorted(workspace.explain("app/main.prism")),
-        lines(&[
-            "checked app/a.prism",
-            "checked app/main.prism",
-            "reused app/b.prism",
-            "reused lib/text.prism",
-        ])
-    );
-}
-
-/// build-cache: "A name that starts to resolve changes the key": a local shadows the new
-/// declaration, so the program means the same, but the file mentions the name and is checked
-/// again against what it now resolves to.
-#[test]
-fn a_name_that_starts_to_resolve_changes_the_key() {
-    let workspace = Workspace::new(
-        "starts-to-resolve",
-        &[(
-            "app/main.prism",
-            "package app\nimport /prism/core\nfun main() { val helper = 1; println(helper) }\n",
-        )],
-    );
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["checked app/main.prism"])
-    );
-    workspace.write(
-        "app/util.prism",
-        "package app\npackage fun helper(): Int = 2\n",
-    );
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["checked app/util.prism", "checked app/main.prism"])
-    );
-    let (stdout, _) = workspace.run_explain("app/main.prism");
-    assert_eq!(stdout, "1\n");
-    // Removing the declaration changes the key back: the first entry is reused.
-    fs::remove_file(workspace.root.join("app/util.prism")).unwrap();
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["reused app/main.prism"])
-    );
-}
-
-/// build-cache: "An edit to an outlined file changes no key", and package-resolution: "An
-/// outlined file's bodies are not read": a file of the package none of whose names the program
-/// mentions is never listed, whatever its bodies hold.
-#[test]
-fn an_edit_to_an_outlined_file_changes_no_key() {
-    let workspace = Workspace::new(
-        "outlined-edit",
-        &[
-            ("app/main.prism", "package app\nfun main(): Int = 1\n"),
-            (
-                "app/draft.prism",
-                "package app\npackage fun draft(): Int = \"not an int\"\n",
+                "package app\nimport /lib/text\nimport /prism/core\nfun main() { println(shout(\"a\")) }\n",
             ),
         ],
     );
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["checked app/main.prism"])
+    let (first, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(first, "a\n");
+    let reused = lines(&["reused lib/text.prism", "reused app/main.prism"]);
+    let unchanged = |step: &str| {
+        let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
+        assert_success(&output);
+        assert_eq!(explanation(&output), reused, "{}", step);
+        // The check reports nothing but its summary, and no error of the draft.
+        assert!(
+            !report(&output).contains("error"),
+            "{}: {}",
+            step,
+            report(&output)
+        );
+        assert!(output.stderr.is_empty(), "{}", step);
+        let (stdout, explained) = workspace.run_explain("app/main.prism");
+        assert_eq!(stdout, first, "{}", step);
+        assert!(
+            explained
+                .iter()
+                .all(|line| !line.contains("draft") && !line.contains("unused")),
+            "{}: {:?}",
+            step,
+            explained
+        );
+    };
+    unchanged("before any edit");
+    // A draft that declares the very name `lib/text` exports.
+    workspace.write(
+        "app/draft.prism",
+        "package app\npublic fun shout(s: &String): String = \"draft\"\n",
+    );
+    unchanged("a draft is created");
+    workspace.write(
+        "app/draft.prism",
+        "package app\npublic fun shout(s: &String): String = \"draft\"\npublic fun extra(): Int = 1\n",
+    );
+    unchanged("a declaration is added");
+    workspace.write(
+        "app/draft.prism",
+        "package app\npublic fun shout(s: &String): String = \"draft\"\npublic fun other(): Int = 1\n",
+    );
+    unchanged("a declaration is renamed");
+    workspace.write("app/draft.prism", "package app\nfun broken(: {{{ !!!\n");
+    unchanged("the draft no longer parses");
+    workspace.write(
+        "app/draft.prism",
+        "package elsewhere\nfun f(): Int = nothing\n",
+    );
+    unchanged("the draft declares another package and has type errors");
+    workspace.write(
+        "lib/unused.prism",
+        "package lib\npublic fun shout(s: &String): String = \"unused\"\n",
+    );
+    unchanged("a file is created beside the imported one");
+    fs::remove_file(workspace.root.join("app/draft.prism")).unwrap();
+    unchanged("the draft is deleted");
+}
+
+/// compilation-and-abi: "An import line is the dependency". A file depends on what its import
+/// lines name, whether or not it uses a name of it: adding the line checks the file again, and
+/// so does a change of the imported file's ABI; a body edit of the imported file does not.
+#[test]
+fn an_import_line_is_the_dependency() {
+    let main = |imports: &str| {
+        format!(
+            "package app\nimport /lib/text\nimport /prism/core\n{}fun main() {{ println(shout(\"a\")) }}\n",
+            imports
+        )
+    };
+    let workspace = Workspace::new(
+        "import_line",
+        &[("lib/text.prism", TEXT), ("app/main.prism", &main(""))],
     );
     workspace.write(
         "app/draft.prism",
-        "package app\npackage fun draft(): Int = \"still not an int\" + 1\n",
+        "package app\npublic fun extra(): Int = 1\n",
     );
     assert_eq!(
         workspace.explain("app/main.prism"),
-        lines(&["reused app/main.prism"])
+        lines(&["checked lib/text.prism", "checked app/main.prism"])
     );
-    // A change of its declarations that the program does not mention changes none either.
-    workspace.write(
-        "app/draft.prism",
-        "package app\npackage fun draft(): Int = 0\npackage fun more(): Int = 1\n",
-    );
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["reused app/main.prism"])
-    );
-}
-
-/// package-resolution: "A file is reached through a name": the file that declares a mentioned
-/// name is listed, and the package's other file is not.
-#[test]
-fn a_file_is_reached_through_a_name() {
-    let workspace = Workspace::new(
-        "reached",
-        &[
-            (
-                "app/main.prism",
-                "package app\nfun main(): Int = button()\n",
-            ),
-            (
-                "app/widgets.prism",
-                "package app\npackage fun button(): Int = 1\n",
-            ),
-            (
-                "app/extra.prism",
-                "package app\npackage fun unused(): Int = 2\n",
-            ),
-        ],
-    );
-    assert_eq!(
-        workspace.explain("app/main.prism"),
-        lines(&["checked app/widgets.prism", "checked app/main.prism"])
-    );
-}
-
-/// compilation-and-abi: "Hiding a reached type re-checks its users": a file that reads a field
-/// of a type it reaches through another file's function depends on that type's visibility,
-/// which the ABI hash of the file giving the value covers.
-#[test]
-fn hiding_a_reached_type_re_checks_its_users() {
-    let models = "package shop\npublic struct Order { val price: Int }\n";
-    let workspace = Workspace::new(
-        "hidden-type",
-        &[
-            ("shop/models.prism", models),
-            (
-                "shop/api.prism",
-                "package shop\npublic fun first(): Order = Order(1)\n",
-            ),
-            (
-                "app/main.prism",
-                "package app\nimport shop.first\nfun f(): Int = first().price\n",
-            ),
-        ],
-    );
+    // The import line makes the draft a file of the program.
+    workspace.write("app/main.prism", &main("import draft\n"));
     assert_eq!(
         workspace.explain("app/main.prism"),
         lines(&[
-            "checked shop/models.prism",
-            "checked shop/api.prism",
+            "checked app/draft.prism",
+            "reused lib/text.prism",
             "checked app/main.prism"
         ])
     );
-    let hash = |file: &str| {
-        let output = workspace.run(&["abi", file]);
-        assert_success(&output);
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find(|line| line.starts_with("ABI Hash: "))
-            .expect("the hash line")
-            .to_string()
-    };
-    let before = hash("shop/api.prism");
-    // Hiding a field re-checks the users too, and changes no other file's source.
+    // A body edit of the imported file re-checks it alone.
     workspace.write(
-        "shop/models.prism",
-        "package shop\npublic struct Order { private val price: Int }\n",
+        "app/draft.prism",
+        "package app\npublic fun extra(): Int = 1 + 1\n",
     );
-    assert_ne!(before, hash("shop/api.prism"));
-    workspace.write(
-        "shop/models.prism",
-        &models.replace("public struct", "package struct"),
-    );
-    assert_ne!(before, hash("shop/api.prism"));
-    let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("error[E4006]"), "{}", stderr);
-    assert!(stderr.contains("app/main.prism"), "{}", stderr);
-    assert!(stderr.contains("price"), "{}", stderr);
-    // Made public again, the first entries are reused: the keys are those of the first check.
-    workspace.write("shop/models.prism", models);
     assert_eq!(
         workspace.explain("app/main.prism"),
         lines(&[
-            "reused shop/models.prism",
-            "reused shop/api.prism",
+            "checked app/draft.prism",
+            "reused lib/text.prism",
             "reused app/main.prism"
         ])
+    );
+    // A change of its signature re-checks its importer, which calls nothing of it.
+    workspace.write(
+        "app/draft.prism",
+        "package app\npublic fun extra(n: Int): Int = n\n",
+    );
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&[
+            "checked app/draft.prism",
+            "reused lib/text.prism",
+            "checked app/main.prism"
+        ])
+    );
+    // Without the line, the draft is no file of the program again.
+    workspace.write("app/main.prism", &main(""));
+    assert_eq!(
+        workspace.explain("app/main.prism"),
+        lines(&["reused lib/text.prism", "reused app/main.prism"])
     );
 }
 
 /// build-cache: "An unchanged program reads one entry per file": a file's unit entry holds its
-/// summary with its code, so the second start of a program reads one entry for each file, one
-/// for each instance and the library's index entry, and no check entry.
+/// summary with its code, so the second start of a program reads one entry for each file and
+/// one for each instance, and no check entry.
 #[test]
 fn an_unchanged_program_reads_one_entry_per_file() {
     let workspace = Workspace::new(
@@ -2598,19 +2369,15 @@ fn an_unchanged_program_reads_one_entry_per_file() {
         &[
             (
                 "app/main.prism",
-                "package app\n\nimport lib.*\n\nfun main() { println(listOf(label()).size) }\n",
+                "package app\n\nimport /lib/text\nimport /prism/collections\nimport /prism/core\n\nfun main() { println(listOf(label()).size) }\n",
             ),
             (
                 "lib/text.prism",
                 "package lib\n\npublic fun label(): Int = 1\n",
             ),
-            // Outlined only, and large enough for its package to have an index entry.
             (
                 "lib/unused.prism",
-                &format!(
-                    "package lib\n\npublic fun unused(): Int = 2\n// {}\n",
-                    "x".repeat(8 * 1024)
-                ),
+                "package lib\n\npublic fun unused(): Int = 2\n",
             ),
         ],
     );
@@ -2634,228 +2401,22 @@ fn an_unchanged_program_reads_one_entry_per_file() {
     assert_eq!(second.compiled_functions, 0);
     assert_eq!(written, 0, "a warm start writes nothing");
     assert!(second.files.len() >= 4 && !second.instances.is_empty());
-    // One entry per file and per instance, the index of the package `lib`, whose second file
-    // is only outlined, and the library's index.
+    assert!(
+        second
+            .files
+            .iter()
+            .all(|file| !file.0.ends_with("unused.prism")),
+        "{:?}",
+        second.files
+    );
+    // One entry per file and per instance.
     assert_eq!(
         reads as usize,
-        second.files.len() + second.instances.len() + 2,
+        second.files.len() + second.instances.len(),
         "{:?} {:?}",
         second.files,
         second.instances
     );
-}
-
-/// compilation-and-abi: "Edits to the files of a package re-check the files whose names
-/// moved": a sequence of edits to the files of a package, each followed by a check that says
-/// what it re-checked and a run that says which declaration the program reached. A stale key
-/// would show as a file reused that should have been checked, and as the output of old code.
-#[test]
-fn edits_to_the_files_of_a_package_re_check_the_files_whose_names_moved() {
-    let workspace = Workspace::new(
-        "package_edits",
-        &[
-            (
-                "shop/models.prism",
-                "package shop\n\npublic struct Order { val price: Int }\n\
-                 public fun first(): Order = Order(5)\n\
-                 public fun Order.describe(): String = \"order\"\n",
-            ),
-            ("app/a.prism", "package app\n\npackage fun label(): Int = 1\n"),
-            ("app/b.prism", "package app\n\npackage fun other(): Int = 0\n"),
-            (
-                "app/user.prism",
-                "package app\n\nimport shop.*\n\npackage fun show(): String = first().describe()\n",
-            ),
-            (
-                "app/main.prism",
-                "package app\n\nfun main() {\n    println(label())\n    println(show().length)\n}\n",
-            ),
-        ],
-    );
-    // What the next check re-checks, sorted, and what the program then prints.
-    let step = |what: &str| {
-        let mut checked: Vec<String> = workspace
-            .explain("app/main.prism")
-            .into_iter()
-            .filter_map(|line| line.strip_prefix("checked ").map(str::to_string))
-            .collect();
-        checked.sort();
-        let output = workspace.run(&["run", "app/main.prism"]);
-        assert_success(&output);
-        let printed = String::from_utf8_lossy(&output.stdout).to_string();
-        (checked, printed, what.to_string())
-    };
-    let expect =
-        |(checked, printed, what): (Vec<String>, String, String), files: &[&str], output: &str| {
-            assert_eq!(checked, lines(files), "{}", what);
-            assert_eq!(printed, output, "{}", what);
-        };
-    expect(
-        step("the first check"),
-        &[
-            "app/a.prism",
-            "app/main.prism",
-            "app/user.prism",
-            "shop/models.prism",
-        ],
-        "1\n5\n",
-    );
-
-    // A declaration moves between two files of the package.
-    workspace.write(
-        "app/a.prism",
-        "package app\n\npackage fun unused(): Int = 1\n",
-    );
-    workspace.write(
-        "app/b.prism",
-        "package app\n\npackage fun other(): Int = 0\npackage fun label(): Int = 11\n",
-    );
-    expect(
-        step("label moved from a to b"),
-        &["app/b.prism", "app/main.prism"],
-        "11\n5\n",
-    );
-
-    // A file the program only outlines gains, renames and loses a declaration nothing mentions.
-    for (what, extra) in [
-        ("added", "package fun extra(): Int = 2\n"),
-        ("renamed", "package fun renamed(): Int = 2\n"),
-        ("removed", ""),
-    ] {
-        workspace.write(
-            "app/a.prism",
-            &format!("package app\n\npackage fun unused(): Int = 1\n{}", extra),
-        );
-        expect(step(what), &[], "11\n5\n");
-    }
-
-    // It declares an extension that another file calls on a value whose type it never names:
-    // the package's comes before the star import's.
-    workspace.write(
-        "app/a.prism",
-        "package app\n\nimport shop.Order\n\npackage fun unused(): Int = 1\n\
-         package fun Order.describe(): String = \"mine\"\n",
-    );
-    expect(
-        step("an extension in the package"),
-        &["app/a.prism", "app/user.prism"],
-        "11\n4\n",
-    );
-    // Private, it is the file's alone: the verdicts of before are found again.
-    workspace.write(
-        "app/a.prism",
-        "package app\n\nimport shop.Order\n\npackage fun unused(): Int = 1\n\
-         fun Order.describe(): String = \"mine\"\n",
-    );
-    expect(step("the extension made private"), &[], "11\n5\n");
-
-    // A file is created declaring a name the default imports gave, then deleted.
-    workspace.write(
-        "app/c.prism",
-        "package app\n\npackage fun println(n: Int) {\n    print(n + 100)\n    print(\"\\n\")\n}\n",
-    );
-    expect(
-        step("println declared in the package"),
-        &["app/c.prism", "app/main.prism"],
-        "111\n105\n",
-    );
-    fs::remove_file(workspace.root.join("app/c.prism")).unwrap();
-    expect(step("the file deleted"), &[], "11\n5\n");
-}
-
-// --- Package indexes (packages-and-imports, D5)
-
-/// A workspace whose entry file's package has 50 other files, none of whose names it mentions.
-fn wide_package(name: &str) -> Workspace {
-    let mut files: Vec<(String, String)> = (0..50)
-        .map(|i| {
-            (
-                format!("app/other{:02}.prism", i),
-                format!("package app\npackage fun other{}(): Int = {}\n", i, i),
-            )
-        })
-        .collect();
-    files.push((
-        "app/main.prism".to_string(),
-        "package app\nfun main() {}\n".to_string(),
-    ));
-    let files: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(path, source)| (path.as_str(), source.as_str()))
-        .collect();
-    Workspace::new(name, &files)
-}
-
-/// Builds the dependency graph of `app/main.prism` of `workspace` as a new process does, with
-/// `cache` for its outlines: the number of files it outlined from their tokens, and the number
-/// of packages whose outlines it took from an index entry.
-fn outlined(workspace: &Workspace, cache: &prism_cli::cache::BuildCache) -> (usize, usize) {
-    let entry = workspace.root.join("app/main.prism");
-    let mut store = prism_resolver::SourceStore::new();
-    prism_resolver::DependencyGraph::from_entries_cached(
-        &[&entry],
-        &mut store,
-        prism_library::Library::bundled(),
-        Some(cache),
-    )
-    .unwrap_or_else(|error| panic!("{:?}", error));
-    (store.outlines(), store.index_reads())
-}
-
-/// build-cache: "A warm package index" and "An edited file misses its package's index entry":
-/// the outlines of a package's files are kept in one entry, found by the files' names and
-/// contents, so the second build lexes no file for its outline, and an edit of one file makes
-/// the next build outline the package again and write a new entry. `--explain-cache` lists
-/// neither the outlined files nor the entry. "The library's index is recorded once per
-/// compiler": the first build with a cache also records the outlines of the bundled library's
-/// files, in one entry that no later build writes again.
-#[test]
-fn a_warm_package_index() {
-    let workspace = wide_package("warm_index");
-    // Builds in this process, with a cache of their own.
-    let cache = prism_cli::cache::BuildCache::open(
-        workspace.cache.join("in-process"),
-        prism_abi::ContentHash::of(b"a compiler"),
-    );
-    assert_eq!(outlined(&workspace, &cache), (50, 0));
-    assert_eq!(
-        cache.writes(),
-        2,
-        "one index entry for the package, one for the bundled library"
-    );
-    assert_eq!(outlined(&workspace, &cache), (0, 1));
-    assert_eq!(cache.writes(), 2, "a warm build writes nothing");
-
-    // The same through the command line.
-    let first = workspace.run(&["check", "app/main.prism"]);
-    assert_success(&first);
-    // The library's own entry was written when the workspace warmed its cache up.
-    assert_eq!(workspace.entries_of_kind("index").len(), 1);
-    let entries = workspace.entries();
-    let second = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
-    assert_success(&second);
-    assert_eq!(report(&second), report(&first));
-    assert_eq!(explanation(&second), lines(&["reused app/main.prism"]));
-    assert_eq!(
-        workspace.entries(),
-        entries,
-        "the warm check writes no entry"
-    );
-
-    // An edit of a body of one of the fifty.
-    workspace.write(
-        "app/other07.prism",
-        "package app\npackage fun other7(): Int = 7 + 0\n",
-    );
-    assert_eq!(outlined(&workspace, &cache), (50, 0));
-    assert_eq!(cache.writes(), 3, "a new index entry for the package");
-    assert_eq!(outlined(&workspace, &cache), (0, 1));
-    let third = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
-    assert_success(&third);
-    assert_eq!(report(&third), report(&first));
-    // No file's key changed: the edited file is outlined, never checked.
-    assert_eq!(explanation(&third), lines(&["reused app/main.prism"]));
-    assert_eq!(workspace.entries_of_kind("index").len(), 2);
 }
 
 /// The files of the class scenarios of `compilation-and-abi`: a library exporting a class, and

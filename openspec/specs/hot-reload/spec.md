@@ -23,10 +23,6 @@ A change of a file that the program neither reached nor outlined, nor awaits as 
 - **WHEN** a Rust test of the watch session runs `main.prism`, which imports `helper.prism`, then edits `main.prism` to drop the import, then changes `helper.prism` on disk so that `value` divides by zero, and then edits `main.prism` to import it again
 - **THEN** the last run of `main` stops with `panic: division by zero` in `helper.prism`
 
-#### Scenario: A sibling that starts declaring a mentioned name reloads
-- **WHEN** `lib/text.prism` declares `public fun label(): Int = 1`, `app/main.prism` declares `package app`, `import lib.*` and `fun main() { println(label()) }`, and it runs under `after exit: edit app/names.prism app/names.prism.v2`, where `app/names.prism.v2` declares `package app` and `package fun label(): Int = 2` and `app/names.prism` did not exist
-- **THEN** stdout is `1` and `2`, one per line, and stderr holds `watch: running main again` after the reload of `app/names.prism` and `app/main.prism`
-
 ### Requirement: Session Status Lines
 The program's output MUST go to stdout, and the session's status lines to stderr, each starting with `reload:` or `watch:`. An applied reload MUST print `reload: applied <files>`. `<files>` lists the files whose code units the reload defines, compiled or loaded from the build cache, relative to the workspace root, in topological order, separated by `, `. When the reload defines instance units, the list MUST be followed by ` (<n> instance)` or ` (<n> instances)`.
 
@@ -207,14 +203,6 @@ Without an edit script, the session MUST detect changes from the platform's file
 #### Scenario: An atomic save is seen
 - **WHEN** an editor saves `main.prism` by writing `main.prism.tmp` and renaming it to `main.prism` while the program runs
 - **THEN** the session reloads the program once
-
-#### Scenario: A file created in a referenced package is seen
-- **WHEN** a new `.prism` file is created in the directory of a package the running program references, declaring nothing the program mentions, and is then saved again declaring a function the program's star import had been giving it from another package
-- **THEN** the session outlines the file at its creation without reloading, and reloads the program at the second save
-
-#### Scenario: The package of an unresolved import is awaited
-- **WHEN** a Rust test of the watch session starts an entry that declares `import extra.bonus` in a workspace with no directory `extra`, which fails with `E1010`, then creates `extra/bonus.prism` declaring `package extra` and `public fun bonus(): Int = 1`; and the entry then also imports `extra.more`, which no file of the package declares, and `extra/more.prism` is created declaring it
-- **THEN** the session runs `main` after each creation, the entry not being saved again: the directory the package would be, then a source file created in the package's directory, are changes it awaits
 
 ### Requirement: A Removed Workspace Root Ends the Session
 Without an edit script, when the workspace root of the program, or the entry file's directory before any graph was built, no longer exists, removed or renamed away, the session MUST print `watch: the workspace root <path> was removed; the session ends`, with the absolute path, and exit with status 1, ending a program that still runs. It MUST not report the program's files as missing first.

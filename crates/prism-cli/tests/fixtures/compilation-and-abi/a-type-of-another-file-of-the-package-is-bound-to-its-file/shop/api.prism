@@ -1,4 +1,6 @@
 // expect: ok
 package shop
 
+import models
+
 public fun first(): Order = Order(1)

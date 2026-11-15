@@ -739,7 +739,6 @@ impl TypeChecker {
                 property: false,
                 context: None,
                 is_operator: f.is_operator,
-                alias_of: None,
             },
         );
     }
@@ -782,7 +781,6 @@ impl TypeChecker {
                 property: true,
                 context: None,
                 is_operator: false,
-                alias_of: None,
             },
         );
     }
@@ -1160,7 +1158,6 @@ impl TypeChecker {
             property,
             context: context.clone(),
             is_operator: f.is_operator,
-            alias_of: None,
         };
         let module = self.module_path.clone();
         let duplicate = self

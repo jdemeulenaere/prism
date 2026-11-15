@@ -875,18 +875,6 @@ pub struct AbiTypeDefinition {
     pub keeper: bool,
     /// The index of the struct's field annotated `@Embedded` (D7 of `library-state`).
     pub embedded: Option<usize>,
-    /// The visibility the type is declared with, which says whether a file that reads the
-    /// definition may use the type's fields and variants or only lay its values out (D7 of
-    /// `packages-and-imports`). The ABI hash covers it; the definition's own hash, which
-    /// keys instances, does not, since it changes no layout.
-    pub visibility: Visibility,
-    /// The declared visibility of each field of a struct, `public` for an unmarked one, in
-    /// declaration order; empty for an enum. Covered as `visibility` is.
-    pub field_visibilities: Vec<Visibility>,
-    /// Whether the defining file is one of the bundled library, the origin an `internal` type
-    /// is visible in. The driver sets it from the file's origin; the module path determines
-    /// it, so no hash covers it.
-    pub in_library: bool,
 }
 
 impl AbiTypeDefinition {
@@ -916,26 +904,6 @@ impl AbiTypeDefinition {
         let mut hasher = DeterministicHasher::new();
         self.hash_into(&mut hasher);
         hasher.finish()
-    }
-
-    /// The package of the defining file, with dots: its module path without its last segment,
-    /// since a file's directory is its package. Empty for a file of the root package.
-    pub fn package(&self) -> String {
-        match self.module.rsplit_once('/') {
-            Some((directory, _)) => directory.replace('/', "."),
-            None => String::new(),
-        }
-    }
-
-    /// Feeds what the definition says of visibility into `hasher`: what the ABI hash covers
-    /// besides [`Self::hash`], so that hiding a type or a field re-checks the files that reach
-    /// it and changes no layout, slot contract or type fingerprint.
-    fn hash_visibility_into(&self, hasher: &mut DeterministicHasher) {
-        hasher.write_str(self.visibility.as_str());
-        hasher.write_u64(self.field_visibilities.len() as u64);
-        for visibility in &self.field_visibilities {
-            hasher.write_str(visibility.as_str());
-        }
     }
 
     /// The defining module and name of every struct and enum its fields or payloads mention.
@@ -1006,36 +974,17 @@ fn hash_hooks(drop_hook: bool, clone_hook: bool, hasher: &mut DeterministicHashe
     }
 }
 
-/// The binder of a file's type names, as Phase 1 binds every signature type and as the type
-/// checker resolves a type name (D3 of `packages-and-imports`): a name one of the file's package
-/// imports brings is asked of `bind_import` first, which gives the imported type when the
-/// import names one; then the file's own structs and enums (private ones included), bound to
-/// `module`; then `bind_import` for every other name. The two phases must agree: a signature
-/// bound to the file's own `Point` whose body builds the imported one would give other files a
-/// value of one type under the layout of another.
+/// The binder of a file's own type names: its own structs and enums (private ones included)
+/// first, bound to `module`, then `bind_import`, as Phase 1 binds every signature type.
 fn own_binder<'a>(
     file: &'a SourceFile,
     module: &'a str,
     bind_import: &'a NameBinder<'a>,
 ) -> impl Fn(&str) -> Option<(NominalHeader, String)> + 'a {
     let own_types = declared_types(file, false);
-    let imported: std::collections::HashSet<&str> = file
-        .imports
-        .iter()
-        .filter_map(|import| import.imported_name())
-        .map(|(_, _, visible)| visible)
-        .collect();
-    move |name: &str| {
-        let own = || {
-            own_types
-                .get(name)
-                .map(|header| (header.clone(), module.to_string()))
-        };
-        if imported.contains(name) {
-            bind_import(name).or_else(own)
-        } else {
-            own().or_else(|| bind_import(name))
-        }
+    move |name: &str| match own_types.get(name) {
+        Some(header) => Some((header.clone(), module.to_string())),
+        None => bind_import(name),
     }
 }
 
@@ -1076,13 +1025,6 @@ pub fn type_definitions(
             clone_hook: false,
             keeper: false,
             embedded: None,
-            visibility: if exported.contains(class.qualified_name.as_str()) {
-                class.visibility
-            } else {
-                Visibility::Private
-            },
-            field_visibilities: Vec::new(),
-            in_library: false,
         })
         .collect::<Vec<_>>();
     file.declarations
@@ -1100,13 +1042,6 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(s.name.as_str()),
                 keeper: s.is_keeper(),
                 embedded: s.fields.iter().position(|field| field.is_embedded()),
-                visibility: s.visibility,
-                field_visibilities: s
-                    .fields
-                    .iter()
-                    .map(|field| field.visibility.unwrap_or(Visibility::Public))
-                    .collect(),
-                in_library: false,
             }),
             Declaration::Enum(e) => Some(AbiTypeDefinition {
                 module: module.to_string(),
@@ -1120,9 +1055,6 @@ pub fn type_definitions(
                 clone_hook: hooks.clone.contains(e.name.as_str()),
                 keeper: false,
                 embedded: None,
-                visibility: e.visibility,
-                field_visibilities: Vec::new(),
-                in_library: false,
             }),
             _ => None,
         })
@@ -1329,20 +1261,6 @@ fn reachable_definitions(
     found
 }
 
-/// The positions of an ABI's symbols by name, built the first time a name is looked up
-/// ([`FileAbi::symbols_named`]). It is derived from the symbols, so it takes no part in
-/// comparing two ABIs.
-#[derive(Debug, Clone, Default)]
-pub struct SymbolNames(std::sync::OnceLock<HashMap<String, Vec<u32>>>);
-
-impl PartialEq for SymbolNames {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for SymbolNames {}
-
 /// The exported ABI boundary of a Prism source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileAbi {
@@ -1357,8 +1275,6 @@ pub struct FileAbi {
     pub in_library: bool,
     /// All exported (`public`, `internal` and `package`) symbols.
     pub symbols: Vec<ExportedSymbol>,
-    /// The symbols' positions by name ([`FileAbi::symbols_named`]).
-    pub names: SymbolNames,
     /// The definitions of the structs and enums reachable from the symbols, other than the
     /// file's own exported ones, sorted by module and name (D2 of `codegen-aggregates`).
     pub type_definitions: Vec<AbiTypeDefinition>,
@@ -1683,32 +1599,9 @@ impl FileAbi {
             module: module.to_string(),
             in_library,
             symbols,
-            names: SymbolNames::default(),
             type_definitions,
             abi_hash,
         })
-    }
-
-    /// The symbols declared under `name`, in the ABI's order: a function and the extensions
-    /// named like it, a struct and its companion value. One hash lookup, after an index of the
-    /// symbols built once per ABI, so that a file that takes a few names of a large ABI does
-    /// not walk it (D7 of `packages-and-imports`).
-    pub fn symbols_named<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a ExportedSymbol> {
-        let names = self.names.0.get_or_init(|| {
-            let mut names: HashMap<String, Vec<u32>> = HashMap::new();
-            for (position, symbol) in self.symbols.iter().enumerate() {
-                names
-                    .entry(symbol.name().to_string())
-                    .or_default()
-                    .push(position as u32);
-            }
-            names
-        });
-        names
-            .get(name)
-            .into_iter()
-            .flatten()
-            .map(|position| &self.symbols[*position as usize])
     }
 
     /// The ABI hash of `symbols` and `definitions`: every symbol in order, then every reachable
@@ -1737,7 +1630,6 @@ impl FileAbi {
         hasher.write_u64(definitions.len() as u64);
         for definition in definitions {
             definition.hash_into(&mut hasher);
-            definition.hash_visibility_into(&mut hasher);
         }
         hasher.finish()
     }

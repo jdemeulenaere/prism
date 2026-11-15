@@ -1035,6 +1035,9 @@ impl TypeChecker {
         let wrap = |ty: Type| if is_nullable { ty.nullable() } else { ty };
 
         let peeled_ty = peel_indirection(base_ty).clone();
+        if self.reject_unimported_members(&peeled_ty, span) {
+            return (Type::Error, None);
+        }
         match &peeled_ty {
             // A property of a class: its declared type, inferred first when its declaration
             // leaves it to its initializer (D11 and D14 of `classes`).

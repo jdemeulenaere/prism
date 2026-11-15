@@ -1,5 +1,0 @@
-package app
-
-package enum Color : Copy { Red, Green }
-
-package fun pick(): Color = Color.Green

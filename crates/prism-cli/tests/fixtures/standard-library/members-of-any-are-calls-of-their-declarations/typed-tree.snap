@@ -5,11 +5,11 @@ fun main::f(x: &Any): Int @2:1
     call builtin length: Int @2:23
       receiver: borrow (receiver): &String @2:23
         temporary: String @2:23
-          call kotlin/Primitives::Any.toString: String @2:23
+          call prism/core::Any.toString: String @2:23
             receiver: borrow (receiver): &Any @2:23
               deref: Any @2:23
                 local %0 x: &Any @2:23
-    call kotlin/Primitives::Any.hashCode: Int @2:45
+    call prism/core::Any.hashCode: Int @2:45
       receiver: borrow (receiver): &Any @2:45
         deref: Any @2:45
           local %0 x: &Any @2:45

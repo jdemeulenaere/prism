@@ -262,7 +262,6 @@ impl TypeChecker {
             property,
             context: None,
             is_operator: declaration.is_operator,
-            alias_of: None,
         }
     }
 
@@ -701,8 +700,15 @@ impl TypeChecker {
         in_library: bool,
         class: &prism_abi::AbiClass,
     ) {
-        if self.classes.contains_key(id) {
-            return;
+        // A class first reached through a signature is known for its contents alone
+        // (`Visibility::Private`); the import of its file then gives its members.
+        if let Some(known) = self.classes.get(id) {
+            if known.own
+                || known.visibility != Visibility::Private
+                || visibility == Visibility::Private
+            {
+                return;
+            }
         }
         let (fields, record) = crate::types::class_contents_from_abi(class);
         self.types.insert_marker(id.clone(), None, Vec::new());
@@ -786,7 +792,6 @@ impl TypeChecker {
                 property,
                 context: None,
                 is_operator,
-                alias_of: None,
             };
             for constructor in &class.constructors {
                 info.constructors.push(Constructor {

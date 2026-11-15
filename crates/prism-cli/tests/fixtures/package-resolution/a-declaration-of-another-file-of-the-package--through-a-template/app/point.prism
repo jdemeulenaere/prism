@@ -1,9 +1,0 @@
-package app
-
-import /prism/core
-
-package struct Point : Copy { val x: Int }
-
-package fun Point.toString(): String = "(" + x.toString() + ")"
-
-package fun start(): Point = Point(4)

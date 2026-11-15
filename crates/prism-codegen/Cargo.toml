@@ -28,7 +28,7 @@ cranelift-native = "=0.136.2"
 
 [dev-dependencies]
 prism-parser = { path = "../prism-parser" }
-# The bundled library's sources, which the tests' front end lists beside their own.
+# The bundled library's sources, for tests that compile library modules.
 prism-library = { path = "../prism-library" }
 prism-typechecker = { path = "../prism-typechecker", features = ["test-support"] }
 prism-borrowck = { path = "../prism-borrowck" }

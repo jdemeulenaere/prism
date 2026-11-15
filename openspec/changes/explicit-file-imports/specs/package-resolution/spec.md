@@ -45,7 +45,7 @@ The resolver MUST deterministically discover the workspace root by comparing the
 - **THEN** the graph holds two workspace files, `app/main.prism` as its directory lists it and `app/helper.prism`: the entry is the file its importer names, not a second copy of it
 
 ### Requirement: Import Resolution and Workspace Anchoring
-The resolver MUST resolve imports into concrete, verified `.prism` files on disk, strictly distinguishing between sibling and root-anchored imports. A root-anchored import of two or more segments whose first segment is `prism` MUST instead resolve to the bundled library file of that path, whatever the workspace root holds (see "The Reserved Root Package"). Import paths MUST consist of identifier segments only; the parser rejects `.` and `..` segments before resolution.
+The resolver MUST resolve imports into concrete, verified `.prism` files on disk, strictly distinguishing between sibling and root-anchored imports. A root-anchored import of two or more segments whose first segment is `prism` MUST instead resolve to the bundled library file of that path, whatever the workspace root holds (see "The Reserved Root Package"). Import paths MUST consist of identifier segments only; the parser rejects `.` and `..` segments, and a path that is neither form (`syntax`, "Import Declarations"), before resolution.
 
 #### Scenario: Root-anchored import with leading slash
 - **WHEN** a source file declares `import /core/fmt`
@@ -68,12 +68,12 @@ The resolver MUST resolve imports into concrete, verified `.prism` files on disk
 - **THEN** parsing MUST fail with a syntax error (`E2001`) whose message says import paths cannot contain `.` or `..` and suggests a root-anchored import
 
 #### Scenario: Invalid import path rejected by resolution
-- **WHEN** a file imports itself, or a sibling import has more than one segment (`import doo.util`)
+- **WHEN** a file imports itself by a root-anchored or a sibling import
 - **THEN** resolution MUST reject the import with `InvalidImportPath` (`E1006`)
 
 #### Scenario: A dotted import names the import to write
-- **WHEN** a file declares `import shop.models.Order`, as a Kotlin file would
-- **THEN** resolution rejects it with `InvalidImportPath` (`E1006`), whose help says that an import names a file, written `import /shop/models` from the root or `import models` beside the importing file
+- **WHEN** a file declares `import shop.models.Order`, as a Kotlin file would, or `import shop.models.first`
+- **THEN** parsing fails with a syntax error (`E2001`) at the first dot, whose message says that an import names a file, written `import /shop/models` from the root or `import models` beside the importing file, and `/shop/models/first` or `first` for the second
 
 #### Scenario: A directory is not imported
 - **WHEN** a file declares `import /prism/compose/material3`, a directory of the bundled library, or `import /shop` where the workspace holds the directory `shop` and no `shop.prism`

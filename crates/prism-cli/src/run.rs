@@ -19,8 +19,8 @@ use crate::plan::{
 };
 use crate::workspace::{
     assert_workspace_boundary, elaborate_and_summarize, elaborate_file, explain_cache,
-    extract_abis, file_check_key, instance_errors, module_path, program_graph, source_of,
-    validate_entry_file, CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
+    extract_abis, file_check_key, instance_errors, module_path, source_of, validate_entry_file,
+    CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
 };
 use prism_abi::ContentHash;
 use prism_codegen::{
@@ -166,9 +166,8 @@ impl RunOptions {
 /// The time each stage of `prism run` took.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Timings {
-    /// The part of the front end spent resolving the program: reading and parsing its files,
-    /// outlining and indexing the packages it references, and looking up the names it
-    /// mentions (D5 and D6 of `packages-and-imports`).
+    /// The part of the front end spent resolving the program: reading and parsing its files
+    /// and following their imports.
     pub resolve: Duration,
     /// Resolution, parsing, Phase 1 and Phase 2 of every file, or reading its cached verdict
     /// and code.
@@ -621,7 +620,7 @@ pub(crate) fn build_program(
     };
     let composable_functions = files
         .iter()
-        .filter(|file| !crate::library_index::is_library_module(&file.module))
+        .filter(|file| !file.module.starts_with("prism/"))
         .flat_map(|file| file.summary.composable_functions.iter().cloned())
         .collect();
     Ok(Build {
@@ -686,7 +685,7 @@ pub fn compile_program_with(
 ) -> Result<CompiledProgram, WorkspaceError> {
     let start = Instant::now();
     validate_entry_file(entry)?;
-    let graph = program_graph(&[entry], &options.library, options.cache.as_ref())?;
+    let graph = DependencyGraph::from_entries_with_library(&[entry], &options.library)?;
     assert_workspace_boundary(&graph)?;
     let entry_path = entry_in_graph(&graph, entry)?;
     let graph_time = start.elapsed();
@@ -1185,15 +1184,15 @@ mod tests {
         assert_eq!(warm.compiled_functions, 0, "a warm run compiles nothing");
         assert_eq!(warm.plan, before.plan);
         let before = before.plan.unwrap();
-        // The two files' units, and those of the four files that took over `/prism/core`,
-        // which the entry imports by its former path (D13 of `packages-and-imports`).
+        // The two files' units, and the member module's (D3 of `standard-library`, D2 of
+        // `explicit-library`, D3 of `core-library-in-prism`).
         let workspace_units = before
             .units
             .iter()
-            .filter(|unit| !crate::library_index::is_library_module(&unit.module))
+            .filter(|unit| !unit.module.starts_with("prism/"))
             .count();
         assert_eq!(workspace_units, 2);
-        assert_eq!(before.units.len(), 6);
+        assert_eq!(before.units.len(), 3);
         assert_eq!(before.instances.len(), 2);
         assert!(before.changed_since(&before).is_empty());
 

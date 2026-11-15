@@ -1,5 +1,0 @@
-package shop
-
-public struct Order { var price: Int }
-
-public enum Kind : Copy { Retail, Bulk(Int) }

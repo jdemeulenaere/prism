@@ -1,0 +1,9 @@
+// expect: E4001
+// run: 1
+package app
+
+import /prism/core
+
+fun main() {
+    println(label())
+}

@@ -1,5 +1,4 @@
 // expect: ok
-import androidx.compose.ui.unit.dp
+import /prism/collections
 
 fun f(xs: &List<Int>): Bool = xs.any { x -> x > 2 }
-fun g(n: Int): Int = n.dp.value

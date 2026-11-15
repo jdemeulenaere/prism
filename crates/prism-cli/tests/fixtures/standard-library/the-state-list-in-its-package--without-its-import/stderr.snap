@@ -1,5 +1,0 @@
-error[E4001]: unresolved type 'SnapshotStateList'
-  --> main.prism:5:16
-    5 | fun count(xs: &SnapshotStateList<Int>): Int = xs.size
-      |                ^
-   = help: 'SnapshotStateList' is declared in 'androidx.compose.runtime.snapshots': add 'import androidx.compose.runtime.snapshots.SnapshotStateList'

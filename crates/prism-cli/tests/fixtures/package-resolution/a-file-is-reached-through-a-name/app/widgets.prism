@@ -1,3 +1,0 @@
-package app
-
-package fun button(): Int = 1

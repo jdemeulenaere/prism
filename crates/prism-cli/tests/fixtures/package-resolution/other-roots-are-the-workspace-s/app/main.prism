@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package app
+
+import /androidx/compose/names
+import /kotlin/text
+import /prism/core
+
+fun main() {
+    println(shout() + column())
+}

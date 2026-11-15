@@ -1,5 +1,0 @@
-package lib
-
-public fun shout(s: &String): String = s.clone()
-
-public fun whisper(s: &String): String = s.clone()

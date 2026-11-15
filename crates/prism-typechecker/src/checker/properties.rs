@@ -52,7 +52,8 @@ impl TypeChecker {
                 .insert(base as *const Expr as usize, (base_id, true, writable));
             return None;
         };
-        if !self.check_visibility(&setter.symbol, span)
+        if self.reject_unimported_members(&reached, span)
+            || !self.check_visibility(&setter.symbol, span)
             || !self.check_setter_visibility(&reached, member, span)
         {
             let error = self.error_node(vec![base_id], span);

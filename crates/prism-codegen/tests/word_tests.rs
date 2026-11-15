@@ -436,10 +436,10 @@ unsafe extern "C" fn record_visit(context: *mut u8, reference: *mut u8) {
 fn tracing_visits_words_that_are_references() {
     let _lock = prism_runtime::test_lock();
     start(true);
-    // The library's member files and collections: `listOf` is a generic function of the
+    // The library's member module and collections: `listOf` is a generic function of the
     // library, whose instance the program compiles from the library module's MIR.
-    let mut listed = test_support::bundled(prism_library::MEMBER_FILES);
-    listed.extend(test_support::bundled_module("prism/collections"));
+    let mut listed = test_support::bundled(prism_library::MEMBER_MODULES);
+    listed.extend(test_support::bundled(&["prism/collections"]));
     listed.push((
         "main",
         "import /prism/collections\n\

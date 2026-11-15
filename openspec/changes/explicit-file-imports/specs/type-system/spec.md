@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Ambiguous Imported Names Rejected at Use
-When two imported modules export the same name and a file uses that name (as a value, callee or type), the type checker MUST reject the use with an ambiguity error (`E4012`) that names both modules. Importing both modules without using the name MUST be accepted. A top-level declaration that has the same name as an imported symbol MUST be accepted and MUST shadow the import: every use of the name in the file resolves to the local declaration, and no ambiguity is reported for it.
+When two imported modules export the same name and a file uses that name as a value or a type, or calls it with arguments that a function of each accepts with equal parameter types, the type checker MUST reject the use with `E4012`, naming both modules. Importing both modules without using the name MUST be accepted. A top-level declaration of the file with the name of an imported symbol MUST be accepted and tried first.
 
 #### Scenario: Using a name exported by two imports
-- **WHEN** `a/lib` exports `public fun helper(x: Int): Int`, `b/lib` exports `public fun helper(x: String): Int`, and a file importing both calls `helper("s")`
-- **THEN** the type checker emits `E4012` naming `a/lib` and `b/lib`, and no other error for the call
+- **WHEN** `a/lib` exports `public fun helper(x: Int): Int`, `b/lib` exports `public fun helper(x: String): Int`, and a file importing both calls `helper("s")`; and when `b/lib` exports `public fun helper(x: Int): Int` instead and the file calls `helper(1)`
+- **THEN** the first call resolves to `b/lib`'s `helper`, the only one that accepts a `String`, and for the second the type checker emits `E4012` naming `a/lib` and `b/lib`, and no other error for the call
 
 #### Scenario: Unused colliding names accepted
 - **WHEN** the same two modules are imported and `helper` is never referenced
@@ -16,8 +16,8 @@ When two imported modules export the same name and a file uses that name (as a v
 - **THEN** the type checker emits `E4012` for the annotation
 
 #### Scenario: Local declaration colliding with an import
-- **WHEN** a file imports `a/lib`, which exports `public fun helper(x: Int): Int`, declares its own `fun helper(x: String): Int`, and calls `helper("s")`
-- **THEN** the file typechecks successfully, and the call resolves to the local `helper`
+- **WHEN** a file imports `a/lib`, which exports `public fun helper(x: Int): Int`, declares its own `fun helper(x: String): Int`, and calls `helper("s")` and `helper(1)`
+- **THEN** the file typechecks successfully: the first call resolves to the local `helper`, and the second, which the local one does not accept, to `a/lib`'s
 
 #### Scenario: Local declaration resolving an ambiguity
 - **WHEN** a file imports both `a/lib` and `b/lib`, which each export `helper`, declares its own `helper`, and uses it

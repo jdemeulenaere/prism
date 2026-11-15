@@ -1,5 +1,5 @@
-// expect: ok
-// run: 0
+// expect: E4001
+// run: 1
 fun main() {
     val s = 42.toString()
     println(s.length)

@@ -3,13 +3,11 @@ error[E4002]: operator '+' cannot be applied to 'Vector2' and 'Vector2'
    11 |     val v = make() + make()
       |             ^
    = help: 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares 'plus', or declare 'operator fun Vector2.plus(other: Vector2)'
-   = help: 'plus' is declared in 'geometry': add 'import geometry.plus'
 error[E4002]: 'Vector2' cannot be indexed
   --> app/main.prism:12:13
    12 |     val x = make()[0]
       |             ^
    = help: 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares 'get', or declare 'operator fun Vector2.get(index: Int): &E', returning a borrow of the element 'E' or the element itself
-   = help: 'get' is declared in 'geometry': add 'import geometry.get'
 error[E4004]: type 'Vector2' cannot be called as a function; 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares 'invoke'
   --> app/main.prism:13:13
    13 |     val y = make()()
@@ -25,4 +23,3 @@ error[E4002]: operator '+=' cannot be applied to 'Vector2' and 'Vector2'
    16 |     t += make()
       |     ^
    = help: 'Vector2' is defined in module 'geometry/vector', which this file does not import: add 'import /geometry/vector' if it declares 'plus', or declare 'operator fun Vector2.plus(other: Vector2): Vector2'
-   = help: 'plus' is declared in 'geometry': add 'import geometry.plus'

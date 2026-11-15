@@ -1,0 +1,8 @@
+// expect: E4001
+// run: 1
+package app
+
+fun main() {
+    val value = label()
+    println(value)
+}

@@ -44,10 +44,6 @@ pub(crate) struct Extension {
     /// Whether the extension is declared `operator`, so operator syntax may call it (D1 of
     /// `operator-conventions`).
     pub(crate) is_operator: bool,
-    /// The name the extension is declared under, when an aliased import gives it another one
-    /// in this file (`import a.b.shout as yell`): its path is the declared one (D2 of
-    /// `packages-and-imports`). `None` for every other extension.
-    pub(crate) alias_of: Option<String>,
 }
 
 /// The extensions of one receiver type constructor and name in one layer (the file's own, the
@@ -136,9 +132,8 @@ impl ExtensionsOfName {
 }
 
 impl Extension {
-    /// The extension's declaration path, when it is called or read under the name `name`.
+    /// The extension's declaration path.
     pub(super) fn path(&self, name: &str) -> DeclarationPath {
-        let name = self.alias_of.as_deref().unwrap_or(name);
         let name = operator_declarations::extension_name(
             name.trim_end_matches(operator_declarations::MUTABLE_ACCESSOR_SUFFIX),
             self.mode,
@@ -158,14 +153,6 @@ impl Extension {
             self.is_operator,
         )
     }
-}
-
-/// Whether `a` and `b`, extensions one module gives for one receiver and name, are one
-/// declaration: of one context, both properties or neither, with equal parameter types.
-fn same_extension(a: &Extension, b: &Extension) -> bool {
-    a.context == b.context
-        && a.property == b.property
-        && (a.property || a.symbol.same_parameter_types(&b.symbol))
 }
 
 /// What extensions are keyed by: the type constructor of their receiver, without type arguments
@@ -236,17 +223,16 @@ pub(super) enum ContextSource {
 }
 
 impl TypeChecker {
-    /// The extension named `name` on receiver type `receiver` visible in this file: the one of
-    /// the first layer of [`Self::extension_layer`] that declares one, the file's own
-    /// shadowing those of its package and of its star, path and default imports.
+    /// The extension named `name` on receiver type `receiver` visible in this file: its own one,
+    /// which shadows imported ones, else the single import exporting one.
     /// Within the first of these layers that declares an extension of the key, the one whose
     /// context is a candidate of the current context is chosen, else the one without a context
     /// (D8 of `receiver-lambdas`).
     pub(super) fn find_extension(&self, receiver: &Type, name: &str) -> ExtensionLookup {
         let key = (ReceiverKey::of(receiver), name.to_string());
         match self.extension_layer(&key) {
-            // Several extensions of the receiver and name: in this layer, or over several,
-            // which is asked of the set only when some name is declared in several layers,
+            // Several extensions of the receiver and name: in this layer, or over both,
+            // which is asked of the set only when some name is declared in both layers,
             // so that a file whose extensions are declared once pays no lookup for it.
             Some((extensions, _))
                 if (extensions.count() > 1 || self.extensions_over_layers)
@@ -260,9 +246,9 @@ impl TypeChecker {
     }
 
     /// The lookup of a receiver and name that several extensions are declared for, over
-    /// every layer and context: the one the call's context leaves, if it leaves one, else
-    /// that the call's arguments choose (D8 and D9 of `overloads`). The first layer decides
-    /// a missing context, as for any name.
+    /// both layers and every context: the one the call's context leaves, if it leaves one,
+    /// else that the call's arguments choose (D8 and D9 of `overloads`). The first layer
+    /// decides a missing context, as for any name.
     fn overloaded_lookup(&self, key: &(ReceiverKey, String)) -> ExtensionLookup {
         // A property is read by name alone, and a missing context is the first layer's to
         // report: that layer decides, as for any name.
@@ -285,8 +271,7 @@ impl TypeChecker {
     /// The extensions of `key` that a call in the current context may mean, layer by layer
     /// in the order names resolve (D8 and D9 of `overloads`): each with its level, its
     /// module and whether it is the file's own. A layer that has none for the call's context
-    /// ends the list, and a declaration that several layers give (a file reached by its path
-    /// and as a default import) is listed once, at its first.
+    /// ends the list.
     pub(super) fn extension_candidates(
         &self,
         key: &(ReceiverKey, String),
@@ -297,68 +282,33 @@ impl TypeChecker {
             if chosen.is_empty() {
                 break;
             }
-            // Only an earlier layer can have given a declaration of this one already: the
-            // extensions of one layer are compared with none of their own.
-            let earlier = found.len();
-            for (module, extension) in chosen {
-                let given = found[..earlier].iter().any(|(_, giving, declared, _)| {
-                    giving == module && same_extension(declared, extension)
-                });
-                if !given {
-                    found.push((level, module.as_str(), extension, own));
-                }
-            }
+            found.extend(
+                chosen
+                    .iter()
+                    .map(|(module, extension)| (level, module.as_str(), extension, own)),
+            );
         }
         found
     }
 
-    /// Whether another layer than `level` already gives the extension `extension` of
-    /// `module` for `key`: it is then no second extension of the name.
-    pub(super) fn imported_elsewhere(
-        &self,
-        level: usize,
-        module: &str,
-        key: &(ReceiverKey, String),
-        extension: &Extension,
-    ) -> bool {
-        self.imported_extensions
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != level)
-            .filter_map(|(_, layer)| layer.get(key))
-            .any(|extensions| {
-                extensions
-                    .of_context(&extension.context)
-                    .iter()
-                    .any(|(declaring, declared)| {
-                        declaring == module && same_extension(declared, extension)
-                    })
-            })
-    }
-
     /// The layers that declare an extension of `key`, in the order names resolve, each with
-    /// its level (`scope::Callable::level`) and whether it is the file's own.
+    /// its level (`scope::Callable::level`) and whether it is the file's own: the file, then
+    /// the files it imports.
     pub(super) fn extension_layers(
         &self,
         key: &(ReceiverKey, String),
     ) -> Vec<(u8, &ExtensionsOfName, bool)> {
-        let (explicit, others) = self.imported_extensions.split_at(1);
         let mut layers = Vec::new();
-        layers.extend(
-            explicit[0]
-                .get(key)
-                .map(|extensions| (0, extensions, false)),
-        );
         layers.extend(
             self.own_extensions
                 .get(key)
                 .map(|extensions| (crate::scope::OWN_LEVEL, extensions, true)),
         );
-        layers.extend(others.iter().enumerate().filter_map(|(index, level)| {
-            level
+        layers.extend(
+            self.imported_extensions
                 .get(key)
-                .map(|extensions| (index as u8 + 2, extensions, false))
-        }));
+                .map(|extensions| (crate::scope::IMPORT_LEVEL, extensions, false)),
+        );
         layers
     }
 
@@ -382,6 +332,17 @@ impl TypeChecker {
         }
     }
 
+    /// Whether an extension, a member, a field of a struct or a member of a class is named
+    /// `name`: among what this file declares and imports, or among the members of the
+    /// built-in types, which the program's checkers share.
+    pub(super) fn is_receiver_name(&self, name: &str) -> bool {
+        self.receiver_names.contains(name)
+            || self
+                .member_scope
+                .as_ref()
+                .is_some_and(|members| members.declares(name))
+    }
+
     /// Records the names of the fields of the struct `definition`.
     pub(super) fn note_field_names(&mut self, definition: &crate::types::TypeDef) {
         if let crate::types::TypeDef::Struct { fields, .. } = definition {
@@ -392,20 +353,13 @@ impl TypeChecker {
     }
 
     /// The first layer that declares an extension of `key`, and whether it is the file's own:
-    /// the file's package imports of the name, the file itself, then its package, its star
-    /// and path imports and the default imports (D3 of `packages-and-imports`). One hash
-    /// lookup per layer.
+    /// the file itself, which shadows, then the files it imports. One hash lookup per layer.
     fn extension_layer(&self, key: &(ReceiverKey, String)) -> Option<(&ExtensionsOfName, bool)> {
-        let (explicit, others) = self.imported_extensions.split_at(1);
-        if let Some(extensions) = explicit[0].get(key) {
-            return Some((extensions, false));
-        }
         if let Some(extensions) = self.own_extensions.get(key) {
             return Some((extensions, true));
         }
-        others
-            .iter()
-            .find_map(|level| level.get(key))
+        self.imported_extensions
+            .get(key)
             .map(|extensions| (extensions, false))
     }
 
@@ -587,13 +541,16 @@ impl TypeChecker {
     /// it, and a call calls the value read (D6 of `core-library-in-prism`).
     pub(super) fn names_extension_property(&self, reached: &Type, member: &str) -> bool {
         let key = (ReceiverKey::of(reached), member.to_string());
-        self.extension_layer(&key).is_some_and(|(extensions, _)| {
-            extensions
-                .by_context
-                .values()
-                .flatten()
-                .any(|(_, extension)| extension.property)
-        })
+        self.own_extensions
+            .get(&key)
+            .or_else(|| self.imported_extensions.get(&key))
+            .is_some_and(|extensions| {
+                extensions
+                    .by_context
+                    .values()
+                    .flatten()
+                    .any(|(_, extension)| extension.property)
+            })
     }
 
     /// Whether an extension named `name` is visible on the type behind `ty`, at any layer of

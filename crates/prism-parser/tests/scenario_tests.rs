@@ -2942,71 +2942,73 @@ fn const_on_another_declaration_rejected() {
     );
 }
 
-/// syntax: "The import forms" (D2 of `packages-and-imports`).
+/// syntax: "The import forms": a root-anchored import and a sibling import, each naming a file.
 #[test]
 fn the_import_forms() {
-    let file = parse(
-        "import a.b.C\nimport a.b.*\nimport a.b.C as D\nimport /a/b\nimport b\nfun main() {}",
-    );
-    let path = |segments: &[&str]| segments.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let forms: Vec<(ImportKind, Vec<String>)> = file
+    let file = parse("import /a/b\nimport b\nfun main() {}");
+    let forms: Vec<(bool, Vec<String>)> = file
         .imports
         .iter()
-        .map(|import| (import.kind.clone(), import.path.clone()))
+        .map(|import| (import.is_root, import.path.clone()))
         .collect();
     assert_eq!(
         forms,
         vec![
-            (ImportKind::Package { alias: None }, path(&["a", "b", "C"])),
-            (ImportKind::Star, path(&["a", "b"])),
-            (
-                ImportKind::Package {
-                    alias: Some("D".to_string())
-                },
-                path(&["a", "b", "C"])
-            ),
-            (ImportKind::Root, path(&["a", "b"])),
-            (ImportKind::Sibling, path(&["b"])),
+            (true, vec!["a".to_string(), "b".to_string()]),
+            (false, vec!["b".to_string()]),
         ]
     );
-    // A package import names a package and a name; an alias is the name the file sees.
-    let (package, name, visible) = file.imports[2].imported_name().expect("a package import");
-    assert_eq!((package, name, visible), (&path(&["a", "b"])[..], "C", "D"));
-    assert_eq!(file.imports[0].imported_name().map(|n| n.2), Some("C"));
-    assert!(file.imports[3].imported_name().is_none() && file.imports[3].names_file());
-    // Each prints as it is written, in canonical spacing.
     let printed: Vec<String> = file.imports.iter().map(ImportDecl::path_string).collect();
-    assert_eq!(printed, ["a.b.C", "a.b.*", "a.b.C as D", "/a/b", "b"]);
-    // Spaces around the separators change nothing, and a one-segment package may be starred.
-    let spaced = parse("import a . b . *\nimport  a.b.C  as  D\nimport a.*\nfun main() {}");
-    assert_eq!(spaced.imports[0].path_string(), "a.b.*");
-    assert_eq!(spaced.imports[1].path_string(), "a.b.C as D");
-    assert_eq!(spaced.imports[2].kind, ImportKind::Star);
+    assert_eq!(printed, ["/a/b", "b"]);
 }
 
-/// syntax: "Malformed imports rejected".
+/// syntax: "Malformed imports rejected": an import names one file, so a star import and an
+/// alias are syntax errors, each with a message that says so.
 #[test]
 fn malformed_imports_rejected() {
-    for source in [
-        "import /a.b",
-        "import a/b",
-        "import a.*.b",
-        "import a.b.* as c",
-        "import a.b as",
-        "import a.b as\nfun f() {}",
-        "import b as c",
-        "import /a/b as c",
-        "import a.b.**",
-        "import *",
-        "import a.b.",
+    for source in ["import a.b.*", "import *", "import /a/b.*"] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains("an import names one file"),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+    for source in ["import a.b.C as D", "import /a/b as c", "import b as c"] {
+        let error = parse_source(source).expect_err(source);
+        assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains("an import takes no alias"),
+            "{}: {}",
+            source,
+            error.message
+        );
+    }
+    // A path that is neither form names the imports to write: the file before a name that
+    // starts with a capital, a declaration by Kotlin's convention.
+    for (source, root, sibling) in [
+        ("import a.b.C", "'import /a/b'", "'import b'"),
+        ("import a.b.c", "'import /a/b/c'", "'import c'"),
+        ("import /a.b", "'import /a/b'", "'import b'"),
+        ("import a/b", "'import /a/b'", "'import b'"),
     ] {
         let error = parse_source(source).expect_err(source);
         assert_eq!(error.code, "E2001", "{}", source);
+        assert!(
+            error.message.contains("an import names a file")
+                && error.message.contains(root)
+                && error.message.contains(sibling),
+            "{}: {}",
+            source,
+            error.message
+        );
     }
 }
 
-/// syntax: "The word as stays an identifier": it is a word of the import grammar only, and
-/// only on the line of its import.
+/// syntax: "The word as stays an identifier": only an `as` on an import's own line is the
+/// alias an import does not take.
 #[test]
 fn the_word_as_stays_an_identifier() {
     let file = parse("fun f(as: Int): Int = as + 1");
@@ -3014,12 +3016,12 @@ fn the_word_as_stays_an_identifier() {
         panic!("a function");
     };
     assert_eq!(function.params[0].name, "as");
-    let file = parse("import a.b.C\nval as: Int = 1");
-    assert_eq!(file.imports[0].kind, ImportKind::Package { alias: None });
+    let file = parse("import /a/b\nval as: Int = 1");
+    assert_eq!(file.imports.len(), 1);
     assert_eq!(file.declarations.len(), 1);
 }
 
-/// syntax: "Internal declarations and fields" (D14 of `packages-and-imports`).
+/// syntax: "Internal declarations and fields".
 #[test]
 fn internal_declarations_and_fields() {
     let file = parse(
@@ -3388,9 +3390,4 @@ fn a_negation_of_a_value_named_is() {
     ));
     let returned = block_stmts("fun h(is: Boolean): Boolean { return !is }");
     assert_eq!(returned.len(), 1);
-    // The file's mentions hold the name, which resolving an imported `is` needs.
-    let source = "fun f(): Boolean = !is\n";
-    let outlined = prism_parser::parse_source_with_outline(source).expect("it parses");
-    assert!(outlined.mentions.contains(&"is".to_string()));
-    assert!(outlined.mentions.contains(&"not".to_string()));
 }

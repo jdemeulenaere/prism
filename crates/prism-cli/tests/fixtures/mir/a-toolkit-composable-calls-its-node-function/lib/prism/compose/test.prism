@@ -1,6 +1,6 @@
 package prism.compose
 
-import /prism/compose/ui
+import ui
 
 public compose fun T(text: &String): Unit {
     LeafNode(4) { node -> }

@@ -1,18 +1,16 @@
 //! Tests of lowering and linking that compile real source through the front end and call the
 //! compiled functions from Rust through their slots.
 
-use crate::test_support::{bundled, bundled_module, lower_files, lower_source};
+use crate::test_support::{lower_files, lower_source};
 use crate::{check_file, Program};
 use prism_mir::MirFile;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The program of `files`, with the library's member files beside them, since every file may
-/// call their members written in Prism (D3 of `core-library-in-prism`).
+/// The program of `files`, with the member module `/prism/core` beside them, since every file
+/// may call its members written in Prism (D3 of `core-library-in-prism`).
 fn compile_files(mut files: Vec<MirFile>) -> Program {
-    for member in member_mir().iter().rev() {
-        if !files.iter().any(|file| file.module == member.module) {
-            files.insert(0, member.clone());
-        }
+    if !files.iter().any(|file| file.module == "prism/core") {
+        files.insert(0, core_mir().clone());
     }
     for file in &files {
         if let Err(errors) = check_file(file) {
@@ -22,39 +20,43 @@ fn compile_files(mut files: Vec<MirFile>) -> Program {
     Program::compile(&files).unwrap_or_else(|error| panic!("{}", error))
 }
 
-/// The composed MIR of the bundled member files, lowered once per process.
-fn member_mir() -> &'static [MirFile] {
-    static MEMBERS: std::sync::OnceLock<Vec<MirFile>> = std::sync::OnceLock::new();
-    MEMBERS.get_or_init(|| lower_files(&bundled(prism_library::MEMBER_FILES)))
-}
-
-/// `files` after the library files `library`, for [`lower_files`].
-fn with_library<'a>(
-    library: Vec<(&'static str, &'static str)>,
-    files: &[(&'a str, &'a str)],
-) -> Vec<(&'a str, &'a str)> {
-    library.into_iter().chain(files.iter().copied()).collect()
+/// The composed MIR of the bundled `/prism/core`, lowered once per process.
+fn core_mir() -> &'static MirFile {
+    static CORE: std::sync::OnceLock<MirFile> = std::sync::OnceLock::new();
+    CORE.get_or_init(|| {
+        lower_files(&[(
+            "prism/core",
+            include_str!("../../../library/prism/core.prism"),
+        )])
+        .remove(0)
+    })
 }
 
 fn compile(source: &str) -> Program {
     // `listOf` is a generic function of the library (D10 of `vararg`): the program compiles its
-    // instances from the library file's MIR.
+    // instances from the library module's MIR.
     if source.contains("listOf") {
-        return compile_files(lower_files(&with_library(
-            bundled_module("prism/collections"),
-            &[("main", source)],
-        )));
+        return compile_files(lower_files(&[
+            (
+                "prism/collections",
+                include_str!("../../../library/prism/collections.prism"),
+            ),
+            ("main", source),
+        ]));
     }
     compile_files(vec![lower_source(source)])
 }
 
-/// The program of `source` with the files of the compose runtime (D6 and D7 of
+/// The program of `source` with the compose runtime module (D6 and D7 of
 /// `compose-library-in-prism`).
 fn compile_with_compose_runtime(source: &str) -> Program {
-    compile_files(lower_files(&with_library(
-        bundled_module("prism/compose/runtime"),
-        &[("main", source)],
-    )))
+    compile_files(lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        ("main", source),
+    ]))
 }
 
 /// The compiled function `symbol` of `program`, as a function pointer of type `F`.
@@ -1202,16 +1204,18 @@ fn comparing_handler_ids() {
         public fun same(a: HandlerId, b: HandlerId): Bool = a == b\n\
         public struct Pair : Copy { val h: HandlerId }\n\
         public fun pairs(a: Pair, b: Pair): Bool = a == b\n";
-    // The whole library, whose toolkit files use each other, then the test's file.
-    let library: Vec<&'static str> = prism_library::MODULES
-        .iter()
-        .map(|(path, _)| *path)
-        .collect();
-    let files = lower_files(&with_library(
-        bundled(&library),
-        &[("prism/compose/test", source)],
-    ));
-    let dump = crate::dump::dump_file(files.last().unwrap()).expect("it lowers");
+    let files = lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        (
+            "prism/compose/ui",
+            include_str!("../../../library/prism/compose/ui.prism"),
+        ),
+        ("prism/compose/test", source),
+    ]);
+    let dump = crate::dump::dump_file(&files[2]).expect("it lowers");
     for function in ["prism/compose/test::same", "prism/compose/test::pairs"] {
         let ir = function_ir(&dump, function);
         assert!(ir.contains("icmp eq"), "{}", ir);
@@ -1429,17 +1433,19 @@ fn the_record_matches_the_runtimes() {
 fn the_record_of_a_remembered_value() {
     use prism_runtime::TypeDescriptor;
     use std::mem::offset_of;
-    let file = lower_files(&with_library(
-        bundled_module("prism/compose/runtime"),
-        &[(
+    let file = lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        (
             "main",
             "import /prism/compose/runtime\n\
              struct Point : Copy { val x: Int }\n\
              compose fun P(n: Int) { val p = remember { Point(n) } }\n",
-        )],
-    ))
-    .pop()
-    .unwrap();
+        ),
+    ])
+    .remove(1);
     let artifact = unit_artifact(&file);
     let point = emitted_descriptor(&artifact, "main#type(main::Point)").expect("a descriptor");
     assert_eq!((point.record.size, point.record.alignment), (8, 8));
@@ -1469,18 +1475,20 @@ fn the_record_of_a_remembered_value() {
 fn one_record_per_type_with_the_union_of_its_entries() {
     use prism_runtime::TypeDescriptor;
     use std::mem::offset_of;
-    let file = lower_files(&with_library(
-        bundled_module("prism/compose/runtime"),
-        &[(
+    let file = lower_files(&[
+        (
+            "prism/compose/runtime",
+            include_str!("../../../library/prism/compose/runtime.prism"),
+        ),
+        (
             "main",
             "import /prism/compose/runtime\n\
              struct Label { val text: String }\n\
              fun share(): Rc<Label> = Rc(Label(\"a\"))\n\
              compose fun P(n: Int) { val l = remember { Label(\"b\") } }\n",
-        )],
-    ))
-    .pop()
-    .unwrap();
+        ),
+    ])
+    .remove(1);
     let artifact = unit_artifact(&file);
     let records = artifact
         .data

@@ -341,10 +341,6 @@ The formatter MUST put exactly one blank line after the package declaration and 
 - **WHEN** running `prism fmt main.prism` on a file that starts with a byte order mark (U+FEFF) followed by `val x = 1\n`
 - **THEN** the file then contains `val x = 1\n` without the mark and the command prints `main.prism`
 
-#### Scenario: Package imports printed
-- **WHEN** formatting `package app\nimport  a.b.C  as  D\nimport a . b . *\nfun main() {}`
-- **THEN** the result is `package app\n\nimport a.b.*\nimport a.b.C as D\n\nfun main() {}\n`: a package import keeps its dots, its `.*` and its alias, with single spaces around `as`
-
 ### Requirement: Comment Placement
 The formatter MUST keep every line and block comment. A comment on its own line MUST stay on its own line, before the item (declaration, member, statement, branch, argument or parameter) that follows it, at that item's indentation. A comment after an item on the item's last line MUST stay at the end of that line, after one space. A comment before a closing brace or parenthesis MUST stay on its own line before it.
 
@@ -501,10 +497,6 @@ The formatter MUST print a file's imports sorted by the text printed after `impo
 #### Scenario: Imports with comments among them are kept in order
 - **WHEN** formatting `import widgets\n// The core.\nimport /prism/core\nfun main() {}`
 - **THEN** the result is `import widgets\n// The core.\nimport /prism/core\n\nfun main() {}\n`
-
-#### Scenario: Imports of every form sorted
-- **WHEN** formatting `import widgets\nimport androidx.compose.runtime.remember\nimport /lib/text\nimport androidx.compose.runtime.*\nfun main() {}`
-- **THEN** the result is `import /lib/text\nimport androidx.compose.runtime.*\nimport androidx.compose.runtime.remember\nimport widgets\n\nfun main() {}\n`
 
 ### Requirement: Imports Are One Block
 The imports of a file MUST be printed as one block: no blank line between two imports, whatever the input has, unless a comment lies between the first and the last import, which keeps the written blank lines with the written order. The order of "Imports Are Sorted" is the ASCII order of the path text. The formatter MUST keep every import: it resolves no name, so it cannot tell an unused one.

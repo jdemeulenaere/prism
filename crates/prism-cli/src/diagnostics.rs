@@ -93,20 +93,31 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
         ResolveError::LibraryImportNotFound {
             import_path,
             reason,
+            files,
         } => {
             out.push_str(&format!("error[{}]: imported module not found\n", code));
             out.push_str(&format!(
                 "   = note: cannot resolve import '{}': {}\n",
                 import_path, reason
             ));
+            // A directory of the library: the files to choose from, each as its import.
+            if !files.is_empty() {
+                let imports: Vec<String> = files
+                    .iter()
+                    .map(|file| format!("'import {}'", file))
+                    .collect();
+                out.push_str(&format!(
+                    "   = help: import the file that declares what you use: {}\n",
+                    imports.join(", ")
+                ));
+            }
         }
         ResolveError::ReservedPackage { file, package } => {
             out.push_str(&format!("error[{}]: reserved package\n", code));
             out.push_str(&format!("  --> {}:1:1\n", display_path(file)));
-            let root = package.split('.').next().unwrap_or(package);
             out.push_str(&format!(
-                "   = note: the package '{}' is reserved: the root package '{}' names the bundled library\n",
-                package, root
+                "   = note: the package '{}' is reserved: the root package 'prism' names the bundled library\n",
+                package
             ));
         }
         ResolveError::PackageHeterogeneity {
@@ -120,9 +131,8 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
                 code
             ));
             out.push_str(&format!("  --> {}:1:1\n", display_path(file)));
-            // A file without a package declaration beside the files of a package is the
-            // likely case since a directory is a package: say so rather than quote an empty
-            // name.
+            // A file without a package declaration is said to declare none, rather than
+            // quoting an empty name.
             let named = |package: &str| match package.is_empty() {
                 true => "no package".to_string(),
                 false => format!("package '{}'", package),
@@ -170,46 +180,6 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
             out.push_str(&format!("error[{}]: invalid import path\n", code));
             out.push_str(&format!(
                 "   = note: import path '{}' is invalid: {}\n",
-                import_path, reason
-            ));
-        }
-        ResolveError::ConflictingPackageDeclarations {
-            name,
-            package,
-            extension_of,
-            first,
-            second,
-        } => {
-            out.push_str(&format!(
-                "error[{}]: a name declared by two files of a package\n",
-                code
-            ));
-            out.push_str(&format!("  --> {}:1:1\n", display_path(second)));
-            out.push_str(&format!(
-                "   = note: '{}' and '{}', files of {}, both declare {}\n",
-                display_path(first),
-                display_path(second),
-                prism_resolver::error::package_name(package),
-                prism_resolver::error::declared_name(name, extension_of.as_deref())
-            ));
-        }
-        ResolveError::UnresolvedImport {
-            file,
-            line,
-            column,
-            import_path,
-            reason,
-            ..
-        } => {
-            out.push_str(&format!("error[{}]: unresolved import\n", code));
-            out.push_str(&format!(
-                "  --> {}:{}:{}\n",
-                display_path(file),
-                line,
-                column
-            ));
-            out.push_str(&format!(
-                "   = note: cannot resolve import '{}': {}\n",
                 import_path, reason
             ));
         }
@@ -673,6 +643,12 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         TypeError::AmbiguousImport { .. } => {
             out.push_str("   = help: import only one of the modules that export this name\n");
         }
+        TypeError::MemberOfUnimportedType { module, .. } => {
+            out.push_str(&format!(
+                "   = help: add 'import /{}' to this file\n",
+                module
+            ));
+        }
         TypeError::CannotInferType { .. } => {
             out.push_str("   = help: add an explicit type annotation, or pass the closure where a function type is expected\n");
         }
@@ -933,21 +909,11 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         } => (field_name, import_suggestions),
         _ => return out,
     };
-    for suggestion in modules {
-        out.push_str(&match suggestion.rsplit_once('.') {
-            // A package import of the name (D15 of `packages-and-imports`).
-            Some((package, _)) => format!(
-                "   = help: '{}' is declared in '{}': add 'import {}'\n",
-                name, package, suggestion
-            ),
-            // A file of the root package, which only a root-anchored import names.
-            None => format!(
-                "   = help: '{}' is declared in '{}.prism': add 'import {}'\n",
-                name,
-                suggestion.trim_start_matches('/'),
-                suggestion
-            ),
-        });
+    for module in modules {
+        out.push_str(&format!(
+            "   = help: '{}' is declared by the library module '/{}': add 'import /{}'\n",
+            name, module, module
+        ));
     }
     out
 }

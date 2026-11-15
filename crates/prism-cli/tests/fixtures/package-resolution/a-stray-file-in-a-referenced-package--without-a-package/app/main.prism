@@ -1,5 +1,0 @@
-// expect: E1003
-// run: 1
-package app
-
-fun main() {}

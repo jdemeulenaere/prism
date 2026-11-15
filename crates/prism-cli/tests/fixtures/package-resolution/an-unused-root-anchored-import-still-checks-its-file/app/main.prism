@@ -1,6 +1,0 @@
-// expect: E4005
-package app
-
-import /lib/broken
-
-fun main(): Int = 1

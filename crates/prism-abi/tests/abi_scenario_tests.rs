@@ -1419,43 +1419,6 @@ fn constness_changes_the_abi_hash() {
     );
 }
 
-/// compilation-and-abi: "Definitions Record Their Type's Visibility": the visibility a reached
-/// type is declared with, and each of its fields', are in the definition and in the ABI hash of
-/// the file that reaches it, and in no layout: the definition's own hash, which keys instances
-/// and fingerprints, is the same whatever the visibility.
-#[test]
-fn definitions_record_their_type_s_visibility() {
-    let (_, public) = extract_geo(GEO_CORE, GEO_SHAPES);
-    let definition = &public.type_definitions[0];
-    assert_eq!(
-        (definition.name.as_str(), definition.package()),
-        ("Vec", "geo".to_string())
-    );
-    assert_eq!(definition.visibility, Visibility::Public);
-    assert_eq!(definition.field_visibilities, [Visibility::Public]);
-
-    for hidden in [
-        GEO_CORE.replace("public struct", "package struct"),
-        GEO_CORE.replace("public struct", "internal struct"),
-        GEO_CORE.replace("val x", "private val x"),
-        GEO_CORE.replace("val x", "internal val x"),
-    ] {
-        let (_, reaching) = extract_geo(&hidden, GEO_SHAPES);
-        let other = &reaching.type_definitions[0];
-        assert_ne!(
-            (other.visibility, &other.field_visibilities),
-            (definition.visibility, &definition.field_visibilities),
-            "{}",
-            hidden
-        );
-        assert_ne!(reaching.abi_hash, public.abi_hash, "{}", hidden);
-        assert_eq!(other.hash(), definition.hash(), "{}", hidden);
-    }
-    // A file of the root package has the empty package.
-    let root = parse_source("public struct Top { val n: Int }").unwrap();
-    assert_eq!(type_definitions(&root, "top", &no_imports)[0].package(), "");
-}
-
 // --- smart-casts
 
 /// The ABI of a file of the bundled library.
@@ -1625,7 +1588,9 @@ fn overloads_recorded_and_ordered() {
         public fun area(r: Double): Double = r\n";
     let abi = extract(first);
     let texts: Vec<String> = abi
-        .symbols_named("area")
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name() == "area")
         .filter_map(|symbol| symbol.declaration_text())
         .collect();
     assert_eq!(
@@ -1637,7 +1602,9 @@ fn overloads_recorded_and_ordered() {
     );
     assert_hash_equal(first, swapped, "reordering the overloads of a name");
     let swapped_texts: Vec<String> = extract(swapped)
-        .symbols_named("area")
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name() == "area")
         .filter_map(|symbol| symbol.declaration_text())
         .collect();
     assert_eq!(texts, swapped_texts);

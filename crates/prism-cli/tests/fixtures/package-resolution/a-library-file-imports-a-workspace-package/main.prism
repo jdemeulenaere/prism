@@ -1,5 +1,0 @@
-// expect: E1010
-// library: lib
-import /prism/test
-
-fun main() {}

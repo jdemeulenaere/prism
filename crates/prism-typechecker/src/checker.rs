@@ -175,16 +175,12 @@ pub struct TypeChecker {
     /// function with a context parameter (D7 of `receiver-lambdas`): the innermost receiver
     /// lambda's `this`, or the enclosing function's receiver and context parameter.
     context_candidates: Vec<ContextCandidate>,
-    /// The extension functions the file's scope brings, by level (D3 of
-    /// `packages-and-imports`), then by receiver type and name, with one candidate per
-    /// declaring module. The file's own extensions come after the first level, its package
-    /// imports, and before the others.
-    imported_extensions:
-        [HashMap<(ReceiverKey, String), ExtensionsOfName>; crate::scope::IMPORT_LEVELS],
+    /// Extension functions exported by direct imports, by receiver type and name, with one
+    /// candidate per exporting module.
+    imported_extensions: HashMap<(ReceiverKey, String), ExtensionsOfName>,
     /// The intrinsic extensions of the bundled library the file declares or imports, members of
-    /// their receiver types (D7 of `standard-library`), by receiver type and name, and the
-    /// extensions a member file declares on a built-in type, which the file was given because
-    /// it mentions their names (D13 of `packages-and-imports`).
+    /// their receiver types (D7 of `standard-library`), by receiver type and name. The members
+    /// of the built-in types every workspace file sees are in [`Self::member_scope`].
     members: HashMap<(ReceiverKey, String), Extension>,
     /// The plain intrinsic functions the file declares or imports, by defining module and name,
     /// with the built-in their calls lower to (D6 of `standard-library`).
@@ -209,6 +205,10 @@ pub struct TypeChecker {
     /// `++` or `--` while the compound assignment an increment or a decrement is checked as
     /// is being checked, for its messages (D10 of `kotlin-spellings`).
     increment_operator: Option<&'static str>,
+    /// The members of the built-in types the member modules declare, which every workspace
+    /// file sees without an import, consulted after the file's own and imported members (D2 of
+    /// `explicit-library`); `None` for a library file.
+    member_scope: Option<std::sync::Arc<crate::members::MemberScope>>,
     /// Module paths of the file's direct imports, whose ABIs this checker has ingested.
     direct_imports: HashSet<String>,
     /// Whether the file is one of the bundled library, the origin `internal` declarations are
@@ -216,15 +216,13 @@ pub struct TypeChecker {
     in_library: bool,
     /// The ingested modules that are files of the bundled library.
     library_modules: HashSet<String>,
-    /// Every struct and enum named by a signature or a definition of an ingested ABI, by bare
-    /// name. Those the file's scope does not give can be named in the help of an `E4001` (D7
-    /// of `packages-and-imports`).
+    /// Every struct and enum named by an ingested ABI, by bare name. Some are defined in modules
+    /// the file does not import, which can be named in an `E4014` hint.
     seen_nominals: HashMap<String, Vec<NominalId>>,
-    /// Every struct and enum whose fields and variants this file may use: those an ingested
-    /// ABI exports as a symbol, and those of the reachable definitions whose type the file can
-    /// see (D7 of `packages-and-imports`). Any other definition an ABI records (a private type
-    /// of a file, a `package` type of another package) is in the type table for layout only,
-    /// and its members stay hidden (D4 of `codegen-aggregates`).
+    /// Every struct and enum an ingested ABI exports as a symbol. A definition an ABI records
+    /// only because its exports reach the type (a private type of the import, or a type of a
+    /// module it imports) is in the type table for layout only, and its members stay hidden
+    /// (D4 of `codegen-aggregates`).
     exported_nominals: HashSet<NominalId>,
     /// The structs, the file's own and imported, with a field marked `private` or `package`:
     /// each field's effective visibility, the narrower of its own and its struct's, and the
@@ -352,7 +350,7 @@ impl TypeChecker {
             recursive_inference: HashSet::new(),
             own_extensions: HashMap::new(),
             context_candidates: Vec::new(),
-            imported_extensions: Default::default(),
+            imported_extensions: HashMap::new(),
             members: HashMap::new(),
             intrinsic_functions: HashMap::new(),
             externals: Vec::new(),
@@ -362,6 +360,7 @@ impl TypeChecker {
             observable_read: HashSet::new(),
             constants: HashSet::new(),
             increment_operator: None,
+            member_scope: None,
             direct_imports: HashSet::new(),
             in_library: false,
             library_modules: HashSet::new(),
@@ -408,20 +407,28 @@ impl TypeChecker {
         self
     }
 
-    /// The checker, given whole the library files that took over `/prism/core`,
-    /// `/prism/collections` and `/prism/compose/runtime`, the member files among them, as a
-    /// workspace file importing those modules by their paths sees them: for tests that build a
-    /// checker directly (D11 of `explicit-library`).
+    /// The checker, with the members of the built-in types in `members` in scope after the
+    /// file's own and imported members (D2 of `explicit-library`). Installing it copies a
+    /// pointer: no name, extension or type comes with it.
+    pub fn with_members(mut self, members: std::sync::Arc<crate::members::MemberScope>) -> Self {
+        self.member_scope = Some(members);
+        self
+    }
+
+    /// The checker, with the ABIs of `/prism/core`, `/prism/collections` and
+    /// `/prism/compose/runtime` ingested as direct imports and the member scope installed, as a
+    /// workspace file importing those modules sees them: for tests that build a checker
+    /// directly (D11 of `explicit-library`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_library_imports(mut self) -> Self {
         for abi in crate::members::test_library_imports() {
             self.ingest_file_abi(abi);
         }
-        self
+        self.with_members(crate::members::test_members())
     }
 
-    /// The members of the built-in types this checker was given.
-    #[cfg(test)]
+    /// The intrinsic extensions and properties this checker has ingested, which
+    /// [`crate::members::MemberScope`] keeps.
     pub(crate) fn into_members(self) -> HashMap<(ReceiverKey, String), Extension> {
         self.members
     }

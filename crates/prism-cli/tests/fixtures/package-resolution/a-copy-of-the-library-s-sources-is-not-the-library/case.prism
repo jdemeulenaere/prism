@@ -1,4 +1,4 @@
 // expect: E1008
-// entry: library/kotlin/io/Console.prism
-// The header of this case: its entry is a copy of the library's `library/kotlin/io/Console.prism`,
+// entry: library/prism/core.prism
+// The header of this case: its entry is a copy of the library's `library/prism/core.prism`,
 // which is not the library, since the library is only ever the embedded one.

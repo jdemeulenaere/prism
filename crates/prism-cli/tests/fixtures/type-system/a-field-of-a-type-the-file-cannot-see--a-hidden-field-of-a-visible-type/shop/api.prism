@@ -1,3 +1,5 @@
 package shop
 
+import models
+
 public fun last(): Receipt = fresh()

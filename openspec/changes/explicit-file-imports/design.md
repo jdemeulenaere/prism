@@ -12,6 +12,10 @@
 
 `classes` and `overloads` are being implemented on `main` at the same time, told to use only the original import syntax and to build on a file's direct imports; `numeric-tower` is proposed and edits every library file.
 
+## Reconciliation (2026-11-15, before applying)
+
+The packet was applied by its proposer the same day, on the `main` it was written against (`cb1a0f31`): no change had landed in between, every MODIFIED block was written from the main text of that commit, and `openspec validate explicit-file-imports --strict` is clean once the sixteen package scenarios of D11 are deleted from the main specs, which task 2.9 does in the first implementation commit. `classes` and `overloads` are reconciled at each rebase; what they brought is recorded under "Implementation notes".
+
 ## Goals / Non-Goals
 
 **Goals:** the original rule, exactly: a file's dependencies are its import lines; a file nothing imports is never read; a check key is content and direct imports' ABI hashes; the library in small files along Compose's sources, each imported explicitly; every source of the repository converted; the per-unit cost of a start measured and reduced where that is contained.
@@ -66,11 +70,11 @@ The sixteen commits of `packages-and-imports` and its review are reverted in rev
 
 `import /a/b` and `import b`, parsed as before (`ImportDecl { is_root, path }`). The original language had no alias, so there is none.
 
-- `import a.b.C` stays what it was, `E1006` from the resolver (a sibling import of more than one segment). Its help now says what to write: `import /a/b` from the root, or `import b` beside the importing file. A Kotlin developer types this form by habit, so the message is where the rule is taught.
+- `import a.b.C` is a syntax error (`E2001`) at its first dot, whose message says what to write: `import /a/b` from the root, or `import b` beside the importing file (the file is what comes before a last segment that starts with a capital, a declaration by Kotlin's convention). A Kotlin developer types this form by habit, so the message is where the rule is taught. Before `packages-and-imports` the parser read dots as slashes and the resolver answered `E1006` with no location; the grammar is now exactly the two forms, so `import /a.b` and `import a/b`, which were accepted or rejected by accident, are the same error, and `E1006` is left with a file that imports itself.
 - `import a.b.*` and `import x as y` are `E2001` with a message of their own (an import names one file; an import takes no alias) instead of "expected identifier".
 - A root-anchored import that names a directory is `E1002`, as any missing file. When the directory is one of the library's (`import /prism/compose/material3`, `import /prism/collections`: what every source wrote before the split), the help lists that directory's files as the imports to choose from.
 
-- *Rejected:* making dotted paths a syntax error (the original scenario gives `E1006`, and the resolver knows the importing file's directory for the help); accepting `import a.b.C` as a spelling of a file import (two spellings of one thing, and the last segment would name a declaration that the import does not select).
+- *Rejected:* keeping `E1006` for a dotted path, as the original scenario had it (no location, and `prism fmt` rewrote `import a.b.C` as `import a/b/C`, one invalid import into another, since it printed what the parser had read as a path); accepting `import a.b.C` as a spelling of a file import (two spellings of one thing, and the last segment would name a declaration that the import does not select).
 - *Compile time:* none; the help is built on the error path.
 
 ### D4. A file's inputs: its imports and the member files
@@ -193,6 +197,22 @@ Each source is converted by a script (`scripts/` is not kept: it is a one-off, d
 ### D11. Scenarios the main specs lose in place
 
 `openspec validate --strict` refuses a MODIFIED block that drops a scenario of the main requirement. Sixteen scenarios of `packages-and-imports` state package behaviour inside requirements this change modifies and cannot be restated under their titles. They are deleted from the main specs by the implementation commit that deletes their fixtures (six specs; the list is in task 2.9), as the diagnostics catalog is edited in place. Where a title still fits, the scenario is kept with the rule of files.
+
+## Implementation notes
+
+What the implementation decided beyond the decisions above, group by group.
+
+**Group 2 (the original rule).**
+
+- *The revert left sixteen failing tests, not hundreds.* No fixture had been converted to package imports, so the corpus still wrote the path forms: after the revert, what failed was the cache's format version spelled as a literal in tests, the catalog check for `E4014`, four fixtures of a requirement the archive had removed, and one snapshot. The fixtures other changes added since (`smart-casts`, `uniform-words`) used path imports throughout.
+- *One fixture came back from further away.* `package-resolution/unimported-sibling-files-ignored--broken-draft-is-never-read` had been deleted by `21e8b464`, a commit of `smart-casts` in the range where two implementers staged each other's hunks, so no revert restored it; it is restored from `8ac4fd58`.
+- *Dotted imports are a syntax error, not `E1006`* (D3, revised while applying): `prism fmt` printed `import a.b.C` as `import a/b/C`, which the corpus test of the formatter refuses, and the resolver's error had no location.
+- *A library test module writes `import /prism/compose/runtime`* where two cases wrote `import compose/runtime`, a relative path of two segments that only a library file could resolve and that the grammar no longer has.
+- *Destructuring a struct whose members are hidden is `E4006`.* `val (total) = last()` read the fields of a struct the file could not see, the one use of a value's fields that never names a field through the checked road: it was accepted for a `package` type of another package and, before this change, for a private type an import's export reaches. Both are closed (`type-system/a-field-of-a-type-the-file-cannot-see--destructured`, `compilation-and-abi/a-reachable-private-type-keeps-its-members-hidden--destructured`).
+- *An annotation naming a type the file may not use gives the error type*, as the review of `packages-and-imports` had it, so `E4007` at the annotation is not followed by an `E4006` for each use.
+- *The store counts what a build reads.* `SourceStore::reads` and `directories_read` serve "Files that nothing imports are not read"; the listings stay per build.
+- *The cache's format is version 8*, and the tests that spelled the version as a literal use the constant, as `packages-and-imports` had made them.
+- *`overloads` landed on `main` during this group*, built on the import levels. Rebased on it, the scope keeps its overload sets over one import layer (`OWN_LEVEL`, `IMPORT_LEVEL`), the extension tables two layers, and what existed only because a declaration could reach a file at two levels is deleted (`same_declaration`, `same_extension`, `imported_elsewhere`), as that packet's design had listed for this one. `abi_overloads` finds an ABI's overloaded exports in one pass per ingested ABI, the ABI's index of names being gone. The packet of `overloads` is reconciled in place: its delta of `package-resolution` is removed, "Ambiguous Imported Names Rejected at Use" is the same block in both deltas, and a "Baseline update" in its `design.md` says what changed under it.
 
 ## Risks / Trade-offs
 

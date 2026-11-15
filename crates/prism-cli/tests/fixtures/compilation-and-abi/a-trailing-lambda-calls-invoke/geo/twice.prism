@@ -1,9 +1,0 @@
-package geo
-
-package struct Twicer : Copy {
-    val k: Int
-}
-
-package operator fun Twicer.invoke(f: () -> Int): Int = f() * k
-
-package val twice: Twicer = Twicer(2)

@@ -1,4 +1,4 @@
 // expect: ok
-import androidx.compose.ui.unit.dp
+import /prism/collections
 
-fun f(n: Int): Int = n.dp.value
+fun f(xs: &List<Int>): Int = xs.sumOf { x -> x }

@@ -1,4 +1,0 @@
-module app/main
-package app
-fun app/main::main(): Int @4:1
-  call app/widgets::button: Int @4:19

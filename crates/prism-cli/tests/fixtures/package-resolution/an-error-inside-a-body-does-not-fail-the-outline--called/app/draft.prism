@@ -1,3 +1,0 @@
-package app
-
-package fun draft(): Int { return 1 + }

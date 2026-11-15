@@ -1,0 +1,353 @@
+// The compose runtime for application code, after Jetpack Compose's `androidx.compose.runtime`:
+// owned compositions, positional memoization with `remember`, keyed groups and restart scopes.
+// A file uses it after `import /prism/compose/runtime`. `remember`, `key`, `currentComposer` and
+// `keepForReaders` are intrinsics, which the compiler lowers to the compose runtime's protocol
+// itself; the rest, states included, is written over the composer and the runtime's entry
+// points, as Compose's library is written over `currentComposer` and its snapshot system.
+package prism.compose
+
+import /prism/core
+
+// A composition: the groups, slots and nodes of one tree of composables. It is owned, neither
+// `Copy` nor `Clone`, and dropping it disposes everything it holds. It owns the content it was
+// given, moved into it, and keeps borrowed what that content borrows while it is used.
+@Keeper
+public struct Composition { private val handle: Int }
+
+// Disposes the composition: removes and releases every group, then its content.
+operator mut fun Composition.drop() {
+    prism_compose_dispose(handle)
+}
+
+// Starts a composition of `content` and composes it once. The composition owns the content,
+// so what the content borrows stays borrowed while the composition is used.
+@DrivesComposition
+public fun composition(content: compose () -> Unit): Composition = Composition(
+    prism_compose_start_composable(content),
+)
+
+// Replaces the content of this composition and recomposes its root.
+@DrivesComposition
+public fun Composition.setContent(content: compose () -> Unit): Unit = prism_compose_set_composable(
+    handle,
+    content,
+)
+
+// Recomposes the invalid scopes of this composition, giving whether any was invalid.
+@DrivesComposition
+public fun Composition.recompose(): Bool = prism_compose_recompose(handle)
+
+// The text dump of this composition: its groups and slots, then its nodes.
+public fun Composition.dump(): String = prism_compose_dump(handle)
+
+// The composer of the composable body running this call: the word the composer protocol of
+// `/prism/composer` takes. Compose's `currentComposer`. It adds no group.
+public intrinsic compose fun currentComposer(): Int
+
+// The value `calculation` gave the first time this position of the composition was composed,
+// computed again when one of the keys written before `calculation` changed: a copy of a `Copy`
+// value, else a borrow of the value the composition keeps, which it drops when the position
+// leaves the composition.
+public intrinsic compose fun <T> remember(calculation: () -> T): T
+
+// Composes `content` in a group identified by `value`, which keeps its state when keyed groups
+// are reordered among their siblings.
+public intrinsic compose fun key(value: Int, content: compose () -> Unit): Unit
+
+// Hands `value` to the compose runtime, which keeps it until every composition whose scopes
+// read the observation record `record` since its last write has ended its next pass, or is
+// disposed, and then drops it; with no such reader it drops it at once. The state library calls
+// it before replacing a value that composables may still point at.
+public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit
+
+// A handle of a restart scope of a composition, which `invalidate` marks for recomposition.
+public struct RecomposeScope : Copy { private val word: Int }
+
+// The innermost restart scope being composed, or the composition's root scope. It starts no
+// group of its own.
+@ExplicitGroupsComposable
+public compose fun currentRecomposeScope(): RecomposeScope = RecomposeScope(
+    prism_compose_current_scope(currentComposer()),
+)
+
+// Marks this scope for recomposition by the next pass of its composition.
+public fun RecomposeScope.invalidate(): Unit = prism_compose_invalidate(word)
+
+// The record through which the compose runtime observes a state or a state list: the scopes
+// that read it since its last write. Dropping it releases the record, invalidating the
+// readers that still show it.
+private struct Observer { val word: Int }
+
+operator mut fun Observer.drop() {
+    prism_compose_observable_release(word)
+}
+
+// A read-only state object, after Compose's `State<T>`: it owns its value and an observation
+// record, so a state may be a field, an element or a local like any value. A composable that
+// reads `value` is recomposed when the state is written. Each value lives in storage of its
+// own, kept for the compositions that read it until they have recomposed, so a composable may
+// give the value it read to the composables it calls.
+public struct State<T> {
+    private var stored: Rc<T>
+    private val observer: Observer
+}
+
+// Hands the value to the compositions that read it, which keep it until they recompose.
+operator mut fun <T> State<T>.drop() {
+    keepForReaders(stored.clone(), observer.word)
+}
+
+// A state object that may be written, after Compose's `MutableState<T>`: a borrow of one
+// converts to a borrow of its `State<T>`, whose members it has.
+public struct MutableState<T> {
+    @Embedded private val state: State<T>
+}
+
+// Creates a state holding `value`. In a composable, create it in `remember`: during a pass,
+// anywhere else, it is the run-time error `state created during composition outside remember`.
+@TrackCaller
+public fun <T> mutableStateOf(value: T): MutableState<T> {
+    prism_compose_check_create()
+    return MutableState(State(Rc(value), Observer(prism_compose_observable_create())))
+}
+
+// The value of the state, lent: during a pass, the current scope becomes a reader, recomposed
+// when the state is written. The value stays valid until the compositions that read it have
+// recomposed, so it may be given to composables.
+@ObservableRead
+@TrackCaller
+public val <T> State<T>.value: &T get() {
+    prism_compose_observable_read(observer.word)
+    return &stored
+}
+
+// The value of the state, as `State<T>`'s; an assignment replaces it, outside composition,
+// recomposing its readers unless the new value is equal to the old one. The getter reads the
+// embedded state's fields itself rather than calling its getter: one call per read.
+@ObservableRead
+@TrackCaller
+public var <T> MutableState<T>.value: &T
+    get() {
+        prism_compose_observable_read(state.observer.word)
+        return &state.stored
+    }
+    set(value) {
+        prism_compose_check_write()
+        if (structurallyEqual(value, state.stored)) {
+            return
+        }
+        state.replace(value)
+    }
+
+// Replaces the value with what `transform` makes of it, outside composition, recomposing the
+// readers whatever it gives.
+@TrackCaller
+public fun <T> MutableState<T>.update(transform: (&T) -> T) {
+    prism_compose_check_write()
+    val next = transform(state.stored)
+    state.replace(next)
+}
+
+// Replaces the value with `value` in new storage and invalidates the readers. The old value
+// is kept for the compositions that read it, or dropped once the state holds the new one,
+// outside any access to the state: a drop hook of the old value that reads the state sees the
+// new value, and one that writes it replaces it again.
+@TrackCaller
+private fun <T> State<T>.replace(value: T) {
+    val old = stored.clone()
+    stored = Rc(value)
+    keepForReaders(old, observer.word)
+    prism_compose_observable_write(observer.word)
+}
+
+// An observable list, after Compose's `SnapshotStateList<T>`: a composable that reads it (its
+// size, an element, a search or an iteration) is recomposed when it changes. It changes in
+// place, outside composition. It keeps its length in a field of its own, a `Copy` field
+// that reads need no access to, so a loop's `hasNext` costs no runtime call.
+public struct SnapshotStateList<T> {
+    private var items: List<T>
+    private var length: Int
+    private val observer: Observer
+}
+
+// A state list of the given elements, in order. In a composable, create it in `remember`.
+@TrackCaller
+public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T> {
+    prism_compose_check_create()
+    val length = elements.size
+    return SnapshotStateList(elements, length, Observer(prism_compose_observable_create()))
+}
+
+// The number of elements.
+public val <T> SnapshotStateList<T>.size: Int get() {
+    prism_compose_observable_read(observer.word)
+    return length
+}
+
+// Whether the list has no element.
+public fun <T> SnapshotStateList<T>.isEmpty(): Bool {
+    prism_compose_observable_read(observer.word)
+    return length == 0
+}
+
+// The element at `index`, lent.
+@TrackCaller
+public operator fun <T> SnapshotStateList<T>.get(index: Int): &T {
+    prism_compose_observable_read(observer.word)
+    return &items[index]
+}
+
+// The index of the first element that satisfies `predicate`, or -1.
+public fun <T> SnapshotStateList<T>.indexOfFirst(predicate: (&T) -> Bool): Int {
+    prism_compose_observable_read(observer.word)
+    var index = 0
+    while (index < length) {
+        if (predicate(items[index])) {
+            return index
+        }
+        index += 1
+    }
+    return -1
+}
+
+// How many elements satisfy `predicate`.
+public fun <T> SnapshotStateList<T>.count(predicate: (&T) -> Bool): Int {
+    prism_compose_observable_read(observer.word)
+    var satisfying = 0
+    for (element in items) {
+        if (predicate(element)) {
+            satisfying += 1
+        }
+    }
+    return satisfying
+}
+
+// The whole list, lent.
+public fun <T> SnapshotStateList<T>.toList(): &List<T> {
+    prism_compose_observable_read(observer.word)
+    return &items
+}
+
+// The cursor of a `for` loop over the list: the index of the next element.
+public operator fun <T> SnapshotStateList<T>.iterator(): Int {
+    prism_compose_observable_read(observer.word)
+    return 0
+}
+
+// Whether the loop has an element at `cursor`.
+public operator fun <T> SnapshotStateList<T>.hasNext(cursor: &Int): Bool = cursor < length
+
+// The element at `cursor`, lent, moving the cursor on.
+public operator fun <T> SnapshotStateList<T>.next(cursor: &mut Int): &T {
+    val index: Int = cursor
+    *cursor = index + 1
+    return &items[index]
+}
+
+// Appends `element`.
+@TrackCaller
+public fun <T> SnapshotStateList<T>.add(element: T) {
+    prism_compose_check_write()
+    items.add(element)
+    length += 1
+    prism_compose_observable_write(observer.word)
+}
+
+// Removes the element at `index` and gives it.
+@TrackCaller
+public fun <T> SnapshotStateList<T>.removeAt(index: Int): T {
+    prism_compose_check_write()
+    val removed = items.removeAt(index)
+    length -= 1
+    prism_compose_observable_write(observer.word)
+    return removed
+}
+
+// Removes the first element equal to `element`, giving whether there was one.
+@TrackCaller
+public fun <T> SnapshotStateList<T>.remove(element: &T): Bool {
+    prism_compose_check_write()
+    var index = 0
+    while (index < length) {
+        if (structurallyEqual(items[index], element)) {
+            items.removeAt(index)
+            length -= 1
+            prism_compose_observable_write(observer.word)
+            return true
+        }
+        index += 1
+    }
+    return false
+}
+
+// Removes every element.
+@TrackCaller
+public fun <T> SnapshotStateList<T>.clear() {
+    prism_compose_check_write()
+    items.clear()
+    length = 0
+    prism_compose_observable_write(observer.word)
+}
+
+// Replaces the element at `index` with `element`: `list[index] = element`. A shared receiver,
+// as every change of the list has, so a list held by a `val` or a composition is written too.
+@TrackCaller
+public operator fun <T> SnapshotStateList<T>.set(index: Int, element: T) {
+    prism_compose_check_write()
+    items[index] = element
+    prism_compose_observable_write(observer.word)
+}
+
+// Runs `effect` after the pass that composed this call, outside composition. It starts no
+// group and never skips, so every pass that calls it queues its effect, a closure its caller's
+// group keeps.
+@ExplicitGroupsComposable
+public compose fun SideEffect(effect: &() -> Unit): Unit = prism_compose_side_effect(
+    currentComposer(),
+    effect,
+)
+
+// Starts a composition of composable content.
+private external fun prism_compose_start_composable(content: compose () -> Unit): Int
+
+// Replaces a composition's content by composable content.
+private external fun prism_compose_set_composable(composition: Int, content: compose () -> Unit)
+
+// Runs a pass over a composition's invalid scopes.
+private external fun prism_compose_recompose(composition: Int): Bool
+
+// Disposes a composition.
+private external fun prism_compose_dispose(composition: Int)
+
+// A composition's dump.
+private external fun prism_compose_dump(composition: Int): String
+
+// The current scope.
+private external fun prism_compose_current_scope(composer: Int): Int
+
+// Invalidates a scope.
+private external fun prism_compose_invalidate(scope: Int)
+
+// Queues a side effect of the current pass.
+private external fun prism_compose_side_effect(composer: Int, effect: &() -> Unit)
+
+// Creates an observation record without readers.
+private external fun prism_compose_observable_create(): Int
+
+// Registers the current scope of the running pass as a reader of a record.
+private external fun prism_compose_observable_read(record: Int)
+
+// Invalidates the readers of a record and forgets them.
+private external fun prism_compose_observable_write(record: Int)
+
+// Releases a record, its state dropped.
+private external fun prism_compose_observable_release(record: Int)
+
+// Ends the program with `state written during composition` at the caller's call during a pass.
+@TrackCaller
+private external fun prism_compose_check_write()
+
+// Ends the program with `state created during composition outside remember` at the caller's
+// call during a pass, outside `remember` and top-level initializers.
+@TrackCaller
+private external fun prism_compose_check_create()

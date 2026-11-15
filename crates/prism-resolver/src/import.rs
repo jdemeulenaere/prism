@@ -66,7 +66,7 @@ pub fn resolve_import_with(
     }
 
     // Sibling import validation: exactly one identifier
-    if !import.is_root() && import.path.len() != 1 {
+    if !import.is_root && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
             reason: "sibling imports must specify a single identifier".to_string(),
@@ -74,7 +74,7 @@ pub fn resolve_import_with(
     }
 
     // 2. Base directory and candidate path construction
-    let (base_dir, relative_dirs, file_name) = if import.is_root() {
+    let (base_dir, relative_dirs, file_name) = if import.is_root {
         let (dirs, last) = import.path.split_at(import.path.len() - 1);
         (
             workspace_root.to_path_buf(),
@@ -197,14 +197,14 @@ pub fn candidate_target_path(
         }
     }
 
-    if !import.is_root() && import.path.len() != 1 {
+    if !import.is_root && import.path.len() != 1 {
         return Err(ResolveError::InvalidImportPath {
             import_path: import_str,
             reason: "sibling imports must specify a single identifier".to_string(),
         });
     }
 
-    let (base_dir, relative_dirs, file_name) = if import.is_root() {
+    let (base_dir, relative_dirs, file_name) = if import.is_root {
         let (dirs, last) = import.path.split_at(import.path.len() - 1);
         (
             workspace_root.to_path_buf(),
@@ -230,42 +230,50 @@ pub fn candidate_target_path(
 
 /// What [`resolve_library_import`] found for an import.
 pub enum LibraryImport {
-    /// The import names these library files, by their keys (`kotlin/system/Process.prism`):
-    /// the files that took over a former module, or one file named by its own path.
-    Files(Vec<PathBuf>),
+    /// The import names the library module with this key (`prism/system.prism`).
+    Module(PathBuf),
     /// The import names the library, which has no such module (`E1002`).
     Missing(ResolveError),
     /// The import does not name the library.
     NotLibrary,
 }
 
-/// Resolves a root-anchored import of two or more segments whose first segment is `prism` in
-/// the bundled library, whatever the workspace root holds (D2 of `standard-library`): to the
-/// files that took over the former module of that path (`import /prism/compose/ui`, D13 of
-/// `packages-and-imports`), or to the one file of that path (`import /prism/compose/Composer`,
-/// and the modules a test adds). `import /prism` alone stays a workspace import, so a root file
-/// named `prism.prism` keeps working.
+/// Resolves a root-anchored import of two or more segments whose first segment is `prism` to
+/// the module of the bundled library with that path, whatever the workspace root holds (D2 of
+/// `standard-library`). `import /prism` alone stays a workspace import, so a root file named
+/// `prism.prism` keeps working.
 pub fn resolve_library_import(
     import: &ImportDecl,
     library: &prism_library::Library,
 ) -> LibraryImport {
-    if !import.is_root() || import.path.len() < 2 || import.path[0] != "prism" {
+    if !import.is_root || import.path.len() < 2 || import.path[0] != prism_library::ROOT_PACKAGE {
         return LibraryImport::NotLibrary;
     }
     let module = import.path.join("/");
-    if let Some(files) = prism_library::legacy_module(&module) {
-        return LibraryImport::Files(
-            files
-                .iter()
-                .map(|file| crate::graph::library_key(file))
-                .collect(),
-        );
+    if library.module(&module).is_some() {
+        return LibraryImport::Module(crate::graph::library_key(&module));
     }
-    match library.module(&module) {
-        Some(_) => LibraryImport::Files(vec![crate::graph::library_key(&module)]),
-        None => LibraryImport::Missing(ResolveError::LibraryImportNotFound {
-            import_path: import.path_string(),
-            reason: format!("the bundled library has no module '{}'", module),
-        }),
-    }
+    // A directory of the library is no file (`import /prism/compose/material3`): an import
+    // names one file, so the error lists the directory's files to choose from.
+    let directory = format!("{}/", module);
+    let mut files: Vec<String> = library
+        .modules()
+        .iter()
+        .filter_map(|file| file.path.strip_prefix(&directory))
+        .filter(|rest| !rest.contains('/'))
+        .map(|rest| format!("/{}{}", directory, rest))
+        .collect();
+    files.sort();
+    let reason = match files.is_empty() {
+        true => format!("the bundled library has no module '{}'", module),
+        false => format!(
+            "'{}' is a directory of the bundled library, and an import names one file",
+            module
+        ),
+    };
+    LibraryImport::Missing(ResolveError::LibraryImportNotFound {
+        import_path: import.path_string(),
+        reason,
+        files,
+    })
 }

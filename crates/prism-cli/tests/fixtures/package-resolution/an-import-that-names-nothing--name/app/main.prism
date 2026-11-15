@@ -1,6 +1,0 @@
-// expect: E1010
-package app
-
-import lib.nothing
-
-fun f(): Int = 1

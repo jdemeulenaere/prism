@@ -7,7 +7,7 @@ compose fun main::C(): Unit @4:1
     storage_live _1 @5:5
     storage_live _2 @5:22
     _2 = closure main::C#closure0 [] @5:22
-    _1 = call compose builtin remember<androidx/compose/runtime/Runtime::MutableState<Int>>(move _2) -> bb1 @5:13
+    _1 = call compose builtin remember<prism/compose/runtime::MutableState<Int>>(move _2) -> bb1 @5:13
   bb1:
     storage_dead _2 @5:5
     _0 = const () @4:17
@@ -16,6 +16,6 @@ compose fun main::C(): Unit @4:1
 closure main::C#closure0(): MutableState<Int> @5:22
   local _0: MutableState<Int> (return)
   bb0:
-    _0 = call androidx/compose/runtime/Runtime::mutableStateOf<Int>(const 0, const caller_location) -> bb1 @5:24
+    _0 = call prism/compose/runtime::mutableStateOf<Int>(const 0, const caller_location) -> bb1 @5:24
   bb1:
     return @5:22

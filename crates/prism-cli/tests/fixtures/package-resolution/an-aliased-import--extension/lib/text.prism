@@ -1,9 +1,0 @@
-package lib
-
-public struct User { val name: String }
-
-public fun User.shout(): String = name + "!"
-
-public val User.size: Int get() = name.length
-
-public operator fun User.plus(other: &User): User = User(name + other.name)

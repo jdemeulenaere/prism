@@ -1,5 +1,0 @@
-package a.b
-
-public fun C(): Int = 2
-
-public fun other(): Int = 4

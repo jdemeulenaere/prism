@@ -1,0 +1,9 @@
+error[E4001]: unresolved symbol 'label'
+  --> app/main.prism:6:17
+    6 |     val value = label()
+      |                 ^
+error[E4001]: unresolved symbol 'println'
+  --> app/main.prism:7:5
+    7 |     println(value)
+      |     ^
+   = help: 'println' is declared by the library module '/prism/core': add 'import /prism/core'

@@ -1,0 +1,4 @@
+error[E4006]: unknown field 'total' on type 'Receipt'
+  --> app/main.prism:8:10
+    8 |     val (total) = last()
+      |          ^

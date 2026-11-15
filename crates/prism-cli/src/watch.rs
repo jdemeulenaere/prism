@@ -31,12 +31,11 @@ use crate::run::{
     RunOptions,
 };
 use crate::workspace::{
-    assert_workspace_boundary, explain_cache, extract_abis, file_check_key, validate_entry_file,
-    CacheOutcome, WorkspaceError,
+    assert_workspace_boundary, explain_cache, validate_entry_file, CacheOutcome, WorkspaceError,
 };
 use prism_codegen::{Program, SlotKind};
 use prism_mir::GenericSummary;
-use prism_resolver::{DependencyGraph, OutlineCache, ResolveError, SourceOrigin, SourceStore};
+use prism_resolver::{DependencyGraph, ResolveError, SourceStore};
 use prism_runtime::reload::{self, AppliedReload, PendingReload, ScriptedEdit};
 use prism_typed_tree::DeclarationPath;
 use std::collections::{HashMap, HashSet};
@@ -148,16 +147,8 @@ pub struct WatchSession {
     status: Option<i32>,
     /// Whether the last change after the last run did not compile.
     failed: bool,
-    /// The files the session watches: the program's, the files of the packages it references
-    /// that it only outlines, and the targets of unresolved imports (D10 of
-    /// `packages-and-imports`).
+    /// The files the session watches: the program's, and the targets of unresolved imports.
     watched: Vec<PathBuf>,
-    /// The workspace files the last graph reached: those whose code the program runs.
-    reached: Vec<PathBuf>,
-    /// The directories of the workspace packages the last graph referenced. A source file
-    /// created in one is a change of the program's packages, though no file of that name was
-    /// watched.
-    package_directories: Vec<PathBuf>,
     /// The workspace root of the last graph, which status lines show paths relative to.
     workspace_root: PathBuf,
     /// The output line at which an edit script's step stops the program, or 0.
@@ -201,8 +192,6 @@ impl WatchSession {
             status: None,
             failed: false,
             watched: vec![prism_resolver::absolute_path(entry)],
-            reached: Vec::new(),
-            package_directories: Vec::new(),
             workspace_root: PathBuf::new(),
             line_target: Arc::new(AtomicU64::new(0)),
             resume,
@@ -233,81 +222,6 @@ impl WatchSession {
     /// The files the session watches.
     pub fn watched(&self) -> &[PathBuf] {
         &self.watched
-    }
-
-    /// The directories of the packages the program references, where a new source file is a
-    /// change the session looks at.
-    pub fn watched_directories(&self) -> &[PathBuf] {
-        &self.package_directories
-    }
-
-    /// Whether a change of `path` concerns the program: a file the session watches, or a
-    /// source file directly in the directory of a package the program references.
-    fn concerns_the_program(&self, path: &Path) -> bool {
-        self.watched.iter().any(|watched| watched == path)
-            || (is_package_source(path)
-                && path.parent().is_some_and(|directory| {
-                    self.package_directories
-                        .iter()
-                        .any(|watched| watched == directory)
-                }))
-    }
-
-    /// Awaits the package whose directory is `directory`, which an import that does not resolve
-    /// names. When the directory exists, a source file created in it is a change, as in the
-    /// directory of a package the program references: the file may declare the missing name.
-    /// Otherwise the first directory on the way to it that does not exist is watched like a
-    /// file, so that its creation is a change; the build that follows awaits the next one, or
-    /// the package's files. Changes are seen from their events alone, so a build that still
-    /// fails is not run again and again.
-    fn await_package(&mut self, directory: &Path) {
-        if directory.is_dir() {
-            if !self
-                .package_directories
-                .iter()
-                .any(|known| known == directory)
-            {
-                self.package_directories.push(directory.to_path_buf());
-            }
-            return;
-        }
-        let mut missing = directory;
-        while let Some(parent) = missing.parent() {
-            if parent.is_dir() {
-                break;
-            }
-            missing = parent;
-        }
-        if !self.watched.iter().any(|watched| watched == missing) {
-            self.watched.push(missing.to_path_buf());
-        }
-    }
-
-    /// Whether the program is still the one the session last built: the same files, each with
-    /// the check key it had. The graph is rebuilt through the store, which outlines again the
-    /// files that changed; resolving the names again is lookups only (D10 of
-    /// `packages-and-imports`). A program that no longer resolves is another one, whose
-    /// errors the build that follows reports.
-    fn same_program(&mut self) -> bool {
-        let Ok(graph) = self.graph() else {
-            return false;
-        };
-        let Some(plan) = self.running_plan.as_ref() else {
-            return false;
-        };
-        let Ok((abis, _)) = extract_abis(&graph) else {
-            return false;
-        };
-        let keys: HashMap<&Path, &prism_abi::ContentHash> = plan
-            .units
-            .iter()
-            .map(|unit| (unit.path.as_path(), &unit.check_key))
-            .collect();
-        graph.nodes.len() == keys.len()
-            && graph.nodes.keys().all(|path| {
-                keys.get(path.as_path())
-                    .is_some_and(|key| **key == file_check_key(&self.keys, &graph, &abis, path))
-            })
     }
 
     /// Makes a runtime error stop the program's thread and tell the session, rather than end the
@@ -495,20 +409,12 @@ impl WatchSession {
             .cloned()
             .collect();
         self.store.invalidate(&changed);
-        // Only a change of a file the session watches, or a file that joins a package the
-        // program references, is looked at: an edit script may change any file, and a file
-        // outside the program is read again once it joins it.
-        if !changed.iter().any(|path| self.concerns_the_program(path)) {
+        // Only a change of a file the session watches reloads: an edit script may change any
+        // file, and a file outside the program is read again once it joins it.
+        if !changed.iter().any(|path| self.watched.contains(path)) {
             return ReloadOutcome::Unchanged;
         }
         if !self.running {
-            // A file the program only outlines, or a new file of one of its packages, runs
-            // `main` again only when it changes what a name the program mentions resolves to
-            // (D10 of `packages-and-imports`).
-            let reached = changed.iter().any(|path| self.reached.contains(path));
-            if !reached && !self.failed && self.same_program() {
-                return ReloadOutcome::Unchanged;
-            }
             return self.start();
         }
         self.settle_pending();
@@ -734,20 +640,7 @@ impl WatchSession {
     /// with the target of an import that does not resolve.
     fn graph(&mut self) -> Result<DependencyGraph, WorkspaceError> {
         validate_entry_file(&self.entry)?;
-        // The outlines of a package's files come from the store, which keeps them with their
-        // content, else from the build cache's index entry, else from the files' tokens.
-        let outlines = self
-            .options
-            .cache
-            .as_ref()
-            .map(|cache| cache as &dyn OutlineCache);
-        let built = DependencyGraph::from_entries_cached(
-            &[&self.entry],
-            &mut self.store,
-            prism_library::Library::bundled(),
-            outlines,
-        );
-        let graph = match built {
+        let graph = match DependencyGraph::from_entry_with(&self.entry, &mut self.store) {
             Ok(graph) => graph,
             Err(error) => {
                 // The files this attempt reached are watched too, so that fixing the file in
@@ -762,16 +655,6 @@ impl WatchSession {
                     if !self.watched.contains(&path) {
                         self.watched.push(path);
                     }
-                }
-                // The package of an import that does not resolve is awaited, as the target of
-                // an unresolved path import is: writing the import first and the package's
-                // file next must reload (D10 of `packages-and-imports`).
-                if let ResolveError::UnresolvedImport {
-                    package_directory: Some(directory),
-                    ..
-                } = &error
-                {
-                    self.await_package(directory);
                 }
                 self.watched.sort();
                 return Err(match error {
@@ -792,46 +675,23 @@ impl WatchSession {
         assert_workspace_boundary(&graph)?;
         // The library is in the executable: it never changes during a session, so it is not
         // watched, and its units are never rebuilt (D3 of `standard-library`).
-        let mut reached: Vec<PathBuf> = graph
+        let mut watched: Vec<PathBuf> = graph
             .nodes
             .values()
             .filter(|node| !node.is_library())
             .map(|node| node.path.clone())
             .collect();
-        reached.sort();
-        // The files of the referenced packages that the program only outlines are watched
-        // too: one that starts or stops declaring a name the program mentions changes what
-        // the name resolves to (D10 of `packages-and-imports`).
-        let mut watched = reached.clone();
-        watched.extend(graph.outlined_files().map(Path::to_path_buf));
         watched.sort();
-        watched.dedup();
-        let mut directories: Vec<PathBuf> = graph
-            .packages
-            .values()
-            .filter(|index| index.origin == SourceOrigin::Workspace)
-            .filter_map(|index| index.files.first()?.path.parent().map(Path::to_path_buf))
-            .collect();
-        directories.sort();
-        directories.dedup();
-        // A file the program no longer reaches is read again when a name or an import brings
-        // it back, and so is one that left the watched files: either may have changed
-        // meanwhile. A file that stays outlined is not read again: its changes have events.
+        // A file the program no longer imports is not watched, so the store reads it again if
+        // an import brings it back: it may have changed meanwhile.
         let dropped: Vec<PathBuf> = self
-            .reached
+            .watched
             .iter()
             .filter(|path| !graph.nodes.contains_key(*path))
-            .chain(
-                self.watched
-                    .iter()
-                    .filter(|path| watched.binary_search(path).is_err()),
-            )
             .cloned()
             .collect();
         self.store.invalidate(&dropped);
         self.watched = watched;
-        self.reached = reached;
-        self.package_directories = directories;
         self.workspace_root = graph.workspace_root.clone();
         Ok(graph)
     }
@@ -1005,7 +865,7 @@ impl WatchSession {
     /// read again, are left to their events, so a build that stopped before reading a file
     /// does not report it again and again.
     fn catch_up(&mut self) {
-        let mut changed: Vec<PathBuf> = self
+        let changed: Vec<PathBuf> = self
             .watched
             .iter()
             .filter(|path| !self.store.is_stale(path))
@@ -1017,28 +877,6 @@ impl WatchSession {
             )
             .cloned()
             .collect();
-        // A source file created in a referenced package's directory after the build listed
-        // it. The last build succeeded, so it read every file it listed: a file the store
-        // holds nothing for is new. After a build that failed nothing is known of the files
-        // it did not get to, and they are left to their events.
-        if !self.failed {
-            for directory in &self.package_directories {
-                let Ok(entries) = std::fs::read_dir(directory) else {
-                    continue;
-                };
-                changed.extend(
-                    entries
-                        .flatten()
-                        .map(|entry| entry.path())
-                        .filter(|path| is_package_source(path))
-                        .filter(|path| path.is_file())
-                        .filter(|path| {
-                            self.store.content(path).is_none() && !self.store.is_stale(path)
-                        }),
-                );
-            }
-        }
-        changed.sort();
         if !changed.is_empty() {
             let _ = self
                 .sender
@@ -1072,7 +910,7 @@ impl WatchSession {
         self.install_edit_hook();
         let mut watcher = FileWatcher::start(self.sender());
         self.start();
-        watcher.watch(&self.watched, &self.package_directories);
+        watcher.watch(&self.watched);
         self.catch_up();
         loop {
             // Checked before each wait: a root removed before the watcher registered its
@@ -1090,7 +928,7 @@ impl WatchSession {
                 Some(SessionEvent::FilesChanged(..)) if self.root_removed().is_some() => {}
                 Some(SessionEvent::FilesChanged(paths, detected)) => {
                     self.reload(&paths, detected);
-                    watcher.watch(&self.watched, &self.package_directories);
+                    watcher.watch(&self.watched);
                     self.catch_up();
                 }
                 Some(SessionEvent::MainReturned(status)) => self.program_ended(status, false),
@@ -1098,7 +936,7 @@ impl WatchSession {
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
                 Some(SessionEvent::ScriptedEdit(edits)) => {
                     self.scripted_edit(edits);
-                    watcher.watch(&self.watched, &self.package_directories);
+                    watcher.watch(&self.watched);
                 }
                 None => return self.exit_status(),
             }
@@ -1128,7 +966,7 @@ fn affected_bodies(graph: &DependencyGraph, build: &Build) -> Vec<u64> {
     let imports: Vec<(&Path, &[PathBuf])> = graph
         .nodes
         .iter()
-        .map(|(path, node)| (path.as_path(), node.dependencies.as_slice()))
+        .map(|(path, node)| (path.as_path(), node.direct_imports.as_slice()))
         .collect();
     composable_bodies(&imports, &build.kept, &reloaded, &generics)
 }
@@ -1203,9 +1041,7 @@ fn error_file(error: &ResolveError) -> Option<&Path> {
         ResolveError::PackagePathMismatch { file, .. }
         | ResolveError::PackageHeterogeneity { file, .. }
         | ResolveError::InconsistentWorkspaceRoot { file, .. }
-        | ResolveError::ReservedPackage { file, .. }
-        | ResolveError::UnresolvedImport { file, .. } => Some(file),
-        ResolveError::ConflictingPackageDeclarations { second, .. } => Some(second),
+        | ResolveError::ReservedPackage { file, .. } => Some(file),
         ResolveError::FileNotFound { target_path, .. } => Some(target_path),
         ResolveError::Io { path, .. } | ResolveError::Parse { path, .. } => Some(path),
         ResolveError::WorkspaceBoundaryViolation { .. }
@@ -1324,36 +1160,25 @@ const LONGEST_WAIT: Duration = Duration::from_millis(100);
 /// The interval of the polling fallback.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What a [`FileWatcher`] reports changes of, by the canonical spellings events use, each with
-/// the session's spelling.
-#[derive(Debug, Default)]
-struct WatchedPaths {
-    /// The watched files.
-    files: HashMap<PathBuf, PathBuf>,
-    /// The directories of the packages the program references: a change of any source file
-    /// directly in one is reported, a file created there included (D10 of
-    /// `packages-and-imports`).
-    packages: HashMap<PathBuf, PathBuf>,
-}
-
-/// Watches the directories that hold the program's files and those of the packages it
-/// references, non-recursively, and reports changes of those files, and of any source file of
-/// those packages' directories, as [`SessionEvent::FilesChanged`], debounced: after the first
-/// relevant event it waits for [`QUIET`] without events, and at most [`LONGEST_WAIT`] (D15).
-/// Watching directories rather than files sees editors that save by renaming a temporary file
-/// over the original. When the platform's events are unavailable it polls.
+/// Watches the directories that hold the program's files, non-recursively, and reports changes
+/// of those files as [`SessionEvent::FilesChanged`], debounced: after the first relevant event
+/// it waits for [`QUIET`] without events, and at most [`LONGEST_WAIT`] (D15). Watching
+/// directories rather than files sees editors that save by renaming a temporary file over the
+/// original. When the platform's events are unavailable it polls.
 pub struct FileWatcher {
     watcher: Box<dyn notify::Watcher + Send>,
     directories: HashSet<PathBuf>,
-    watched: Arc<Mutex<WatchedPaths>>,
+    /// Each watched file by its canonical spelling, which events use, with the session's
+    /// spelling.
+    files: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
 }
 
 impl FileWatcher {
     /// A watcher reporting to `events`, with nothing watched yet.
     pub fn start(events: Sender<SessionEvent>) -> FileWatcher {
         let (sender, receiver) = mpsc::channel::<notify::Result<notify::Event>>();
-        let watched: Arc<Mutex<WatchedPaths>> = Arc::default();
-        let debounced = Arc::clone(&watched);
+        let files: Arc<Mutex<HashMap<PathBuf, PathBuf>>> = Arc::default();
+        let debounced = Arc::clone(&files);
         std::thread::Builder::new()
             .name("watch".to_string())
             .spawn(move || debounce(receiver, debounced, events))
@@ -1375,22 +1200,15 @@ impl FileWatcher {
         FileWatcher {
             watcher,
             directories: HashSet::new(),
-            watched,
+            files,
         }
     }
 
-    /// Watches exactly `files` and the source files of the package directories `packages`,
-    /// registering the directories that hold them and dropping those that hold none any more.
-    pub fn watch(&mut self, files: &[PathBuf], packages: &[PathBuf]) {
+    /// Watches exactly `files`, registering the directories that hold them and dropping those
+    /// that hold none any more.
+    pub fn watch(&mut self, files: &[PathBuf]) {
         let mut canonical = HashMap::new();
-        let mut canonical_packages = HashMap::new();
         let mut directories = HashSet::new();
-        for package in packages {
-            if let Ok(directory) = package.canonicalize() {
-                canonical_packages.insert(directory.clone(), package.clone());
-                directories.insert(directory);
-            }
-        }
         for file in files {
             let Some(parent) = file.parent() else {
                 continue;
@@ -1404,12 +1222,9 @@ impl FileWatcher {
             directories.insert(directory);
         }
         *self
-            .watched
+            .files
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = WatchedPaths {
-            files: canonical,
-            packages: canonical_packages,
-        };
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = canonical;
         for directory in self.directories.difference(&directories) {
             let _ = self.watcher.unwatch(directory);
         }
@@ -1420,15 +1235,6 @@ impl FileWatcher {
         }
         self.directories = directories;
     }
-}
-
-/// Whether a file at `path` would be a source file of its directory's package: a `.prism` file
-/// that is not hidden, as a package's index lists them (an editor's lock file `.#main.prism`
-/// is none).
-fn is_package_source(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(".prism") && !name.starts_with('.'))
 }
 
 /// The canonical spelling of `path`: its directory canonicalized, then its name, so that a
@@ -1442,7 +1248,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 /// has been quiet for [`QUIET`], or [`LONGEST_WAIT`] after its first event.
 fn debounce(
     receiver: Receiver<notify::Result<notify::Event>>,
-    watched: Arc<Mutex<WatchedPaths>>,
+    files: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
     events: Sender<SessionEvent>,
 ) {
     let relevant = |event: notify::Result<notify::Event>| -> Vec<PathBuf> {
@@ -1452,10 +1258,9 @@ fn debounce(
         if event.kind.is_access() {
             return Vec::new();
         }
-        let watched = watched
+        let files = files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let files = &watched.files;
         let mut changed = Vec::new();
         for path in &event.paths {
             // A path whose directory is gone cannot be canonicalized; the platform reports
@@ -1463,17 +1268,6 @@ fn debounce(
             let key = canonical(path).unwrap_or_else(|| path.clone());
             if let Some(file) = files.get(&key) {
                 changed.push(file.clone());
-                continue;
-            }
-            // A source file of a referenced package's directory that is not watched yet: one
-            // created there, reported under the session's spelling of its directory.
-            let created = key
-                .parent()
-                .and_then(|directory| watched.packages.get(directory))
-                .zip(key.file_name())
-                .filter(|_| is_package_source(&key));
-            if let Some((package, name)) = created {
-                changed.push(package.join(name));
                 continue;
             }
             // An event on a watched directory itself, as when it is removed or renamed: each

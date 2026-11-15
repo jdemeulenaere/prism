@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> app/main.prism:5:12
+    5 | import shop.models.Order
+      |            ^
+   = note: an import names a file, not a declaration or a package: write 'import /shop/models' for the file 'shop/models.prism' under the workspace root, or 'import models' for a file beside this one

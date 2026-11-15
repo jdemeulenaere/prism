@@ -1,3 +1,0 @@
-window 800x600
-  column #1 0,0 24x36 padding(8)
-    text #2 8,8 8x20 "a"
