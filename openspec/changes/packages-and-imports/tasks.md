@@ -57,9 +57,9 @@ One commit: the library's flag day.
 
 ## 8. Documents and final checks
 
-- [ ] 8.1 With small targeted edits: `AGENTS.md` §2 items 1 to 3 (packages as namespaces, `internal`, Kotlin's imports beside the path forms, artifacts depending on the names a file mentions) and the `package-resolution`, `standard-library`, `build-cache`, `hot-reload`, `compilation-and-abi`, `type-system` and `diagnostics` lines of §3, the `standard-library` line naming the rule "Scenarios Written Before the Library Moved"; the same three invariants in `openspec/config.yaml`'s `context`; `README.md`'s import examples if it has any; packet 4's row of `docs/design/surface.md` §8 as landed.
-- [ ] 8.2 Add to `ROADMAP.md`, one line each: per-declaration ABI hashes if rechecks prove coarse (D8); an index memo by file metadata if `package-files` shows reads dominating (D5); importing nested names with packet 12; the conflict rule for overloads with packet 6; converting fixtures and examples to package imports and deleting the legacy table in `old-surface-removal`.
-- [ ] 8.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
+- [x] 8.1 With small targeted edits: `AGENTS.md` §2 items 1 to 3 (packages as namespaces, `internal`, Kotlin's imports beside the path forms, artifacts depending on the names a file mentions) and the `package-resolution`, `standard-library`, `build-cache`, `hot-reload`, `compilation-and-abi`, `type-system` and `diagnostics` lines of §3, the `standard-library` line naming the rule "Scenarios Written Before the Library Moved"; the same three invariants in `openspec/config.yaml`'s `context`; `README.md`'s import examples if it has any; packet 4's row of `docs/design/surface.md` §8 as landed.
+- [x] 8.2 Add to `ROADMAP.md`, one line each: per-declaration ABI hashes if rechecks prove coarse (D8); an index memo by file metadata if `package-files` shows reads dominating (D5); importing nested names with packet 12; the conflict rule for overloads with packet 6; converting fixtures and examples to package imports and deleting the legacy table in `old-surface-removal`.
+- [x] 8.3 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
 
 ## Workflow follow-up
 

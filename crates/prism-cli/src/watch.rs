@@ -236,9 +236,7 @@ impl WatchSession {
     /// source file directly in the directory of a package the program references.
     fn concerns_the_program(&self, path: &Path) -> bool {
         self.watched.iter().any(|watched| watched == path)
-            || (path
-                .extension()
-                .is_some_and(|extension| extension == "prism")
+            || (is_package_source(path)
                 && path.parent().is_some_and(|directory| {
                     self.package_directories
                         .iter()
@@ -931,7 +929,7 @@ impl WatchSession {
                     entries
                         .flatten()
                         .map(|entry| entry.path())
-                        .filter(|path| path.extension().is_some_and(|e| e == "prism"))
+                        .filter(|path| is_package_source(path))
                         .filter(|path| path.is_file())
                         .filter(|path| {
                             self.store.content(path).is_none() && !self.store.is_stale(path)
@@ -1323,6 +1321,15 @@ impl FileWatcher {
     }
 }
 
+/// Whether a file at `path` would be a source file of its directory's package: a `.prism` file
+/// that is not hidden, as a package's index lists them (an editor's lock file `.#main.prism`
+/// is none).
+fn is_package_source(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".prism") && !name.starts_with('.'))
+}
+
 /// The canonical spelling of `path`: its directory canonicalized, then its name, so that a
 /// deleted or renamed file still has one.
 fn canonical(path: &Path) -> Option<PathBuf> {
@@ -1363,10 +1370,7 @@ fn debounce(
                 .parent()
                 .and_then(|directory| watched.packages.get(directory))
                 .zip(key.file_name())
-                .filter(|_| {
-                    key.extension()
-                        .is_some_and(|extension| extension == "prism")
-                });
+                .filter(|_| is_package_source(&key));
             if let Some((package, name)) = created {
                 changed.push(package.join(name));
                 continue;

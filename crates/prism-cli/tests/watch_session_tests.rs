@@ -189,6 +189,15 @@ fn a_file_that_joins_a_package_is_outlined_before_it_reloads() {
         .contains(&entry.parent().unwrap().to_path_buf()));
     assert!(!session.watched().contains(&created));
 
+    // A hidden file, as an editor's lock file is, is no file of the package: nothing is read.
+    let hidden = prism_resolver::absolute_path(&root.join(".#names.prism"));
+    std::fs::write(&hidden, "not Prism\n").unwrap();
+    assert_eq!(
+        session.reload(std::slice::from_ref(&hidden), Instant::now()),
+        ReloadOutcome::Unchanged
+    );
+    assert!(!session.watched().contains(&hidden));
+
     // Created declaring nothing the program mentions.
     std::fs::write(&created, "package fun other(): Int = 0\n").unwrap();
     assert_eq!(

@@ -3,9 +3,9 @@ schema: spec-driven
 # Project context (optional)
 context: |
   Prism Language Architecture & Non-Negotiable Invariants:
-  - Single-file compilation units: each `.prism` file compiles independently. Default visibility is `private`. All `public` and `package` declarations MUST declare explicit parameter and return types for Phase 1 independent ABI extraction, except that a block body without a return type returns `Unit` (user, 2026-10-20).
-  - Zero build files, zero marker files: the workspace root comes from matching the file path to its package declaration.
-  - Deterministic hermetic builds: Phase 1 extracts exported ABI hashes; Phase 2 compiles bodies. Body edits must produce zero downstream recompilations.
+  - Single-file compilation units: each `.prism` file compiles independently, and the files of a package directory share its namespace. Default visibility is `private`. All `public`, `internal` and `package` declarations MUST declare explicit parameter and return types for Phase 1 independent ABI extraction, except that a block body without a return type returns `Unit` (user, 2026-10-20).
+  - Zero build files, zero marker files: the workspace root comes from matching the file path to its package declaration, and a package's declarations from the `.prism` files of its directory. Imports are Kotlin's (`import a.b.C`, `import a.b.*`, `import a.b.C as D`); the path forms (`import /core/fmt`, `import doo`) stay accepted until the old surface is removed.
+  - Deterministic hermetic builds: a file's artifact depends on its content and on the declaring files and ABI hashes of the names it mentions. Phase 1 extracts exported ABI hashes; Phase 2 compiles bodies. Body edits must produce zero downstream recompilations.
   - Kotlin-like syntax without grammatical ambiguity.
   - Memory safety by automatic sharing (D-004): no memory management in app code; immutable values copied, objects shared and counted by the compiler, cycles collected between frames; no tracing GC, no lifetime annotations. Migrating in stages (docs/design/memory-model.md); until the last stage, the ownership and references specs describe what is implemented.
   - First-class UI primitives: composable functions (`@Composable fun`, or the earlier `compose fun`), state objects (`MutableState<T>`) as ordinary library values owned like any value, whose observation the compose runtime keeps, the compiler knowing nothing of state (user, 2026-10-21), and `Copy` node IDs (`NodeId`).
