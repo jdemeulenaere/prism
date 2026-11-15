@@ -30,7 +30,8 @@ use crate::panic::{panic_at, text, PanicKind};
 use crate::string::PrismString;
 use crate::type_registry;
 use prism_object::word::{
-    id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, CHAR, FIRST_ASSIGNED_ID,
+    id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, BYTE, CHAR, FIRST_ASSIGNED_ID,
+    FLOAT, INT, SHORT,
 };
 use prism_object::{Location, ObjectHeader, TypeDescriptor, BOX_FLAG, NO_CYCLE_FLAG};
 use std::cell::Cell;
@@ -108,15 +109,80 @@ static CHAR_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
     ..TypeDescriptor::new("Char", 4, 4, runtime_fingerprint("Char"))
 };
 
+/// The descriptors of the immediates of ids [`BYTE`], [`SHORT`] and [`INT`]: an integer
+/// sign-extended to the payload's 32 bits (D2 of `uniform-words`, item 2 of its landing orders
+/// with `numeric-tower`).
+static BYTE_DESCRIPTOR: TypeDescriptor = integer_descriptor("Byte", 1, BYTE);
+static SHORT_DESCRIPTOR: TypeDescriptor = integer_descriptor("Short", 2, SHORT);
+static INT_DESCRIPTOR: TypeDescriptor = integer_descriptor("Int", 4, INT);
+
+const fn integer_descriptor(name: &'static str, size: u32, id: u32) -> TypeDescriptor {
+    TypeDescriptor {
+        flags: NO_CYCLE_FLAG,
+        equals: Some(char_equals),
+        hash: Some(char_hash),
+        text: Some(integer_text),
+        tag: tag(id),
+        ..TypeDescriptor::new(name, size as usize, size, runtime_fingerprint(name))
+    }
+}
+
+/// The descriptor of the immediates of id [`FLOAT`]: a `Float` by its bits.
+static FLOAT_DESCRIPTOR: TypeDescriptor = TypeDescriptor {
+    flags: NO_CYCLE_FLAG,
+    equals: Some(float_equals),
+    hash: Some(float_hash),
+    text: Some(float_text),
+    tag: tag(FLOAT),
+    ..TypeDescriptor::new("Float", 4, 4, runtime_fingerprint("Float"))
+};
+
 /// The runtime's own descriptor of the immediates of `id`, for the ids below
 /// [`FIRST_ASSIGNED_ID`] whose kinds exist: what the registry publishes for them from the
-/// start. `Byte`, `Short`, the 32-bit `Int` and `Float` get theirs with `numeric-tower`.
+/// start.
 pub(crate) fn built_in_descriptor(id: u32) -> Option<&'static TypeDescriptor> {
     match id {
         BOOLEAN => Some(&BOOLEAN_DESCRIPTOR),
+        BYTE => Some(&BYTE_DESCRIPTOR),
+        SHORT => Some(&SHORT_DESCRIPTOR),
         CHAR => Some(&CHAR_DESCRIPTOR),
+        INT => Some(&INT_DESCRIPTOR),
+        FLOAT => Some(&FLOAT_DESCRIPTOR),
         _ => None,
     }
+}
+
+/// The text of an integer immediate's payload, sign-extended from its 32 bits.
+unsafe extern "C" fn integer_text(result: *mut u8, value: *const u8) {
+    write_text(
+        result,
+        &crate::output::format_int(i64::from(*(value as *const i32))),
+    )
+}
+
+/// The bits of a `Float` as Kotlin's `equals` and `hashCode()` see them
+/// (`floatToIntBits`): every NaN is one value, and the two zeros are two.
+fn float_bits(bits: u32) -> u32 {
+    if f32::from_bits(bits).is_nan() {
+        f32::NAN.to_bits()
+    } else {
+        bits
+    }
+}
+
+unsafe extern "C" fn float_equals(left: *const u8, right: *const u8) -> u8 {
+    u8::from(float_bits(*(left as *const u32)) == float_bits(*(right as *const u32)))
+}
+
+unsafe extern "C" fn float_hash(value: *const u8) -> i32 {
+    float_bits(*(value as *const u32)) as i32
+}
+
+unsafe extern "C" fn float_text(result: *mut u8, value: *const u8) {
+    write_text(
+        result,
+        &crate::double::format_float(f32::from_bits(*(value as *const u32))),
+    )
 }
 
 // The entries of the runtime's descriptors. Each takes the address of a value of its type: of
@@ -363,8 +429,11 @@ unsafe fn different_words_equal(left: u64, right: u64) -> bool {
     }
     if is_narrow(left) && is_narrow(right) && tag_of(left) == tag_of(right) {
         let id = id_of(tag_of(left));
-        // The runtime's own kinds are compared by value: two different payloads differ. (The
-        // 32-bit `Float`, whose NaNs are all one value, arrives with `numeric-tower`.)
+        // The runtime's own kinds are compared by value: two different payloads differ, but
+        // for two `Float` NaNs, which are one value.
+        if id == FLOAT {
+            return float_bits(payload(left)) == float_bits(payload(right));
+        }
         if id < FIRST_ASSIGNED_ID {
             return false;
         }
@@ -430,6 +499,7 @@ unsafe fn hash_of(word: u64) -> i32 {
     let value = payload(word);
     match id_of(tag_of(word)) {
         BOOLEAN => hash_of_boolean(value != 0),
+        FLOAT => float_bits(value) as i32,
         id if id < FIRST_ASSIGNED_ID => value as i32,
         id => match type_registry::descriptor(id).and_then(|record| (*record).hash) {
             Some(hash) => hash((&value as *const u32).cast::<u8>()),
@@ -485,6 +555,12 @@ pub unsafe extern "C" fn prism_rt_word_to_string(result: *mut PrismString, value
             value != 0,
         ))),
         CHAR => result.write(PrismString::owned(&crate::output::format_char(value))),
+        BYTE | SHORT | INT => result.write(PrismString::owned(&crate::output::format_int(
+            i64::from(value as i32),
+        ))),
+        FLOAT => result.write(PrismString::owned(&crate::double::format_float(
+            f32::from_bits(value),
+        ))),
         _ => match type_registry::descriptor(id) {
             Some(record) => match (*record).text {
                 Some(text) => text(result.cast::<u8>(), (&value as *const u32).cast::<u8>()),

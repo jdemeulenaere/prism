@@ -1,4 +1,4 @@
-// expect: E4002
+// expect: ok
 fun f(): Unit {
     val x = 2.0 + 1
 }

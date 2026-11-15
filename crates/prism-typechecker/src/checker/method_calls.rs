@@ -484,11 +484,14 @@ impl TypeChecker {
                         help: help @ None, ..
                     }) = self.errors.last_mut()
                     {
-                        *help = Some(format!(
-                            "no field or extension function '{}' is declared on '{}' in this file or exported by its imports",
-                            member,
-                            peel_indirection(&reached)
-                        ));
+                        *help = super::numbers::narrowing_conversion_help(target, &reached, member)
+                            .or_else(|| {
+                                Some(format!(
+                                    "no field or extension function '{}' is declared on '{}' in this file or exported by its imports",
+                                    member,
+                                    peel_indirection(&reached)
+                                ))
+                            });
                     }
                 }
                 let member_ty = self.ty(member_node);

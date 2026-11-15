@@ -1,0 +1,20 @@
+module main
+fun main::f(_1: Int, _2: Int): Int @2:1
+  local _0: Int (return)
+  local _1 a: Int (argument)
+  local _2 b: Int (argument)
+  local _3: Int (temporary)
+  local _4: Int (temporary)
+  local _5: Int (temporary)
+  bb0:
+    storage_live _3 @2:30
+    storage_live _4 @2:30
+    storage_live _5 @2:31
+    _5 = bits copy _1 << const 2 @2:31
+    _4 = bits copy _5 ^ copy _2 @2:30
+    _3 = bits copy _4 ^ const -1 @2:30
+    _0 = bits copy _3 >>> const 1 @2:30
+    storage_dead _5 @2:30
+    storage_dead _4 @2:30
+    storage_dead _3 @2:30
+    return @2:1

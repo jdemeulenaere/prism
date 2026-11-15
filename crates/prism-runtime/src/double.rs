@@ -51,6 +51,47 @@ pub fn format_double(value: f64) -> String {
     text
 }
 
+/// The text form of the `Float` `value` (the `execution` spec, "Float Text Form"): Java's
+/// `Float.toString`, which is `Double.toString`'s rule over the shortest digits that read back as
+/// the same `Float` (D3 of `numeric-tower`).
+pub fn format_float(value: f32) -> String {
+    if value.is_nan() {
+        return "NaN".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0"
+        } else {
+            "0.0"
+        }
+        .to_string();
+    }
+    let (mut digits, mut exponent) = decimal_digits(&format!("{:e}", value.abs()));
+    if digits.len() == 1 {
+        let closest = format!("{:.1e}", value.abs());
+        if closest.parse::<f32>() == Ok(value.abs()) {
+            (digits, exponent) = decimal_digits(&closest);
+        }
+    }
+    let mut text = String::new();
+    if value < 0.0 {
+        text.push('-');
+    }
+    if (-3..7).contains(&exponent) {
+        write_plain(&mut text, &digits, exponent);
+    } else {
+        text.push_str(&digits[..1]);
+        text.push('.');
+        text.push_str(if digits.len() > 1 { &digits[1..] } else { "0" });
+        text.push('E');
+        text.push_str(&exponent.to_string());
+    }
+    text
+}
+
 /// The significant digits of `scientific`, written as `{:e}` writes it (`d[.ddd]e<exponent>`),
 /// without trailing zeros, and its exponent.
 fn decimal_digits(scientific: &str) -> (String, i32) {
@@ -92,7 +133,42 @@ fn write_plain(text: &mut String, digits: &str, exponent: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::format_double;
+    use super::{format_double, format_float};
+
+    #[test]
+    fn printing_floats() {
+        let cases: [(f32, &str); 12] = [
+            (1.0, "1.0"),
+            (0.1, "0.1"),
+            (1.1, "1.1"),
+            (1.0e7, "1.0E7"),
+            (1.0e-4, "1.0E-4"),
+            (3.4028235e38, "3.4028235E38"),
+            (1.4e-45, "1.4E-45"),
+            (-0.0, "-0.0"),
+            (0.1 + 0.2, "0.3"),
+            (1.0 / 3.0, "0.33333334"),
+            (16777216.0, "1.6777216E7"),
+            (f32::NAN, "NaN"),
+        ];
+        for (value, text) in cases {
+            assert_eq!(format_float(value), text, "{:?}", value);
+        }
+    }
+
+    #[test]
+    fn every_float_output_reads_back_to_the_same_bits() {
+        let mut bits: u32 = 1;
+        while bits < 0x7F80_0000 {
+            let value = f32::from_bits(bits);
+            let text = format_float(value).replace('E', "e");
+            assert_eq!(text.parse::<f32>().map(f32::to_bits), Ok(bits), "{}", text);
+            bits = bits.wrapping_mul(3).wrapping_add(7) % 0x7F80_0000;
+            if bits < 1000 {
+                break;
+            }
+        }
+    }
 
     #[test]
     fn printing_doubles() {

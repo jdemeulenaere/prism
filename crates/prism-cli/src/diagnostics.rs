@@ -622,6 +622,17 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 "   = help: rename the declaration; 'Any' is the built-in type of every value that has a word form\n",
             );
         }
+        TypeError::BuiltinNameDeclared { name, .. }
+            if matches!(
+                name.as_str(),
+                "Byte" | "Short" | "Int" | "Long" | "Float" | "Double"
+            ) =>
+        {
+            out.push_str(&format!(
+                "   = help: rename the declaration; '{}' is one of the built-in number types\n",
+                name
+            ));
+        }
         TypeError::BuiltinNameDeclared { name, .. } => {
             out.push_str(&format!(
                 "   = help: rename the declaration; '{}(...)' always constructs a box\n",

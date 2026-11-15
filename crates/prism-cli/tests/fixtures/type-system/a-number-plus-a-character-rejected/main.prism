@@ -1,0 +1,6 @@
+// expect: E4002
+fun f(c: Char) {
+    val a = 1 + c
+    val b = c * 2
+    val d: Int = c
+}

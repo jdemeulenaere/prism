@@ -807,7 +807,11 @@ impl TypeTable {
     /// reported again as a move.
     pub fn is_copy(&self, ty: &Type) -> bool {
         match ty {
-            Type::Int
+            Type::Byte
+            | Type::Short
+            | Type::Int
+            | Type::Long
+            | Type::Float
             | Type::Double
             | Type::Bool
             | Type::Char
@@ -887,8 +891,16 @@ impl TypeTable {
 /// Semantic representation of a Prism type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
-    /// 64-bit signed integer.
+    /// 8-bit signed integer.
+    Byte,
+    /// 16-bit signed integer.
+    Short,
+    /// 64-bit signed integer (32 bits from the flag day of `numeric-tower`).
     Int,
+    /// 64-bit signed integer.
+    Long,
+    /// 32-bit IEEE floating point.
+    Float,
     /// 64-bit IEEE floating point.
     Double,
     /// Boolean (`true` or `false`).
@@ -953,6 +965,52 @@ pub enum Type {
 }
 
 impl Type {
+    /// Whether the type is one of the six number types (D1 of `numeric-tower`).
+    pub fn is_number(&self) -> bool {
+        matches!(
+            self,
+            Type::Byte | Type::Short | Type::Int | Type::Long | Type::Float | Type::Double
+        )
+    }
+
+    /// Whether the type is `Byte`, `Short`, `Int` or `Long`.
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Type::Byte | Type::Short | Type::Int | Type::Long)
+    }
+
+    /// Whether the type is `Float` or `Double`.
+    pub fn is_floating_point(&self) -> bool {
+        matches!(self, Type::Float | Type::Double)
+    }
+
+    /// Whether the type is a number, a `Boolean` or a `Char`: a scalar, printed, compared and
+    /// copied as one (D1 of `numeric-tower`).
+    pub fn is_scalar(&self) -> bool {
+        self.is_number() || matches!(self, Type::Bool | Type::Char)
+    }
+
+    /// The rank of a number type in mixed arithmetic (D5 of `numeric-tower`): `Byte`, `Short`
+    /// and `Int` rank as `Int`, below `Long`, `Float` and `Double`. `None` for any other type.
+    pub fn number_rank(&self) -> Option<u8> {
+        Some(match self {
+            Type::Byte | Type::Short | Type::Int => 0,
+            Type::Long => 1,
+            Type::Float => 2,
+            Type::Double => 3,
+            _ => return None,
+        })
+    }
+
+    /// The type of a number rank: `Int`, `Long`, `Float` or `Double`.
+    pub fn of_number_rank(rank: u8) -> Type {
+        match rank {
+            0 => Type::Int,
+            1 => Type::Long,
+            2 => Type::Float,
+            _ => Type::Double,
+        }
+    }
+
     /// The function type with `params` and `ret`, every parameter plain.
     pub fn function(is_compose: bool, params: Vec<Type>, ret: Type) -> Type {
         Type::Fn {
@@ -1017,7 +1075,11 @@ impl Type {
     pub fn is_checked_property(&self) -> bool {
         !matches!(
             self,
-            Type::Int
+            Type::Byte
+                | Type::Short
+                | Type::Int
+                | Type::Long
+                | Type::Float
                 | Type::Double
                 | Type::Bool
                 | Type::Char
@@ -1386,7 +1448,11 @@ impl Type {
     /// error is not reported again. [`TypeTable::has_word_form`] is the whole rule.
     pub fn has_word_form(&self) -> bool {
         match self {
-            Type::Int
+            Type::Byte
+            | Type::Short
+            | Type::Int
+            | Type::Long
+            | Type::Float
             | Type::Double
             | Type::Bool
             | Type::Char
@@ -1501,7 +1567,11 @@ impl Type {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Type::Byte => write!(f, "Byte"),
+            Type::Short => write!(f, "Short"),
             Type::Int => write!(f, "Int"),
+            Type::Long => write!(f, "Long"),
+            Type::Float => write!(f, "Float"),
             Type::Double => write!(f, "Double"),
             Type::Bool => write!(f, "Boolean"),
             Type::Char => write!(f, "Char"),

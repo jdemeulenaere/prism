@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(x: Long): Int = 1
+fun f(x: Int): Int = 2
+fun g(x: Long): Int = 3
+fun g(x: String): Int = 4
+fun h(x: Int): Int = 5
+fun h(x: Long): Int = 6
+
+fun main() {
+    println(f(1))
+    println(g(1))
+    println(g(2 * 3))
+    println(h(3000000000))
+    println(f(1L))
+}

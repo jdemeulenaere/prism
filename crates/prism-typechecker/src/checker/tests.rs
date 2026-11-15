@@ -88,8 +88,10 @@ fn expr(kind: ExprKind) -> Expr {
     Expr::new(kind, Span::dummy())
 }
 
+/// type-system: "Results of mixed arithmetic": an `Int` plus a `Double` is a `Double` (D5 of
+/// `numeric-tower`).
 #[test]
-fn test_strict_numeric_operations_reject_widening() {
+fn test_mixed_numeric_operations_take_the_higher_rank() {
     let mut checker = TypeChecker::new(None, "<test>");
     let plus = expr(ExprKind::Binary {
         op: BinaryOp::Add,
@@ -98,9 +100,8 @@ fn test_strict_numeric_operations_reject_widening() {
     });
 
     let res = infer(&mut checker, &plus);
-    assert_eq!(res, Type::Error);
-    assert_eq!(checker.errors.len(), 1);
-    assert_eq!(checker.errors[0].code(), "E4002");
+    assert_eq!(res, Type::Double);
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
 }
 
 #[test]

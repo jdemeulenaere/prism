@@ -35,7 +35,8 @@ use crate::layout::{
     StringField,
 };
 use crate::representation::{
-    function_value_signature, is_pointer, representation, signature, Representation,
+    function_value_signature, is_pointer, machine_type, representation, signature, Representation,
+    INT,
 };
 use crate::symbols::{accessor_symbol, callee_symbol};
 use crate::unit::{data_global, DescriptorEntries, UnitContext};
@@ -54,8 +55,8 @@ use prism_mir::{
     Operand, Place, Projection, Rvalue, StatementKind, TemplatePart, TerminatorKind,
 };
 use prism_runtime::{
-    PanicKind, TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_INT, TEMPLATE_STRING,
-    TEMPLATE_TEXT,
+    PanicKind, TEMPLATE_BOOL, TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT,
+    TEMPLATE_STRING, TEMPLATE_TEXT,
 };
 use prism_typed_tree::{BinaryOperator, BuiltinFunction, DeclarationPath, Type, UnaryOperator};
 use std::collections::{HashMap, HashSet};
@@ -991,9 +992,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 value?
             }
             Operand::Constant(constant) => match constant {
-                Constant::Int(value) => {
+                Constant::Byte(value) => {
+                    Lowered::Scalar(self.builder.ins().iconst(types::I8, i64::from(*value)))
+                }
+                Constant::Short(value) => {
+                    Lowered::Scalar(self.builder.ins().iconst(types::I16, i64::from(*value)))
+                }
+                Constant::Int(value) => Lowered::Scalar(self.builder.ins().iconst(INT, *value)),
+                Constant::Long(value) => {
                     Lowered::Scalar(self.builder.ins().iconst(types::I64, *value))
                 }
+                Constant::Float(value) => Lowered::Scalar(self.builder.ins().f32const(*value)),
                 Constant::Double(value) => Lowered::Scalar(self.builder.ins().f64const(*value)),
                 Constant::Bool(value) => {
                     Lowered::Scalar(self.builder.ins().iconst(types::I8, i64::from(*value)))
@@ -1233,7 +1242,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         (TEMPLATE_STRING, vec![address])
                     } else {
                         let kind = match ty {
-                            Type::Int => TEMPLATE_INT,
+                            Type::Byte | Type::Short | Type::Int | Type::Long => TEMPLATE_INT,
+                            Type::Float => TEMPLATE_FLOAT,
                             Type::Double => TEMPLATE_DOUBLE,
                             Type::Bool => TEMPLATE_BOOL,
                             Type::Char => TEMPLATE_CHAR,
@@ -1247,10 +1257,22 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         let Lowered::Scalar(value) = self.operand(operand, span)? else {
                             return Err(BackendError::new("a scalar template part in memory"));
                         };
-                        // A `Bool` and a `Char` fill their word, zero-extended.
-                        let value = match self.builder.func.dfg.value_type(value) {
-                            types::I8 | types::I32 => self.builder.ins().uextend(types::I64, value),
-                            _ => value,
+                        // A `Bool` and a `Char` fill their word, zero-extended, an integer
+                        // sign-extended, and a `Float` its bits (D10 of `numeric-tower`).
+                        let value = match (&ty, self.builder.func.dfg.value_type(value)) {
+                            (_, types::I64 | types::F64) => value,
+                            (Type::Float, _) => {
+                                let bits = self.builder.ins().bitcast(
+                                    types::I32,
+                                    cranelift_codegen::ir::MemFlagsData::new(),
+                                    value,
+                                );
+                                self.builder.ins().uextend(types::I64, bits)
+                            }
+                            (ty, _) if ty.is_integer() => {
+                                self.builder.ins().sextend(types::I64, value)
+                            }
+                            _ => self.builder.ins().uextend(types::I64, value),
                         };
                         (kind, vec![value])
                     }
@@ -1530,10 +1552,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .ok_or_else(|| BackendError::new("operand of unknown type"))?;
                 let left = self.operand(left, span)?;
                 let right = self.operand(right, span)?;
-                let structural = !matches!(
-                    ty,
-                    Type::Int | Type::Double | Type::Bool | Type::Char | Type::Unit
-                );
+                let structural = !(ty.is_scalar() || ty == Type::Unit);
                 match operator {
                     BinaryOperator::Equal if structural => {
                         Ok(Lowered::Scalar(self.equality(&ty, left, right)?))
@@ -1555,6 +1574,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     prism_mir::BitOperator::Or => self.builder.ins().bor(left, right),
                     prism_mir::BitOperator::ShiftLeft => self.builder.ins().ishl(left, right),
                     prism_mir::BitOperator::ShiftRight => self.builder.ins().ushr(left, right),
+                    prism_mir::BitOperator::Xor => self.builder.ins().bxor(left, right),
+                    prism_mir::BitOperator::ShiftRightArithmetic => {
+                        self.builder.ins().sshr(left, right)
+                    }
                 }))
             }
             Rvalue::Unary(operator, operand) => {
@@ -1564,14 +1587,27 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let value = self.operand(operand, span)?.scalar()?;
                 Ok(Lowered::Scalar(match (operator, ty) {
                     (UnaryOperator::Not, _) => self.builder.ins().bxor_imm_s(value, 1),
-                    (UnaryOperator::Negate, Type::Double) => self.builder.ins().fneg(value),
-                    (UnaryOperator::Negate, _) => {
+                    (UnaryOperator::Negate, Type::Float | Type::Double) => {
+                        self.builder.ins().fneg(value)
+                    }
+                    // An `Int` keeps its overflow check until the flag day (D2 of
+                    // `numeric-tower`); the other integers wrap.
+                    (UnaryOperator::Negate, Type::Int) if INT == types::I64 => {
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         let (result, overflow) = self.builder.ins().ssub_overflow(zero, value);
                         self.check(overflow, PanicKind::IntegerOverflow, "-", span)?;
                         result
                     }
+                    (UnaryOperator::Negate, _) => self.builder.ins().ineg(value),
                 }))
+            }
+            Rvalue::Convert(operand) => {
+                let from = self
+                    .operand_type(operand)
+                    .ok_or_else(|| BackendError::new("operand of unknown type"))?;
+                let to = destination.ty(self.body, self.types());
+                let value = self.operand(operand, span)?.scalar()?;
+                Ok(Lowered::Scalar(self.convert(value, &from, &to)?))
             }
             other => Err(BackendError::new(format!(
                 "unsupported rvalue {:?} for {:?}",
@@ -1646,53 +1682,27 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let (left, right) = (left.scalar()?, right.scalar()?);
         let ins = self.builder.ins();
         let value = match (ty, operator) {
-            (Type::Double, BinaryOperator::Add) => ins.fadd(left, right),
-            (Type::Double, BinaryOperator::Subtract) => ins.fsub(left, right),
-            (Type::Double, BinaryOperator::Multiply) => ins.fmul(left, right),
-            (Type::Double, BinaryOperator::Divide) => ins.fdiv(left, right),
-            (Type::Double, BinaryOperator::Remainder) => {
-                let function = self.runtime_function("prism_rt_double_remainder")?;
+            (Type::Float | Type::Double, BinaryOperator::Add) => ins.fadd(left, right),
+            (Type::Float | Type::Double, BinaryOperator::Subtract) => ins.fsub(left, right),
+            (Type::Float | Type::Double, BinaryOperator::Multiply) => ins.fmul(left, right),
+            (Type::Float | Type::Double, BinaryOperator::Divide) => ins.fdiv(left, right),
+            (Type::Float | Type::Double, BinaryOperator::Remainder) => {
+                let name = if *ty == Type::Float {
+                    "prism_rt_float_remainder"
+                } else {
+                    "prism_rt_double_remainder"
+                };
+                let function = self.runtime_function(name)?;
                 let call = self.builder.ins().call(function, &[left, right]);
                 self.builder.inst_results(call)[0]
             }
-            (Type::Double, comparison) => ins.fcmp(float_condition(comparison)?, left, right),
-            (Type::Int, BinaryOperator::Add) => {
-                let (result, overflow) = ins.sadd_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "+", span)?;
-                result
+            (Type::Float | Type::Double, comparison) => {
+                ins.fcmp(float_condition(comparison)?, left, right)
             }
-            (Type::Int, BinaryOperator::Subtract) => {
-                let (result, overflow) = ins.ssub_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "-", span)?;
-                result
+            (ty, operator) if ty.is_integer() => {
+                return self.integer_binary(operator, ty, left, right, span);
             }
-            (Type::Int, BinaryOperator::Multiply) => {
-                let (result, overflow) = ins.smul_overflow(left, right);
-                self.check(overflow, PanicKind::IntegerOverflow, "*", span)?;
-                result
-            }
-            (Type::Int, BinaryOperator::Divide) => {
-                let zero = ins.icmp_imm_s(IntCC::Equal, right, 0);
-                self.check(zero, PanicKind::DivisionByZero, "", span)?;
-                let smallest = self.builder.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
-                let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
-                let overflow = self.builder.ins().band(smallest, minus_one);
-                self.check(overflow, PanicKind::IntegerOverflow, "/", span)?;
-                self.builder.ins().sdiv(left, right)
-            }
-            (Type::Int, BinaryOperator::Remainder) => {
-                let zero = ins.icmp_imm_s(IntCC::Equal, right, 0);
-                self.check(zero, PanicKind::DivisionByZero, "", span)?;
-                // `x % -1` is 0, which `x % 1` also gives without the hardware trap of the
-                // smallest `Int` divided by -1.
-                let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
-                let one = self.builder.ins().iconst(types::I64, 1);
-                let divisor = self.builder.ins().select(minus_one, one, right);
-                self.builder.ins().srem(left, divisor)
-            }
-            (Type::Int | Type::Char, comparison) => {
-                ins.icmp(signed_condition(comparison)?, left, right)
-            }
+            (Type::Char, comparison) => ins.icmp(signed_condition(comparison)?, left, right),
             (Type::Bool, comparison) => ins.icmp(unsigned_condition(comparison)?, left, right),
             (other, operator) => {
                 return Err(BackendError::new(format!(
@@ -1703,6 +1713,114 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         };
         Ok(Lowered::Scalar(value))
+    }
+
+    /// `left operator right` of the integer type `ty` (D2 of `numeric-tower`): `+`, `-` and
+    /// `*` wrap, except an `Int`'s, which keep their overflow check until the flag day makes
+    /// `Int` 32 bits; `/` and `%` by zero raise the located error, and the smallest value
+    /// divided by -1 is itself, its remainder 0, where the machine's division would trap.
+    fn integer_binary(
+        &mut self,
+        operator: BinaryOperator,
+        ty: &Type,
+        left: Value,
+        right: Value,
+        span: Span,
+    ) -> Result<Lowered, BackendError> {
+        let machine = self.builder.func.dfg.value_type(left);
+        let checked = *ty == Type::Int && INT == types::I64;
+        let value = match operator {
+            BinaryOperator::Add if checked => {
+                let (result, overflow) = self.builder.ins().sadd_overflow(left, right);
+                self.check(overflow, PanicKind::IntegerOverflow, "+", span)?;
+                result
+            }
+            BinaryOperator::Subtract if checked => {
+                let (result, overflow) = self.builder.ins().ssub_overflow(left, right);
+                self.check(overflow, PanicKind::IntegerOverflow, "-", span)?;
+                result
+            }
+            BinaryOperator::Multiply if checked => {
+                let (result, overflow) = self.builder.ins().smul_overflow(left, right);
+                self.check(overflow, PanicKind::IntegerOverflow, "*", span)?;
+                result
+            }
+            BinaryOperator::Add => self.builder.ins().iadd(left, right),
+            BinaryOperator::Subtract => self.builder.ins().isub(left, right),
+            BinaryOperator::Multiply => self.builder.ins().imul(left, right),
+            BinaryOperator::Divide => {
+                let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, right, 0);
+                self.check(zero, PanicKind::DivisionByZero, "", span)?;
+                let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
+                if checked {
+                    let smallest = self.builder.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
+                    let overflow = self.builder.ins().band(smallest, minus_one);
+                    self.check(overflow, PanicKind::IntegerOverflow, "/", span)?;
+                    self.builder.ins().sdiv(left, right)
+                } else {
+                    // Dividing by 1 instead of -1 and negating gives the wrapped quotient
+                    // without the machine's trap on the smallest value.
+                    let one = self.builder.ins().iconst(machine, 1);
+                    let divisor = self.builder.ins().select(minus_one, one, right);
+                    let quotient = self.builder.ins().sdiv(left, divisor);
+                    let negated = self.builder.ins().ineg(left);
+                    self.builder.ins().select(minus_one, negated, quotient)
+                }
+            }
+            BinaryOperator::Remainder => {
+                let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, right, 0);
+                self.check(zero, PanicKind::DivisionByZero, "", span)?;
+                // `x % -1` is 0, which `x % 1` also gives without the hardware trap of the
+                // smallest value divided by -1.
+                let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
+                let one = self.builder.ins().iconst(machine, 1);
+                let divisor = self.builder.ins().select(minus_one, one, right);
+                self.builder.ins().srem(left, divisor)
+            }
+            comparison => self
+                .builder
+                .ins()
+                .icmp(signed_condition(comparison)?, left, right),
+        };
+        Ok(Lowered::Scalar(value))
+    }
+
+    /// `value`, of the number or `Char` type `from`, converted to `to` (D4 and D8 of
+    /// `numeric-tower`): the low bits of an integer, sign-extended when it widens, a `Char`'s
+    /// code zero-extended and an integer's low 16 bits as a `Char`; the nearest floating-point
+    /// value of an integer; a floating-point value truncated toward zero, saturating, NaN
+    /// giving 0; and `Float` and `Double` widened exactly or narrowed to the nearest.
+    fn convert(&mut self, value: Value, from: &Type, to: &Type) -> Result<Value, BackendError> {
+        let pointer = self.pointer();
+        let machine = |ty: &Type| {
+            machine_type(ty, pointer)
+                .ok_or_else(|| BackendError::new(format!("a conversion of {}", ty)))
+        };
+        let (source, target) = (machine(from)?, machine(to)?);
+        let ins = self.builder.ins();
+        Ok(match (from.is_floating_point(), to.is_floating_point()) {
+            (false, false) => {
+                let value = if source == target {
+                    value
+                } else if source.bits() > target.bits() {
+                    ins.ireduce(target, value)
+                } else if *from == Type::Char {
+                    ins.uextend(target, value)
+                } else {
+                    ins.sextend(target, value)
+                };
+                if *to == Type::Char {
+                    self.builder.ins().band_imm_u(value, 0xFFFF)
+                } else {
+                    value
+                }
+            }
+            (false, true) => ins.fcvt_from_sint(target, value),
+            (true, false) => ins.fcvt_to_sint_sat(target, value),
+            (true, true) if source.bits() < target.bits() => ins.fpromote(target, value),
+            (true, true) if source.bits() > target.bits() => ins.fdemote(target, value),
+            (true, true) => value,
+        })
     }
 
     /// The address of the data object `id`.
@@ -2095,22 +2213,6 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     .load(types::I64, aligned(), string, offset);
                 self.write_place(destination, Lowered::Scalar(length), false)?;
             }
-            Callee::Builtin(BuiltinFunction::IntToDouble) => {
-                // The nearest `Double`, ties to even (D15 of `layout-primitive`), of the
-                // borrowed receiver.
-                let receiver = self.receiver(arguments, span)?;
-                let value = self.builder.ins().load(types::I64, aligned(), receiver, 0);
-                let double = self.builder.ins().fcvt_from_sint(types::F64, value);
-                self.write_place(destination, Lowered::Scalar(double), false)?;
-            }
-            Callee::Builtin(BuiltinFunction::DoubleToInt) => {
-                // Kotlin's conversion: toward zero, saturating, NaN giving 0, which is what the
-                // saturating instruction does.
-                let receiver = self.receiver(arguments, span)?;
-                let value = self.builder.ins().load(types::F64, aligned(), receiver, 0);
-                let int = self.builder.ins().fcvt_to_sint_sat(types::I64, value);
-                self.write_place(destination, Lowered::Scalar(int), false)?;
-            }
             Callee::Builtin(BuiltinFunction::StringCharacter) => {
                 let string = self.receiver(arguments, span)?;
                 let index = arguments
@@ -2134,8 +2236,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     }
                 }
                 if let (Some(value), Some(ty)) = (values.first(), parameters.first()) {
+                    // Every integer is printed by the 64-bit entry, sign-extended (D10 of
+                    // `numeric-tower`).
+                    let value = match self.builder.func.dfg.value_type(*value) {
+                        types::I8 | types::I16 | types::I32 if ty.is_integer() => {
+                            self.builder.ins().sextend(types::I64, *value)
+                        }
+                        _ => *value,
+                    };
                     let name = match ty {
-                        Type::Int => "prism_rt_print_int",
+                        Type::Byte | Type::Short | Type::Int | Type::Long => "prism_rt_print_int",
+                        Type::Float => "prism_rt_print_float",
                         Type::Double => "prism_rt_print_double",
                         Type::Bool => "prism_rt_print_bool",
                         Type::Char => "prism_rt_print_char",
@@ -2146,7 +2257,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         other => return Err(BackendError::new(format!("print of {}", other))),
                     };
                     let function = self.runtime_function(name)?;
-                    self.builder.ins().call(function, &[*value]);
+                    self.builder.ins().call(function, &[value]);
                 }
                 if *builtin == BuiltinFunction::PrintLine {
                     let function = self.runtime_function("prism_rt_print_newline")?;
@@ -3121,6 +3232,7 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                     match rvalue.as_ref() {
                         Rvalue::Use(operand)
                         | Rvalue::Unary(_, operand)
+                        | Rvalue::Convert(operand)
                         | Rvalue::Box(operand)
                         | Rvalue::Unbox(operand)
                         | Rvalue::UnboxOrNull(operand)

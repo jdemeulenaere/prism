@@ -1,0 +1,5 @@
+// expect: E4006
+fun f(b: Byte, d: Double) {
+    val a = b shl 1
+    val c = d and d
+}

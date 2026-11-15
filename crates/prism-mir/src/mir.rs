@@ -672,7 +672,13 @@ pub enum Operand {
 /// A constant value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constant {
+    /// A `Byte`, `Short`, `Int` or `Long` (D13 of `numeric-tower`): each number type has its
+    /// own constant, whose value is in its type's range.
+    Byte(i8),
+    Short(i16),
     Int(i64),
+    Long(i64),
+    Float(f32),
     Double(f64),
     Bool(bool),
     Char(char),
@@ -744,8 +750,13 @@ pub enum Rvalue {
     /// `string-templates`): constant text, and values, each a `&String` (a shared `Operator`
     /// borrow) or an `Int`, `Double`, `Bool` or `Char`.
     Template(Vec<TemplatePart>),
-    /// A bitwise operation on two `Int`s, without overflow checks: how composed MIR builds
-    /// change words (D19 of `compose-transform`). No source operator lowers to it yet.
+    /// The number operand converted to the number type of the place assigned (D4 of
+    /// `numeric-tower`): a written conversion (`n.toLong()`) or the operand of the lower rank of
+    /// a mixed operation. It calls nothing and ends no block.
+    Convert(Operand),
+    /// A bitwise operation, without overflow checks: how composed MIR builds change words (D19
+    /// of `compose-transform`), and what the bit functions lower to (D7 of `numeric-tower`).
+    /// Its operands have the type of the place assigned, but for a shift's count, an `Int`.
     Bits(BitOperator, Operand, Operand),
     /// The value moved into the composition, which the group open at the call keeps, and a
     /// shared reference to where it is kept (D4 and D12 of `composable-arguments-outlive`): an
@@ -761,9 +772,13 @@ pub enum Rvalue {
 pub enum BitOperator {
     And,
     Or,
+    /// An exclusive or (D7 of `numeric-tower`): `xor`, and `inv()` with all bits set.
+    Xor,
     ShiftLeft,
-    /// A logical shift: zeros come in from the left.
+    /// A logical shift: zeros come in from the left (`ushr`).
     ShiftRight,
+    /// An arithmetic shift: copies of the sign bit come in from the left (`shr`).
+    ShiftRightArithmetic,
 }
 
 impl BitOperator {
@@ -774,6 +789,8 @@ impl BitOperator {
             BitOperator::Or => "|",
             BitOperator::ShiftLeft => "<<",
             BitOperator::ShiftRight => ">>>",
+            BitOperator::Xor => "^",
+            BitOperator::ShiftRightArithmetic => ">>",
         }
     }
 }

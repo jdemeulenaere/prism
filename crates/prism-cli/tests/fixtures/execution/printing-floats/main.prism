@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(1f)
+    println(0.1f)
+    println(1.1f)
+    println(10000000f)
+    println(0.0001f)
+    println(3.4028235e38f)
+    println(1.4e-45f)
+    println(-0f)
+}

@@ -1,0 +1,2 @@
+// expect: ok
+fun f(i: Int, l: Long, d: Double, b: Byte): Boolean = i < l && l <= d && b > 1.5f && 1 < 2.0

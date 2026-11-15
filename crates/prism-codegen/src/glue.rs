@@ -128,7 +128,11 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
             .iter()
             .flat_map(|(_, payloads)| payloads)
             .any(|payload| owns_storage_at(payload, types, depth + 1)),
-        Type::Int
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
         | Type::Double
         | Type::Bool
         | Type::Char
@@ -194,7 +198,11 @@ fn reaches_reference(
                     .any(|payload| reaches_reference(payload, types, functions, visited))
         }
         Type::Parameter(_) | Type::Opaque(_) | Type::Error => functions,
-        Type::Int
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
         | Type::Double
         | Type::Bool
         | Type::Char

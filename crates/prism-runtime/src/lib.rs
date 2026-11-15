@@ -73,14 +73,14 @@ pub use object::{
 };
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,
-    prism_rt_print_char, prism_rt_print_double, prism_rt_print_int, prism_rt_print_newline,
-    set_line_hook, start, write_output, LineHook, OUTPUT_BUFFER_SIZE,
+    prism_rt_print_char, prism_rt_print_double, prism_rt_print_float, prism_rt_print_int,
+    prism_rt_print_newline, set_line_hook, start, write_output, LineHook, OUTPUT_BUFFER_SIZE,
 };
 pub use panic::{
     panic_at_caller, panic_at_location, panic_message, panic_without_location,
-    prism_rt_double_remainder, prism_rt_panic, prism_rt_panic_without_location,
-    prism_rt_unlinked_function, set_watch_mode, CallerLocation, PanicKind, StopHandler,
-    PANIC_EXIT_STATUS,
+    prism_rt_double_remainder, prism_rt_float_remainder, prism_rt_panic,
+    prism_rt_panic_without_location, prism_rt_unlinked_function, set_watch_mode, CallerLocation,
+    PanicKind, StopHandler, PANIC_EXIT_STATUS,
 };
 /// The uniform word's encoding: `prism-object`'s constants (D1 and D2 of `uniform-words`).
 pub use prism_object::word as word_layout;
@@ -98,10 +98,11 @@ pub use stack::{
 };
 pub use string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,
-    prism_rt_int_to_string, prism_rt_print_string, prism_rt_string_character,
-    prism_rt_string_clone, prism_rt_string_concatenate, prism_rt_string_drop,
-    prism_rt_string_equals, prism_rt_string_template, PrismString, TemplatePart, TEMPLATE_BOOL,
-    TEMPLATE_CHAR, TEMPLATE_DOUBLE, TEMPLATE_INT, TEMPLATE_STRING, TEMPLATE_TEXT,
+    prism_rt_float_to_string, prism_rt_int_to_string, prism_rt_long_to_string,
+    prism_rt_print_string, prism_rt_string_character, prism_rt_string_clone,
+    prism_rt_string_concatenate, prism_rt_string_drop, prism_rt_string_equals,
+    prism_rt_string_template, PrismString, TemplatePart, TEMPLATE_BOOL, TEMPLATE_CHAR,
+    TEMPLATE_DOUBLE, TEMPLATE_FLOAT, TEMPLATE_INT, TEMPLATE_STRING, TEMPLATE_TEXT,
 };
 pub use word::{
     box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed,

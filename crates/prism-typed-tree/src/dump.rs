@@ -366,6 +366,7 @@ impl Printer<'_> {
                 CoercionKind::Box => "coerce box".to_string(),
                 CoercionKind::Unbox => "coerce unbox".to_string(),
                 CoercionKind::UnboxOrNull => "coerce unbox or null".to_string(),
+                CoercionKind::Number => "coerce number".to_string(),
             },
             // The tested type is printed resolved, its nominal types qualified.
             ExpressionKind::TypeTest {
@@ -882,7 +883,9 @@ fn target_text(target: Option<StatementId>) -> String {
 fn literal_text(literal: &Literal) -> String {
     match literal {
         Literal::Int(v) => v.to_string(),
+        Literal::Long(v) => format!("{}L", v),
         Literal::Double(v) => format!("{:?}", v),
+        Literal::Float(v) => format!("{:?}f", v),
         Literal::String(v) => format!("{:?}", v),
         Literal::Char(v) => format!("{:?}", v),
         Literal::Bool(v) => v.to_string(),

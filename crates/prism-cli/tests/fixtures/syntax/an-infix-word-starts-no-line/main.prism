@@ -1,0 +1,8 @@
+// expect: ok
+fun and(b: Int): Int = b
+
+fun f(a: Int, b: Int): Int {
+    val x = a
+    and(b)
+    return x
+}

@@ -915,11 +915,21 @@ pub enum BuiltinFunction {
     /// `a in r` on a `Range`, called with the range by value and the `Int`: whether `a` is in
     /// it (D8 of `operator-conventions`). MIR lowering expands it into comparisons.
     RangeContains,
-    /// `n.toDouble()` of an `Int`: the nearest `Double` (D15 of `layout-primitive`).
-    IntToDouble,
-    /// `d.toInt()` of a `Double`: truncated toward zero, 0 for NaN, saturated at `Int`'s
-    /// bounds, as Kotlin's.
-    DoubleToInt,
+    /// A number conversion (`n.toLong()`, `d.toInt()`), `Int.toChar()` or `Char.code` (D4 and
+    /// D8 of `numeric-tower`), called with a shared receiver borrow: its source and target are
+    /// the types of its argument's referent and of its node. MIR lowers it to one conversion.
+    ConvertNumber,
+    /// The bit functions of `/prism/core/bits` (D7 of `numeric-tower`), each called with a
+    /// shared receiver borrow and, but for `inv()`, one argument: `shl`, `shr` and `ushr` of
+    /// an `Int` or a `Long` by an `Int` count, `and`, `or` and `xor` of two `Int`s, two
+    /// `Long`s or two `Boolean`s, and `inv()`. MIR lowers each to one bit operator.
+    ShiftLeft,
+    ShiftRight,
+    UnsignedShiftRight,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitInvert,
     /// `s.length` of a `String`, called with a shared receiver borrow: its number of characters
     /// (D6 of `runtime-strings-and-drops`).
     StringLength,
@@ -989,7 +999,9 @@ pub enum BuiltinFunction {
     /// whose contents are not initialized. With `zeroed` every byte of the contents is zero,
     /// which the initialization pass asks for unless it proves that nothing reads a property
     /// or uses `this` before every property is written (D13). The call's type is the class.
-    ObjectAllocate { zeroed: bool },
+    ObjectAllocate {
+        zeroed: bool,
+    },
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -1010,8 +1022,14 @@ impl BuiltinFunction {
             BuiltinFunction::Print => "print",
             BuiltinFunction::PrintLine => "println",
             BuiltinFunction::StringLength => "length",
-            BuiltinFunction::IntToDouble => "toDouble",
-            BuiltinFunction::DoubleToInt => "toInt",
+            BuiltinFunction::ConvertNumber => "convertNumber",
+            BuiltinFunction::ShiftLeft => "shl",
+            BuiltinFunction::ShiftRight => "shr",
+            BuiltinFunction::UnsignedShiftRight => "ushr",
+            BuiltinFunction::BitAnd => "and",
+            BuiltinFunction::BitOr => "or",
+            BuiltinFunction::BitXor => "xor",
+            BuiltinFunction::BitInvert => "inv",
             BuiltinFunction::RangeContains => "contains",
             // The name Kotlin gives the `[]` operator.
             BuiltinFunction::StringCharacter => "get",
@@ -1262,6 +1280,11 @@ pub enum CoercionKind {
     /// `value as? T`: as [`CoercionKind::Unbox`], with `null` for a word that holds no `T`.
     /// The node's type is `T?`.
     UnboxOrNull,
+    /// A number converted to another number type, the node's (D5 of `numeric-tower`): the
+    /// operand of the lower rank of a mixed operation, which the checker adds. A written
+    /// conversion (`n.toLong()`) is a call of [`BuiltinFunction::ConvertNumber`]; both lower to
+    /// one conversion.
+    Number,
 }
 
 impl CoercionKind {

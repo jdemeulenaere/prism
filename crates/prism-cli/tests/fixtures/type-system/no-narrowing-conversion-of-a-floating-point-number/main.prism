@@ -1,0 +1,2 @@
+// expect: E4006
+fun f(d: Double): Byte = d.toByte()

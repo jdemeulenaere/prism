@@ -699,7 +699,17 @@ impl Builder<'_> {
 
     pub(super) fn constant(literal: &Literal, ty: &Type) -> Constant {
         match literal {
-            Literal::Int(v) => Constant::Int(*v),
+            // An unsuffixed literal has the type it was given (D3 of `numeric-tower`); its
+            // value is wrapped to that type, which for the magnitude a negation applies to is
+            // the value the negation turns into the one written.
+            Literal::Int(v) => match ty {
+                Type::Byte => Constant::Byte(*v as i8),
+                Type::Short => Constant::Short(*v as i16),
+                Type::Long => Constant::Long(*v),
+                _ => Constant::Int(prism_ast::wrap_int(*v)),
+            },
+            Literal::Long(v) => Constant::Long(*v),
+            Literal::Float(v) => Constant::Float(*v),
             Literal::Double(v) => Constant::Double(*v),
             Literal::String(v) => Constant::String(v.clone()),
             Literal::Char(v) => Constant::Char(*v),
@@ -735,6 +745,14 @@ impl Builder<'_> {
     ) {
         match kind {
             CoercionKind::Diverge => self.expression_into(None, value),
+            // A number converted for a mixed operation (D5 of `numeric-tower`).
+            CoercionKind::Number => {
+                let Some(destination) = destination else {
+                    return self.expression_into(None, value);
+                };
+                let operand = self.operand(value);
+                self.assign(destination.clone(), Rvalue::Convert(operand), span);
+            }
             CoercionKind::WrapNullable => {
                 let Some(destination) = destination else {
                     return self.expression_into(None, value);
@@ -1196,6 +1214,7 @@ impl Builder<'_> {
                         | Rvalue::Binary(..)
                         | Rvalue::Template(_)
                         | Rvalue::Unary(..)
+                        | Rvalue::Convert(..)
                         | Rvalue::WrapNullable(_)
                         | Rvalue::Subtype(_)
                 );

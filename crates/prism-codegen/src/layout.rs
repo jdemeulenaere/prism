@@ -215,7 +215,11 @@ impl<'t> LayoutTable<'t> {
     fn compute(&self, ty: &Type) -> Result<Layout, Construct> {
         let pointer = self.pointer;
         Ok(match ty {
-            Type::Int => Layout::scalar(types::I64),
+            Type::Byte => Layout::scalar(types::I8),
+            Type::Short => Layout::scalar(types::I16),
+            Type::Int => Layout::scalar(crate::representation::INT),
+            Type::Long => Layout::scalar(types::I64),
+            Type::Float => Layout::scalar(types::F32),
             Type::Double => Layout::scalar(types::F64),
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),

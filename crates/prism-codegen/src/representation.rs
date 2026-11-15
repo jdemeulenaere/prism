@@ -57,11 +57,19 @@ pub fn is_pointer(ty: &Type) -> bool {
     )
 }
 
+/// The machine type of an `Int` (D2 of `numeric-tower`): 64 bits until the flag day makes it
+/// 32. Code that reads or writes an `Int` it did not get from [`machine_type`] uses it.
+pub const INT: MachineType = types::I64;
+
 /// The machine type of a value of `ty` held in one machine value: a scalar, a reference, a
 /// `Heap<T>` or a nullable of a reference or a `Heap<T>`.
 pub fn machine_type(ty: &Type, pointer: MachineType) -> Option<MachineType> {
     match ty {
-        Type::Int => Some(types::I64),
+        Type::Byte => Some(types::I8),
+        Type::Short => Some(types::I16),
+        Type::Int => Some(INT),
+        Type::Long => Some(types::I64),
+        Type::Float => Some(types::F32),
         Type::Double => Some(types::F64),
         Type::Bool => Some(types::I8),
         Type::Char => Some(types::I32),

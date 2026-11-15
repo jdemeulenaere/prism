@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: The Core Module Declares the Number Members
-`/prism/core` MUST declare, for the number types: `toString()` of `Byte`, `Short`, `Long` and `Float`, in Prism; and, as public intrinsics, the conversions of type-system's "Number Conversions Are Members", the bit functions of "Bit Functions", `val Char.code: Int` and `fun Int.toChar(): Char`. As members of built-in types they MUST need no import.
+The member modules of `/prism/core` MUST declare, for the number types: in `/prism/core/primitives`, `toString()` of `Byte`, `Short`, `Long` and `Float`, in Prism; in `/prism/core/conversions`, as public intrinsics, the conversions of type-system's "Number Conversions Are Members", `val Char.code: Int` and `fun Int.toChar(): Char`; and in `/prism/core/bits`, as public intrinsics, the bit functions of "Bit Functions". As members of built-in types they MUST need no import.
 
 #### Scenario: Number members in the ABI of the core module
-- **WHEN** `prism abi` prints the ABI of `/prism/core`
-- **THEN** it holds `public intrinsic fun Int.toLong(): Long`, `public intrinsic fun Double.toFloat(): Float`, `public intrinsic fun Long.shl(bitCount: Int): Long`, `public intrinsic fun Int.and(other: Int): Int`, `public intrinsic fun Long.inv(): Long`, `public intrinsic val Char.code: Int`, `public intrinsic fun Int.toChar(): Char`, `public fun Long.toString(): String` and `public fun Byte.toString(): String`
+- **WHEN** `prism abi` prints the ABIs of `/prism/core/primitives`, `/prism/core/conversions` and `/prism/core/bits`
+- **THEN** they hold `public intrinsic fun Int.toLong(): Long`, `public intrinsic fun Double.toFloat(): Float`, `public intrinsic fun Long.shl(bitCount: Int): Long`, `public intrinsic fun Int.and(other: Int): Int`, `public intrinsic fun Long.inv(): Long`, `public intrinsic val Char.code: Int`, `public intrinsic fun Int.toChar(): Char`, `public fun Long.toString(): String` and `public fun Byte.toString(): String`
 
 #### Scenario: Number members need no import
 - **WHEN** a file without imports declares `fun f(l: Long, c: Char): Int = (l shr 3).toInt() + c.code`
@@ -44,3 +44,14 @@ An external MAY take a parameter of composable function type, passed by address 
 #### Scenario: Content given to an external
 - **WHEN** a library test module declares `private external fun prism_compose_start_composable(content: compose () -> Unit): Long` and `public fun start(content: compose () -> Unit): Long = prism_compose_start_composable(content)`, and its unit is compiled
 - **THEN** the external is declared with one address parameter and a 64-bit result, which matches the runtime's entry, and `start` passes it the address of its content, moved
+
+### Requirement: Converting Between Int and Double
+The member module `/prism/core/conversions` MUST declare, as public intrinsics, `fun Int.toDouble(): Double` and `fun Double.toInt(): Int`, among the conversions of "The Core Module Declares the Number Members". As members of built-in types, they MUST need no import. Their behavior is that of the execution requirement "Int and Double Conversions".
+
+#### Scenario: Conversions need no import
+- **WHEN** a file without imports declares `fun half(n: Int): Double = n.toDouble() / 2.0` and `fun whole(d: Double): Int = d.toInt()`
+- **THEN** it typechecks
+
+#### Scenario: Conversions in the ABI of the core module
+- **WHEN** `prism abi` prints the ABI of `/prism/core/conversions`
+- **THEN** it holds `public intrinsic fun Int.toDouble(): Double` and `public intrinsic fun Double.toInt(): Int`

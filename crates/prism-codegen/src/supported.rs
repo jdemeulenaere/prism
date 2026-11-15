@@ -164,7 +164,11 @@ fn classify_at(
         return unknown();
     }
     match ty {
-        Type::Int
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
         | Type::Double
         | Type::Bool
         | Type::Char
@@ -284,7 +288,11 @@ impl BodyChecker<'_> {
         match operand {
             Operand::Copy(place, _) | Operand::Move(place, _) => self.place(place),
             Operand::Constant(constant) => match constant {
-                Constant::Int(_)
+                Constant::Byte(_)
+                | Constant::Short(_)
+                | Constant::Int(_)
+                | Constant::Long(_)
+                | Constant::Float(_)
                 | Constant::Double(_)
                 | Constant::Bool(_)
                 | Constant::Char(_)
@@ -326,6 +334,7 @@ impl BodyChecker<'_> {
         match rvalue {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
+            | Rvalue::Convert(operand)
             | Rvalue::Box(operand)
             | Rvalue::Unbox(operand)
             | Rvalue::UnboxOrNull(operand)

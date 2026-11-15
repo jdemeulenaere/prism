@@ -162,12 +162,41 @@ pub(super) enum Resolution {
 }
 
 /// Whether an argument is checked after the choice, taking part in it by its shape only: a
-/// lambda or `null` (D4 of `overloads`).
+/// lambda, `null` (D4 of `overloads`) or an integer literal expression, which takes its type
+/// from the parameter it meets (D3 of `numeric-tower`).
 fn is_deferred(expr: &Expr) -> bool {
     matches!(
         expr.kind,
         ExprKind::Closure { .. } | ExprKind::Literal(Literal::Null)
-    )
+    ) || super::numbers::is_integer_literal_expression(expr)
+}
+
+/// How much an integer literal prefers a parameter of type `ty` (D3 of `numeric-tower`, D6 of
+/// `overloads`): an `Int` first, then a `Long`, then the narrower integers.
+fn literal_preference(ty: &Type) -> u8 {
+    match super::ownership::peel_references(ty) {
+        Type::Nullable(inner) => literal_preference(inner),
+        Type::Int => 0,
+        Type::Long => 1,
+        _ => 2,
+    }
+}
+
+/// Whether the integer literal expression `expr` can be given for a parameter of type `ty`:
+/// an integer type its value fits (any for an expression of several literals, whose type its
+/// operations give), a type parameter, or a type an `Int` or a `Long` is given to (`Any?`).
+fn literal_fits(expr: &Expr, ty: &Type) -> bool {
+    let ty = super::ownership::peel_references(ty);
+    if ty.mentions_parameter() {
+        return true;
+    }
+    if let Some(integer) = super::numbers::expected_integer(Some(ty)) {
+        return match &expr.kind {
+            ExprKind::Literal(Literal::Int(value)) => super::numbers::fits(*value, integer),
+            _ => true,
+        };
+    }
+    Type::Int.is_assignable_to(ty) || Type::Long.is_assignable_to(ty)
 }
 
 /// The function type a lambda passed for a parameter of type `ty` is checked against: `ty`
@@ -516,6 +545,14 @@ impl TypeChecker {
                         return Err(format!("takes a '{}', which is never 'null'", ty));
                     }
                 }
+                _ if super::numbers::is_integer_literal_expression(&arg.value) => {
+                    if !literal_fits(&arg.value, ty) {
+                        return Err(format!(
+                            "takes a '{}', which this integer literal is not",
+                            ty
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
@@ -792,6 +829,12 @@ impl TypeChecker {
             let theirs = slot_type(second.0.parts().0, second.1[position]);
             if ours == theirs || theirs.mentions_parameter() {
                 return true;
+            }
+            // An integer literal prefers an `Int`, then a `Long` (D3 of `numeric-tower`).
+            if super::numbers::is_integer_literal_expression(&arg.value) {
+                return !ours.mentions_parameter()
+                    && (literal_preference(ours) < literal_preference(theirs)
+                        || ours.is_assignable_to(theirs));
             }
             if !matches!(arg.value.kind, ExprKind::Closure { .. }) {
                 return !ours.mentions_parameter() && ours.is_assignable_to(theirs);

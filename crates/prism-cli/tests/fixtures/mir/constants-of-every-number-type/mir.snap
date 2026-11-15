@@ -1,0 +1,22 @@
+module main
+fun main::f(): Long @2:1
+  local _0: Long (return)
+  local _1 a: Long (user)
+  local _2 b: Byte (user)
+  local _3 c: Float (user)
+  local _4 d: Int (user)
+  bb0:
+    storage_live _1 @3:5
+    _1 = const 1L @3:19
+    storage_live _2 @4:5
+    _2 = const 2 as Byte @4:19
+    storage_live _3 @5:5
+    _3 = const 1.5f @5:13
+    storage_live _4 @6:5
+    _4 = const 3 @6:13
+    _0 = copy _1 @7:12
+    storage_dead _4 @7:5
+    storage_dead _3 @7:5
+    storage_dead _2 @7:5
+    storage_dead _1 @7:5
+    return @2:1

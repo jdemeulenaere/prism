@@ -415,10 +415,7 @@ impl TypeChecker {
     /// initializer; nothing is evaluated, and in every other respect the constant is the
     /// top-level `val` it is.
     fn check_constant(&mut self, v: &TopLevelVarDecl, ty: &Type) {
-        if !matches!(
-            ty,
-            Type::Int | Type::Double | Type::Bool | Type::Char | Type::String | Type::Error
-        ) {
+        if !(ty.is_scalar() || matches!(ty, Type::String | Type::Error)) {
             self.errors.push(TypeError::NotAConstant {
                 message: format!(
                     "the 'const val' '{}' cannot have the type '{}': a constant is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String'",

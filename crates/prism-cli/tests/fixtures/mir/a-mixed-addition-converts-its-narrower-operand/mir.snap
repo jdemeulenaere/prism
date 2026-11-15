@@ -1,0 +1,12 @@
+module main
+fun main::f(_1: Int, _2: Long): Long @2:1
+  local _0: Long (return)
+  local _1 n: Int (argument)
+  local _2 l: Long (argument)
+  local _3: Long (temporary)
+  bb0:
+    storage_live _3 @2:32
+    _3 = convert copy _1 as Long @2:32
+    _0 = move _3 + copy _2 @2:32
+    storage_dead _3 @2:32
+    return @2:1

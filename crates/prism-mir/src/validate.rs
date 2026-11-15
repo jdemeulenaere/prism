@@ -2,9 +2,9 @@
 //! fixture and example.
 
 use crate::mir::{
-    AggregateKind, BasicBlock, BlockId, Body, BodyId, Callee, Capture, CaptureMode, Constant,
-    LocalId, LocalKind, MirFile, MirPhase, Operand, Place, Projection, Rvalue, StatementKind,
-    TemplatePart, TerminatorKind,
+    AggregateKind, BasicBlock, BitOperator, BlockId, Body, BodyId, Callee, Capture, CaptureMode,
+    Constant, LocalId, LocalKind, MirFile, MirPhase, Operand, Place, Projection, Rvalue,
+    StatementKind, TemplatePart, TerminatorKind,
 };
 use crate::types::{needs_drop, projection_type};
 use prism_typed_tree::{
@@ -908,12 +908,22 @@ impl Validator<'_> {
                     self.expect(Some(found), ty, &what);
                 }
             }
-            Rvalue::Bits(_, left, right) => {
-                for operand in [left, right] {
-                    let found = self.operand_type(operand, at);
-                    self.expect(found, &Type::Int, &what);
+            // A bit operator works on two `Int`s, two `Long`s or two `Boolean`s, a shift on a
+            // value and an `Int` count (D7 of `numeric-tower`).
+            Rvalue::Bits(operator, left, right) => {
+                if !matches!(ty, Type::Int | Type::Long | Type::Bool) {
+                    self.report(format!("{} computes bits of a {}", what, ty));
                 }
-                self.expect(Some(Type::Int), ty, &what);
+                let found = self.operand_type(left, at);
+                self.expect(found, ty, &what);
+                let count = matches!(
+                    operator,
+                    BitOperator::ShiftLeft
+                        | BitOperator::ShiftRight
+                        | BitOperator::ShiftRightArithmetic
+                );
+                let found = self.operand_type(right, at);
+                self.expect(found, if count { &Type::Int } else { ty }, &what);
             }
             Rvalue::Binary(operator, left, right) => {
                 let left = self.operand_type(left, at);
@@ -952,7 +962,8 @@ impl Validator<'_> {
                         continue;
                     };
                     match self.operand_type(operand, at) {
-                        Some(Type::Int | Type::Double | Type::Bool | Type::Char) | None => {}
+                        Some(ty) if ty.is_scalar() => {}
+                        None => {}
                         Some(Type::Reference {
                             mutable: false,
                             inner,
@@ -985,6 +996,19 @@ impl Validator<'_> {
                     UnaryOperator::Negate => found,
                 };
                 self.expect(result, ty, &what);
+            }
+            // A conversion is between two number types (D4 of `numeric-tower`).
+            Rvalue::Convert(operand) => {
+                let found = self.operand_type(operand, at);
+                let convertible = |ty: &Type| ty.is_number() || *ty == Type::Char;
+                if found.as_ref().is_some_and(|found| !convertible(found)) || !convertible(ty) {
+                    self.report(format!(
+                        "{} converts {} to {}",
+                        at,
+                        found.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                        ty
+                    ));
+                }
             }
             Rvalue::Discriminant(place) => {
                 if let Some(subject) = self.place_type(place, at) {
@@ -1403,6 +1427,7 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Convert(operand)
         | Rvalue::Box(operand)
         | Rvalue::Unbox(operand)
         | Rvalue::UnboxOrNull(operand)

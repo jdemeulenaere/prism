@@ -94,8 +94,14 @@ pub fn class_header() -> NominalHeader {
 /// The type a literal initializer gives a property without a written type (D14 of `classes`).
 fn literal_type(initializer: &Expr) -> Option<AbiType> {
     match &initializer.kind {
-        ExprKind::Literal(Literal::Int(_)) => Some(AbiType::Prim(PrimKind::Int)),
+        ExprKind::Literal(Literal::Int(value)) if prism_ast::fits_int(*value) => {
+            Some(AbiType::Prim(PrimKind::Int))
+        }
+        ExprKind::Literal(Literal::Int(_) | Literal::Long(_)) => {
+            Some(AbiType::Prim(PrimKind::Long))
+        }
         ExprKind::Literal(Literal::Double(_)) => Some(AbiType::Prim(PrimKind::Double)),
+        ExprKind::Literal(Literal::Float(_)) => Some(AbiType::Prim(PrimKind::Float)),
         ExprKind::Literal(Literal::Bool(_)) => Some(AbiType::Prim(PrimKind::Bool)),
         ExprKind::Literal(Literal::Char(_)) => Some(AbiType::Prim(PrimKind::Char)),
         ExprKind::Literal(Literal::String(_)) => Some(AbiType::Prim(PrimKind::String)),
@@ -107,8 +113,10 @@ fn literal_type(initializer: &Expr) -> Option<AbiType> {
 /// property without a written type has one (D14 of `classes`).
 pub fn literal_type_name(initializer: &Expr) -> Option<&'static str> {
     match &initializer.kind {
-        ExprKind::Literal(Literal::Int(_)) => Some("Int"),
+        ExprKind::Literal(Literal::Int(value)) if prism_ast::fits_int(*value) => Some("Int"),
+        ExprKind::Literal(Literal::Int(_) | Literal::Long(_)) => Some("Long"),
         ExprKind::Literal(Literal::Double(_)) => Some("Double"),
+        ExprKind::Literal(Literal::Float(_)) => Some("Float"),
         ExprKind::Literal(Literal::Bool(_)) => Some("Boolean"),
         ExprKind::Literal(Literal::Char(_)) => Some("Char"),
         ExprKind::Literal(Literal::String(_)) => Some("String"),

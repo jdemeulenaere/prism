@@ -368,8 +368,26 @@ fn the_runtimes_own_ids() {
         assert_eq!(boolean.hash.unwrap()(&yes), 1231);
         assert_eq!(character.hash.unwrap()((&letter as *const u32).cast()), 97);
     }
+    // `Byte`, `Short`, the 32-bit `Int` and `Float` have theirs (item 2 of `uniform-words`'
+    // landing orders, done by `numeric-tower`).
+    for (id, name, size) in [
+        (2, "Byte", 1),
+        (3, "Short", 2),
+        (5, "Int", 4),
+        (6, "Float", 4),
+    ] {
+        // SAFETY: the runtime publishes its own descriptors, which are statics.
+        let descriptor = unsafe { &*type_registry::descriptor(id).expect("a numeric kind") };
+        assert_eq!(
+            (descriptor.name(), descriptor.size, descriptor.tag),
+            (name, size, tag(id)),
+            "id {}",
+            id
+        );
+        assert_eq!(descriptor.flags & NO_CYCLE_FLAG, 1);
+    }
     // The ids the runtime has not given a kind to, and 0, have none.
-    for id in [0, 2, 3, 5, 6, 7, 15] {
+    for id in [0, 7, 15] {
         assert!(type_registry::descriptor(id).is_none(), "id {}", id);
     }
     // Publishing over one of the runtime's ids does nothing.

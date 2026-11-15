@@ -1,0 +1,7 @@
+// expect: ok
+fun f(): Long {
+    val year: Long = 24 * 60 * 60 * 1000 * 365
+    val big = 24 * 60 * 60 * 1000 * 365
+    val check: Int = big
+    return year
+}

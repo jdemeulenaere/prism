@@ -122,8 +122,12 @@ impl TypeChecker {
                     };
                 }
                 match name.as_str() {
+                    "Byte" => return Type::Byte,
+                    "Short" => return Type::Short,
                     "Int" => return Type::Int,
-                    "Float" | "Double" => return Type::Double,
+                    "Long" => return Type::Long,
+                    "Float" => return Type::Float,
+                    "Double" => return Type::Double,
                     "Bool" | "Boolean" => return Type::Bool,
                     "Char" => return Type::Char,
                     "String" => return Type::String,
@@ -933,7 +937,10 @@ fn this_member(member: &str, span: Span) -> Expr {
 fn is_primitive_name(name: &str) -> bool {
     matches!(
         name,
-        "Int"
+        "Byte"
+            | "Short"
+            | "Int"
+            | "Long"
             | "Float"
             | "Double"
             | "Bool"
@@ -950,7 +957,11 @@ fn is_primitive_name(name: &str) -> bool {
 /// `core-library-in-prism`): the scalars, `String`, `Unit`, `List<T>`, `Heap<T>` and `Range`.
 pub(crate) fn is_built_in_type(ty: &Type) -> bool {
     match ty {
-        Type::Int
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
         | Type::Double
         | Type::Bool
         | Type::Char

@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun t(): Boolean {
+    println("t")
+    return true
+}
+
+fun main() {
+    println(false and t())
+    println(true or t())
+    println(true xor t())
+}

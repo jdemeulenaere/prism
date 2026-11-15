@@ -241,6 +241,7 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Convert(operand)
         | Rvalue::Box(operand)
         | Rvalue::Unbox(operand)
         | Rvalue::UnboxOrNull(operand)

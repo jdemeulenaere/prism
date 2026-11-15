@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println('a'.code)
+    println(97.toChar())
+    println('a' + 1)
+    println('z' - 'a')
+    println('7' - '0')
+    println(65601.toChar())
+    println(0xD800.toChar().code)
+    println(0xD800.toChar())
+}

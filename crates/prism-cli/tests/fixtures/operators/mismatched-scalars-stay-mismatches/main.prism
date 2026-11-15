@@ -1,2 +1,2 @@
 // expect: E4002
-fun f(): Double = 1 + 2.0
+fun f(): Double = 1 + true

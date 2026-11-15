@@ -1,0 +1,4 @@
+// expect: E4002
+fun f() {
+    val b: Long = 1 shl 40
+}

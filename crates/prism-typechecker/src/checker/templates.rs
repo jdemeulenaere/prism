@@ -72,7 +72,8 @@ impl TypeChecker {
                 let read = self.peel_indirection_nodes(id);
                 return self.as_place(read);
             }
-            Type::Int | Type::Double | Type::Bool | Type::Char => {
+            // Every scalar has a text form of its own (D1 of `numeric-tower`).
+            ty if ty.is_scalar() => {
                 return self.peel_indirection_nodes(id);
             }
             Type::Nothing => {

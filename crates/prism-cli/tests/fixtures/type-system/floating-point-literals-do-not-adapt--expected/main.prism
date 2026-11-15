@@ -1,0 +1,7 @@
+// expect: E4002
+fun g() {
+    val d: Float = 1.5
+    val e: Double = 1.5f
+    val h: Double = 1
+    val k: Float = 1
+}

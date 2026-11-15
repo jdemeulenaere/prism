@@ -1,0 +1,6 @@
+// expect: ok
+fun or(xor: Int): Int {
+    val and = xor
+    val shl = and + 1
+    return shl
+}

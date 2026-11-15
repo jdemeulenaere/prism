@@ -3391,3 +3391,22 @@ fn a_negation_of_a_value_named_is() {
     let returned = block_stmts("fun h(is: Boolean): Boolean { return !is }");
     assert_eq!(returned.len(), 1);
 }
+
+// --- Infix calls of the bit functions (`numeric-tower`)
+
+/// syntax: "Infix calls and their precedence".
+#[test]
+fn infix_calls_and_their_precedence() {
+    for (source, parsed) in [
+        // `Expr`'s text parenthesizes every binary expression.
+        ("fun f() = 1 shl 2 + 3", "1.shl((2 + 3))"),
+        ("fun f() = a and b == c", "(a.and(b) == c)"),
+        ("fun f() = a or b xor c", "a.or(b).xor(c)"),
+        ("fun f() = -8 shr 1", "(-8).shr(1)"),
+    ] {
+        let body = expr_body(source);
+        assert_eq!(body.to_string(), parsed, "{}", source);
+    }
+    assert!(expr_body("fun f() = a shl b").is_infix_call());
+    assert!(!expr_body("fun f() = a.shl(b)").is_infix_call());
+}

@@ -266,7 +266,15 @@ impl TypeChecker {
         if super::assignments::is_increment_unit(right) {
             let left_id = self.peel_indirection_nodes(left_raw);
             return match self.increment_unit(&left_ty, right.span) {
-                Some(unit) => self.builtin_binary(op, left_id, unit, span),
+                // An increment keeps its operand's type (D5 of `numeric-tower`).
+                Some(unit) => {
+                    let kind = ExpressionKind::Binary {
+                        operator: super::expressions::binary_operator(op),
+                        left: left_id,
+                        right: unit,
+                    };
+                    self.add(kind, left_ty.clone(), span)
+                }
                 None => {
                     self.report_increment_mismatch(&left_ty, None, span);
                     self.error_node(vec![left_id], span)
@@ -297,7 +305,7 @@ impl TypeChecker {
             let builtin = left_ty == Type::Error
                 || right_ty == Type::Error
                 || if ordering {
-                    left_ty == right_ty && matches!(left_ty, Type::Int | Type::Double | Type::Char)
+                    super::expressions::ordering_type(&left_ty, &right_ty).is_some()
                 } else {
                     super::expressions::arithmetic_result(op, &left_ty, &right_ty).is_some()
                 };
@@ -534,7 +542,7 @@ impl TypeChecker {
         let negate = op == UnaryOp::Neg;
         let builtin = match ty {
             Type::Error | Type::Nothing => true,
-            Type::Int | Type::Double => negate,
+            ref ty if ty.is_number() => negate,
             Type::Bool => !negate,
             _ => false,
         };
@@ -584,19 +592,18 @@ pub(super) fn has_builtin_operators(ty: &Type) -> bool {
     if let Type::Nullable(inner) = ty {
         return has_builtin_operators(inner);
     }
-    matches!(
-        ty,
-        Type::Int
-            | Type::Double
-            | Type::Bool
-            | Type::Char
-            | Type::String
-            | Type::Unit
-            | Type::Error
-            | Type::Nothing
-            | Type::Parameter(_)
-            | Type::Opaque(_)
-    )
+    ty.is_number()
+        || matches!(
+            ty,
+            Type::Bool
+                | Type::Char
+                | Type::String
+                | Type::Unit
+                | Type::Error
+                | Type::Nothing
+                | Type::Parameter(_)
+                | Type::Opaque(_)
+        )
 }
 
 /// The marked operator of an arithmetic or ordering operator.

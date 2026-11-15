@@ -1,0 +1,3 @@
+// expect: ok
+fun f(): Long = 1L + 0xFFL + 0b101L + 1_000L
+fun g(): Float = 1f + 1.5F + 1e3f

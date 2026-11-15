@@ -62,7 +62,12 @@ pub fn machine_signature(
 /// The runtime type of a value of `ty` held in one machine value.
 fn runtime_type(ty: &Type) -> Option<RuntimeType> {
     Some(match ty {
-        Type::Int => RuntimeType::I64,
+        Type::Byte => RuntimeType::I8,
+        Type::Short => RuntimeType::I16,
+        Type::Int if crate::representation::INT == types::I64 => RuntimeType::I64,
+        Type::Int => RuntimeType::I32,
+        Type::Long => RuntimeType::I64,
+        Type::Float => RuntimeType::F32,
         Type::Double => RuntimeType::F64,
         Type::Bool => RuntimeType::I8,
         Type::Char => RuntimeType::I32,
@@ -79,8 +84,10 @@ fn runtime_type(ty: &Type) -> Option<RuntimeType> {
 fn signature_text(parameters: &[RuntimeType], result: Option<RuntimeType>, never: bool) -> String {
     let name = |ty: &RuntimeType| match ty {
         RuntimeType::I8 => "i8",
+        RuntimeType::I16 => "i16",
         RuntimeType::I32 => "i32",
         RuntimeType::I64 => "i64",
+        RuntimeType::F32 => "f32",
         RuntimeType::F64 => "f64",
         RuntimeType::Pointer => "ptr",
     };

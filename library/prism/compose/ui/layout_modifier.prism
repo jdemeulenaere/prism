@@ -2,6 +2,7 @@
 // built-in layout elements of a chain.
 package prism.compose.ui
 
+import /prism/core/conversions
 import /prism/core/primitives
 import constraints
 import handler_id

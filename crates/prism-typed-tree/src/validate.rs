@@ -709,6 +709,20 @@ impl Validator<'_> {
                         }
                     }
                     CoercionKind::Subtype => {}
+                    // A number conversion is between two number types.
+                    CoercionKind::Number => {
+                        let convertible = |ty: &Type| ty.is_number() || *ty == Type::Char;
+                        let numbers =
+                            value_ty.as_ref().is_some_and(convertible) && convertible(&ty);
+                        if self.error_free && !numbers {
+                            self.report(format!(
+                                "coercion {} converts {} to {}",
+                                id.0,
+                                value_ty.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                                ty
+                            ));
+                        }
+                    }
                     // A box gives a word from a value that has a word form and is not one
                     // already; `null` alone needs none (D6 of `uniform-words`).
                     CoercionKind::Box => {
@@ -988,7 +1002,7 @@ impl Validator<'_> {
                     // (a computed one a temporary), never moved (D9 of `string-templates`).
                     match self.type_of(value).cloned() {
                         Some(Type::String) => self.expect_place(value, "string template part"),
-                        Some(Type::Int | Type::Double | Type::Bool | Type::Char) => {}
+                        Some(ty) if ty.is_scalar() => {}
                         Some(other) if self.error_free => {
                             let message = format!(
                                 "template {} has a part (node {}) of type {}, which has no text form",

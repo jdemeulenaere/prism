@@ -1428,6 +1428,7 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                     match rvalue.as_mut() {
                         Rvalue::Use(o)
                         | Rvalue::Unary(_, o)
+                        | Rvalue::Convert(o)
                         | Rvalue::Box(o)
                         | Rvalue::Unbox(o)
                         | Rvalue::UnboxOrNull(o)

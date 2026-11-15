@@ -509,6 +509,10 @@ impl Codec for Type {
             }
             Type::Error => encoder.u8(16),
             Type::Any => encoder.u8(21),
+            Type::Byte => encoder.u8(23),
+            Type::Short => encoder.u8(24),
+            Type::Long => encoder.u8(25),
+            Type::Float => encoder.u8(26),
             Type::Class { id, arguments } => {
                 encoder.u8(22);
                 id.encode(encoder);
@@ -561,6 +565,10 @@ impl Codec for Type {
             15 => Type::Parameter(decoder.decode()?),
             16 => Type::Error,
             21 => Type::Any,
+            23 => Type::Byte,
+            24 => Type::Short,
+            25 => Type::Long,
+            26 => Type::Float,
             22 => Type::Class {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
@@ -840,8 +848,14 @@ impl Codec for BuiltinFunction {
             BuiltinFunction::Key => 26,
             BuiltinFunction::RangeContains => 40,
             BuiltinFunction::CurrentComposer => 41,
-            BuiltinFunction::IntToDouble => 42,
-            BuiltinFunction::DoubleToInt => 43,
+            BuiltinFunction::ConvertNumber => 42,
+            BuiltinFunction::ShiftLeft => 60,
+            BuiltinFunction::ShiftRight => 61,
+            BuiltinFunction::UnsignedShiftRight => 62,
+            BuiltinFunction::BitAnd => 63,
+            BuiltinFunction::BitOr => 64,
+            BuiltinFunction::BitXor => 65,
+            BuiltinFunction::BitInvert => 66,
             BuiltinFunction::RcAllocate => 45,
             BuiltinFunction::StructurallyEqual => 46,
             BuiltinFunction::KeepForReaders => 47,
@@ -872,8 +886,14 @@ impl Codec for BuiltinFunction {
             26 => BuiltinFunction::Key,
             40 => BuiltinFunction::RangeContains,
             41 => BuiltinFunction::CurrentComposer,
-            42 => BuiltinFunction::IntToDouble,
-            43 => BuiltinFunction::DoubleToInt,
+            42 => BuiltinFunction::ConvertNumber,
+            60 => BuiltinFunction::ShiftLeft,
+            61 => BuiltinFunction::ShiftRight,
+            62 => BuiltinFunction::UnsignedShiftRight,
+            63 => BuiltinFunction::BitAnd,
+            64 => BuiltinFunction::BitOr,
+            65 => BuiltinFunction::BitXor,
+            66 => BuiltinFunction::BitInvert,
             45 => BuiltinFunction::RcAllocate,
             46 => BuiltinFunction::StructurallyEqual,
             47 => BuiltinFunction::KeepForReaders,
@@ -1201,6 +1221,22 @@ impl Codec for Constant {
                 path.encode(encoder);
             }
             Constant::CallerLocation => encoder.u8(8),
+            Constant::Byte(value) => {
+                encoder.u8(9);
+                encoder.i64(i64::from(*value));
+            }
+            Constant::Short(value) => {
+                encoder.u8(10);
+                encoder.i64(i64::from(*value));
+            }
+            Constant::Long(value) => {
+                encoder.u8(11);
+                encoder.i64(*value);
+            }
+            Constant::Float(value) => {
+                encoder.u8(12);
+                encoder.u32(value.to_bits());
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1214,6 +1250,10 @@ impl Codec for Constant {
             6 => Constant::Null(decoder.decode()?),
             7 => Constant::TopLevelValue(decoder.decode()?),
             8 => Constant::CallerLocation,
+            9 => Constant::Byte(i8::try_from(decoder.i64()?).ok()?),
+            10 => Constant::Short(i16::try_from(decoder.i64()?).ok()?),
+            11 => Constant::Long(decoder.i64()?),
+            12 => Constant::Float(f32::from_bits(decoder.u32()?)),
             _ => return None,
         })
     }
@@ -1391,6 +1431,10 @@ impl Codec for Rvalue {
                 operator.encode(encoder);
                 operand.encode(encoder);
             }
+            Rvalue::Convert(operand) => {
+                encoder.u8(17);
+                operand.encode(encoder);
+            }
             Rvalue::Discriminant(place) => {
                 encoder.u8(4);
                 place.encode(encoder);
@@ -1476,6 +1520,7 @@ impl Codec for Rvalue {
             14 => Rvalue::UnboxOrNull(decoder.decode()?),
             15 => Rvalue::IsType(decoder.decode()?, decoder.decode()?),
             16 => Rvalue::Share(decoder.decode()?),
+            17 => Rvalue::Convert(decoder.decode()?),
             _ => return None,
         })
     }
@@ -1489,6 +1534,8 @@ impl Codec for crate::mir::BitOperator {
             BitOperator::Or => 1,
             BitOperator::ShiftLeft => 2,
             BitOperator::ShiftRight => 3,
+            BitOperator::Xor => 4,
+            BitOperator::ShiftRightArithmetic => 5,
         });
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1498,6 +1545,8 @@ impl Codec for crate::mir::BitOperator {
             1 => BitOperator::Or,
             2 => BitOperator::ShiftLeft,
             3 => BitOperator::ShiftRight,
+            4 => BitOperator::Xor,
+            5 => BitOperator::ShiftRightArithmetic,
             _ => return None,
         })
     }

@@ -35,7 +35,13 @@ pub enum TokenKind {
     /// a decimal `9223372036854775808` is kept so the parser can read
     /// `-9223372036854775808` as `i64::MIN`.
     Int(u64),
+    /// An integer literal ending in `L`, a `Long`; at most `i64::MAX`, except for the magnitude
+    /// of `-9223372036854775808L`, as for [`TokenKind::Int`].
+    Long(u64),
+    /// A literal with a fraction or an exponent, a `Double`.
     Double(f64),
+    /// A literal ending in `f` or `F`, a `Float`, parsed from its text.
+    Float(f32),
     String(String),
     Char(char),
     True,
@@ -190,7 +196,9 @@ impl fmt::Display for TokenKind {
             TokenKind::This => write!(f, "this"),
             TokenKind::Mut => write!(f, "mut"),
             TokenKind::Int(v) => write!(f, "{}", v),
+            TokenKind::Long(v) => write!(f, "{}L", v),
             TokenKind::Double(v) => write!(f, "{}", v),
+            TokenKind::Float(v) => write!(f, "{}f", v),
             TokenKind::String(v) => write!(f, "\"{}\"", v),
             TokenKind::Char(v) => write!(f, "'{}'", v),
             TokenKind::True => write!(f, "true"),

@@ -168,6 +168,23 @@ impl MirFile {
             writeln!(out, "  bb{}:", block.0).unwrap();
             for statement in &data.statements {
                 let text = match &statement.kind {
+                    // A conversion names its target, the type of the place it assigns (D13 of
+                    // `numeric-tower`).
+                    StatementKind::Assign(place, rvalue)
+                        if matches!(**rvalue, Rvalue::Convert(_)) =>
+                    {
+                        let Rvalue::Convert(operand) = &**rvalue else {
+                            unreachable!("matched above")
+                        };
+                        format!(
+                            "{} = convert {} as {}",
+                            printer.place(place),
+                            printer.operand(operand),
+                            place
+                                .try_ty(body, &self.types)
+                                .map_or_else(|| "?".to_string(), |ty| ty.to_string())
+                        )
+                    }
                     StatementKind::Assign(place, rvalue) => {
                         format!("{} = {}", printer.place(place), printer.rvalue(rvalue))
                     }
@@ -339,7 +356,13 @@ impl Printer<'_> {
 
     fn constant(&self, constant: &Constant) -> String {
         match constant {
+            // An `Int` and a `Double` print as they always have, the other numbers with their
+            // type (D13 of `numeric-tower`).
+            Constant::Byte(v) => format!("{} as Byte", v),
+            Constant::Short(v) => format!("{} as Short", v),
             Constant::Int(v) => v.to_string(),
+            Constant::Long(v) => format!("{}L", v),
+            Constant::Float(v) => format!("{:?}f", v),
             Constant::Double(v) => format!("{:?}", v),
             Constant::Bool(v) => v.to_string(),
             Constant::Char(v) => format!("{:?}", v),
@@ -382,6 +405,7 @@ impl Printer<'_> {
             Rvalue::Unary(operator, operand) => {
                 format!("{}{}", operator.as_str(), self.operand(operand))
             }
+            Rvalue::Convert(operand) => format!("convert {}", self.operand(operand)),
             Rvalue::Bits(operator, left, right) => format!(
                 "bits {} {} {}",
                 self.operand(left),

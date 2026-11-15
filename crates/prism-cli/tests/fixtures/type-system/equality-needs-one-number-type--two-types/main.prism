@@ -1,0 +1,2 @@
+// expect: E4002
+fun f(i: Int, l: Long): Boolean = i == l

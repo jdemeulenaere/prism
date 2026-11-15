@@ -3607,3 +3607,50 @@ fn a_safe_cast_in_the_ir_dump() {
     // The other path gives the parameter itself.
     assert!(!f.contains("0x0001_0000"), "{}", f);
 }
+
+/// code-generation: "Signatures over every number type" (D1 of `numeric-tower`).
+#[test]
+fn signatures_over_every_number_type() {
+    let directory = single_file(
+        "number-signatures",
+        "fun h(b: Byte, s: Short, l: Long, x: Float): Long = l\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let h = function_ir(&dump, "main::h");
+    assert!(
+        h.starts_with("function %\"main::h\"(i8 uext, i16, i64, f32) -> i64 "),
+        "{}",
+        h
+    );
+}
+
+/// code-generation: "A Byte printed through the 64-bit entry" (D10 of `numeric-tower`): the
+/// backend sign-extends what it passes `prism_rt_print_int`.
+#[test]
+fn a_byte_printed_through_the_64_bit_entry() {
+    let directory = single_file(
+        "byte-print",
+        "import /prism/core\nfun main() { val b: Byte = -3; println(b) }\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let dump = stdout(&dump);
+    let main = function_ir(&dump, "main::main");
+    let extended = main
+        .lines()
+        .find(|line| line.contains("sextend.i64"))
+        .and_then(|line| line.trim().split(' ').next())
+        .unwrap_or_else(|| panic!("nothing is sign-extended in\n{}", main));
+    assert!(
+        main.lines()
+            .any(|line| line.contains("call ") && line.contains(&format!("({})", extended))),
+        "{} is not passed to a call in\n{}",
+        extended,
+        main
+    );
+    let run = prism(&["run", "main.prism"], &directory);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "-3\n");
+}

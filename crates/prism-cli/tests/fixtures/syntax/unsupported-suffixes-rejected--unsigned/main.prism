@@ -1,0 +1,2 @@
+// expect: E2001
+val b = 1u

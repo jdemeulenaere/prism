@@ -7,7 +7,11 @@ use std::fmt;
 /// A built-in primitive type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrimKind {
+    Byte,
+    Short,
     Int,
+    Long,
+    Float,
     Double,
     Bool,
     Char,
@@ -21,8 +25,12 @@ pub enum PrimKind {
 impl PrimKind {
     fn from_name(name: &str) -> Option<Self> {
         Some(match name {
+            "Byte" => PrimKind::Byte,
+            "Short" => PrimKind::Short,
             "Int" => PrimKind::Int,
-            "Float" | "Double" => PrimKind::Double,
+            "Long" => PrimKind::Long,
+            "Float" => PrimKind::Float,
+            "Double" => PrimKind::Double,
             "Bool" | "Boolean" => PrimKind::Bool,
             "Char" => PrimKind::Char,
             "String" => PrimKind::String,
@@ -34,7 +42,11 @@ impl PrimKind {
 
     fn as_str(self) -> &'static str {
         match self {
+            PrimKind::Byte => "Byte",
+            PrimKind::Short => "Short",
             PrimKind::Int => "Int",
+            PrimKind::Long => "Long",
+            PrimKind::Float => "Float",
             PrimKind::Double => "Double",
             PrimKind::Bool => "Boolean",
             PrimKind::Char => "Char",

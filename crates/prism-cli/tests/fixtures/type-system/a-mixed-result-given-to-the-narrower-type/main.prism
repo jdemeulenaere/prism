@@ -1,0 +1,5 @@
+// expect: E4002
+fun f(i: Int, l: Long, x: Float) {
+    val a: Int = i + l
+    val b: Long = l * x
+}

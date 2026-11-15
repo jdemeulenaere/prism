@@ -93,6 +93,10 @@ impl<'t> TypeFingerprints<'t> {
         match ty {
             Type::Int => tag(hasher, 1),
             Type::Double => tag(hasher, 2),
+            Type::Byte => tag(hasher, 20),
+            Type::Short => tag(hasher, 21),
+            Type::Long => tag(hasher, 22),
+            Type::Float => tag(hasher, 23),
             Type::Bool => tag(hasher, 3),
             Type::Char => tag(hasher, 4),
             Type::String => tag(hasher, 5),

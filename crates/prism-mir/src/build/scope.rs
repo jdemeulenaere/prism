@@ -357,6 +357,7 @@ impl Builder<'_> {
         match rvalue {
             Rvalue::Use(operand)
             | Rvalue::Unary(_, operand)
+            | Rvalue::Convert(operand)
             | Rvalue::Box(operand)
             | Rvalue::Unbox(operand)
             | Rvalue::UnboxOrNull(operand)

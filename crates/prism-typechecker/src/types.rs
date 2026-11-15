@@ -222,7 +222,11 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
     let convert = |inner: &AbiType| type_from_abi(inner, parameters);
     match ty {
         AbiType::Prim(prim) => match prim {
+            PrimKind::Byte => Type::Byte,
+            PrimKind::Short => Type::Short,
             PrimKind::Int => Type::Int,
+            PrimKind::Long => Type::Long,
+            PrimKind::Float => Type::Float,
             PrimKind::Double => Type::Double,
             PrimKind::Bool => Type::Bool,
             PrimKind::Char => Type::Char,

@@ -34,6 +34,14 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/core.prism"),
     ),
     (
+        "prism/core/bits",
+        include_str!("../../../library/prism/core/bits.prism"),
+    ),
+    (
+        "prism/core/conversions",
+        include_str!("../../../library/prism/core/conversions.prism"),
+    ),
+    (
         "prism/core/equality",
         include_str!("../../../library/prism/core/equality.prism"),
     ),
@@ -307,11 +315,17 @@ pub const MODULES: &[(&str, &str)] = &[
 /// a file holds one component or concept, and nothing grows into a monolith.
 pub const MAXIMUM_LINES: usize = 200;
 
-/// The member modules: `/prism/core/primitives` and `/prism/collections/list`, which declare
+/// The member modules: `/prism/core/primitives`, `/prism/core/conversions` and
+/// `/prism/core/bits` (D16 of `numeric-tower`) and `/prism/collections/list`, which declare
 /// every member of the built-in types, intrinsic or written in Prism, and which every
 /// workspace file sees without an import, and only those members (D2 of `explicit-library`, D3
 /// of `core-library-in-prism`).
-pub const MEMBER_MODULES: &[&str] = &["prism/core/primitives", "prism/collections/list"];
+pub const MEMBER_MODULES: &[&str] = &[
+    "prism/core/primitives",
+    "prism/core/conversions",
+    "prism/core/bits",
+    "prism/collections/list",
+];
 
 /// The root package that names the library, which no workspace file may declare (D2).
 pub const ROOT_PACKAGE: &str = "prism";

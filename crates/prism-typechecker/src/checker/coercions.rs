@@ -329,7 +329,8 @@ impl TypeChecker {
                 // A value whose type has no word form given for a word says so (D5 of
                 // `uniform-words`); a value that may be `null` where one that is not is
                 // needed says how to narrow it (D12 of `smart-casts`).
-                let help = word_form_help(expr, &found, expected, &self.types)
+                let help = super::numbers::conversion_help(expr, &found, expected)
+                    .or_else(|| word_form_help(expr, &found, expected, &self.types))
                     .or_else(|| word_cast_help(expr, &found, expected))
                     .or_else(|| self.nullable_mismatch_help(found_id, &found, expected))
                     .or_else(|| borrow_help(expr, &found, expected, site))

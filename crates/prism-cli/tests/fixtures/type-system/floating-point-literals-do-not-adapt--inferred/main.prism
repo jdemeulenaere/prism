@@ -1,0 +1,8 @@
+// expect: ok
+fun f(): Float {
+    val a = 1.5
+    val b = 1.5f
+    val c = 1f
+    val check: Double = a
+    return b + c
+}

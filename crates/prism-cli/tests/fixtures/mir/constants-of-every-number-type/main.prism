@@ -1,0 +1,8 @@
+// expect: ok
+fun f(): Long {
+    val a: Long = 1
+    val b: Byte = 2
+    val c = 1.5f
+    val d = 3
+    return a
+}

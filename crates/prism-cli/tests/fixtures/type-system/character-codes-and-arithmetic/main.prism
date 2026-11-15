@@ -1,0 +1,4 @@
+// expect: ok
+fun digit(c: Char): Int = c - '0'
+fun next(c: Char): Char = c + 1
+fun shift(c: Char): Char = (c.code + 1).toChar()

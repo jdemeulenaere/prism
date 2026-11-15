@@ -31,12 +31,11 @@ pub enum TypeKind {
 }
 
 /// The name the compiler prints and keys a built-in type by, for a name the source may write
-/// (D3 of `kotlin-spellings`): `Boolean` for `Bool`, `Double` for `Float`, and any other name
-/// itself. The two spellings of each are one type.
+/// (D3 of `kotlin-spellings`): `Boolean` for `Bool`, and any other name itself. The two spellings
+/// are one type. `Float` is its own type (D1 of `numeric-tower`).
 pub fn canonical_type_name(name: &str) -> &str {
     match name {
         "Bool" => "Boolean",
-        "Float" => "Double",
         other => other,
     }
 }

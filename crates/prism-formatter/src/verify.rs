@@ -385,6 +385,9 @@ fn erase_pattern(pattern: &mut Pattern) {
 }
 
 fn erase_expression(expression: &mut Expr) {
+    // Whether a call is written infix is in its spans (D7 of `numeric-tower`), which are
+    // erased: it is kept as a callee that starts after its receiver.
+    let infix = expression.is_infix_call();
     erase(&mut expression.span);
     if let Some(annotations) = &mut expression.annotations {
         erase_annotations(annotations);
@@ -411,6 +414,9 @@ fn erase_expression(expression: &mut Expr) {
             args,
         } => {
             erase_expression(callee);
+            if infix {
+                callee.span.start = 1;
+            }
             for argument in type_arguments {
                 erase_type(argument);
             }

@@ -1148,9 +1148,11 @@ fn explaining_a_warm_check() {
     // The member files, and `/prism/core` for the program's `println`: the library files
     // the program reaches and no other.
     assert_eq!(
-        all[..4],
+        all[..6],
         lines(&[
             "reused prism/collections/list.prism",
+            "reused prism/core/bits.prism",
+            "reused prism/core/conversions.prism",
             "reused prism/core/primitives.prism",
             "reused prism/core.prism",
             "reused lib/box.prism"
@@ -1185,6 +1187,8 @@ fn unreached_modules_are_not_parsed() {
         all_explanation_lines(&output),
         lines(&[
             "checked prism/collections/list.prism",
+            "checked prism/core/bits.prism",
+            "checked prism/core/conversions.prism",
             "checked prism/core/primitives.prism",
             "checked main.prism"
         ])
@@ -1213,6 +1217,8 @@ fn an_imported_module_is_parsed() {
         lines(&[
             "checked prism/collections/list.prism",
             "checked prism/compose/runtime/remember.prism",
+            "checked prism/core/bits.prism",
+            "checked prism/core/conversions.prism",
             "checked prism/core/primitives.prism",
             "checked main.prism",
         ])
@@ -1384,6 +1390,8 @@ fn library_entries_are_shared_between_workspaces() {
         lines(&[
             "checked prism/collections/list.prism",
             "checked prism/collections/list_of.prism",
+            "checked prism/core/bits.prism",
+            "checked prism/core/conversions.prism",
             "checked prism/core/primitives.prism",
             "checked prism/core.prism",
             "checked main.prism",
@@ -1396,6 +1404,8 @@ fn library_entries_are_shared_between_workspaces() {
         lines(&[
             "reused prism/collections/list.prism",
             "reused prism/collections/list_of.prism",
+            "reused prism/core/bits.prism",
+            "reused prism/core/conversions.prism",
             "reused prism/core/primitives.prism",
             "reused prism/core.prism",
             "checked main.prism",

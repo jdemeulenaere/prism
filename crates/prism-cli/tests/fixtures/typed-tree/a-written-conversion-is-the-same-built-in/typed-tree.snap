@@ -1,0 +1,6 @@
+module main
+fun main::f(n: Int): Long @2:1
+  local %0 n: Int (parameter)
+  call builtin convertNumber: Long @2:23
+    receiver: borrow (receiver): &Int @2:23
+      local %0 n: Int @2:23

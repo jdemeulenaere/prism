@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(0.1f + 0.2f)
+    println(1f / 3f)
+    println(16777216f + 1f)
+    println(-7.5f % 2f)
+    println(1f / 0f)
+    val n = 0f / 0f
+    println(n == n)
+}

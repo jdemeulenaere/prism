@@ -1,0 +1,7 @@
+// expect: E4002 E4004
+fun wide(l: Long) {}
+fun f(n: Int, x: Float) {
+    val l: Long = n
+    val d: Double = x
+    wide(n)
+}

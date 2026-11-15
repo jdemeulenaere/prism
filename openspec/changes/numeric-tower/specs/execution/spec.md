@@ -4,8 +4,8 @@
 Until errors can be caught (`exceptions-surface`), `/` or `%` of any integer type by zero MUST be the located runtime error `division by zero` of "Runtime Errors End the Program". It is the error Kotlin reports as `ArithmeticException` with the message `/ by zero`, which it MUST become when exceptions exist.
 
 #### Scenario: Division by zero of a Long
-- **WHEN** `app/main.prism` declares `fun zero(): Long = 0` on line 2 and `fun main() { println(7L % zero()) }` on line 3, with `7L % zero()` starting at column 22
-- **THEN** stderr is exactly `panic: division by zero` and `  at app/main.prism:3:22`, each followed by a newline, and the exit status is 101
+- **WHEN** `main.prism` imports `/prism/core` on line 1 and declares `fun zero(): Long = 0` on line 2 and `fun main() { println(7L % zero()) }` on line 3, with `7L % zero()` starting at column 22
+- **THEN** stderr is exactly `panic: division by zero` and `  at main.prism:3:22`, each followed by a newline, and the exit status is 101
 
 ### Requirement: Conversions Between Number Types
 A conversion between integer types MUST keep the low bits of the value, sign-extending when it widens. An integer to `Float` or `Double` MUST give the nearest value, ties to even. `Float` or `Double` to `Int` or `Long` MUST truncate toward zero, giving `0` for NaN and the type's limit beyond it. `Float` to `Double` MUST be exact, and `Double` to `Float` the nearest value. None MUST raise a runtime error.

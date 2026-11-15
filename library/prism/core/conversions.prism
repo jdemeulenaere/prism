@@ -1,0 +1,111 @@
+// The conversions between the number types and of characters to and from their codes
+// (D4 and D8 of `numeric-tower`). A number never converts implicitly: a program asks for one
+// by name. Each is one machine instruction, and none raises a runtime error. A
+// floating-point number has no `toByte()` or `toShort()`, as in Kotlin: convert to an `Int`
+// first.
+package prism.core
+
+// This `Byte` itself.
+public intrinsic fun Byte.toByte(): Byte
+
+// This `Byte` as a `Short`: its value, sign-extended.
+public intrinsic fun Byte.toShort(): Short
+
+// This `Byte` as a `Int`: its value, sign-extended.
+public intrinsic fun Byte.toInt(): Int
+
+// This `Byte` as a `Long`: its value, sign-extended.
+public intrinsic fun Byte.toLong(): Long
+
+// The `Float` nearest to this `Byte`, ties to even.
+public intrinsic fun Byte.toFloat(): Float
+
+// The `Double` nearest to this `Byte`, ties to even.
+public intrinsic fun Byte.toDouble(): Double
+
+// The low 8 bits of this `Short`, as a `Byte`.
+public intrinsic fun Short.toByte(): Byte
+
+// This `Short` itself.
+public intrinsic fun Short.toShort(): Short
+
+// This `Short` as a `Int`: its value, sign-extended.
+public intrinsic fun Short.toInt(): Int
+
+// This `Short` as a `Long`: its value, sign-extended.
+public intrinsic fun Short.toLong(): Long
+
+// The `Float` nearest to this `Short`, ties to even.
+public intrinsic fun Short.toFloat(): Float
+
+// The `Double` nearest to this `Short`, ties to even.
+public intrinsic fun Short.toDouble(): Double
+
+// The low 8 bits of this `Int`, as a `Byte`.
+public intrinsic fun Int.toByte(): Byte
+
+// The low 16 bits of this `Int`, as a `Short`.
+public intrinsic fun Int.toShort(): Short
+
+// This `Int` itself.
+public intrinsic fun Int.toInt(): Int
+
+// This `Int` as a `Long`: its value, sign-extended.
+public intrinsic fun Int.toLong(): Long
+
+// The `Float` nearest to this `Int`, ties to even.
+public intrinsic fun Int.toFloat(): Float
+
+// The `Double` nearest to this `Int`, ties to even.
+public intrinsic fun Int.toDouble(): Double
+
+// The low 8 bits of this `Long`, as a `Byte`.
+public intrinsic fun Long.toByte(): Byte
+
+// The low 16 bits of this `Long`, as a `Short`.
+public intrinsic fun Long.toShort(): Short
+
+// The low 32 bits of this `Long`, as a `Int`.
+public intrinsic fun Long.toInt(): Int
+
+// This `Long` itself.
+public intrinsic fun Long.toLong(): Long
+
+// The `Float` nearest to this `Long`, ties to even.
+public intrinsic fun Long.toFloat(): Float
+
+// The `Double` nearest to this `Long`, ties to even.
+public intrinsic fun Long.toDouble(): Double
+
+// This `Float` truncated toward zero, as a `Int`: 0 for NaN, and the limits of `Int` beyond them.
+public intrinsic fun Float.toInt(): Int
+
+// This `Float` truncated toward zero, as a `Long`: 0 for NaN, and the limits of `Long` beyond them.
+public intrinsic fun Float.toLong(): Long
+
+// This `Float` itself.
+public intrinsic fun Float.toFloat(): Float
+
+// This `Float` as a `Double`, exactly.
+public intrinsic fun Float.toDouble(): Double
+
+// This `Double` truncated toward zero, as a `Int`: 0 for NaN, and the limits of `Int` beyond them.
+public intrinsic fun Double.toInt(): Int
+
+// This `Double` truncated toward zero, as a `Long`: 0 for NaN, and the limits of `Long` beyond
+// them.
+public intrinsic fun Double.toLong(): Long
+
+// The `Float` nearest to this `Double`.
+public intrinsic fun Double.toFloat(): Float
+
+// This `Double` itself.
+public intrinsic fun Double.toDouble(): Double
+
+// The character whose code is the low 16 bits of this `Int`. A code from `0xD800` to
+// `0xDFFF` makes a surrogate, a `Char` like any other, written as U+FFFD where it becomes text
+// until strings hold UTF-16 units.
+public intrinsic fun Int.toChar(): Char
+
+// The code of this character: its Unicode scalar value.
+public intrinsic val Char.code: Int

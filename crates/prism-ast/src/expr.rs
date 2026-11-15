@@ -9,8 +9,16 @@ use std::fmt;
 /// Literal values in Prism source code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
+    /// An integer literal without a suffix: an `Int`, a `Long` when it does not fit one, or
+    /// the integer type it is expected to be (D3 of `numeric-tower`). Its value is at most
+    /// the largest `Long`.
     Int(i64),
+    /// An integer literal ending in `L`.
+    Long(i64),
+    /// A literal with a fraction or an exponent.
     Double(f64),
+    /// A literal ending in `f` or `F`.
+    Float(f32),
     String(String),
     Char(char),
     Bool(bool),
@@ -18,6 +26,26 @@ pub enum Literal {
 }
 
 impl Eq for Literal {}
+
+/// The smallest and largest `Int` (D3 of `numeric-tower`): an integer literal without a suffix
+/// whose value is outside them is a `Long`, unless an integer type is expected. Every rule that
+/// asks whether a literal fits an `Int` reads them.
+pub const INT_MIN: i64 = i64::MIN;
+pub const INT_MAX: i64 = i64::MAX;
+
+/// Whether `value` is an `Int`.
+pub fn fits_int(value: i64) -> bool {
+    (INT_MIN..=INT_MAX).contains(&value)
+}
+
+/// `value` wrapped to an `Int`: its low bits, sign-extended (D2 of `numeric-tower`).
+pub fn wrap_int(value: i64) -> i64 {
+    if INT_MAX == i64::MAX {
+        value
+    } else {
+        value as i32 as i64
+    }
+}
 
 impl std::hash::Hash for Literal {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -44,6 +72,14 @@ impl std::hash::Hash for Literal {
             }
             Literal::Null => {
                 5u8.hash(state);
+            }
+            Literal::Long(v) => {
+                6u8.hash(state);
+                v.hash(state);
+            }
+            Literal::Float(v) => {
+                7u8.hash(state);
+                v.to_bits().hash(state);
             }
         }
     }
@@ -444,6 +480,27 @@ pub struct Expr {
 }
 
 impl Expr {
+    /// Whether this is a call written infix (`a shl b`, D7 of `numeric-tower`): a method call
+    /// whose callee's span starts after its receiver's, at the function's name, since the
+    /// parser gives the callee of an infix call the name's span alone.
+    pub fn is_infix_call(&self) -> bool {
+        match &self.kind {
+            ExprKind::Call {
+                callee,
+                type_arguments,
+                args,
+            } if type_arguments.is_empty() && args.len() == 1 => match &callee.kind {
+                ExprKind::MemberAccess {
+                    target,
+                    is_safe_nav: false,
+                    ..
+                } => callee.span.start > target.span.start,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     pub fn new(kind: ExprKind, span: Span) -> Self {
         Self {
             kind,
@@ -471,7 +528,9 @@ impl fmt::Display for Expr {
         }
         match &self.kind {
             ExprKind::Literal(Literal::Int(v)) => write!(f, "{}", v),
+            ExprKind::Literal(Literal::Long(v)) => write!(f, "{}L", v),
             ExprKind::Literal(Literal::Double(v)) => write!(f, "{}", v),
+            ExprKind::Literal(Literal::Float(v)) => write!(f, "{}f", v),
             ExprKind::Literal(Literal::String(v)) => write!(f, "\"{}\"", v),
             ExprKind::Literal(Literal::Char(v)) => write!(f, "'{}'", v),
             ExprKind::Literal(Literal::Bool(v)) => write!(f, "{}", v),

@@ -761,17 +761,19 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
     let graph = DependencyGraph::from_entry(&main).unwrap();
     let node = graph.get_node(&main).unwrap();
     assert!(node.direct_imports.is_empty());
-    // The two member files declare the members of the built-in types (D5 of
-    // `explicit-file-imports`), so a file without imports reaches no other library file:
+    // The four member files declare the members of the built-in types (D5 of
+    // `explicit-file-imports`, D16 of `numeric-tower`), so a file without imports reaches no other library file:
     // `/prism/core`, which holds `println`, is not one of them.
     assert_eq!(
         node.member_imports,
         vec![
             PathBuf::from("prism/core/primitives.prism"),
+            PathBuf::from("prism/core/conversions.prism"),
+            PathBuf::from("prism/core/bits.prism"),
             PathBuf::from("prism/collections/list.prism")
         ]
     );
-    assert_eq!(graph.len(), 3);
+    assert_eq!(graph.len(), 5);
     assert!(graph.get_node(Path::new("prism/core.prism")).is_none());
     let order: Vec<PathBuf> = graph.sccs().iter().flat_map(|c| c.files.clone()).collect();
     assert_eq!(order.last(), Some(&main), "library nodes come first");

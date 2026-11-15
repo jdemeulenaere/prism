@@ -17,20 +17,21 @@ use crate::object::{
     prism_rt_object_release_at, prism_rt_object_retain, prism_rt_runtime_table,
 };
 use crate::output::{
-    prism_rt_print_bool, prism_rt_print_char, prism_rt_print_double, prism_rt_print_int,
-    prism_rt_print_newline,
+    prism_rt_print_bool, prism_rt_print_char, prism_rt_print_double, prism_rt_print_float,
+    prism_rt_print_int, prism_rt_print_newline,
 };
 use crate::panic::{
-    prism_rt_double_remainder, prism_rt_panic, prism_rt_panic_without_location,
-    prism_rt_unlinked_function,
+    prism_rt_double_remainder, prism_rt_float_remainder, prism_rt_panic,
+    prism_rt_panic_without_location, prism_rt_unlinked_function,
 };
 use crate::process::prism_rt_exit;
 use crate::stack::prism_rt_stack_check_failed;
 use crate::string::{
     prism_rt_bool_to_string, prism_rt_char_to_string, prism_rt_double_to_string,
-    prism_rt_int_to_string, prism_rt_print_string, prism_rt_string_character,
-    prism_rt_string_clone, prism_rt_string_concatenate, prism_rt_string_drop,
-    prism_rt_string_equals, prism_rt_string_template,
+    prism_rt_float_to_string, prism_rt_int_to_string, prism_rt_long_to_string,
+    prism_rt_print_string, prism_rt_string_character, prism_rt_string_clone,
+    prism_rt_string_concatenate, prism_rt_string_drop, prism_rt_string_equals,
+    prism_rt_string_template,
 };
 use crate::word::{
     prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_word_clone_at,
@@ -42,12 +43,16 @@ use crate::word::{
 /// machine type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeType {
-    /// An 8-bit integer: a `Bool`.
+    /// An 8-bit integer: a `Bool` or a `Byte`.
     I8,
+    /// A 16-bit integer: a `Short`.
+    I16,
     /// A 32-bit integer: a `Char`, a panic kind, a line or column.
     I32,
-    /// A 64-bit integer: an `Int`.
+    /// A 64-bit integer: an `Int` (until the flag day of `numeric-tower`) or a `Long`.
     I64,
+    /// A 32-bit float: a `Float`.
+    F32,
     /// A 64-bit float: a `Double`.
     F64,
     /// A pointer or a pointer-sized length.
@@ -87,7 +92,7 @@ impl RuntimeAddress {
     }
 }
 
-use RuntimeType::{Pointer, F64, I32, I64, I8};
+use RuntimeType::{Pointer, F32, F64, I32, I64, I8};
 
 /// Every `extern "C"` function of the runtime, once each.
 pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
@@ -179,6 +184,34 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         name: "prism_rt_print_int",
         address: RuntimeAddress(prism_rt_print_int as *const u8),
         parameters: &[I64],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_print_float",
+        address: RuntimeAddress(prism_rt_print_float as *const u8),
+        parameters: &[F32],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_float_remainder",
+        address: RuntimeAddress(prism_rt_float_remainder as *const u8),
+        parameters: &[F32, F32],
+        result: Some(F32),
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_long_to_string",
+        address: RuntimeAddress(prism_rt_long_to_string as *const u8),
+        parameters: &[Pointer, I64],
+        result: None,
+        never_returns: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_float_to_string",
+        address: RuntimeAddress(prism_rt_float_to_string as *const u8),
+        parameters: &[Pointer, F32],
         result: None,
         never_returns: false,
     },

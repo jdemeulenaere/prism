@@ -1,0 +1,56 @@
+// The bit functions of `Int`, `Long` and `Boolean` (D7 of `numeric-tower`), which a program
+// calls infix, as Kotlin does (`a shl 2`, `a and b`), or as methods (`a.shl(2)`). Each is one
+// machine instruction. A shift uses the low 5 bits of its count for an `Int` and the low 6
+// for a `Long`, as on the JVM.
+package prism.core
+
+// This `Int` shifted left by `bitCount` bits, zeros coming in from the right.
+public intrinsic fun Int.shl(bitCount: Int): Int
+
+// This `Int` shifted right by `bitCount` bits, copies of its sign bit coming in.
+public intrinsic fun Int.shr(bitCount: Int): Int
+
+// This `Int` shifted right by `bitCount` bits, zeros coming in from the left.
+public intrinsic fun Int.ushr(bitCount: Int): Int
+
+// The bits set in both this value and `other`.
+public intrinsic fun Int.and(other: Int): Int
+
+// The bits set in this value, in `other`, or in both.
+public intrinsic fun Int.or(other: Int): Int
+
+// The bits set in exactly one of this value and `other`.
+public intrinsic fun Int.xor(other: Int): Int
+
+// This value with every bit flipped.
+public intrinsic fun Int.inv(): Int
+
+// This `Long` shifted left by `bitCount` bits, zeros coming in from the right.
+public intrinsic fun Long.shl(bitCount: Int): Long
+
+// This `Long` shifted right by `bitCount` bits, copies of its sign bit coming in.
+public intrinsic fun Long.shr(bitCount: Int): Long
+
+// This `Long` shifted right by `bitCount` bits, zeros coming in from the left.
+public intrinsic fun Long.ushr(bitCount: Int): Long
+
+// The bits set in both this value and `other`.
+public intrinsic fun Long.and(other: Long): Long
+
+// The bits set in this value, in `other`, or in both.
+public intrinsic fun Long.or(other: Long): Long
+
+// The bits set in exactly one of this value and `other`.
+public intrinsic fun Long.xor(other: Long): Long
+
+// This value with every bit flipped.
+public intrinsic fun Long.inv(): Long
+
+// Whether both are `true`, evaluating both, unlike `&&`.
+public intrinsic fun Boolean.and(other: Boolean): Boolean
+
+// Whether either is `true`, evaluating both, unlike `||`.
+public intrinsic fun Boolean.or(other: Boolean): Boolean
+
+// Whether exactly one of the two is `true`.
+public intrinsic fun Boolean.xor(other: Boolean): Boolean

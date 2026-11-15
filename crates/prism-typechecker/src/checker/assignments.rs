@@ -549,12 +549,16 @@ impl TypeChecker {
                         });
                     }
                 }
-                if checked && arithmetic_result(operator, &target_ty, &value_ty).is_none() {
+                // The operator's result must have the target's type (D5 of `numeric-tower`):
+                // `l += 1` adds an `Int` to a `Long`, while `b += 1` of a `Byte` is an `Int`. A
+                // `Char`'s compound assignment is not built in.
+                let result = arithmetic_result(operator, &target_ty, &value_ty);
+                if checked && (result.as_ref() != Some(&target_ty) || target_ty == Type::Char) {
                     let help = type_parameter_operator_help(operator, &target_ty, &value_ty)
                         .or_else(|| Some(compound_operand_help(operator, &compound)));
                     self.errors.push(TypeError::OperatorMismatch {
                         operator: compound,
-                        left: target_ty,
+                        left: target_ty.clone(),
                         right: value_ty,
                         span,
                         help,
@@ -566,7 +570,7 @@ impl TypeChecker {
             }
         };
         let value_id = if fits {
-            value_id
+            self.convert_number(value_id, &target_ty)
         } else {
             self.wrap_error(value_id)
         };
@@ -579,11 +583,14 @@ impl TypeChecker {
         self.builder.add_statement(kind, span)
     }
 
-    /// The unit of an increment of a value of type `ty`, as a literal node at `span`: `1` for
-    /// an `Int`, `1.0` for a `Double`. `None` for any other type, which has no increment.
+    /// The unit of an increment of a value of type `ty`, as a literal node at `span`: `1` of
+    /// the integer type, `1.0` of a `Float` or a `Double` (D5 of `numeric-tower`: `++` keeps
+    /// the operand's type, as Kotlin's `inc` does). `None` for any other type, which has no
+    /// increment.
     pub(crate) fn increment_unit(&mut self, ty: &Type, span: Span) -> Option<ExpressionId> {
         let literal = match ty {
-            Type::Int => Literal::Int(1),
+            ty if ty.is_integer() => Literal::Int(1),
+            Type::Float => Literal::Float(1.0),
             Type::Double => Literal::Double(1.0),
             _ => return None,
         };

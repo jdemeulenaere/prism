@@ -217,6 +217,7 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
             match rvalue.as_ref() {
                 Rvalue::Use(o)
                 | Rvalue::Unary(_, o)
+                | Rvalue::Convert(o)
                 | Rvalue::Box(o)
                 | Rvalue::Unbox(o)
                 | Rvalue::UnboxOrNull(o)

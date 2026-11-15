@@ -763,10 +763,9 @@ impl TypeChecker {
         let receiver_ty = super::ownership::peel_indirection(receiver_ty);
         let range = matches!(receiver_ty, Type::Struct { id, .. } if *id == prism_typed_tree::NominalId::builtin_range());
         let clash = match (f.name.as_str(), receiver_ty) {
-            (
-                "plus" | "minus" | "times" | "div" | "rem",
-                Type::Int | Type::Double | Type::String,
-            ) => {
+            ("plus" | "minus" | "times" | "div" | "rem", ty)
+                if ty.is_number() || matches!(ty, Type::String | Type::Char) =>
+            {
                 parameters.len() == 1 && {
                     let op = match f.name.as_str() {
                         "plus" => prism_ast::BinaryOp::Add,
@@ -779,9 +778,12 @@ impl TypeChecker {
                         .is_some()
                 }
             }
-            ("unaryMinus", Type::Int | Type::Double) | ("not", Type::Bool) => parameters.is_empty(),
-            ("compareTo", Type::Int | Type::Double | Type::Char) => {
-                parameters.len() == 1 && &operand(&parameters[0]) == receiver_ty
+            ("unaryMinus", ty) if ty.is_number() => parameters.is_empty(),
+            ("not", Type::Bool) => parameters.is_empty(),
+            ("compareTo", ty) if ty.is_number() || *ty == Type::Char => {
+                parameters.len() == 1
+                    && super::expressions::ordering_type(receiver_ty, &operand(&parameters[0]))
+                        .is_some()
             }
             ("get" | "set" | "iterator" | "hasNext" | "next" | "contains", Type::List(_)) => true,
             ("get" | "set" | "iterator" | "hasNext" | "next" | "contains", _) if range => true,

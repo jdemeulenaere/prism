@@ -1,2 +1,2 @@
-// expect: E4002
-fun f(): Bool = 1 < 2.0
+// expect: ok
+fun f(): Boolean = 1 < 2.0

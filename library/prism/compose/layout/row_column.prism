@@ -7,6 +7,7 @@ import /prism/compose/ui/constraints
 import /prism/compose/ui/measurable
 import /prism/compose/ui/measure_scope
 import /prism/compose/ui/placeable
+import /prism/core/conversions
 import /prism/core/primitives
 import arrangement
 

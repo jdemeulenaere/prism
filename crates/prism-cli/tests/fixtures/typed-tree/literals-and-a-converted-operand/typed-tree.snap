@@ -1,0 +1,15 @@
+module main
+fun main::f(n: Int): Long @2:1
+  local %0 n: Int (parameter)
+  local %1 day: Long (val)
+  block: Long @2:21
+    let %1 day @3:5
+      binary *: Long @3:21
+        literal 24: Long @3:21
+        literal 60: Long @3:26
+    tail: coerce diverge: Long @4:5
+      return: Nothing @4:5
+        binary +: Long @4:12
+          coerce number: Long @4:12
+            local %0 n: Int @4:12
+          local %1 day: Long @4:16

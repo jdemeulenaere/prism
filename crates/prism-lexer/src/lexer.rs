@@ -501,33 +501,29 @@ impl<'a> Lexer<'a> {
         // Check for 0x / 0b prefix
         if self.peek_byte() == b'0' && self.cursor + 1 < self.bytes.len() {
             let next = self.bytes[self.cursor + 1];
-            if next == b'x' || next == b'X' {
+            let radix = match next {
+                b'x' | b'X' => Some((16, "hex", "0x")),
+                b'b' | b'B' => Some((2, "binary", "0b")),
+                _ => None,
+            };
+            if let Some((radix, name, prefix)) = radix {
                 self.bump(); // 0
-                self.bump(); // x
+                self.bump(); // x or b
                 while !self.is_eof()
-                    && (self.peek_byte().is_ascii_hexdigit() || self.peek_byte() == b'_')
+                    && ((self.peek_byte() as char).is_digit(radix) || self.peek_byte() == b'_')
                 {
                     self.bump();
                 }
                 let raw = self.input[start + 2..self.cursor].replace('_', "");
-                return match i64::from_str_radix(&raw, 16) {
-                    Ok(val) => TokenKind::Int(val as u64),
-                    Err(_) => TokenKind::Error(format!("Invalid hex literal: 0x{}", raw)),
-                };
-            } else if next == b'b' || next == b'B' {
-                self.bump(); // 0
-                self.bump(); // b
-                while !self.is_eof()
-                    && (self.peek_byte() == b'0'
-                        || self.peek_byte() == b'1'
-                        || self.peek_byte() == b'_')
-                {
-                    self.bump();
-                }
-                let raw = self.input[start + 2..self.cursor].replace('_', "");
-                return match i64::from_str_radix(&raw, 2) {
-                    Ok(val) => TokenKind::Int(val as u64),
-                    Err(_) => TokenKind::Error(format!("Invalid binary literal: 0b{}", raw)),
+                // A hexadecimal `f` is a digit, so only `L` and the unsigned suffixes follow.
+                return match i64::from_str_radix(&raw, radix) {
+                    Ok(value) => {
+                        let written = self.input[start..self.cursor].to_string();
+                        self.integer_suffix(value as u64, &written)
+                    }
+                    Err(_) => {
+                        TokenKind::Error(format!("Invalid {} literal: {}{}", name, prefix, raw))
+                    }
                 };
             }
         }
@@ -570,8 +566,29 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        let raw = self.input[start..self.cursor].replace('_', "");
+        let written = self.input[start..self.cursor].to_string();
+        let raw = written.replace('_', "");
+        // `f` or `F` makes a `Float` of a base-ten integer or decimal, parsed from its text so it
+        // is never rounded twice through a `Double` (D3 of `numeric-tower`).
+        if !self.is_eof() && matches!(self.peek_byte(), b'f' | b'F') {
+            self.bump();
+            return match raw.parse::<f32>() {
+                Ok(value) if value.is_infinite() => {
+                    TokenKind::Error(format!("Float literal out of range: {}", written))
+                }
+                Ok(value) => TokenKind::Float(value),
+                Err(_) => TokenKind::Error(format!("Invalid float literal: {}", written)),
+            };
+        }
         if is_float {
+            if !self.is_eof() && matches!(self.peek_byte(), b'L' | b'l' | b'u' | b'U') {
+                self.bump();
+                return TokenKind::Error(format!(
+                    "a decimal literal cannot be a Long or unsigned: {}{}",
+                    written,
+                    self.bytes[self.cursor - 1] as char
+                ));
+            }
             match raw.parse::<f64>() {
                 Ok(val) if val.is_infinite() => {
                     TokenKind::Error(format!("Float literal out of range: {}", raw))
@@ -581,10 +598,43 @@ impl<'a> Lexer<'a> {
             }
         } else {
             match raw.parse::<u64>() {
-                Ok(val) if val <= i64::MIN.unsigned_abs() => TokenKind::Int(val),
+                Ok(val) if val <= i64::MIN.unsigned_abs() => self.integer_suffix(val, &written),
                 Ok(_) => TokenKind::Error(format!("Integer literal out of range: {}", raw)),
                 Err(_) => TokenKind::Error(format!("Invalid integer literal: {}", raw)),
             }
+        }
+    }
+
+    /// The token of the integer `value` written `written`, after reading its suffix: `L` makes
+    /// a `Long`; a lower-case `l` and the unsigned suffixes `u`, `U`, `uL` and `UL` are errors
+    /// (D3 of `numeric-tower`).
+    fn integer_suffix(&mut self, value: u64, written: &str) -> TokenKind {
+        if self.is_eof() {
+            return TokenKind::Int(value);
+        }
+        match self.peek_byte() {
+            b'L' => {
+                self.bump();
+                TokenKind::Long(value)
+            }
+            b'l' => {
+                self.bump();
+                TokenKind::Error(format!(
+                    "a Long literal is written with an upper-case L: write {}L",
+                    written
+                ))
+            }
+            b'u' | b'U' => {
+                self.bump();
+                if !self.is_eof() && matches!(self.peek_byte(), b'L' | b'l') {
+                    self.bump();
+                }
+                TokenKind::Error(format!(
+                    "unsigned types are not supported yet: {} cannot be written unsigned",
+                    written
+                ))
+            }
+            _ => TokenKind::Int(value),
         }
     }
 

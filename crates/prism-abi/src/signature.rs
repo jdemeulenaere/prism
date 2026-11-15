@@ -1825,6 +1825,14 @@ fn hash_expr_span_free(expr: &Expr, hasher: &mut DeterministicHasher) {
                 Literal::Null => {
                     hasher.write_u8(6);
                 }
+                Literal::Long(v) => {
+                    hasher.write_u8(7);
+                    hasher.write_u64(*v as u64);
+                }
+                Literal::Float(v) => {
+                    hasher.write_u8(8);
+                    hasher.write_u64(u64::from(v.to_bits()));
+                }
             }
         }
         ExprKind::Ident(id) => {

@@ -270,6 +270,29 @@ pub unsafe extern "C" fn prism_rt_int_to_string(destination: *mut PrismString, v
     write(destination, PrismString::owned(&format_int(value)));
 }
 
+/// `toString()` of a `Long`: its decimal digits, with a leading `-` when it is negative.
+///
+/// # Safety
+///
+/// `destination` must be valid for a write of a string.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_long_to_string(destination: *mut PrismString, value: i64) {
+    write(destination, PrismString::owned(&format_int(value)));
+}
+
+/// `toString()` of a `Float`: the text `print` writes ("Float Text Form").
+///
+/// # Safety
+///
+/// `destination` must be valid for a write of a string.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_float_to_string(destination: *mut PrismString, value: f32) {
+    write(
+        destination,
+        PrismString::owned(&crate::double::format_float(value)),
+    );
+}
+
 /// `toString()` of a `Double`: the text `print` writes ("Double Text Form").
 ///
 /// # Safety
@@ -327,6 +350,8 @@ pub const TEMPLATE_DOUBLE: u64 = 3;
 pub const TEMPLATE_BOOL: u64 = 4;
 /// A `Char`, by its scalar value.
 pub const TEMPLATE_CHAR: u64 = 5;
+/// A `Float`, by its bits in the low half of the word (D3 of `numeric-tower`).
+pub const TEMPLATE_FLOAT: u64 = 6;
 
 /// The decimal digits of `value`, with its sign, written at the end of `buffer`; returns where
 /// they start. 20 bytes hold `i64::MIN`.
@@ -404,6 +429,12 @@ pub unsafe extern "C" fn prism_rt_string_template(
                 doubles.push(text);
                 (length, length)
             }
+            TEMPLATE_FLOAT => {
+                let text = crate::double::format_float(f32::from_bits(first as u32));
+                let length = text.len();
+                doubles.push(text);
+                (length, length)
+            }
             TEMPLATE_BOOL => (format_bool(first != 0).len(), format_bool(first != 0).len()),
             _ => (template_char(first).len_utf8(), 1),
         };
@@ -438,7 +469,9 @@ pub unsafe extern "C" fn prism_rt_string_template(
                 let start = int_digits(first as i64, &mut digits);
                 put(&digits[start..]);
             }
-            TEMPLATE_DOUBLE => put(doubles.next().map_or(&[][..], String::as_bytes)),
+            TEMPLATE_DOUBLE | TEMPLATE_FLOAT => {
+                put(doubles.next().map_or(&[][..], String::as_bytes))
+            }
             TEMPLATE_BOOL => put(format_bool(first != 0).as_bytes()),
             _ => {
                 let mut encoded = [0u8; 4];
@@ -467,6 +500,22 @@ fn template_char(word: u64) -> char {
 
 #[cfg(test)]
 mod tests {
+    /// execution: "Codes of characters": a surrogate `Char` (`0xD800` to `0xDFFF`, which
+    /// `toChar()` can make) becomes U+FFFD wherever it becomes text, through `toString()` and
+    /// a template's character part alike (D8 of `numeric-tower`).
+    #[test]
+    fn every_surrogate_char_is_written_as_the_replacement_character() {
+        for code in 0xD800u32..=0xDFFF {
+            assert_eq!(crate::output::format_char(code), "\u{FFFD}", "{:#x}", code);
+            assert_eq!(
+                super::template_char(u64::from(code)),
+                '\u{FFFD}',
+                "{:#x}",
+                code
+            );
+        }
+    }
+
     use super::*;
     use crate::allocation::{allocation_statistics, start_tracking, test_lock};
     use std::mem::MaybeUninit;

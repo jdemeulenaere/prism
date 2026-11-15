@@ -1,0 +1,3 @@
+// expect: ok
+fun f(i: Int, l: Long, p: Boolean, q: Boolean): Long =
+    (i shl 2 or 1).toLong() + (l ushr i) + l.inv() + (l and 0xFF) + (if (p xor q) 1 else 0)

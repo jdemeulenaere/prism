@@ -24,6 +24,7 @@
 //!   declarations, and the uses of operators that call them;
 //! - `patterns`, `properties` and `embedded`: `when` patterns, extension properties,
 //!   `@Embedded` fields;
+//! - `numbers`: integer literals typed from what is expected, and mixed number operands;
 //! - `words`: type tests and casts of values of type `Any`;
 //! - `smart_casts`: what the checker tells the flow pass (`crate::flow`) and asks of it;
 //! - `structs`: constructions, fields, variants and field visibility;
@@ -59,6 +60,7 @@ mod extensions;
 mod imports;
 mod method_calls;
 mod names;
+mod numbers;
 mod operator_declarations;
 mod operators;
 mod overloads;

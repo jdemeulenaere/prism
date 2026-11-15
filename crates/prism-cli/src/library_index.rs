@@ -180,7 +180,11 @@ fn type_constructor_name(ty: &Type) -> Option<String> {
         Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
             type_constructor_name(inner)
         }
+        Type::Byte => Some("Byte".to_string()),
+        Type::Short => Some("Short".to_string()),
         Type::Int => Some("Int".to_string()),
+        Type::Long => Some("Long".to_string()),
+        Type::Float => Some("Float".to_string()),
         Type::Double => Some("Double".to_string()),
         Type::Bool => Some("Boolean".to_string()),
         Type::Char => Some("Char".to_string()),

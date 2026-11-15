@@ -1,0 +1,6 @@
+// expect: E4002
+fun f(i: Int) {
+    val a = i + "a"
+    val b = i + true
+    val c = i * 'c'
+}

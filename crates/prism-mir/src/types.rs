@@ -115,7 +115,11 @@ impl Constant {
     /// The type of the constant, when it is recorded.
     pub fn ty(&self) -> Option<Type> {
         match self {
+            Constant::Byte(_) => Some(Type::Byte),
+            Constant::Short(_) => Some(Type::Short),
             Constant::Int(_) => Some(Type::Int),
+            Constant::Long(_) => Some(Type::Long),
+            Constant::Float(_) => Some(Type::Float),
             Constant::Double(_) => Some(Type::Double),
             Constant::Bool(_) => Some(Type::Bool),
             Constant::Char(_) => Some(Type::Char),

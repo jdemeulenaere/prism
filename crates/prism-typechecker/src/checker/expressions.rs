@@ -419,6 +419,18 @@ impl TypeChecker {
             return self.fit(expr, inferred, expected, Site::Value, false);
         }
 
+        // An expression of integer literals alone gives each literal the expected integer
+        // type (rule 4 of D3 of `numeric-tower`), tested once here at its root.
+        if let Some(integer) = super::numbers::expected_integer(Some(expected)) {
+            if super::numbers::is_integer_literal_expression(expr) {
+                let integer = integer.clone();
+                let inferred = self.with_origin(Origin::Value, |c| {
+                    c.infer_literal_arithmetic(expr, &integer)
+                });
+                return self.fit(expr, inferred, expected, Site::Value, false);
+            }
+        }
+
         // Default: infer, then fit the value to the expected type (copying out of a borrow if
         // needed). Expectations nested inside the inferred expression have their own origin. A
         // leaf's move check waits for the fit, which decides whether anything moves.
@@ -486,9 +498,16 @@ impl TypeChecker {
     // Also ownership: blocks, branches and returned values take the consuming mode.
     fn infer_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ExpressionId {
         match &expr.kind {
+            // An integer literal takes its type from its value and what is expected (D3 of
+            // `numeric-tower`).
+            ExprKind::Literal(Literal::Int(value)) => {
+                self.infer_integer_literal(*value, expected, expr.span)
+            }
             ExprKind::Literal(lit) => {
                 let ty = match lit {
-                    Literal::Int(_) => Type::Int,
+                    Literal::Int(_) => unreachable!("typed by its value above"),
+                    Literal::Long(_) => Type::Long,
+                    Literal::Float(_) => Type::Float,
                     Literal::Double(_) => Type::Double,
                     Literal::String(_) => Type::String,
                     Literal::Char(_) => Type::Char,
@@ -519,6 +538,16 @@ impl TypeChecker {
                 self.infer_binary_op(*op, left, right, expr.span, expected)
             }
 
+            // `-literal` is typed with its literal (rule 3 of D3 of `numeric-tower`).
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+            } if matches!(inner.kind, ExprKind::Literal(Literal::Int(_))) => {
+                let ExprKind::Literal(Literal::Int(magnitude)) = inner.kind else {
+                    unreachable!("matched above")
+                };
+                self.infer_negated_literal(magnitude, inner.span, expected, expr.span)
+            }
             ExprKind::Unary { op, expr: inner } => self.infer_unary_op(*op, inner, expr.span),
 
             ExprKind::Block(block) => {
@@ -795,15 +824,51 @@ impl TypeChecker {
                     (true, false) => Some(false),
                     _ => None,
                 };
-                let left_id = if tested == Some(true) {
-                    self.infer_declared_operand(left)
-                } else {
-                    self.infer_equality_operand(left)
+                // An integer literal compared with an integer takes its type when it fits
+                // (rule 5 of D3 of `numeric-tower`): the other operand is typed first.
+                let literal = |expr: &Expr| super::numbers::is_integer_literal_expression(expr);
+                let literal_side = match (literal(left), literal(right)) {
+                    (true, false) => Some(true),
+                    (false, true) => Some(false),
+                    _ => None,
                 };
-                let right_id = if tested == Some(false) {
-                    self.infer_declared_operand(right)
-                } else {
-                    self.infer_equality_operand(right)
+                let (left_id, right_id) = match literal_side {
+                    Some(left_is_literal) => {
+                        let other = if left_is_literal { right } else { left };
+                        let other_id = if tested.is_some() {
+                            self.infer_declared_operand(other)
+                        } else {
+                            self.infer_equality_operand(other)
+                        };
+                        let other_ty =
+                            super::ownership::peel_indirection(&self.ty(other_id)).clone();
+                        let literal_expr = if left_is_literal { left } else { right };
+                        let literal_id = match super::numbers::expected_integer(Some(&other_ty)) {
+                            Some(integer) => {
+                                let integer = integer.clone();
+                                self.infer_literal_arithmetic(literal_expr, &integer)
+                            }
+                            None => self.infer_equality_operand(literal_expr),
+                        };
+                        if left_is_literal {
+                            (literal_id, other_id)
+                        } else {
+                            (other_id, literal_id)
+                        }
+                    }
+                    None => {
+                        let left_id = if tested == Some(true) {
+                            self.infer_declared_operand(left)
+                        } else {
+                            self.infer_equality_operand(left)
+                        };
+                        let right_id = if tested == Some(false) {
+                            self.infer_declared_operand(right)
+                        } else {
+                            self.infer_equality_operand(right)
+                        };
+                        (left_id, right_id)
+                    }
                 };
                 let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
                 // What the test gives (D2 of `smart-casts`), once its node is built.
@@ -1096,7 +1161,7 @@ impl TypeChecker {
             let ty = if left_ty == Type::Error || right_ty == Type::Error {
                 Type::Error
             } else if let Some(ty) = arithmetic_result(op, &left_ty, &right_ty) {
-                ty
+                return self.arithmetic(op, left_id, right_id, ty, span);
             } else if let Some(help) = type_parameter_operator_help(op, &left_ty, &right_ty) {
                 // The operator, not an operand, does not apply (D5 of `generics`).
                 self.errors.push(TypeError::OperatorMismatch {
@@ -1121,11 +1186,13 @@ impl TypeChecker {
             };
             binary(self, left_id, right_id, ty)
         } else {
-            let comparable = left_ty == Type::Error
-                || right_ty == Type::Error
-                || (left_ty == Type::Int && right_ty == Type::Int)
-                || (left_ty == Type::Double && right_ty == Type::Double)
-                || (left_ty == Type::Char && right_ty == Type::Char);
+            if let Some(compared) = ordering_type(&left_ty, &right_ty) {
+                // Two numbers are compared at the higher rank (D5 of `numeric-tower`).
+                let left_id = self.convert_number(left_id, &compared);
+                let right_id = self.convert_number(right_id, &compared);
+                return binary(self, left_id, right_id, Type::Bool);
+            }
+            let comparable = left_ty == Type::Error || right_ty == Type::Error;
             let ty = if comparable {
                 Type::Bool
             } else {
@@ -1135,9 +1202,9 @@ impl TypeChecker {
                     .or_else(|| self.nullable_operand_help(left_id, right_id))
                     .or_else(|| {
                         Some(format!(
-                        "'{}' needs two operands that are both 'Int', both 'Double' or both 'Char'",
-                        operator_text(op)
-                    ))
+                            "'{}' needs two numbers or two 'Char's",
+                            operator_text(op)
+                        ))
                     });
                 self.errors.push(TypeError::OperatorMismatch {
                     operator: operator_text(op).to_string(),
@@ -1183,7 +1250,16 @@ impl TypeChecker {
                 .set_condition(node, implications.negated());
             return node;
         }
-        let ty = if ty == Type::Int || ty == Type::Double || ty == Type::Error {
+        // A number is negated at its rank, so `-b` of a `Byte` is an `Int` (D5 of
+        // `numeric-tower`).
+        let (operand, ty) = match ty.number_rank() {
+            Some(rank) => {
+                let ranked = Type::of_number_rank(rank);
+                (self.convert_number(operand, &ranked), ranked)
+            }
+            None => (operand, ty),
+        };
+        let ty = if ty.is_number() || ty == Type::Error {
             ty
         } else {
             self.errors.push(TypeError::TypeMismatch {
@@ -1199,6 +1275,43 @@ impl TypeChecker {
             operand,
         };
         self.add(kind, ty, span)
+    }
+
+    /// The node of `left op right`, whose type `ty` [`arithmetic_result`] gave, with its operands
+    /// converted to it (D5 of `numeric-tower`): a `Char` and an integer are added as codes, the
+    /// sum then a `Char` again (D8), and a `Char` minus a `Char` is the difference of the codes.
+    fn arithmetic(
+        &mut self,
+        op: BinaryOp,
+        left_id: ExpressionId,
+        right_id: ExpressionId,
+        ty: Type,
+        span: Span,
+    ) -> ExpressionId {
+        let at = if ty == Type::Char {
+            Type::Int
+        } else {
+            ty.clone()
+        };
+        let (left_id, right_id) = if ty.is_number() || ty == Type::Char {
+            (
+                self.convert_number(left_id, &at),
+                self.convert_number(right_id, &at),
+            )
+        } else {
+            (left_id, right_id)
+        };
+        let kind = ExpressionKind::Binary {
+            operator: binary_operator(op),
+            left: left_id,
+            right: right_id,
+        };
+        let node = self.add(kind, at.clone(), span);
+        if ty == Type::Char {
+            self.convert_number(node, &Type::Char)
+        } else {
+            node
+        }
     }
 
     /// Whether `expr` is an optional place: a chain of `?.` (or `.`) field accesses which has at
@@ -1385,14 +1498,34 @@ impl TypeChecker {
     }
 }
 
-/// The type of `left op right` for the arithmetic operator `op`, when it applies: `Int` with
-/// `Int`, `Float` with `Float`, and `String` with `String` for `+`. There is no implicit
-/// widening.
+/// The type of `left op right` for the arithmetic operator `op`, when it applies (D5 and D8 of
+/// `numeric-tower`): for two numbers the higher of their ranks (`Byte`, `Short` and `Int` rank
+/// as `Int`, below `Long`, `Float` and `Double`), a `Char` plus or minus an integer of `Int`'s
+/// rank a `Char`, a `Char` minus a `Char` an `Int`, and `String` with `String` for `+`. One
+/// lookup, with no search.
 pub(super) fn arithmetic_result(op: BinaryOp, left: &Type, right: &Type) -> Option<Type> {
+    if let (Some(left_rank), Some(right_rank)) = (left.number_rank(), right.number_rank()) {
+        return Some(Type::of_number_rank(left_rank.max(right_rank)));
+    }
+    let int_rank = |ty: &Type| ty.number_rank() == Some(0);
     match (left, right) {
-        (Type::Int, Type::Int) => Some(Type::Int),
-        (Type::Double, Type::Double) => Some(Type::Double),
+        (Type::Char, other) if int_rank(other) && matches!(op, BinaryOp::Add | BinaryOp::Sub) => {
+            Some(Type::Char)
+        }
+        (Type::Char, Type::Char) if op == BinaryOp::Sub => Some(Type::Int),
         (Type::String, Type::String) if op == BinaryOp::Add => Some(Type::String),
+        _ => None,
+    }
+}
+
+/// The type two operands of an ordering operator are compared at (D5 of `numeric-tower`): the
+/// higher rank of two numbers, or `Char` for two `Char`s.
+pub(super) fn ordering_type(left: &Type, right: &Type) -> Option<Type> {
+    match (left.number_rank(), right.number_rank()) {
+        (Some(left_rank), Some(right_rank)) => {
+            Some(Type::of_number_rank(left_rank.max(right_rank)))
+        }
+        _ if *left == Type::Char && *right == Type::Char => Some(Type::Char),
         _ => None,
     }
 }

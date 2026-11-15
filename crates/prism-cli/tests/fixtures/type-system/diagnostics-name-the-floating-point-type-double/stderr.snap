@@ -1,4 +1,4 @@
-error[E4004]: type 'Double' cannot be called as a function
+error[E4004]: type 'Float' cannot be called as a function
   --> main.prism:4:5
     4 |     x(1)
       |     ^

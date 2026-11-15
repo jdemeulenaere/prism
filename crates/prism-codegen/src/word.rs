@@ -112,7 +112,9 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
             id: word_layout::CHAR,
             machine: types::I32,
         }),
-        Type::Int | Type::Double => number_form(machine?),
+        Type::Byte | Type::Short | Type::Int | Type::Long | Type::Float | Type::Double => {
+            number_form(machine?)
+        }
         Type::Rc(_) => Some(WordForm::Share),
         Type::Any => Some(WordForm::Word),
         _ => None,

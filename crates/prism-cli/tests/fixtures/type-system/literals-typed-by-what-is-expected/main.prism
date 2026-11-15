@@ -1,0 +1,9 @@
+// expect: ok
+fun wide(l: Long) {}
+fun f() {
+    val a: Long = 1
+    val b: Byte = -128
+    val c: Short = 32767
+    val d: Long? = 0
+    wide(5)
+}

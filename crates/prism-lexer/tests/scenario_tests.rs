@@ -908,3 +908,41 @@ fn comments_inside_annotation_arguments_stay_in_the_token() {
     );
     assert_eq!(comments.len(), 2);
 }
+
+// --- Literal suffixes (`numeric-tower`)
+
+/// syntax: "Long and Float suffixes".
+#[test]
+fn long_and_float_suffixes() {
+    assert_eq!(
+        kinds("1L 0xFFL 0b101L 1_000L 1f 1.5F 1e3f"),
+        vec![
+            TokenKind::Long(1),
+            TokenKind::Long(255),
+            TokenKind::Long(5),
+            TokenKind::Long(1000),
+            TokenKind::Float(1.0),
+            TokenKind::Float(1.5),
+            TokenKind::Float(1000.0),
+            TokenKind::Eof,
+        ]
+    );
+}
+
+/// syntax: "A hexadecimal f is a digit".
+#[test]
+fn a_hexadecimal_f_is_a_digit() {
+    assert_eq!(kinds("0x1f"), vec![TokenKind::Int(31), TokenKind::Eof]);
+}
+
+/// syntax: "Unsupported suffixes rejected", at the tokens.
+#[test]
+fn unsupported_suffixes_are_error_tokens() {
+    for src in ["1l", "1u", "1UL", "1.5L", "0xFFu"] {
+        assert!(
+            kinds(src).iter().any(is_error),
+            "{} must produce an error token",
+            src
+        );
+    }
+}

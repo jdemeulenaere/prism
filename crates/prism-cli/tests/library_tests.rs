@@ -57,7 +57,10 @@ fn the_files_of_each_directory() {
         sorted(&names)
     };
     assert_eq!(held("prism"), sorted(&["core", "system", "composer"]));
-    assert_eq!(held("prism/core"), sorted(&["primitives", "equality"]));
+    assert_eq!(
+        held("prism/core"),
+        sorted(&["primitives", "conversions", "bits", "equality"])
+    );
     assert_eq!(
         held("prism/collections"),
         sorted(&[
@@ -269,7 +272,12 @@ fn the_member_modules_declare_members_of_built_in_types() {
     let library = Library::bundled();
     assert_eq!(
         MEMBER_MODULES,
-        ["prism/core/primitives", "prism/collections/list"]
+        [
+            "prism/core/primitives",
+            "prism/core/conversions",
+            "prism/core/bits",
+            "prism/collections/list"
+        ]
     );
     for module in MEMBER_MODULES {
         let source = &library.module(module).expect("a member module").source;
@@ -302,8 +310,11 @@ fn the_member_modules_declare_members_of_built_in_types() {
             // `List<T>` without its type arguments.
             let receiver = receiver.split('<').next().unwrap_or_default().to_string();
             assert!(
-                ["Int", "Double", "Boolean", "Char", "String", "List", "Any"]
-                    .contains(&receiver.as_str()),
+                [
+                    "Byte", "Short", "Int", "Long", "Float", "Double", "Boolean", "Char", "String",
+                    "List", "Any"
+                ]
+                .contains(&receiver.as_str()),
                 "{} declares a member of '{}', which is not a built-in type",
                 module,
                 receiver
@@ -354,12 +365,35 @@ fn declarations_of_the_core_module() {
             &[
                 "public fun Int.toString(): String",
                 "public intrinsic val String.length: Int",
-                // standard-library: "Conversions in the ABI of the core module".
-                "public intrinsic fun Int.toDouble(): Double",
-                "public intrinsic fun Double.toInt(): Int",
                 // standard-library: "Declarations of Any's members".
                 "public fun Any.hashCode(): Int",
                 "public fun Any.toString(): String",
+                // standard-library: "Number members in the ABI of the core module".
+                "public fun Long.toString(): String",
+                "public fun Byte.toString(): String",
+            ][..],
+        ),
+        (
+            "prism/core/conversions",
+            &[
+                // standard-library: "Conversions in the ABI of the core module".
+                "public intrinsic fun Int.toDouble(): Double",
+                "public intrinsic fun Double.toInt(): Int",
+                // standard-library: "Number members in the ABI of the core module".
+                "public intrinsic fun Int.toLong(): Long",
+                "public intrinsic fun Double.toFloat(): Float",
+                "public intrinsic val Char.code: Int",
+                "public intrinsic fun Int.toChar(): Char",
+            ][..],
+        ),
+        (
+            "prism/core/bits",
+            &[
+                // standard-library: "Number members in the ABI of the core module".
+                "public intrinsic fun Long.shl(bitCount: Int): Long",
+                "public intrinsic fun Int.and(other: Int): Int",
+                "public intrinsic fun Long.inv(): Long",
+                "public intrinsic fun Boolean.xor(other: Boolean): Boolean",
             ][..],
         ),
         (

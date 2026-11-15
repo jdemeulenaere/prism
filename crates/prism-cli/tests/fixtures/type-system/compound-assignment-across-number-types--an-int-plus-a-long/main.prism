@@ -1,0 +1,5 @@
+// expect: E4002
+fun f() {
+    var i = 0
+    i += 1L
+}

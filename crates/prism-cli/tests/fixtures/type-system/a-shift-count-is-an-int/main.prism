@@ -1,0 +1,5 @@
+// expect: E4004
+fun f(i: Int, l: Long) {
+    val a = i shl l
+    val b = i and l
+}

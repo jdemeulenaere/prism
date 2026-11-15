@@ -1,0 +1,4 @@
+// expect: E4002
+fun f(n: Int) {
+    val a: Long = n + 1
+}

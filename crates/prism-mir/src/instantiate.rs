@@ -147,6 +147,7 @@ impl Instance<'_> {
                 Rvalue::Bits(*operator, self.operand(left), self.operand(right))
             }
             Rvalue::Unary(operator, operand) => Rvalue::Unary(*operator, self.operand(operand)),
+            Rvalue::Convert(operand) => Rvalue::Convert(self.operand(operand)),
             Rvalue::Keep(operand) => Rvalue::Keep(self.operand(operand)),
             Rvalue::Discriminant(place) => Rvalue::Discriminant(self.place(place)),
             Rvalue::Share(place) => Rvalue::Share(self.place(place)),

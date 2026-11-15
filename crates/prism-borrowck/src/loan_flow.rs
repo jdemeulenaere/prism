@@ -433,6 +433,7 @@ impl<'a> LoanFlow<'a> {
             Rvalue::Binary(..)
             | Rvalue::Bits(..)
             | Rvalue::Unary(..)
+            | Rvalue::Convert(..)
             | Rvalue::Box(_)
             | Rvalue::Unbox(_)
             | Rvalue::UnboxOrNull(_)
@@ -646,6 +647,7 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
     match rvalue {
         Rvalue::Use(operand)
         | Rvalue::Unary(_, operand)
+        | Rvalue::Convert(operand)
         | Rvalue::Box(operand)
         | Rvalue::Unbox(operand)
         | Rvalue::UnboxOrNull(operand)

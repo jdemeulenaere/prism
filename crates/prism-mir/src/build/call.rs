@@ -2,8 +2,8 @@
 
 use super::{BodySlots, Builder, Preallocated};
 use crate::mir::{
-    AggregateKind, Body, BodyId, BodyOwner, BorrowOrigin, Callee, Constant, Operand, Place,
-    Projection, Rvalue, TerminatorKind,
+    AggregateKind, BitOperator, Body, BodyId, BodyOwner, BorrowOrigin, Callee, Constant, Operand,
+    Place, Projection, Rvalue, TerminatorKind,
 };
 use prism_ast::{DefaultInputs, Span};
 use prism_typed_tree::ParameterKind;
@@ -63,7 +63,11 @@ fn shared(ty: Type) -> Type {
 /// parameter, at any depth (struct and enum fields never hold borrows).
 pub(super) fn holds_no_borrow(ty: &Type) -> bool {
     match ty {
-        Type::Int
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
         | Type::Double
         | Type::Bool
         | Type::Char
@@ -111,6 +115,11 @@ impl Builder<'_> {
         access_scope: Option<usize>,
         span: Span,
     ) {
+        // A number conversion or a bit function is one rvalue on its operands' values, with no
+        // call (D4 and D7 of `numeric-tower`).
+        if self.lower_scalar_builtin(destination, call, ty, span) {
+            return;
+        }
         // The accesses a call's operands take end with the call when its result holds no
         // borrow (D6 of `mutable-fields-through-references`).
         if self.guards_end_with_call(call, ty) {
@@ -121,6 +130,81 @@ impl Builder<'_> {
             return;
         }
         self.lower_call_operands_and_call(destination, call, ty, access_scope, span)
+    }
+
+    /// Lowers a call of a number conversion or a bit function as the rvalue it is (D4 and D7
+    /// of `numeric-tower`): [`Rvalue::Convert`] of the receiver's value, or the bit operator
+    /// of the receiver's value and the argument's (`inv()` with every bit set). A receiver
+    /// borrowed where it lives is read in place, with no borrow taken. Returns whether `call`
+    /// is one.
+    fn lower_scalar_builtin(
+        &mut self,
+        destination: Option<&Place>,
+        call: &Call,
+        ty: &Type,
+        span: Span,
+    ) -> bool {
+        let TreeCallee::Builtin(builtin) = &call.callee else {
+            return false;
+        };
+        let operator = match builtin {
+            BuiltinFunction::ConvertNumber => None,
+            BuiltinFunction::ShiftLeft => Some(BitOperator::ShiftLeft),
+            BuiltinFunction::ShiftRight => Some(BitOperator::ShiftRightArithmetic),
+            BuiltinFunction::UnsignedShiftRight => Some(BitOperator::ShiftRight),
+            BuiltinFunction::BitAnd => Some(BitOperator::And),
+            BuiltinFunction::BitOr => Some(BitOperator::Or),
+            BuiltinFunction::BitXor | BuiltinFunction::BitInvert => Some(BitOperator::Xor),
+            _ => return false,
+        };
+        let mut values = Vec::with_capacity(call.arguments.len());
+        for argument in &call.arguments {
+            let Argument::Written(value) = argument else {
+                return false;
+            };
+            values.push(*value);
+        }
+        let Some(&receiver) = values.first() else {
+            return false;
+        };
+        let read = |builder: &mut Self, id: ExpressionId| -> Operand {
+            let expression = builder.expression(id);
+            let read_span = expression.span;
+            match &expression.kind {
+                ExpressionKind::Borrow { place, .. }
+                    if builder.expression(*place).kind.is_place() =>
+                {
+                    let place = *place;
+                    Operand::Copy(builder.place(place), read_span)
+                }
+                ExpressionKind::Borrow { place, .. } => {
+                    let place = *place;
+                    builder.operand(place)
+                }
+                _ => builder.operand(id),
+            }
+        };
+        let value = read(self, receiver);
+        let rvalue = match operator {
+            None => Rvalue::Convert(value),
+            Some(operator) => {
+                let other = match values.get(1) {
+                    Some(&other) => read(self, other),
+                    None => Operand::Constant(if *ty == Type::Long {
+                        Constant::Long(-1)
+                    } else {
+                        Constant::Int(-1)
+                    }),
+                };
+                Rvalue::Bits(operator, value, other)
+            }
+        };
+        if self.current.is_none() {
+            return true;
+        }
+        let destination = self.destination_or_temporary(destination, ty, span);
+        self.assign(destination, rvalue, span);
+        true
     }
 
     /// Whether the accesses a call's operands take end with the call: for a call whose result

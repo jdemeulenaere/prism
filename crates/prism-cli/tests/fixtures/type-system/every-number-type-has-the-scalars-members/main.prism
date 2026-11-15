@@ -1,0 +1,9 @@
+// expect: ok
+import /prism/core
+
+fun f(a: Byte, b: Short, c: Long, d: Float): String {
+    val copy = c
+    println(a)
+    println(d)
+    return "$a $b $c $d" + a.toString() + b.toString() + c.toString() + d.toString() + (c == copy).toString()
+}

@@ -637,14 +637,14 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     fn expand(&mut self, ty: &Type, left: Operand, right: Operand) -> Result<(), BackendError> {
         match ty {
             Type::Unit | Type::Nothing => {}
-            Type::Int | Type::Bool | Type::Char => {
+            Type::Byte | Type::Short | Type::Int | Type::Long | Type::Bool | Type::Char => {
                 let equal = self
                     .builder
                     .ins()
                     .icmp(IntCC::Equal, left.scalar()?, right.scalar()?);
                 self.join(equal);
             }
-            Type::Double => {
+            Type::Float | Type::Double => {
                 let equal =
                     self.builder
                         .ins()

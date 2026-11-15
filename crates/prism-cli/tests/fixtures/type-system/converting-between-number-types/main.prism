@@ -1,0 +1,4 @@
+// expect: ok
+fun f(i: Int, l: Long, d: Double, x: Float, b: Byte): Long =
+    i.toLong() + l.toInt() + d.toLong() + x.toInt() + b.toShort() + i.toInt()
+fun g(r: &Long): Float = r.toFloat()

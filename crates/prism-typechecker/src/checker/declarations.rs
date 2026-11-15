@@ -171,8 +171,8 @@ impl TypeChecker {
     /// type the lowering fixes, with `E4010` (D12 of `generics`).
     fn check_type_parameter_names(&mut self, parameters: &[prism_ast::TypeParameter]) {
         const BUILT_IN: &[&str] = &[
-            "Int", "Float", "Double", "Bool", "Boolean", "Char", "String", "Unit", "Nothing",
-            "Heap", "List", "Rc", "Any",
+            "Byte", "Short", "Int", "Long", "Float", "Double", "Bool", "Boolean", "Char", "String",
+            "Unit", "Nothing", "Heap", "List", "Rc", "Any",
         ];
         let mut seen = HashSet::new();
         for parameter in parameters {
@@ -341,7 +341,12 @@ impl TypeChecker {
                 Declaration::Class(c) => (&c.name, c.span),
                 Declaration::Function(_) | Declaration::ExtensionProperty(_) => continue,
             };
-            if name == HEAP || name == LIST || name == RC || name == "Any" {
+            // The number types are built in too (D1 of `numeric-tower`).
+            let number = matches!(
+                name.as_str(),
+                "Byte" | "Short" | "Int" | "Long" | "Float" | "Double"
+            );
+            if name == HEAP || name == LIST || name == RC || name == "Any" || number {
                 self.errors.push(TypeError::BuiltinNameDeclared {
                     name: name.clone(),
                     span,

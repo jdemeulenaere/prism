@@ -954,7 +954,8 @@ impl TypeChecker {
             }
             // A built-in member property: `length` of a `String`, `size` of a list (D7 of
             // `standard-library`).
-            Type::String => {
+            // `code` of a `Char` (D8 of `numeric-tower`).
+            Type::String | Type::Char => {
                 let builtin = self.member_property_builtin(&reached, member);
                 self.builtin_member_call(builtin, base, Vec::new(), span)
             }

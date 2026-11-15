@@ -15,11 +15,15 @@ fn precedence(operator: BinaryOp) -> u8 {
         BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq => COMPARISON,
         BinaryOp::In | BinaryOp::NotIn => MEMBERSHIP,
         BinaryOp::Elvis => 7,
-        BinaryOp::Range | BinaryOp::HalfOpenRange => 8,
-        BinaryOp::Add | BinaryOp::Sub => 9,
-        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 10,
+        BinaryOp::Range | BinaryOp::HalfOpenRange => 9,
+        BinaryOp::Add | BinaryOp::Sub => 10,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 11,
     }
 }
+
+/// The precedence of a call written infix (`a shl b`, D7 of `numeric-tower`): between `?:` and
+/// a range, left-associative.
+const INFIX: u8 = 8;
 
 /// The precedence of comparisons, which are non-associative.
 const COMPARISON: u8 = 5;
@@ -153,6 +157,10 @@ impl<'a> Printer<'a> {
     pub(crate) fn is_parenthesized(&self, expression: &Expr) -> bool {
         let leftmost = match &expression.kind {
             ExprKind::Binary { left, .. } => Some(left),
+            ExprKind::Call { callee, .. } if expression.is_infix_call() => match &callee.kind {
+                ExprKind::MemberAccess { target, .. } => Some(target),
+                _ => Some(callee),
+            },
             ExprKind::Call { callee, .. } => Some(callee),
             ExprKind::MemberAccess { target, .. } | ExprKind::Index { target, .. } => Some(target),
             ExprKind::TypeTest { expr, .. } | ExprKind::Cast { expr, .. } => Some(expr),
@@ -170,6 +178,10 @@ impl<'a> Printer<'a> {
     fn closing_token_start(&self, expression: &Expr) -> usize {
         let leftmost = match &expression.kind {
             ExprKind::Binary { left, .. } => Some(left),
+            ExprKind::Call { callee, .. } if expression.is_infix_call() => match &callee.kind {
+                ExprKind::MemberAccess { target, .. } => Some(target),
+                _ => Some(callee),
+            },
             ExprKind::Call { callee, .. } => Some(callee),
             ExprKind::MemberAccess { target, .. } | ExprKind::Index { target, .. } => Some(target),
             ExprKind::TypeTest { expr, .. } | ExprKind::Cast { expr, .. } => Some(expr),
@@ -215,6 +227,7 @@ impl<'a> Printer<'a> {
                     self.expression_in_parentheses_if(expr, needs_parentheses),
                 ])
             }
+            ExprKind::Call { .. } if expression.is_infix_call() => self.infix_call(expression),
             ExprKind::Call { .. } | ExprKind::MemberAccess { .. } | ExprKind::Index { .. } => {
                 self.chain(expression)
             }
@@ -570,6 +583,7 @@ impl<'a> Printer<'a> {
             ExprKind::TypeTest { .. } => {
                 MEMBERSHIP < level || MEMBERSHIP == level && side == Side::Right
             }
+            _ if operand.is_infix_call() => INFIX < level || INFIX == level && side == Side::Right,
             _ => side == Side::Left && is_open_ended(operand),
         };
         if !needed
@@ -579,6 +593,21 @@ impl<'a> Printer<'a> {
             self.run_indent = nested;
         }
         self.expression_in_parentheses_if(operand, needed)
+    }
+
+    /// A call written infix, `left word right`, as written (D7 of `numeric-tower`): an operand
+    /// that binds no tighter than the call is in parentheses, the right one also at the call's
+    /// own precedence, since infix calls chain to the left.
+    fn infix_call(&mut self, expression: &Expr) -> Document {
+        let ExprKind::Call { callee, args, .. } = &expression.kind else {
+            unreachable!("an infix call is a call");
+        };
+        let ExprKind::MemberAccess { target, member, .. } = &callee.kind else {
+            unreachable!("an infix call's callee is a member access");
+        };
+        let left = self.operand(target, INFIX, Side::Left, None);
+        let right = self.operand(&args[0].value, INFIX, Side::Right, None);
+        concat(vec![left, text(format!(" {} ", member)), right])
     }
 
     // --- Calls and chains ---
@@ -604,6 +633,8 @@ impl<'a> Printer<'a> {
                     });
                     target
                 }
+                // A call written infix is a chain's receiver, never one of its links.
+                ExprKind::Call { .. } if root.is_infix_call() => break,
                 ExprKind::Call { callee, .. } => {
                     links.push(Link::Call(root));
                     callee
@@ -621,16 +652,18 @@ impl<'a> Printer<'a> {
         }
         links.reverse();
 
-        let needs_parentheses = matches!(
-            root.kind,
-            ExprKind::Binary { .. }
-                | ExprKind::Unary { .. }
-                | ExprKind::TypeTest { .. }
-                | ExprKind::Cast { .. }
-                | ExprKind::If { .. }
-                | ExprKind::Return(_)
-        ) || matches!(root.kind, ExprKind::Literal(_))
-            && self.literal_text(root).starts_with('-');
+        let needs_parentheses = root.is_infix_call()
+            || matches!(
+                root.kind,
+                ExprKind::Binary { .. }
+                    | ExprKind::Unary { .. }
+                    | ExprKind::TypeTest { .. }
+                    | ExprKind::Cast { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Return(_)
+            )
+            || matches!(root.kind, ExprKind::Literal(_))
+                && self.literal_text(root).starts_with('-');
         let root_document = self.expression_in_parentheses_if(root, needs_parentheses);
 
         // Segments: the links before the first member access belong to the head; each member

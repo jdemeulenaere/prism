@@ -1,0 +1,6 @@
+// expect: ok
+fun g(l: Long): Boolean = l == 0 && 0 != l
+fun h(l: Long): Int = when (l) {
+    0 -> 1
+    else -> 2
+}

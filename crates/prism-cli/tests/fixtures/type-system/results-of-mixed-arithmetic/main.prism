@@ -1,0 +1,11 @@
+// expect: ok
+fun f(b: Byte, s: Short, i: Int, l: Long, x: Float, d: Double) {
+    val a: Int = b + b
+    val c: Int = s * i
+    val e: Long = i + l
+    val g: Float = l * x
+    val h: Double = i / d
+    val k: Double = x - d
+    val m: Int = -b
+    val n: Long = -l
+}

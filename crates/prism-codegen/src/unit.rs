@@ -525,8 +525,10 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let mut signature = ir::Signature::new(self.call_conv);
         let machine = |ty: RuntimeType| match ty {
             RuntimeType::I8 => types::I8,
+            RuntimeType::I16 => types::I16,
             RuntimeType::I32 => types::I32,
             RuntimeType::I64 => types::I64,
+            RuntimeType::F32 => types::F32,
             RuntimeType::F64 => types::F64,
             RuntimeType::Pointer => self.pointer,
         };

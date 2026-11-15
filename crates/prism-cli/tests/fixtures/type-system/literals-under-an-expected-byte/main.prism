@@ -1,0 +1,4 @@
+// expect: E4002
+fun f() {
+    val b: Byte = 1 + 2
+}

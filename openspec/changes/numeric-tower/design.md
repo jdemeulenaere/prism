@@ -226,6 +226,20 @@ Added at the reconciliation. The conversions, the bit functions and the characte
 - *Compile time:* two more member modules, whose ABIs every check loads from the cache, about 3 µs each on a warm start (the per-unit cost `explicit-file-imports` measured).
 - *Rejected:* one `numbers.prism` (over the limit); declarations without comments (the library's files document every declaration).
 
+### D17. As implemented: groups 3 and 4
+
+Recorded with groups 3 and 4, which landed as one commit: the rank table of D5 is the arithmetic of the new types as much as of mixed operands, so splitting it would have meant writing a same-type table first and replacing it in the next commit. What differs from the decisions above:
+
+- **Constants are one variant per number type.** `Constant::Byte(i8)`, `Short(i16)`, `Int(i64)`, `Long(i64)`, `Float(f32)` and `Double(f64)`, as `Bool` and `Char` have theirs, instead of one `Constant::Number` (D13): the same information with no second enum, and every existing `Constant::Int` site unchanged. An `Int`'s value is in `Int`'s range (`prism_ast::wrap_int`).
+- **A converted operand is a coercion, a written conversion a call.** The checker wraps the operand of the lower rank in `CoercionKind::Number` (`coerce number` in the dump), the way it wraps a value in `WrapNullable`, rather than building a call of `convertNumber` with a receiver it would have to borrow. A written `n.toLong()` stays the call of the built-in (D4). Both lower to `Rvalue::Convert`. The `typed-tree` delta says so.
+- **Scalar built-ins read their receiver in place.** A conversion or bit function's receiver is passed to the intrinsic as a shared borrow, as every intrinsic member's is; MIR lowering reads the borrowed place directly (`lower_scalar_builtin`), so `x.toLong()` takes no borrow and `x` need not live in memory.
+- **`Char` arithmetic is on codes.** `c + n` is `Int` arithmetic on `c.code` converted back to a `Char` (two conversions and the operation); `c - d` the difference of the codes. A compound assignment of a `Char` (`c += 1`) is `E4002`, not built in: Kotlin accepts it, and accepting it is additive.
+- **Infix calls are method calls marked by their span.** The parser gives `a shl b` the AST of `a.shl(b)` with a callee whose span is the name's alone (`Expr::is_infix_call`), instead of a flag on the call node, which would have touched every pattern over `ExprKind::Call`; the formatter prints such a call infix and `verify.rs` keeps the mark through the span erasure.
+- **The six number names are built in.** `struct Long` is `E4010` (`BuiltinNameDeclared`), and so are `Byte`, `Short`, `Int`, `Float` and `Double`: `struct Int` was accepted before, contrary to the requirement's "as for `Int`".
+- **`Float` is no longer an alias.** `canonical_type_name` maps only `Bool` to `Boolean`.
+- **A member module imports another.** `/prism/core/primitives` imports `/prism/core/conversions` for `Byte.toString()`'s `toInt()`, and library files that convert import it as they import `primitives`.
+- **Integer literals and overloads.** An integer literal expression is a deferred argument of an overloaded call (D4 of `overloads`): it accepts a candidate whose parameter is an integer type its value fits (any for an expression of several literals), a type parameter or a type an `Int` or `Long` is given to; among those that accept it, `Int` is preferred, then `Long` (`literal_preference`).
+
 ## Risks / Trade-offs
 
 - [A program that relied on 64 bits now wraps silently] → the fixtures that print a value over 2^31 are listed (20 `stdout.snap` files, 9 expected to change), `recursive-calls` (20 factorial) and the million-adds sum move to `Long`, and group 6 reads every blessed diff. Benchmarks under `tests/benchmarks/` whose sums pass 2^31 get `Long` accumulators.

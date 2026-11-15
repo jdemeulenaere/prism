@@ -202,6 +202,12 @@ pub extern "C" fn prism_rt_print_double(value: f64) {
     append(format_double(value).as_bytes());
 }
 
+/// `print` of a `Float`, in the text form of the `execution` spec.
+#[no_mangle]
+pub extern "C" fn prism_rt_print_float(value: f32) {
+    append(crate::double::format_float(value).as_bytes());
+}
+
 /// `print` of a `Bool`, passed as a byte holding 0 or 1.
 #[no_mangle]
 pub extern "C" fn prism_rt_print_bool(value: u8) {

@@ -332,6 +332,12 @@ pub extern "C" fn prism_rt_double_remainder(dividend: f64, divisor: f64) -> f64 
     dividend % divisor
 }
 
+/// `%` of two `Float`s, as [`prism_rt_double_remainder`] for `Double`s.
+#[no_mangle]
+pub extern "C" fn prism_rt_float_remainder(dividend: f32, divisor: f32) -> f32 {
+    dividend % divisor
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

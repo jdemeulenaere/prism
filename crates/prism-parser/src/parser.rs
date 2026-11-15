@@ -16,13 +16,14 @@ pub enum Precedence {
     Comparison = 5, // <, <=, >, >=
     Membership = 6, // in, !in
     Elvis = 7,      // ?:
-    Range = 8,      // ..
-    Sum = 9,        // +, -
-    Product = 10,   // *, /, %
-    Cast = 11,      // as, as?
-    Prefix = 12,    // -, !, &, &mut
-    Postfix = 13,   // ., ?.
-    Call = 14,      // ()
+    Infix = 8,      // shl, shr, ushr, and, or, xor
+    Range = 9,      // ..
+    Sum = 10,       // +, -
+    Product = 11,   // *, /, %
+    Cast = 12,      // as, as?
+    Prefix = 13,    // -, !, &, &mut
+    Postfix = 14,   // ., ?.
+    Call = 15,      // ()
 }
 
 /// The deepest nesting of expressions and types the parser accepts.
@@ -2682,6 +2683,9 @@ impl Parser {
             // are ordinary identifiers everywhere else (D8 of `uniform-words`).
             TokenKind::Ident(name) if name == "is" => Precedence::Membership,
             TokenKind::Ident(name) if name == "as" => Precedence::Cast,
+            // The bit functions written infix, on the operand's line (D7 of `numeric-tower`);
+            // the six words are identifiers everywhere else.
+            TokenKind::Ident(name) if is_infix_word(name) => Precedence::Infix,
             TokenKind::QuestionColon => Precedence::Elvis,
             TokenKind::DotDot | TokenKind::DotDotLess => Precedence::Range,
             TokenKind::Plus | TokenKind::Minus => Precedence::Sum,
@@ -2701,7 +2705,9 @@ impl Parser {
     fn parse_prefix(&mut self) -> Result<Expr, ParseError> {
         match self.peek_kind() {
             TokenKind::Int(_)
+            | TokenKind::Long(_)
             | TokenKind::Double(_)
+            | TokenKind::Float(_)
             | TokenKind::String(_)
             | TokenKind::Char(_)
             | TokenKind::True
@@ -2806,7 +2812,17 @@ impl Parser {
                     ))
                 }
             },
+            TokenKind::Long(v) => match i64::try_from(v) {
+                Ok(v) => ExprKind::Literal(Literal::Long(v)),
+                Err(_) => {
+                    return Err(ParseError::new(
+                        format!("Integer literal out of range: {}L", v),
+                        tok.span,
+                    ))
+                }
+            },
             TokenKind::Double(v) => ExprKind::Literal(Literal::Double(v)),
+            TokenKind::Float(v) => ExprKind::Literal(Literal::Float(v)),
             TokenKind::String(s) => ExprKind::Literal(Literal::String(s)),
             TokenKind::Char(c) => ExprKind::Literal(Literal::Char(c)),
             TokenKind::True => ExprKind::Literal(Literal::Bool(true)),
@@ -2956,9 +2972,12 @@ impl Parser {
     /// does not fit an `Int` on its own. Only when nothing postfix follows the
     /// literal, since `-x.f()` negates `x.f()`.
     fn try_parse_int_min(&mut self) -> Option<Expr> {
-        if self.peek_kind() != &TokenKind::Minus
-            || self.peek_ahead(1) != &TokenKind::Int(i64::MIN.unsigned_abs())
-        {
+        let long = match self.peek_ahead(1) {
+            TokenKind::Int(magnitude) if *magnitude == i64::MIN.unsigned_abs() => false,
+            TokenKind::Long(magnitude) if *magnitude == i64::MIN.unsigned_abs() => true,
+            _ => return None,
+        };
+        if self.peek_kind() != &TokenKind::Minus {
             return None;
         }
         let start = self.cursor;
@@ -2968,8 +2987,13 @@ impl Parser {
             self.cursor = start;
             return None;
         }
+        let literal_value = if long {
+            Literal::Long(i64::MIN)
+        } else {
+            Literal::Int(i64::MIN)
+        };
         Some(Expr::new(
-            ExprKind::Literal(Literal::Int(i64::MIN)),
+            ExprKind::Literal(literal_value),
             minus.span.merge(literal.span),
         ))
     }
@@ -2989,7 +3013,9 @@ impl Parser {
         matches!(
             kind,
             TokenKind::Int(_)
+                | TokenKind::Long(_)
                 | TokenKind::Double(_)
+                | TokenKind::Float(_)
                 | TokenKind::String(_)
                 | TokenKind::TemplateStart
                 | TokenKind::Char(_)
@@ -3132,6 +3158,7 @@ impl Parser {
             TokenKind::NotIs => self.parse_type_test(left),
             TokenKind::Ident(name) if name == "is" => self.parse_type_test(left),
             TokenKind::Ident(name) if name == "as" => self.parse_cast(left),
+            TokenKind::Ident(name) if is_infix_word(name) => self.parse_infix_call(left),
             // Assignments are statements, parsed by `parse_statement_or_expression`.
             kind if is_assignment_operator(kind) => Err(ParseError::new(
                 "An assignment is a statement, not an expression; it cannot be used as a value",
@@ -3140,6 +3167,41 @@ impl Parser {
             // Binary operators
             _ => self.parse_binary(left),
         }
+    }
+
+    /// `left word right`, at `word`, one of the bit functions' names (D7 of `numeric-tower`):
+    /// the method call `left.word(right)`, left-associative. Its callee's span is the word's
+    /// alone, which tells it from a call written with a dot ([`Expr::is_infix_call`]).
+    fn parse_infix_call(&mut self, left: Expr) -> Result<Expr, ParseError> {
+        let word = self.bump();
+        let TokenKind::Ident(name) = word.kind else {
+            unreachable!("an infix word is an identifier")
+        };
+        let right = self.parse_expr(Precedence::Infix)?;
+        let span = left.span.merge(right.span);
+        let argument_span = right.span;
+        let callee = Expr::new(
+            ExprKind::MemberAccess {
+                target: Box::new(left),
+                member: name,
+                is_safe_nav: false,
+            },
+            word.span,
+        );
+        Ok(Expr::new(
+            ExprKind::Call {
+                callee: Box::new(callee),
+                type_arguments: Vec::new(),
+                args: vec![CallArg {
+                    name: None,
+                    value: right,
+                    span: argument_span,
+                    is_trailing_lambda: false,
+                    is_spread: false,
+                }],
+            },
+            span,
+        ))
     }
 
     /// `left is Type` or `left !is Type`, at the operator (D8 of `uniform-words`). The right
@@ -4281,4 +4343,10 @@ fn capitalized(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// Whether `name` is one of the six words a call is written infix with (D7 of
+/// `numeric-tower`): the bit functions `shl`, `shr`, `ushr`, `and`, `or` and `xor`.
+pub fn is_infix_word(name: &str) -> bool {
+    matches!(name, "shl" | "shr" | "ushr" | "and" | "or" | "xor")
 }
