@@ -1,0 +1,4 @@
+// expect: E2001
+// A function reference borrows the function value it names, which may be a closure of a
+// frame that ends before the object does.
+class Callback(val onClick: &() -> Unit)

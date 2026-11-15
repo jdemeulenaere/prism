@@ -253,6 +253,11 @@ impl Parser {
             }
             let has_vararg = params.iter().any(|p| p.param.is_vararg);
             let mut param = self.parse_param(has_vararg)?;
+            // A `val` or `var` parameter is stored in the object, which may outlive what a
+            // borrow refers to; a plain parameter lives for the construction only.
+            if property.is_some() {
+                super::reject_stored_borrow(&param.ty, "Properties")?;
+            }
             if !leading.is_empty() {
                 let mut annotations = leading;
                 annotations.append(&mut param.annotations);

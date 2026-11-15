@@ -21,6 +21,17 @@ A constructor parameter MUST be a function parameter (a name, `:`, a type and an
 - **WHEN** parsing `fun f(val x: Int) { }`
 - **THEN** the parser reports `E2001`
 
+### Requirement: Properties Cannot Store Borrowed References
+A property of a class, declared in its body or as a `val` or `var` constructor parameter, MUST NOT have a type that stores a borrowed reference (`&T` or `&mut T`), including one nested in `?` or a type argument, as a struct field must not: an object lives as long as its last reference, longer than anything a borrow refers to. The parser MUST reject it with `E2001`. A plain constructor parameter MAY be a reference, since it lives for the construction only, and a borrow inside a function type MUST be accepted, because it exists only for the duration of a call.
+
+#### Scenario: A property declaring a borrowed reference is rejected
+- **WHEN** parsing `class Holder(val text: &String)`, `class Holder(private var items: &mut List<Int>)`, `class Callback(val onClick: &() -> Unit)`, `class Holder(var text: (&String)?)` and `class Holder { var text: &String? = null }`
+- **THEN** the parser reports `E2001` for each, saying that properties cannot have borrowed reference types
+
+#### Scenario: A plain parameter may be a reference
+- **WHEN** `class Label(text: &String, val measure: escaping (&String) -> Int) { val size: Int = measure(text) }` is declared and `fun main() { val text = "hello" + "!"; val label = Label(text, { it.length }); println(label.size); println(label.measure(text)) }` runs with `--check-allocations`
+- **THEN** stdout is `6` and `6`, one per line, and the exit status is 0
+
 ### Requirement: Class Members
 A class body MUST hold members separated by newlines or `;`, each optionally preceded by annotations and a visibility: a property; an initializer block (`init` and a block); a function, written as a top-level function without a receiver; a secondary constructor (`constructor`, a parameter list, an optional `:` with `this` and an argument list, and an optional block); or a class.
 

@@ -1,0 +1,3 @@
+// expect: E2001
+// An object outlives what a borrow refers to: a `val` parameter is stored in it.
+class Holder(val text: &String)

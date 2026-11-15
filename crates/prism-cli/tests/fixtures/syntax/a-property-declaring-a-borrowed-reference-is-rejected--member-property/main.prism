@@ -1,0 +1,4 @@
+// expect: E2001
+class Holder {
+    var text: &String? = null
+}
