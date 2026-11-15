@@ -68,7 +68,7 @@ What no app controls. The frame of a single input on an idle Mac is run by the e
 
 The todo app's frames are measured **back to back** and **paced**, and each has its own target.
 
-Back to back is the frame's work: the cores are awake, the caches hold what the last frame touched, and the figure moves when the program changes. It is also what sustained input meets: a drag or a scroll sends an event every 8 to 16 ms, and at 20 ms apart 98 % of the frames still ran on a performance core. Its target is on the program thread's processor time (D2), which a wait for a core does not lengthen: under load a back-to-back frame's time grew to 0.40 ms at the 99th percentile in one batch where its processor time was 0.32 ms.
+Back to back is the frame's work: the cores are awake, the caches hold what the last frame touched, and the figure moves when the program changes. It is also what sustained input meets: a drag or a scroll sends an event every 8 to 16 ms, and at 20 ms apart 98 % of the frames still ran on a performance core. Its target is on the program thread's processor time (D2), which a wait for a core does not lengthen: with a load average of 34 to 42, ten runs of 300 back-to-back toggles gave a frame time of 10.6 ms at the 99th percentile (0.23 to 33 ms from run to run) where the processor time was 1.1 ms (0.23 to 1.8 ms). And it is taken over the frames that ran on performance cores: on such a machine 12 of the 300 frames ran on an efficiency core in the median run, at five times the processor time, and they were what was left in that 1.1 ms.
 
 Paced is what an isolated input meets, and on this machine that is one of three states that the benchmark does not choose. It stays in the benchmark, printed with the frames that ran on an efficiency core so that a reader sees which state the run met, and its target is looser (D6).
 
@@ -76,7 +76,7 @@ Rejected: keeping only the paced sessions (their figure is the machine's); dropp
 
 ### D2. The program thread's own counters
 
-`crates/prism-ui/src/thread_clock.rs` reads what the program thread used: processor time, the part of it on efficiency cores, and instructions. The report gains `frame cpu`, `frame instructions` and `frames on efficiency cores <k> of <n>`, each only where the platform counts it.
+`crates/prism-ui/src/thread_clock.rs` reads what the program thread used: processor time, the part of it on efficiency cores, and instructions. The report gains `frame cpu`, `frame cpu on performance cores` (the processor time of the frames that spent none on an efficiency core), `frame instructions` and `frames on efficiency cores <k> of <n>`, each only where the platform counts it.
 
 - **Instructions are the stable figure.** Thirty runs of one script on a machine with a load average of 20 gave medians within 0.03 % of one another (debug) and 0.05 % (release); 113 back-to-back runs of the toggle, at every load, 3.952 to 3.954 million. A change that makes a frame heavier shows there whatever the machine does. They are printed, and not a target yet: a bound in instructions needs a model of the slowest core (about one instruction per cycle at 1 GHz, so 4 million instructions are 4 ms), which this change does not assert.
 - **Where they are read.** At the end of each frame, and around each stretch that is not measured, whose use is taken out. Not at every bound of busy time: a thread that waits uses no processor, so the span from one frame's end to the next, less what is not measured, is the frame's own use, and one system call a frame is enough. The frame loop's own bookkeeping is in it (about 1 µs: a counter click reads 0.003 ms of frame time and 0.004 ms of processor time).
@@ -96,7 +96,7 @@ Rejected: keeping every frame's sample (unbounded, or a second path past a limit
 
 Each session runs ten times (`PRISM_FRAME_RUNS`), the sessions taking turns so that a busy minute reaches all of them. A session's figure for a statistic (a stage's median, 90th percentile, 99th percentile or maximum) is the median over its runs, printed with the smallest and the largest run. One run in ten that met another machine moves nothing: of the 113 back-to-back runs, the worst p99 was 1.40 ms and the median 0.265 ms.
 
-A target compares the figure with its bound through the runs that bracket the figure with at least 95 % confidence: with the runs sorted, the `(k + 1)`-th smallest and largest, for the largest `k` whose coverage `1 - 2 P(Binomial(runs, 1/2) <= k)` is at least 0.95. Of ten runs that is the second smallest and the second largest (97.9 %); of the first frame's twenty, the sixth of each end (95.9 %). **Met**: the upper one is under the bound. **Missed**: the lower one is not. **Undecided** otherwise, printed, and no failure: the runs do not say on which side the figure is, and a nightly that fails on it would fail by the machine. This is the noise allowance: it is the measured spread itself, with no constant to tune.
+A target compares the figure with its bound through the runs that bracket the figure with at least 95 % confidence: with the runs sorted, the `(k + 1)`-th smallest and largest, for the largest `k` whose coverage `1 - 2 P(Binomial(runs, 1/2) <= k)` is at least 0.95. Of ten runs that is the second smallest and the second largest (97.9 %); of the first frame's twenty, the sixth of each end (95.9 %). **Met**: the upper one is under the bound. **Missed**: the lower one is not, and there are at least six runs (five bracket their median with 93.75 % only, and three runs at a load average of 68 were all over a bound that ten runs straddle). **Undecided** otherwise, printed, and no failure: the runs do not say on which side the figure is, and a nightly that fails on it would fail by the machine. This is the noise allowance: it is the measured spread itself, with no constant to tune.
 
 Allocation counts are exact, and hold in every run or the target is missed.
 
@@ -123,7 +123,7 @@ The frame's time stays busy wall-clock time; the first frame stays in the percen
 ## Proposed wording of gate 3, first and third lines
 
 > - 1,000-item list, release build on the reference machine, headless; each figure is the median over ten runs of the run's 99th percentile:
->   - sustained input (frames one after the other): toggle and typing frames use at most 1 ms of the UI thread's processor time;
+>   - sustained input (frames one after the other): toggle and typing frames use at most 1 ms of the UI thread's processor time on performance cores;
 >   - isolated input (100 ms after the last one, when macOS may run the frame on an efficiency core at its lowest clock): toggle and typing frames take at most 8 ms, one refresh at 120 Hz.
 > - Frames that change nothing allocate nothing, in every run; live allocations stay equal over repeated inputs; an idle app uses no CPU.
 

@@ -2559,8 +2559,9 @@ fn report_lines(stderr: &str) -> Vec<String> {
 /// The prefixes of the lines a report holds only where the platform counts what the program
 /// thread uses, in the order the report gives them (ui, "The Report Gives the Program
 /// Thread's Own Counters").
-const THREAD_LINES: [&str; 3] = [
-    "frame cpu ",
+const THREAD_LINES: [&str; 4] = [
+    "frame cpu median ",
+    "frame cpu on performance cores ",
     "frame instructions ",
     "frames on efficiency cores ",
 ];

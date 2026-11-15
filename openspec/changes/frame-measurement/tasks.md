@@ -12,7 +12,8 @@ Each group is one commit ("Implement frame-measurement: <group>") that leaves `c
 
 ## 2. The benchmark (D1, D4, D6)
 
-- [ ] 2.1 Rewrite `crates/prism-cli/tests/app_frame_timing.rs`: sessions that take turns over ten runs (`PRISM_FRAME_RUNS`), figures with their bracketing runs and their smallest and largest run, the back-to-back toggle and typing sessions with their processor-time targets, the paced ones with the 8 ms bound, the instructions and efficiency-core frames printed, verdicts met, missed and undecided, the machine's load average. Tests in the file that run in `cargo test`: "A figure is the median of its runs, bracketed by them", and the parsing of a report.
+- [x] 2.1 Rewrite `crates/prism-cli/tests/app_frame_timing.rs`: sessions that take turns over ten runs (`PRISM_FRAME_RUNS`), figures with their bracketing runs and their smallest and largest run, the back-to-back toggle and typing sessions of 300 frames with their processor-time targets, the paced ones with the 8 ms bound, the instructions and efficiency-core frames printed, verdicts met, missed and undecided (fewer than six runs miss nothing), the machine's load average. Tests in the file that run in `cargo test`: "A figure is the median of its runs, bracketed by them", and the parsing of a report.
+- [x] 2.2 The line the back-to-back targets read, `frame cpu on performance cores`, in `crates/prism-ui/src/statistics.rs` ("The thread's counters in a report") and in the order of the thread's lines that `run_cli_tests.rs` checks: found while running the benchmark on a loaded machine, where a few back-to-back frames in a hundred run on an efficiency core.
 
 ## 3. Documents and verification
 

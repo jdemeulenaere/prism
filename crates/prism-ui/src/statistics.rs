@@ -15,7 +15,10 @@
 //! - **The thread's own counters** (D2 of `frame-measurement`) are read at the end of each
 //!   frame, where the platform has them ([`crate::thread_clock`]): `frame cpu`, the processor
 //!   time the program thread used since the previous frame ended, `frame instructions`, the
-//!   instructions it ran, and how many frames spent any of that time on an efficiency core.
+//!   instructions it ran, and how many frames spent any of that time on an efficiency core,
+//!   with the processor time of the others apart (`frame cpu on performance cores`): an
+//!   efficiency core takes several times longer over the same frame, and which core a frame
+//!   gets is the system's choice, so only the frames of one kind of core compare.
 //!   What is not measured is taken out of them as it is out of the frame's time. A thread that
 //!   waits uses no processor, so waiting for events is in none of them; unlike the frame's
 //!   time, they do not grow when the thread waits for a core or runs on a slow one, which is
@@ -245,6 +248,8 @@ pub struct FrameStatistics {
     /// The program thread's processor time and instructions per frame, where the platform
     /// counts them (`capabilities`), and the frames that spent time on an efficiency core.
     cpu: Histogram,
+    /// The processor time of the frames that spent none of it on an efficiency core.
+    performance_cpu: Histogram,
     instructions: Histogram,
     frames_on_efficiency_cores: u64,
     clock: ThreadClock,
@@ -305,6 +310,7 @@ impl FrameStatistics {
             ],
             frame: Histogram::new(),
             cpu: Histogram::new(),
+            performance_cpu: Histogram::new(),
             instructions: Histogram::new(),
             frames_on_efficiency_cores: 0,
             clock,
@@ -426,6 +432,8 @@ impl FrameStatistics {
         }
         if used.efficiency > 0 {
             self.frames_on_efficiency_cores += 1;
+        } else if self.capabilities.core_kinds {
+            self.performance_cpu.record(used.cpu);
         }
         self.usage_at_start = usage;
         self.excluded_usage = ThreadUsage::default();
@@ -483,6 +491,14 @@ impl FrameStatistics {
         out.push('\n');
         if self.capabilities.cpu {
             stage_line(&mut out, "frame cpu", &self.cpu);
+            out.push('\n');
+        }
+        if self.capabilities.core_kinds {
+            stage_line(
+                &mut out,
+                "frame cpu on performance cores",
+                &self.performance_cpu,
+            );
             out.push('\n');
         }
         if self.capabilities.instructions {
@@ -749,6 +765,7 @@ mod tests {
              frame stats: display list none\n\
              frame stats: frame median 0.300 ms, p90 3.000 ms, p99 3.000 ms, max 3.000 ms\n\
              frame stats: frame cpu median 0.250 ms, p90 2.900 ms, p99 2.900 ms, max 2.900 ms\n\
+             frame stats: frame cpu on performance cores median 0.250 ms, p90 0.250 ms, p99 0.250 ms, max 0.250 ms\n\
              frame stats: frame instructions median 4000000, p90 4100100, p99 4100100, max 4100100\n\
              frame stats: frames on efficiency cores 1 of 3\n\
              frame stats: raster none\n\

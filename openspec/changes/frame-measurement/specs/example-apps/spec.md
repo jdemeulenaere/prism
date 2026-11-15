@@ -8,10 +8,10 @@ An ignored benchmark MUST measure the apps' frames through `--frame-stats` on a 
 The figures SHOULD meet these targets on the reference machine of `docs/north-star.md`:
 
 - **The counter**, one click after the other: a click and the frame that shows it under 1 ms in the median and under 2 ms at the 99th percentile.
-- **The 1,000 items, back to back** (one input after the other, the cores awake: the frame's work, and what sustained input meets): toggling one item of `large.prism` under 1 ms of recomposition in the median, typing one character into its field under 2 ms; each under 1 ms of the program thread's processor time per frame at the 99th percentile (of frame time where the platform has no clock per thread).
+- **The 1,000 items, back to back** (one input after the other, the cores awake: the frame's work, and what sustained input meets): toggling one item of `large.prism` under 1 ms of recomposition in the median, typing one character into its field under 2 ms; each under 1 ms of the program thread's processor time per frame at the 99th percentile, over the frames that ran on performance cores (over all frames where the platform does not tell the cores apart, and of frame time where it has no clock per thread).
 - **The 1,000 items, paced** (100 ms of sleep after each frame, as between a person's separate inputs, which a thread then meets on whatever core the system wakes it on): each under 8 ms of frame time at the 99th percentile, one refresh of a 120 Hz display.
 
-A timed target MUST be judged through the runs' spread: with the runs sorted, the ones that bracket the figure with at least 95 % confidence (of ten runs, the second smallest and the second largest) are compared with the bound. The target is met when the upper one is under the bound, missed when the lower one is not, and otherwise undecided, which MUST be reported as such. With `PRISM_ASSERT_TIMING=1` the benchmark MUST fail when a target is missed, and MUST NOT fail on an undecided one.
+A timed target MUST be judged through the runs' spread: with the runs sorted, the ones that bracket the figure with at least 95 % confidence (of ten runs, the second smallest and the second largest) are compared with the bound. The target is met when the upper one is under the bound, missed when the lower one is not, and otherwise undecided, which MUST be reported as such; fewer than six runs MUST NOT miss a target. With `PRISM_ASSERT_TIMING=1` the benchmark MUST fail when a target is missed, and MUST NOT fail on an undecided one.
 
 #### Scenario: Timing the apps' frames
 - **WHEN** `crates/prism-cli/tests/app_frame_timing.rs` runs on a release build with `PRISM_ASSERT_TIMING=1`
@@ -19,7 +19,7 @@ A timed target MUST be judged through the runs' spread: with the runs sorted, th
 
 #### Scenario: A figure is the median of its runs, bracketed by them
 - **WHEN** a test of `app_frame_timing.rs` takes the figure of ten runs that measured 0.26, 0.25, 0.27, 0.25, 1.40, 0.26, 0.24, 0.27, 0.26 and 0.25 ms
-- **THEN** the figure is 0.26 ms, bracketed by 0.25 and 0.27 ms, with 0.24 and 1.40 ms as its smallest and largest run; it meets a bound of 1 ms, misses a bound of 0.2 ms, and is undecided against a bound of 0.26 ms; and twenty runs are bracketed by the sixth smallest and the sixth largest
+- **THEN** the figure is 0.26 ms, bracketed by 0.25 and 0.27 ms, with 0.24 and 1.40 ms as its smallest and largest run; it meets a bound of 1 ms, misses a bound of 0.2 ms, and is undecided against a bound of 0.26 ms; twenty runs are bracketed by the sixth smallest and the sixth largest; and three runs that are all over a bound are undecided, not missed
 
 ### Requirement: A Full Relayout of a Thousand Items
 On a release build, headless, resizing the window of `examples/apps/todo/large.prism`, which measures every node again through its measure policy, SHOULD take under 4 ms of layout at the 99th percentile. Every frame of such a resize after the first frame of the run MUST allocate nothing. The frame benchmark MUST measure and report both, the time as the figure of its runs ("The Apps Meet Their Frame Budgets") and the allocations of every run.

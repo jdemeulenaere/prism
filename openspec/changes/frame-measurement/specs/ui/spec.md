@@ -37,16 +37,19 @@ Where the platform has a clock per thread (macOS and Linux), the report MUST giv
 - **WHEN** a Rust test of `prism-ui` reads the thread's counters around a loop of two million additions, and then around a sleep of 50 ms
 - **THEN** where the platform counts instructions, the loop ran at least two million; where it has a clock per thread, the loop used processor time and the sleep less than 25 ms of it; and the time on efficiency cores is never more than the processor time
 
-### Requirement: The Report Gives the Program Thread's Instructions and Cores
-Where the platform counts them (macOS), the report MUST give, after `frame cpu`, `frame stats: frame instructions median <n>, p90 <n>, p99 <n>, max <n>`, the instructions the thread ran over each frame's span, and, on a machine with performance and efficiency cores, `frame stats: frames on efficiency cores <k> of <n>`, the frames any of whose processor time ran on an efficiency core. Elsewhere the lines MUST be absent.
-
-#### Scenario: The thread's counters in a report
-- **WHEN** a Rust test of `prism-ui` ends three frames of a thread whose counters it gives: 0.25 ms and 4,000,000 instructions; 2.9 ms, 2 ms of it on an efficiency core, and 4,100,100 instructions; and 0.3 ms and 4,001,000 instructions of which 0.05 ms and 1,000 instructions were excluded; with two pauses of 100 ms and 100.25 ms
-- **THEN** the report holds, after its `frame` line, `frame stats: frame cpu median 0.250 ms, p90 2.900 ms, p99 2.900 ms, max 2.900 ms`, `frame stats: frame instructions median 4000000, p90 4100100, p99 4100100, max 4100100` and `frame stats: frames on efficiency cores 1 of 3`, then the window's lines, then `frame stats: pauses 2, 200.250 ms asleep`, then the allocation lines; and a report of a platform that counts nothing has none of the three
+### Requirement: The Report Gives the Program Thread's Instructions
+Where the platform counts them (macOS), the report MUST give, after the thread's processor time, `frame stats: frame instructions median <n>, p90 <n>, p99 <n>, max <n>`: the instructions the thread ran over each frame's span. They MUST NOT depend on the core the thread ran on, on its clock or on how long it waited. Elsewhere the line MUST be absent.
 
 #### Scenario: The same clicks run the same instructions
 - **WHEN** a test of `run_cli_tests.rs` runs the counter screen headless with `--frame-stats` twice with thirty rounds of `click "+"` and `frame`, and once with thirty rounds of `click "+"`, `frame` and `pause 20`, on a platform that counts instructions
 - **THEN** the medians of the two first reports' `frame instructions` lines differ by at most a fiftieth, and the third's from the first's by at most a tenth; on a platform that does not count them, no report has the line
+
+### Requirement: The Report Tells Efficiency Cores Apart
+On a machine with performance and efficiency cores, where the platform says which the thread ran on (macOS), the report MUST give, after `frame cpu`, `frame stats: frame cpu on performance cores median <a> ms, p90 <b> ms, p99 <c> ms, max <d> ms`, the processor time of the frames that spent none of it on an efficiency core, and, after the instructions, `frame stats: frames on efficiency cores <k> of <n>`, the frames that spent some there. Elsewhere the lines MUST be absent.
+
+#### Scenario: The thread's counters in a report
+- **WHEN** a Rust test of `prism-ui` ends three frames of a thread whose counters it gives: 0.25 ms and 4,000,000 instructions; 2.9 ms, 2 ms of it on an efficiency core, and 4,100,100 instructions; and 0.3 ms and 4,001,000 instructions of which 0.05 ms and 1,000 instructions were excluded; with two pauses of 100 ms and 100.25 ms
+- **THEN** the report holds, after its `frame` line, `frame stats: frame cpu median 0.250 ms, p90 2.900 ms, p99 2.900 ms, max 2.900 ms`, `frame stats: frame cpu on performance cores median 0.250 ms, p90 0.250 ms, p99 0.250 ms, max 0.250 ms`, `frame stats: frame instructions median 4000000, p90 4100100, p99 4100100, max 4100100` and `frame stats: frames on efficiency cores 1 of 3`, then the window's lines, then `frame stats: pauses 2, 200.250 ms asleep`, then the allocation lines; and a report of a platform that counts nothing has none of the four
 
 ### Requirement: The Thread's Counters Leave Out What Is Not Measured
 What the statistics do not measure (dumps, edits, waits for reloads, pauses, and finding the node a script's target names) MUST be taken out of the thread's processor time, instructions and efficiency-core time as it is out of the frame's time. Reading the counters MUST allocate nothing, and without frame statistics the frame loop MUST NOT read them.
