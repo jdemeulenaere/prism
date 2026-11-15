@@ -41,7 +41,7 @@ No behaviour changes: nothing sets a signature yet.
 
 ## 7. Hot reload (D14)
 
-- [ ] 7.1 In `crates/prism-codegen/src/reload.rs` and `crates/prism-cli/src/watch.rs`, report a symbol that a reload replaced by one with a signature, or the reverse, with the line of D14 in place of nothing, pairing them by module, receiver and name with equal parameter types. Fixtures: `hot-reload/editing-one-overload-s-body`, `a-name-that-becomes-overloaded`.
+- [x] 7.1 In `crates/prism-codegen/src/reload.rs` and `crates/prism-cli/src/watch.rs`, report a symbol that a reload replaced by one with a signature, or the reverse, with the line of D14 in place of nothing, pairing them by module, receiver and name with equal parameter types. Fixtures: `hot-reload/editing-one-overload-s-body`, `a-name-that-becomes-overloaded`.
 
 ## 8. Timing (D18)
 

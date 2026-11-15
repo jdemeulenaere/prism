@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/compose/runtime
+import /prism/core
+
+compose fun Counter(step: Int) {
+    val made = remember { println("made"); step }
+    println("counter 1")
+}
+compose fun App() { Counter(1) }
+fun main() {
+    val c = composition { App() }
+    println("first")
+    println(c.recompose())
+    println("second")
+    println(c.recompose())
+}

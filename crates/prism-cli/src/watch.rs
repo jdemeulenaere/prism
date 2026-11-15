@@ -513,7 +513,7 @@ impl WatchSession {
             }
         };
         timings.detect = started.saturating_duration_since(detected);
-        let mut message = self.applied_message(&build, &prepared.splits);
+        let mut message = self.applied_message(&build, &prepared.splits, &prepared.renames);
         let units = prepared.unit_names();
         let retired_slots = prepared.retired_slots();
         let program = self.program.as_mut().expect("a program runs");
@@ -789,8 +789,14 @@ impl WatchSession {
 
     /// The text the program thread prints once the reload of `build` is applied: `reload:
     /// applied <files>`, with the number of instances compiled, then one note per split slot
-    /// ("Contract Changes Are Reported").
-    fn applied_message(&self, build: &Build, splits: &[(String, SlotKind)]) -> String {
+    /// ("Contract Changes Are Reported"), and one per function named anew because its name
+    /// became overloaded or stopped being ("Overloads Have Their Own Slots").
+    fn applied_message(
+        &self,
+        build: &Build,
+        splits: &[(String, SlotKind)],
+        renames: &[(String, String)],
+    ) -> String {
         let paths: HashMap<&str, &Path> = build
             .plan
             .units
@@ -828,6 +834,12 @@ impl WatchSession {
                     symbol
                 ),
             });
+        }
+        for (old, new) in renames {
+            message.push_str(&format!(
+                "reload: {} is now {}; code already running keeps calling its previous version\n",
+                old, new
+            ));
         }
         message
     }

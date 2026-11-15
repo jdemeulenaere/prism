@@ -136,6 +136,9 @@ pub struct PreparedReload {
     /// defined: restart functions split only with their composable,
     /// whose note covers them (D8 of `compose-hot-reload`).
     pub splits: Vec<(String, SlotKind)>,
+    /// The functions the reload names anew because their name became overloaded or stopped
+    /// being, as the old and the new symbol (D14 of `overloads`).
+    pub renames: Vec<(String, String)>,
     /// The slot each split symbol, restart functions included, was mapped to before the reload.
     retired: Vec<usize>,
     module: JITModule,
@@ -147,6 +150,7 @@ impl PreparedReload {
     pub(crate) fn new(
         writes: ReloadWrites,
         splits: Vec<(String, SlotKind)>,
+        renames: Vec<(String, String)>,
         retired: Vec<usize>,
         module: JITModule,
         units: Vec<(String, BTreeSet<String>)>,
@@ -154,6 +158,7 @@ impl PreparedReload {
         Self {
             writes,
             splits,
+            renames,
             retired,
             module,
             units,

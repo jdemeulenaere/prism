@@ -1,0 +1,5 @@
+import /prism/core
+
+fun step(i: Int): Int = i * 10
+fun step(s: &String): Int = 0
+fun main() { var i = 0; while (i < 3) { println(step(i)); i += 1 } }

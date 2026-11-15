@@ -91,6 +91,31 @@ pub enum SlotChange {
     Split,
 }
 
+/// The symbol of a function without the parameter types its name carries when it is
+/// overloaded: `m::step` for `m::step(Int)` (D13 of `overloads`). `None` for the symbol of a
+/// name declared once, and for what is derived from a function (a closure, a default
+/// generator, a restart function).
+fn overload_base(symbol: &str) -> Option<&str> {
+    if symbol.contains('#') || !symbol.ends_with(')') {
+        return None;
+    }
+    // The parameter list is the last group of parentheses, which the types in it may nest.
+    let mut depth = 0;
+    for (index, character) in symbol.char_indices().rev() {
+        match character {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&symbol[..index]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl TableInner {
     fn allocate(&mut self) -> *const AtomicUsize {
         if self.used == CHUNK_SIZE {
@@ -185,6 +210,21 @@ impl FunctionTable {
     /// The contract of the code `symbol`'s slot holds, once a load filled it.
     pub fn contract(&self, symbol: &str) -> Option<ContentHash> {
         self.lock().slots.get(symbol)?.contract
+    }
+
+    /// The symbols of the overloads of the function `symbol` (`m::step(Int)` for `m::step`,
+    /// D13 of `overloads`) whose slots hold code, each with its contract, in name order. A
+    /// walk of the table, made when a reload defines a function that had no code.
+    fn overloads_of(&self, symbol: &str) -> Vec<(String, ContentHash)> {
+        let inner = self.lock();
+        let mut overloads: Vec<(String, ContentHash)> = inner
+            .slots
+            .iter()
+            .filter(|(name, _)| overload_base(name) == Some(symbol))
+            .filter_map(|(name, entry)| Some((name.clone(), entry.contract?)))
+            .collect();
+        overloads.sort();
+        overloads
     }
 
     /// The address `symbol`'s slot holds, if it has a slot.
@@ -759,13 +799,52 @@ impl Linker {
             .filter_map(|function| function.retired)
             .map(|slot| slot as usize)
             .collect();
+        let renames = self.renamed_overloads();
         Ok(PreparedReload::new(
             writes,
             splits,
+            renames,
             retired,
             self.module,
             self.units,
         ))
+    }
+
+    /// The functions this load names anew because their name became overloaded, or stopped
+    /// being (D14 of `overloads`): each pair is the symbol that had the code and the symbol
+    /// the load defines in its place, of the same contract, the old one no longer defined.
+    /// Code already running keeps calling the old symbol's slot.
+    fn renamed_overloads(&self) -> Vec<(String, String)> {
+        let defined: std::collections::HashSet<&str> = self
+            .defined
+            .iter()
+            .map(|function| function.symbol.as_str())
+            .collect();
+        let mut renames = Vec::new();
+        for function in &self.defined {
+            if function.change != SlotChange::New || function.symbol.contains('#') {
+                continue;
+            }
+            let Some(contract) = function.contract else {
+                continue;
+            };
+            match overload_base(&function.symbol) {
+                Some(base) => {
+                    if !defined.contains(base) && self.table.contract(base) == Some(contract) {
+                        renames.push((base.to_string(), function.symbol.clone()));
+                    }
+                }
+                None => {
+                    let previous = self.table.overloads_of(&function.symbol).into_iter().find(
+                        |(symbol, other)| !defined.contains(symbol.as_str()) && *other == contract,
+                    );
+                    if let Some((symbol, _)) = previous {
+                        renames.push((symbol, function.symbol.clone()));
+                    }
+                }
+            }
+        }
+        renames
     }
 }
 

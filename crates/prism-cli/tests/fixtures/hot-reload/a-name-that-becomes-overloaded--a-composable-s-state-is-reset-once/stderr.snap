@@ -1,0 +1,4 @@
+reload: applied main.prism
+reload: main::Counter is now main::Counter(Int); code already running keeps calling its previous version
+reload: applied main.prism
+watch: main returned with status 0; waiting for changes
