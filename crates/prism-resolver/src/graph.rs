@@ -52,8 +52,9 @@ pub struct SourceNode {
     /// The source text that was parsed, so that later stages (the build cache's content key)
     /// see exactly what was checked even if the file changes on disk meanwhile.
     pub source: String,
-    /// Parsed AST of the source file.
-    pub source_file: SourceFile,
+    /// Parsed AST of the source file, shared with the store or the process's parsed library
+    /// that keeps it: a graph is built without copying a syntax tree.
+    pub source_file: Arc<SourceFile>,
     /// The names the file's declarations mention, sorted (D6 of `packages-and-imports`).
     pub mentions: Arc<[String]>,
     /// The files of the node's root-anchored and sibling imports, in import order, each once.
@@ -820,7 +821,7 @@ fn prime_bundled_outlines(library: &Library, cache: &dyn OutlineCache) {
 #[derive(Debug, Clone)]
 pub struct ParsedSource {
     pub content: String,
-    pub file: SourceFile,
+    pub file: Arc<SourceFile>,
     pub outline: Arc<Outline>,
     /// The names the file's declarations mention, sorted.
     pub mentions: Arc<[String]>,
@@ -854,7 +855,7 @@ struct StoredSource {
     content: String,
     outline: Arc<Outline>,
     /// The syntax tree and the mentions, once the file has been parsed.
-    parsed: Option<(SourceFile, Arc<[String]>)>,
+    parsed: Option<(Arc<SourceFile>, Arc<[String]>)>,
 }
 
 impl StoredSource {
@@ -862,7 +863,7 @@ impl StoredSource {
         let (file, mentions) = self.parsed.as_ref()?;
         Some(ParsedSource {
             content: self.content.clone(),
-            file: file.clone(),
+            file: Arc::clone(file),
             outline: Arc::clone(&self.outline),
             mentions: Arc::clone(mentions),
         })
@@ -991,7 +992,7 @@ impl SourceStore {
         let entry = StoredSource {
             content,
             outline: Arc::new(outlined.outline),
-            parsed: Some((outlined.file, outlined.mentions.into())),
+            parsed: Some((Arc::new(outlined.file), outlined.mentions.into())),
         };
         let parsed = entry.parsed().expect("just parsed");
         self.entries.insert(path.to_path_buf(), entry);
@@ -1208,12 +1209,12 @@ fn parse_library_module(
     module: &str,
     source: &str,
     library: &Library,
-) -> Result<(SourceFile, Arc<[String]>), prism_parser::ParseError> {
-    type Parsed = HashMap<String, (SourceFile, Arc<[String]>)>;
+) -> Result<(Arc<SourceFile>, Arc<[String]>), prism_parser::ParseError> {
+    type Parsed = HashMap<String, (Arc<SourceFile>, Arc<[String]>)>;
     static PARSED: OnceLock<Mutex<Parsed>> = OnceLock::new();
     let parse = |source: &str| {
         prism_parser::parse_source_with_outline(source)
-            .map(|outlined| (outlined.file, Arc::from(outlined.mentions)))
+            .map(|outlined| (Arc::new(outlined.file), Arc::from(outlined.mentions)))
     };
     let bundled = library.module(module) == Library::bundled().module(module);
     if !bundled {
