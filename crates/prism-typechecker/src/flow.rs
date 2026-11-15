@@ -548,12 +548,11 @@ impl Scoped {
         // A fact about a root that nothing assigned holds after the join only if both branches
         // learned it, so the shorter list names every candidate. A fact about an assigned root
         // may meet the fact from before the other branch: each is examined (D5).
-        let shorter =
-            if self.first[facts_a as usize].len <= self.first[facts_b as usize].len {
-                facts_a
-            } else {
-                facts_b
-            };
+        let shorter = if self.first[facts_a as usize].len <= self.first[facts_b as usize].len {
+            facts_a
+        } else {
+            facts_b
+        };
         let lists = [
             self.first[shorter as usize],
             self.second[facts_a as usize],
@@ -579,12 +578,11 @@ impl Scoped {
         // A root both branches assigned holds a value of neither alone after the join.
         let mut both = std::mem::take(&mut self.scratch_roots);
         both.clear();
-        let shorter =
-            if self.first[writes_a as usize].len <= self.first[writes_b as usize].len {
-                writes_a
-            } else {
-                writes_b
-            };
+        let shorter = if self.first[writes_a as usize].len <= self.first[writes_b as usize].len {
+            writes_a
+        } else {
+            writes_b
+        };
         let mut cell = self.first[shorter as usize].head;
         while cell != 0 {
             let (write, next) = self.cells[cell as usize - 1];
@@ -888,7 +886,11 @@ impl Scoped {
         });
         let write = self.writes.len() as u32;
         self.roots[root as usize].top = write;
-        Self::append(&mut self.cells, &mut self.first[current as usize], write - 1);
+        Self::append(
+            &mut self.cells,
+            &mut self.first[current as usize],
+            write - 1,
+        );
     }
 
     fn assigned(&mut self, root: u32, span: Span) {
@@ -933,7 +935,11 @@ impl Scoped {
             });
             let entry = self.entries.len() as u32;
             self.top[path.0 as usize] = entry;
-            Self::append(&mut self.cells, &mut self.first[current as usize], entry - 1);
+            Self::append(
+                &mut self.cells,
+                &mut self.first[current as usize],
+                entry - 1,
+            );
             entry - 1
         };
         // A fact about a root that was assigned on the way here is examined at every join
@@ -1332,15 +1338,27 @@ impl Reference {
 /// A scope that ended, until its statement joins or absorbs it.
 #[derive(Debug)]
 pub(crate) struct Branch {
-    scoped: ScopedBranch,
+    /// `None` for a scope that ended while the body was idle: it learned and assigned nothing.
+    scoped: Option<ScopedBranch>,
     reference: Option<Box<Frame>>,
+    exits: bool,
 }
 
 impl Branch {
     /// Whether the scope's end cannot be reached (D8).
     pub(crate) fn exits(&self) -> bool {
-        self.scoped.exits
+        self.exits
     }
+}
+
+/// What the checker opened while the body was idle (no path had an id): nothing can be learned
+/// or assigned there, so a scope is only counted, with whether its end can be reached, and
+/// opened for real if a path gets its id while it is still open.
+#[derive(Debug, Clone, Copy)]
+enum Pending {
+    Scope { exits: bool },
+    Loop,
+    Lambda,
 }
 
 /// Why a read that a fact narrowed is not a smart cast (`E4040`).
@@ -1387,6 +1405,8 @@ pub(crate) struct FlowFacts {
     last_read: Option<(Option<usize>, Option<usize>)>,
     /// The bindings a lambda assigns, with the assignment (D7).
     lambda_assigned: HashMap<LocalId, Span>,
+    /// The scopes, loops and lambdas opened while the body is idle, outermost first.
+    pending: Vec<Pending>,
 }
 
 impl Default for FlowFacts {
@@ -1412,6 +1432,7 @@ impl FlowFacts {
             reads: Vec::new(),
             last_read: None,
             lambda_assigned: HashMap::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -1429,6 +1450,7 @@ impl FlowFacts {
     /// The path of the binding `local`; `fixed` says that nothing can assign it or what it
     /// refers to.
     pub(crate) fn intern_local(&mut self, local: LocalId, fixed: bool) -> PathId {
+        self.materialize();
         self.paths.intern_local(local, fixed)
     }
 
@@ -1437,6 +1459,7 @@ impl FlowFacts {
     }
 
     pub(crate) fn intern_value(&mut self, value: &DeclarationPath) -> PathId {
+        self.materialize();
         self.paths.intern_value(value)
     }
 
@@ -1604,18 +1627,38 @@ impl FlowFacts {
 
     // Scopes.
 
-    /// Opens a scope: a stretch of code that may not run, or may not reach what follows.
-    pub(crate) fn open(&mut self) {
+    /// Opens for real what was opened while the body was idle, before the first path gets
+    /// its id.
+    fn materialize(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        for pending in std::mem::take(&mut self.pending) {
+            match pending {
+                Pending::Scope { exits } => {
+                    self.open_scope();
+                    if exits {
+                        self.mark_scope_exit();
+                    }
+                }
+                Pending::Loop => self.open_loop(),
+                Pending::Lambda => self.open_lambda(),
+            }
+        }
+    }
+
+    fn open_scope(&mut self) {
         self.scoped.open();
         if let Some(reference) = &mut self.reference {
             reference.open();
         }
     }
 
-    /// Ends the innermost scope, for its statement to join or absorb.
-    pub(crate) fn close(&mut self) -> Branch {
+    fn close_scope(&mut self) -> Branch {
+        let scoped = self.scoped.close();
         Branch {
-            scoped: self.scoped.close(),
+            exits: scoped.exits,
+            scoped: Some(scoped),
             reference: self
                 .reference
                 .as_mut()
@@ -1623,10 +1666,79 @@ impl FlowFacts {
         }
     }
 
+    fn mark_scope_exit(&mut self) {
+        self.scoped.mark_exit();
+        if let Some(reference) = &mut self.reference {
+            reference.mark_exit();
+        }
+    }
+
+    fn open_loop(&mut self) {
+        self.scoped.enter_loop();
+        if let Some(reference) = &mut self.reference {
+            reference.enter_loop();
+        }
+    }
+
+    fn open_lambda(&mut self) {
+        self.scoped.enter_lambda();
+        if let Some(reference) = &mut self.reference {
+            reference.enter_lambda(&self.paths);
+        }
+    }
+
+    /// The scope a branch that ended while the body was idle would have been: one that
+    /// learned and assigned nothing.
+    fn realized(&mut self, branch: Branch) -> Branch {
+        if branch.scoped.is_some() {
+            return branch;
+        }
+        self.open_scope();
+        if branch.exits {
+            self.mark_scope_exit();
+        }
+        self.close_scope()
+    }
+
+    /// Opens a scope: a stretch of code that may not run, or may not reach what follows.
+    pub(crate) fn open(&mut self) {
+        if self.is_idle() {
+            self.pending.push(Pending::Scope { exits: false });
+            return;
+        }
+        self.open_scope();
+    }
+
+    /// Ends the innermost scope, for its statement to join or absorb.
+    pub(crate) fn close(&mut self) -> Branch {
+        if self.is_idle() {
+            let exits = match self.pending.pop() {
+                Some(Pending::Scope { exits }) => exits,
+                other => panic!("internal error: a scope ends where {:?} is open", other),
+            };
+            return Branch {
+                scoped: None,
+                reference: None,
+                exits,
+            };
+        }
+        self.close_scope()
+    }
+
     /// Joins the two branches of one statement: after it holds what holds at the end of every
     /// branch that reaches it (D4).
     pub(crate) fn join(&mut self, a: Branch, b: Branch) {
-        self.scoped.join(&self.paths, a.scoped, b.scoped);
+        if self.is_idle() {
+            // Neither learned anything: only whether the code after them can be reached.
+            if a.exits && b.exits {
+                self.mark_exit();
+            }
+            return;
+        }
+        let (a, b) = (self.realized(a), self.realized(b));
+        if let (Some(a), Some(b)) = (a.scoped, b.scoped) {
+            self.scoped.join(&self.paths, a, b);
+        }
         if let (Some(reference), Some(a), Some(b)) = (&mut self.reference, a.reference, b.reference)
         {
             reference.join(*a, *b);
@@ -1636,7 +1748,10 @@ impl FlowFacts {
     /// Ends a scope that may not have run: what it learned holds nowhere, and what it assigned
     /// may have been assigned (D8).
     pub(crate) fn absorb(&mut self, branch: Branch) {
-        self.scoped.absorb(branch.scoped);
+        let Some(scoped) = branch.scoped else {
+            return;
+        };
+        self.scoped.absorb(scoped);
         if let (Some(reference), Some(frame)) = (&mut self.reference, branch.reference) {
             reference.absorb(&self.paths, *frame);
         }
@@ -1705,22 +1820,34 @@ impl FlowFacts {
 
     /// Says that the end of the current scope cannot be reached (D8).
     pub(crate) fn mark_exit(&mut self) {
-        self.scoped.mark_exit();
-        if let Some(reference) = &mut self.reference {
-            reference.mark_exit();
+        // The innermost scope opened while idle, if any: a lambda's end is always reached.
+        for pending in self.pending.iter_mut().rev() {
+            match pending {
+                Pending::Scope { exits } => {
+                    *exits = true;
+                    return;
+                }
+                Pending::Lambda => return,
+                Pending::Loop => {}
+            }
         }
+        self.mark_scope_exit();
     }
 
     pub(crate) fn enter_loop(&mut self) {
-        self.scoped.enter_loop();
-        if let Some(reference) = &mut self.reference {
-            reference.enter_loop();
+        if self.is_idle() {
+            self.pending.push(Pending::Loop);
+            return;
         }
+        self.open_loop();
     }
 
     /// Makes the writes of the branches that left the innermost loop visible here: the
     /// condition of a `do`/`while` that a `continue` reaches.
     pub(crate) fn flush_kept(&mut self) {
+        if self.is_idle() {
+            return;
+        }
         self.scoped.flush_kept();
         if let Some(reference) = &mut self.reference {
             reference.flush_kept(&self.paths);
@@ -1730,6 +1857,11 @@ impl FlowFacts {
     /// Ends the innermost loop: the reads that a fact from before it narrowed are impossible
     /// if the loop assigns their local (D6).
     pub(crate) fn exit_loop(&mut self) {
+        if self.is_idle() {
+            let ended = self.pending.pop();
+            debug_assert!(matches!(ended, Some(Pending::Loop)), "{:?}", ended);
+            return;
+        }
         let mut impossible = self.scoped.exit_loop();
         impossible.sort_by_key(|(read, _)| *read);
         let expected = self.reference.as_mut().map(|reference| {
@@ -1739,7 +1871,10 @@ impl FlowFacts {
         });
         if let Some(expected) = expected {
             let found: Vec<usize> = impossible.iter().map(|(read, _)| *read).collect();
-            self.check(found == expected, "the reads a loop makes impossible differ");
+            self.check(
+                found == expected,
+                "the reads a loop makes impossible differ",
+            );
         }
         for (read, span) in impossible {
             let read = &mut self.reads[read];
@@ -1750,13 +1885,19 @@ impl FlowFacts {
     }
 
     pub(crate) fn enter_lambda(&mut self) {
-        self.scoped.enter_lambda();
-        if let Some(reference) = &mut self.reference {
-            reference.enter_lambda(&self.paths);
+        if self.is_idle() {
+            self.pending.push(Pending::Lambda);
+            return;
         }
+        self.open_lambda();
     }
 
     pub(crate) fn exit_lambda(&mut self) {
+        if self.is_idle() {
+            let ended = self.pending.pop();
+            debug_assert!(matches!(ended, Some(Pending::Lambda)), "{:?}", ended);
+            return;
+        }
         self.scoped.exit_lambda();
         if let Some(reference) = &mut self.reference {
             reference.exit_lambda(&self.paths);
@@ -1855,7 +1996,10 @@ impl FlowFacts {
 
     /// Whether the body's own scope alone is open, as it must be when the body ends.
     pub(crate) fn is_balanced(&self) -> bool {
-        self.scoped.open.len() == 1 && self.scoped.loops.is_empty() && self.scoped.lambda_depth == 0
+        self.pending.is_empty()
+            && self.scoped.open.len() == 1
+            && self.scoped.loops.is_empty()
+            && self.scoped.lambda_depth == 0
     }
 
     /// The differential test (D13): the two implementations agree, or this is a bug in one of

@@ -446,7 +446,10 @@ fn root_of(path: usize) -> usize {
 #[derive(Debug, Clone)]
 enum Condition {
     /// `path == null` (`equal`) or `path != null`.
-    Test { path: usize, equal: bool },
+    Test {
+        path: usize,
+        equal: bool,
+    },
     Not(Box<Condition>),
     And(Box<Condition>, Box<Condition>),
     Or(Box<Condition>, Box<Condition>),
@@ -468,11 +471,20 @@ enum Statement {
     For(Vec<Statement>),
     Lambda(Vec<Statement>),
     /// `local = value`, the value being of a non-null type or not.
-    Assign { local: usize, non_null: bool },
+    Assign {
+        local: usize,
+        non_null: bool,
+    },
     /// A mutable borrow of the scalar `local`: of its payload when it is narrowed (it stays
     /// what it was), of the nullable itself otherwise.
-    Mutate { local: usize, read: usize },
-    Read { path: usize, read: usize },
+    Mutate {
+        local: usize,
+        read: usize,
+    },
+    Read {
+        path: usize,
+        read: usize,
+    },
     Return,
     Break,
     Continue,

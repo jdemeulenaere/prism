@@ -104,7 +104,8 @@ const HEAVY_BORROW_GROWTH: f64 = 4.8;
 /// the deepest. A step quadratic in the depth grows x4; the closures' symbols, which name every
 /// enclosing closure (`main::f#closure0#closure0`), leave the backend's growth slightly above
 /// x2.
-const LINEAR_DEPTH: [&str; 7] = [
+const LINEAR_DEPTH: [&str; 8] = [
+    "smart-cast-nesting",
     "nested-path-captures",
     "nested-trailing-lambdas",
     "nested-receiver-lambdas",
@@ -1512,6 +1513,123 @@ fn traced_fields(n: usize) -> String {
     source
 }
 
+/// `smart-casts` D13, "Many paths": one function with `n` nullable parameters and a struct
+/// with `n` nullable `val` fields. A guard clause per parameter and one per field, a
+/// conjunction of two tests per index read in its branch, then a read of every path: `2n`
+/// facts are live at the end, each written once. A guard leaves through a call that never
+/// returns: an early `return` exits the scopes of every binding, so `2n` of them over `4n`
+/// parameters make the body's MIR quadratic whatever the checker does.
+fn smart_cast_paths(n: usize) -> String {
+    let mut body = String::from("    var total = 0\n");
+    for i in 0..n {
+        writeln!(body, "    if (p{i} == null) stop()").unwrap();
+        writeln!(body, "    if (w.f{i} == null) stop()").unwrap();
+    }
+    for i in 0..n {
+        let next = (i + 1) % n;
+        writeln!(
+            body,
+            "    if (q{i} != null && w.g{next} != null) total += q{i} + w.g{next}.length"
+        )
+        .unwrap();
+    }
+    for i in 0..n {
+        writeln!(body, "    total += p{i} + w.f{i}.length").unwrap();
+    }
+    format!(
+        "fun stop(): Nothing = stop()\nstruct Wide {{\n{}{}}}\nfun f(w: &Wide,\n{}{}): Int {{\n{body}    return total\n}}\nfun main() {{}}\n",
+        join(n, "", |i| format!("    val f{i}: String?,\n")),
+        join(n, "", |i| format!("    val g{i}: String?,\n")),
+        join(n, "", |i| format!("    p{i}: Int?,\n")),
+        join(n, "", |i| format!("    q{i}: Int?,\n")),
+    )
+}
+
+/// How many functions a program of `smart-cast-nesting` holds, so that its `type` stage takes
+/// long enough to be measured.
+const SMART_CAST_NESTS: usize = 64;
+
+/// `smart-casts` D13, "Deep nesting": [`SMART_CAST_NESTS`] functions, each with `d` nested
+/// `if (p != null) { … } else { return }`. Every level holds an `if`/`else` whose branches both
+/// continue and a `when` chain, which read the paths of the levels around them and of the
+/// outermost; every path is read at the bottom of the nest and again after it. Every fact
+/// outlives every `if` it is learned in, which a journal undone at each branch end would
+/// rewrite at each level. The parameters are optional references, which the early returns do
+/// not drop.
+fn smart_cast_nesting(d: usize) -> String {
+    let mut functions = String::new();
+    for function in 0..SMART_CAST_NESTS {
+        let mut body = String::from("    var total = 0\n");
+        for i in 0..d {
+            let before = i.saturating_sub(1);
+            writeln!(body, "    if (p{i} != null) {{").unwrap();
+            writeln!(
+                body,
+                "    if (c) total += p{i}.length else total += p0.length + p{before}.length"
+            )
+            .unwrap();
+            writeln!(
+                body,
+                "    when {{ p{i}.length > 3 -> total += 1; c -> total += p{before}.length; else -> total += p0.length }}"
+            )
+            .unwrap();
+        }
+        for i in 0..d {
+            writeln!(body, "    total += p{i}.length").unwrap();
+        }
+        for _ in 0..d {
+            body.push_str("    } else { return 0 }\n");
+        }
+        for i in 0..d {
+            writeln!(body, "    total += p{i}.length").unwrap();
+        }
+        writeln!(
+            functions,
+            "fun f{function}(c: Boolean, {}): Int {{\n{body}    return total\n}}",
+            join(d, ", ", |i| format!("p{i}: (&String)?")),
+        )
+        .unwrap();
+    }
+    format!("{functions}fun main() {{}}\n")
+}
+
+/// The depth of the nest each local of `smart-cast-assignments` is reassigned under.
+const ASSIGNMENT_DEPTH: usize = 8;
+
+/// `smart-casts` D13, "Assigned locals": `n` `var` locals, each tested, reassigned in one
+/// branch under [`ASSIGNMENT_DEPTH`] nested `if`s and read after them, then walked by a loop
+/// whose condition tests it and whose body reassigns it, beside a lambda. The fact of each
+/// local lives through [`ASSIGNMENT_DEPTH`] joins, each of which examines it (the term the
+/// design admits for assigned locals), and its epochs through the loop. A guard leaves through
+/// a call that never returns, as in [`smart_cast_paths`].
+fn smart_cast_assignments(n: usize) -> String {
+    let mut body = String::from("    var total = 0\n");
+    for i in 0..n {
+        writeln!(body, "    var s{i} = next({i})").unwrap();
+        writeln!(body, "    if (s{i} == null) stop()").unwrap();
+        body.push_str("    ");
+        for _ in 0..ASSIGNMENT_DEPTH {
+            body.push_str("if (c) { ");
+        }
+        write!(body, "s{i} = {i}").unwrap();
+        body.push_str(&" }".repeat(ASSIGNMENT_DEPTH));
+        body.push('\n');
+        writeln!(body, "    total += s{i}").unwrap();
+        writeln!(
+            body,
+            "    while (s{i} != null) {{ total += s{i}; s{i} = next(total) }}"
+        )
+        .unwrap();
+        body.push_str("    run { total += 1 }\n");
+    }
+    format!(
+        "fun stop(): Nothing = stop()\n\
+         fun next(i: Int): Int? = if (i % 2 == 0) i else null\n\
+         fun run(f: () -> Unit) {{ f() }}\n\
+         fun f(c: Boolean): Int {{\n{body}    return total\n}}\nfun main() {{ println(f(true)) }}\n"
+    )
+}
+
 fn shapes() -> Vec<Shape> {
     let shape = |name, compiled, sizes, generate| Shape {
         name,
@@ -1528,6 +1646,16 @@ fn shapes() -> Vec<Shape> {
         shape("sequential-ifs", true, SIZES, sequential_ifs),
         shape("when-branches", true, SIZES, when_branches),
         shape("nested-blocks", true, DEPTHS, nested_blocks),
+        // Not compiled: `4n` parameters live across `2n` guards make Cranelift's register
+        // allocation quadratic, which is no cost of the checker's.
+        shape("smart-cast-paths", false, SIZES, smart_cast_paths),
+        shape("smart-cast-nesting", true, DEPTHS, smart_cast_nesting),
+        shape(
+            "smart-cast-assignments",
+            true,
+            SIZES,
+            smart_cast_assignments,
+        ),
         shape("nested-closures", true, DEPTHS, nested_closures),
         shape("many-closures", true, SIZES, many_closures),
         shape(

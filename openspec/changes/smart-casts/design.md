@@ -289,6 +289,35 @@ The `type` column must grow near-linearly on all three; the first task of the ti
 
 **Differential test.** `flow.rs` gets a reference implementation in its test module: the same interface over whole maps copied at every branch. A seeded generator builds bodies from the constructs of D2 to D9, and the test compares, read by read, which reads are narrowed and which are `E4040`. A soundness error here is a read of a payload that is not there, so the test runs in `cargo test`, not only under timing.
 
+**As landed (2026-11-15).** The shapes differ from the sketches above where the sketch measured something else than the pass:
+
+- *`smart-cast-paths`*: `2n` parameters of type `Int?` and a struct of `2n` `String?` `val` fields behind a `&Wide`. A guard leaves through a call of `fun stop(): Nothing`, not `return`: an early `return` exits the scopes of every binding, so `2n` of them over `4n` bindings make the body's MIR quadratic whatever the checker does. The shape is not compiled by the backend (`compiled: false`): `4n` parameters live across `2n` guards make Cranelift's register allocation quadratic, which is no cost of this change.
+- *`smart-cast-nesting`*: 64 functions per program at each depth, so that the `type` stage takes long enough to measure, with parameters of type `(&String)?`, which an early `return` does not drop.
+- *`smart-cast-assignments`*: `Int?` locals, each tested, reassigned under 8 nested `if`s, read after them, then tested by a `while` whose body reassigns it, beside a lambda.
+
+The `type` column, in milliseconds, best of the harness's runs, on a quiet machine (load average 2.5 to 4, two runs each):
+
+| Shape | 256 (30) | 1,024 (60) | 4,096 (120) | Growth |
+|---|---|---|---|---|
+| `smart-cast-paths` | 3.1–3.2 | 12.4–12.5 | 54.5–54.7 | x3.9, then x4.4 per x4 |
+| `smart-cast-nesting` | 21.8 | 42.8 | 91.9–95.9 | x2.05–2.10 per x2 on average; no stage above x2.19 (bound x2.5) |
+| `smart-cast-assignments` | 3.8–3.9 | 17.2–17.5 | 85.9–87.2 | x4.5–4.6, then x5.0 per x4 (`n^1.12` on average) |
+
+`smart-cast-assignments` is above the x4.6 the other near-linear stages are held to, and the pass is not what makes it so. The same three bodies with every nullable removed (`control-assignments`, `control-paths`, `control-nesting`: temporary shapes run in a scratch export, not committed) were timed at the commit before group 3 and after group 7:
+
+| Shape (`type`, ms) | Before the pass | After |
+|---|---|---|
+| `control-assignments` | 3.0 / 13.7 / 71.0 (x4.6, x5.2) | 3.1–3.2 / 14.8–15.1 / 73.3–74.0 (x4.7, x4.9) |
+| `control-paths` | 2.2 / 8.3 / 37.2 | 2.3 / 9.0 / 40.0 |
+| `control-nesting` | 9.2 / 18.9 / 37.7 | 10.0 / 19.8 / 39.6–39.9 |
+| `many-statements` | 0.2 / 0.4 / 1.8 | 0.2 / 0.4 / 1.7 |
+| `sequential-ifs` | 0.3 / 1.0 / 3.6 | 0.3 / 1.1 / 3.8 |
+| `nested-blocks` | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.2 |
+
+So a body of 4,096 statements of the form `if (c) { if (c) { … s = i … } }`, `while`, `run { }` grew x4.6 then x5.2 per x4 in the checker before this change, with no nullable in it: the growth of `smart-cast-assignments` is that body's, a cost of the checker on one very long body that this change does not add (a `ROADMAP.md` line asks for its profile). With facts the same body costs 15% to 18% more than without (85.9 against 73.3 at 4,096): the entries, epochs and joins of D5. A body that tests nothing pays 3% to 7% on the control shapes and nothing measurable on `many-statements` and `nested-blocks`; `sequential-ifs` is 0.2 ms slower at 4,096 `if`s, at the edge of the run-to-run noise, which is what D23 leaves of a scope opened and closed per branch.
+
+**The full run of the differential test** (`the_pass_agrees_with_copied_maps_on_ten_thousand_bodies`, ignored, 2026-11-15): 10,000 generated bodies, 334,335 reads compared between the scopes and the copied maps, of which 70,916 narrowed and 29,155 impossible, with no disagreement; 5,824 of the bodies also ran on values in the test's interpreter, where every narrowed read held a value. `cargo test` runs 2,000 seeds, not the 500 the task named: they take 0.3 s, and the generator's rarest constructs (a lambda that assigns inside a loop under a `when`) appear a few times per thousand bodies. Beside it, a debug build runs the copied maps next to the scopes for every body the checker checks and panics on a difference, so every debug test over the fixture corpus and the library is a differential test too.
+
 ### D14. Order
 
 Each group is one commit with `cargo test --workspace` green.
@@ -361,6 +390,24 @@ D2 gives a local the fact that it is not `null` when its declaration writes a nu
 
 - *Compile time:* none.
 - *Rejected:* no fact from a declaration (it is the idiom `var x: T? = null` … `x = make()` in reverse, and Kotlin narrows it; ports write `val x: T? = compute()` only when the value may be `null`).
+
+### D23. A body that tests nothing opens no scope (added at apply)
+
+D4 costs two scopes per branch: a push, a pop and a union-find node each, in every body, although most bodies of a UI program test nothing. Until the first path gets its id (`is_idle`), `open`, `enter_loop` and `enter_lambda` push one small entry on a `Pending` stack and `close` pops it, returning a branch token with no scope; the exit flag is the only thing recorded. The first `intern_local` or `intern_value` opens the pending entries for real, in order (`materialize`), and a join that meets a token made while idle treats it as a scope that learned and assigned nothing. Without it `sequential-ifs` took 4.0 ms at 4,096 (3.6 before the pass, 3.8 with it), and the control shapes 1% to 3% more than they do.
+
+- *Compile time:* one vector push and pop per branch while idle; the pending entries are opened once, in time proportional to the nesting depth at the first test.
+- *Rejected:* a pre-scan of each body for tests (a second walk of every body, to save one of the few that test); making every scope lazy (each read would have to ask whether its scope exists).
+
+### D24. Smaller decisions taken at apply
+
+- **The samples' nullable lines are fixtures.** The lines of `docs/design/studies/user-code-samples/*.kt` that handle a nullable are ported as four executable variants of `type-system` scenarios, run under `--check-allocations`: `parameters-and-val-locals--chat-latest-message` (`val latest = messages.lastOrNull(); if (latest != null) …`), `the-branches-of-an-if--feed-post-screen` (`post?.title ?: "Post"`, `if (post == null) … else …`, `postId?.let { … }` written as its `if`), `a-val-is-narrowed-inside-a-lambda--settings-supporting-text` (`isError = error != null`, `supportingText = { if (error != null) Text(error) }`, `displayNameError == null && emailError == null` over getters) and `a-guard-clause--calc-evaluator` (`peek() ?: throw …` and `variables[name] ?: throw …` with `return` for `throw`). They print where the samples compose, clone a `String` out of a borrow where today's ownership asks, and use no library module beyond `/prism/core` and `/prism/collections`. The lines that test a type (`is FeedUiState.Success`, `as?`) wait for `interfaces-and-inheritance`.
+- **`AGENTS.md` §3 holds one line per spec** since 2026-11-14, so task 8.1 edits two of the seven lines it names (`type-system`, `patterns`); the others already cover what this change adds. The guide describes the target language and no longer says that a null check needs `?.` or `when`: it gains the four cases where Prism asks for more than Kotlin.
+
+- **A chain's receivers are followed through calls whose only argument is their receiver.** `u?.nick?.length ?: return 0` learns `u` and `u.nick` not null: `chain_receivers` walks the chain's body through member reads and through calls with a receiver and no written argument (`length`, `trim()`), and stops at a call with arguments, whose evaluation is not part of the receiver's path. D2's table said "each stable receiver" without saying what the walk crosses.
+- **The receiver of an annotated extension is its first argument** (D11): `@TrueForNull fun String?.isNullOrEmpty()` cannot be written until receivers may be nullable, so the library test modules annotate functions; `register_fact_function` and `learn_from_fact_call` already take the receiver of an extension as the argument, and `fact_annotation_problem` checks the receiver's type for one.
+- **`WhenSubject` is boxed in `ExprKind::When`.** The declared subject added a name, an optional type and a span to the largest expression variant, and the parser's depth test (`test_deep_nesting_reports_error_instead_of_overflowing`) overflowed its stack: each level of the recursive descent holds an `Expr` by value.
+- **`FORMAT_VERSION` of the build cache goes from 4 to 6**: one step for the node (cached typed results), one for the two ABI flags. `packages-and-imports` bumps it again for its own changes.
+- **A `do`/`while` loop's condition is checked inside the loop's scope**, so a test in it reads the body's facts, unless the body holds a `continue`, which reaches the condition from the middle of the body: the condition then sees what the body assigned and none of what it learned. Its false list holds after the loop as a `while`'s does; the body's own facts do not (difference 4 below).
 
 ## Where this differs from Kotlin
 
