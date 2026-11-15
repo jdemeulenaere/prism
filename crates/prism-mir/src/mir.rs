@@ -465,6 +465,16 @@ pub enum StatementKind {
     /// composable bodies have one, which the compose transform turns into a `keep share`
     /// operation.
     KeepShare(Place),
+    /// Tests that the checked property stored at `place` is initialized (D13 of `classes`):
+    /// `place` is a field of an object's contents, of the nullable of the property's type, and
+    /// a `null` there ends the program with the uninitialized-property error for `property`
+    /// of `class`, located at the statement's span. The place is read, and nothing else: the
+    /// payload is read by what follows.
+    CheckInitialized {
+        place: Place,
+        property: String,
+        class: String,
+    },
     /// Ends the accesses from the position `start` holds up to the depth `end` holds, or the
     /// one access at `start` without `end`. When `handed_over`, the body is returning a result
     /// that can hold a borrow: the accesses stay held for the caller, which ends them (D5 of
@@ -696,6 +706,11 @@ pub enum Rvalue {
     /// The variant index of an enum place, or the tag of a nullable place (`0` for `null`, `1`
     /// otherwise), as an `Int`.
     Discriminant(Place),
+    /// Another reference to the object the place refers to (D3 of `classes`): the place, a
+    /// share or a nullable of one, is read and stays initialized, and the object's count grows
+    /// by one unless the place holds `null`. It calls nothing and ends no block; the borrow
+    /// checker sees a read of the place.
+    Share(Place),
     /// A struct or variant built from its fields, in declaration order.
     Aggregate(AggregateKind, Vec<Operand>),
     /// `T` to `T?`: sets the tag.

@@ -348,8 +348,19 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let descriptor = self.tested_descriptor(target)?;
-        // The cast's type as written, its nominal names qualified.
-        let name = ty.qualified();
+        // The cast's type as written, its nominal names qualified: a class by its name, not
+        // as the share of its contents it is from MIR on (D2 of `classes`).
+        let types = &self.context.file.types;
+        let name = match ty {
+            Type::Rc(contents) if types.is_class_contents(contents) => contents.qualified(),
+            Type::Nullable(inner) => match inner.as_ref() {
+                Type::Rc(contents) if types.is_class_contents(contents) => {
+                    format!("{}?", contents.qualified())
+                }
+                _ => ty.qualified(),
+            },
+            _ => ty.qualified(),
+        };
         let name_data = self.context.text(&name)?;
         let name_address = self.data(name_data);
         let name_length = self.builder.ins().iconst(pointer, name.len() as i64);

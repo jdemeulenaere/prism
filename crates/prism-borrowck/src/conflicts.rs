@@ -95,7 +95,9 @@ pub(crate) fn location_events(
                     rvalue_events(file, body, rvalue, span, &mut events);
                     destination_events(destination, span, &mut events);
                 }
-                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => {
                     access(&mut events, place, AccessKind::Read, span);
                 }
                 // One whole-value move of the source, then a write of each part (D16 of
@@ -226,6 +228,18 @@ pub(crate) fn location_events(
             }
         }
     }
+    // An access through an object reads the place that holds the reference to it, whatever it
+    // does inside the object (D4 of `classes`).
+    if file.types.has_classes() {
+        for event in &mut events {
+            if let Event::Access { place, kind, .. } = event {
+                if let Some(holder) = places::object_holder(body, &file.types, place) {
+                    *place = holder;
+                    *kind = AccessKind::Read;
+                }
+            }
+        }
+    }
     events
 }
 
@@ -306,7 +320,10 @@ fn rvalue_events(
             };
             access(events, place, kind, span);
         }
-        Rvalue::Discriminant(place) => access(events, place, AccessKind::Read, span),
+        // A share reads the place that holds the reference (D3 of `classes`).
+        Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+            access(events, place, AccessKind::Read, span)
+        }
         Rvalue::Closure {
             body: closure,
             captures,

@@ -1,0 +1,523 @@
+//! The ABI entry of a class (D17 of `classes`): its constructors, its member functions and its
+//! properties that are not private, read from syntax alone.
+//!
+//! The entry holds no private member, no initializer and no body, and its hash covers nothing
+//! of the order or the storage of the class's properties: a property is found by name, and
+//! where it lies in an object is known to the class's own unit only (D18). So adding a private
+//! property, changing an initializer or reordering members changes no hash.
+//!
+//! A member whose declaration does not give its type (a property with an initializer that is
+//! no literal, a function with an expression body and no return type) is listed by name,
+//! without a type: it takes part in resolving names in other files, which may not use it (D14).
+
+use crate::abi_type::{AbiType, NameBinder, NominalHeader, NominalKind, PrimKind};
+use crate::hasher::DeterministicHasher;
+use crate::signature::AbiParameter;
+use prism_ast::{
+    ClassDecl, ClassMember, Expr, ExprKind, FunctionBody, Literal, Param, PropertyDecl, Type,
+    Visibility,
+};
+
+/// A constructor or a member function of a class's entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbiMember {
+    pub visibility: Visibility,
+    /// The function's name; the class's own name for a constructor.
+    pub name: String,
+    pub is_compose: bool,
+    pub is_operator: bool,
+    /// The parameters. A default is recorded by its presence (an empty text) and by the
+    /// inputs it reads, never by its syntax.
+    pub params: Vec<AbiParameter>,
+    /// The result type, when the declaration gives it: a written type, or `Unit` for a block
+    /// body. `None` for an expression body without a return type, which is inferred in its
+    /// file and usable there only. A constructor's is its class.
+    pub return_type: Option<AbiType>,
+}
+
+/// A property of a class's entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbiProperty {
+    pub visibility: Visibility,
+    pub name: String,
+    pub is_var: bool,
+    /// The type, when the declaration gives it: a written type, or the type of a literal
+    /// initializer. `None` for a property whose type is inferred from any other initializer.
+    pub ty: Option<AbiType>,
+    /// The visibility of assignments: the setter's when it is narrower, else the property's.
+    pub setter_visibility: Visibility,
+    /// Whether the getter is the default one: a read is then a read of the backing field.
+    pub default_getter: bool,
+    /// Whether the property is a `var` whose setter is the default one: an assignment is then
+    /// a write of the backing field.
+    pub default_setter: bool,
+    /// Whether the written getter is composable.
+    pub compose_getter: bool,
+}
+
+impl AbiProperty {
+    /// Whether neither accessor is written: the property is stored and final, which makes a
+    /// `val` stable for smart casts (D11 of `classes`).
+    pub fn has_default_accessors(&self) -> bool {
+        self.default_getter && (!self.is_var || self.default_setter)
+    }
+
+    /// Whether another file reaches the property's backing field in place: it has a default
+    /// accessor and a written type (D18 of `classes`).
+    pub fn is_stored_for_importers(&self) -> bool {
+        self.ty.is_some() && (self.default_getter || self.default_setter)
+    }
+}
+
+/// The entry of a class: what other files may know of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AbiClass {
+    /// The constructors that are not private, in declaration order.
+    pub constructors: Vec<AbiMember>,
+    /// The member functions that are not private, sorted by name.
+    pub functions: Vec<AbiMember>,
+    /// The properties that are not private, sorted by name.
+    pub properties: Vec<AbiProperty>,
+    /// The qualified names of the nested classes that are not private, sorted.
+    pub nested: Vec<String>,
+}
+
+/// The header every reference to a class carries: a class has no marker.
+pub fn class_header() -> NominalHeader {
+    NominalHeader {
+        kind: NominalKind::Class,
+        marker: None,
+        marker_parameters: Vec::new(),
+    }
+}
+
+/// The type a literal initializer gives a property without a written type (D14 of `classes`).
+fn literal_type(initializer: &Expr) -> Option<AbiType> {
+    match &initializer.kind {
+        ExprKind::Literal(Literal::Int(_)) => Some(AbiType::Prim(PrimKind::Int)),
+        ExprKind::Literal(Literal::Float(_)) => Some(AbiType::Prim(PrimKind::Float)),
+        ExprKind::Literal(Literal::Bool(_)) => Some(AbiType::Prim(PrimKind::Bool)),
+        ExprKind::Literal(Literal::Char(_)) => Some(AbiType::Prim(PrimKind::Char)),
+        ExprKind::Literal(Literal::String(_)) => Some(AbiType::Prim(PrimKind::String)),
+        _ => None,
+    }
+}
+
+/// The written type of the literal initializer `initializer`, as source spells it, when a
+/// property without a written type has one (D14 of `classes`).
+pub fn literal_type_name(initializer: &Expr) -> Option<&'static str> {
+    match &initializer.kind {
+        ExprKind::Literal(Literal::Int(_)) => Some("Int"),
+        ExprKind::Literal(Literal::Float(_)) => Some("Double"),
+        ExprKind::Literal(Literal::Bool(_)) => Some("Boolean"),
+        ExprKind::Literal(Literal::Char(_)) => Some("Char"),
+        ExprKind::Literal(Literal::String(_)) => Some("String"),
+        _ => None,
+    }
+}
+
+/// The names under which the classes of `file` are declared, with nested ones qualified
+/// (`Outer.Inner`), private ones left out when `exported_only`. A nested class is exported
+/// when it and every class around it are.
+pub fn declared_classes(file: &prism_ast::SourceFile, exported_only: bool) -> Vec<&ClassDecl> {
+    fn collect<'f>(class: &'f ClassDecl, exported_only: bool, out: &mut Vec<&'f ClassDecl>) {
+        if exported_only && class.visibility == Visibility::Private {
+            return;
+        }
+        out.push(class);
+        for member in &class.members {
+            if let ClassMember::Class(nested) = member {
+                collect(nested, exported_only, out);
+            }
+        }
+    }
+    let mut classes = Vec::new();
+    for declaration in &file.declarations {
+        if let prism_ast::Declaration::Class(class) = declaration {
+            collect(class, exported_only, &mut classes);
+        }
+    }
+    classes
+}
+
+/// A binder for the signatures of the class `qualified`: a bare name is first a class nested
+/// in it or in one of the classes around it (`Inner` in `Outer` is `Outer.Inner`), then
+/// whatever `bind` binds it to.
+pub(crate) fn class_scope_binder<'a>(
+    qualified: &'a str,
+    bind: &'a NameBinder<'a>,
+) -> impl Fn(&str) -> Option<(NominalHeader, String)> + 'a {
+    move |name: &str| {
+        let mut scope = Some(qualified);
+        while let Some(outer) = scope {
+            if let Some(found) = bind(&format!("{}.{}", outer, name)) {
+                return Some(found);
+            }
+            scope = outer.rsplit_once('.').map(|(rest, _)| rest);
+        }
+        bind(name)
+    }
+}
+
+fn parameters(params: &[&Param], bind: &NameBinder) -> Vec<AbiParameter> {
+    let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+    params
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
+            let lowered = AbiType::from_ast(&p.ty, &[], bind);
+            AbiParameter {
+                name: p.name.clone(),
+                ty: if p.is_vararg {
+                    AbiType::List(Box::new(lowered))
+                } else {
+                    lowered
+                },
+                kind: p.kind,
+                // The presence of a default, not its text.
+                default: p.default_value.as_ref().map(|_| String::new()),
+                default_inputs: p
+                    .default_value
+                    .as_ref()
+                    .map_or(prism_ast::DefaultInputs::ALL, |default| {
+                        prism_ast::default_inputs(default, None, false, &names[..index])
+                    }),
+                is_vararg: p.is_vararg,
+            }
+        })
+        .collect()
+}
+
+fn property(property: &PropertyDecl, bind: &NameBinder) -> AbiProperty {
+    let visibility = property.visibility.unwrap_or(Visibility::Public);
+    let ty = match (&property.ty, &property.initializer) {
+        (Some(ty), _) => Some(AbiType::from_ast(ty, &[], bind)),
+        (None, Some(initializer)) => literal_type(initializer),
+        (None, None) => None,
+    };
+    AbiProperty {
+        visibility,
+        name: property.name.clone(),
+        is_var: property.is_var,
+        ty,
+        setter_visibility: property.setter_visibility().unwrap_or(visibility),
+        default_getter: property.getter.is_none(),
+        default_setter: property.is_var && property.written_setter().is_none(),
+        compose_getter: property
+            .getter
+            .as_ref()
+            .is_some_and(|getter| getter.is_compose),
+    }
+}
+
+impl AbiClass {
+    /// The entry of `class`, a class of the file whose types `bind` binds, read from its
+    /// syntax alone.
+    pub fn of(class: &ClassDecl, bind: &NameBinder) -> Self {
+        let scoped = class_scope_binder(&class.qualified_name, bind);
+        let lower = |ty: &Type| AbiType::from_ast(ty, &[], &scoped);
+        let own_type = || {
+            scoped(&class.qualified_name).map_or_else(
+                || AbiType::Unbound {
+                    name: class.qualified_name.clone(),
+                    args: Vec::new(),
+                },
+                |(header, module)| AbiType::Nominal {
+                    kind: header.kind,
+                    marker: header.marker,
+                    marker_parameters: header.marker_parameters,
+                    module,
+                    name: class.qualified_name.clone(),
+                    args: Vec::new(),
+                },
+            )
+        };
+        let public = |visibility: Option<Visibility>| visibility.unwrap_or(Visibility::Public);
+
+        let mut constructors = Vec::new();
+        let mut properties = Vec::new();
+        match &class.constructor {
+            Some(constructor) => {
+                let visibility = public(constructor.visibility);
+                if visibility != Visibility::Private {
+                    let params: Vec<&Param> = constructor.params.iter().map(|p| &p.param).collect();
+                    constructors.push(AbiMember {
+                        visibility,
+                        name: class.name.clone(),
+                        is_compose: false,
+                        is_operator: false,
+                        params: parameters(&params, &scoped),
+                        return_type: Some(own_type()),
+                    });
+                }
+                for parameter in &constructor.params {
+                    let Some(modifier) = parameter.property else {
+                        continue;
+                    };
+                    let visibility = public(modifier.visibility);
+                    if visibility == Visibility::Private {
+                        continue;
+                    }
+                    properties.push(AbiProperty {
+                        visibility,
+                        name: parameter.param.name.clone(),
+                        is_var: modifier.is_var,
+                        ty: Some(lower(&parameter.param.ty)),
+                        setter_visibility: visibility,
+                        default_getter: true,
+                        default_setter: modifier.is_var,
+                        compose_getter: false,
+                    });
+                }
+            }
+            // A class without a parameter list and without a secondary constructor has a
+            // constructor without parameters.
+            None if class.secondary_constructors().next().is_none() => {
+                constructors.push(AbiMember {
+                    visibility: Visibility::Public,
+                    name: class.name.clone(),
+                    is_compose: false,
+                    is_operator: false,
+                    params: Vec::new(),
+                    return_type: Some(own_type()),
+                });
+            }
+            None => {}
+        }
+        for constructor in class.secondary_constructors() {
+            let visibility = public(constructor.visibility);
+            if visibility == Visibility::Private {
+                continue;
+            }
+            let params: Vec<&Param> = constructor.params.iter().collect();
+            constructors.push(AbiMember {
+                visibility,
+                name: class.name.clone(),
+                is_compose: false,
+                is_operator: false,
+                params: parameters(&params, &scoped),
+                return_type: Some(own_type()),
+            });
+        }
+
+        let mut functions = Vec::new();
+        let mut nested = Vec::new();
+        for member in &class.members {
+            match member {
+                ClassMember::Property(declared) => {
+                    if public(declared.visibility) != Visibility::Private {
+                        properties.push(property(declared, &scoped));
+                    }
+                }
+                ClassMember::Function(member) => {
+                    let function = &member.function;
+                    if function.visibility == Visibility::Private {
+                        continue;
+                    }
+                    let params: Vec<&Param> = function.params.iter().collect();
+                    let return_type = match (&function.return_type, &function.body) {
+                        (Some(ty), _) => Some(lower(ty)),
+                        (None, Some(FunctionBody::Expr(_))) => None,
+                        (None, _) => Some(AbiType::Unit),
+                    };
+                    functions.push(AbiMember {
+                        visibility: function.visibility,
+                        name: function.name.clone(),
+                        is_compose: function.is_compose,
+                        is_operator: function.is_operator,
+                        params: parameters(&params, &scoped),
+                        return_type,
+                    });
+                }
+                ClassMember::Class(inner) => {
+                    if inner.visibility != Visibility::Private {
+                        nested.push(inner.qualified_name.clone());
+                    }
+                }
+                ClassMember::Init(_) | ClassMember::Constructor(_) => {}
+            }
+        }
+        functions.sort_by(|a, b| a.name.cmp(&b.name));
+        properties.sort_by(|a, b| a.name.cmp(&b.name));
+        nested.sort();
+        AbiClass {
+            constructors,
+            functions,
+            properties,
+            nested,
+        }
+    }
+
+    /// Every type the entry shows: parameter, result and property types.
+    pub fn types(&self) -> Vec<&AbiType> {
+        self.constructors
+            .iter()
+            .chain(&self.functions)
+            .flat_map(|member| {
+                member
+                    .params
+                    .iter()
+                    .map(|parameter| &parameter.ty)
+                    .chain(member.return_type.iter())
+            })
+            .chain(self.properties.iter().filter_map(|p| p.ty.as_ref()))
+            .collect()
+    }
+
+    /// Feeds the entry into `hasher`: exactly what an importer may depend on.
+    pub fn hash_into(&self, hasher: &mut DeterministicHasher) {
+        let member = |member: &AbiMember, hasher: &mut DeterministicHasher| {
+            hasher.write_str(member.visibility.as_str());
+            hasher.write_str(&member.name);
+            hasher.write_u8(u8::from(member.is_compose) | u8::from(member.is_operator) << 1);
+            hasher.write_u64(member.params.len() as u64);
+            for parameter in &member.params {
+                hasher.write_str(&parameter.name);
+                parameter.ty.hash_into(hasher);
+                hasher.write_u8(match (parameter.is_vararg, parameter.kind) {
+                    (true, _) => 3,
+                    (false, prism_ast::ParameterKind::Plain) => 0,
+                    (false, prism_ast::ParameterKind::Escaping) => 1,
+                });
+                // Whether it has a default, and what its generator takes: a caller passes
+                // exactly those inputs. The default's text is no part of the entry.
+                match &parameter.default {
+                    Some(_) => {
+                        hasher.write_u8(1);
+                        hasher.write_u64(parameter.default_inputs.0);
+                    }
+                    None => hasher.write_u8(0),
+                }
+            }
+            match &member.return_type {
+                Some(ty) => {
+                    hasher.write_u8(1);
+                    ty.hash_into(hasher);
+                }
+                None => hasher.write_u8(0),
+            }
+        };
+        hasher.write_str("class entry");
+        hasher.write_u64(self.constructors.len() as u64);
+        for constructor in &self.constructors {
+            member(constructor, hasher);
+        }
+        hasher.write_u64(self.functions.len() as u64);
+        for function in &self.functions {
+            member(function, hasher);
+        }
+        hasher.write_u64(self.properties.len() as u64);
+        for property in &self.properties {
+            hasher.write_str(property.visibility.as_str());
+            hasher.write_str(&property.name);
+            hasher.write_u8(
+                u8::from(property.is_var)
+                    | u8::from(property.default_getter) << 1
+                    | u8::from(property.default_setter) << 2
+                    | u8::from(property.compose_getter) << 3,
+            );
+            hasher.write_str(property.setter_visibility.as_str());
+            match &property.ty {
+                Some(ty) => {
+                    hasher.write_u8(1);
+                    ty.hash_into(hasher);
+                }
+                None => hasher.write_u8(0),
+            }
+        }
+        hasher.write_u64(self.nested.len() as u64);
+        for name in &self.nested {
+            hasher.write_str(name);
+        }
+    }
+
+    /// The entry as `prism abi` prints it: the class header, then one line per constructor,
+    /// property and function, indented, and the nested classes' names. No body, initializer
+    /// or private member is shown; a member without a written type shows `<inferred>`.
+    pub fn render(&self, visibility: Visibility, name: &str) -> Vec<String> {
+        let inferred = |ty: &Option<AbiType>| {
+            ty.as_ref()
+                .map_or_else(|| "<inferred>".to_string(), ToString::to_string)
+        };
+        let signature = |member: &AbiMember| {
+            let params: Vec<String> = member
+                .params
+                .iter()
+                .map(|p| match &p.default {
+                    Some(_) => format!("{} = ...", p.signature_text()),
+                    None => p.signature_text(),
+                })
+                .collect();
+            format!("({})", params.join(", "))
+        };
+        let shown = |visibility: Visibility| match visibility {
+            Visibility::Public => String::new(),
+            other => format!("{} ", other),
+        };
+        let mut lines = vec![format!("{} class {}", visibility, name)];
+        for constructor in &self.constructors {
+            lines.push(format!(
+                "  {}constructor{}",
+                shown(constructor.visibility),
+                signature(constructor)
+            ));
+        }
+        for property in &self.properties {
+            let mut accessors = Vec::new();
+            if !property.default_getter {
+                accessors.push(if property.compose_getter {
+                    "@Composable get()".to_string()
+                } else {
+                    "get()".to_string()
+                });
+            }
+            if property.is_var {
+                let setter = if property.default_setter {
+                    "set"
+                } else {
+                    "set(value)"
+                };
+                if property.setter_visibility != property.visibility {
+                    accessors.push(format!("{} {}", property.setter_visibility, setter));
+                } else if !property.default_setter {
+                    accessors.push(setter.to_string());
+                }
+            }
+            lines.push(format!(
+                "  {}{} {}: {}{}",
+                shown(property.visibility),
+                if property.is_var { "var" } else { "val" },
+                property.name,
+                inferred(&property.ty),
+                if accessors.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", accessors.join(" "))
+                }
+            ));
+        }
+        for function in &self.functions {
+            lines.push(format!(
+                "  {}{}{}fun {}{}: {}",
+                shown(function.visibility),
+                if function.is_compose {
+                    "@Composable "
+                } else {
+                    ""
+                },
+                if function.is_operator {
+                    "operator "
+                } else {
+                    ""
+                },
+                function.name,
+                signature(function),
+                inferred(&function.return_type)
+            ));
+        }
+        for nested in &self.nested {
+            lines.push(format!("  class {}", nested));
+        }
+        lines
+    }
+}

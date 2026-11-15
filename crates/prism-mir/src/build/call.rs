@@ -76,9 +76,9 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
             holds_no_borrow(inner)
         }
-        Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
-            arguments.iter().all(holds_no_borrow)
-        }
+        Type::Struct { arguments, .. }
+        | Type::Enum { arguments, .. }
+        | Type::Class { arguments, .. } => arguments.iter().all(holds_no_borrow),
         Type::Reference { .. } | Type::Fn { .. } | Type::Parameter(_) | Type::Error => false,
     }
 }
@@ -331,6 +331,15 @@ impl Builder<'_> {
                 parameter_kinds.push(ParameterKind::Plain);
             }
         }
+        // The object a constructor allocates is created where the constructor was called
+        // (D12 of `classes`).
+        if let (Callee::Builtin(BuiltinFunction::ObjectAllocate { .. }), Some(site)) =
+            (&callee, self.creation_site)
+        {
+            arguments.push(Operand::Copy(Place::local(site), span));
+            parameters.push(Type::Int);
+            parameter_kinds.push(ParameterKind::Plain);
+        }
         for argument in &arguments {
             self.record_operand_moved(argument);
         }
@@ -458,6 +467,7 @@ impl Builder<'_> {
                             ExpressionKind::Deref { pointer } => *pointer,
                             ExpressionKind::NonNullPayload { nullable } => *nullable,
                             ExpressionKind::SmartCast { place } => *place,
+                            ExpressionKind::PropertyPayload { storage, .. } => *storage,
                             _ => break,
                         };
                         count += 1;
@@ -837,6 +847,7 @@ impl Builder<'_> {
                 }
                 ExpressionKind::NonNullPayload { nullable } => id = nullable,
                 ExpressionKind::SmartCast { place } => id = place,
+                ExpressionKind::PropertyPayload { storage, .. } => id = storage,
                 ExpressionKind::Temporary { .. } => return Some(id),
                 _ => return None,
             }

@@ -86,6 +86,13 @@ pub(crate) const RELEASE: &str = "prism_rt_object_release";
 /// The runtime's entry point that allocates an object of a descriptor.
 pub(crate) const ALLOCATE_OBJECT: &str = "prism_rt_object_allocate";
 
+/// The same, with the contents filled with zero bytes (D12 of `classes`).
+pub(crate) const ALLOCATE_OBJECT_ZEROED: &str = "prism_rt_object_allocate_zeroed";
+
+/// The largest contents of an object a constructor clears in place, a store per word; a larger
+/// object is cleared by the runtime.
+pub(crate) const ZEROED_IN_PLACE_LIMIT: u32 = 128;
+
 /// How deep [`owns_storage`] looks into nested structs and enums; only a broken type table, with
 /// a type containing itself by value, reaches it.
 const MAXIMUM_DEPTH: usize = 256;
@@ -106,6 +113,8 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         // A share owns one count of its allocation (D5 of `shared-references`), and so does a
         // word when it holds an object (D10 of `uniform-words`).
         Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Any => true,
+        // A class value owns one count of its object (D3 of `classes`).
+        Type::Class { .. } => true,
         Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
         Type::Struct { id, arguments } => types
@@ -162,7 +171,7 @@ fn reaches_reference(
 ) -> bool {
     match ty {
         // A word may be a reference to an object.
-        Type::Rc(_) | Type::Any => true,
+        Type::Rc(_) | Type::Class { .. } | Type::Any => true,
         Type::Fn { .. } => functions,
         Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
             reaches_reference(inner, types, functions, visited)

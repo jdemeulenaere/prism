@@ -1,0 +1,8 @@
+// expect: E4016
+class Model {
+    var n: Int = 0
+}
+
+struct Pair : Copy {
+    val model: Model,
+}

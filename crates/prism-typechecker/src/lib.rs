@@ -10,6 +10,7 @@
 mod builder;
 mod captures;
 pub mod checker;
+mod class_initialization;
 mod durability;
 pub mod error;
 pub mod exhaustiveness;

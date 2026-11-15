@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Counter(val step: Int) {
+    var count: Int = 0
+
+    fun inc() {
+        count += step
+    }
+
+    fun twice(): Counter {
+        inc()
+        this.inc()
+        return this
+    }
+}
+
+fun main() {
+    val c = Counter(2)
+    println(c.twice().count)
+    println(c.twice() == c)
+}

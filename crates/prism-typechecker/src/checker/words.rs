@@ -106,6 +106,11 @@ impl TypeChecker {
         let value = if self.is_copy(&result) {
             // A `Copy` value is read out of the word, which stays where it is.
             self.peel_reference_nodes(value)
+        } else if result.is_class_value() && self.builder.kind(value).is_place() {
+            // A cast to a class gives another reference to the object the word holds, and
+            // leaves the word where it is (D3 and D16 of `classes`): the word is cloned, and
+            // the clone is what the cast consumes.
+            self.infer_clone_call(value, false, &[], operand.span)
         } else {
             // A share or a word is the word itself: the operand is consumed as a value of
             // its own type is, so a local moves and a borrow, a field or an element is

@@ -221,6 +221,7 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     fn calls(&self, ty: &Type) -> Result<bool, BackendError> {
         match ty {
             Type::String | Type::List(_) | Type::Fn { .. } | Type::Any => Ok(true),
+            ty if self.is_object_reference(ty) => Ok(false),
             Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => Ok(true),
             Type::Reference { inner, .. }
             | Type::Heap(inner)
@@ -407,6 +408,7 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         };
         match ty {
             Type::Unit | Type::Nothing => Ok(true),
+            ty if self.is_object_reference(ty) => Ok(count(weight, 1)),
             Type::Heap(inner) | Type::Rc(inner) if needs_equality_glue(inner) => {
                 Ok(count(weight, 1))
             }
@@ -474,6 +476,12 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
     /// Whether `ty` is a struct or enum with an `equals` operator.
     fn has_equality_operator(&self, ty: &Type) -> bool {
         self.context.file.types.has_equality_operator(ty)
+    }
+
+    /// Whether values of `ty` are references to objects of a class, or `null`, which compare
+    /// by identity (D16 of `classes`).
+    fn is_object_reference(&self, ty: &Type) -> bool {
+        self.context.file.types.is_object_reference(ty)
     }
 
     /// Joins the result of `ty`'s `equals` operator called with the addresses of the two
@@ -654,6 +662,15 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 let id = self.context.equality_glue(ty)?;
                 let (left, right) = (self.address(left)?, self.address(right)?);
                 self.call(id, &[left, right])?;
+            }
+            // Two objects of a class are equal when they are one object: the references
+            // compare, `null` being the reference 0 (D16 of `classes`).
+            ty if self.is_object_reference(ty) => {
+                let equal = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::Equal, left.scalar()?, right.scalar()?);
+                self.join(equal);
             }
             // The contents of boxes that may reach themselves compare in equality glue, which
             // ends the expansion (D13 of `heap-boxes`).

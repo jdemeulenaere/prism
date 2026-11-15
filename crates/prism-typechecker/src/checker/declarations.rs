@@ -416,6 +416,8 @@ impl TypeChecker {
             };
             self.define_top_level(symbol);
         }
+        // So are the classes, nested ones included (D2 of `classes`).
+        self.register_class_names(source_file);
         // A type's hooks are part of its definition, known before any body or extension is
         // checked (D10 of `drop-and-clone-hooks`); their shapes are checked with the extensions.
         let hooks = prism_abi::hook_types(source_file);
@@ -533,14 +535,8 @@ impl TypeChecker {
                         }
                     }
                 }
-                // Classes are not checked yet (`classes`, task 2.5).
-                Declaration::Class(c) => {
-                    self.errors.push(TypeError::InvalidClassDeclaration {
-                        message: format!("class '{}': classes are not checked yet", c.name),
-                        help: None,
-                        span: c.name_span,
-                    });
-                }
+                // A class's members are registered once every type name is known (below).
+                Declaration::Class(_) => {}
                 // Extensions are registered once every struct's fields are known (below).
                 Declaration::Function(f) if f.receiver.is_some() => {}
                 Declaration::ExtensionProperty(_) => {}
@@ -580,6 +576,10 @@ impl TypeChecker {
                 }
             }
         }
+
+        // The members and constructors of the classes, before the extensions: a member
+        // takes precedence over an extension of its name (D9 of `classes`).
+        self.register_class_members(source_file);
 
         // The library's intrinsic members first, so that an extension named like one is
         // reported (D7 of `standard-library`).
@@ -992,7 +992,7 @@ impl TypeChecker {
 
     /// The symbol of function `f`: its signature, parameter names, defaults and visibility. An
     /// unannotated private expression body gets the error type as a provisional return type.
-    fn function_symbol(&mut self, f: &FunctionDecl) -> Symbol {
+    pub(super) fn function_symbol(&mut self, f: &FunctionDecl) -> Symbol {
         self.check_type_parameter_names(&f.type_parameters);
         let type_parameters = type_parameters_of(&f.type_parameters);
         let symbol =
@@ -1027,7 +1027,7 @@ impl TypeChecker {
             self.lower_type(annot)
         } else if matches!(f.body, Some(FunctionBody::Block(_)) | None) {
             Type::Unit
-        } else if f.visibility != Visibility::Private {
+        } else if f.visibility != Visibility::Private && !self.member_registration {
             self.errors.push(TypeError::MissingReturnType {
                 function_name: f.name.clone(),
                 span: f.span,

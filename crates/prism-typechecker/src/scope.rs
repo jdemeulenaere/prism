@@ -63,6 +63,13 @@ pub enum SymbolKind {
         visibility: Visibility,
         defining_package: Option<String>,
     },
+    /// Class declaration (D2 of `classes`). Its members and constructors live in the
+    /// checker's class table under `id`; the name is a type, and its constructor as a callee.
+    Class {
+        id: NominalId,
+        visibility: Visibility,
+        defining_package: Option<String>,
+    },
 }
 
 /// A resolved symbol with its type, definition span, and mutability/visibility attributes.
@@ -189,6 +196,23 @@ impl Symbol {
         Self {
             name: id.name.clone(),
             kind: SymbolKind::Enum {
+                id,
+                visibility,
+                defining_package,
+            },
+            span,
+        }
+    }
+
+    pub fn class_decl(
+        id: NominalId,
+        visibility: Visibility,
+        defining_package: Option<String>,
+        span: Span,
+    ) -> Self {
+        Self {
+            name: id.name.clone(),
+            kind: SymbolKind::Class {
                 id,
                 visibility,
                 defining_package,
@@ -368,7 +392,7 @@ impl Symbol {
         match &mut self.kind {
             SymbolKind::Variable { module, .. } => *module = Some(defining_module.into()),
             SymbolKind::Function { module, .. } => *module = defining_module.into(),
-            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => {}
+            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => {}
         }
         self
     }
@@ -379,6 +403,7 @@ impl Symbol {
             SymbolKind::Function { visibility, .. } => *visibility,
             SymbolKind::Struct { visibility, .. } => *visibility,
             SymbolKind::Enum { visibility, .. } => *visibility,
+            SymbolKind::Class { visibility, .. } => *visibility,
         }
     }
 
@@ -395,6 +420,9 @@ impl Symbol {
             } => defining_package.as_deref(),
             SymbolKind::Enum {
                 defining_package, ..
+            }
+            | SymbolKind::Class {
+                defining_package, ..
             } => defining_package.as_deref(),
         }
     }
@@ -405,6 +433,7 @@ impl Symbol {
             SymbolKind::Function { fn_type, .. } => fn_type.clone(),
             SymbolKind::Struct { id, .. } => Type::plain_struct(id.clone()),
             SymbolKind::Enum { id, .. } => Type::plain_enum(id.clone()),
+            SymbolKind::Class { id, .. } => Type::plain_class(id.clone()),
         }
     }
 }
@@ -1227,7 +1256,7 @@ fn value_meanings(candidates: &mut Vec<&(String, Symbol)>) {
     let rank = |symbol: &Symbol| match symbol.kind {
         SymbolKind::Variable { .. } => 0,
         SymbolKind::Function { .. } => 1,
-        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => 2,
+        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => 2,
     };
     let mut kept: Vec<&(String, Symbol)> = Vec::with_capacity(candidates.len());
     for candidate in candidates.iter() {
@@ -1243,11 +1272,11 @@ fn value_meanings(candidates: &mut Vec<&(String, Symbol)>) {
     *candidates = kept;
 }
 
-/// Whether `symbol` declares a nominal type (a struct or an enum).
+/// Whether `symbol` declares a nominal type (a struct, an enum or a class).
 pub fn is_type_symbol(symbol: &Symbol) -> bool {
     matches!(
         symbol.kind,
-        SymbolKind::Struct { .. } | SymbolKind::Enum { .. }
+        SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. }
     )
 }
 
@@ -1630,7 +1659,9 @@ mod tests {
         match &symbol.kind {
             SymbolKind::Function { module, .. } => module,
             SymbolKind::Variable { module, .. } => module.as_deref().unwrap_or(""),
-            SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => &id.module,
+            SymbolKind::Struct { id, .. }
+            | SymbolKind::Enum { id, .. }
+            | SymbolKind::Class { id, .. } => &id.module,
         }
     }
 

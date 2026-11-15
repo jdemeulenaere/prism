@@ -128,11 +128,16 @@ pub enum PanicKind {
     /// cast to <type>` (D7 of `uniform-words`). Reported at the cast. It becomes Kotlin's
     /// `ClassCastException` when errors become exceptions.
     ClassCast = 21,
+    /// A read of a property of an object under construction before its initialization, of a
+    /// type whose zero bytes are no value; the detail is `'<name>' of <class> was read before
+    /// it was initialized` (D13 of `classes`). Reported at the read. It becomes Kotlin's
+    /// `UninitializedPropertyAccessException` when errors become exceptions.
+    UninitializedProperty = 22,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 19] = [
+    pub const ALL: [PanicKind; 20] = [
         PanicKind::IntegerOverflow,
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
@@ -152,6 +157,7 @@ impl PanicKind {
         PanicKind::TopLevelValueDropped,
         PanicKind::FieldAccessedWhileBorrowed,
         PanicKind::ClassCast,
+        PanicKind::UninitializedProperty,
     ];
 
     /// The kind with code `code`.
@@ -194,6 +200,7 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         ),
         PanicKind::FieldAccessedWhileBorrowed => "field accessed while borrowed".to_string(),
         PanicKind::ClassCast => format!("class cast: {}", detail),
+        PanicKind::UninitializedProperty => format!("uninitialized property: {}", detail),
     }
 }
 
@@ -406,6 +413,11 @@ mod tests {
                 PanicKind::ClassCast,
                 "Char cannot be cast to Double",
                 "class cast: Char cannot be cast to Double",
+            ),
+            (
+                PanicKind::UninitializedProperty,
+                "'text' of main::Greeting was read before it was initialized",
+                "uninitialized property: 'text' of main::Greeting was read before it was initialized",
             ),
         ];
         assert_eq!(cases.len(), PanicKind::ALL.len());

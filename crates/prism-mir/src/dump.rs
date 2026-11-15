@@ -174,6 +174,16 @@ impl MirFile {
                     StatementKind::StorageLive(local) => format!("storage_live _{}", local.0),
                     StatementKind::StorageDead(local) => format!("storage_dead _{}", local.0),
                     StatementKind::Read(place) => format!("read {}", printer.place(place)),
+                    StatementKind::CheckInitialized {
+                        place,
+                        property,
+                        class,
+                    } => format!(
+                        "check initialized {} /* {} of {} */",
+                        printer.place(place),
+                        property,
+                        class
+                    ),
                     StatementKind::Destructure {
                         source,
                         variant,
@@ -379,6 +389,7 @@ impl Printer<'_> {
                 self.operand(right)
             ),
             Rvalue::Discriminant(place) => format!("discriminant {}", self.place(place)),
+            Rvalue::Share(place) => format!("share {}", self.place(place)),
             Rvalue::Aggregate(kind, operands) => {
                 let name = match kind {
                     AggregateKind::Struct { .. } => format!("struct {}", kind.ty().qualified()),

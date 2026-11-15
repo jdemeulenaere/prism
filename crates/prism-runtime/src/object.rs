@@ -117,6 +117,23 @@ pub unsafe extern "C" fn prism_rt_object_allocate(
     allocate(descriptor, site)
 }
 
+/// [`prism_rt_object_allocate`] with the contents filled with zero bytes: the object of a
+/// class too large for its constructor to clear in place, whose properties read as zero,
+/// `false` or `null` until they are initialized (D12 and D13 of `classes`).
+///
+/// # Safety
+///
+/// As [`prism_rt_object_allocate`].
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_object_allocate_zeroed(
+    descriptor: *const TypeDescriptor,
+    site: *const Location,
+) -> *mut u8 {
+    let reference = allocate(descriptor, site);
+    std::ptr::write_bytes(reference, 0, (*descriptor).size);
+    reference
+}
+
 /// [`prism_rt_object_allocate`], in its caller's own code: what an entry point that allocates
 /// with a descriptor it knows (a box, `crate::word`) is built from, so that the descriptor's
 /// size is a constant there.

@@ -1,0 +1,6 @@
+// expect: E4007
+class Token private constructor(val length: Int) {
+    fun again(): Token = Token(length)
+}
+
+fun b(): Token = Token(1)

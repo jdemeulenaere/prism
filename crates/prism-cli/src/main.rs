@@ -738,10 +738,28 @@ fn run_abi(path: &str) {
                 let constant = if *is_const { "const " } else { "" };
                 println!("  {} {}val {}: {}", visibility, constant, name, ty);
             }
+            // A class: its header, then its members' signatures, without bodies, initializers
+            // or private members (D17 of `classes`).
+            prism_abi::ExportedSymbol::Class {
+                visibility,
+                name,
+                class,
+            } => {
+                for line in class.render(*visibility, name) {
+                    println!("  {}", line);
+                }
+            }
         }
     }
     println!("Reachable Types ({}):", abi.type_definitions.len());
     for definition in &abi.type_definitions {
+        if let prism_abi::AbiTypeMembers::Class(class) = &definition.members {
+            let name = format!("{}::{}", definition.module, definition.name);
+            for line in class.render(definition.visibility, &name) {
+                println!("  {}", line);
+            }
+            continue;
+        }
         let members = match &definition.members {
             prism_abi::AbiTypeMembers::Fields(fields) => fields
                 .iter()
@@ -769,10 +787,12 @@ fn run_abi(path: &str) {
                     }
                 })
                 .collect(),
+            prism_abi::AbiTypeMembers::Class(_) => Vec::new(),
         };
         let kind = match definition.kind() {
             prism_abi::NominalKind::Struct => "struct",
             prism_abi::NominalKind::Enum => "enum",
+            prism_abi::NominalKind::Class => "class",
         };
         println!(
             "  {}{} {} {}::{}{}{} {{ {} }}{}",

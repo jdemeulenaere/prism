@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Todo(val id: Int)
+
+fun main() {
+    val t = Todo(1)
+    val u = t
+    val s = t.toString()
+    println(s.length > 11)
+    println(t.hashCode() == u.hashCode())
+    println("$t" == s)
+    println(s[10] == '@')
+}

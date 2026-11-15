@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Early(other: Early?) {
+    val seen: Int = peek()
+    val gap: Boolean = peekNext() == null
+    val n: Int = 5
+    val next: Early? = other
+
+    fun peek(): Int = n
+
+    fun peekNext(): Early? = next
+}
+
+fun main() {
+    val first = Early(null)
+    val e = Early(first)
+    println(e.seen)
+    println(e.gap)
+    println(e.n)
+    println(e.next == first)
+}

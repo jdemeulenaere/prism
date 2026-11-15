@@ -54,6 +54,7 @@ fn abi_symbol_types(sym: &ExportedSymbol) -> Vec<&AbiType> {
         ExportedSymbol::Enum { variants, .. } => variants.iter().flat_map(|(_, p)| p).collect(),
         ExportedSymbol::Var { ty, .. } => vec![ty],
         ExportedSymbol::ExtensionProperty { receiver, ty, .. } => vec![receiver, ty],
+        ExportedSymbol::Class { class, .. } => class.types(),
     }
 }
 
@@ -175,6 +176,18 @@ impl TypeChecker {
             }
             self.types
                 .insert_marker(id.clone(), marker.marker, marker.parameters);
+            // A class's contents as this file sees them (D18 of `classes`); its entry's
+            // members are this file's to use when it can see the class.
+            if let prism_abi::AbiTypeMembers::Class(class) = &definition.members {
+                self.ingest_class(
+                    &id,
+                    definition.visibility,
+                    &definition.package(),
+                    definition.in_library,
+                    class,
+                );
+                continue;
+            }
             self.types.insert_definition(id, type_definition);
         }
         for ty in abi.symbols.iter().flat_map(abi_symbol_types) {
@@ -240,6 +253,16 @@ impl TypeChecker {
                 }
             }
             match sym {
+                // An exported class, with its entry (D17 of `classes`).
+                ExportedSymbol::Class {
+                    visibility,
+                    name,
+                    class,
+                } => {
+                    let id = NominalId::new(abi.module.clone(), name.clone());
+                    let package = abi.package.clone().unwrap_or_default();
+                    self.ingest_class(&id, *visibility, &package, abi.in_library, class);
+                }
                 ExportedSymbol::Struct {
                     visibility,
                     name,
@@ -648,6 +671,24 @@ impl TypeChecker {
                     .with_module(abi.module.clone());
                     self.define_variant(name, v_sym).ok();
                 }
+            }
+            // A class is named as a type, and as its constructor where it is called; its
+            // members come with its entry ([`Self::ingest_class`]). A nested class is named
+            // through the class around it.
+            ExportedSymbol::Class {
+                visibility, name, ..
+            } => {
+                if name.contains('.') {
+                    return;
+                }
+                let symbol = Symbol::class_decl(
+                    NominalId::new(abi.module.clone(), name.clone()),
+                    *visibility,
+                    abi.package.clone(),
+                    Span::dummy(),
+                );
+                self.env
+                    .define_import_at(level, &abi.module, visible, symbol);
             }
             ExportedSymbol::Var {
                 visibility,

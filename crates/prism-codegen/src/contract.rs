@@ -141,6 +141,11 @@ impl<'t> TypeFingerprints<'t> {
                 }
                 lowest.min(self.hash_type(ret, stack, cycles, hasher))
             }
+            // The contents of a class are named as the class is (D19 of `classes`): only the
+            // class's own unit knows them.
+            Type::Struct { id, arguments } if self.types.is_class(id) => {
+                self.hash_class(id, arguments, stack, cycles, hasher)
+            }
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 hasher.write_u8(13);
                 self.hash_nominal(id, arguments, stack, cycles, hasher)
@@ -160,7 +165,32 @@ impl<'t> TypeFingerprints<'t> {
             // A word: the fingerprint says nothing of how one is encoded (D17 of
             // `uniform-words`).
             Type::Any => tag(hasher, 19),
+            // A class is named, never described (D19 of `classes`).
+            Type::Class { id, arguments } => self.hash_class(id, arguments, stack, cycles, hasher),
         }
+    }
+
+    /// Writes the class `id` with `arguments` into `hasher`: its module and its name, then its
+    /// type arguments by position, and nothing of its properties or members (D19 of
+    /// `classes`), so that every unit computes the same fingerprint and a contract that
+    /// mentions a class does not change with the class's body.
+    fn hash_class(
+        &mut self,
+        id: &NominalId,
+        arguments: &[Type],
+        stack: &mut Vec<Frame>,
+        cycles: &mut Vec<Frame>,
+        hasher: &mut DeterministicHasher,
+    ) -> usize {
+        hasher.write_u8(20);
+        hasher.write_str(&id.module);
+        hasher.write_str(&id.name);
+        hasher.write_u64(arguments.len() as u64);
+        let mut lowest = usize::MAX;
+        for argument in arguments {
+            lowest = lowest.min(self.hash_type(argument, stack, cycles, hasher));
+        }
+        lowest
     }
 
     /// Writes the struct or enum `id` with `arguments` into `hasher`: a back-reference when it is

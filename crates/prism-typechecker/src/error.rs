@@ -72,6 +72,38 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4007: A member or a constructor of a class used where it is not visible (D14 of
+    /// `classes`): a `private` one outside the body of its class, or a `package` or `internal`
+    /// one outside its package or origin. `member` is `None` for a constructor.
+    HiddenMember {
+        member: Option<String>,
+        class: String,
+        visibility: Visibility,
+        span: Span,
+    },
+
+    /// E4042: A stored property of a class that construction does not initialize on every
+    /// path, reported at the property, or, with `read`, a direct read of one in an
+    /// initializer or `init` block before it is initialized on every path, reported at the
+    /// read (D13 of `classes`). `related` is the property's declaration for a read, and for a
+    /// property the `if` or `when` whose branches disagree, when there is one.
+    PropertyNotInitialized {
+        property: String,
+        class: String,
+        read: bool,
+        related: Option<Span>,
+        span: Span,
+    },
+
+    /// E4043: A member of a class used from another file whose declaration does not give its
+    /// type (D14 of `classes`): it is inferred in its own file, and no other file's check may
+    /// depend on that body.
+    TypeNotWritten {
+        member: String,
+        class: crate::types::NominalId,
+        span: Span,
+    },
+
     /// E4044: A class or member declaration that breaks a rule of its form (D23 of
     /// `classes`): an initializer on a property without a backing field, a setter on a `val`,
     /// a setter more visible than its property, a secondary constructor that does not
@@ -800,6 +832,8 @@ impl TypeError {
             TypeError::InvalidTypeTest { .. } => "E4039",
             TypeError::SmartCastImpossible { .. } => "E4040",
             TypeError::InvalidClassDeclaration { .. } => "E4044",
+            TypeError::PropertyNotInitialized { .. } => "E4042",
+            TypeError::TypeNotWritten { .. } => "E4043",
             TypeError::IncrementMismatch { .. } => "E4002",
             TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
@@ -818,6 +852,7 @@ impl TypeError {
             TypeError::UnknownField { .. } => "E4006",
             TypeError::VisibilityViolation { .. }
             | TypeError::InternalDeclaration { .. }
+            | TypeError::HiddenMember { .. }
             | TypeError::HiddenField { .. } => "E4007",
             TypeError::InvalidComposeContext { .. } => "E4008",
             TypeError::CompositionInComposable { .. } => "E4030",
@@ -871,6 +906,9 @@ impl TypeError {
             TypeError::InvalidTypeTest { span, .. } => *span,
             TypeError::SmartCastImpossible { span, .. } => *span,
             TypeError::InvalidClassDeclaration { span, .. } => *span,
+            TypeError::PropertyNotInitialized { span, .. } => *span,
+            TypeError::HiddenMember { span, .. } => *span,
+            TypeError::TypeNotWritten { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
             TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
@@ -945,6 +983,47 @@ impl TypeError {
             }
             TypeError::NotAConstant { message, .. } => message.clone(),
             TypeError::InvalidClassDeclaration { message, .. } => message.clone(),
+            TypeError::PropertyNotInitialized {
+                property,
+                class,
+                read,
+                related,
+                ..
+            } => match (read, related) {
+                (true, _) => format!(
+                    "the property '{}' is read before it is initialized",
+                    property
+                ),
+                (false, Some(_)) => format!(
+                    "the property '{}' is not initialized on every path through the construction of '{}'",
+                    property, class
+                ),
+                (false, None) => format!(
+                    "the property '{}' is never initialized by the construction of '{}'",
+                    property, class
+                ),
+            },
+            TypeError::TypeNotWritten { member, class, .. } => format!(
+                "'{}' of the class '{}' has no written type, so only its own file, '{}', can use it",
+                member, class.name, class.module
+            ),
+            TypeError::HiddenMember {
+                member,
+                class,
+                visibility,
+                ..
+            } => {
+                let what = match member {
+                    Some(member) => format!("'{}' is a {} member of the class '{}'", member, visibility, class),
+                    None => format!("the constructor of the class '{}' is {}", class, visibility),
+                };
+                let where_visible = match visibility {
+                    Visibility::Private => "it is visible in the body of the class only",
+                    Visibility::Package => "it is visible in the class's package only",
+                    _ => "it is visible in the class's own workspace or library only",
+                };
+                format!("{}: {}", what, where_visible)
+            }
             TypeError::InvalidTypeTest {
                 operator, reason, ..
             } => match reason {

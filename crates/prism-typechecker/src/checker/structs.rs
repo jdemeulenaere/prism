@@ -761,6 +761,9 @@ impl TypeChecker {
                 // the struct's fields.
                 // Only a field visible in this file counts (D5 of `field-visibility`).
                 Type::Struct { id, .. } => return self.visible_field_index(id, name).is_some(),
+                // A property of a class reads like a field, stored or computed (D11 of
+                // `classes`).
+                Type::Class { id, .. } => return self.class_property(id, name).is_some(),
                 // Member properties read like fields: `length` of a `String`, `size` and
                 // `indices` of a list (D7 of `standard-library`, D3 of `core-library-in-prism`).
                 _ if is_built_in_type(ty) => return self.has_member_property(ty, name),
@@ -930,6 +933,8 @@ impl TypeChecker {
         };
         let base = self.peel_indirection_nodes(base);
         let body = match &reached {
+            // A stored property of an object (D11 and D13 of `classes`).
+            Type::Class { id, .. } => self.property_place(base, id, member, span, false),
             Type::Struct { id, arguments } => {
                 let index = self
                     .types
@@ -1031,6 +1036,40 @@ impl TypeChecker {
 
         let peeled_ty = peel_indirection(base_ty).clone();
         match &peeled_ty {
+            // A property of a class: its declared type, inferred first when its declaration
+            // leaves it to its initializer (D11 and D14 of `classes`).
+            Type::Class { id, .. } => {
+                self.ensure_property_inferred(id, member, span);
+                let property = self
+                    .class_property(id, member)
+                    .map(|property| (property.ty.clone(), property.is_var));
+                match property {
+                    Some((Some(ty), is_var)) => (wrap(ty), Some(is_var)),
+                    // A type that could not be inferred was reported where it was needed.
+                    Some((None, is_var)) => {
+                        if !self.classes.get(id).is_some_and(|info| info.own) {
+                            self.report_unwritten_member(id, member, span);
+                        }
+                        (Type::Error, Some(is_var))
+                    }
+                    None => {
+                        match self.hidden_class_member(id, member) {
+                            Some(visibility) => {
+                                let error = self.hidden_member_error(id, member, visibility, span);
+                                self.errors.push(error);
+                            }
+                            None => self.errors.push(TypeError::UnknownField {
+                                target_type: peeled_ty.clone(),
+                                field_name: member.to_string(),
+                                span,
+                                help: None,
+                                import_suggestions: Vec::new(),
+                            }),
+                        }
+                        (Type::Error, None)
+                    }
+                }
+            }
             Type::Struct { id, arguments } if self.members_visible(id) => {
                 // Fields have their declared types with the type arguments substituted.
                 let field = self.visible_field_index(id, member).and_then(|index| {

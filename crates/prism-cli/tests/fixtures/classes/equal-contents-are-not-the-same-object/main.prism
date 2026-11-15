@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Point(val x: Int)
+
+fun main() {
+    val a = Point(1)
+    val b = Point(1)
+    val c = a
+    val n: Point? = null
+    println(a == b)
+    println(a == c)
+    println(a === c)
+    println(a !== b)
+    println(n == null)
+    println(n == a)
+}

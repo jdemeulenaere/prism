@@ -36,7 +36,7 @@ impl TypedFile {
                 Item::Struct(s) => {
                     structs.insert(&s.id, s);
                 }
-                Item::Enum(_) | Item::Value(_) => {}
+                Item::Enum(_) | Item::Value(_) | Item::Class(_) => {}
             }
         }
         for item in &self.items {
@@ -91,7 +91,7 @@ impl TypedFile {
             let (body_id, owner, type_parameters) = match item {
                 Item::Function(f) => (f.body, f.path.to_string(), &f.type_parameters[..]),
                 Item::Value(v) => (v.body, v.path.to_string(), &[][..]),
-                Item::Struct(_) | Item::Enum(_) => continue,
+                Item::Struct(_) | Item::Enum(_) | Item::Class(_) => continue,
             };
             let Some(body) = self.bodies.get(body_id) else {
                 violations.push(format!("{}: body {} does not exist", owner, body_id.0));
@@ -228,7 +228,7 @@ impl Validator<'_> {
                 }
                 None => self.report("a top-level value without initializer".to_string()),
             },
-            Item::Struct(_) | Item::Enum(_) => {}
+            Item::Struct(_) | Item::Enum(_) | Item::Class(_) => {}
         }
         if self.error_free {
             for (index, &count) in self.expression_parents.iter().enumerate() {
@@ -305,6 +305,10 @@ impl Validator<'_> {
                     let place = *place;
                     self.expect_place(place, role);
                 }
+                ExpressionKind::PropertyPayload { storage, .. } => {
+                    let storage = *storage;
+                    self.expect_place(storage, role);
+                }
                 kind if !kind.is_place() => {
                     let message = format!("{} (node {}) is not a place", role, id.0);
                     self.report(message);
@@ -336,7 +340,7 @@ impl Validator<'_> {
                     self.expect_type(*initializer, &ty, "initializer");
                 }
             }
-            StatementKind::Assign { target, value } => {
+            StatementKind::Assign { target, value, .. } => {
                 self.expression(*target);
                 self.expression(*value);
                 self.expect_place(*target, "assignment target");
@@ -576,6 +580,8 @@ impl Validator<'_> {
                         Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner) => {
                             Some(*inner)
                         }
+                        // An object's contents (D2 of `classes`).
+                        class @ Type::Class { .. } => class.shared_contents(),
                         Type::Error => None,
                         other => {
                             let message =
@@ -625,6 +631,32 @@ impl Validator<'_> {
                     self.report(format!("smart cast {} to a nullable type", id.0));
                 }
                 self.expect_type(*place, &ty.clone().nullable(), "smart cast operand");
+            }
+            ExpressionKind::PropertyPayload { storage, .. } => {
+                // The payload of a checked property's storage (D13 of `classes`): a field of
+                // an object's contents, of the nullable of the property's type.
+                self.expression(*storage);
+                self.expect_place(*storage, "property storage");
+                if !matches!(
+                    self.kind(*storage),
+                    Some(ExpressionKind::Field { .. } | ExpressionKind::Error { .. })
+                ) {
+                    self.report(format!("property payload {} of no field", id.0));
+                }
+                self.expect_type(*storage, &ty.clone().nullable(), "property storage");
+            }
+            ExpressionKind::Share { place } => {
+                // A share is taken of a place of class type or of its nullable (D3 of
+                // `classes`).
+                self.expression(*place);
+                self.expect_place(*place, "shared operand");
+                self.expect_type(*place, &ty, "shared place");
+                if !ty.is_class_value() && ty != Type::Error {
+                    self.report(format!(
+                        "share {} of a {}, which is no class value",
+                        id.0, ty
+                    ));
+                }
             }
             ExpressionKind::Temporary { value } => {
                 self.expression(*value);
@@ -1561,7 +1593,7 @@ impl Validator<'_> {
                     declared.insert(*local);
                     vec![*initializer]
                 }
-                StatementKind::Assign { target, value }
+                StatementKind::Assign { target, value, .. }
                 | StatementKind::CompoundAssign { target, value, .. } => vec![*target, *value],
                 StatementKind::Expression { value } => vec![*value],
                 StatementKind::While { condition, body }

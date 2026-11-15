@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime
+import /prism/core
+
+class CounterModel {
+    val count: MutableState<Int> = mutableStateOf(0)
+
+    fun inc() {
+        count.value += 1
+    }
+
+    fun reset() {
+        count.value = 0
+    }
+}
+
+fun main() {
+    val model = CounterModel()
+    val again = model
+    model.inc()
+    again.inc()
+    println(model.count.value)
+    again.reset()
+    println(model.count.value)
+}

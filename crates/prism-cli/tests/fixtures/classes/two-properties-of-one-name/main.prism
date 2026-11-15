@@ -1,0 +1,4 @@
+// expect: E4010
+class Todo(val id: Int) {
+    val id: Int = 2
+}

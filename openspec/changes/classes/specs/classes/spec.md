@@ -125,7 +125,7 @@ In a class with a primary constructor, every secondary constructor MUST delegate
 
 
 ### Requirement: Every Stored Property Is Initialized by Construction
-A stored property without an initializer MUST be assigned in an `init` block or constructor body on every path through construction; one that is not MUST be rejected with `E4043` at the property. A `val` property MUST be assigned at most once, during the construction of its class: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body.
+A stored property without an initializer MUST be assigned in an `init` block or constructor body on every path through construction; one that is not MUST be rejected with `E4042` at the property. A `val` property MUST be assigned at most once, during the construction of its class: any other assignment MUST be `E4003`. Deciding this MUST take one pass over the class body.
 
 #### Scenario: A property assigned in an init block
 - **WHEN** `class Label(text: String) { val length: Int; val shout: Boolean; init { length = text.length; if (length > 3) { shout = true } else { shout = false } } }` is declared and `fun main() { val l = Label("hello"); println(l.length); println(l.shout) }` runs with `--check-allocations`
@@ -133,18 +133,18 @@ A stored property without an initializer MUST be assigned in an `init` block or 
 
 #### Scenario: A property that a path leaves uninitialized
 - **WHEN** `class Label(text: String) { val shout: Boolean; init { if (text.length > 3) { shout = true } } }` is checked
-- **THEN** the type checker emits `E4043` at `shout`, saying that the property is not initialized when `text.length > 3` is false
+- **THEN** the type checker emits `E4042` at `shout`, saying that the property is not initialized when `text.length > 3` is false
 
 #### Scenario: A val assigned twice
 - **WHEN** `class Once { val n: Int = 1; init { n = 2 } }` and `class Later(val n: Int) { fun reset() { n = 0 } }` are checked
 - **THEN** the type checker emits `E4003` at each assignment
 
 ### Requirement: A Direct Read Before Initialization Is Rejected
-A read of a property by its name or through `this`, in an initializer or `init` block, on a path where the property is not yet initialized, MUST be rejected with `E4043` at the read, with a related location at the property.
+A read of a property by its name or through `this`, in an initializer or `init` block, on a path where the property is not yet initialized, MUST be rejected with `E4042` at the read, with a related location at the property.
 
 #### Scenario: A property read before its initializer
 - **WHEN** `class Sizes { val double: Int = base * 2; val base: Int = 4 }` is checked
-- **THEN** the type checker emits `E4043` at `base` in the initializer of `double`, with a related location at the declaration of `base`
+- **THEN** the type checker emits `E4042` at `base` in the initializer of `double`, with a related location at the declaration of `base`
 
 ### Requirement: A Property Read Before Its Initialization
 A read of a property that construction has not yet initialized, reached through a member call, a lambda or another reference to the object, MUST give zero for a number or a `Char`, `false` for a `Boolean` and `null` for a nullable type. For any other type it MUST be the run-time error `uninitialized property: '<name>' of <class> was read before it was initialized`, located at the read, with exit status 101.
@@ -177,11 +177,11 @@ A member and a constructor MUST take the visibility modifiers of declarations. A
 - **THEN** stdout is `42`: the private property is not visible outside the class body, so the call is the extension
 
 ### Requirement: A Member Without a Written Type Is Used in Its File Only
-A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4042` where another file uses it, quoting the declaration with the type to write.
+A member's type MUST be taken as written when its declaration gives it: a written property or return type, `Unit` for a function with a block body, or the type of a literal initializer. Any other member MUST be inferred from its initializer or body, MUST be usable in its own file, and MUST be rejected with `E4043` where another file uses it, quoting the declaration with the type to write.
 
 #### Scenario: An inferred property read in its file and from another
 - **WHEN** `app/model.prism` declares `public class Model { val items = listOf(1, 2); var count = 0; fun total() = items.size + count }` and `public fun size(m: Model): Int = m.items.size`, and `app/main.prism`, importing it, declares `fun main() { val m = Model(); println(size(m)); println(m.count); println(m.items.size); println(m.total()) }`
-- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4042` in `app/main.prism` at `m.items` and at `m.total()`, with help quoting `val items: List<Int> = listOf(1, 2)` and `fun total(): Int = items.size + count`
+- **THEN** `prism check` accepts `app/model.prism` and `m.count`, whose type is its literal's, and emits `E4043` in `app/main.prism` at `m.items` and at `m.total()`, with help quoting `val items: List<Int> = listOf(1, 2)` and `fun total(): Int = items.size + count`
 
 ### Requirement: Nested Classes
 A class declared in the body of a class MUST be a type of its own, named `Outer.Inner` outside the outer class's body and `Inner` inside it, with no reference to an instance of the outer class. Its members MUST see the private members of the outer class on an instance they hold.

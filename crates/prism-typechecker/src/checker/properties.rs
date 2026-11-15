@@ -52,7 +52,9 @@ impl TypeChecker {
                 .insert(base as *const Expr as usize, (base_id, true, writable));
             return None;
         };
-        if !self.check_visibility(&setter.symbol, span) {
+        if !self.check_visibility(&setter.symbol, span)
+            || !self.check_setter_visibility(&reached, member, span)
+        {
             let error = self.error_node(vec![base_id], span);
             let kind = TreeStatementKind::Expression { value: error };
             return Some(self.builder.add_statement(kind, span));
@@ -60,7 +62,7 @@ impl TypeChecker {
         let setter_member = setter_name(member);
         let base_place = self.peel_indirection_nodes(base_id);
         let Some(operator) = compound else {
-            let receiver = self.borrow(false, BorrowOrigin::Receiver, base_place);
+            let receiver = self.accessor_receiver(&setter, base_place);
             let call = self.call_setter(&setter, &setter_member, &reached, receiver, value, span);
             let kind = TreeStatementKind::Expression { value: call };
             return Some(self.builder.add_statement(kind, span));
@@ -91,7 +93,7 @@ impl TypeChecker {
         let receiver_name = Expr::new(ExprKind::Ident(name), base_span);
         let (receiver_id, _) = self.infer_place(&receiver_name);
         let receiver_place = self.peel_indirection_nodes(receiver_id);
-        let receiver = self.borrow(false, BorrowOrigin::Receiver, receiver_place);
+        let receiver = self.accessor_receiver(&setter, receiver_place);
         let read = Expr::new(
             ExprKind::MemberAccess {
                 target: Box::new(receiver_name),
@@ -133,6 +135,11 @@ impl TypeChecker {
         reached: &Type,
         member: &str,
     ) -> Option<super::extensions::Extension> {
+        // A property of a class with a written setter, whatever its getter (D11 of
+        // `classes`).
+        if let Type::Class { id, .. } = reached {
+            return self.class_property(id, member)?.setter.clone();
+        }
         let field_or_variant = match reached {
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
             Type::Enum { id, .. } => self.variant_index(id, member).is_some(),

@@ -29,13 +29,16 @@ pub(super) enum InferenceKey {
     /// span), which tells the overloads of a name apart (D15 of `overloads`).
     Declaration(String, usize),
     /// An extension function, by receiver type constructor, name and context type, and by
-    /// where it is declared.
+    /// where it is declared. A member function of a class is one whose receiver is the
+    /// class.
     Extension {
         receiver: ReceiverKey,
         name: String,
         context: Option<Type>,
         at: usize,
     },
+    /// A property of a class of the file whose type is its initializer's (D14 of `classes`).
+    Property(NominalId, String),
 }
 
 /// Inference state of an unannotated private top-level declaration, whose type comes from its
@@ -56,6 +59,7 @@ pub(super) enum Inference {
 pub(super) enum PendingDecl {
     Function(FunctionDecl),
     Var(TopLevelVarDecl),
+    Property(super::classes::PendingProperty),
 }
 
 /// The state of the body being checked, swapped out while another declaration is inferred on
@@ -136,6 +140,8 @@ impl TypeChecker {
                     self.check_struct_defaults(s)
                 }
                 Declaration::Var(v) => self.check_top_level_var(v),
+                // A class's constructor, member functions and written accessors (`classes`).
+                Declaration::Class(c) => self.check_class(c),
                 // A getter is checked as the extension function it is (D6 of
                 // `core-library-in-prism`).
                 Declaration::ExtensionProperty(p) => {
@@ -211,7 +217,7 @@ impl TypeChecker {
                         items.push(item);
                     }
                 }
-                Declaration::Class(_) => {}
+                Declaration::Class(c) => self.class_items(c, &mut file.items, &mut items),
                 // A getter is a function item; an intrinsic property has no code: its reads
                 // are lowered where they are.
                 Declaration::ExtensionProperty(p) => {
@@ -241,7 +247,7 @@ impl TypeChecker {
 
     /// Starts building the body of the declaration `owner`, returning the builder of the body
     /// being built when it started, which [`Self::finish_body`] restores.
-    fn start_body(&mut self, owner: DeclarationPath) -> BodyBuilder {
+    pub(super) fn start_body(&mut self, owner: DeclarationPath) -> BodyBuilder {
         std::mem::replace(&mut self.builder, BodyBuilder::new(owner))
     }
 
@@ -249,7 +255,7 @@ impl TypeChecker {
     /// gets the body's id.
     /// Before that, it decides which captures each of its closures owns (D2 of
     /// `escaping-closures`).
-    fn finish_body(
+    pub(super) fn finish_body(
         &mut self,
         previous: BodyBuilder,
         kind: BodyKind,
@@ -523,6 +529,7 @@ impl TypeChecker {
         match pending.as_ref() {
             PendingDecl::Function(f) => self.check_function_body(f),
             PendingDecl::Var(v) => self.check_top_level_var(v),
+            PendingDecl::Property(property) => self.infer_property_type(property),
         }
         self.env.restore_locals(saved.locals);
         self.in_compose_stack = saved.in_compose_stack;
@@ -564,6 +571,7 @@ impl TypeChecker {
                         ReceiverKey::List => format!("{}.{}", LIST, name),
                         ReceiverKey::Other(ty) => format!("{}.{}", ty, name),
                     },
+                    InferenceKey::Property(id, name) => format!("{}.{}", id.name, name),
                 };
                 self.errors.push(TypeError::CannotInferType {
                     help: None,
@@ -633,6 +641,18 @@ impl TypeChecker {
         let previous = self.start_body(path.clone());
         let prev_in_func = self.in_function;
         self.in_function = true;
+        // A member's body is in the scope of its class and of the classes around it, and
+        // constructs nothing, wherever its check was asked from (D14 and D15 of `classes`).
+        let class_scope = match &receiver_ty {
+            Some(Type::Class { id, .. }) if self.classes.get(id).is_some_and(|info| info.own) => {
+                self.class_chain(id)
+            }
+            _ => Vec::new(),
+        };
+        let outer_class_scope = std::mem::replace(&mut self.class_scope, class_scope);
+        let outer_constructing = self.constructing.take();
+        let accessor = self.accessor_of.take();
+        let outer_accessor = std::mem::replace(&mut self.accessor, accessor);
         self.env.enter_scope();
         self.push_compose_context(f.is_compose);
         // The function's own context: its receiver, then its context parameter (D7 of
@@ -815,6 +835,21 @@ impl TypeChecker {
                                     mode,
                                     f.is_operator,
                                 );
+                                // A member function's symbol is in its class's table.
+                                if let Type::Class { id, .. } = receiver_ty {
+                                    if let Some(super::classes::Member::Function(member)) =
+                                        self.classes.get_mut(id).and_then(|info| {
+                                            info.members
+                                                .get_mut(&super::classes::function_key(&f.name))
+                                        })
+                                    {
+                                        if let SymbolKind::Function { fn_type, .. } =
+                                            &mut member.extension.symbol.kind
+                                        {
+                                            *fn_type = inferred.clone();
+                                        }
+                                    }
+                                }
                                 let key = (ReceiverKey::of(receiver_ty), name);
                                 let context = f.context.as_ref().map(|c| self.lower_type(&c.ty));
                                 if let Some(extension) = self
@@ -850,6 +885,9 @@ impl TypeChecker {
         self.unit_without_return_type = prev_unit_without_return_type;
         self.pop_compose_context();
         self.env.exit_scope();
+        self.class_scope = outer_class_scope;
+        self.constructing = outer_constructing;
+        self.accessor = outer_accessor;
         self.in_function = prev_in_func;
         self.context_candidates = outer_candidates;
         let explicit_groups = f.is_compose && f.has_explicit_groups();

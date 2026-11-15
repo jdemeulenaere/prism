@@ -508,6 +508,45 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }
+        // The property's declaration, or the branches that disagree, is a related location
+        // (D13 of `classes`).
+        TypeError::PropertyNotInitialized {
+            property,
+            read,
+            related,
+            ..
+        } => {
+            if let Some(related) = related {
+                out.push_str(&format!(
+                    "  --> {}:{}:{}\n",
+                    display_path(path),
+                    related.line,
+                    related.column
+                ));
+                let label = if *read {
+                    format!("'{}' is initialized here, later in the class", property)
+                } else {
+                    format!("'{}' is assigned on some of these paths only", property)
+                };
+                if let Some(snippet) =
+                    source.and_then(|src| render_labelled_snippet(src, *related, &label))
+                {
+                    out.push_str(&format!("{}\n", snippet));
+                }
+            }
+            let help = if *read {
+                format!(
+                    "initializers and 'init' blocks run in the order they are written: declare '{}' before this read",
+                    property
+                )
+            } else {
+                format!(
+                    "give '{}' an initializer, or assign it in an 'init' block on every path",
+                    property
+                )
+            };
+            out.push_str(&format!("   = help: {}\n", help));
+        }
         TypeError::NotAConstant { .. } => {
             out.push_str("   = help: a 'const val' is an 'Int', a 'Double', a 'Boolean', a 'Char' or a 'String' made of literals, other constants and operators; declare a plain 'val' for anything else\n");
         }

@@ -705,6 +705,7 @@ fn the_public_ui_declarations() {
         | ExportedSymbol::Struct { visibility, .. }
         | ExportedSymbol::Enum { visibility, .. }
         | ExportedSymbol::Var { visibility, .. }
+        | ExportedSymbol::Class { visibility, .. }
         | ExportedSymbol::ExtensionProperty { visibility, .. } => *visibility,
     };
     let run_app = symbols()

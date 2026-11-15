@@ -1,0 +1,12 @@
+package app
+
+import /prism/collections
+
+public class Model {
+    val items = listOf(1, 2)
+    var count = 0
+
+    fun total() = items.size + count
+}
+
+public fun size(m: Model): Int = m.items.size

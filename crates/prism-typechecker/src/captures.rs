@@ -827,7 +827,7 @@ impl<'a> Graph<'a> {
                 self.store(*initializer, *local, statement.span);
                 self.expression(*initializer);
             }
-            StatementKind::Assign { target, value } => {
+            StatementKind::Assign { target, value, .. } => {
                 self.written(*target);
                 match self.assigned_binding(*target) {
                     AssignTarget::Binding(local) => self.store(*value, local, statement.span),

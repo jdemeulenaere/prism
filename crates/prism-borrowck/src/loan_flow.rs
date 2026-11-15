@@ -417,6 +417,9 @@ impl<'a> LoanFlow<'a> {
                 self.operand_items(state, operand)
             }
             Rvalue::Borrow { place, .. } => self.held(state, place.local),
+            // Another reference to an object carries what the one it was read from carries,
+            // as a copy does.
+            Rvalue::Share(place) => self.held(state, place.local),
             // A kept value's reference holds the loan of where the composition keeps it, not
             // what the value held (D4 of `composable-arguments-outlive`).
             Rvalue::Keep(_) => Vec::new(),
@@ -661,7 +664,7 @@ fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
                 Capture::Borrowed(_) | Capture::Pointer(_) => None,
             })
             .collect(),
-        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) => Vec::new(),
+        Rvalue::Borrow { .. } | Rvalue::Discriminant(_) | Rvalue::Share(_) => Vec::new(),
     }
 }
 
@@ -703,6 +706,7 @@ impl Analysis for LoanFlow<'_> {
             }
             StatementKind::Read(_)
             | StatementKind::KeepShare(_)
+            | StatementKind::CheckInitialized { .. }
             | StatementKind::GroupStart(_)
             | StatementKind::GroupEnd(_) => {}
             // A field access ties its holder to its record (D7 of

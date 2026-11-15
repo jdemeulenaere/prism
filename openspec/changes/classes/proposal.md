@@ -16,11 +16,11 @@ Everything is additive: `struct`, `Rc` and every existing program keep working u
 - **Properties of single-owner types keep today's rules for fields of shares** until stage 3: a `String` or `List` property is lent, not copied (`E4017` with help naming `.clone()` where a value is taken), and a `var` property of such a type keeps the field guard.
 - **Kotlin's construction order**, with `this` usable from the start. A read of a property before its initialization gives zero, `false` or `null` for a number, a `Boolean` or a nullable, and for any other type is a located run-time error (`uninitialized property`), which becomes `UninitializedPropertyAccessException` with `exceptions-surface`. One linear pass per class removes the check from reads it proves, reports a property no path initializes, and reports a direct read before initialization, as Kotlin does.
 - **Members before extensions, and every enclosing receiver implicit.** A member wins over an extension of its name. A bare name resolves through each enclosing receiver, innermost first, where today only the innermost is consulted.
-- **The ABI entry of a class** holds its header, its constructors and its non-private members' signatures, with whether each property has default accessors (for smart casts and direct access). It holds no private member, no initializer and no body. A member whose type is not written is listed by name only and is usable in its file; a use from another file is `E4042`.
+- **The ABI entry of a class** holds its header, its constructors and its non-private members' signatures, with whether each property has default accessors (for smart casts and direct access). It holds no private member, no initializer and no body. A member whose type is not written is listed by name only and is usable in its file; a use from another file is `E4043`.
 - **Object layout is in no dependent's code.** Another file reads a stored property at an offset its unit loads from a cell the linker fills. A private property can change without rechecking or regenerating any other file. Measured: a cross-file read through an accessor call costs 0.75 ns more than a direct read, and one through an offset costs at most 0.35 ns more.
 - **Hot reload.** Methods and constructors are reloaded like functions. A reload that changes a class's layout runs `main` again in a fresh program.
 - **Leak reports name classes** by their declared name and construction site, and a class's descriptor traces the objects its properties hold.
-- New error codes: `E4043` (a property not initialized, or read before it is), `E4042` (a member used from another file without a written type), `E4044` (a class or member declaration that breaks a rule of its form).
+- New error codes: `E4042` (a property not initialized, or read before it is), `E4043` (a member used from another file without a written type), `E4044` (a class or member declaration that breaks a rule of its form).
 - `class_timing`, beside `share_timing`; the `compile_timing` shapes `class-objects`, `class-members` and `nested-receivers`.
 
 Not in scope, each with what this packet leaves ready (design, "What comes next"):
@@ -48,7 +48,7 @@ Not in scope, each with what this packet leaves ready (design, "What comes next"
 - `execution`: construction order, early reads, identity, text and hash defaults, drop order, class names in leak reports.
 - `hot-reload`: methods reloaded like functions; a changed class layout runs `main` again.
 - `formatting`: class declarations and members printed.
-- `diagnostics` (catalog rows, edited in place as its changes always are): the new `E4043`, `E4042` and `E4044`, and the rows of `E2001`, `E4003`, `E4007`, `E4010`, `E4017`, `E4028`, `E4037`, `E5001` and `E5004`.
+- `diagnostics` (catalog rows, edited in place as its changes always are): the new `E4042`, `E4043` and `E4044`, and the rows of `E2001`, `E4003`, `E4007`, `E4010`, `E4017`, `E4028`, `E4037`, `E5001` and `E5004`.
 
 ## Impact
 

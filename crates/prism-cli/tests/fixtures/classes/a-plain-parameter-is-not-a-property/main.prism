@@ -1,0 +1,6 @@
+// expect: E4006
+class Todo(val id: Int, initialDone: Boolean) {
+    var done: Boolean = initialDone
+}
+
+fun f(t: Todo): Boolean = t.initialDone

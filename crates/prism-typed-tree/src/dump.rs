@@ -70,13 +70,38 @@ impl TypedFile {
                     .unwrap();
                     dump_variants(&mut out, &e.variants);
                 }
+                Item::Class(c) => {
+                    writeln!(
+                        out,
+                        "{}class {} {}",
+                        visibility_prefix(c.visibility),
+                        nominal(&c.id),
+                        position(c.span)
+                    )
+                    .unwrap();
+                    for (index, property) in c.properties.iter().enumerate() {
+                        writeln!(
+                            out,
+                            "  property {} {} {}: {}{}",
+                            index,
+                            if property.is_var { "var" } else { "val" },
+                            property.name,
+                            property.ty,
+                            if property.checked { " checked" } else { "" }
+                        )
+                        .unwrap();
+                    }
+                }
                 Item::Function(f) => {
                     let mut parameters = Vec::new();
                     if let Some((name, ty)) = f.context.as_deref() {
                         parameters.push(format!("context {}: {}", name, ty));
                     }
-                    if let Some((mode, _)) = &f.receiver {
+                    if let Some((mode, receiver)) = &f.receiver {
                         parameters.push(match mode {
+                            // A member's or a class extension's receiver is the object (D5 of
+                            // `classes`).
+                            _ if receiver.is_class() => format!("this: {}", receiver),
                             ReceiverMode::Shared => "this".to_string(),
                             ReceiverMode::Mutable => "mut this".to_string(),
                             ReceiverMode::Consuming => "consuming this".to_string(),
@@ -174,6 +199,31 @@ impl TypedFile {
                 )
             };
             match self.types.definition(id) {
+                // A class another file declares, with the stored properties its entry gives
+                // (D17 of `classes`).
+                Some(TypeDef::Struct { fields, .. }) if self.types.is_class(id) => {
+                    writeln!(out, "import class {}", nominal(id)).unwrap();
+                    for (index, (name, is_var, _)) in fields.iter().enumerate() {
+                        let ty = self
+                            .types
+                            .property_type(id, &[], index)
+                            .unwrap_or(Type::Error);
+                        writeln!(
+                            out,
+                            "  property {} {} {}: {}{}",
+                            index,
+                            if *is_var { "var" } else { "val" },
+                            name,
+                            ty,
+                            if self.types.is_checked_property(id, index) {
+                                " checked"
+                            } else {
+                                ""
+                            }
+                        )
+                        .unwrap();
+                    }
+                }
                 Some(TypeDef::Struct { parameters, fields }) => {
                     let marker = generic_marker(parameters);
                     let parameters = TypeParameter::render_list(parameters);
@@ -284,9 +334,12 @@ impl Printer<'_> {
             ExpressionKind::Index { .. } => "index".to_string(),
             ExpressionKind::NonNullPayload { .. } => "payload".to_string(),
             ExpressionKind::SmartCast { .. } => "smart cast".to_string(),
+            ExpressionKind::PropertyPayload { checked: true, .. } => "checked property".to_string(),
+            ExpressionKind::PropertyPayload { checked: false, .. } => "property".to_string(),
             ExpressionKind::Temporary { .. } => "temporary".to_string(),
             ExpressionKind::Move { .. } => "move".to_string(),
             ExpressionKind::Copy { .. } => "copy".to_string(),
+            ExpressionKind::Share { .. } => "share".to_string(),
             ExpressionKind::Borrow {
                 mutable, origin, ..
             } => format!(
@@ -493,10 +546,11 @@ impl Printer<'_> {
             }
             ExpressionKind::NonNullPayload { nullable } => self.expression(*nullable, depth, ""),
             ExpressionKind::SmartCast { place } => self.expression(*place, depth, ""),
+            ExpressionKind::PropertyPayload { storage, .. } => self.expression(*storage, depth, ""),
             ExpressionKind::Temporary { value } => self.expression(*value, depth, ""),
-            ExpressionKind::Move { place } | ExpressionKind::Copy { place } => {
-                self.expression(*place, depth, "")
-            }
+            ExpressionKind::Move { place }
+            | ExpressionKind::Copy { place }
+            | ExpressionKind::Share { place } => self.expression(*place, depth, ""),
             ExpressionKind::Borrow { place, .. } => self.expression(*place, depth, ""),
             ExpressionKind::SafeNavigation { chain, .. } => self.expression(*chain, depth, ""),
             ExpressionKind::Coerce { value, .. } | ExpressionKind::TypeTest { value, .. } => {
@@ -710,8 +764,17 @@ impl Printer<'_> {
                 self.line(depth, "", &text);
                 self.expression(*initializer, depth + 1, "");
             }
-            StatementKind::Assign { target, value } => {
-                self.line(depth, "", &format!("assign {}", at));
+            StatementKind::Assign {
+                target,
+                value,
+                initializing,
+            } => {
+                let kind = if *initializing {
+                    "initialize"
+                } else {
+                    "assign"
+                };
+                self.line(depth, "", &format!("{} {}", kind, at));
                 self.expression(*target, depth + 1, "target");
                 self.expression(*value, depth + 1, "value");
             }

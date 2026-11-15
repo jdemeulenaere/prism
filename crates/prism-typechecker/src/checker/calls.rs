@@ -80,6 +80,10 @@ impl TypeChecker {
                 span,
             );
         }
+        // A class's name is its constructor (D12 of `classes`).
+        if let Some(id) = self.class_named(callee) {
+            return self.infer_construction(&id, callee, type_arguments, args, span);
+        }
         // In an extension body, `name(...)` may call a field or another extension of `this`.
         if let Some(member) = self.implicit_this_callee(callee) {
             return self.infer_call_expr(&member, type_arguments, args, span, expected);
@@ -763,7 +767,7 @@ impl TypeChecker {
 
     /// [`Self::build_call`], whose first argument is a context argument when `has_context`.
     #[allow(clippy::too_many_arguments)]
-    fn build_call_with_context(
+    pub(super) fn build_call_with_context(
         &mut self,
         callee_node: ExpressionId,
         arguments: Vec<Argument>,

@@ -1434,9 +1434,9 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                             operand(a, &shift);
                             operand(b, &shift);
                         }
-                        Rvalue::Borrow { place: p, .. } | Rvalue::Discriminant(p) => {
-                            place(p, &shift)
-                        }
+                        Rvalue::Borrow { place: p, .. }
+                        | Rvalue::Discriminant(p)
+                        | Rvalue::Share(p) => place(p, &shift),
                         Rvalue::Aggregate(_, operands) => {
                             operands.iter_mut().for_each(|o| operand(o, &shift))
                         }
@@ -1460,7 +1460,9 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                 StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                     shift(local)
                 }
-                StatementKind::Read(p) | StatementKind::KeepShare(p) => place(p, &shift),
+                StatementKind::Read(p)
+                | StatementKind::KeepShare(p)
+                | StatementKind::CheckInitialized { place: p, .. } => place(p, &shift),
                 StatementKind::Destructure { source, parts, .. } => {
                     shift(source);
                     for (_, target) in parts {

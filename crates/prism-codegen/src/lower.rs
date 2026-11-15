@@ -501,6 +501,26 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 | StatementKind::StorageDead(_)
                 | StatementKind::Read(_)
                 | StatementKind::KeepShare(_) => {}
+                // A read of a checked property tests its storage (D13 of `classes`): `null`
+                // there is the uninitialized-property error, raised in a cold block.
+                StatementKind::CheckInitialized {
+                    place,
+                    property,
+                    class,
+                } => {
+                    let tag = self.discriminant(place)?;
+                    let absent = self.builder.ins().icmp_imm_s(IntCC::Equal, tag, 0);
+                    let detail = format!(
+                        "'{}' of {} was read before it was initialized",
+                        property, class
+                    );
+                    self.check(
+                        absent,
+                        PanicKind::UninitializedProperty,
+                        &detail,
+                        statement.span,
+                    )?;
+                }
                 StatementKind::BeginAccess {
                     place,
                     exclusive,
@@ -1438,6 +1458,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Rvalue::IsType(operand, ty) => self.lower_is_type(operand, ty, span),
             Rvalue::Borrow { place, .. } => Ok(Lowered::Scalar(self.address(place)?)),
             Rvalue::Discriminant(place) => Ok(Lowered::Scalar(self.discriminant(place)?)),
+            // Another reference to the object at the place (D3 of `classes`): the word is
+            // loaded and its object's count grows by one, in place, unless the word is `null`.
+            Rvalue::Share(place) => {
+                let nullable = matches!(place.ty(self.body, self.types()), Type::Nullable(_));
+                let shared = self.read_place(place)?.scalar()?;
+                if nullable {
+                    let retain = self.builder.create_block();
+                    let done = self.builder.create_block();
+                    self.builder.ins().brif(shared, retain, &[], done, &[]);
+                    self.builder.switch_to_block(retain);
+                    crate::glue::retain_share(&mut self.builder, shared);
+                    self.builder.ins().jump(done, &[]);
+                    self.builder.switch_to_block(done);
+                } else {
+                    crate::glue::retain_share(&mut self.builder, shared);
+                }
+                Ok(Lowered::Scalar(shared))
+            }
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
                     .operand_type(left)
@@ -2117,6 +2155,42 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.write_location(Location::Memory(address), contents, value, false)?;
                 self.write_place(destination, Lowered::Scalar(address), false)?;
             }
+            // The object of a class, made by its constructor from the descriptor of the
+            // class's contents and the location of the constructor's call, its one argument
+            // (D12 of `classes`). A zeroed one has its contents cleared, so that every property
+            // reads as zero, `false` or `null` until it is initialized (D13): in place, a store
+            // per word, when it is small.
+            Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed }) => {
+                let Type::Rc(contents) = &result_type else {
+                    return Err(BackendError::new(format!(
+                        "an object of type {}",
+                        result_type
+                    )));
+                };
+                let descriptor = self
+                    .context
+                    .type_descriptor(contents, DescriptorEntries::OBJECT)?;
+                let descriptor = self.data(descriptor);
+                let site = match arguments.first() {
+                    Some(site) => self.operand(site, span)?.scalar()?,
+                    None => {
+                        let record = self.context.caller_location(span.line, span.column)?;
+                        self.data(record)
+                    }
+                };
+                let size = self.layout(contents)?.size;
+                let in_place = size <= crate::glue::ZEROED_IN_PLACE_LIMIT;
+                let allocate = if *zeroed && !in_place {
+                    crate::glue::ALLOCATE_OBJECT_ZEROED
+                } else {
+                    crate::glue::ALLOCATE_OBJECT
+                };
+                let address = self.call_runtime(allocate, &[descriptor, site])?[0];
+                if *zeroed && in_place {
+                    self.clear(address, size);
+                }
+                self.write_place(destination, Lowered::Scalar(address), false)?;
+            }
             // The contents move out, and their allocation is freed without dropping them.
             Callee::Builtin(BuiltinFunction::Unbox) => {
                 let boxed = arguments
@@ -2534,6 +2608,21 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .ins()
             .iconst(types::I32, i64::from(span.column));
         Ok([file, file_length, line, column])
+    }
+
+    /// Stores zero bytes in the `size` bytes at `address`, which is aligned to a word: a
+    /// store per word, then one per narrower rest.
+    fn clear(&mut self, address: Value, size: u32) {
+        let mut offset = 0;
+        for machine in [types::I64, types::I32, types::I16, types::I8] {
+            while size - offset >= machine.bytes() {
+                let zero = self.builder.ins().iconst(machine, 0);
+                self.builder
+                    .ins()
+                    .store(aligned(), zero, address, offset as i32);
+                offset += machine.bytes();
+            }
+        }
     }
 
     /// The address of the caller location record a body annotated `@TrackCaller` receives as
@@ -2998,9 +3087,9 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                         Rvalue::Aggregate(_, operands) => {
                             used.extend(operands.iter().filter_map(operand_place))
                         }
-                        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) => {
-                            used.push(place)
-                        }
+                        Rvalue::Borrow { place, .. }
+                        | Rvalue::Discriminant(place)
+                        | Rvalue::Share(place) => used.push(place),
                         Rvalue::Closure { captures, .. } => {
                             used.extend(captures.iter().filter_map(Capture::place))
                         }
@@ -3018,7 +3107,9 @@ fn block_local_temporaries(body: &Body) -> Vec<bool> {
                         destination.projections.is_empty(),
                     );
                 }
-                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => {
                     mention(&mut seen, place.local, block, false)
                 }
                 StatementKind::Destructure { source, parts, .. } => {

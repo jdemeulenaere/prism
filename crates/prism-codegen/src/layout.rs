@@ -220,9 +220,11 @@ impl<'t> LayoutTable<'t> {
             Type::Bool => Layout::scalar(types::I8),
             Type::Char => Layout::scalar(types::I32),
             // A word: 8 bytes, whatever it holds (D4 of `uniform-words`).
-            Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => {
-                Layout::scalar(pointer)
-            }
+            Type::Reference { .. }
+            | Type::Heap(_)
+            | Type::Rc(_)
+            | Type::Class { .. }
+            | Type::Any => Layout::scalar(pointer),
             Type::Unit => Layout {
                 size: 0,
                 align: 1,
@@ -234,7 +236,11 @@ impl<'t> LayoutTable<'t> {
                 shape: Shape::Uninhabited,
             },
             Type::Nullable(inner) => match inner.as_ref() {
-                Type::Reference { .. } | Type::Heap(_) | Type::Rc(_) | Type::Any => Layout {
+                Type::Reference { .. }
+                | Type::Heap(_)
+                | Type::Rc(_)
+                | Type::Class { .. }
+                | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
                     shape: Shape::NullPointer,

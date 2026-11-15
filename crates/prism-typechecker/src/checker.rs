@@ -47,6 +47,7 @@ mod arguments;
 mod assignments;
 mod bodies;
 mod calls;
+mod classes;
 mod closures;
 mod coercions;
 mod compose;
@@ -295,6 +296,25 @@ pub struct TypeChecker {
     /// declaration, with the iterable's source, so that a write through one suggests iterating
     /// `&mut` (D9 of `collections`).
     shared_loop_variables: HashMap<Span, String>,
+    /// The classes the file declares or was given, with their members and constructors (D9 of
+    /// `classes`). A member is found by one hash probe of its class's table.
+    classes: HashMap<NominalId, classes::ClassInfo>,
+    /// The classes whose bodies enclose the body being checked, outermost first: where their
+    /// private members are visible and their nested classes are named by their own names (D14
+    /// and D15 of `classes`).
+    class_scope: Vec<NominalId>,
+    /// Whether the signature being registered is a class member's, which may leave its type to
+    /// its body at any visibility (D14 of `classes`).
+    member_registration: bool,
+    /// The class whose construction is being checked, with the number of closures open where
+    /// its body started: there `this.name = value` initializes a `val` property (D13 of
+    /// `classes`).
+    constructing: Option<(NominalId, usize)>,
+    /// The property whose accessor the next function body checked is (D11 of `classes`).
+    accessor_of: Option<String>,
+    /// The property whose accessor is being checked: in its body `field` names the backing
+    /// field.
+    accessor: Option<String>,
 }
 
 impl TypeChecker {
@@ -364,6 +384,12 @@ impl TypeChecker {
             ambiguous_variants: HashSet::new(),
             guard_bindings: Vec::new(),
             shared_loop_variables: HashMap::new(),
+            classes: HashMap::new(),
+            class_scope: Vec::new(),
+            member_registration: false,
+            constructing: None,
+            accessor_of: None,
+            accessor: None,
         }
     }
 

@@ -1,0 +1,8 @@
+// expect: E4017
+class Model(var name: String)
+
+fun a(m: Model): String = m.name
+
+fun b(m: Model) {
+    val n = m.name
+}

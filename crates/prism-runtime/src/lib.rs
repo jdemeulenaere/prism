@@ -67,8 +67,9 @@ pub use list::{
     prism_rt_list_with_capacity, PrismList, FIRST_CAPACITY, ZERO_SIZED_CAPACITY,
 };
 pub use object::{
-    object_report, prism_rt_object_allocate, prism_rt_object_release, prism_rt_object_release_at,
-    prism_rt_object_retain, prism_rt_runtime_table, OBJECT_THREAD_MESSAGE,
+    object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
+    prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain,
+    prism_rt_runtime_table, OBJECT_THREAD_MESSAGE,
 };
 pub use output::{
     finish, flush_output, format_bool, format_char, format_int, prism_rt_print_bool,
@@ -85,10 +86,10 @@ pub use panic::{
 pub use prism_object::word as word_layout;
 pub use prism_object::{
     reference_count, DropEntry, EqualsEntry, HashEntry, Location, ObjectHeader, RuntimeTable,
-    TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, COLLECTOR_MASK, COUNT_SHIFT,
-    DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD, NO_CYCLE_FLAG,
-    OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION, SHARED_BIT,
-    STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
+    TextEntry, TraceEntry, TypeDescriptor, VisitFunction, BOX_FLAG, CLASS_FLAG, COLLECTOR_MASK,
+    COUNT_SHIFT, DESTROYING_BIT, DESTROYING_COUNT_WORD, FLAGS_MASK, HEADER_SIZE, NEW_COUNT_WORD,
+    NO_CYCLE_FLAG, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION, ONE_REFERENCE, RUNTIME_TABLE_VERSION,
+    SHARED_BIT, STATIC_BIT, STATIC_COUNT_WORD, WEAK_BIT,
 };
 pub use process::{exit_status, prism_rt_exit};
 pub use stack::{

@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Todo(val id: Int, var title: String, initialDone: Boolean = false) {
+    var done: Boolean = initialDone
+}
+
+fun main() {
+    val t = Todo(1, "write")
+    val u = Todo(id = 2, title = "read", initialDone = true)
+    println(t.id)
+    println(t.done)
+    println(u.title)
+    println(u.done)
+}

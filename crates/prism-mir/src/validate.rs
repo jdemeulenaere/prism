@@ -477,6 +477,15 @@ impl Validator<'_> {
                 StatementKind::Read(place) => {
                     self.place_type(place, &at);
                 }
+                // A check tests the nullable storage of a property (D13 of `classes`).
+                StatementKind::CheckInitialized { place, .. } => {
+                    if !matches!(self.place_type(place, &at), Some(Type::Nullable(_)) | None) {
+                        self.report(format!(
+                            "{} checks the initialization of a place that is no nullable",
+                            at
+                        ));
+                    }
+                }
                 // A share is kept only for a composable call (D3 of
                 // `composable-arguments-outlive`).
                 StatementKind::KeepShare(place) => {
@@ -726,6 +735,21 @@ impl Validator<'_> {
                     &format!("{} destination", at),
                 );
             }
+            // The object of a class, made by its constructor: at most the creation site, into
+            // a share of the class's contents (D12 of `classes`).
+            BuiltinFunction::ObjectAllocate { .. } => {
+                if arguments.len() > 1 || !type_arguments.is_empty() {
+                    self.report(format!("{} calls builtin object with a wrong shape", at));
+                }
+                if !matches!(destination, Type::Rc(_))
+                    || !self.types.is_object_reference(destination)
+                {
+                    self.report(format!(
+                        "{} allocates an object of {}, which is no class",
+                        at, destination
+                    ));
+                }
+            }
             BuiltinFunction::Unbox => {
                 let [argument] = arguments else {
                     self.report(format!("{} calls builtin unbox with a wrong shape", at));
@@ -816,9 +840,9 @@ impl Validator<'_> {
                     }
                     used_by_rvalue(rvalue, &mut used);
                 }
-                StatementKind::Read(place) | StatementKind::KeepShare(place) => {
-                    used_by_place(place, &mut used)
-                }
+                StatementKind::Read(place)
+                | StatementKind::KeepShare(place)
+                | StatementKind::CheckInitialized { place, .. } => used_by_place(place, &mut used),
                 StatementKind::Destructure { source, parts, .. } => {
                     used.push(*source);
                     used.extend(parts.iter().map(|(_, target)| *target));
@@ -969,6 +993,21 @@ impl Validator<'_> {
                     }
                 }
                 self.expect(Some(Type::Int), ty, &what);
+            }
+            // A share is taken of a share or of a nullable of one, and gives its type (D3 of
+            // `classes`).
+            Rvalue::Share(place) => {
+                let found = self.place_type(place, at);
+                if let Some(found) = &found {
+                    let shared = match found {
+                        Type::Nullable(inner) => inner.as_ref(),
+                        other => other,
+                    };
+                    if !matches!(shared, Type::Rc(_)) {
+                        self.report(format!("{} shares a {}, which is no share", at, found));
+                    }
+                }
+                self.expect(found, ty, &what);
             }
             Rvalue::Aggregate(kind, operands) => {
                 // Fields have their declared types with the type arguments substituted.
@@ -1251,7 +1290,9 @@ impl Validator<'_> {
                         used_by_place(place, &mut used);
                         used_by_rvalue(rvalue, &mut used);
                     }
-                    StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+                    StatementKind::Read(place)
+                    | StatementKind::KeepShare(place)
+                    | StatementKind::CheckInitialized { place, .. } => {
                         used_by_place(place, &mut used)
                     }
                     StatementKind::Destructure { source, parts, .. } => {
@@ -1373,7 +1414,9 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
             used_by_operand(left, used);
             used_by_operand(right, used);
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) => used_by_place(place, used),
+        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+            used_by_place(place, used)
+        }
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 used_by_operand(operand, used);

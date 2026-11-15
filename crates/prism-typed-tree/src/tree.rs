@@ -53,6 +53,29 @@ pub enum Item {
     Struct(StructItem),
     Enum(EnumItem),
     Value(ValueItem),
+    Class(ClassItem),
+}
+
+/// A class declaration (D2 of `classes`): its identity and its stored properties in storage
+/// order. Its constructors, member functions and written accessors are function items of
+/// their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassItem {
+    pub id: NominalId,
+    pub visibility: Visibility,
+    pub properties: Vec<ClassProperty>,
+    pub span: Span,
+}
+
+/// A stored property of a class: a field of its object's contents.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassProperty {
+    pub name: String,
+    pub is_var: bool,
+    /// The declared type. The contents' field is its nullable when the property is `checked`.
+    pub ty: Type,
+    /// Whether the property is stored in checked form (D13 of `classes`).
+    pub checked: bool,
 }
 
 /// A function or extension function.
@@ -436,6 +459,15 @@ pub enum ExpressionKind {
     /// since its operand is one: a move, a copy or a borrow of it is one of the value it
     /// narrows.
     SmartCast { place: ExpressionId },
+    /// The value of a checked property of an object (D13 of `classes`): the payload of
+    /// `storage`, the field that holds the nullable of the property's type. With `checked`,
+    /// reading it tests the storage and ends the program with the uninitialized-property
+    /// error when it is `null`; the initialization pass clears the flag of the reads it
+    /// proves. A place when `storage` is one.
+    PropertyPayload {
+        storage: ExpressionId,
+        checked: bool,
+    },
     /// `value` evaluated into storage that lives until the end of the enclosing statement.
     Temporary { value: ExpressionId },
 
@@ -444,6 +476,10 @@ pub enum ExpressionKind {
     Move { place: ExpressionId },
     /// The value of the place, copied (its type is `Copy`).
     Copy { place: ExpressionId },
+    /// Another reference to the object the place refers to (D3 of `classes`): the place, of a
+    /// class type or its nullable, is read and stays as it was, and the object's count grows
+    /// by one, unless the place holds `null`.
+    Share { place: ExpressionId },
     /// A borrow of the place.
     Borrow {
         mutable: bool,
@@ -582,6 +618,7 @@ impl ExpressionKind {
                 | ExpressionKind::Index { .. }
                 | ExpressionKind::NonNullPayload { .. }
                 | ExpressionKind::SmartCast { .. }
+                | ExpressionKind::PropertyPayload { .. }
                 | ExpressionKind::Temporary { .. }
                 | ExpressionKind::Error { .. }
         )
@@ -603,6 +640,8 @@ impl ExpressionKind {
             ExpressionKind::Index { base, index } => vec![*base, *index],
             ExpressionKind::NonNullPayload { nullable } => vec![*nullable],
             ExpressionKind::SmartCast { place } => vec![*place],
+            ExpressionKind::PropertyPayload { storage, .. } => vec![*storage],
+            ExpressionKind::Share { place } => vec![*place],
             ExpressionKind::Temporary { value }
             | ExpressionKind::Coerce { value, .. }
             | ExpressionKind::TypeTest { value, .. }
@@ -945,6 +984,12 @@ pub enum BuiltinFunction {
     /// running it, which the compose transform reads from the body's `$composer` argument (D3
     /// of `compose-library-in-prism`). It adds no group.
     CurrentComposer,
+    /// Makes an object of a class (D12 of `classes`): called without arguments by a
+    /// constructor's body, which no source writes, it gives the first reference to an object
+    /// whose contents are not initialized. With `zeroed` every byte of the contents is zero,
+    /// which the initialization pass asks for unless it proves that nothing reads a property
+    /// or uses `this` before every property is written (D13). The call's type is the class.
+    ObjectAllocate { zeroed: bool },
 }
 
 /// The declared signature of a built-in list member (D5 of `collections`), written with the
@@ -988,6 +1033,7 @@ impl BuiltinFunction {
             BuiltinFunction::StructurallyEqual => "structurallyEqual",
             BuiltinFunction::KeepForReaders => "keepForReaders",
             BuiltinFunction::CurrentComposer => "currentComposer",
+            BuiltinFunction::ObjectAllocate { .. } => "object",
         }
     }
 
@@ -1097,6 +1143,7 @@ impl BuiltinFunction {
                 | BuiltinFunction::StructurallyEqual
                 | BuiltinFunction::KeepForReaders
                 | BuiltinFunction::CurrentComposer
+                | BuiltinFunction::ObjectAllocate { .. }
         )
     }
 
@@ -1760,10 +1807,13 @@ pub enum StatementKind {
         initializer: ExpressionId,
     },
     /// An assignment to a place (D10): a binding, a field path, or a dereference for a write
-    /// through a reference. The value is consumed.
+    /// through a reference. The value is consumed. With `initializing`, the write is the
+    /// first of a property of an object under construction, which the initialization pass
+    /// proved (D13 of `classes`): the place holds no value to drop.
     Assign {
         target: ExpressionId,
         value: ExpressionId,
+        initializing: bool,
     },
     /// A compound assignment `target op= value` (D4 of `compound-assignment`): the target is a
     /// place, read in place and then written with `target op value`; the value is an operand of
@@ -1811,7 +1861,7 @@ impl StatementKind {
     pub fn children(&self) -> Vec<ExpressionId> {
         match self {
             StatementKind::Let { initializer, .. } => vec![*initializer],
-            StatementKind::Assign { target, value }
+            StatementKind::Assign { target, value, .. }
             | StatementKind::CompoundAssign { target, value, .. } => vec![*target, *value],
             StatementKind::Expression { value } => vec![*value],
             StatementKind::While { condition, body } => vec![*condition, *body],

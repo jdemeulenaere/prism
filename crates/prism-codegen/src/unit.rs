@@ -626,16 +626,37 @@ impl<'m, M: Module> UnitContext<'m, M> {
         ty: &Type,
         pending: &PendingDescriptor,
     ) -> Result<(), BackendError> {
-        let layout = self.layouts.layout(ty).map_err(|construct| {
-            BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
-        })?;
+        // The contents of a class (D19 of `classes`): the record of its objects, which are
+        // compared by identity, so it has no equality entry. One of another unit's class is
+        // only matched against: the unit knows neither its size nor its glue.
+        let class = match ty {
+            Type::Struct { id, .. } => self.file.types.class(id).cloned(),
+            _ => None,
+        };
+        let imported_class = class.as_ref().is_some_and(|class| class.imported);
+        let (size, alignment) = if imported_class {
+            (0, 0)
+        } else {
+            let layout = self.layouts.layout(ty).map_err(|construct| {
+                BackendError::new(format!("no layout for {}: {}", ty, construct.description()))
+            })?;
+            // Every value has an address, so a zero-sized one is described by one byte, as
+            // its storage is everywhere else.
+            (u64::from(layout.storage_size()), layout.align)
+        };
         let name = crate::glue::qualified_name(ty);
         let text = self.text(&name)?;
         let fingerprint = self.fingerprints.fingerprint(ty);
         // A kept reference is its address: one word, no drop, compared by it, never through its
         // referent (D8 of `composable-arguments-outlive`).
         let identity = crate::representation::is_identity_type(ty);
-        let entries = pending.entries;
+        let mut entries = pending.entries;
+        if class.is_some() {
+            entries.equals = false;
+        }
+        if imported_class {
+            entries = DescriptorEntries::NONE;
+        }
         // Only a record that was asked for it names, and so queues, drop glue: a type the
         // unit only tests a word for gets none (D12 of `uniform-words`).
         let drop = if identity || !entries.drop {
@@ -674,20 +695,21 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 _ => Some(self.equality_glue(ty)?),
             }
         };
-        // Bit 0: no value of the type can be part of a reference cycle (D3).
-        let flags: u32 = if crate::glue::holds_reference(ty, &self.file.types) {
+        // Bit 0: no value of the type can be part of a reference cycle (D3). Bit 3: a class.
+        let mut flags: u32 = if imported_class || crate::glue::holds_reference(ty, &self.file.types)
+        {
             0
         } else {
             prism_runtime::NO_CYCLE_FLAG
         };
-        // Every value has an address, so a zero-sized one is described by one byte, as its
-        // storage is everywhere else.
-        let size = u64::from(layout.storage_size());
+        if class.is_some() {
+            flags |= prism_runtime::CLASS_FLAG;
+        }
         let word = self.pointer.bytes() as usize;
         debug_assert_eq!(word, 8, "type descriptors are laid out for 64-bit targets");
         let mut bytes = vec![0u8; DESCRIPTOR_SIZE];
         bytes[DESCRIPTOR_SIZE_OFFSET..][..8].copy_from_slice(&size.to_le_bytes());
-        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&layout.align.to_le_bytes());
+        bytes[DESCRIPTOR_ALIGNMENT_OFFSET..][..4].copy_from_slice(&alignment.to_le_bytes());
         bytes[DESCRIPTOR_FLAGS_OFFSET..][..4].copy_from_slice(&flags.to_le_bytes());
         bytes[DESCRIPTOR_NAME_LENGTH_OFFSET..][..8]
             .copy_from_slice(&(name.len() as u64).to_le_bytes());

@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+class Todo(val id: Int) {
+    var done: Boolean = false
+}
+
+fun main() {
+    val a = Todo(1)
+    val todos = listOf(a, Todo(2))
+    val first = todos[0]
+    first.done = true
+    val state = mutableStateOf(a)
+    val seen = state.value
+    println(a.done)
+    println(seen == a)
+    println(todos.size)
+}

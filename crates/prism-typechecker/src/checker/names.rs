@@ -26,6 +26,11 @@ impl TypeChecker {
     /// the file declares or was given, or an extension of a member file on a built-in type
     /// (D13 of `packages-and-imports`).
     pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
+        // A member function or a written accessor of a class, when it is visible here (D9
+        // and D14 of `classes`).
+        if let Type::Class { id, .. } = receiver {
+            return self.class_member_extension(id, name);
+        }
         let key = (ReceiverKey::of(receiver), name.to_string());
         self.members.get(&key)
     }
@@ -75,6 +80,13 @@ impl TypeChecker {
     /// An ambiguous imported type name gives the error type (`E4012` is reported by
     /// [`Self::check_annotation_names`]).
     fn bind_type_name(&self, name: &str) -> Option<Type> {
+        // A class nested in a class around the body being checked, by its own name, or
+        // `Outer.Inner` (D15 of `classes`).
+        if !self.class_scope.is_empty() || name.contains('.') {
+            if let Some(id) = self.class_type_named(name) {
+                return Some(Type::plain_class(id));
+            }
+        }
         if let Some(sym) = self.env.lookup_type(name) {
             // A type this file may not use is reported by `check_annotation_names` (`E4007`);
             // the error type avoids an `E4006` for each use of a value annotated with it,
@@ -448,7 +460,9 @@ impl TypeChecker {
     fn visibility_error(&self, sym: &Symbol, span: Span) -> Option<TypeError> {
         if sym.visibility() == Visibility::Internal {
             let module = match &sym.kind {
-                SymbolKind::Struct { id, .. } | SymbolKind::Enum { id, .. } => Some(&id.module),
+                SymbolKind::Struct { id, .. }
+                | SymbolKind::Enum { id, .. }
+                | SymbolKind::Class { id, .. } => Some(&id.module),
                 SymbolKind::Function { module, .. } => Some(module),
                 SymbolKind::Variable { module, .. } => module.as_ref(),
             };
@@ -718,7 +732,7 @@ impl TypeChecker {
             return self.error_node(Vec::new(), span);
         }
         match &sym.kind {
-            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } => {
+            SymbolKind::Struct { .. } | SymbolKind::Enum { .. } | SymbolKind::Class { .. } => {
                 self.errors.push(TypeError::TypeNameAsValue {
                     name: name.to_string(),
                     span,
@@ -788,6 +802,13 @@ impl TypeChecker {
             return None;
         }
         let receiver = self.current_receiver()?;
+        // In an accessor of a class's property, `field` is the backing field (D11 of
+        // `classes`).
+        if name == "field" {
+            if let Some(member) = self.backing_field_name() {
+                return Some(this_member(&member, expr.span));
+            }
+        }
         // An extension property of the receiver reads like a field (D6 of
         // `core-library-in-prism`).
         (self.has_field(&receiver, name) || self.names_extension_property(&receiver, name))

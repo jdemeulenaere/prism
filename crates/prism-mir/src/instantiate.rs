@@ -149,6 +149,7 @@ impl Instance<'_> {
             Rvalue::Unary(operator, operand) => Rvalue::Unary(*operator, self.operand(operand)),
             Rvalue::Keep(operand) => Rvalue::Keep(self.operand(operand)),
             Rvalue::Discriminant(place) => Rvalue::Discriminant(self.place(place)),
+            Rvalue::Share(place) => Rvalue::Share(self.place(place)),
             Rvalue::Aggregate(kind, operands) => Rvalue::Aggregate(
                 match kind {
                     AggregateKind::Struct { id, arguments } => AggregateKind::Struct {
@@ -219,6 +220,15 @@ impl Instance<'_> {
             }
             StatementKind::Read(place) => StatementKind::Read(self.place(place)),
             StatementKind::KeepShare(place) => StatementKind::KeepShare(self.place(place)),
+            StatementKind::CheckInitialized {
+                place,
+                property,
+                class,
+            } => StatementKind::CheckInitialized {
+                place: self.place(place),
+                property: property.clone(),
+                class: class.clone(),
+            },
             StatementKind::BeginAccess {
                 place,
                 exclusive,

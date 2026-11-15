@@ -2317,8 +2317,18 @@ impl Parser {
             return self.parse_paren_type(start_span, false, None);
         }
 
-        // 5. Named type: Ident optionally followed by generic arguments <T, U>
-        let (name, span) = self.expect_ident()?;
+        // 5. Named type: Ident optionally followed by generic arguments <T, U>. A nested
+        // class is named through the classes around it, `Outer.Inner` (D15 of `classes`); a
+        // `.` before `(` starts the parameters of a function type with a receiver instead.
+        let (mut name, mut span) = self.expect_ident()?;
+        while self.peek_kind() == &TokenKind::Dot
+            && matches!(self.peek_ahead(1), TokenKind::Ident(_))
+        {
+            self.bump(); // '.'
+            let (nested, nested_span) = self.expect_ident()?;
+            name = format!("{}.{}", name, nested);
+            span = span.merge(nested_span);
+        }
         let mut type_args = Vec::new();
         let mut end_span = span;
 

@@ -368,6 +368,7 @@ impl Builder<'_> {
                 self.record_operand_moved(left);
                 self.record_operand_moved(right);
             }
+            Rvalue::Share(_) => {}
             Rvalue::Aggregate(_, operands) => {
                 for operand in operands {
                     self.record_operand_moved(operand);

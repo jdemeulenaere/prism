@@ -150,7 +150,9 @@ fn surface_extraction_records_package_and_every_exported_kind() {
                 assert_eq!((name.as_str(), *visibility), ("origin", Visibility::Public));
                 seen.push("var");
             }
-            ExportedSymbol::ExtensionProperty { .. } => panic!("no property in the source"),
+            ExportedSymbol::ExtensionProperty { .. } | ExportedSymbol::Class { .. } => {
+                panic!("no property and no class in the source")
+            }
         }
     }
     seen.sort();

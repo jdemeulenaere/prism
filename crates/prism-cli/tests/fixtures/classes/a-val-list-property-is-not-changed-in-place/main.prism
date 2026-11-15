@@ -1,0 +1,14 @@
+// expect: E4003
+import /prism/collections
+
+class Model(val tags: List<Int>) {
+    var items: List<Int> = listOf()
+}
+
+fun c(m: Model) {
+    m.tags.add(1)
+}
+
+fun d(m: Model) {
+    m.items.add(1)
+}

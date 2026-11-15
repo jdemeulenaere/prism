@@ -47,7 +47,9 @@ pub fn statement_effects(statement: &Statement) -> Vec<PlaceEffect> {
         }
         StatementKind::StorageLive(local) => effects.push(PlaceEffect::StorageLive(*local)),
         StatementKind::StorageDead(local) => effects.push(PlaceEffect::StorageDead(*local)),
-        StatementKind::Read(place) | StatementKind::KeepShare(place) => {
+        StatementKind::Read(place)
+        | StatementKind::KeepShare(place)
+        | StatementKind::CheckInitialized { place, .. } => {
             use_place(place, UseKind::Used, span, &mut effects)
         }
         // A whole-value move of the source, then an initialization of each part (D16 of
@@ -161,7 +163,10 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
             operand_effects(right, effects);
         }
         Rvalue::Borrow { place, .. } => use_place(place, UseKind::Borrowed, span, effects),
-        Rvalue::Discriminant(place) => use_place(place, UseKind::Used, span, effects),
+        // A share leaves its place initialized: it is a use, never a move (D3 of `classes`).
+        Rvalue::Discriminant(place) | Rvalue::Share(place) => {
+            use_place(place, UseKind::Used, span, effects)
+        }
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 operand_effects(operand, effects);

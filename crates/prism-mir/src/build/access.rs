@@ -243,6 +243,32 @@ impl Builder<'_> {
         self.begin_accesses(accesses, scope, None, span);
     }
 
+    /// Assigns `destination` another reference to the object `place` refers to (D3 of
+    /// `classes`), under the shared accesses a borrow of `place` would take, held for the read
+    /// alone (D4): a write of a guarded field the place crosses, whose old value is being
+    /// dropped, is then a located error and never a read of freed memory.
+    pub(super) fn share_into(&mut self, destination: Place, place: Place, span: Span) {
+        let accesses = self.place_accesses(&place, Use::Borrow { mutable: false });
+        let mut records = Vec::with_capacity(accesses.len());
+        for (accessed, _) in accesses {
+            let record = self.new_record_local(span);
+            self.push_statement(
+                StatementKind::BeginAccess {
+                    place: accessed,
+                    exclusive: false,
+                    record,
+                    holder: None,
+                },
+                span,
+            );
+            records.push(record);
+        }
+        self.assign(destination, Rvalue::Share(place), span);
+        for record in records.into_iter().rev() {
+            self.end_write_access(Some(record), span);
+        }
+    }
+
     /// Begins the exclusive access a write of the place `place` takes, if any, returning its
     /// record: ended right after the write by [`Self::end_write_access`].
     pub(super) fn begin_write_access(&mut self, place: &Place, span: Span) -> Option<LocalId> {
@@ -355,6 +381,7 @@ impl Builder<'_> {
                 ExpressionKind::Deref { pointer } => pending.push(*pointer),
                 ExpressionKind::NonNullPayload { nullable } => pending.push(*nullable),
                 ExpressionKind::SmartCast { place } => pending.push(*place),
+                ExpressionKind::PropertyPayload { storage, .. } => pending.push(*storage),
                 ExpressionKind::Call(call) => {
                     self.extended_accesses.insert(id, scope);
                     // A borrowed receiver's accesses last as long as the result that may
@@ -407,6 +434,7 @@ impl Builder<'_> {
                 }
                 ExpressionKind::NonNullPayload { nullable } => id = *nullable,
                 ExpressionKind::SmartCast { place } => id = *place,
+                ExpressionKind::PropertyPayload { storage, .. } => id = *storage,
                 ExpressionKind::Deref { pointer } => {
                     if matches!(
                         self.expression(*pointer).ty,

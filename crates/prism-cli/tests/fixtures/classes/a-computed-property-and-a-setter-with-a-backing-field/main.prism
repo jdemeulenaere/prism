@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Temperature {
+    var celsius: Int = 0
+        set(value) {
+            field = if (value < -273) -273 else value
+        }
+    val fahrenheit: Int
+        get() = celsius * 9 / 5 + 32
+}
+
+fun main() {
+    val t = Temperature()
+    t.celsius = 100
+    println(t.fahrenheit)
+    t.celsius = -500
+    println(t.celsius)
+    t.celsius += 273
+    println(t.celsius)
+}

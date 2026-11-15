@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+}
+
+fun bump(c: Counter) {
+    c.count += 1
+}
+
+fun main() {
+    val a = Counter()
+    val b = a
+    bump(a)
+    bump(b)
+    b.count += 10
+    println(a.count)
+    println(b.count)
+}

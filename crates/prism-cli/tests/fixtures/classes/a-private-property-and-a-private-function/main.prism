@@ -1,0 +1,10 @@
+// expect: E4007
+class Account(private val id: Int) {
+    private fun check(): Boolean = id > 0
+
+    fun valid(): Boolean = check()
+}
+
+fun peek(a: Account): Int = a.id
+
+fun run(a: Account): Boolean = a.check()

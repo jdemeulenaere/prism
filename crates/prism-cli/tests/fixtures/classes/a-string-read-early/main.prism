@@ -1,0 +1,15 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Greeting {
+    val length: Int = size()
+    val text: String = "hello"
+
+    fun size(): Int = text.length
+}
+
+fun main() {
+    val g = Greeting()
+    println(g.length)
+}

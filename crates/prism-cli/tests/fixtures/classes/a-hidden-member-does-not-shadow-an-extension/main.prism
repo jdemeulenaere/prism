@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Account(private val id: Int)
+
+fun Account.id(): Int = 42
+
+fun main() {
+    println(Account(7).id())
+}

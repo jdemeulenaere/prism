@@ -99,6 +99,20 @@ impl TypeDef {
     }
 }
 
+/// What makes the struct definition of an id the contents of a class (D2 of `classes`): the
+/// struct, never written in source, that an object of the class holds. Its fields are the
+/// class's stored properties in storage order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClassDef {
+    /// For each stored property, whether it is stored in checked form (D13 of `classes`): its
+    /// field is then the nullable of its declared type, `null` until it is initialized.
+    pub checked: Vec<bool>,
+    /// Whether another file declares the class. Its contents then list only the stored
+    /// properties its ABI entry gives, in the entry's order: their positions are not the
+    /// object's, which no other file's code knows (D18 of `classes`).
+    pub imported: bool,
+}
+
 /// The marker of a struct or enum and its marker parameters: the indices of the type parameters
 /// that occur in its field or payload types, which condition the marker (D6 of `generics`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -137,6 +151,9 @@ pub struct TypeTable {
     /// and lookups that miss on the struct continue on the field's type. Only the type checker
     /// reads it.
     embedded: BTreeMap<NominalId, usize>,
+    /// The classes (D2 of `classes`): each has a struct definition under its id, its contents,
+    /// and its record here.
+    classes: BTreeMap<NominalId, ClassDef>,
 }
 
 /// The position of each member of `definition` by name, the first of a repeated name.
@@ -175,6 +192,118 @@ impl TypeTable {
         );
         table.insert_marker(range, Some(TypeMarker::Copy), Vec::new());
         table
+    }
+
+    /// Records that the struct definition of `id` is the contents of a class.
+    pub fn insert_class(&mut self, id: NominalId, class: ClassDef) {
+        self.classes.insert(id, class);
+    }
+
+    /// The class record of `id`, when `id` is a class.
+    pub fn class(&self, id: &NominalId) -> Option<&ClassDef> {
+        self.classes.get(id)
+    }
+
+    /// Whether `id` is a class.
+    pub fn is_class(&self, id: &NominalId) -> bool {
+        self.classes.contains_key(id)
+    }
+
+    /// Whether a value of type `ty` is a reference to an object of a class, or `null`, in
+    /// the form classes have from MIR on: the share of a class's contents or its nullable (D2
+    /// of `classes`).
+    pub fn is_object_reference(&self, ty: &Type) -> bool {
+        let shared = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        match shared {
+            Type::Rc(contents) => self.is_class_contents(contents),
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is the contents of a class: the struct of its stored properties.
+    pub fn is_class_contents(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Struct { id, .. } if self.is_class(id))
+    }
+
+    /// Whether the table records any class.
+    pub fn has_classes(&self) -> bool {
+        !self.classes.is_empty()
+    }
+
+    /// The classes the table records, in [`NominalId`] order.
+    pub fn class_ids(&self) -> impl Iterator<Item = &NominalId> {
+        self.classes.keys()
+    }
+
+    /// The declared type of the stored property `index` of class `id`, with `arguments` for
+    /// the class's type parameters: its field's type, or the payload of it for a checked
+    /// property.
+    pub fn property_type(&self, id: &NominalId, arguments: &[Type], index: usize) -> Option<Type> {
+        let storage = self.instantiated_field(id, arguments, index)?;
+        let checked = self
+            .class(id)
+            .is_some_and(|class| class.checked.get(index).copied().unwrap_or(false));
+        Some(match storage {
+            Type::Nullable(inner) if checked => *inner,
+            other => other,
+        })
+    }
+
+    /// Whether the stored property `index` of class `id` is stored in checked form.
+    pub fn is_checked_property(&self, id: &NominalId, index: usize) -> bool {
+        self.class(id)
+            .is_some_and(|class| class.checked.get(index).copied().unwrap_or(false))
+    }
+
+    /// Sets the storage of the stored property `index` of class `id`, whose type the checker
+    /// inferred after it recorded the class: the field's type and whether it is checked.
+    pub fn set_class_property(
+        &mut self,
+        id: &NominalId,
+        index: usize,
+        storage: Type,
+        checked: bool,
+    ) {
+        if let Some(TypeDef::Struct { fields, .. }) = self.definitions.get_mut(id) {
+            if let Some(field) = fields.get_mut(index) {
+                field.2 = storage;
+            }
+        }
+        if let Some(class) = self.classes.get_mut(id) {
+            if let Some(flag) = class.checked.get_mut(index) {
+                *flag = checked;
+            }
+        }
+    }
+
+    /// The table with every class type in a field or payload type replaced by the share of
+    /// its contents ([`Type::lowered_classes`]): what the stages after the type checker read
+    /// (D2 of `classes`). The table itself when it records no class.
+    pub fn lowered_classes(&self) -> std::borrow::Cow<'_, TypeTable> {
+        if !self.has_classes() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut lowered = self.clone();
+        for definition in lowered.definitions.values_mut() {
+            match definition {
+                TypeDef::Struct { fields, .. } => {
+                    for (_, _, ty) in fields {
+                        *ty = ty.lowered_classes();
+                    }
+                }
+                TypeDef::Enum { variants, .. } => {
+                    for (_, payloads) in variants {
+                        for ty in payloads {
+                            *ty = ty.lowered_classes();
+                        }
+                    }
+                }
+            }
+        }
+        std::borrow::Cow::Owned(lowered)
     }
 
     /// Records the definition of `id`, unless one is already recorded.
@@ -409,6 +538,9 @@ impl TypeTable {
             if self.keepers.contains(&id) {
                 restricted.keepers.insert(id.clone());
             }
+            if let Some(class) = self.classes.get(&id) {
+                restricted.classes.insert(id.clone(), class.clone());
+            }
             if let Some(marker) = self.markers.get(&id) {
                 restricted.markers.insert(id, marker.clone());
             }
@@ -583,6 +715,15 @@ impl TypeTable {
         self.drop_hooks.extend(other.drop_hooks.iter().cloned());
         self.clone_hooks.extend(other.clone_hooks.iter().cloned());
         self.keepers.extend(other.keepers.iter().cloned());
+        for (id, class) in &other.classes {
+            // The declaring file's record wins over an importer's view of the class.
+            match self.classes.get(id) {
+                Some(existing) if !existing.imported || class.imported => {}
+                _ => {
+                    self.classes.insert(id.clone(), class.clone());
+                }
+            }
+        }
         self.embedded.extend(
             other
                 .embedded
@@ -628,11 +769,14 @@ impl TypeTable {
             Type::Parameter(parameter) => parameter.bound == Some(TypeMarker::Copy),
             // A word may hold an object, which a copy would have to count (D4 of
             // `uniform-words`).
+            // A class value is a reference to an object, which a copy would have to count (D3
+            // of `classes`).
             Type::Fn { .. }
             | Type::String
             | Type::Heap(_)
             | Type::Rc(_)
             | Type::List(_)
+            | Type::Class { .. }
             | Type::Any
             | Type::Opaque(_) => false,
         }
@@ -645,7 +789,7 @@ impl TypeTable {
             // A share is cloned by taking another share, whatever its contents (D1 of
             // `shared-references`), and a word by taking one when it holds an object (D4 of
             // `uniform-words`).
-            Type::String | Type::Rc(_) | Type::Any => true,
+            Type::String | Type::Rc(_) | Type::Class { .. } | Type::Any => true,
             Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 self.marker(id).is_some()
@@ -721,6 +865,12 @@ pub enum Type {
     /// Nominal enum type, with one argument per type parameter of a generic enum. Its variants
     /// live in the checker's type table.
     Enum { id: NominalId, arguments: Vec<Type> },
+    /// A class type (D2 of `classes`): a reference to a shared object of the class `id`. Its
+    /// stored properties are the fields of the struct definition the type table holds under
+    /// `id`, the object's contents, which [`Type::shared_contents`] names. The type checker and
+    /// the typed tree see this type; from MIR on it is the share of its contents
+    /// ([`Type::lowered_classes`]).
+    Class { id: NominalId, arguments: Vec<Type> },
     /// A type name with no struct or enum declaration in scope. Opaque types compare by name,
     /// and have no members.
     Opaque(String),
@@ -776,11 +926,142 @@ impl Type {
         }
     }
 
-    /// The nominal identity of a struct or enum type.
+    /// The nominal identity of a struct, enum or class type.
     pub fn nominal_id(&self) -> Option<&NominalId> {
         match self {
-            Type::Struct { id, .. } | Type::Enum { id, .. } => Some(id),
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. } => Some(id),
             _ => None,
+        }
+    }
+
+    /// The non-generic class `id`.
+    pub fn plain_class(id: NominalId) -> Type {
+        Type::Class {
+            id,
+            arguments: Vec::new(),
+        }
+    }
+
+    /// What a counted reference refers to (D2 of `classes`): the contents of an `Rc<T>`, or
+    /// the contents of a class value, the struct of the class's identity. `None` for any
+    /// other type.
+    pub fn shared_contents(&self) -> Option<Type> {
+        match self {
+            Type::Rc(inner) => Some((**inner).clone()),
+            Type::Class { id, arguments } => Some(Type::Struct {
+                id: id.clone(),
+                arguments: arguments.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether a property of this type is stored in checked form (D13 of `classes`): its
+    /// zero bytes are no value of the type, so its storage is the nullable of the type, `null`
+    /// until the property is initialized. A number, a `Boolean`, a `Char` and a nullable are
+    /// stored as they are, and read as zero, `false` or `null` before their initialization.
+    pub fn is_checked_property(&self) -> bool {
+        !matches!(
+            self,
+            Type::Int
+                | Type::Float
+                | Type::Bool
+                | Type::Char
+                | Type::Unit
+                | Type::Nothing
+                | Type::Nullable(_)
+                | Type::Error
+        )
+    }
+
+    /// The type a property of this type is stored as: its nullable when the property is
+    /// checked ([`Type::is_checked_property`]), itself otherwise.
+    pub fn property_storage(&self) -> Type {
+        if self.is_checked_property() {
+            Type::Nullable(Box::new(self.clone()))
+        } else {
+            self.clone()
+        }
+    }
+
+    /// Whether the type is a class type.
+    pub fn is_class(&self) -> bool {
+        matches!(self, Type::Class { .. })
+    }
+
+    /// Whether a value of the type is a reference to an object of a class, or `null`: a class
+    /// type or its nullable. A place of such a type is shared where another would move (D3 of
+    /// `classes`).
+    pub fn is_class_value(&self) -> bool {
+        match self {
+            Type::Class { .. } => true,
+            Type::Nullable(inner) => inner.is_class(),
+            _ => false,
+        }
+    }
+
+    /// Whether the type mentions a class type anywhere.
+    pub fn mentions_class(&self) -> bool {
+        match self {
+            Type::Class { .. } => true,
+            Type::Reference { inner, .. }
+            | Type::Nullable(inner)
+            | Type::Heap(inner)
+            | Type::Rc(inner)
+            | Type::List(inner) => inner.mentions_class(),
+            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
+                arguments.iter().any(Type::mentions_class)
+            }
+            Type::Fn { params, ret, .. } => {
+                params.iter().any(Type::mentions_class) || ret.mentions_class()
+            }
+            _ => false,
+        }
+    }
+
+    /// The type with every class type replaced by the share of its contents,
+    /// `Rc<Struct { id }>`: the type the stages after the type checker give a class value (D2
+    /// of `classes`).
+    pub fn lowered_classes(&self) -> Type {
+        if !self.mentions_class() {
+            return self.clone();
+        }
+        let lower = |types: &[Type]| types.iter().map(Type::lowered_classes).collect();
+        match self {
+            Type::Class { id, arguments } => Type::Rc(Box::new(Type::Struct {
+                id: id.clone(),
+                arguments: lower(arguments),
+            })),
+            Type::Reference { mutable, inner } => Type::Reference {
+                mutable: *mutable,
+                inner: Box::new(inner.lowered_classes()),
+            },
+            Type::Nullable(inner) => Type::Nullable(Box::new(inner.lowered_classes())),
+            Type::Heap(inner) => Type::Heap(Box::new(inner.lowered_classes())),
+            Type::Rc(inner) => Type::Rc(Box::new(inner.lowered_classes())),
+            Type::List(inner) => Type::List(Box::new(inner.lowered_classes())),
+            Type::Struct { id, arguments } => Type::Struct {
+                id: id.clone(),
+                arguments: lower(arguments),
+            },
+            Type::Enum { id, arguments } => Type::Enum {
+                id: id.clone(),
+                arguments: lower(arguments),
+            },
+            Type::Fn {
+                is_compose,
+                receiver,
+                params,
+                kinds,
+                ret,
+            } => Type::Fn {
+                is_compose: *is_compose,
+                receiver: *receiver,
+                params: lower(params),
+                kinds: kinds.clone(),
+                ret: Box::new(ret.lowered_classes()),
+            },
+            other => other.clone(),
         }
     }
 
@@ -812,6 +1093,10 @@ impl Type {
                 id: id.clone(),
                 arguments: own.iter().map(|ty| ty.substitute(arguments)).collect(),
             },
+            Type::Class { id, arguments: own } => Type::Class {
+                id: id.clone(),
+                arguments: own.iter().map(|ty| ty.substitute(arguments)).collect(),
+            },
             Type::Fn {
                 is_compose,
                 receiver,
@@ -832,7 +1117,9 @@ impl Type {
     /// Pushes the id of every struct and enum the type mentions, function types included.
     pub fn collect_nominal_ids(&self, out: &mut Vec<NominalId>) {
         match self {
-            Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
+            Type::Struct { id, arguments }
+            | Type::Enum { id, arguments }
+            | Type::Class { id, arguments } => {
                 out.push(id.clone());
                 for argument in arguments {
                     argument.collect_nominal_ids(out);
@@ -862,9 +1149,9 @@ impl Type {
             | Type::Heap(inner)
             | Type::Rc(inner)
             | Type::List(inner) => inner.mentions_parameter(),
-            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
-                arguments.iter().any(Type::mentions_parameter)
-            }
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. } => arguments.iter().any(Type::mentions_parameter),
             Type::Fn { params, ret, .. } => {
                 params.iter().any(Type::mentions_parameter) || ret.mentions_parameter()
             }
@@ -882,7 +1169,9 @@ impl Type {
             | Type::Heap(inner)
             | Type::Rc(inner)
             | Type::List(inner) => inner.mentions_parameter_outside_functions(),
-            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. } => arguments
                 .iter()
                 .any(Type::mentions_parameter_outside_functions),
             _ => false,
@@ -897,7 +1186,9 @@ impl Type {
             Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) | Type::List(inner) => {
                 inner.reference_outside_functions()
             }
-            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => {
+            Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. }
+            | Type::Class { arguments, .. } => {
                 arguments.iter().find_map(Type::reference_outside_functions)
             }
             _ => None,
@@ -964,6 +1255,13 @@ impl Type {
             | (
                 Type::Enum { id, arguments },
                 Type::Enum {
+                    id: target,
+                    arguments: target_arguments,
+                },
+            )
+            | (
+                Type::Class { id, arguments },
+                Type::Class {
                     id: target,
                     arguments: target_arguments,
                 },
@@ -1039,6 +1337,7 @@ impl Type {
             | Type::Bool
             | Type::Char
             | Type::Rc(_)
+            | Type::Class { .. }
             | Type::Any
             | Type::Error => true,
             Type::Nullable(inner) => inner.has_word_form(),
@@ -1098,7 +1397,9 @@ impl Type {
             {
                 "Range".to_string()
             }
-            Type::Struct { id, .. } | Type::Enum { id, .. } => format!("{}.{}", id.module, id.name),
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. } => {
+                format!("{}.{}", id.module, id.name)
+            }
             Type::Opaque(name) => name.clone(),
             Type::Unit => "Unit".to_string(),
             Type::List(_) => "List".to_string(),
@@ -1109,7 +1410,9 @@ impl Type {
     /// Renders the type with every nominal type qualified by its defining module.
     pub fn qualified(&self) -> String {
         match self {
-            Type::Struct { id, arguments } | Type::Enum { id, arguments } => format!(
+            Type::Struct { id, arguments }
+            | Type::Enum { id, arguments }
+            | Type::Class { id, arguments } => format!(
                 "{}::{}{}",
                 id.module,
                 id.name,
@@ -1163,7 +1466,9 @@ impl fmt::Display for Type {
             Type::Heap(inner) => write!(f, "Heap<{}>", inner),
             Type::Rc(inner) => write!(f, "Rc<{}>", inner),
             Type::List(inner) => write!(f, "List<{}>", inner),
-            Type::Struct { id, arguments } | Type::Enum { id, arguments } => write!(
+            Type::Struct { id, arguments }
+            | Type::Enum { id, arguments }
+            | Type::Class { id, arguments } => write!(
                 f,
                 "{}{}",
                 id.name,

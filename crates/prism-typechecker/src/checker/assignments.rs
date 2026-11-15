@@ -23,7 +23,12 @@ impl TypeChecker {
     /// place (an error node when it is not one), its type, and whether it is writable: a `var`
     /// binding, a writable field or a write through `&mut`. Implicit `this` fields are resolved
     /// by the caller.
-    fn assignment_target(&mut self, target: &Expr, span: Span) -> (ExpressionId, Type, bool) {
+    fn assignment_target(
+        &mut self,
+        target: &Expr,
+        compound: bool,
+        span: Span,
+    ) -> (ExpressionId, Type, bool) {
         if self.reject_guard_mutation(target, span) {
             return (self.error_node(Vec::new(), target.span), Type::Error, false);
         }
@@ -81,6 +86,18 @@ impl TypeChecker {
                                 None => self.infer_place(base).0,
                             };
                             let base_ty = self.ty(base_id);
+                            // A property of an object is written where it is stored (D11 and
+                            // D13 of `classes`).
+                            if let Some(written) = self.class_assignment_target(
+                                base,
+                                base_id,
+                                member,
+                                compound,
+                                span,
+                                target.span,
+                            ) {
+                                return written;
+                            }
                             let (field_id, is_var) =
                                 self.build_member_access(base_id, member, false, target.span);
                             (field_id, base_ty, is_var)
@@ -263,7 +280,7 @@ impl TypeChecker {
         let statement = self.check_assignment_statement(target, value, span);
         // The assignment ends what was known of its target, then says what it knows: a value
         // that is not `null` (D2 and D5 of `smart-casts`).
-        if let TreeStatementKind::Assign { target, value } =
+        if let TreeStatementKind::Assign { target, value, .. } =
             self.builder.body().statements[statement].kind
         {
             // The target is evaluated after the value (D25).
@@ -309,7 +326,7 @@ impl TypeChecker {
                 return statement;
             }
         }
-        let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
+        let (target_id, target_ty, is_mutable) = self.assignment_target(target, false, span);
 
         if let (Some(name), Type::Reference { mutable, inner }) = (binding_name(target), &target_ty)
         {
@@ -318,6 +335,7 @@ impl TypeChecker {
             let kind = TreeStatementKind::Assign {
                 target: target_id,
                 value: value_id,
+                initializing: false,
             };
             return self.builder.add_statement(kind, span);
         }
@@ -351,9 +369,13 @@ impl TypeChecker {
                 }
             }
         }
+        // A checked property is stored as the nullable of its type (D13 of `classes`).
+        let storage = self.ty(target_id);
+        let value_id = self.coerce_to(value_id, &storage);
         let kind = TreeStatementKind::Assign {
             target: target_id,
             value: value_id,
+            initializing: false,
         };
         self.builder.add_statement(kind, span)
     }
@@ -418,7 +440,7 @@ impl TypeChecker {
                 return statement;
             }
         }
-        let (target_id, target_ty, is_mutable) = self.assignment_target(target, span);
+        let (target_id, target_ty, is_mutable) = self.assignment_target(target, true, span);
         // A compound assignment reads its target before it writes it: a narrowed target is
         // read, and written, at its narrowed type (D3 of `smart-casts`).
         let narrowed = self.narrowed(target_id);
