@@ -161,3 +161,9 @@ Decisions from `shared-references` (C9, agreed with the user on 2026-10-21 in `d
 Decisions from `composable-arguments-outlive` (C9's core, agreed with the user on 2026-10-21 in `docs/milestone-2-review-notes.md`: "any `remember { }` variable or any parameter passed to your `compose fun` will/should outlive that function composable", callbacks as "lambda references like `onClick: &() -> Unit`", and no "weak ticket" for `MutableState`; the rest decided while proposing, applying and reviewing it, logged in `docs/decisions-for-review.md`):
 
 - **Keep operations from the typed tree's keep kinds** (D6, D10). The type checker records each composable argument's keep kind (`Durable`, `Share`, `Moved`) and each capture's mode, so the compose transform emits `keep_value` and `keep_share` without rebuilding provenance from MIR (`identity.rs` went) and adds no version arguments or hidden captures.
+
+Decisions from `smart-casts` (packet 7 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's smart casts, for nullability, on today's structs; decided while proposing, implementing and reviewing it on 2026-11-14 and 2026-11-15):
+
+- **A smart cast lowers to the payload projection, with no test** (D3): the borrow checker already folds a payload into its nullable, so a move of `(u as payload)` moves `u`, and the backend does not change.
+- **A null test of a chain ending in a nullable place reads its tag in place** (D20): `u?.profile?.bio != null` was lowered into a temporary, a move of a place read in place, and panicked.
+- **A narrowed value taken apart moves through a temporary** (D28, from the review), as the payload a non-null pattern matched does: `val (a, b) = u` on a narrowed `u` panicked. The pin of a compound assignment's target looks through a smart cast (D25).

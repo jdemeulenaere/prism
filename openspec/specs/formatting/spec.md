@@ -575,3 +575,10 @@ The formatter MUST print each of these as the source wrote it: `@Composable` or 
 #### Scenario: A long line is never broken before a cast
 - **WHEN** `prism fmt` formats a declaration `val total = first as Double + second as Double + ...` of twelve such terms, longer than the line width
 - **THEN** every break it adds is after a `+`, and each `as Double` stays on the line of its operand
+
+### Requirement: When Subject Declarations Are Printed
+`prism fmt` MUST print a declared `when` subject as `when (val name = expression)` or `when (val name: Type = expression)`, with one space around `=` and after `:`, inside the parentheses of the `when`, and break a long initializer as it breaks a local's.
+
+#### Scenario: A declared subject is formatted
+- **WHEN** `prism fmt` formats `fun f(): Int = when(val  s=find()){ null->0; else->s.length }`
+- **THEN** it prints `when (val s = find()) {` followed by one branch per line, and formatting its output again changes nothing
