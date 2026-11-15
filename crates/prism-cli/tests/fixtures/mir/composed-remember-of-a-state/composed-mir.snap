@@ -1,18 +1,18 @@
 module main
 phase composed
-compose composed skippable fun main::C(_1: Int, _2: Int): Unit @5:1
+compose composed skippable fun main::C(_1: Long, _2: Long): Unit @5:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3 s: &MutableState<Int> (user)
   local _4: () -> MutableState<Int> (temporary)
   local _5: Boolean (temporary)
   local _6: MutableState<Int> (temporary)
   local _7: Unit (temporary)
-  local _8: Int (temporary)
-  local _9: Int (temporary)
+  local _8: Long (temporary)
+  local _9: Long (temporary)
   local _10: Boolean (temporary)
-  local _11: (Int) -> Unit (temporary)
+  local _11: (Long) -> Unit (temporary)
   bb0:
     storage_live _5 @5:1
     storage_live _6 @5:1
@@ -45,9 +45,9 @@ compose composed skippable fun main::C(_1: Int, _2: Int): Unit @5:1
   bb9:
     goto -> bb5 @6:13
   bb10:
-    _8 = const 0 @5:1
-    _8 = bits copy _8 & const 4 @5:1
-    _9 = bits copy _2 & const 1 @5:1
+    _8 = const 0L @5:1
+    _8 = bits copy _8 & const 4L @5:1
+    _9 = bits copy _2 & const 1L @5:1
     switch copy _9 [0 -> bb12, otherwise -> bb11] @5:1
   bb11:
     storage_live _3 @6:5
@@ -80,10 +80,10 @@ closure main::C#closure0(): MutableState<Int> @6:22
     _0 = call prism/compose/runtime/state::mutableStateOf<Int>(const 0, const caller_location) -> bb1 @6:24
   bb1:
     return @6:22
-closure main::C#restart(_1: Int): Unit @5:1
+closure main::C#restart(_1: Long): Unit @5:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
+  local _1 $composer: Long (argument)
   bb0:
-    _0 = call compose main::C(copy _1, const 1) -> bb1 @5:1
+    _0 = call compose main::C(copy _1, const 1L) -> bb1 @5:1
   bb1:
     return @5:1

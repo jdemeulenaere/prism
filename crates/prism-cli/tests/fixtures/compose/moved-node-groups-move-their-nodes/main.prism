@@ -3,8 +3,8 @@
 import /prism/composer
 import /prism/core
 
-fun Item(k: Int, id: Int) {
-    startMovableGroup(k, 1, id)
+fun Item(k: Long, id: Int) {
+    startMovableGroup(k, 1, id.toLong())
     val node = startNodeGroup(k, 2, id)
     endGroup(k)
     endGroup(k)

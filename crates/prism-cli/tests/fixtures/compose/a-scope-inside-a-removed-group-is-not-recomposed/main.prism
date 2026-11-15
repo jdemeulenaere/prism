@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Child(k: Int) {
+fun Child(k: Long) {
     startRestartGroup(k, 2)
     val first = changedInt(k, 0, 1)
     println("child")
@@ -13,7 +13,7 @@ fun Child(k: Int) {
     endRestartGroup(k) { c -> Child(c) }
 }
 
-fun Screen(k: Int, show: Bool) {
+fun Screen(k: Long, show: Bool) {
     println("screen $show")
     if (show) {
         startGroup(k, 9)

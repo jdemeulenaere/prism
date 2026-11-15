@@ -27,10 +27,10 @@ public compose fun BasicTextField(
 }
 
 // Sets whether a text field takes input.
-private external fun prism_ui_set_enabled(node: Int, enabled: Bool): Unit
+private external fun prism_ui_set_enabled(node: Long, enabled: Bool): Unit
 
 // Gives a text field the handler its edits call.
-private external fun prism_ui_set_on_value_change(node: Int, handler: Int): Unit
+private external fun prism_ui_set_on_value_change(node: Long, handler: Long): Unit
 
 // Registers a text field's edit handler and gives its id; it moves nothing.
-private external fun prism_ui_register_text(handler: &(String) -> Unit): Int
+private external fun prism_ui_register_text(handler: &(String) -> Unit): Long

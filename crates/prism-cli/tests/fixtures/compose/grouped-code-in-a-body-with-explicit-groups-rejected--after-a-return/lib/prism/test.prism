@@ -15,7 +15,7 @@ public compose fun C(on: Bool): Unit {
 
 // A return before which every composable call is made is accepted.
 @ExplicitGroupsComposable
-public compose fun D(on: Bool): Int {
+public compose fun D(on: Bool): Long {
     Leaf()
     if (on) {
         return currentComposer()

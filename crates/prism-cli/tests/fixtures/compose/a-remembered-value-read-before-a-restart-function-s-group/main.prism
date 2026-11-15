@@ -2,7 +2,7 @@
 // run: 101
 import /prism/composer
 
-fun Label(k: Int) {
+fun Label(k: Long) {
     startRestartGroup(k, 1)
     if (changedInt(k, 0, 1)) {
         invalidate(currentScope(k))

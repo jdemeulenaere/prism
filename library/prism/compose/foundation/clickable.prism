@@ -17,4 +17,4 @@ public fun Modifier.clickable(
 
 // Registers a click handler with the group open at the call and gives its id, the word of its
 // handle; it moves nothing.
-private external fun prism_ui_register_click(handler: &() -> Unit): Int
+private external fun prism_ui_register_click(handler: &() -> Unit): Long

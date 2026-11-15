@@ -62,7 +62,7 @@ pub(crate) fn word_function() -> Type {
     Type::Fn {
         is_compose: false,
         receiver: false,
-        params: vec![Type::Int],
+        params: vec![Type::Long],
         kinds: vec![ParameterKind::Plain],
         ret: Box::new(Type::Unit),
     }
@@ -183,7 +183,7 @@ impl<'a> Rewriter<'a> {
             locals.alloc(old.next().expect("the return place and the arguments"));
         }
         let argument = |name: String| LocalDeclaration {
-            ty: Type::Int,
+            ty: Type::Long,
             kind: LocalKind::Argument,
             mutable: false,
             name: Some(name),
@@ -349,7 +349,13 @@ impl<'a> Rewriter<'a> {
         Operand::Copy(Place::local(local), self.span)
     }
 
+    /// A word constant: a composer word, a change word or a mask of one.
     fn int(value: i64) -> Operand {
+        Operand::Constant(Constant::Long(value))
+    }
+
+    /// A shift's count, an `Int` (D7 of `numeric-tower`).
+    fn count(value: i64) -> Operand {
         Operand::Constant(Constant::Int(value))
     }
 
@@ -363,7 +369,7 @@ impl<'a> Rewriter<'a> {
         if let Some(local) = self.bits[index] {
             return local;
         }
-        let local = self.temporary(Type::Int);
+        let local = self.temporary(Type::Long);
         self.bits[index] = Some(local);
         local
     }
@@ -421,7 +427,7 @@ impl<'a> Rewriter<'a> {
                 self.operation(
                     ComposerOperation::StartGroup { key },
                     vec![composer],
-                    vec![Type::Int],
+                    vec![Type::Long],
                     unit,
                     span,
                 );
@@ -433,7 +439,7 @@ impl<'a> Rewriter<'a> {
                 self.operation(
                     ComposerOperation::EndGroup,
                     vec![composer],
-                    vec![Type::Int],
+                    vec![Type::Long],
                     unit,
                     span,
                 );
@@ -468,7 +474,7 @@ impl<'a> Rewriter<'a> {
                 self.operation(
                     ComposerOperation::KeepValue(value_type.clone()),
                     vec![composer, operand],
-                    vec![Type::Int, value_type],
+                    vec![Type::Long, value_type],
                     place,
                     span,
                 );
@@ -503,7 +509,7 @@ impl<'a> Rewriter<'a> {
                 self.operation(
                     ComposerOperation::KeepShare(share_type),
                     vec![composer, Operand::Move(Place::local(borrow), span)],
-                    vec![Type::Int, reference],
+                    vec![Type::Long, reference],
                     unit,
                     span,
                 );
@@ -701,11 +707,11 @@ impl<'a> Rewriter<'a> {
                 let wrapped = self.start_call_site_group(span);
                 let words = self.change_words(&arguments, span);
                 arguments.push(self.composer());
-                parameters.push(Type::Int);
+                parameters.push(Type::Long);
                 parameter_kinds.push(ParameterKind::Plain);
                 for word in words {
                     arguments.push(word);
-                    parameters.push(Type::Int);
+                    parameters.push(Type::Long);
                     parameter_kinds.push(ParameterKind::Plain);
                 }
                 if let Some(local) = destination.as_local() {
@@ -776,7 +782,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::StartGroup { key },
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -790,7 +796,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::EndGroup,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -826,13 +832,13 @@ impl<'a> Rewriter<'a> {
                 operands.push(Self::int(constant));
                 continue;
             }
-            let word = self.temporary(Type::Int);
+            let word = self.temporary(Type::Long);
             self.assign(word, Rvalue::Use(Self::int(constant)), span);
             for (bits, shift) in forwarded {
-                let part = self.temporary(Type::Int);
+                let part = self.temporary(Type::Long);
                 self.assign(
                     part,
-                    Rvalue::Bits(BitOperator::ShiftLeft, self.copy(bits), Self::int(shift)),
+                    Rvalue::Bits(BitOperator::ShiftLeft, self.copy(bits), Self::count(shift)),
                     span,
                 );
                 self.assign(
@@ -910,7 +916,7 @@ impl<'a> Rewriter<'a> {
             self.operation(
                 ComposerOperation::Changed(key_type.clone()),
                 vec![composer, key],
-                vec![Type::Int, key_type],
+                vec![Type::Long, key_type],
                 Place::local(result),
                 span,
             );
@@ -955,7 +961,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::BeginRemember,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -987,7 +993,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::SetSlot(value_type.clone()),
             vec![composer, operand],
-            vec![Type::Int, value_type],
+            vec![Type::Long, value_type],
             stored,
             span,
         );
@@ -996,7 +1002,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::EndRemember,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -1028,14 +1034,14 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::StartMovableGroup { key },
             vec![composer, value],
-            vec![Type::Int, Type::Int],
+            vec![Type::Long, Type::Int],
             unit.clone(),
             span,
         );
         let words = self.change_words(&[], span);
         let mut call_arguments = vec![self.composer()];
         call_arguments.extend(words);
-        let call_parameters = vec![Type::Int; call_arguments.len()];
+        let call_parameters = vec![Type::Long; call_arguments.len()];
         let calling = self.current;
         self.call(
             Callee::Value(Place::local(content), span),
@@ -1054,7 +1060,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::EndGroup,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -1167,7 +1173,7 @@ impl<'a> Rewriter<'a> {
             self.operation(
                 ComposerOperation::StartGroup { key },
                 vec![composer],
-                vec![Type::Int],
+                vec![Type::Long],
                 unit.clone(),
                 self.span,
             );
@@ -1177,7 +1183,7 @@ impl<'a> Rewriter<'a> {
             self.operation(
                 ComposerOperation::EndGroup,
                 vec![composer],
-                vec![Type::Int],
+                vec![Type::Long],
                 unit,
                 self.span,
             );
@@ -1198,7 +1204,7 @@ impl<'a> Rewriter<'a> {
             let word = self.changed[word];
             self.assign(
                 bits,
-                Rvalue::Bits(BitOperator::ShiftRight, self.copy(word), Self::int(shift)),
+                Rvalue::Bits(BitOperator::ShiftRight, self.copy(word), Self::count(shift)),
                 self.span,
             );
             self.assign(
@@ -1221,12 +1227,12 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::StartRestartGroup { key },
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit.clone(),
             span,
         );
         // `KEEP_CHANGED` is or-ed into `dirty` for each argument that changed.
-        let dirty = self.temporary(Type::Int);
+        let dirty = self.temporary(Type::Long);
         self.assign(dirty, Rvalue::Use(Self::int(0)), span);
         for index in 0..self.declared {
             self.keep_parameter(index, dirty);
@@ -1241,7 +1247,7 @@ impl<'a> Rewriter<'a> {
         let check = self.new_block();
         let ask = self.new_block();
         let skip = self.new_block();
-        let force = self.temporary(Type::Int);
+        let force = self.temporary(Type::Long);
         self.assign(
             force,
             Rvalue::Bits(
@@ -1260,7 +1266,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::Skipping,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             Place::local(skipping),
             span,
         );
@@ -1270,7 +1276,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::SkipToGroupEnd,
             vec![composer],
-            vec![Type::Int],
+            vec![Type::Long],
             unit,
             span,
         );
@@ -1292,10 +1298,10 @@ impl<'a> Rewriter<'a> {
         let bits = self.parameter_bits(index);
         let (word, shift) = bit_position(index);
         let word = self.changed[word];
-        let passed = self.temporary(Type::Int);
+        let passed = self.temporary(Type::Long);
         self.assign(
             passed,
-            Rvalue::Bits(BitOperator::ShiftRight, self.copy(word), Self::int(shift)),
+            Rvalue::Bits(BitOperator::ShiftRight, self.copy(word), Self::count(shift)),
             span,
         );
         self.assign(
@@ -1303,7 +1309,7 @@ impl<'a> Rewriter<'a> {
             Rvalue::Bits(BitOperator::And, self.copy(passed), Self::int(3)),
             span,
         );
-        let result = self.temporary(Type::Int);
+        let result = self.temporary(Type::Long);
         let composer = self.composer();
         self.operation(
             ComposerOperation::Keep(ty.clone()),
@@ -1312,7 +1318,7 @@ impl<'a> Rewriter<'a> {
                 self.copy(LocalId((index + 1) as u32)),
                 self.copy(passed),
             ],
-            vec![Type::Int, ty, Type::Int],
+            vec![Type::Long, ty, Type::Long],
             Place::local(result),
             span,
         );
@@ -1355,7 +1361,7 @@ impl<'a> Rewriter<'a> {
         self.operation(
             ComposerOperation::EndRestartGroup,
             vec![composer, Operand::Move(Place::local(function), span)],
-            vec![Type::Int, word_function()],
+            vec![Type::Long, word_function()],
             unit,
             span,
         );

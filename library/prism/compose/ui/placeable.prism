@@ -4,7 +4,7 @@ package prism.compose.ui
 // A measured child or rest of a chain, of its measured size, which the policy or step that
 // measured it places in its placement block. Compose's `Placeable`.
 public struct Placeable : Copy {
-    internal val node: Int
+    internal val node: Long
     internal val element: Int
     val width: Int
     val height: Int
@@ -12,7 +12,7 @@ public struct Placeable : Copy {
 
 // The receiver of a placement block, which gives it `place`. Compose's `PlacementScope`.
 public struct PlacementScope : Copy {
-    internal val node: Int
+    internal val node: Long
     internal val element: Int
 }
 
@@ -43,9 +43,9 @@ public fun Placeable.placeRelative(x: Int, y: Int): Unit = prism_ui_place(
 // Places a child of `parent` (`childElement` 0) at `(x, y)` from its content's top-left corner,
 // or the rest of the chain after the step at `parentElement` from the step's.
 internal external fun prism_ui_place(
-    parent: Int,
+    parent: Long,
     parentElement: Int,
-    child: Int,
+    child: Long,
     childElement: Int,
     x: Int,
     y: Int,

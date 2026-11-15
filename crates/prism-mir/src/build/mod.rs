@@ -165,7 +165,7 @@ fn lower_function(
         // `library-state`).
         if file.tracked.contains(&function.path) {
             let location = builder.add_argument(
-                Type::Int,
+                Type::Long,
                 Some(CALLER_LOCATION.to_string()),
                 None,
                 function.span,
@@ -587,7 +587,9 @@ impl<'a> Builder<'a> {
                 .map(|record| Statement {
                     kind: StatementKind::assign(
                         Place::local(*record),
-                        Rvalue::Use(crate::mir::Operand::Constant(crate::mir::Constant::Int(-1))),
+                        Rvalue::Use(crate::mir::Operand::Constant(crate::mir::Constant::Long(
+                            -1,
+                        ))),
                     ),
                     span,
                 })

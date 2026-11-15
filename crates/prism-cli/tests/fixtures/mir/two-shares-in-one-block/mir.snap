@@ -1,8 +1,8 @@
 module main
-fun main::Todo(_1: Int, _2: Int): Rc<Todo> @2:1
+fun main::Todo(_1: Int, _2: Long): Rc<Todo> @2:1
   local _0: Rc<Todo> (return)
   local _1 id: Int (argument)
-  local _2 #location: Int (argument)
+  local _2 #location: Long (argument)
   local _3 this: Rc<Todo> (user)
   bb0:
     storage_live _3 @2:7

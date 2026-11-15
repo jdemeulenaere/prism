@@ -77,4 +77,4 @@ internal fun MeasureScope.measureBox(
 }
 
 // A box's, row's or column's alignment, as its node holds it.
-private external fun prism_ui_alignment(node: Int): Alignment
+private external fun prism_ui_alignment(node: Long): Alignment

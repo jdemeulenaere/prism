@@ -439,7 +439,7 @@ impl Validator<'_> {
     /// reads (D8 of `mutable-fields-through-references`).
     fn access_record(&mut self, record: crate::LocalId, at: &str) {
         let found = self.place_type(&Place::local(record), at);
-        self.expect(found, &Type::Int, &format!("{} access record", at));
+        self.expect(found, &Type::Long, &format!("{} access record", at));
     }
 
     fn expect(&mut self, found: Option<Type>, expected: &Type, what: &str) {
@@ -545,7 +545,7 @@ impl Validator<'_> {
                     self.report(format!("{} reads a slot in MIR that is not composed", at));
                 }
                 let found = self.operand_type(composer, &at);
-                self.expect(found, &Type::Int, &format!("{} composer", at));
+                self.expect(found, &Type::Long, &format!("{} composer", at));
                 // A value that is not `Copy` is lent from its slot (D6 of `owned-state`).
                 let destination = self.place_type(destination, &at).map(|ty| match ty {
                     Type::Reference { inner, .. } if inner.as_ref() == slot_type => *inner,
@@ -555,7 +555,7 @@ impl Validator<'_> {
             }
             TerminatorKind::SwitchInt { value, .. } => {
                 if let Some(ty) = self.operand_type(value, &at) {
-                    if ty != Type::Bool && ty != Type::Int {
+                    if !matches!(ty, Type::Bool | Type::Int | Type::Long) {
                         self.report(format!("{} switches on a {}", at, ty));
                     }
                 }
@@ -598,7 +598,10 @@ impl Validator<'_> {
                                 params,
                                 ..
                             }) if parameters.len() > params.len() => {
-                                if parameters[params.len()..].iter().any(|ty| *ty != Type::Int) {
+                                if parameters[params.len()..]
+                                    .iter()
+                                    .any(|ty| *ty != Type::Long)
+                                {
                                     self.report(format!(
                                         "{} passes a composable function value other than Int words",
                                         at
@@ -1217,7 +1220,7 @@ impl Validator<'_> {
                             if *is_compose
                                 && self.file.phase == MirPhase::Composed
                                 && arguments.len() > params.len()
-                                && arguments[params.len()..].iter().all(|ty| *ty == Type::Int)
+                                && arguments[params.len()..].iter().all(|ty| *ty == Type::Long)
                             {
                                 arguments.truncate(params.len());
                             }
@@ -1968,7 +1971,7 @@ mod tests {
         assert_reports(&file, "a region marker outside a composable body");
     }
 
-    /// A composed body by hand: `compose fun f($composer: Int, $changed: Int)` that starts a
+    /// A composed body by hand: `compose fun f($composer: Long, $changed: Long)` that starts a
     /// group, builds a word with `Rvalue::Bits`, reads a remembered `Int` into `_3`, ends its
     /// group and returns.
     fn composed_file() -> MirFile {
@@ -1979,10 +1982,10 @@ mod tests {
         body.is_compose = true;
         let mut locals = prism_typed_tree::Arena::new();
         locals.alloc(local(Type::Unit, LocalKind::Return, None));
-        locals.alloc(local(Type::Int, LocalKind::Argument, Some("$composer")));
-        locals.alloc(local(Type::Int, LocalKind::Argument, Some("$changed")));
+        locals.alloc(local(Type::Long, LocalKind::Argument, Some("$composer")));
+        locals.alloc(local(Type::Long, LocalKind::Argument, Some("$changed")));
         locals.alloc(local(Type::Int, LocalKind::Temporary, None));
-        locals.alloc(local(Type::Int, LocalKind::Temporary, None));
+        locals.alloc(local(Type::Long, LocalKind::Temporary, None));
         body.locals = locals;
         body.argument_count = 2;
         let composer = || Operand::Copy(Place::local(LocalId(1)), prism_ast::Span::default());
@@ -1993,7 +1996,7 @@ mod tests {
         let call = |operation: ComposerOperation, arguments: Vec<Operand>, target: u32| {
             terminator(TerminatorKind::Call {
                 callee: Callee::Composer(operation),
-                parameters: vec![Type::Int; arguments.len()],
+                parameters: vec![Type::Long; arguments.len()],
                 parameter_kinds: vec![ParameterKind::Plain; arguments.len()],
                 arguments,
                 type_arguments: Vec::new(),
@@ -2016,7 +2019,7 @@ mod tests {
                 Rvalue::Bits(
                     BitOperator::Or,
                     Operand::Copy(Place::local(LocalId(2)), prism_ast::Span::default()),
-                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Long(1)),
                 ),
             ))],
             terminator: terminator(TerminatorKind::Remembered {
@@ -2049,9 +2052,9 @@ mod tests {
         let dump = file.dump();
         for expected in [
             "phase composed",
-            "compose composed fun main::f(_1: Int, _2: Int)",
+            "compose composed fun main::f(_1: Long, _2: Long)",
             "call composer start_group key 0x3f9a0c12d4e5b678 /* body main::f */(copy _1)",
-            "_4 = bits copy _2 | const 1",
+            "_4 = bits copy _2 | const 1L",
             "_3 = remembered<Int>(copy _1) -> [found: bb2, missing: bb2]",
             "call composer end_group(copy _1)",
         ] {

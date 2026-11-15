@@ -13,11 +13,11 @@ fun main::f(): Unit @3:1
   local _3: &mut Int (temporary)
   local _4: &mut Int (temporary)
   local _5: &mut Int (temporary)
-  local _6: Int (access record)
-  local _7: Int (access record)
+  local _6: Long (access record)
+  local _7: Long (access record)
   bb0:
-    _6 = const -1 @3:1
-    _7 = const -1 @3:1
+    _6 = const -1L @3:1
+    _7 = const -1L @3:1
     storage_live _1 @4:5
     _1 = const 1 @4:13
     storage_live _2 @5:5
@@ -33,7 +33,7 @@ fun main::f(): Unit @3:1
     _7 = access depth for _3 @6:6
     (*_3) = copy (*_3) + const 1 @6:6
     access end _6.._7 @6:5
-    _6 = const -1 @6:5
+    _6 = const -1L @6:5
     storage_dead _5 @6:5
     storage_dead _4 @6:5
     storage_dead _3 @6:5

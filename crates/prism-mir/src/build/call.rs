@@ -411,7 +411,7 @@ impl Builder<'_> {
         if let Callee::Function(path) | Callee::External(path) = &callee {
             if self.file.tracked.contains(path) {
                 arguments.push(Operand::Constant(Constant::CallerLocation));
-                parameters.push(Type::Int);
+                parameters.push(Type::Long);
                 parameter_kinds.push(ParameterKind::Plain);
             }
         }
@@ -421,7 +421,7 @@ impl Builder<'_> {
             (&callee, self.creation_site)
         {
             arguments.push(Operand::Copy(Place::local(site), span));
-            parameters.push(Type::Int);
+            parameters.push(Type::Long);
             parameter_kinds.push(ParameterKind::Plain);
         }
         for argument in &arguments {

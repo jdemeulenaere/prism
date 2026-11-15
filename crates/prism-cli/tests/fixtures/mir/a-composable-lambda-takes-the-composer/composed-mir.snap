@@ -1,10 +1,10 @@
 module main
 phase composed
-compose composed fun main::Column(_1: @Composable () -> Unit, _2: Int, _3: Int): Unit @2:1
+compose composed fun main::Column(_1: @Composable () -> Unit, _2: Long, _3: Long): Unit @2:1
   local _0: Unit (return)
   local _1 content: @Composable () -> Unit (argument)
-  local _2 $composer: Int (argument)
-  local _3 $changed: Int (argument)
+  local _2 $composer: Long (argument)
+  local _3 $changed: Long (argument)
   local _4: Unit (temporary)
   local _5: Unit (temporary)
   bb0:
@@ -18,21 +18,21 @@ compose composed fun main::Column(_1: @Composable () -> Unit, _2: Int, _3: Int):
     _5 = call composer end_group(copy _2) -> bb4 @2:1
   bb3:
     storage_live _4 @3:5
-    _4 = call compose _1(copy _2, const 0) -> bb1 @3:5
+    _4 = call compose _1(copy _2, const 0L) -> bb1 @3:5
   bb4:
     storage_dead _5 @2:1
     return @2:1
-compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @6:1
+compose composed skippable fun main::Screen(_1: Long, _2: Long): Unit @6:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3: @Composable () -> Unit (temporary)
   local _4: Unit (temporary)
   local _5: Unit (temporary)
-  local _6: Int (temporary)
-  local _7: Int (temporary)
+  local _6: Long (temporary)
+  local _7: Long (temporary)
   local _8: Boolean (temporary)
-  local _9: (Int) -> Unit (temporary)
+  local _9: (Long) -> Unit (temporary)
   bb0:
     storage_live _5 @6:1
     storage_live _6 @6:1
@@ -49,15 +49,15 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @6:1
     _9 = closure main::Screen#restart [] @6:1
     _5 = call composer end_restart_group(copy _1, move _9) -> bb10 @6:1
   bb3:
-    _6 = const 0 @6:1
-    _6 = bits copy _6 & const 4 @6:1
-    _7 = bits copy _2 & const 1 @6:1
+    _6 = const 0L @6:1
+    _6 = bits copy _6 & const 4L @6:1
+    _7 = bits copy _2 & const 1L @6:1
     switch copy _7 [0 -> bb5, otherwise -> bb4] @6:1
   bb4:
     storage_live _3 @7:12
     _3 = closure main::Screen#closure0 [] @7:12
     storage_live _4 @7:5
-    _4 = call compose main::Column(move _3, copy _1, const 0) -> bb1 @7:5
+    _4 = call compose main::Column(move _3, copy _1, const 0L) -> bb1 @7:5
   bb5:
     switch copy _6 [0 -> bb6, otherwise -> bb4] @6:1
   bb6:
@@ -75,10 +75,10 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @6:1
     storage_dead _6 @6:1
     storage_dead _5 @6:1
     return @6:1
-compose composed closure main::Screen#closure0(_1: Int, _2: Int): Unit @7:12 /* argument 0 of main::Column call 0 */
+compose composed closure main::Screen#closure0(_1: Long, _2: Long): Unit @7:12 /* argument 0 of main::Column call 0 */
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3: Unit (temporary)
   bb0:
     storage_live _3 @7:12
@@ -89,10 +89,10 @@ compose composed closure main::Screen#closure0(_1: Int, _2: Int): Unit @7:12 /* 
   bb2:
     storage_dead _3 @7:12
     return @7:12
-closure main::Screen#restart(_1: Int): Unit @6:1
+closure main::Screen#restart(_1: Long): Unit @6:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
+  local _1 $composer: Long (argument)
   bb0:
-    _0 = call compose main::Screen(copy _1, const 1) -> bb1 @6:1
+    _0 = call compose main::Screen(copy _1, const 1L) -> bb1 @6:1
   bb1:
     return @6:1

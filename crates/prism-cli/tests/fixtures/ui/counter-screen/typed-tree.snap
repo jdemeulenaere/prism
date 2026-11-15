@@ -23,7 +23,7 @@ import struct prism/compose/material3/button::ButtonDefaultsValues : Copy
   field 1 val MinWidth: Dp
   field 2 val MinHeight: Dp
 import struct prism/compose/runtime/observer::Observer
-  field 0 val word: Int
+  field 0 val word: Long
 import struct prism/compose/runtime/state::MutableState<T>
   field 0 val state: State<T>
 import struct prism/compose/runtime/state::State<T>
@@ -32,13 +32,13 @@ import struct prism/compose/runtime/state::State<T>
 import struct prism/compose/ui/alignment::Alignment : Copy
   field 0 val code: Int
 import struct prism/compose/ui/color::Color : Copy
-  field 0 val argb: Int
+  field 0 val argb: Long
 import struct prism/compose/ui/dp::Dp : Copy
   field 0 val value: Int
 import struct prism/compose/ui/dp::Dps : Copy
   field 0 val Unspecified: Dp
 import struct prism/compose/ui/handler_id::HandlerId : Copy
-  field 0 val word: Int
+  field 0 val word: Long
 import struct prism/compose/ui/modifier::Modifier : Copy
   field 0 val count: Int
   field 1 val first: ModifierElements

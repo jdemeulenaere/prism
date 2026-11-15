@@ -6,7 +6,7 @@ package prism.compose.runtime
 // `Copy` nor `Clone`, and dropping it disposes everything it holds. It owns the content it was
 // given, moved into it, and keeps borrowed what that content borrows while it is used.
 @Keeper
-public struct Composition { private val handle: Int }
+public struct Composition { private val handle: Long }
 
 // Disposes the composition: removes and releases every group, then its content.
 operator mut fun Composition.drop() {
@@ -35,16 +35,16 @@ public fun Composition.recompose(): Bool = prism_compose_recompose(handle)
 public fun Composition.dump(): String = prism_compose_dump(handle)
 
 // Starts a composition of composable content.
-private external fun prism_compose_start_composable(content: compose () -> Unit): Int
+private external fun prism_compose_start_composable(content: compose () -> Unit): Long
 
 // Replaces a composition's content by composable content.
-private external fun prism_compose_set_composable(composition: Int, content: compose () -> Unit)
+private external fun prism_compose_set_composable(composition: Long, content: compose () -> Unit)
 
 // Runs a pass over a composition's invalid scopes.
-private external fun prism_compose_recompose(composition: Int): Bool
+private external fun prism_compose_recompose(composition: Long): Bool
 
 // Disposes a composition.
-private external fun prism_compose_dispose(composition: Int)
+private external fun prism_compose_dispose(composition: Long)
 
 // A composition's dump.
-private external fun prism_compose_dump(composition: Int): String
+private external fun prism_compose_dump(composition: Long): String

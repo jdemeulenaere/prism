@@ -13,4 +13,4 @@ public compose fun SideEffect(effect: &() -> Unit): Unit = prism_compose_side_ef
 )
 
 // Queues a side effect of the current pass.
-private external fun prism_compose_side_effect(composer: Int, effect: &() -> Unit)
+private external fun prism_compose_side_effect(composer: Long, effect: &() -> Unit)

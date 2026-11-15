@@ -240,6 +240,13 @@ Recorded with groups 3 and 4, which landed as one commit: the rank table of D5 i
 - **A member module imports another.** `/prism/core/primitives` imports `/prism/core/conversions` for `Byte.toString()`'s `toInt()`, and library files that convert import it as they import `primitives`.
 - **Integer literals and overloads.** An integer literal expression is a deferred argument of an overloaded call (D4 of `overloads`): it accepts a candidate whose parameter is an integer type its value fits (any for an expression of several literals), a type parameter or a type an `Int` or `Long` is given to; among those that accept it, `Int` is preferred, then `Long` (`literal_preference`).
 
+### D18. As implemented: group 5
+
+- **More words than D11's table.** Besides its rows, the access records of field accesses (the result of `prism_rt_access_begin`, a 64-bit word, and its sentinel `-1`) and the creation site a constructor passes to `ObjectAllocate` are `Long`s in MIR: they are addresses or runtime words, which the flag day must not narrow. `Rvalue::Bits` on change words takes `Long` constants (`const 6L`), but its shift counts stay `Int`s, as every shift's count (D7).
+- **`key(value)`'s data key** is the `Int` value, sign-extended by the backend where it starts the movable group, so the transform passes it at its own type and `key` keeps `Int`, as D11 says.
+- **The protocol's word slots.** `rememberInt` and `changedInt` convert with `toLong()` and `toInt()` around the externals, whose word values are `Long`s; `/prism/composer` imports `/prism/core/conversions` for them.
+- **Old scenarios are read, not rewritten.** About twenty requirements of `compose`, and a few of `mir` and `typed-tree`, annotate a composer or a scope as `Int` in their WHEN (`fun Child(k: Int)`). Rather than a MODIFIED block for each, the `compose` delta adds "Scenarios Written Before the Words Were Long", as `standard-library` has "Scenarios Written Before the Library Was Split": the fixtures say `Long`, and the archive can rewrite the texts when it merges. Counted: 22 fixture sources changed, 12 `composed-mir.snap`, 14 `mir.snap`, 1 `elaborated-mir.snap`, 1 `instances-mir.snap`, 2 `typed-tree.snap` and 1 `layout.snap` re-blessed, every changed line an `Int` word becoming a `Long` or a column moved by one.
+
 ## Risks / Trade-offs
 
 - [A program that relied on 64 bits now wraps silently] → the fixtures that print a value over 2^31 are listed (20 `stdout.snap` files, 9 expected to change), `recursive-calls` (20 factorial) and the million-adds sum move to `Long`, and group 6 reads every blessed diff. Benchmarks under `tests/benchmarks/` whose sums pass 2^31 get `Long` accumulators.

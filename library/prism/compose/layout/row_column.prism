@@ -141,4 +141,4 @@ private struct LineProperties : Copy {
 }
 
 // A row's or column's arrangement and alignment, as its node holds them.
-private external fun prism_ui_line_properties(node: Int): LineProperties
+private external fun prism_ui_line_properties(node: Long): LineProperties

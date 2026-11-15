@@ -302,7 +302,7 @@ impl Builder<'_> {
             },
             span,
         );
-        let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(-1)));
+        let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Long(-1)));
         self.assign(Place::local(record), none, span);
     }
 

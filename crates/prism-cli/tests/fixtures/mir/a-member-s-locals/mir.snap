@@ -1,9 +1,9 @@
 module main
-fun main::Todo(_1: Int, _2: String, _3: Int): Rc<Todo> @2:1
+fun main::Todo(_1: Int, _2: String, _3: Long): Rc<Todo> @2:1
   local _0: Rc<Todo> (return)
   local _1 id: Int (argument)
   local _2 title: String (argument)
-  local _3 #location: Int (argument)
+  local _3 #location: Long (argument)
   local _4 this: Rc<Todo> (user)
   local _5: String? (temporary)
   bb0:

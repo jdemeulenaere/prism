@@ -236,7 +236,7 @@ impl Builder<'_> {
     /// A new record local, `-1` from the body's entry and without storage markers.
     pub(super) fn new_record_local(&mut self, span: Span) -> LocalId {
         let local = self.add_local(LocalDeclaration {
-            ty: Type::Int,
+            ty: Type::Long,
             kind: LocalKind::AccessRecord,
             mutable: false,
             name: None,
@@ -262,7 +262,7 @@ impl Builder<'_> {
             span,
         );
         if !handed_over {
-            let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(-1)));
+            let none = Rvalue::Use(Operand::Constant(crate::mir::Constant::Long(-1)));
             self.assign(Place::local(access.start), none, span);
         }
     }

@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Child(k: Int, parent: Int) {
+fun Child(k: Long, parent: Long) {
     startRestartGroup(k, 2)
     val first = changedInt(k, 0, 1)
     println("child")
@@ -14,7 +14,7 @@ fun Child(k: Int, parent: Int) {
     endRestartGroup(k) { c -> Child(c, parent) }
 }
 
-fun Parent(k: Int) {
+fun Parent(k: Long) {
     startRestartGroup(k, 1)
     println("parent")
     Child(k, currentScope(k))

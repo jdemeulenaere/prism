@@ -4,14 +4,14 @@ fun main::sum(_1: &Bag): Int @7:1
   local _1 b: &Bag (argument)
   local _2 total: Int (user, var)
   local _3: &List<Int> (temporary)
-  local _4: Int (access record)
+  local _4: Long (access record)
   local _5: Int (temporary)
   local _6: Int (temporary)
   local _7: Boolean (temporary)
   local _8: &List<Int> (temporary)
   local _9 x: &Int (user)
   bb0:
-    _4 = const -1 @7:1
+    _4 = const -1L @7:1
     storage_live _2 @8:5
     _2 = const 0 @8:17
     storage_live _3 @9:5
@@ -37,7 +37,7 @@ fun main::sum(_1: &Bag): Int @7:1
     storage_dead _6 @9:5
     storage_dead _5 @9:5
     access end _4 @9:5
-    _4 = const -1 @9:5
+    _4 = const -1L @9:5
     storage_dead _3 @9:5
     _0 = copy _2 @10:12
     storage_dead _2 @10:5

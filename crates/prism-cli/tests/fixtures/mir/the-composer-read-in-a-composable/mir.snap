@@ -1,7 +1,7 @@
 module main
-compose fun main::C(): Int @4:1
-  local _0: Int (return)
+compose fun main::C(): Long @4:1
+  local _0: Long (return)
   bb0:
-    _0 = call compose builtin currentComposer() -> bb1 @4:24
+    _0 = call compose builtin currentComposer() -> bb1 @4:25
   bb1:
     return @4:1

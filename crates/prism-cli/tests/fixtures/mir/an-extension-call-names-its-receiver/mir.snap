@@ -6,11 +6,11 @@ fun app/main::f(_1: Team, _2: String): Int @5:1
   local _3 c: &String (user)
   local _4: &String (temporary)
   local _5: &Team (temporary)
-  local _6: Int (access record)
-  local _7: Int (access record)
+  local _6: Long (access record)
+  local _7: Long (access record)
   bb0:
-    _6 = const -1 @5:1
-    _7 = const -1 @5:1
+    _6 = const -1L @5:1
+    _7 = const -1L @5:1
     storage_live _3 @6:5
     storage_live _4 @6:23
     _4 = &_2 (written) @6:23
@@ -24,7 +24,7 @@ fun app/main::f(_1: Team, _2: String): Int @5:1
     storage_dead _4 @6:5
     _0 = const 1 @7:12
     access end _6.._7 @7:5
-    _6 = const -1 @7:5
+    _6 = const -1L @7:5
     storage_dead _3 @7:5
     drop _2 -> bb2 @5:1
   bb2:

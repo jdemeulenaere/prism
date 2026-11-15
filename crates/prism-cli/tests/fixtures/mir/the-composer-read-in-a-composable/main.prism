@@ -1,4 +1,4 @@
 // expect: ok
 import /prism/compose/runtime/current_composer
 
-compose fun C(): Int = currentComposer()
+compose fun C(): Long = currentComposer()

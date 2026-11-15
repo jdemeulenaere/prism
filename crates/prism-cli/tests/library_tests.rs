@@ -583,7 +583,7 @@ fn signatures_of_the_compose_module() {
         "public fun Composition.dump(): String",
         "public intrinsic compose fun <T> remember(calculation: () -> T): T",
         "public intrinsic compose fun key(value: Int, content: @Composable () -> Unit): Unit",
-        "public intrinsic compose fun currentComposer(): Int",
+        "public intrinsic compose fun currentComposer(): Long",
         "public compose fun currentRecomposeScope(): RecomposeScope",
         "public fun RecomposeScope.invalidate(): Unit",
         // standard-library: "Signatures of the state library" (`library-state`).
@@ -593,7 +593,7 @@ fn signatures_of_the_compose_module() {
         "@TrackCaller public fun <T> MutableState<T>.update(transform: (&T) -> T): Unit",
         "@TrackCaller public fun <T> mutableStateListOf(vararg elements: T): SnapshotStateList<T>",
         "public compose fun SideEffect(effect: &() -> Unit): Unit",
-        "public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit",
+        "public intrinsic fun <T> keepForReaders(value: T, record: Long): Unit",
     ] {
         assert!(
             texts.contains(expected),
@@ -643,9 +643,9 @@ fn signatures_of_the_compose_module() {
     assert_eq!(
         structs,
         [
-            "@Keeper Composition [\"handle: Int\"] [Private]",
+            "@Keeper Composition [\"handle: Long\"] [Private]",
             "MutableState @Embedded(0) [\"state: State<T>\"] [Private]",
-            "RecomposeScope [\"word: Int\"] [Private]",
+            "RecomposeScope [\"word: Long\"] [Private]",
             "SnapshotStateList [\"items: List<T>\", \"length: Int\", \"observer: Observer\"] [Private, Private, Private]",
             "State [\"stored: Rc<T>\", \"observer: Observer\"] [Private, Private]",
         ]
@@ -823,7 +823,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         "struct prism/compose/ui/measurable::Measurable",
         size_of::<MeasurableMirror>(),
         &[
-            ("node", "Int", offset_of!(MeasurableMirror, node)),
+            ("node", "Long", offset_of!(MeasurableMirror, node)),
             ("element", "Int", offset_of!(MeasurableMirror, element)),
         ],
     );
@@ -831,7 +831,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         "struct prism/compose/ui/measure_scope::MeasureScope",
         size_of::<MeasureScopeMirror>(),
         &[
-            ("node", "Int", offset_of!(MeasureScopeMirror, node)),
+            ("node", "Long", offset_of!(MeasureScopeMirror, node)),
             ("element", "Int", offset_of!(MeasureScopeMirror, element)),
         ],
     );
@@ -839,7 +839,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         "struct prism/compose/ui/placeable::Placeable",
         size_of::<PlaceableMirror>(),
         &[
-            ("node", "Int", offset_of!(PlaceableMirror, node)),
+            ("node", "Long", offset_of!(PlaceableMirror, node)),
             ("element", "Int", offset_of!(PlaceableMirror, element)),
             ("width", "Int", offset_of!(PlaceableMirror, width)),
             ("height", "Int", offset_of!(PlaceableMirror, height)),
@@ -851,7 +851,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         &[
             ("width", "Int", offset_of!(MeasureResultMirror, width)),
             ("height", "Int", offset_of!(MeasureResultMirror, height)),
-            ("node", "Int", offset_of!(MeasureResultMirror, node)),
+            ("node", "Long", offset_of!(MeasureResultMirror, node)),
             ("element", "Int", offset_of!(MeasureResultMirror, element)),
         ],
     );

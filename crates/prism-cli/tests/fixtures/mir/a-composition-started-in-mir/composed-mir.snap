@@ -1,14 +1,14 @@
 module main
 phase composed
-compose composed skippable fun main::Hello(_1: Int, _2: Int): Unit @4:1
+compose composed skippable fun main::Hello(_1: Long, _2: Long): Unit @4:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3: Unit (temporary)
-  local _4: Int (temporary)
-  local _5: Int (temporary)
+  local _4: Long (temporary)
+  local _5: Long (temporary)
   local _6: Boolean (temporary)
-  local _7: (Int) -> Unit (temporary)
+  local _7: (Long) -> Unit (temporary)
   bb0:
     storage_live _3 @4:1
     storage_live _4 @4:1
@@ -20,9 +20,9 @@ compose composed skippable fun main::Hello(_1: Int, _2: Int): Unit @4:1
     _7 = closure main::Hello#restart [] @4:1
     _3 = call composer end_restart_group(copy _1, move _7) -> bb9 @4:1
   bb2:
-    _4 = const 0 @4:1
-    _4 = bits copy _4 & const 4 @4:1
-    _5 = bits copy _2 & const 1 @4:1
+    _4 = const 0L @4:1
+    _4 = bits copy _4 & const 4L @4:1
+    _5 = bits copy _2 & const 1L @4:1
     switch copy _5 [0 -> bb4, otherwise -> bb3] @4:1
   bb3:
     _0 = const () @4:21
@@ -60,10 +60,10 @@ fun main::main(): Unit @6:1
   bb2:
     storage_dead _1 @8:1
     return @6:1
-compose composed closure main::main#closure0(_1: Int, _2: Int): Unit @7:25 /* argument 0 of prism/compose/runtime/composition::composition call 0 */
+compose composed closure main::main#closure0(_1: Long, _2: Long): Unit @7:25 /* argument 0 of prism/compose/runtime/composition::composition call 0 */
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3: Unit (temporary)
   local _4: Unit (temporary)
   bb0:
@@ -75,14 +75,14 @@ compose composed closure main::main#closure0(_1: Int, _2: Int): Unit @7:25 /* ar
     _4 = call composer end_group(copy _1) -> bb3 @7:25
   bb2:
     storage_live _3 @7:27
-    _3 = call compose main::Hello(copy _1, const 0) -> bb1 @7:27
+    _3 = call compose main::Hello(copy _1, const 0L) -> bb1 @7:27
   bb3:
     storage_dead _4 @7:25
     return @7:25
-closure main::Hello#restart(_1: Int): Unit @4:1
+closure main::Hello#restart(_1: Long): Unit @4:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
+  local _1 $composer: Long (argument)
   bb0:
-    _0 = call compose main::Hello(copy _1, const 1) -> bb1 @4:1
+    _0 = call compose main::Hello(copy _1, const 1L) -> bb1 @4:1
   bb1:
     return @4:1

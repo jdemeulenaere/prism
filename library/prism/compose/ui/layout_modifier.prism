@@ -175,7 +175,7 @@ internal fun MeasureScope.measureElement(
 // A step's `layout(width, height) { rest.place(x, y) }` in one call: gives the chain from the
 // step at `element` of `node` its size and places the rest of the chain at `(x, y)`.
 private external fun prism_ui_layout_rest(
-    node: Int,
+    node: Long,
     element: Int,
     width: Int,
     height: Int,
@@ -186,4 +186,4 @@ private external fun prism_ui_layout_rest(
 // Registers a `Modifier.layout`'s step and gives its id; it moves nothing.
 private external fun prism_ui_register_layout_modifier(
     measure: &(MeasureScope.(Measurable, Constraints) -> MeasureResult),
-): Int
+): Long

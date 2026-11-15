@@ -3,4 +3,4 @@ package prism.compose.runtime
 
 // The composer of the composable body running this call: the word the composer protocol of
 // `/prism/composer` takes. Compose's `currentComposer`. It adds no group.
-public intrinsic compose fun currentComposer(): Int
+public intrinsic compose fun currentComposer(): Long

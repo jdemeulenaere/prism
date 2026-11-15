@@ -6,7 +6,7 @@ package prism.compose.runtime
 // The record through which the compose runtime observes a state or a state list: the scopes
 // that read it since its last write. Dropping it releases the record, invalidating the
 // readers that still show it.
-internal struct Observer { val word: Int }
+internal struct Observer { val word: Long }
 
 operator mut fun Observer.drop() {
     prism_compose_observable_release(word)
@@ -16,19 +16,19 @@ operator mut fun Observer.drop() {
 // read the observation record `record` since its last write has ended its next pass, or is
 // disposed, and then drops it; with no such reader it drops it at once. The state library calls
 // it before replacing a value that composables may still point at.
-public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit
+public intrinsic fun <T> keepForReaders(value: T, record: Long): Unit
 
 // Creates an observation record without readers.
-internal external fun prism_compose_observable_create(): Int
+internal external fun prism_compose_observable_create(): Long
 
 // Registers the current scope of the running pass as a reader of a record.
-internal external fun prism_compose_observable_read(record: Int)
+internal external fun prism_compose_observable_read(record: Long)
 
 // Invalidates the readers of a record and forgets them.
-internal external fun prism_compose_observable_write(record: Int)
+internal external fun prism_compose_observable_write(record: Long)
 
 // Releases a record, its state dropped.
-internal external fun prism_compose_observable_release(record: Int)
+internal external fun prism_compose_observable_release(record: Long)
 
 // Ends the program with `state written during composition` at the caller's call during a pass.
 @TrackCaller

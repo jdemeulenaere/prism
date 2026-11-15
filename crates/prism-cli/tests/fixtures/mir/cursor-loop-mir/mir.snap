@@ -12,9 +12,9 @@ fun main::Bag.hasNext(_1: &Bag, _2: &Int): Boolean @6:1
   local _3: Int (temporary)
   local _4: Int (temporary)
   local _5: &List<Item> (temporary)
-  local _6: Int (access record)
+  local _6: Long (access record)
   bb0:
-    _6 = const -1 @6:1
+    _6 = const -1L @6:1
     storage_live _3 @6:48
     _3 = copy (*_2) @6:48
     storage_live _4 @6:57
@@ -24,7 +24,7 @@ fun main::Bag.hasNext(_1: &Bag, _2: &Int): Boolean @6:1
     _4 = call builtin size<main::Item>(move _5) -> bb1 @6:57
   bb1:
     access end _6 @6:57
-    _6 = const -1 @6:57
+    _6 = const -1L @6:57
     storage_dead _5 @6:57
     _0 = move _3 < move _4 @6:48
     storage_dead _4 @6:48
@@ -37,9 +37,9 @@ fun main::Bag.next(_1: &Bag, _2: &mut Int): &Item @7:1
   local _3 i: Int (user)
   local _4: Int (temporary)
   local _5: Int (temporary)
-  local _6: Int (access record)
+  local _6: Long (access record)
   bb0:
-    _6 = const -1 @7:1
+    _6 = const -1L @7:1
     storage_live _3 @8:5
     _3 = copy (*_2) @8:18
     storage_live _4 @9:15
@@ -66,15 +66,15 @@ fun main::f(_1: &Bag): Unit @13:1
   local _8 item: &Item (user)
   local _9: &Bag (temporary)
   local _10: &mut Int (temporary)
-  local _11: Int (access record)
-  local _12: Int (access record)
+  local _11: Long (access record)
+  local _12: Long (access record)
   local _13: Boolean (temporary)
   local _14: &String (temporary)
   local _15: String (temporary)
   local _16: &String (temporary)
   bb0:
-    _11 = const -1 @13:1
-    _12 = const -1 @13:1
+    _11 = const -1L @13:1
+    _12 = const -1L @13:1
     storage_live _2 @14:5
     _2 = &(*_1) (iteration) @14:18
     storage_live _3 @14:5
@@ -129,7 +129,7 @@ fun main::f(_1: &Bag): Unit @13:1
   bb8:
     storage_dead _13 @15:13
     access end _11.._12 @15:31
-    _11 = const -1 @15:31
+    _11 = const -1L @15:31
     storage_dead _10 @15:31
     storage_dead _9 @15:31
     storage_dead _8 @15:31
@@ -137,7 +137,7 @@ fun main::f(_1: &Bag): Unit @13:1
   bb9:
     storage_dead _13 @15:13
     access end _11.._12 @16:5
-    _11 = const -1 @16:5
+    _11 = const -1L @16:5
     storage_dead _10 @16:5
     storage_dead _9 @16:5
     storage_dead _8 @16:5

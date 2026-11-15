@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Label(k: Int, n: Int) {
+fun Label(k: Long, n: Int) {
     startRestartGroup(k, 10)
     if (changedInt(k, 0, n) || !skipping(k)) {
         println("label $n")

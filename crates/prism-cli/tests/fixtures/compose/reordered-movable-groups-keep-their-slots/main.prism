@@ -3,8 +3,8 @@
 import /prism/composer
 import /prism/core
 
-fun Item(k: Int, id: Int) {
-    startMovableGroup(k, 1, id)
+fun Item(k: Long, id: Int) {
+    startMovableGroup(k, 1, id.toLong())
     val n = rememberInt(k, 0) {
         println("computed $id")
         id * 10
@@ -12,7 +12,7 @@ fun Item(k: Int, id: Int) {
     endGroup(k)
 }
 
-fun Items(k: Int, order: Int) {
+fun Items(k: Long, order: Int) {
     if (order == 0) {
         Item(k, 1)
         Item(k, 2)

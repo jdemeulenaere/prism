@@ -2437,7 +2437,13 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             Operation::StartMovableGroup { key: group } => {
                 let composer = word(self, 0)?;
                 let key = key(self, group);
+                // `key(value)`'s `Int` is sign-extended to the data key (D11 of `numeric-tower`).
                 let data = word(self, 1)?;
+                let data = if self.builder.func.dfg.value_type(data) == types::I64 {
+                    data
+                } else {
+                    self.builder.ins().sextend(types::I64, data)
+                };
                 self.call_runtime("prism_compose_start_movable_group", &[composer, key, data])?;
             }
             Operation::EndGroup => {

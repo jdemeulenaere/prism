@@ -6,4 +6,4 @@ package prism.compose.ui
 // function value that outlives it. `Copy`, no program constructs one, and two ids are equal
 // when they name one registration: a group that registers the same function value again at
 // the same position keeps its handle.
-public struct HandlerId : Copy { internal val word: Int }
+public struct HandlerId : Copy { internal val word: Long }

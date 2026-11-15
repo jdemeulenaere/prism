@@ -7,7 +7,7 @@ import /prism/core
 // environment holds a share: the object is listed after the composition and the allocations.
 struct Model { val name: String }
 
-fun Greeting(k: Int, model: Rc<Model>) {
+fun Greeting(k: Long, model: Rc<Model>) {
     startRestartGroup(k, 3)
     println("hello " + model.name)
     endRestartGroup(k) { c -> Greeting(c, model.clone()) }

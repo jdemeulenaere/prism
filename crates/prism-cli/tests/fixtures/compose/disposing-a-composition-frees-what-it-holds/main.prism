@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Greeting(k: Int, name: String) {
+fun Greeting(k: Long, name: String) {
     startRestartGroup(k, 3)
     println("hello " + name)
     endRestartGroup(k) { c -> Greeting(c, name.clone()) }

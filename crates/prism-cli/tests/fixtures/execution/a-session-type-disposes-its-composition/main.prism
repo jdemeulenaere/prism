@@ -5,7 +5,7 @@ import /prism/collections/list_of
 import /prism/composer
 
 
-struct Session : Clone { val id: Int }
+struct Session : Clone { val id: Long }
 fun open(): Session = Session(startComposition { k -> })
 operator mut fun Session.drop() { disposeComposition(id) }
 operator fun Session.clone(): Session = open()

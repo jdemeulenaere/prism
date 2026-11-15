@@ -9,7 +9,7 @@ import measure_scope
 import modifier
 
 // A node of the UI tree: one word naming a node of the UI runtime, `Copy`.
-internal struct NodeId : Copy { internal val word: Int }
+internal struct NodeId : Copy { internal val word: Long }
 
 // A node group of `kind`: `update` receives its node on every pass, then `content` composes
 // its children. It starts no group but its node group, whose key is Compose's node key, 125:
@@ -53,27 +53,27 @@ internal val textFieldKind: Int = 6
 internal val layoutKind: Int = 7
 
 // Sets the text of a text node, or the value of a text field.
-internal external fun prism_ui_set_text(node: Int, text: &String): Unit
+internal external fun prism_ui_set_text(node: Long, text: &String): Unit
 
 // Sets a node's text colour (an `argb` word) and font size, either unspecified.
-internal external fun prism_ui_set_text_style(node: Int, color: Int, fontSize: Int): Unit
+internal external fun prism_ui_set_text_style(node: Long, color: Long, fontSize: Int): Unit
 
 // Sets a node's modifier chain.
-internal external fun prism_ui_set_modifier(node: Int, modifier: &Modifier): Unit
+internal external fun prism_ui_set_modifier(node: Long, modifier: &Modifier): Unit
 
 // Sets a row's or column's arrangement: its code and spacing.
-internal external fun prism_ui_set_arrangement(node: Int, code: Int, space: Int): Unit
+internal external fun prism_ui_set_arrangement(node: Long, code: Int, space: Int): Unit
 
 // Sets a box's content alignment, or the cross-axis alignment of a row or column.
-internal external fun prism_ui_set_alignment(node: Int, code: Int): Unit
+internal external fun prism_ui_set_alignment(node: Long, code: Int): Unit
 
 // Registers a layout's measure policy and gives its id; it moves nothing.
 private external fun prism_ui_register_measure_policy(
     policy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
-): Int
+): Long
 
 // Gives a layout node its measure policy.
-private external fun prism_ui_set_measure_policy(node: Int, policy: Int): Unit
+private external fun prism_ui_set_measure_policy(node: Long, policy: Long): Unit
 
 // A node group of `kind` whose content `measurePolicy` measures: `update` receives its node on
 // every pass after its policy and modifier are set, then `content` composes its children.
@@ -115,7 +115,7 @@ internal compose fun LeafLayoutNode(
 }
 
 // Starts a node group.
-private external fun prism_compose_start_node_group(composer: Int, key: Int, kind: Int): Int
+private external fun prism_compose_start_node_group(composer: Long, key: Long, kind: Int): Long
 
 // Ends a node group.
-private external fun prism_compose_end_group(composer: Int)
+private external fun prism_compose_end_group(composer: Long)

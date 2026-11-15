@@ -619,7 +619,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "keepForReaders",
         BuiltinFunction::KeepForReaders,
-        "public intrinsic fun <T> keepForReaders(value: T, record: Int): Unit",
+        "public intrinsic fun <T> keepForReaders(value: T, record: Long): Unit",
         false,
     ),
     // The composer of the running body, Compose's `currentComposer`: the one composer-access
@@ -629,7 +629,7 @@ pub const CATALOG: &[Intrinsic] = &[
         None,
         "currentComposer",
         BuiltinFunction::CurrentComposer,
-        "public intrinsic compose fun currentComposer(): Int",
+        "public intrinsic compose fun currentComposer(): Long",
         false,
     ),
 ];

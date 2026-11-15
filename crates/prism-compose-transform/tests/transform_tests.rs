@@ -67,7 +67,7 @@ fn a_forwarded_parameter_passes_its_bits() {
     );
     let dump = file.dump();
     // Static for `7` at bits 1-2 (6), `n`'s bits shifted to bits 3-4.
-    assert!(dump.contains("= const 6 @"), "{}", dump);
+    assert!(dump.contains("= const 6L @"), "{}", dump);
     assert!(dump.contains("<< const 3"), "{}", dump);
     // `Outer` is not skippable: it reads `n`'s bits from its own change word.
     assert!(dump.contains(">>> const 1"), "{}", dump);

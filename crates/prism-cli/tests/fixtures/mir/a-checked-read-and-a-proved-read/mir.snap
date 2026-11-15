@@ -1,8 +1,8 @@
 module main
-fun main::Label(_1: String, _2: Int): Rc<Label> @2:1
+fun main::Label(_1: String, _2: Long): Rc<Label> @2:1
   local _0: Rc<Label> (return)
   local _1 text: String (argument)
-  local _2 #location: Int (argument)
+  local _2 #location: Long (argument)
   local _3 this: Rc<Label> (user)
   local _4: String? (temporary)
   local _5: Int (temporary)

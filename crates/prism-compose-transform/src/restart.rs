@@ -50,7 +50,7 @@ pub(crate) fn restart_body(
     let mut locals = Arena::new();
     locals.alloc(local(Type::Unit, LocalKind::Return, None, span));
     let composer = locals.alloc(local(
-        Type::Int,
+        Type::Long,
         LocalKind::Argument,
         Some("$composer".to_string()),
         span,
@@ -90,7 +90,7 @@ pub(crate) fn restart_body(
                     ty: ty.clone(),
                 }),
                 arguments: vec![copy(composer)],
-                parameters: vec![Type::Int],
+                parameters: vec![Type::Long],
                 parameter_kinds: vec![ParameterKind::Plain],
                 type_arguments: Vec::new(),
                 destination: Place::local(*local),
@@ -114,14 +114,14 @@ pub(crate) fn restart_body(
     arguments.extend(
         constants
             .into_iter()
-            .map(|word| Operand::Constant(Constant::Int(word))),
+            .map(|word| Operand::Constant(Constant::Long(word))),
     );
     let added = 1 + words;
     let mut parameters = original
         .arguments()
         .map(|local| original.locals[local].ty.clone())
         .collect::<Vec<_>>();
-    parameters.extend(std::iter::repeat_n(Type::Int, added));
+    parameters.extend(std::iter::repeat_n(Type::Long, added));
     let parameter_kinds = original
         .arguments()
         .map(|local| original.locals[local].parameter_kind)

@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Cell(k: Int, n: Int) {
+fun Cell(k: Long, n: Int) {
     startGroup(k, 5)
     val v = rememberInt(k, 0) {
         println("cell $n")

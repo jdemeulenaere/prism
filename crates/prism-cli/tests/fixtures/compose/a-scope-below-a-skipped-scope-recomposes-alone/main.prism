@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Child(k: Int, root: Int, name: String) {
+fun Child(k: Long, root: Long, name: String) {
     startRestartGroup(k, 2)
     val n = rememberInt(k, 0) {
         println("computed")
@@ -17,7 +17,7 @@ fun Child(k: Int, root: Int, name: String) {
     endRestartGroup(k) { c -> Child(c, root, name.clone()) }
 }
 
-fun Parent(k: Int, root: Int) {
+fun Parent(k: Long, root: Long) {
     startRestartGroup(k, 1)
     if (skipping(k)) {
         skipToGroupEnd(k)

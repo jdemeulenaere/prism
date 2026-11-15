@@ -43,4 +43,4 @@ public compose fun Surface(
 }
 
 // Sets the colour a node's texts take when their own is unspecified.
-private external fun prism_ui_set_content_color(node: Int, color: Int): Unit
+private external fun prism_ui_set_content_color(node: Long, color: Long): Unit

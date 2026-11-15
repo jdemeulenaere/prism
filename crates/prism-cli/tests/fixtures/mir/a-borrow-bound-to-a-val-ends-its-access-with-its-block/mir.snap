@@ -3,12 +3,12 @@ fun main::g(_1: &Bag): Int @5:1
   local _0: Int (return)
   local _1 b: &Bag (argument)
   local _2 items: &List<Int> (user)
-  local _3: Int (access record)
+  local _3: Long (access record)
   local _4: Int (temporary)
   local _5: &List<Int> (temporary)
   local _6: Unit (temporary)
   bb0:
-    _3 = const -1 @5:1
+    _3 = const -1L @5:1
     storage_live _2 @5:23
     _2 = &(*_1).items (written) @5:35
     _3 = access begin shared (*_1).items for _2 @5:35
@@ -25,6 +25,6 @@ fun main::g(_1: &Bag): Int @5:1
     storage_dead _4 @5:45
     _0 = const 1 @5:73
     access end _3 @5:66
-    _3 = const -1 @5:66
+    _3 = const -1L @5:66
     storage_dead _2 @5:66
     return @5:1

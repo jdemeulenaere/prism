@@ -8,7 +8,7 @@ import placeable
 // and its chain position, the step's element or the chain's length for the content's policy.
 // Compose's `MeasureScope`.
 public struct MeasureScope : Copy {
-    internal val node: Int
+    internal val node: Long
     internal val element: Int
 }
 
@@ -16,7 +16,7 @@ public struct MeasureScope : Copy {
 public struct MeasureResult : Copy {
     val width: Int
     val height: Int
-    internal val node: Int
+    internal val node: Long
     internal val element: Int
 }
 
@@ -38,7 +38,7 @@ context(scope: MeasureScope)
 public fun Dp.roundToPx(): Int = value
 
 // Starts `layout`'s placement block in the measurement of `node` from `element`.
-private external fun prism_ui_begin_placement(node: Int, element: Int, width: Int, height: Int)
+private external fun prism_ui_begin_placement(node: Long, element: Int, width: Int, height: Int)
 
 // Ends `layout`'s placement block.
-private external fun prism_ui_end_placement(node: Int, element: Int)
+private external fun prism_ui_end_placement(node: Long, element: Int)

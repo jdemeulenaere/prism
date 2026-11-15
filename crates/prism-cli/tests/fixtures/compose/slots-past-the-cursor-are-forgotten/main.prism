@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Pair(k: Int, both: Bool) {
+fun Pair(k: Long, both: Bool) {
     startGroup(k, 1)
     val a = rememberInt(k, 0) { 1 }
     if (both) {

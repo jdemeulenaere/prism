@@ -9,7 +9,7 @@ import placeable
 // chain, which a layout modifier's step measures once: a node and the position in its chain that
 // measuring starts at, 0 for a child. Compose's `Measurable`.
 public struct Measurable : Copy {
-    internal val node: Int
+    internal val node: Long
     internal val element: Int
 }
 
@@ -43,10 +43,14 @@ internal struct MeasuredChild : Copy {
 
 // Measures a child of the running measure policy's node (`element` 0), or the rest of the chain
 // after the running step (`element` the step's plus one).
-internal external fun prism_ui_measure(node: Int, element: Int, constraints: Constraints): Placeable
+internal external fun prism_ui_measure(
+    node: Long,
+    element: Int,
+    constraints: Constraints,
+): Placeable
 
 // The size and alignment of a child measured by the running measure policy.
-internal external fun prism_ui_measured(node: Int): MeasuredChild
+internal external fun prism_ui_measured(node: Long): MeasuredChild
 
 // A child's data for the toolkit's layouts.
-internal external fun prism_ui_parent_data(node: Int): ParentData
+internal external fun prism_ui_parent_data(node: Long): ParentData

@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun View(k: Int, on: Bool) {
+fun View(k: Long, on: Bool) {
     if (on) {
         startGroup(k, 1)
         val a = rememberInt(k, 0) {

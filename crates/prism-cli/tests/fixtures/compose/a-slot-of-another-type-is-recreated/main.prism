@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Value(k: Int, tag: Int) {
+fun Value(k: Long, tag: Int) {
     startGroup(k, 1)
     val v = rememberInt(k, tag) {
         println("tag $tag")

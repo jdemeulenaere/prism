@@ -1,6 +1,6 @@
 module main
 import struct prism/compose/runtime/observer::Observer
-  field 0 val word: Int
+  field 0 val word: Long
 import struct prism/compose/runtime/snapshot_state_list::SnapshotStateList<T>
   field 0 var items: List<T>
   field 1 var length: Int

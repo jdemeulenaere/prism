@@ -1,3 +1,12 @@
+## ADDED Requirements
+
+### Requirement: Scenarios Written Before the Words Were Long
+A requirement or scenario of these specifications written before `numeric-tower` that gives the type `Int` to a composer, a composition, a scope, a group or data key, a change word, a node or handler id, an observation record or a caller location MUST be read with `Long` for that type, and a dump it quotes with `Long` for such a word. A value given to the protocol that is a program's own number, such as `startMovableGroup`'s data key, is converted with `toLong()`.
+
+#### Scenario: A scenario annotating a composer as Int
+- **WHEN** a scenario written before `numeric-tower` declares `fun Child(k: Int)` that calls `changedInt(k, 0, 1)`, or `compose fun C(): Int = currentComposer()`
+- **THEN** its fixture declares `fun Child(k: Long)`, or `compose fun C(): Long = currentComposer()`, and its snapshots show the composer as a `Long`
+
 ## MODIFIED Requirements
 
 ### Requirement: The Composer Protocol Module

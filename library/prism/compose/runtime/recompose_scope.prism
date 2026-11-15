@@ -4,7 +4,7 @@ package prism.compose.runtime
 import current_composer
 
 // A handle of a restart scope of a composition, which `invalidate` marks for recomposition.
-public struct RecomposeScope : Copy { private val word: Int }
+public struct RecomposeScope : Copy { private val word: Long }
 
 // The innermost restart scope being composed, or the composition's root scope. It starts no
 // group of its own.
@@ -17,7 +17,7 @@ public compose fun currentRecomposeScope(): RecomposeScope = RecomposeScope(
 public fun RecomposeScope.invalidate(): Unit = prism_compose_invalidate(word)
 
 // The current scope.
-private external fun prism_compose_current_scope(composer: Int): Int
+private external fun prism_compose_current_scope(composer: Long): Long
 
 // Invalidates a scope.
-private external fun prism_compose_invalidate(scope: Int)
+private external fun prism_compose_invalidate(scope: Long)

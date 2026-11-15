@@ -1,8 +1,8 @@
 module main
-fun main::Todo(_1: String, _2: Int): Rc<Todo> @2:1
+fun main::Todo(_1: String, _2: Long): Rc<Todo> @2:1
   local _0: Rc<Todo> (return)
   local _1 title: String (argument)
-  local _2 #location: Int (argument)
+  local _2 #location: Long (argument)
   local _3 this: Rc<Todo> (user)
   local _4: String? (temporary)
   bb0:
@@ -20,10 +20,10 @@ fun main::Todo(_1: String, _2: Int): Rc<Todo> @2:1
     drop _1 -> bb3 @2:1
   bb3:
     return @2:1
-fun main::Holder(_1: Rc<Todo>, _2: Int): Rc<Holder> @4:1
+fun main::Holder(_1: Rc<Todo>, _2: Long): Rc<Holder> @4:1
   local _0: Rc<Holder> (return)
   local _1 current: Rc<Todo> (argument)
-  local _2 #location: Int (argument)
+  local _2 #location: Long (argument)
   local _3 this: Rc<Holder> (user)
   local _4: Rc<Todo>? (temporary)
   local _5: Rc<Todo> (temporary)
@@ -57,11 +57,11 @@ fun main::f(_1: Rc<Holder>): Unit @8:1
   local _2: Unit (temporary)
   local _3: &String (temporary)
   local _4: Rc<Todo> (temporary)
-  local _5: Int (access record)
-  local _6: Int (access record)
+  local _5: Long (access record)
+  local _6: Long (access record)
   bb0:
-    _5 = const -1 @8:1
-    _6 = const -1 @8:1
+    _5 = const -1L @8:1
+    _6 = const -1L @8:1
     storage_live _2 @9:5
     storage_live _3 @9:10
     storage_live _4 @9:10
@@ -69,14 +69,14 @@ fun main::f(_1: Rc<Holder>): Unit @8:1
     _5 = access begin shared (*_1).current @9:10
     _4 = share ((*_1).current as payload) @9:10
     access end _5 @9:10
-    _5 = const -1 @9:10
+    _5 = const -1L @9:10
     check initialized (*_4).title /* title of main::Todo */ @9:10
     _3 = &((*_4).title as payload) (argument) @9:10
     _6 = access begin shared (*_4).title for _3 @9:10
     _2 = call main::show(move _3) -> bb1 @9:5
   bb1:
     access end _6 @9:5
-    _6 = const -1 @9:5
+    _6 = const -1L @9:5
     drop _4 -> bb2 @9:5
   bb2:
     storage_dead _4 @9:5

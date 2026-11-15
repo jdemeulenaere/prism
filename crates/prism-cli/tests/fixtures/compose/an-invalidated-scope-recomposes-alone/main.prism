@@ -3,7 +3,7 @@
 import /prism/composer
 import /prism/core
 
-fun Ticker(k: Int) {
+fun Ticker(k: Long) {
     startRestartGroup(k, 20)
     val first = changedInt(k, 0, 1)
     println("ticker")

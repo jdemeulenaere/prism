@@ -22,4 +22,4 @@ public fun Modifier.toggleable(
 )
 
 // Registers a toggle handler and gives its id; it moves nothing.
-private external fun prism_ui_register_toggle(handler: &(Bool) -> Unit): Int
+private external fun prism_ui_register_toggle(handler: &(Bool) -> Unit): Long

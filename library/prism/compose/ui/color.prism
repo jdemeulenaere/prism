@@ -2,7 +2,7 @@
 package prism.compose.ui
 
 // A colour: an ARGB value in the low 32 bits, or unspecified outside them.
-public struct Color : Copy { val argb: Int }
+public struct Color : Copy { val argb: Long }
 
 // Jetpack Compose's named colours.
 public struct Colors : Copy {

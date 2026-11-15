@@ -1,18 +1,18 @@
 module main
 phase composed
-compose composed skippable fun main::Label(_1: Int, _2: Int, _3: Int): Unit @2:1
+compose composed skippable fun main::Label(_1: Int, _2: Long, _3: Long): Unit @2:1
   local _0: Unit (return)
   local _1 n: Int (argument)
-  local _2 $composer: Int (argument)
-  local _3 $changed: Int (argument)
-  local _4: Int (temporary)
+  local _2 $composer: Long (argument)
+  local _3 $changed: Long (argument)
+  local _4: Long (temporary)
   local _5: Unit (temporary)
-  local _6: Int (temporary)
-  local _7: Int (temporary)
-  local _8: Int (temporary)
-  local _9: Int (temporary)
+  local _6: Long (temporary)
+  local _7: Long (temporary)
+  local _8: Long (temporary)
+  local _9: Long (temporary)
   local _10: Boolean (temporary)
-  local _11: (Int) -> Unit (temporary)
+  local _11: (Long) -> Unit (temporary)
   bb0:
     storage_live _4 @2:1
     storage_live _5 @2:1
@@ -27,15 +27,15 @@ compose composed skippable fun main::Label(_1: Int, _2: Int, _3: Int): Unit @2:1
     _11 = closure main::Label#restart [] @2:1
     _5 = call composer end_restart_group(copy _2, move _11) -> bb10 @2:1
   bb2:
-    _6 = const 0 @2:1
+    _6 = const 0L @2:1
     _7 = bits copy _3 >>> const 1 @2:1
-    _7 = bits copy _7 & const 3 @2:1
+    _7 = bits copy _7 & const 3L @2:1
     _8 = call composer keep<Int>(copy _2, copy _1, copy _7) -> bb3 @2:1
   bb3:
-    _4 = bits copy _8 & const 3 @2:1
+    _4 = bits copy _8 & const 3L @2:1
     _6 = bits copy _6 | copy _8 @2:1
-    _6 = bits copy _6 & const 4 @2:1
-    _9 = bits copy _3 & const 1 @2:1
+    _6 = bits copy _6 & const 4L @2:1
+    _9 = bits copy _3 & const 1L @2:1
     switch copy _9 [0 -> bb5, otherwise -> bb4] @2:1
   bb4:
     _0 = const () @2:27
@@ -60,16 +60,16 @@ compose composed skippable fun main::Label(_1: Int, _2: Int, _3: Int): Unit @2:1
     storage_dead _5 @2:1
     storage_dead _4 @2:1
     return @2:1
-compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @4:1
+compose composed skippable fun main::Screen(_1: Long, _2: Long): Unit @4:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
-  local _2 $changed: Int (argument)
+  local _1 $composer: Long (argument)
+  local _2 $changed: Long (argument)
   local _3: Unit (temporary)
   local _4: Unit (temporary)
-  local _5: Int (temporary)
-  local _6: Int (temporary)
+  local _5: Long (temporary)
+  local _6: Long (temporary)
   local _7: Boolean (temporary)
-  local _8: (Int) -> Unit (temporary)
+  local _8: (Long) -> Unit (temporary)
   bb0:
     storage_live _4 @4:1
     storage_live _5 @4:1
@@ -85,13 +85,13 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @4:1
     _8 = closure main::Screen#restart [] @4:1
     _4 = call composer end_restart_group(copy _1, move _8) -> bb10 @4:1
   bb3:
-    _5 = const 0 @4:1
-    _5 = bits copy _5 & const 4 @4:1
-    _6 = bits copy _2 & const 1 @4:1
+    _5 = const 0L @4:1
+    _5 = bits copy _5 & const 4L @4:1
+    _6 = bits copy _2 & const 1L @4:1
     switch copy _6 [0 -> bb5, otherwise -> bb4] @4:1
   bb4:
     storage_live _3 @5:5
-    _3 = call compose main::Label(const 1, copy _1, const 6) -> bb1 @5:5
+    _3 = call compose main::Label(const 1, copy _1, const 6L) -> bb1 @5:5
   bb5:
     switch copy _5 [0 -> bb6, otherwise -> bb4] @4:1
   bb6:
@@ -109,22 +109,22 @@ compose composed skippable fun main::Screen(_1: Int, _2: Int): Unit @4:1
     storage_dead _5 @4:1
     storage_dead _4 @4:1
     return @4:1
-closure main::Label#restart(_1: Int): Unit @2:1
+closure main::Label#restart(_1: Long): Unit @2:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
+  local _1 $composer: Long (argument)
   local _2 n: Int (temporary)
   bb0:
     storage_live _2 @2:1
     _2 = call composer kept_parameter 0<Int>(copy _1) -> bb1 @2:1
   bb1:
-    _0 = call compose main::Label(copy _2, copy _1, const 3) -> bb2 @2:1
+    _0 = call compose main::Label(copy _2, copy _1, const 3L) -> bb2 @2:1
   bb2:
     storage_dead _2 @2:1
     return @2:1
-closure main::Screen#restart(_1: Int): Unit @4:1
+closure main::Screen#restart(_1: Long): Unit @4:1
   local _0: Unit (return)
-  local _1 $composer: Int (argument)
+  local _1 $composer: Long (argument)
   bb0:
-    _0 = call compose main::Screen(copy _1, const 1) -> bb1 @4:1
+    _0 = call compose main::Screen(copy _1, const 1L) -> bb1 @4:1
   bb1:
     return @4:1
