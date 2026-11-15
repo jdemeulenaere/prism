@@ -1,0 +1,43 @@
+// A layout that places its children one below the other, after Compose's `Column`.
+package prism.compose.layout
+
+import /prism/compose/ui/alignment
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import arrangement
+import row_column
+
+// The receiver of a column's content, which gives it `Modifier.weight` and `Modifier.align`.
+public struct ColumnScope : Copy {}
+
+// In a column, a share by `weight` of the height the children without one leave, exactly with
+// `fill` and at most without it.
+context(scope: ColumnScope)
+public fun Modifier.weight(weight: Double, fill: Bool = true): Modifier = append(
+    ModifierElement.Weight(weight, fill),
+)
+
+// In a column, where this child goes horizontally, instead of the column's alignment.
+context(scope: ColumnScope)
+public fun Modifier.align(alignment: Alignment): Modifier = append(ModifierElement.Align(alignment))
+
+// Places its children one below the other, by `verticalArrangement`, each aligned by its
+// `align` or by the horizontal part of `horizontalAlignment`.
+public compose fun Column(
+    modifier: Modifier = Modifier,
+    verticalArrangement: Arrangement = Arrangement.Top,
+    horizontalAlignment: Alignment = Alignment.Start,
+    content: compose ColumnScope.() -> Unit,
+) {
+    LayoutNode(
+        columnKind,
+        { measurables, constraints -> measureLine(true, measurables, constraints) },
+        modifier,
+        { node ->
+            prism_ui_set_arrangement(node.word, verticalArrangement.code, verticalArrangement.space)
+            prism_ui_set_alignment(node.word, horizontalAlignment.code)
+        },
+    ) {
+        content(ColumnScope())
+    }
+}

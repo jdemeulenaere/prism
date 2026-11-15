@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/snapshot_state_list
 import /prism/core
 
 compose fun First(s: &SnapshotStateList<Int>) { println("first ${s[0]}") }

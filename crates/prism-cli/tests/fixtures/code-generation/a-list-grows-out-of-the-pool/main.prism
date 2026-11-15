@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 // A list of 5,000 `Int`s grows from 32 bytes to 65,536: through the pool's classes, then out

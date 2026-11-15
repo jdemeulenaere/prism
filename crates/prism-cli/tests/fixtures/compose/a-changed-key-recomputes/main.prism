@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
 import /prism/core
 
 compose fun K(n: Int, label: String) { val v = remember(n) { println("calc $n"); n * 10 }; println(v) }

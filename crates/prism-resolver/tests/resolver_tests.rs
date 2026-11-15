@@ -761,10 +761,18 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
     let graph = DependencyGraph::from_entry(&main).unwrap();
     let node = graph.get_node(&main).unwrap();
     assert!(node.direct_imports.is_empty());
-    // `/prism/core` is the one member module (D3 of `core-library-in-prism`), so a file without
-    // imports reaches no other library module.
-    assert_eq!(node.member_imports, vec![PathBuf::from("prism/core.prism")]);
-    assert_eq!(graph.len(), 2);
+    // The two member files declare the members of the built-in types (D5 of
+    // `explicit-file-imports`), so a file without imports reaches no other library file:
+    // `/prism/core`, which holds `println`, is not one of them.
+    assert_eq!(
+        node.member_imports,
+        vec![
+            PathBuf::from("prism/core/primitives.prism"),
+            PathBuf::from("prism/collections/list.prism")
+        ]
+    );
+    assert_eq!(graph.len(), 3);
+    assert!(graph.get_node(Path::new("prism/core.prism")).is_none());
     let order: Vec<PathBuf> = graph.sccs().iter().flat_map(|c| c.files.clone()).collect();
     assert_eq!(order.last(), Some(&main), "library nodes come first");
     for key in &node.member_imports {
@@ -781,7 +789,7 @@ fn a_file_without_imports_has_the_member_module_nodes_first() {
 fn a_library_node_is_never_read_from_disk() {
     // A workspace directory `prism` holding `core.prism` beside the entry changes nothing.
     let ws = TestWorkspace::new("library_not_disk");
-    ws.write_file("prism/core.prism", "!!! not Prism !!!");
+    ws.write_file("prism/core/primitives.prism", "!!! not Prism !!!");
     ws.write_file("prism/system.prism", "!!! not Prism !!!");
     let main = ws.write_file(
         "main.prism",
@@ -794,7 +802,7 @@ fun main() {}
     assert!(system.is_library());
     assert!(system.source.contains("exitProcess"));
     assert!(graph
-        .get_node(Path::new("prism/core.prism"))
+        .get_node(Path::new("prism/core/primitives.prism"))
         .unwrap()
         .source
         .contains("intrinsic"));
@@ -809,24 +817,28 @@ fn the_library_graph_holds_every_module() {
 }
 
 /// standard-library: library modules in a subdirectory (`compose-transform`, task 2.1): a
-/// sibling import of a file of `prism/compose/` names another module of `prism/compose/`.
+/// sibling import of a file of `prism/compose/runtime/` names another file of that directory.
 #[test]
 fn a_library_subdirectory_resolves_sibling_imports() {
     let library = prism_library::Library::with_modules(vec![(
-        "prism/compose/extra".to_string(),
-        "package prism.compose\n\nimport runtime\n\n// Gives a number.\npublic fun number(): Int = 1\n".to_string(),
+        "prism/compose/runtime/extra".to_string(),
+        "package prism.compose.runtime\n\nimport remember\n\n// Gives a number.\npublic fun number(): Int = 1\n".to_string(),
     )]);
     let graph = DependencyGraph::from_library(&library).unwrap();
     let extra = graph
-        .get_node(Path::new("prism/compose/extra.prism"))
+        .get_node(Path::new("prism/compose/runtime/extra.prism"))
         .expect("the injected module");
     assert_eq!(
         extra.direct_imports,
-        vec![PathBuf::from("prism/compose/runtime.prism")]
+        vec![PathBuf::from("prism/compose/runtime/remember.prism")]
     );
     assert_eq!(
         extra.package,
-        vec!["prism".to_string(), "compose".to_string()]
+        vec![
+            "prism".to_string(),
+            "compose".to_string(),
+            "runtime".to_string()
+        ]
     );
 }
 

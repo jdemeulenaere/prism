@@ -1,0 +1,16 @@
+// Text styles, after Compose's `TextStyle`.
+package prism.compose.ui
+
+import color
+import text_unit
+
+// How a text is drawn: its colour and font size, either unspecified.
+public struct TextStyle : Copy { val color: Color, val fontSize: TextUnit }
+
+// The style that specifies nothing.
+public struct TextStyles : Copy { val Default: TextStyle }
+
+// `TextStyle.Default`.
+public val TextStyle: TextStyles = TextStyles(
+    Default = TextStyle(Color.Unspecified, TextUnit.Unspecified),
+)

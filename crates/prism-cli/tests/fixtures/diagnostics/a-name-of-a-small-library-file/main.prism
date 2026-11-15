@@ -1,0 +1,12 @@
+// expect: E4001
+// run: 1
+import /prism/compose/material3/text
+
+@Composable
+fun Screen() {
+    Column {
+        Text("a")
+    }
+}
+
+fun main() {}

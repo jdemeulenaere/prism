@@ -26,6 +26,10 @@ pub enum TypeError {
         /// The library modules declaring `name` publicly, whose import would resolve it, which
         /// the driver fills before rendering (D8 of `explicit-library`); empty when built.
         import_suggestions: Vec<String>,
+        /// The type of the innermost implicit receiver where the name is used, if there is
+        /// one: an extension of it that a library file declares under the name is suggested
+        /// too (`layout` in a measure policy, whose receiver is a `MeasureScope`).
+        receiver: Option<Type>,
     },
 
     /// E4001: An annotation names a type that is neither built in, a type parameter in scope,

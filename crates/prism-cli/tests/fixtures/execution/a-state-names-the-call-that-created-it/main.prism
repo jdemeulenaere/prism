@@ -1,6 +1,6 @@
 // expect: ok
 // run: 102
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 struct Model { var me: Rc<Model>?, val count: MutableState<Int> }

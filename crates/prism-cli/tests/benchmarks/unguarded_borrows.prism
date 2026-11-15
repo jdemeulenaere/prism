@@ -1,4 +1,4 @@
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 // The loops of guarded_borrows over a `val` field, which takes no access: their baseline.

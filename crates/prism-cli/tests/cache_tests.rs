@@ -429,7 +429,7 @@ fn instances_of_generic_members() {
             ),
             (
                 "app/main.prism",
-                "package app\nimport /lib/check\nimport /prism/collections\nimport /prism/core\nfun main() {\n    val xs = listOf(\"a\")\n    println(xs.isNotEmpty() && !empty(xs) && count(xs) == 1)\n}\n",
+                "package app\nimport /lib/check\nimport /prism/collections/list_of\nimport /prism/core\nfun main() {\n    val xs = listOf(\"a\")\n    println(xs.isNotEmpty() && !empty(xs) && count(xs) == 1)\n}\n",
             ),
         ],
     );
@@ -448,9 +448,9 @@ fn instances_of_generic_members() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "true\n");
         let explained = all_lines(&output);
         for instance in [
-            "prism/core::List.isEmpty<String>",
-            "prism/core::List.isNotEmpty<String>",
-            "prism/core::List.indices<String>",
+            "prism/collections/list::List.isEmpty<String>",
+            "prism/collections/list::List.isNotEmpty<String>",
+            "prism/collections/list::List.indices<String>",
             "lib/check::count<String>",
         ] {
             let line = format!("{} {}", verb, instance);
@@ -556,7 +556,7 @@ fn making_a_parameter_vararg_changes_the_hash() {
             ),
             (
                 "app/main.prism",
-                "package app\nimport /prism/collections\nimport /lib/math\nfun f(): Int = sum(listOf(1))\n",
+                "package app\nimport /prism/collections/list_of\nimport /lib/math\nfun f(): Int = sum(listOf(1))\n",
             ),
         ],
     );
@@ -1139,11 +1139,16 @@ fn explaining_a_warm_check() {
     // entries another workspace wrote for them.
     let output = workspace.run(&["check", "--explain-cache", "app/main.prism"]);
     let all = all_explanation_lines(&output);
-    // `/prism/core` alone: the program imports no library module (D3 of
-    // `core-library-in-prism`).
+    // The member files, and `/prism/core` for the program's `println`: the library files
+    // the program reaches and no other.
     assert_eq!(
-        all[..2],
-        lines(&["reused prism/core.prism", "reused lib/box.prism"])
+        all[..4],
+        lines(&[
+            "reused prism/collections/list.prism",
+            "reused prism/core/primitives.prism",
+            "reused prism/core.prism",
+            "reused lib/box.prism"
+        ])
     );
 }
 
@@ -1172,7 +1177,11 @@ fn unreached_modules_are_not_parsed() {
         .unwrap();
     assert_eq!(
         all_explanation_lines(&output),
-        lines(&["checked prism/core.prism", "checked main.prism"])
+        lines(&[
+            "checked prism/collections/list.prism",
+            "checked prism/core/primitives.prism",
+            "checked main.prism"
+        ])
     );
     fs::remove_dir_all(&base).ok();
 }
@@ -1184,7 +1193,7 @@ fn an_imported_module_is_parsed() {
     let base = unique_temp_dir("imported_module");
     fs::write(
         base.join("main.prism"),
-        "import /prism/compose/runtime\n\nfun main() {}\n",
+        "import /prism/compose/runtime/remember\n\nfun main() {}\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_prism"))
@@ -1196,8 +1205,9 @@ fn an_imported_module_is_parsed() {
     assert_eq!(
         all_explanation_lines(&output),
         lines(&[
-            "checked prism/core.prism",
-            "checked prism/compose/runtime.prism",
+            "checked prism/collections/list.prism",
+            "checked prism/compose/runtime/remember.prism",
+            "checked prism/core/primitives.prism",
             "checked main.prism",
         ])
     );
@@ -1213,7 +1223,7 @@ fn reordering_imports_changes_only_the_key() {
     fs::create_dir_all(base.join("lib")).unwrap();
     fs::write(
         base.join("lib/text.prism"),
-        "package lib\n\nimport /prism/collections\nimport /prism/core\n\npublic fun shout(n: Int): Int {\n    println(listOf(n).size)\n    return n\n}\n",
+        "package lib\n\nimport /prism/collections/list_of\nimport /prism/core\n\npublic fun shout(n: Int): Int {\n    println(listOf(n).size)\n    return n\n}\n",
     )
     .unwrap();
     fs::write(
@@ -1240,7 +1250,7 @@ fn reordering_imports_changes_only_the_key() {
     assert_success(&first);
     fs::write(
         base.join("lib/text.prism"),
-        "package lib\n\nimport /prism/core\nimport /prism/collections\n\npublic fun shout(n: Int): Int {\n    println(listOf(n).size)\n    return n\n}\n",
+        "package lib\n\nimport /prism/core\nimport /prism/collections/list_of\n\npublic fun shout(n: Int): Int {\n    println(listOf(n).size)\n    return n\n}\n",
     )
     .unwrap();
     let second = check();
@@ -1311,23 +1321,27 @@ fn the_ui_modules_are_not_in_the_prelude() {
     };
     let without = explain("fun main() {}\n");
     assert!(modules(&without).is_empty(), "{:?}", without);
-    let with = explain("import /prism/compose/material3\n\nfun main() {}\n");
-    let mut reached = modules(&with);
-    reached.sort();
-    assert_eq!(
-        reached,
-        [
-            "prism/compose/foundation.prism",
-            "prism/compose/layout.prism",
-            "prism/compose/material3.prism",
-            "prism/compose/runtime.prism",
-            "prism/compose/ui.prism",
-        ]
-    );
+    // One component's file brings the files it imports, directly or not, and no other
+    // component's.
+    let with = explain("import /prism/compose/material3/text\n\nfun main() {}\n");
+    let reached = modules(&with);
+    for expected in [
+        "prism/compose/material3/text.prism",
+        "prism/compose/foundation/basic_text.prism",
+        "prism/compose/ui/modifier.prism",
+    ] {
+        assert!(
+            reached.iter().any(|path| path == expected),
+            "{}: {:?}",
+            expected,
+            reached
+        );
+    }
     assert!(
         !with
             .iter()
-            .any(|line| line.ends_with("prism/composer.prism")),
+            .any(|line| line.ends_with("prism/composer.prism")
+                || line.ends_with("prism/compose/material3/button.prism")),
         "{:?}",
         with
     );
@@ -1346,7 +1360,7 @@ fn library_entries_are_shared_between_workspaces() {
         fs::write(
             root.join("main.prism"),
             format!(
-                "import /prism/collections\nimport /prism/compose/runtime\nimport /prism/core\n\nfun main() {{ println(listOf(\"{}\").size) }}\n",
+                "import /prism/collections/list_of\nimport /prism/core\n\nfun main() {{ println(listOf(\"{}\").size) }}\n",
                 name
             ),
         )
@@ -1362,23 +1376,25 @@ fn library_entries_are_shared_between_workspaces() {
     assert_eq!(
         outputs[0],
         lines(&[
+            "checked prism/collections/list.prism",
+            "checked prism/collections/list_of.prism",
+            "checked prism/core/primitives.prism",
             "checked prism/core.prism",
-            "checked prism/collections.prism",
-            "checked prism/compose/runtime.prism",
             "checked main.prism",
             // `listOf` is a library generic (D10 of `vararg`), instantiated for the program.
-            "instantiate prism/collections::listOf<String>",
+            "instantiate prism/collections/list_of::listOf<String>",
         ])
     );
     assert_eq!(
         outputs[1],
         lines(&[
+            "reused prism/collections/list.prism",
+            "reused prism/collections/list_of.prism",
+            "reused prism/core/primitives.prism",
             "reused prism/core.prism",
-            "reused prism/collections.prism",
-            "reused prism/compose/runtime.prism",
             "checked main.prism",
             // A check plans instances without caching their code.
-            "instantiate prism/collections::listOf<String>",
+            "instantiate prism/collections/list_of::listOf<String>",
         ])
     );
     fs::remove_dir_all(&base).ok();
@@ -1800,7 +1816,7 @@ fn cached_units_run_as_fresh_ones() {
             ),
             (
                 "app/main.prism",
-                "package app\nimport /prism/core\nimport /prism/collections\nimport /lib/text\n\
+                "package app\nimport /prism/core\nimport /prism/collections/list_of\nimport /lib/text\n\
                  fun apply(f: (String) -> String, s: String): String = f(s)\n\
                  fun main() {\n\
                      val n = label(1, shout(greeting))\n\
@@ -2069,7 +2085,7 @@ fn hook_instances_of_a_generic_type() {
             ),
             (
                 "app/main.prism",
-                "package app\nimport /prism/collections\nimport /lib/own\nfun <T> hold(x: T) {}\n\
+                "package app\nimport /prism/collections/list_of\nimport /lib/own\nfun <T> hold(x: T) {}\n\
                  fun main() { hold(Owned(1)); val xs = listOf(Owned(\"a\")) }\n",
             ),
         ],
@@ -2128,14 +2144,14 @@ fn list_of_instances_are_cached() {
         "list-of",
         &[(
             "main.prism",
-            "import /prism/collections\nimport /prism/core\nfun main() { println(listOf(1, 2).size); println(listOf(\"a\").size); println(listOf(3).size) }\n",
+            "import /prism/collections/list_of\nimport /prism/core\nfun main() { println(listOf(1, 2).size); println(listOf(\"a\").size); println(listOf(3).size) }\n",
         )],
     );
     let instances = |output: &Output| -> Vec<String> {
         String::from_utf8_lossy(&output.stderr)
             .lines()
             .map(str::trim)
-            .filter(|line| line.contains("prism/collections::listOf"))
+            .filter(|line| line.contains("prism/collections/list_of::listOf"))
             .map(str::to_string)
             .collect()
     };
@@ -2144,8 +2160,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&first),
         lines(&[
-            "instantiate prism/collections::listOf<Int>",
-            "instantiate prism/collections::listOf<String>"
+            "instantiate prism/collections/list_of::listOf<Int>",
+            "instantiate prism/collections/list_of::listOf<String>"
         ])
     );
     let second = workspace.run(&["run", "--explain-cache", "main.prism"]);
@@ -2153,8 +2169,8 @@ fn list_of_instances_are_cached() {
     assert_eq!(
         instances(&second),
         lines(&[
-            "reused instance prism/collections::listOf<Int>",
-            "reused instance prism/collections::listOf<String>"
+            "reused instance prism/collections/list_of::listOf<Int>",
+            "reused instance prism/collections/list_of::listOf<String>"
         ])
     );
 }
@@ -2369,7 +2385,7 @@ fn an_unchanged_program_reads_one_entry_per_file() {
         &[
             (
                 "app/main.prism",
-                "package app\n\nimport /lib/text\nimport /prism/collections\nimport /prism/core\n\nfun main() { println(listOf(label()).size) }\n",
+                "package app\n\nimport /lib/text\nimport /prism/collections/list_of\nimport /prism/core\n\nfun main() { println(listOf(label()).size) }\n",
             ),
             (
                 "lib/text.prism",

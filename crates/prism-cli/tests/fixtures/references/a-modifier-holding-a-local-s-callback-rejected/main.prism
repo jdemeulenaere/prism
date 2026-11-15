@@ -1,7 +1,7 @@
 // expect: E4037 E4037
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/ui
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/ui/modifier
 import /prism/core
 
 compose fun Card(m: &Modifier) { Box(modifier = m) { } }

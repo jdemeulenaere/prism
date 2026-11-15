@@ -1,5 +1,5 @@
 // expect: E5003
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 fun f() {

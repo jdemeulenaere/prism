@@ -30,12 +30,23 @@ pub struct Intrinsic {
     pub rule_typed: bool,
 }
 
+/// The file of `print` and `println`.
 const CORE: &str = "prism/core";
+/// The member file of the number types, `Bool`, `Char`, `String` and `Any`.
+const PRIMITIVES: &str = "prism/core/primitives";
+/// The member file of `List<T>`.
+const LIST: &str = "prism/collections/list";
+const EQUALITY: &str = "prism/core/equality";
+const REMEMBER: &str = "prism/compose/runtime/remember";
+const KEY: &str = "prism/compose/runtime/key";
+const OBSERVER: &str = "prism/compose/runtime/observer";
+const CURRENT_COMPOSER: &str = "prism/compose/runtime/current_composer";
 
-/// The member module (D3 of `core-library-in-prism`): every extension it declares on a built-in
-/// type, intrinsic or written in Prism, is a member of that type.
-pub(crate) const MEMBER_MODULE: &str = CORE;
-const COMPOSE_RUNTIME: &str = prism_typed_tree::COMPOSE_RUNTIME_MODULE;
+/// The member modules (D3 of `core-library-in-prism`, D5 of `explicit-file-imports`): every
+/// extension one declares on a built-in type, intrinsic or written in Prism, is a member of
+/// that type. `prism_library::MEMBER_MODULES` lists the same files, which `library_tests.rs`
+/// checks.
+pub const MEMBER_MODULES: &[&str] = &[PRIMITIVES, LIST];
 
 const fn entry(
     module: &'static str,
@@ -77,7 +88,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // Kotlin's conversions between the two number types (D15 of `layout-primitive`).
     entry(
-        CORE,
+        PRIMITIVES,
         Some("Int"),
         "toDouble",
         BuiltinFunction::IntToDouble,
@@ -85,7 +96,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        PRIMITIVES,
         Some("Double"),
         "toInt",
         BuiltinFunction::DoubleToInt,
@@ -94,7 +105,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // Equality through a type parameter, until traits exist (D5 of `library-state`).
     entry(
-        CORE,
+        EQUALITY,
         None,
         "structurallyEqual",
         BuiltinFunction::StructurallyEqual,
@@ -102,7 +113,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        PRIMITIVES,
         Some("String"),
         "length",
         BuiltinFunction::StringLength,
@@ -110,7 +121,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "size",
         BuiltinFunction::ListSize,
@@ -119,7 +130,7 @@ pub const CATALOG: &[Intrinsic] = &[
     ),
     // `contains` and `indexOf` also need `==` on the element type at each call, until traits.
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "contains",
         BuiltinFunction::ListContains,
@@ -127,7 +138,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "indexOf",
         BuiltinFunction::ListIndexOf,
@@ -135,7 +146,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "add",
         BuiltinFunction::ListAdd,
@@ -143,7 +154,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "insert",
         BuiltinFunction::ListInsert,
@@ -151,7 +162,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "removeAt",
         BuiltinFunction::ListRemoveAt,
@@ -159,7 +170,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "removeLast",
         BuiltinFunction::ListRemoveLast,
@@ -167,7 +178,7 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "reverse",
         BuiltinFunction::ListReverse,
@@ -175,18 +186,18 @@ pub const CATALOG: &[Intrinsic] = &[
         false,
     ),
     entry(
-        CORE,
+        LIST,
         Some("List"),
         "clear",
         BuiltinFunction::ListClear,
         "public intrinsic mut fun <T> List<T>.clear(): Unit",
         false,
     ),
-    // `/prism/compose/runtime` (D15 of `compose-transform`, D11 of `compose-library-in-prism`):
+    // The compose runtime's files (D15 of `compose-transform`, D11 of `compose-library-in-prism`):
     // the compose transform lowers every call to the compose runtime's protocol. `remember`
     // also takes up to three keys before its calculation.
     entry(
-        COMPOSE_RUNTIME,
+        REMEMBER,
         None,
         "remember",
         BuiltinFunction::Remember,
@@ -194,7 +205,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        COMPOSE_RUNTIME,
+        KEY,
         None,
         "key",
         BuiltinFunction::Key,
@@ -204,7 +215,7 @@ pub const CATALOG: &[Intrinsic] = &[
     // A replaced value kept for the compositions that read it (D13 of `library-state`): the
     // composition protocol, as `remember` is.
     entry(
-        COMPOSE_RUNTIME,
+        OBSERVER,
         None,
         "keepForReaders",
         BuiltinFunction::KeepForReaders,
@@ -214,7 +225,7 @@ pub const CATALOG: &[Intrinsic] = &[
     // The composer of the running body, Compose's `currentComposer`: the one composer-access
     // primitive (D3 of `compose-library-in-prism`).
     entry(
-        COMPOSE_RUNTIME,
+        CURRENT_COMPOSER,
         None,
         "currentComposer",
         BuiltinFunction::CurrentComposer,
@@ -338,7 +349,7 @@ mod tests {
     #[test]
     fn list_member_entries_match_the_built_in_signatures() {
         for builtin in BuiltinFunction::LIST_MEMBERS {
-            let entry = lookup(CORE, Some("List"), builtin.name()).expect("an entry");
+            let entry = lookup(LIST, Some("List"), builtin.name()).expect("an entry");
             assert_eq!(entry.builtin, builtin);
             let signature = builtin.list_member_signature().expect("a list member");
             let mode = match signature.mode.as_str() {

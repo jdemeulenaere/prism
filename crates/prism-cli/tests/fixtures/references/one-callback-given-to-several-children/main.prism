@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 import /prism/core
 compose fun Button(onClick: &() -> Unit) { onClick() }
 compose fun Picker(onSelect: &(Int) -> Unit) {

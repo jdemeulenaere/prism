@@ -592,7 +592,9 @@ impl TypeChecker {
     /// `key`: a member of its receiver type when `/prism/core` declares it on a built-in type
     /// (D3 of `core-library-in-prism`), an imported extension otherwise.
     fn ingest_extension(&mut self, module: &str, key: (ReceiverKey, String), extension: Extension) {
-        if module == crate::intrinsics::MEMBER_MODULE && is_built_in_type(&extension.receiver) {
+        if crate::intrinsics::MEMBER_MODULES.contains(&module)
+            && is_built_in_type(&extension.receiver)
+        {
             self.note_receiver_name(&key.1);
             self.members.entry(key).or_insert(extension);
         } else {

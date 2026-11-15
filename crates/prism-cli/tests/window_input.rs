@@ -36,10 +36,11 @@ use std::time::{Duration, Instant};
 const SKIPPED: &str =
     "window input test skipped: set PRISM_WINDOW_TESTS=1 on a machine with a display";
 
-const IMPORTS: &str = "import /prism/compose/ui\nimport /prism/compose/foundation\nimport /prism/compose/layout\nimport /prism/compose/material3\n";
+/// The toolkit files the programs of this test use, each of which imports them all.
+const IMPORTS: &str = "import /prism/compose/foundation/background\nimport /prism/compose/foundation/clickable\nimport /prism/compose/layout/arrangement\nimport /prism/compose/layout/box\nimport /prism/compose/layout/column\nimport /prism/compose/layout/padding\nimport /prism/compose/layout/row\nimport /prism/compose/layout/size\nimport /prism/compose/material3/button\nimport /prism/compose/material3/checkbox\nimport /prism/compose/material3/text\nimport /prism/compose/material3/text_field\nimport /prism/compose/ui/color\nimport /prism/compose/ui/dp\nimport /prism/compose/ui/modifier\nimport /prism/compose/ui/run_app\n";
 
 /// The `ui` spec's counter screen, printing each count.
-const COUNTER: &str = "import /prism/core\nimport /prism/compose/runtime\ncompose fun Counter() {
+const COUNTER: &str = "import /prism/core\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\ncompose fun Counter() {
     val c = remember { mutableStateOf(0) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(\"Count: ${c.value}\")
@@ -276,7 +277,7 @@ fn scenario(name: &str) -> (String, Box<dyn FnOnce(Driver) + Send>) {
         // 8.4: typing, Backspace, key repeat, and shortcuts and arrows that type nothing.
         "text-field" => (
             format!(
-                "import /prism/core\nimport /prism/compose/runtime\n{}compose fun Form() {{
+                "import /prism/core\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\n{}compose fun Form() {{
     val name = remember {{ mutableStateOf(\"\") }}
     Column {{
         TextField(value = name.value, onValueChange = {{ println(\"value ${{it}}\"); name.value = it }})

@@ -281,9 +281,18 @@ pub(crate) fn suggest_library_imports(library: &Library, errors: &mut [TypeError
             TypeError::UnresolvedSymbol {
                 name,
                 import_suggestions,
+                receiver,
                 ..
             } => {
                 *import_suggestions = index.modules_declaring(name);
+                // A bare name may call an extension of the implicit receiver.
+                if let Some(receiver) = receiver.as_ref().and_then(type_constructor_name) {
+                    for module in index.modules_extending(Some(&receiver), name) {
+                        if !import_suggestions.contains(&module) {
+                            import_suggestions.push(module);
+                        }
+                    }
+                }
             }
             TypeError::UnresolvedTypeName {
                 name,
@@ -326,16 +335,16 @@ mod tests {
         assert_eq!(index.modules_declaring("println"), vec!["prism/core"]);
         assert_eq!(
             index.modules_extending(Some("List"), "sumOf"),
-            vec!["prism/collections"]
+            vec!["prism/collections/sum_of"]
         );
         assert!(index.modules_extending(Some("Int"), "sumOf").is_empty());
         assert_eq!(
             index.modules_extending(Some("Int"), "dp"),
-            vec!["prism/compose/ui"]
+            vec!["prism/compose/ui/dp"]
         );
         assert_eq!(
             index.modules_declaring("Column"),
-            vec!["prism/compose/layout"]
+            vec!["prism/compose/layout/column"]
         );
         assert!(index.modules_declaring("printn").is_empty());
         // Private and `package` declarations are not suggested.
@@ -357,6 +366,7 @@ mod tests {
             name: "println".to_string(),
             span: prism_ast::Span::dummy(),
             import_suggestions: Vec::new(),
+            receiver: None,
         }];
         suggest_library_imports(&library, &mut errors);
         let TypeError::UnresolvedSymbol {
@@ -402,11 +412,13 @@ mod tests {
                 name: "println".to_string(),
                 span,
                 import_suggestions: Vec::new(),
+                receiver: None,
             },
             TypeError::UnresolvedSymbol {
                 name: "printn".to_string(),
                 span,
                 import_suggestions: Vec::new(),
+                receiver: None,
             },
             TypeError::UnknownField {
                 target_type: Type::Reference {
@@ -451,9 +463,9 @@ mod tests {
             vec![
                 vec!["prism/core".to_string()],
                 vec![],
-                vec!["prism/collections".to_string()],
+                vec!["prism/collections/sum_of".to_string()],
                 vec![],
-                vec!["prism/compose/runtime".to_string()],
+                vec!["prism/compose/runtime/recompose_scope".to_string()],
             ]
         );
     }
@@ -465,11 +477,11 @@ mod tests {
         let index = LibraryIndex::of(Library::bundled());
         assert_eq!(
             index.modules_declaring_type("Composition"),
-            vec!["prism/compose/runtime"]
+            vec!["prism/compose/runtime/composition"]
         );
         assert_eq!(
             index.modules_declaring_type("Modifier"),
-            vec!["prism/compose/ui"]
+            vec!["prism/compose/ui/modifier"]
         );
         assert!(index.modules_declaring_type("Column").is_empty());
         assert!(index.modules_declaring_type("Missing").is_empty());

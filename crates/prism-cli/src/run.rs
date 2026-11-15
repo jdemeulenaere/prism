@@ -1184,15 +1184,15 @@ mod tests {
         assert_eq!(warm.compiled_functions, 0, "a warm run compiles nothing");
         assert_eq!(warm.plan, before.plan);
         let before = before.plan.unwrap();
-        // The two files' units, and the member module's (D3 of `standard-library`, D2 of
-        // `explicit-library`, D3 of `core-library-in-prism`).
+        // The two files' units, the two member files' and `/prism/core`'s (D3 of
+        // `standard-library`, D5 of `explicit-file-imports`).
         let workspace_units = before
             .units
             .iter()
             .filter(|unit| !unit.module.starts_with("prism/"))
             .count();
         assert_eq!(workspace_units, 2);
-        assert_eq!(before.units.len(), 3);
+        assert_eq!(before.units.len(), 5);
         assert_eq!(before.instances.len(), 2);
         assert!(before.changed_since(&before).is_empty());
 

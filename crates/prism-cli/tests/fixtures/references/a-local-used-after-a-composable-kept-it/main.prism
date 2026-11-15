@@ -1,5 +1,4 @@
 // expect: E5001
-import /prism/compose/runtime
 compose fun Label(s: &String) { }
 compose fun Two() {
     val label = "x" + "y"

@@ -1,0 +1,123 @@
+// Modifiers, after Compose's `Modifier`: an ordered chain of plain data elements that its node
+// applies. No modifier composes.
+package prism.compose.ui
+
+import alignment
+import color
+import handler_id
+import shape
+
+// One element of a modifier chain, with whole-pixel payloads and codes.
+public enum ModifierElement : Copy {
+    None
+    Padding(Int, Int, Int, Int)
+    Size(Int, Int)
+    DefaultMinSize(Int, Int)
+    FillMax(Bool, Bool, Double)
+    Weight(Double, Bool)
+    Align(Alignment)
+    Background(Color, Shape)
+    Border(Int, Color, Shape)
+    Clickable(HandlerId, Bool, Int)
+    Toggleable(HandlerId, Bool, Bool, Int)
+    TextFieldFrame(Color, Color)
+    Offset(Int, Int)
+    LayoutModifier(HandlerId)
+}
+
+// Eight elements of a chain.
+public struct ModifierElements : Copy {
+    private val e0: ModifierElement
+    private val e1: ModifierElement
+    private val e2: ModifierElement
+    private val e3: ModifierElement
+    private val e4: ModifierElement
+    private val e5: ModifierElement
+    private val e6: ModifierElement
+    private val e7: ModifierElement
+}
+
+// An ordered chain of at most 16 elements: each one applies to the layout of the elements after
+// it. Two chains are equal when they hold equal elements in the same order. A keeper: a chain
+// made from function references holds their borrows, as the handlers it names refer to them.
+@Keeper
+public struct Modifier : Copy {
+    private val count: Int
+    private val first: ModifierElements
+    private val second: ModifierElements
+}
+
+// Eight empty elements.
+private val emptyElements: ModifierElements = ModifierElements(
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+    ModifierElement.None,
+)
+
+// The empty chain, which every chain starts from: `Modifier.padding(16.dp)`.
+public val Modifier: Modifier = Modifier(0, emptyElements, emptyElements)
+
+// The elements with `element` at `index`.
+private fun ModifierElements.with(
+    index: Int,
+    element: ModifierElement,
+): ModifierElements = when (index) {
+    0 -> ModifierElements(element, e1, e2, e3, e4, e5, e6, e7)
+    1 -> ModifierElements(e0, element, e2, e3, e4, e5, e6, e7)
+    2 -> ModifierElements(e0, e1, element, e3, e4, e5, e6, e7)
+    3 -> ModifierElements(e0, e1, e2, element, e4, e5, e6, e7)
+    4 -> ModifierElements(e0, e1, e2, e3, element, e5, e6, e7)
+    5 -> ModifierElements(e0, e1, e2, e3, e4, element, e6, e7)
+    6 -> ModifierElements(e0, e1, e2, e3, e4, e5, element, e7)
+    else -> ModifierElements(e0, e1, e2, e3, e4, e5, e6, element)
+}
+
+// The element at `index`.
+private fun ModifierElements.at(index: Int): ModifierElement = when (index) {
+    0 -> e0
+    1 -> e1
+    2 -> e2
+    3 -> e3
+    4 -> e4
+    5 -> e5
+    6 -> e6
+    else -> e7
+}
+
+// This chain followed by `element`; a seventeenth element ends the program.
+internal fun Modifier.append(element: ModifierElement): Modifier {
+    if (count >= 16) {
+        prism_ui_modifier_overflow()
+    }
+    if (count < 8) {
+        return Modifier(count + 1, first.with(count, element), second)
+    }
+    return Modifier(count + 1, first, second.with(count - 8, element))
+}
+
+// The element at `index` of this chain.
+internal fun Modifier.element(index: Int): ModifierElement =
+    if (index < 8) first.at(index) else second.at(index - 8)
+
+// This chain followed by the elements of `other`, in order.
+public fun Modifier.then(other: Modifier): Modifier {
+    var chain: Modifier = this
+    for (index in 0..<other.count) {
+        chain = chain.append(other.element(index))
+    }
+    return chain
+}
+
+// This chain followed by a text field's frame, drawn in `unfocused`, or `focused` when the
+// field has the focus.
+internal fun Modifier.textFieldFrame(unfocused: Color, focused: Color): Modifier = append(
+    ModifierElement.TextFieldFrame(unfocused, focused),
+)
+
+// Ends the program: a chain cannot hold a seventeenth element.
+private external fun prism_ui_modifier_overflow(): Nothing

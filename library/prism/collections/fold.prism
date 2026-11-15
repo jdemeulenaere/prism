@@ -1,0 +1,12 @@
+// `fold`: an operation applied along a list from an initial value.
+package prism.collections
+
+// `operation` applied to `initial` and the first element, then to its result and the next
+// element, and so on: the last result, or `initial` for an empty list.
+public fun <T, R> List<T>.fold(initial: R, operation: (R, &T) -> R): R {
+    var accumulator = initial
+    for (element in this) {
+        accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}

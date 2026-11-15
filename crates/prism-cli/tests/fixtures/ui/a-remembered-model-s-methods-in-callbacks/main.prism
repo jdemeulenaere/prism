@@ -1,10 +1,12 @@
 // expect: ok
 // run: 0
 // events: events.txt
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
-import /prism/compose/ui
+import /prism/compose/layout/row
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
 
 // The user's counter sketch (C9 of docs/milestone-2-review-notes.md): a remembered model
 // object whose methods the buttons' callbacks call.

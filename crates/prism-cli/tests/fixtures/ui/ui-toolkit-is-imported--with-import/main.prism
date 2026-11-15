@@ -1,3 +1,3 @@
 // expect: ok
-import /prism/compose/layout
+import /prism/compose/layout/column
 compose fun Screen() { Column { } }

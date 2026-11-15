@@ -1,4 +1,3 @@
 package lib
-import /prism/compose/ui
-import /prism/compose/material3
+import /prism/compose/material3/text
 public compose fun Label(text: &String): Unit { Text(text) }

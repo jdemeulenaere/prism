@@ -1,6 +1,5 @@
 // expect: E4037
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/snapshot_state_list
 struct Todo { val id: Int, var done: Bool }
 compose fun Button(onClick: &() -> Unit) { }
 compose fun Screen(items: &SnapshotStateList<Todo>) {

@@ -1,0 +1,36 @@
+// An editable text without a theme, after Compose's `BasicTextField`.
+package prism.compose.foundation
+
+import /prism/compose/ui/color
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import /prism/compose/ui/text_style
+import /prism/compose/ui/text_unit
+
+// A one-line field showing `value`: clicking it takes the focus, and each edit calls
+// `onValueChange` with the new text, which the field shows once the program passes it back.
+public compose fun BasicTextField(
+    value: &String,
+    onValueChange: &(String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Bool = true,
+    textStyle: TextStyle = TextStyle.Default,
+) {
+    val handler = prism_ui_register_text(onValueChange)
+    LeafNode(textFieldKind) { node ->
+        prism_ui_set_text(node.word, value)
+        prism_ui_set_text_style(node.word, textStyle.color.argb, textStyle.fontSize.value)
+        prism_ui_set_enabled(node.word, enabled)
+        prism_ui_set_on_value_change(node.word, handler)
+        prism_ui_set_modifier(node.word, modifier)
+    }
+}
+
+// Sets whether a text field takes input.
+private external fun prism_ui_set_enabled(node: Int, enabled: Bool): Unit
+
+// Gives a text field the handler its edits call.
+private external fun prism_ui_set_on_value_change(node: Int, handler: Int): Unit
+
+// Registers a text field's edit handler and gives its id; it moves nothing.
+private external fun prism_ui_register_text(handler: &(String) -> Unit): Int

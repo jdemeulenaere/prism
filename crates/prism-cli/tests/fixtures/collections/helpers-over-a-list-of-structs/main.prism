@@ -1,5 +1,6 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/count
+import /prism/collections/join_to_string
 
 struct Todo { val title: String, var done: Bool }
 

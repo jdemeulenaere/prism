@@ -2,13 +2,15 @@
 // run: 0
 // headless: 400x300
 // events: events.txt
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
-import /prism/collections
+import /prism/collections/map
+import /prism/compose/material3/text
+import /prism/compose/ui/constraints
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
 import /prism/core
+import /prism/compose/ui/measure_scope
 
 // The larger of two sizes.
 fun larger(a: Int, b: Int): Int = if (a > b) a else b

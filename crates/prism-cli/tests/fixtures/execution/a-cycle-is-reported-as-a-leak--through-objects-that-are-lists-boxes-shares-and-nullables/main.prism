@@ -1,6 +1,6 @@
 // expect: ok
 // run: 102
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 // Objects whose contents are not structs: a list of shares, a box, a share and a nullable

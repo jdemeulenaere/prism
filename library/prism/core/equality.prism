@@ -1,0 +1,8 @@
+// Equality through a type parameter, which Kotlin has no name for.
+package prism.core
+
+// Whether the values `a` and `b` reach are equal by their type's equality: its `equals`
+// operator, or the structural equality of its fields, payloads, elements and shares' contents;
+// two function values are equal when they run the same closure code with equal captures. It
+// compares values of a type parameter, which have no `==` until traits exist.
+public intrinsic fun <T> structurallyEqual(a: &T, b: &T): Bool

@@ -1,6 +1,6 @@
 package prism
 
-import /prism/compose/runtime
+import /prism/compose/runtime/current_composer
 
 public compose fun Leaf(): Unit {}
 

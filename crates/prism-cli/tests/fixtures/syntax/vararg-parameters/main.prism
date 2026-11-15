@@ -1,5 +1,4 @@
 // expect: ok
-import /prism/compose/runtime
 
 fun sum(vararg xs: Int): Int = 0
 

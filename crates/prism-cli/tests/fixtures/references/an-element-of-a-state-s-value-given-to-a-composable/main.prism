@@ -1,6 +1,5 @@
 // expect: ok
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 
 struct Todo { val id: Int, var done: Bool }
 compose fun Row(t: &Todo) { }

@@ -2,7 +2,7 @@
 // run: 101
 // `composition` named as a function value escapes the static E4030; the runtime's misuse
 // error is the safety net.
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 import /prism/core
 
 compose fun Screen(start: (compose () -> Unit) -> Composition) {

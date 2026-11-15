@@ -1,0 +1,14 @@
+// `map`: a list of what a function gives for each element.
+package prism.collections
+
+import list
+import list_of
+
+// A list of what `transform` gives for each element, in order.
+public fun <T, R> List<T>.map(transform: (&T) -> R): List<R> {
+    var result = listOf<R>()
+    for (element in this) {
+        result.add(transform(element))
+    }
+    return result
+}

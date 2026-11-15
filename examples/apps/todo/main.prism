@@ -4,7 +4,7 @@
 // under `prism run --watch examples/apps/todo/main.prism`.
 package apps.todo
 
-import /prism/compose/ui
+import /prism/compose/ui/run_app
 import screen
 
 fun main() {

@@ -34,9 +34,13 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
 
-const RED_BOX: &str = "import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
+const RED_BOX: &str = "import /prism/compose/foundation/background
+import /prism/compose/layout/box
+import /prism/compose/layout/size
+import /prism/compose/ui/color
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
 
 fun main() { runApp { Box(modifier = Modifier.size(10.dp).background(Color.Red)) { } } }
 ";
@@ -126,9 +130,13 @@ fn the_last_app_wins() {
     let directory = temporary_directory("last_app");
     fs::write(
         directory.join("main.prism"),
-        "import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
+        "import /prism/compose/foundation/background
+import /prism/compose/layout/box
+import /prism/compose/layout/size
+import /prism/compose/ui/color
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
 
 fun main() {
     runApp { Box(modifier = Modifier.size(10.dp).background(Color.Red)) { } }

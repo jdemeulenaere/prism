@@ -3,8 +3,8 @@
 // headless: 100x100
 // `runApp` named as a function value and called during a pass of a plain composition: the
 // misuse comes before any window opens.
-import /prism/compose/ui
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/ui/run_app
 import /prism/core
 
 compose fun Screen(run: (&String, Int, Int, compose () -> Unit) -> Unit) {

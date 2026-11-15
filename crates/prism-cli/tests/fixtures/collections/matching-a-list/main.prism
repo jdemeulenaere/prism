@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun f(xs: List<Int>): Int = when (xs) {
     listOf(1) -> 1

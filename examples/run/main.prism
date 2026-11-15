@@ -12,8 +12,11 @@
 // twice: recomposing runs the counter and its label again with the new count.
 package run
 
-import /prism/collections
-import /prism/compose/runtime
+import /prism/collections/join_to_string
+import /prism/collections/list_of
+import /prism/collections/map
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 import /prism/core
 import /run/compose/counter
 import /run/compose/screen

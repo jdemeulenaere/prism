@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/for_each
 
 struct Modifier : Copy { val fraction: Double }
 struct RowScope : Copy {}

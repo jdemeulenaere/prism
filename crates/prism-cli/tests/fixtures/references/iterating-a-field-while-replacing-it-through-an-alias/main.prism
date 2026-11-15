@@ -1,6 +1,6 @@
 // expect: ok
 // run: 101
-import /prism/collections
+import /prism/collections/list_of
 
 struct Bag { var items: List<String> }
 fun clear(a: &Bag, b: &Bag) { for (s in a.items) { b.items = listOf() } }

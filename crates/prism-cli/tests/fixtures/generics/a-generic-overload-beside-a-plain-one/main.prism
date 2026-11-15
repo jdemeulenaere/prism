@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 fun items(count: Int, content: (Int) -> Int): Int = content(count)
 fun <T> items(list: &List<T>, content: (&T) -> Int): Int = content(list[0])

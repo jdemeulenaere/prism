@@ -1,4 +1,4 @@
-// The process: how a program ends itself. Import it with `import /prism/system`.
+// The process: how a program ends itself.
 package prism
 
 // Ends the process with exit status `status & 255`, after writing out the output printed so

@@ -1,6 +1,6 @@
 // expect: ok
 // run: 3
-import /prism/collections
+import /prism/collections/list_of
 import /prism/system
 
 fun main() {

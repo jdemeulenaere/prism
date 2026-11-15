@@ -1,5 +1,5 @@
 // expect: E5001
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 fun main() {

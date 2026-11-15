@@ -1,6 +1,6 @@
 // expect: ok
 // run: 101
-import /prism/collections
+import /prism/collections/list_of
 
 fun main() {
     var xs = listOf<Int>()

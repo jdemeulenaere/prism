@@ -1,4 +1,4 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/sum_of
 
 fun f(xs: &List<Int>): Int = xs.sumOf { x -> x }

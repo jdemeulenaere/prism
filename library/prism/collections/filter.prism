@@ -1,0 +1,20 @@
+// `filter`: the elements of a list that satisfy a predicate.
+package prism.collections
+
+import list
+import list_of
+
+// The elements that satisfy `predicate`, in order, moved out of this list, which it consumes:
+// the others are dropped, and no element is cloned.
+public consuming fun <T> List<T>.filter(predicate: (&T) -> Bool): List<T> {
+    var rest = this
+    rest.reverse()
+    var kept = listOf<T>()
+    while (rest.isNotEmpty()) {
+        val element = rest.removeLast()
+        if (predicate(element)) {
+            kept.add(element)
+        }
+    }
+    return kept
+}

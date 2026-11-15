@@ -4,10 +4,14 @@
 // events: events.txt
 // Diagonal layouts nested three deep, the middle one measuring through a clone of the
 // measurables lent to it, which outlives its children's policies and is freed with its frame.
-import /prism/compose/ui
-import /prism/compose/material3
-import /prism/collections
+import /prism/collections/map
+import /prism/compose/material3/text
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
 import /prism/core
+import /prism/compose/ui/measure_scope
 
 compose fun Diagonal(content: compose () -> Unit) {
     Layout(content = content) { measurables, constraints ->

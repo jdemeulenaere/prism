@@ -1,4 +1,4 @@
 // expect: E4007
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 
 fun forge(): Composition = Composition(1)

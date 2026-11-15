@@ -1,0 +1,46 @@
+// Surfaces, after Material 3's `Surface`.
+package prism.compose.material3
+
+import /prism/compose/foundation/background
+import /prism/compose/layout/box
+import /prism/compose/ui/alignment
+import /prism/compose/ui/color
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import /prism/compose/ui/shape
+import color_scheme
+import material_theme
+
+// A box node with `modifier` whose texts take `contentColor` when theirs is unspecified.
+internal compose fun SurfaceBox(
+    modifier: Modifier,
+    contentColor: Color,
+    content: compose () -> Unit,
+) {
+    LayoutNode(
+        boxKind,
+        { measurables, constraints -> measureBox(measurables, constraints) },
+        modifier,
+        { node ->
+            prism_ui_set_alignment(node.word, Alignment.TopStart.code)
+            prism_ui_set_content_color(node.word, contentColor.argb)
+        },
+    ) {
+        content()
+    }
+}
+
+// A surface of `color` in `shape`, whose texts are drawn in `contentColor` unless they say
+// otherwise.
+public compose fun Surface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RectangleShape,
+    color: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    content: compose () -> Unit,
+) {
+    SurfaceBox(modifier.background(color, shape), contentColor, content)
+}
+
+// Sets the colour a node's texts take when their own is unspecified.
+private external fun prism_ui_set_content_color(node: Int, color: Int): Unit

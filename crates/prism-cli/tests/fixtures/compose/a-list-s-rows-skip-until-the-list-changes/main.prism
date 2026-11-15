@@ -1,7 +1,8 @@
 // expect: ok
 // run: 0
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/runtime/state
 import /prism/core
 
 compose fun Row(s: &String) { println("row $s") }

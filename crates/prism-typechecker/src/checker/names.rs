@@ -305,6 +305,22 @@ impl TypeChecker {
                 });
                 None
             }
+            // The name may be an extension of the implicit receiver that a file not imported
+            // declares: the error carries the receiver for the help of its import.
+            Err(TypeError::UnresolvedSymbol {
+                name,
+                span,
+                import_suggestions,
+                ..
+            }) => {
+                self.errors.push(TypeError::UnresolvedSymbol {
+                    name,
+                    span,
+                    import_suggestions,
+                    receiver: self.implicit_receiver_type(),
+                });
+                None
+            }
             Err(err) => {
                 self.errors.push(err);
                 None

@@ -1,0 +1,5 @@
+error[E4001]: unresolved symbol 'Column'
+  --> main.prism:7:5
+    7 |     Column {
+      |     ^
+   = help: 'Column' is declared by the library module '/prism/compose/layout/column': add 'import /prism/compose/layout/column'

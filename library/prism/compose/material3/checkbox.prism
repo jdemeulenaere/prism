@@ -1,0 +1,40 @@
+// Checkboxes, after Material 3's `Checkbox`.
+package prism.compose.material3
+
+import /prism/compose/foundation/background
+import /prism/compose/foundation/border
+import /prism/compose/foundation/shapes
+import /prism/compose/foundation/toggleable
+import /prism/compose/layout/box
+import /prism/compose/layout/size
+import /prism/compose/ui/color
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/role
+import color_scheme
+import material_theme
+
+// A checkbox showing `checked`: a click calls `onCheckedChange` with the opposite, and the box
+// changes when the program passes it back.
+public compose fun Checkbox(
+    checked: Bool,
+    onCheckedChange: &(Bool) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Bool = true,
+) {
+    val color = if (!enabled) {
+        Color(0x611D1B20)
+    } else if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val shape = RoundedCornerShape(2.dp)
+    val target = modifier.toggleable(checked, enabled, Role.Checkbox, onCheckedChange).size(20.dp)
+    val drawn =
+        if (checked)
+            target.background(color, shape).border(2.dp, color, shape)
+        else
+            target.border(2.dp, color, shape)
+    Box(drawn) {}
+}

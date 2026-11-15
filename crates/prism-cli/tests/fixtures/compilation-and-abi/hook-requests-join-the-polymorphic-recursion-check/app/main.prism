@@ -2,7 +2,7 @@
 // entry: app/main.prism
 package app
 
-import /prism/collections
+import /prism/collections/list_of
 
 struct Owned<T>(val v: T)
 operator mut fun <T> Owned<T>.drop() { val deeper = Owned(listOf<T>()) }

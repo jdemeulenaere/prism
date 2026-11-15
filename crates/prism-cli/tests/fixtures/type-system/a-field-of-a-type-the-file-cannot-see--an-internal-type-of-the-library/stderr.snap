@@ -1,0 +1,4 @@
+error[E4007]: the field 'state' of 'MutableState' is private to 'prism/compose/runtime/state', so it cannot be read, written or borrowed here
+  --> main.prism:6:41
+    6 | fun f(state: &MutableState<Int>): Int = state.state.observer.word
+      |                                         ^

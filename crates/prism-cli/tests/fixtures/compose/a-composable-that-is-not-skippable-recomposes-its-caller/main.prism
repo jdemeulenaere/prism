@@ -1,6 +1,8 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/recompose_scope
+import /prism/compose/runtime/remember
 import /prism/core
 
 compose fun Label(t: String) { val s = currentRecomposeScope(); val first = remember { s.invalidate(); 0 }; println(t) }

@@ -1,6 +1,6 @@
 // The program of the list benchmark (`list_timing.rs`): a million adds to an empty list, then
 // their sum (the `execution` delta of `collections`, "A million adds").
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 fun main() {

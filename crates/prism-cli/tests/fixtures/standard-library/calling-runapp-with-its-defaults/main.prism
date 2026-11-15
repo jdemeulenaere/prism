@@ -1,5 +1,5 @@
 // expect: ok
 // run: 0
 // events: events.txt
-import /prism/compose/ui
+import /prism/compose/ui/run_app
 fun main() { runApp { } }

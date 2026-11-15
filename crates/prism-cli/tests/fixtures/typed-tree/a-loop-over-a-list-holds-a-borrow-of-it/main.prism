@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun f(xs: List<Int>) {
     var ys = listOf(1)

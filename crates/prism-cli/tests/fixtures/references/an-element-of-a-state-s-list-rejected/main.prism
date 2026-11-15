@@ -1,6 +1,5 @@
 // expect: E4037
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/snapshot_state_list
 struct Todo { val id: Int, val title: String }
 compose fun Row(t: &Todo) { }
 compose fun Rows(items: &SnapshotStateList<Todo>) {

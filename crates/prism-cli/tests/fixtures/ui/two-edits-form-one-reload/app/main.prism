@@ -4,8 +4,8 @@
 // events: events
 // entry: app/main.prism
 package app
-import /prism/compose/ui
-import /prism/compose/material3
+import /prism/compose/material3/text
+import /prism/compose/ui/run_app
 import /lib/labels
 compose fun Screen() {
     Text(label(2))

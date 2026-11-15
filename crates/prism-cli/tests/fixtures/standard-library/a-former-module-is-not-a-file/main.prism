@@ -1,0 +1,7 @@
+// expect: E1002
+// run: 1
+import /prism/collections
+
+fun main() {
+    val xs = listOf(1)
+}

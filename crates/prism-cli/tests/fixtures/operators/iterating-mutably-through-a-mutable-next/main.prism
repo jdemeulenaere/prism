@@ -1,5 +1,5 @@
 // expect: E4003
-import /prism/collections
+import /prism/collections/list_of
 
 struct Item { var name: String }
 struct Bag { var items: List<Item> }

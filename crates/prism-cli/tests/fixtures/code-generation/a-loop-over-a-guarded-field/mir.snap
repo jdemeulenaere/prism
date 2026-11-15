@@ -76,7 +76,7 @@ fun main::main(): Unit @12:1
     storage_live _3 @13:19
     _3 = call builtin varargList<Int>() -> bb1 @13:19
   bb1:
-    _2 = call prism/collections::listOf<Int>(move _3) -> bb2 @13:19
+    _2 = call prism/collections/list_of::listOf<Int>(move _3) -> bb2 @13:19
   bb2:
     _1 = struct main::Bag(move _2) @13:15
     storage_dead _3 @13:5

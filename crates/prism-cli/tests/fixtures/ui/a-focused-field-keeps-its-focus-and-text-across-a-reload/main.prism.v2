@@ -1,8 +1,9 @@
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/material3/text_field
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
 
 compose fun Form() {
     val name = remember { mutableStateOf("") }

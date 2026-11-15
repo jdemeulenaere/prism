@@ -1,5 +1,5 @@
 // expect: E4007
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 
 fun open(c: &Composition): Int {
     val (handle) = c

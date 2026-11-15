@@ -1,5 +1,6 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 
 struct Holder { val c: Composition }
 

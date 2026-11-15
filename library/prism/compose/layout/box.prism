@@ -1,0 +1,80 @@
+// A layout that stacks its children, after Compose's `Box`.
+package prism.compose.layout
+
+import /prism/collections/list
+import /prism/compose/ui/alignment
+import /prism/compose/ui/constraints
+import /prism/compose/ui/measurable
+import /prism/compose/ui/measure_scope
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import /prism/compose/ui/placeable
+
+// The receiver of a box's content, which gives it `Modifier.align`.
+public struct BoxScope : Copy {}
+
+// In a box, where this child goes, instead of the box's content alignment.
+context(scope: BoxScope)
+public fun Modifier.align(alignment: Alignment): Modifier = append(ModifierElement.Align(alignment))
+
+// Stacks its children over each other, each placed by its `align` or by `contentAlignment`, and
+// as large as the largest.
+public compose fun Box(
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: compose BoxScope.() -> Unit,
+) {
+    LayoutNode(
+        boxKind,
+        { measurables, constraints -> measureBox(measurables, constraints) },
+        modifier,
+        { node -> prism_ui_set_alignment(node.word, contentAlignment.code) },
+    ) {
+        content(BoxScope())
+    }
+}
+
+// A box: children under the constraints loosened, as large as the largest and at least the
+// minimum, each child placed by its own alignment or the box's. Compose's `BoxMeasurePolicy`,
+// which material's surfaces use too.
+internal fun MeasureScope.measureBox(
+    measurables: &List<Measurable>,
+    constraints: Constraints,
+): MeasureResult {
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    var largestWidth = 0
+    var largestHeight = 0
+    for (measurable in measurables) {
+        val placeable = prism_ui_measure(measurable.node, 0, loose)
+        if (placeable.width > largestWidth) {
+            largestWidth = placeable.width
+        }
+        if (placeable.height > largestHeight) {
+            largestHeight = placeable.height
+        }
+    }
+    val width = constraints.constrainWidth(largestWidth)
+    val height = constraints.constrainHeight(largestHeight)
+    if (measurables.size == 0) {
+        return layout(width, height) {}
+    }
+    val alignment = prism_ui_alignment(node).code
+    return layout(width, height) {
+        for (measurable in measurables) {
+            val child = measurable.node
+            val placeable = prism_ui_measured(child)
+            val code = if (placeable.alignment >= 0) placeable.alignment else alignment
+            prism_ui_place(
+                node,
+                element,
+                child,
+                0,
+                horizontalOffset(code, width - placeable.width),
+                verticalOffset(code, height - placeable.height),
+            )
+        }
+    }
+}
+
+// A box's, row's or column's alignment, as its node holds it.
+private external fun prism_ui_alignment(node: Int): Alignment

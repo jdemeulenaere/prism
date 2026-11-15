@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
-import /prism/collections
+import /prism/collections/for_each
+import /prism/collections/list_of
 import /prism/core
 
 struct Builder { var lines: List<String> }

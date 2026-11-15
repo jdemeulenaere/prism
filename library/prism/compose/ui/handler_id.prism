@@ -1,0 +1,9 @@
+// The identity of a handler that a modifier element or a node names.
+package prism.compose.ui
+
+// A handler named by a modifier element: the word of a registration's handle, an entry of the
+// compose runtime's registration table that the group that made it owns, referring to a
+// function value that outlives it. `Copy`, no program constructs one, and two ids are equal
+// when they name one registration: a group that registers the same function value again at
+// the same position keeps its handle.
+public struct HandlerId : Copy { internal val word: Int }

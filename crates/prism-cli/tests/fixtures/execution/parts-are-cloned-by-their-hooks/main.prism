@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 
 struct Ticket : Clone { val id: Int }
 operator fun Ticket.clone(): Ticket { println("clone " + id.toString()); return Ticket(id + 100) }

@@ -1,5 +1,5 @@
 // expect: E4004
-import /prism/compose/runtime
+import /prism/compose/runtime/key
 
 compose fun R(name: String) {
     key(name) { }

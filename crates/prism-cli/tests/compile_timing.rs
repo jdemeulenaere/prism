@@ -772,7 +772,7 @@ fn ui_calls(n: usize) -> String {
 /// placement scope's receiver, and context calls of `place`.
 fn layout_policies(n: usize) -> String {
     let imports = join(TOOLKIT.len(), "\n", |i| format!("import /{}", TOOLKIT[i]));
-    let mut source = format!("{imports}\nimport /prism/collections\n");
+    let mut source = format!("{imports}\n");
     for i in 0..n {
         writeln!(
             source,
@@ -1328,7 +1328,7 @@ fn contract_fingerprints(n: usize) -> String {
 /// `library_imports_cost_per_file` leaves out too.
 fn library_calls(n: usize) -> String {
     format!(
-        "import /prism/collections\nimport /prism/core\n\nfun main() {{\n    val xs = listOf(1, 2, 3)\n{}}}\n",
+        "import /prism/collections/list_of\nimport /prism/core\n\nfun main() {{\n    val xs = listOf(1, 2, 3)\n{}}}\n",
         join(n, "", |i| format!(
             "    println(xs.map {{ x -> x + {} }}.sumOf {{ x -> x }} + xs.size)\n",
             i
@@ -1340,7 +1340,7 @@ fn library_calls(n: usize) -> String {
 /// `listOf` and two helpers, after the imports of the two modules declaring them.
 fn library_file(i: usize) -> String {
     format!(
-        "import /prism/collections\nimport /prism/core\n\nfun f{i}(): Int {{\n    val xs = listOf({i}, 2)\n    println(xs.size)\n    return xs.map {{ x -> x * 2 }}.count {{ x -> x > {i} }}\n}}\n"
+        "import /prism/collections/count\nimport /prism/collections/list_of\nimport /prism/collections/map\nimport /prism/core\n\nfun f{i}(): Int {{\n    val xs = listOf({i}, 2)\n    println(xs.size)\n    return xs.map {{ x -> x * 2 }}.count {{ x -> x > {i} }}\n}}\n"
     )
 }
 
@@ -1400,7 +1400,7 @@ fn operator_uses(n: usize) -> String {
 /// dropped, cloned, held in a list and in a field of another struct, and matched by a borrowing
 /// pattern: the hook declaration checks, the take-apart check and glue calling hooks.
 fn drop_hooks(n: usize) -> String {
-    let mut source = String::from("import /prism/collections\nimport /prism/core\n");
+    let mut source = String::from("import /prism/core\n");
     for i in 0..n {
         writeln!(
             source,
@@ -1428,7 +1428,7 @@ fn drop_hooks(n: usize) -> String {
 /// binding plan, the expanded signatures of the existing inference and the list constructions.
 fn vararg_calls(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections\nimport /prism/core\n\
+        "import /prism/collections/list\nimport /prism/core\n\
          fun sum(vararg xs: Int, scale: Int = 1): Int = xs.size * scale\n\
          fun <T> bag(vararg xs: T, last: T): List<T> {\n\
          \x20   var list = xs\n\
@@ -1483,7 +1483,7 @@ fn extension_properties(n: usize) -> String {
 /// `struct-field-defaults`): every default is checked once and lowered to one generator, and
 /// every omitted field costs one generator call.
 fn struct_field_defaults(n: usize) -> String {
-    let mut source = String::from("import /prism/collections\nimport /prism/core\n");
+    let mut source = String::from("import /prism/core\n");
     for i in 0..n {
         writeln!(
             source,
@@ -1502,7 +1502,7 @@ fn struct_field_defaults(n: usize) -> String {
 /// borrow, all taking and ending accesses, every access record tied to its borrow.
 fn guarded_field_accesses(n: usize) -> String {
     let mut source = String::from(
-        "import /prism/collections\nimport /prism/core\n\
+        "import /prism/core\n\
          struct Bag { var items: List<Int>, var name: String, var count: Int }\n\
          fun first(b: &Bag): &Int = &b.items[0]\n",
     );
@@ -1682,8 +1682,7 @@ fn word_coercions(n: usize) -> String {
 /// constructed once in an `Rc` (D8 of `object-headers`): one trace function, linear in the
 /// fields, with a null test per nullable and a loop per list.
 fn traced_fields(n: usize) -> String {
-    let mut source =
-        String::from("import /prism/collections\nimport /prism/core\nstruct T { val id: Int }\n");
+    let mut source = String::from("import /prism/core\nstruct T { val id: Int }\n");
     let field = |i: usize| match i % 3 {
         0 => format!("val f{i}: Rc<T>"),
         1 => format!("val f{i}: Rc<T>?"),

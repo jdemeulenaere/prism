@@ -1,5 +1,6 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
 
 compose fun C() {
     val s = remember { mutableStateOf(0) }

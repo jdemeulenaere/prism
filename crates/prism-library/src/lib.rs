@@ -3,17 +3,20 @@
 //! The library's `.prism` files live in the repository's top-level `library/prism/` (D5 of
 //! `explicit-library`), laid out as a workspace whose root holds the package `prism`, and this
 //! crate embeds them in the `prism` executable with `include_str!`, so the compiler is one
-//! self-contained file that never reads its library from disk. Every module is a file of the
-//! reserved root package `prism`, or of a package below it, whose module path is `prism/<name>`
-//! (`prism/compose/runtime` for the file `compose/runtime.prism` of the package `prism.compose`)
-//! and which a root-anchored import `/prism/<name>` reaches.
+//! self-contained file that never reads its library from disk. Every module is a small file of
+//! the reserved root package `prism`, or of a package below it: one component or concept per
+//! file, after Compose's module split and its own source files (D5 of `explicit-file-imports`).
+//! A file's module path is its path (`prism/compose/material3/button` for the file
+//! `compose/material3/button.prism` of the package `prism.compose.material3`), which the
+//! root-anchored import `/prism/compose/material3/button` reaches.
 //! No module is imported implicitly (D1 of `explicit-library`): a file imports every library
-//! module it uses. The member module ([`MEMBER_MODULES`]) only gives every workspace file the
-//! members of the built-in types it declares (`toString()`, `length`, `size`, `add`, ...), and
+//! file it uses. The member modules ([`MEMBER_MODULES`]) only give every workspace file the
+//! members of the built-in types they declare (`toString()`, `length`, `size`, `add`, ...), and
 //! nothing else (D2 of `explicit-library`, D3 of `core-library-in-prism`).
 //!
 //! The crate has no dependencies, and no build script: `library_tests.rs` checks that
-//! [`MODULES`] lists exactly the files of `library/prism/` and its subdirectories.
+//! [`MODULES`] lists exactly the files of `library/prism/` and its subdirectories, and that no
+//! file is longer than [`MAXIMUM_LINES`].
 
 use std::sync::{Arc, OnceLock};
 
@@ -31,28 +34,64 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/core.prism"),
     ),
     (
-        "prism/collections",
-        include_str!("../../../library/prism/collections.prism"),
+        "prism/core/equality",
+        include_str!("../../../library/prism/core/equality.prism"),
     ),
     (
-        "prism/compose/runtime",
-        include_str!("../../../library/prism/compose/runtime.prism"),
+        "prism/core/primitives",
+        include_str!("../../../library/prism/core/primitives.prism"),
     ),
     (
-        "prism/compose/ui",
-        include_str!("../../../library/prism/compose/ui.prism"),
+        "prism/collections/all",
+        include_str!("../../../library/prism/collections/all.prism"),
     ),
     (
-        "prism/compose/foundation",
-        include_str!("../../../library/prism/compose/foundation.prism"),
+        "prism/collections/any",
+        include_str!("../../../library/prism/collections/any.prism"),
     ),
     (
-        "prism/compose/layout",
-        include_str!("../../../library/prism/compose/layout.prism"),
+        "prism/collections/count",
+        include_str!("../../../library/prism/collections/count.prism"),
     ),
     (
-        "prism/compose/material3",
-        include_str!("../../../library/prism/compose/material3.prism"),
+        "prism/collections/filter",
+        include_str!("../../../library/prism/collections/filter.prism"),
+    ),
+    (
+        "prism/collections/fold",
+        include_str!("../../../library/prism/collections/fold.prism"),
+    ),
+    (
+        "prism/collections/for_each",
+        include_str!("../../../library/prism/collections/for_each.prism"),
+    ),
+    (
+        "prism/collections/index_of_first",
+        include_str!("../../../library/prism/collections/index_of_first.prism"),
+    ),
+    (
+        "prism/collections/join_to_string",
+        include_str!("../../../library/prism/collections/join_to_string.prism"),
+    ),
+    (
+        "prism/collections/list",
+        include_str!("../../../library/prism/collections/list.prism"),
+    ),
+    (
+        "prism/collections/list_of",
+        include_str!("../../../library/prism/collections/list_of.prism"),
+    ),
+    (
+        "prism/collections/map",
+        include_str!("../../../library/prism/collections/map.prism"),
+    ),
+    (
+        "prism/collections/none",
+        include_str!("../../../library/prism/collections/none.prism"),
+    ),
+    (
+        "prism/collections/sum_of",
+        include_str!("../../../library/prism/collections/sum_of.prism"),
     ),
     (
         "prism/system",
@@ -62,12 +101,217 @@ pub const MODULES: &[(&str, &str)] = &[
         "prism/composer",
         include_str!("../../../library/prism/composer.prism"),
     ),
+    (
+        "prism/compose/runtime/composition",
+        include_str!("../../../library/prism/compose/runtime/composition.prism"),
+    ),
+    (
+        "prism/compose/runtime/current_composer",
+        include_str!("../../../library/prism/compose/runtime/current_composer.prism"),
+    ),
+    (
+        "prism/compose/runtime/effects",
+        include_str!("../../../library/prism/compose/runtime/effects.prism"),
+    ),
+    (
+        "prism/compose/runtime/key",
+        include_str!("../../../library/prism/compose/runtime/key.prism"),
+    ),
+    (
+        "prism/compose/runtime/observer",
+        include_str!("../../../library/prism/compose/runtime/observer.prism"),
+    ),
+    (
+        "prism/compose/runtime/recompose_scope",
+        include_str!("../../../library/prism/compose/runtime/recompose_scope.prism"),
+    ),
+    (
+        "prism/compose/runtime/remember",
+        include_str!("../../../library/prism/compose/runtime/remember.prism"),
+    ),
+    (
+        "prism/compose/runtime/snapshot_state_list",
+        include_str!("../../../library/prism/compose/runtime/snapshot_state_list.prism"),
+    ),
+    (
+        "prism/compose/runtime/state",
+        include_str!("../../../library/prism/compose/runtime/state.prism"),
+    ),
+    (
+        "prism/compose/ui/alignment",
+        include_str!("../../../library/prism/compose/ui/alignment.prism"),
+    ),
+    (
+        "prism/compose/ui/color",
+        include_str!("../../../library/prism/compose/ui/color.prism"),
+    ),
+    (
+        "prism/compose/ui/constraints",
+        include_str!("../../../library/prism/compose/ui/constraints.prism"),
+    ),
+    (
+        "prism/compose/ui/dp",
+        include_str!("../../../library/prism/compose/ui/dp.prism"),
+    ),
+    (
+        "prism/compose/ui/handler_id",
+        include_str!("../../../library/prism/compose/ui/handler_id.prism"),
+    ),
+    (
+        "prism/compose/ui/layout",
+        include_str!("../../../library/prism/compose/ui/layout.prism"),
+    ),
+    (
+        "prism/compose/ui/layout_modifier",
+        include_str!("../../../library/prism/compose/ui/layout_modifier.prism"),
+    ),
+    (
+        "prism/compose/ui/measurable",
+        include_str!("../../../library/prism/compose/ui/measurable.prism"),
+    ),
+    (
+        "prism/compose/ui/measure_scope",
+        include_str!("../../../library/prism/compose/ui/measure_scope.prism"),
+    ),
+    (
+        "prism/compose/ui/modifier",
+        include_str!("../../../library/prism/compose/ui/modifier.prism"),
+    ),
+    (
+        "prism/compose/ui/node",
+        include_str!("../../../library/prism/compose/ui/node.prism"),
+    ),
+    (
+        "prism/compose/ui/placeable",
+        include_str!("../../../library/prism/compose/ui/placeable.prism"),
+    ),
+    (
+        "prism/compose/ui/role",
+        include_str!("../../../library/prism/compose/ui/role.prism"),
+    ),
+    (
+        "prism/compose/ui/run_app",
+        include_str!("../../../library/prism/compose/ui/run_app.prism"),
+    ),
+    (
+        "prism/compose/ui/shape",
+        include_str!("../../../library/prism/compose/ui/shape.prism"),
+    ),
+    (
+        "prism/compose/ui/text_style",
+        include_str!("../../../library/prism/compose/ui/text_style.prism"),
+    ),
+    (
+        "prism/compose/ui/text_unit",
+        include_str!("../../../library/prism/compose/ui/text_unit.prism"),
+    ),
+    (
+        "prism/compose/foundation/background",
+        include_str!("../../../library/prism/compose/foundation/background.prism"),
+    ),
+    (
+        "prism/compose/foundation/basic_text",
+        include_str!("../../../library/prism/compose/foundation/basic_text.prism"),
+    ),
+    (
+        "prism/compose/foundation/basic_text_field",
+        include_str!("../../../library/prism/compose/foundation/basic_text_field.prism"),
+    ),
+    (
+        "prism/compose/foundation/border",
+        include_str!("../../../library/prism/compose/foundation/border.prism"),
+    ),
+    (
+        "prism/compose/foundation/clickable",
+        include_str!("../../../library/prism/compose/foundation/clickable.prism"),
+    ),
+    (
+        "prism/compose/foundation/shapes",
+        include_str!("../../../library/prism/compose/foundation/shapes.prism"),
+    ),
+    (
+        "prism/compose/foundation/toggleable",
+        include_str!("../../../library/prism/compose/foundation/toggleable.prism"),
+    ),
+    (
+        "prism/compose/layout/arrangement",
+        include_str!("../../../library/prism/compose/layout/arrangement.prism"),
+    ),
+    (
+        "prism/compose/layout/box",
+        include_str!("../../../library/prism/compose/layout/box.prism"),
+    ),
+    (
+        "prism/compose/layout/column",
+        include_str!("../../../library/prism/compose/layout/column.prism"),
+    ),
+    (
+        "prism/compose/layout/offset",
+        include_str!("../../../library/prism/compose/layout/offset.prism"),
+    ),
+    (
+        "prism/compose/layout/padding",
+        include_str!("../../../library/prism/compose/layout/padding.prism"),
+    ),
+    (
+        "prism/compose/layout/row",
+        include_str!("../../../library/prism/compose/layout/row.prism"),
+    ),
+    (
+        "prism/compose/layout/row_column",
+        include_str!("../../../library/prism/compose/layout/row_column.prism"),
+    ),
+    (
+        "prism/compose/layout/size",
+        include_str!("../../../library/prism/compose/layout/size.prism"),
+    ),
+    (
+        "prism/compose/layout/spacer",
+        include_str!("../../../library/prism/compose/layout/spacer.prism"),
+    ),
+    (
+        "prism/compose/material3/button",
+        include_str!("../../../library/prism/compose/material3/button.prism"),
+    ),
+    (
+        "prism/compose/material3/checkbox",
+        include_str!("../../../library/prism/compose/material3/checkbox.prism"),
+    ),
+    (
+        "prism/compose/material3/color_scheme",
+        include_str!("../../../library/prism/compose/material3/color_scheme.prism"),
+    ),
+    (
+        "prism/compose/material3/material_theme",
+        include_str!("../../../library/prism/compose/material3/material_theme.prism"),
+    ),
+    (
+        "prism/compose/material3/surface",
+        include_str!("../../../library/prism/compose/material3/surface.prism"),
+    ),
+    (
+        "prism/compose/material3/text",
+        include_str!("../../../library/prism/compose/material3/text.prism"),
+    ),
+    (
+        "prism/compose/material3/text_field",
+        include_str!("../../../library/prism/compose/material3/text_field.prism"),
+    ),
+    (
+        "prism/compose/material3/typography",
+        include_str!("../../../library/prism/compose/material3/typography.prism"),
+    ),
 ];
 
-/// The member modules: `/prism/core` alone, which declares every member of the built-in types,
-/// intrinsic or written in Prism, and which every workspace file sees without an import, and
-/// only those members (D2 of `explicit-library`, D3 of `core-library-in-prism`).
-pub const MEMBER_MODULES: &[&str] = &["prism/core"];
+/// The most lines a library file may have, comments included (D5 of `explicit-file-imports`):
+/// a file holds one component or concept, and nothing grows into a monolith.
+pub const MAXIMUM_LINES: usize = 200;
+
+/// The member modules: `/prism/core/primitives` and `/prism/collections/list`, which declare
+/// every member of the built-in types, intrinsic or written in Prism, and which every
+/// workspace file sees without an import, and only those members (D2 of `explicit-library`, D3
+/// of `core-library-in-prism`).
+pub const MEMBER_MODULES: &[&str] = &["prism/core/primitives", "prism/collections/list"];
 
 /// The root package that names the library, which no workspace file may declare (D2).
 pub const ROOT_PACKAGE: &str = "prism";

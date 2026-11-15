@@ -1,0 +1,50 @@
+// Owned compositions, after Compose's `Composition`: the groups, slots and nodes of one tree
+// of composables, started, recomposed and dumped by the program that owns it.
+package prism.compose.runtime
+
+// A composition: the groups, slots and nodes of one tree of composables. It is owned, neither
+// `Copy` nor `Clone`, and dropping it disposes everything it holds. It owns the content it was
+// given, moved into it, and keeps borrowed what that content borrows while it is used.
+@Keeper
+public struct Composition { private val handle: Int }
+
+// Disposes the composition: removes and releases every group, then its content.
+operator mut fun Composition.drop() {
+    prism_compose_dispose(handle)
+}
+
+// Starts a composition of `content` and composes it once. The composition owns the content,
+// so what the content borrows stays borrowed while the composition is used.
+@DrivesComposition
+public fun composition(content: compose () -> Unit): Composition = Composition(
+    prism_compose_start_composable(content),
+)
+
+// Replaces the content of this composition and recomposes its root.
+@DrivesComposition
+public fun Composition.setContent(content: compose () -> Unit): Unit = prism_compose_set_composable(
+    handle,
+    content,
+)
+
+// Recomposes the invalid scopes of this composition, giving whether any was invalid.
+@DrivesComposition
+public fun Composition.recompose(): Bool = prism_compose_recompose(handle)
+
+// The text dump of this composition: its groups and slots, then its nodes.
+public fun Composition.dump(): String = prism_compose_dump(handle)
+
+// Starts a composition of composable content.
+private external fun prism_compose_start_composable(content: compose () -> Unit): Int
+
+// Replaces a composition's content by composable content.
+private external fun prism_compose_set_composable(composition: Int, content: compose () -> Unit)
+
+// Runs a pass over a composition's invalid scopes.
+private external fun prism_compose_recompose(composition: Int): Bool
+
+// Disposes a composition.
+private external fun prism_compose_dispose(composition: Int)
+
+// A composition's dump.
+private external fun prism_compose_dump(composition: Int): String

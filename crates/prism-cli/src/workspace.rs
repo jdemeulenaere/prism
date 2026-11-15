@@ -1353,10 +1353,10 @@ mod tests {
     }
 
     /// build-cache: "Cache Keys Cover Exactly the Compilation Inputs": a workspace file's key
-    /// covers the member module's ABI hash after its imports', and a library module's key its
-    /// own inputs only (D3 of `standard-library`, D14 of `explicit-library`). `/prism/collections`
-    /// is no member module (D3 of `core-library-in-prism`), so it is no input of a file that
-    /// does not import it.
+    /// covers the member files' ABI hashes after its imports', and a library file's key its
+    /// own inputs only (D3 of `standard-library`, D14 of `explicit-library`). A helper's file
+    /// (`/prism/collections/map`) is no member file (D5 of `explicit-file-imports`), so it is
+    /// no input of a file that does not import it.
     #[test]
     fn keys_cover_the_member_modules() {
         let temp = create_temp_dir("member_keys");
@@ -1376,22 +1376,35 @@ mod tests {
                 format!("{}\n{}", source, addition),
             )])
         };
-        // A new public member changes the ABI hash of the member module, and so the key of
-        // every workspace file and of the module itself.
-        let grown_core = grown(
-            "prism/core",
-            "// Nothing.\npublic fun Int.nothing(): Unit {}\n",
-        );
-        assert_ne!(key_of(bundled, &main), key_of(&grown_core, &main));
-        let core = Path::new("prism/core.prism");
-        assert_ne!(key_of(bundled, core), key_of(&grown_core, core));
-        // A new helper of `/prism/collections` changes nothing for a file that does not import
-        // it.
-        let grown_collections = grown(
-            "prism/collections",
-            "// Nothing.\npublic fun nothing(): Unit {}\n",
-        );
-        assert_eq!(key_of(bundled, &main), key_of(&grown_collections, &main));
+        // A new public member changes the ABI hash of its member file, and so the key of
+        // every workspace file and of the file itself.
+        for member in prism_library::MEMBER_MODULES {
+            let grown_member = grown(member, "// Nothing.\npublic fun Int.nothing(): Unit {}\n");
+            assert_ne!(
+                key_of(bundled, &main),
+                key_of(&grown_member, &main),
+                "{}",
+                member
+            );
+            let file = PathBuf::from(format!("{}.prism", member));
+            assert_ne!(
+                key_of(bundled, &file),
+                key_of(&grown_member, &file),
+                "{}",
+                member
+            );
+        }
+        // A new declaration of a file the program does not import changes nothing for it:
+        // neither a helper's file nor `/prism/core`, which holds `println` alone.
+        for module in ["prism/collections/map", "prism/core"] {
+            let grown_file = grown(module, "// Nothing.\npublic fun nothing(): Unit {}\n");
+            assert_eq!(
+                key_of(bundled, &main),
+                key_of(&grown_file, &main),
+                "{}",
+                module
+            );
+        }
         fs::remove_dir_all(&temp).ok();
     }
 

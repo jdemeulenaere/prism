@@ -1,0 +1,22 @@
+// Text without a theme, after Compose's `BasicText`.
+package prism.compose.foundation
+
+import /prism/compose/ui/color
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import /prism/compose/ui/text_style
+import /prism/compose/ui/text_unit
+
+// Shows `text` in `style`, an unspecified colour taking the content colour around it and an
+// unspecified size 16.
+public compose fun BasicText(
+    text: &String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = TextStyle.Default,
+) {
+    LeafNode(textKind) { node ->
+        prism_ui_set_text(node.word, text)
+        prism_ui_set_text_style(node.word, style.color.argb, style.fontSize.value)
+        prism_ui_set_modifier(node.word, modifier)
+    }
+}

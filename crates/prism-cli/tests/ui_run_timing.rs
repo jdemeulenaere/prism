@@ -32,10 +32,7 @@ fn app() -> String {
         texts.push_str(&format!("        Text(\"row {}\")\n", index));
     }
     format!(
-        "import /prism/compose/runtime\nimport /prism/compose/ui\n\
-         import /prism/compose/layout\n\
-         import /prism/compose/material3\n\
-         compose fun Screen() {{\n\
+        "import /prism/compose/layout/column\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\nimport /prism/compose/ui/run_app\ncompose fun Screen() {{\n\
          \x20   val c = remember {{ mutableStateOf(0) }}\n\
          \x20   Column {{\n\
          \x20       Text(\"Count: ${{c.value}}\")\n\

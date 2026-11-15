@@ -6,7 +6,7 @@ fun main::f(_1: Int): Dp @4:1
   bb0:
     storage_live _2 @4:21
     _2 = &_1 (receiver) @4:21
-    _0 = call prism/compose/ui::Int.dp(move _2) -> bb1 @4:21
+    _0 = call prism/compose/ui/dp::Int.dp(move _2) -> bb1 @4:21
   bb1:
     storage_dead _2 @4:21
     return @4:1

@@ -363,6 +363,14 @@ impl TypeChecker {
             .map(|extensions| (extensions, false))
     }
 
+    /// The type of the innermost implicit receiver of the current position: what the first
+    /// candidate of its context refers to.
+    pub(super) fn implicit_receiver_type(&self) -> Option<Type> {
+        self.context_candidates
+            .first()
+            .map(|candidate| candidate.referent.clone())
+    }
+
     /// The context of the current position, for `E4034`: what its candidates are, or that it
     /// has none.
     pub(super) fn describe_context(&self) -> String {

@@ -1004,6 +1004,7 @@ impl ScopeStack {
                 name: name.to_string(),
                 span,
                 import_suggestions: Vec::new(),
+                receiver: None,
             }),
         }
     }

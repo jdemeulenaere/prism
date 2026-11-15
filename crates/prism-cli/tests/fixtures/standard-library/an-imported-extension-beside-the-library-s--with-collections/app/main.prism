@@ -3,7 +3,7 @@
 package app
 
 import /lib/util
-import /prism/collections
+import /prism/collections/for_each
 
 fun visit(n: &Int) {}
 

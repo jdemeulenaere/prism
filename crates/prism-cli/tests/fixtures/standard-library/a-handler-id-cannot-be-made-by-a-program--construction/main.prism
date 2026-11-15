@@ -1,4 +1,4 @@
 // expect: E4007
-import /prism/compose/ui
+import /prism/compose/ui/handler_id
 
 fun forge(): HandlerId = HandlerId(1)

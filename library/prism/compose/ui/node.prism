@@ -1,0 +1,121 @@
+// The UI nodes the toolkit's composables emit, and the entry points of the UI runtime they
+// share. Everything here is internal to the bundled library.
+package prism.compose.ui
+
+import /prism/compose/runtime/current_composer
+import constraints
+import measurable
+import measure_scope
+import modifier
+
+// A node of the UI tree: one word naming a node of the UI runtime, `Copy`.
+internal struct NodeId : Copy { internal val word: Int }
+
+// A node group of `kind`: `update` receives its node on every pass, then `content` composes
+// its children. It starts no group but its node group, whose key is Compose's node key, 125:
+// node groups match their old siblings in order, and a node of another kind is a new node.
+// Compose's `ComposeNode`.
+@ExplicitGroupsComposable
+internal compose fun Node(kind: Int, update: (NodeId) -> Unit, content: compose () -> Unit) {
+    val composer = currentComposer()
+    update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
+    content()
+    prism_compose_end_group(composer)
+}
+
+// A node group of `kind` without children: `update` receives its node on every pass.
+@ExplicitGroupsComposable
+internal compose fun LeafNode(kind: Int, update: (NodeId) -> Unit) {
+    val composer = currentComposer()
+    update(NodeId(prism_compose_start_node_group(composer, 125, kind)))
+    prism_compose_end_group(composer)
+}
+
+// The node kind of a column.
+internal val columnKind: Int = 1
+
+// The node kind of a row.
+internal val rowKind: Int = 2
+
+// The node kind of a box.
+internal val boxKind: Int = 3
+
+// The node kind of a text.
+internal val textKind: Int = 4
+
+// The node kind of a spacer.
+internal val spacerKind: Int = 5
+
+// The node kind of a text field.
+internal val textFieldKind: Int = 6
+
+// The node kind of a user layout.
+internal val layoutKind: Int = 7
+
+// Sets the text of a text node, or the value of a text field.
+internal external fun prism_ui_set_text(node: Int, text: &String): Unit
+
+// Sets a node's text colour (an `argb` word) and font size, either unspecified.
+internal external fun prism_ui_set_text_style(node: Int, color: Int, fontSize: Int): Unit
+
+// Sets a node's modifier chain.
+internal external fun prism_ui_set_modifier(node: Int, modifier: &Modifier): Unit
+
+// Sets a row's or column's arrangement: its code and spacing.
+internal external fun prism_ui_set_arrangement(node: Int, code: Int, space: Int): Unit
+
+// Sets a box's content alignment, or the cross-axis alignment of a row or column.
+internal external fun prism_ui_set_alignment(node: Int, code: Int): Unit
+
+// Registers a layout's measure policy and gives its id; it moves nothing.
+private external fun prism_ui_register_measure_policy(
+    policy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+): Int
+
+// Gives a layout node its measure policy.
+private external fun prism_ui_set_measure_policy(node: Int, policy: Int): Unit
+
+// A node group of `kind` whose content `measurePolicy` measures: `update` receives its node on
+// every pass after its policy and modifier are set, then `content` composes its children.
+@ExplicitGroupsComposable
+internal compose fun LayoutNode(
+    kind: Int,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    modifier: Modifier,
+    update: (NodeId) -> Unit,
+    content: compose () -> Unit,
+) {
+    val policy = prism_ui_register_measure_policy(measurePolicy)
+    Node(
+        kind,
+        { node ->
+            prism_ui_set_measure_policy(node.word, policy)
+            prism_ui_set_modifier(node.word, modifier)
+            update(node)
+        },
+    ) {
+        content()
+    }
+}
+
+// A node group of `kind` without children, measured by `measurePolicy`.
+@ExplicitGroupsComposable
+internal compose fun LeafLayoutNode(
+    kind: Int,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+    modifier: Modifier,
+    update: (NodeId) -> Unit,
+) {
+    val policy = prism_ui_register_measure_policy(measurePolicy)
+    LeafNode(kind) { node ->
+        prism_ui_set_measure_policy(node.word, policy)
+        prism_ui_set_modifier(node.word, modifier)
+        update(node)
+    }
+}
+
+// Starts a node group.
+private external fun prism_compose_start_node_group(composer: Int, key: Int, kind: Int): Int
+
+// Ends a node group.
+private external fun prism_compose_end_group(composer: Int)

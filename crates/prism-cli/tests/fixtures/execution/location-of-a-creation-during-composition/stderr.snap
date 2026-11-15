@@ -1,2 +1,2 @@
 panic: state created during composition outside remember
-  at app/main.prism:10:13
+  at app/main.prism:11:13

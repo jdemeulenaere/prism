@@ -1,10 +1,10 @@
 //! The bundled library's own checks (the `standard-library` spec, "The Library Passes Its Own
-//! Checks"; D13 of `standard-library`): every embedded module passes the compiler's checks and
-//! compiles, every external matches the runtime's entry point, every module is formatted, the
-//! member modules declare members of built-in types only, and the embedded module list is
-//! exactly the library directory.
+//! Checks"; D13 of `standard-library`): every embedded file passes the compiler's checks and
+//! compiles, every external matches the runtime's entry point, every file is formatted and
+//! small, the member files declare members of built-in types only, and the embedded file list
+//! is exactly the library directory.
 
-use prism_library::{Library, MEMBER_MODULES, MODULES};
+use prism_library::{Library, MAXIMUM_LINES, MEMBER_MODULES, MODULES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -12,6 +12,188 @@ use std::path::Path;
 /// `explicit-library`).
 fn library_directory() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/prism")
+}
+
+/// The files of the library directory `directory` (`prism/compose/ui`), by module path, in the
+/// library's order: its own files, not those of its subdirectories.
+fn files_of(directory: &str) -> Vec<&'static str> {
+    let prefix = format!("{}/", directory);
+    MODULES
+        .iter()
+        .map(|(path, _)| *path)
+        .filter(|path| {
+            path.strip_prefix(&prefix)
+                .is_some_and(|name| !name.contains('/'))
+        })
+        .collect()
+}
+
+/// The ABIs of every file of the library directories `directories`, as a program importing
+/// them sees them.
+fn abis_of(directories: &[&str]) -> Vec<prism_abi::FileAbi> {
+    let files: Vec<&str> = directories
+        .iter()
+        .flat_map(|directory| files_of(directory))
+        .collect();
+    let abis = prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()));
+    assert_eq!(abis.len(), files.len());
+    abis
+}
+
+/// standard-library: "The files of each directory" (D5 of `explicit-file-imports`): Compose's
+/// module split, then one file per component or concept.
+#[test]
+fn the_files_of_each_directory() {
+    let sorted = |names: &[&str]| -> Vec<String> {
+        let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        names.sort();
+        names
+    };
+    let held = |directory: &str| -> Vec<String> {
+        let names: Vec<&str> = files_of(directory)
+            .into_iter()
+            .map(|path| path.rsplit('/').next().unwrap())
+            .collect();
+        sorted(&names)
+    };
+    assert_eq!(held("prism"), sorted(&["core", "system", "composer"]));
+    assert_eq!(held("prism/core"), sorted(&["primitives", "equality"]));
+    assert_eq!(
+        held("prism/collections"),
+        sorted(&[
+            "list",
+            "list_of",
+            "for_each",
+            "map",
+            "filter",
+            "any",
+            "all",
+            "none",
+            "count",
+            "index_of_first",
+            "fold",
+            "sum_of",
+            "join_to_string",
+        ])
+    );
+    assert_eq!(
+        held("prism/compose/runtime"),
+        sorted(&[
+            "composition",
+            "current_composer",
+            "remember",
+            "key",
+            "recompose_scope",
+            "observer",
+            "state",
+            "snapshot_state_list",
+            "effects",
+        ])
+    );
+    assert_eq!(
+        held("prism/compose/ui"),
+        sorted(&[
+            "modifier",
+            "handler_id",
+            "alignment",
+            "color",
+            "shape",
+            "dp",
+            "text_unit",
+            "constraints",
+            "text_style",
+            "role",
+            "node",
+            "measurable",
+            "placeable",
+            "measure_scope",
+            "layout",
+            "layout_modifier",
+            "run_app",
+        ])
+    );
+    assert_eq!(
+        held("prism/compose/foundation"),
+        sorted(&[
+            "background",
+            "border",
+            "clickable",
+            "toggleable",
+            "shapes",
+            "basic_text",
+            "basic_text_field",
+        ])
+    );
+    assert_eq!(
+        held("prism/compose/layout"),
+        sorted(&[
+            "arrangement",
+            "box",
+            "column",
+            "row",
+            "row_column",
+            "spacer",
+            "padding",
+            "size",
+            "offset",
+        ])
+    );
+    assert_eq!(
+        held("prism/compose/material3"),
+        sorted(&[
+            "color_scheme",
+            "typography",
+            "material_theme",
+            "button",
+            "surface",
+            "text",
+            "checkbox",
+            "text_field",
+        ])
+    );
+    // No other directory, and no file outside these.
+    let listed: usize = [
+        "prism",
+        "prism/core",
+        "prism/collections",
+        "prism/compose/runtime",
+        "prism/compose/ui",
+        "prism/compose/foundation",
+        "prism/compose/layout",
+        "prism/compose/material3",
+    ]
+    .iter()
+    .map(|directory| files_of(directory).len())
+    .sum();
+    assert_eq!(listed, MODULES.len());
+    // A file's name is lower case with `_` between words.
+    for (path, _) in MODULES {
+        assert!(
+            path.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '/'),
+            "{} is not a lower-case path",
+            path
+        );
+    }
+}
+
+/// standard-library: "A library file over the limit fails the library's tests" (D5 of
+/// `explicit-file-imports`): a file holds one component or concept, and none grows into a
+/// monolith.
+#[test]
+fn no_library_file_is_over_the_limit() {
+    assert_eq!(MAXIMUM_LINES, 200);
+    let over: Vec<String> = MODULES
+        .iter()
+        .filter(|(_, source)| source.lines().count() > MAXIMUM_LINES)
+        .map(|(path, source)| format!("{} ({} lines)", path, source.lines().count()))
+        .collect();
+    assert!(
+        over.is_empty(),
+        "library files over {} lines, to split by component or concept: {:?}",
+        MAXIMUM_LINES,
+        over
+    );
 }
 
 /// standard-library: "The library is checked by the compiler's tests".
@@ -77,14 +259,18 @@ fn every_declaration_says_what_it_does() {
     }
 }
 
-/// The member module declares the members of the built-in types (D2 of `explicit-library`, D3
-/// of `core-library-in-prism`): every extension it exports, plain or intrinsic, function or
+/// The member files declare the members of the built-in types (D2 of `explicit-library`, D5 of
+/// `explicit-file-imports`): every extension they export, plain or intrinsic, function or
 /// property, has a built-in receiver, since the member scope gives every workspace file each of
-/// them, and it exports no other function than `print` and `println`.
+/// them, and they export no other function: `print` and `println` are `/prism/core`'s, which a
+/// file imports.
 #[test]
 fn the_member_modules_declare_members_of_built_in_types() {
     let library = Library::bundled();
-    assert_eq!(MEMBER_MODULES, ["prism/core"]);
+    assert_eq!(
+        MEMBER_MODULES,
+        ["prism/core/primitives", "prism/collections/list"]
+    );
     for module in MEMBER_MODULES {
         let source = &library.module(module).expect("a member module").source;
         let file = prism_parser::parse_source(source).expect("the module parses");
@@ -107,17 +293,10 @@ fn the_member_modules_declare_members_of_built_in_types() {
                 prism_abi::ExportedSymbol::ExtensionProperty { receiver, .. } => {
                     prism_abi::receiver_constructor(receiver)
                 }
-                prism_abi::ExportedSymbol::Function { name, .. } => {
-                    // `structurallyEqual` compares values of a type parameter (D5 of
-                    // `library-state`).
-                    assert!(
-                        name == "print" || name == "println" || name == "structurallyEqual",
-                        "{} exports the function '{}', which is not a member",
-                        module,
-                        name
-                    );
-                    continue;
-                }
+                prism_abi::ExportedSymbol::Function { name, .. } => panic!(
+                    "{} exports the function '{}', which is not a member",
+                    module, name
+                ),
                 other => panic!("{} exports {:?}, which is not a member", module, other),
             };
             // `List<T>` without its type arguments.
@@ -143,65 +322,97 @@ fn the_member_modules_declare_members_of_built_in_types() {
 #[test]
 fn declarations_of_the_core_module() {
     let library = Library::bundled();
-    let source = &library
-        .module("prism/core")
-        .expect("the core module")
-        .source;
-    let abi_of = |source: &str| {
+    let source_of = |module: &str| -> String {
+        library
+            .module(module)
+            .unwrap_or_else(|| panic!("no library file {}", module))
+            .source
+            .clone()
+    };
+    let abi_of = |module: &str, source: &str| {
         let file = prism_parser::parse_source(source).expect("the module parses");
         let no_definition = |_: &str, _: &str| None;
         prism_abi::FileAbi::extract_with_origin(
             &file,
-            "prism/core",
+            module,
             &prism_abi::no_imports,
             &no_definition,
             true,
         )
         .expect("the module's ABI")
     };
-    let abi = abi_of(source);
-    let texts: BTreeSet<String> = abi
-        .symbols
-        .iter()
-        .filter_map(prism_abi::ExportedSymbol::declaration_text)
-        .collect();
-    for expected in [
-        "public fun Int.toString(): String",
-        "public intrinsic val String.length: Int",
-        "public intrinsic val <T> List<T>.size: Int",
-        "public fun <T> List<T>.isEmpty(): Boolean",
-        "public val <T> List<T>.indices: Range",
-        "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
-        // standard-library: "Conversions in the ABI of the core module".
-        "public intrinsic fun Int.toDouble(): Double",
-        "public intrinsic fun Double.toInt(): Int",
-        // standard-library: "Declarations of Any's members".
-        "public fun Any.hashCode(): Int",
-        "public fun Any.toString(): String",
+    let texts_of = |module: &str| -> BTreeSet<String> {
+        abi_of(module, &source_of(module))
+            .symbols
+            .iter()
+            .filter_map(prism_abi::ExportedSymbol::declaration_text)
+            .collect()
+    };
+    for (module, declarations) in [
+        (
+            "prism/core/primitives",
+            &[
+                "public fun Int.toString(): String",
+                "public intrinsic val String.length: Int",
+                // standard-library: "Conversions in the ABI of the core module".
+                "public intrinsic fun Int.toDouble(): Double",
+                "public intrinsic fun Double.toInt(): Int",
+                // standard-library: "Declarations of Any's members".
+                "public fun Any.hashCode(): Int",
+                "public fun Any.toString(): String",
+            ][..],
+        ),
+        (
+            "prism/collections/list",
+            &[
+                "public intrinsic val <T> List<T>.size: Int",
+                "public fun <T> List<T>.isEmpty(): Boolean",
+                "public val <T> List<T>.indices: Range",
+                "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
+            ][..],
+        ),
     ] {
+        let texts = texts_of(module);
+        for expected in declarations {
+            assert!(
+                texts.contains(*expected),
+                "{} is missing from {}: {:?}",
+                expected,
+                module,
+                texts
+            );
+        }
         assert!(
-            texts.contains(expected),
-            "{} is missing from {:?}",
-            expected,
+            !texts.iter().any(|text| text.contains("external")),
+            "{:?}",
             texts
         );
     }
-    assert!(
-        !texts.iter().any(|text| text.contains("external")),
-        "{:?}",
-        texts
+    // `/prism/core` declares the two output functions and nothing else (D5 of
+    // `explicit-file-imports`): it is the import of `println`.
+    assert_eq!(
+        texts_of("prism/core").into_iter().collect::<Vec<_>>(),
+        [
+            "public intrinsic fun <T> print(value: &T): Unit",
+            "public intrinsic fun <T> println(value: &T): Unit"
+        ]
     );
-    let ordinary = abi_of(&source.replace(
+    let list = source_of("prism/collections/list");
+    let ordinary = list.replace(
         "public intrinsic mut fun <T> List<T>.add(element: T): Unit",
         "public mut fun <T> List<T>.add(element: T): Unit {}",
-    ));
-    assert_ne!(abi.abi_hash, ordinary.abi_hash);
+    );
+    assert_ne!(list, ordinary);
+    assert_ne!(
+        abi_of("prism/collections/list", &list).abi_hash,
+        abi_of("prism/collections/list", &ordinary).abi_hash
+    );
 }
 
 #[test]
 fn the_embedded_modules_are_the_library_directory() {
     // Every `.prism` file of the directory and its subdirectories, by module path: the file
-    // `compose/runtime.prism` is the module `prism/compose/runtime`.
+    // `compose/runtime/remember.prism` is the module `prism/compose/runtime/remember`.
     let mut on_disk = BTreeMap::new();
     let root = library_directory();
     let mut directories = vec![root.clone()];
@@ -321,28 +532,15 @@ fn a_syntax_error_in_a_library_file_shows_its_source() {
 }
 
 /// standard-library: "Signatures of the compose module" and "Signatures of the state
-/// declarations", and compilation-and-abi: "The ABI of the compose module".
+/// declarations", and compilation-and-abi: "The ABI of the compose module": the public
+/// declarations of the files of `/prism/compose/runtime`, taken together.
 #[test]
 fn signatures_of_the_compose_module() {
-    let library = Library::bundled();
-    let source = &library
-        .module("prism/compose/runtime")
-        .expect("the compose module")
-        .source;
-    let file = prism_parser::parse_source(source).expect("the module parses");
-    let no_definition = |_: &str, _: &str| None;
-    let abi = prism_abi::FileAbi::extract_with_origin(
-        &file,
-        "prism/compose/runtime",
-        &prism_abi::no_imports,
-        &no_definition,
-        true,
-    )
-    .expect("the module's ABI");
-    let texts: BTreeSet<String> = abi
-        .symbols
-        .iter()
+    let abis = abis_of(&["prism/compose/runtime"]);
+    let symbols = || abis.iter().flat_map(|abi| abi.symbols.iter());
+    let texts: BTreeSet<String> = symbols()
         .filter_map(prism_abi::ExportedSymbol::declaration_text)
+        .filter(|text| text.split(' ').any(|word| word == "public"))
         .collect();
     for expected in [
         "@DrivesComposition public fun composition(content: @Composable () -> Unit): Composition",
@@ -380,9 +578,7 @@ fn signatures_of_the_compose_module() {
     );
     // The structs written in Prism, with their private fields (`compose-library-in-prism` D6
     // and D7), `Composition` a keeper, `MutableState` embedding its `State` (`library-state`).
-    let structs: Vec<String> = abi
-        .symbols
-        .iter()
+    let mut structs: Vec<String> = symbols()
         .filter_map(|symbol| match symbol {
             prism_abi::ExportedSymbol::Struct {
                 name,
@@ -390,6 +586,7 @@ fn signatures_of_the_compose_module() {
                 field_visibilities,
                 keeper,
                 embedded,
+                visibility: prism_ast::Visibility::Public,
                 ..
             } => Some(format!(
                 "{}{}{} {:?} {:?}",
@@ -405,6 +602,10 @@ fn signatures_of_the_compose_module() {
             _ => None,
         })
         .collect();
+    structs.sort_by(|a, b| {
+        let name = |text: &str| text.trim_start_matches("@Keeper ").to_string();
+        name(a).cmp(&name(b))
+    });
     assert_eq!(
         structs,
         [
@@ -446,7 +647,7 @@ fn adding_caller_tracking_changes_the_abi() {
 
 /// `ui-toolkit` task 11.1: `prism-ui`'s mirrors of `Modifier`, `ModifierElements` and
 /// `ModifierElement` read the offsets `prism dump-layout` gives the declarations of
-/// `/prism/compose/ui`.
+/// `/prism/compose/ui/modifier`.
 #[test]
 fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
     let directory =
@@ -455,20 +656,23 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
     let entry = directory.join("main.prism");
     std::fs::write(
         &entry,
-        "import /prism/compose/ui\nfun count(m: Modifier, e: ModifierElement): Int = 0\n",
+        "import /prism/compose/ui/modifier\nfun count(m: Modifier, e: ModifierElement): Int = 0\n",
     )
     .unwrap();
     let layout = prism_cli::dump_layout(&entry)
         .unwrap_or_else(|error| panic!("no layout:\n{}", error.render()));
     std::fs::remove_dir_all(&directory).unwrap();
     for (line, expected) in [
-        ("struct prism/compose/ui::Modifier", "(size 648, align 8)"),
         (
-            "struct prism/compose/ui::ModifierElements",
+            "struct prism/compose/ui/modifier::Modifier",
+            "(size 648, align 8)",
+        ),
+        (
+            "struct prism/compose/ui/modifier::ModifierElements",
             "(size 320, align 8)",
         ),
         (
-            "enum prism/compose/ui::ModifierElement",
+            "enum prism/compose/ui/modifier::ModifierElement",
             "(size 40, align 8, tag u8 at 0)",
         ),
     ] {
@@ -482,7 +686,7 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
     }
     assert!(layout.contains("  first: ModifierElements at 8\n  second: ModifierElements at 328\n"));
     let element = layout
-        .split("enum prism/compose/ui::ModifierElement ")
+        .split("enum prism/compose/ui/modifier::ModifierElement ")
         .nth(1)
         .expect("the element enum");
     let variants: Vec<&str> = element
@@ -510,8 +714,9 @@ fn the_modifier_mirrors_match_the_layout_of_the_ui_module() {
 /// (`Constraints`, `Measurable`, `Placeable`, `MeasureScope`, `MeasureResult`, `ParentData`,
 /// `MeasuredChild`, `LineProperties`, `Alignment`) have the sizes and field offsets `prism
 /// dump-layout` gives their declarations, so that their field order cannot drift. `ParentData`,
-/// `MeasuredChild` and `LineProperties` are not public, so their declarations are copied out
-/// of the library into the probe as structs of its own.
+/// `MeasuredChild` and `LineProperties` are not public (the first two are `internal`, which a
+/// workspace file cannot name), so their declarations are copied out of the library into the
+/// probe as structs of its own.
 #[test]
 fn the_measurement_mirrors_match_the_layout_of_the_library() {
     use prism_ui::runtime::{
@@ -531,9 +736,15 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         let (_, rest) = source[start..end].split_once("struct").unwrap();
         format!("struct{}\n", rest)
     };
-    let private = copy("prism/compose/ui", "package struct ParentData")
-        + &copy("prism/compose/ui", "package struct MeasuredChild")
-        + &copy("prism/compose/layout", "private struct LineProperties");
+    let private = copy("prism/compose/ui/measurable", "internal struct ParentData")
+        + &copy(
+            "prism/compose/ui/measurable",
+            "internal struct MeasuredChild",
+        )
+        + &copy(
+            "prism/compose/layout/row_column",
+            "private struct LineProperties",
+        );
     let directory =
         std::env::temp_dir().join(format!("prism-measure-layout-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -541,7 +752,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
     std::fs::write(
         &entry,
         format!(
-            "import /prism/compose/ui\nimport /prism/compose/layout\n{}\nfun f(c: Constraints, m: Measurable, p: Placeable, s: MeasureScope, r: MeasureResult, d: ParentData, k: MeasuredChild, a: LineProperties, l: Alignment): Int = 0\n",
+            "import /prism/compose/ui/alignment\nimport /prism/compose/ui/constraints\nimport /prism/compose/ui/measurable\nimport /prism/compose/ui/measure_scope\nimport /prism/compose/ui/placeable\n{}\nfun f(c: Constraints, m: Measurable, p: Placeable, s: MeasureScope, r: MeasureResult, d: ParentData, k: MeasuredChild, a: LineProperties, l: Alignment): Int = 0\n",
             private
         ),
     )
@@ -557,7 +768,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         assert!(layout.contains(&text), "{} in:\n{}", text, layout);
     };
     expect(
-        "struct prism/compose/ui::Constraints",
+        "struct prism/compose/ui/constraints::Constraints",
         size_of::<ConstraintsMirror>(),
         &[
             ("minWidth", "Int", offset_of!(ConstraintsMirror, min_width)),
@@ -575,7 +786,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui::Measurable",
+        "struct prism/compose/ui/measurable::Measurable",
         size_of::<MeasurableMirror>(),
         &[
             ("node", "Int", offset_of!(MeasurableMirror, node)),
@@ -583,7 +794,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui::MeasureScope",
+        "struct prism/compose/ui/measure_scope::MeasureScope",
         size_of::<MeasureScopeMirror>(),
         &[
             ("node", "Int", offset_of!(MeasureScopeMirror, node)),
@@ -591,7 +802,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui::Placeable",
+        "struct prism/compose/ui/placeable::Placeable",
         size_of::<PlaceableMirror>(),
         &[
             ("node", "Int", offset_of!(PlaceableMirror, node)),
@@ -601,7 +812,7 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui::MeasureResult",
+        "struct prism/compose/ui/measure_scope::MeasureResult",
         size_of::<MeasureResultMirror>(),
         &[
             ("width", "Int", offset_of!(MeasureResultMirror, width)),
@@ -646,35 +857,32 @@ fn the_measurement_mirrors_match_the_layout_of_the_library() {
         ],
     );
     expect(
-        "struct prism/compose/ui::Alignment",
+        "struct prism/compose/ui/alignment::Alignment",
         size_of::<AlignmentMirror>(),
         &[("code", "Int", offset_of!(AlignmentMirror, code))],
     );
 }
 
 /// standard-library: "The public UI declarations" (`compose-library-in-prism` D8 to D10): the
-/// ABI of `/prism/compose/ui` exports `runApp` with a default for each of its first three
-/// parameters, `HandlerId` without an `equals` operator (D10 of `shareable-handlers`), and the
-/// unit properties, and none of the `package` node layer.
+/// ABIs of the files of `/prism/compose/ui` export `runApp` (`run_app`) with a default for each
+/// of its first three parameters, `HandlerId` (`handler_id`) without an `equals` operator (D10
+/// of `shareable-handlers`), and the unit properties (`dp`, `text_unit`), and none of the
+/// `internal` node layer (`node`) as public.
 #[test]
 fn the_public_ui_declarations() {
     use prism_abi::ExportedSymbol;
     use prism_ast::Visibility;
-    let library = Library::bundled();
-    let source = &library
-        .module("prism/compose/ui")
-        .expect("the module")
-        .source;
-    let file = prism_parser::parse_source(source).expect("the module parses");
-    let no_definition = |_: &str, _: &str| None;
-    let abi = prism_abi::FileAbi::extract_with_origin(
-        &file,
-        "prism/compose/ui",
-        &prism_abi::no_imports,
-        &no_definition,
-        true,
-    )
-    .expect("the module's ABI");
+    let abis = abis_of(&["prism/compose/ui"]);
+    let symbols = || abis.iter().flat_map(|abi| abi.symbols.iter());
+    let declared_by = |name: &str| -> Vec<&str> {
+        abis.iter()
+            .filter(|abi| abi.symbols.iter().any(|symbol| symbol.name() == name))
+            .map(|abi| abi.module.as_str())
+            .collect()
+    };
+    assert_eq!(declared_by("runApp"), ["prism/compose/ui/run_app"]);
+    assert_eq!(declared_by("HandlerId"), ["prism/compose/ui/handler_id"]);
+    assert_eq!(declared_by("NodeId"), ["prism/compose/ui/node"]);
     let visibility = |symbol: &ExportedSymbol| match symbol {
         ExportedSymbol::Function { visibility, .. }
         | ExportedSymbol::Struct { visibility, .. }
@@ -683,9 +891,7 @@ fn the_public_ui_declarations() {
         | ExportedSymbol::Class { visibility, .. }
         | ExportedSymbol::ExtensionProperty { visibility, .. } => *visibility,
     };
-    let run_app = abi
-        .symbols
-        .iter()
+    let run_app = symbols()
         .find_map(|symbol| match symbol {
             ExportedSymbol::Function { name, params, .. } if name == "runApp" => {
                 Some((symbol, params))
@@ -699,9 +905,7 @@ fn the_public_ui_declarations() {
     );
     let defaults: Vec<bool> = run_app.1.iter().map(|p| p.default.is_some()).collect();
     assert_eq!(defaults, [true, true, true, false]);
-    let public: Vec<String> = abi
-        .symbols
-        .iter()
+    let public: Vec<String> = symbols()
         .filter(|symbol| visibility(symbol) == Visibility::Public)
         .filter_map(ExportedSymbol::declaration_text)
         .collect();
@@ -720,10 +924,9 @@ fn the_public_ui_declarations() {
         "{:?}",
         public
     );
-    // `HandlerId` is a public struct over a `package` word (`compose-library-in-prism` D8).
-    let handler = abi
-        .symbols
-        .iter()
+    // `HandlerId` is a public struct over an `internal` word (`compose-library-in-prism` D8):
+    // the files of the library read it, and no program does.
+    let handler = symbols()
         .find_map(|symbol| match symbol {
             ExportedSymbol::Struct {
                 name,
@@ -745,7 +948,7 @@ fn the_public_ui_declarations() {
     assert_eq!(handler.1, Some(prism_ast::TypeMarker::Copy));
     assert_eq!(handler.2.len(), 1);
     assert_eq!(handler.2[0].0, "word");
-    assert_eq!(handler.3, [Visibility::Package]);
+    assert_eq!(handler.3, [Visibility::Internal]);
     for hidden in ["NodeId", "Node", "LeafNode"] {
         let named = |symbol: &&ExportedSymbol| match symbol {
             ExportedSymbol::Struct { name, .. } | ExportedSymbol::Function { name, .. } => {
@@ -753,12 +956,12 @@ fn the_public_ui_declarations() {
             }
             _ => false,
         };
+        assert!(symbols().any(|symbol| named(&symbol)), "{}", hidden);
         assert!(
-            abi.symbols
-                .iter()
+            symbols()
                 .filter(named)
-                .all(|symbol| visibility(symbol) != Visibility::Public),
-            "{} is not public",
+                .all(|symbol| visibility(symbol) == Visibility::Internal),
+            "{} is internal",
             hidden
         );
     }
@@ -769,9 +972,7 @@ fn the_public_ui_declarations() {
 /// references.
 #[test]
 fn the_toolkit_s_handler_parameters_in_the_abi() {
-    let abis = prism_cli::library_abis(&["prism/compose/material3", "prism/compose/foundation"])
-        .unwrap_or_else(|error| panic!("{}", error.render()));
-    assert_eq!(abis.len(), 2);
+    let abis = abis_of(&["prism/compose/material3", "prism/compose/foundation"]);
     let texts: Vec<String> = abis
         .iter()
         .flat_map(|abi| abi.symbols.iter())
@@ -826,15 +1027,12 @@ fn toolkit_composables_take_no_state() {
     ));
     assert!(!names_a_state_type("&(String) -> Unit"));
     assert!(!names_a_state_type("StateHolder"));
-    let modules = [
+    let abis = abis_of(&[
         "prism/compose/ui",
         "prism/compose/foundation",
         "prism/compose/layout",
         "prism/compose/material3",
-    ];
-    let abis =
-        prism_cli::library_abis(&modules).unwrap_or_else(|error| panic!("{}", error.render()));
-    assert_eq!(abis.len(), modules.len());
+    ]);
     let mut checked = Vec::new();
     for symbol in abis.iter().flat_map(|abi| abi.symbols.iter()) {
         let prism_abi::ExportedSymbol::Function {
@@ -882,12 +1080,12 @@ fn toolkit_composables_take_no_state() {
 fn list_of_is_written_in_prism() {
     let source = MODULES
         .iter()
-        .find(|(path, _)| *path == "prism/collections")
+        .find(|(path, _)| *path == "prism/collections/list_of")
         .map(|(_, source)| *source)
-        .expect("the collections module");
+        .expect("the file of listOf");
     assert!(
         source.contains("\npublic fun <T> listOf(vararg elements: T): List<T> = elements\n"),
-        "collections declares listOf in Prism"
+        "collections/list_of declares listOf in Prism"
     );
     assert!(prism_typechecker::intrinsics::CATALOG
         .iter()

@@ -1,6 +1,6 @@
 // expect: E4010
 // run: 1
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 fun <T> List<T>.isEmpty(): Bool = true

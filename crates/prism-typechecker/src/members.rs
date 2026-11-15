@@ -48,26 +48,73 @@ impl MemberScope {
     }
 }
 
-/// The ABIs of the bundled library's modules `modules`, parsed and extracted with no import
-/// bound, for tests that build a checker directly rather than through the CLI's driver.
+/// The ABIs of the bundled library's modules `modules`, for tests that build a checker
+/// directly rather than through the CLI's driver: each extracted as a build extracts it, its
+/// type names bound through its direct imports and the definitions its exports reach recorded,
+/// whatever library file declares them. The files `modules` reach through imports are parsed
+/// too, and only the ABIs of `modules` are returned, in their order.
 #[cfg(any(test, feature = "test-support"))]
 fn bundled_abis(modules: &[&str]) -> Vec<FileAbi> {
+    use std::collections::HashMap;
     let library = prism_library::Library::bundled();
+    // The module a library file's import names: a root-anchored path as it is, a sibling in
+    // the importing file's directory.
+    let target = |module: &str, import: &prism_ast::ImportDecl| -> String {
+        if import.is_root {
+            return import.path.join("/");
+        }
+        let directory = module
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        format!("{}/{}", directory, import.path.join("/"))
+    };
+    // The files `modules` reach, each parsed once.
+    let mut files: HashMap<String, prism_ast::SourceFile> = HashMap::new();
+    let mut pending: Vec<String> = modules.iter().map(|module| module.to_string()).collect();
+    while let Some(module) = pending.pop() {
+        if files.contains_key(&module) {
+            continue;
+        }
+        let source = &library.module(&module).expect("a bundled module").source;
+        let file = prism_parser::parse_source(source).expect("the module parses");
+        pending.extend(file.imports.iter().map(|import| target(&module, import)));
+        files.insert(module, file);
+    }
+    let exported: HashMap<&str, HashMap<&str, prism_abi::NominalHeader>> = files
+        .iter()
+        .map(|(module, file)| (module.as_str(), prism_abi::declared_types(file, true)))
+        .collect();
+    // A file's type names are bound to the one direct import that exports them.
+    let bind = |module: &str, name: &str| {
+        let mut found = files[module].imports.iter().filter_map(|import| {
+            let imported = target(module, import);
+            let header = exported.get(imported.as_str())?.get(name)?;
+            Some((header.clone(), imported))
+        });
+        match (found.next(), found.next()) {
+            (Some(binding), None) => Some(binding),
+            _ => None,
+        }
+    };
+    let mut definitions = HashMap::new();
+    for (module, file) in &files {
+        let bind = |name: &str| bind(module, name);
+        for definition in prism_abi::type_definitions(file, module, &bind) {
+            definitions
+                .entry((definition.module.clone(), definition.name.clone()))
+                .or_insert(definition);
+        }
+    }
+    let definition = |defining: &str, name: &str| {
+        definitions
+            .get(&(defining.to_string(), name.to_string()))
+            .cloned()
+    };
     modules
         .iter()
         .map(|module| {
-            let source = &library.module(module).expect("a bundled module").source;
-            let file = prism_parser::parse_source(source).expect("the module parses");
-            // The module's own definitions, which its exports reach (a state's private
-            // observer), as a build records them; other modules' are not needed here.
-            let definitions = prism_abi::type_definitions(&file, module, &prism_abi::no_imports);
-            let definition = |defining: &str, name: &str| {
-                definitions
-                    .iter()
-                    .find(|definition| definition.module == defining && definition.name == name)
-                    .cloned()
-            };
-            FileAbi::extract_with_origin(&file, module, &prism_abi::no_imports, &definition, true)
+            let bind = |name: &str| bind(module, name);
+            FileAbi::extract_with_origin(&files[*module], module, &bind, &definition, true)
                 .expect("the module's ABI")
         })
         .collect()
@@ -84,15 +131,27 @@ pub fn test_members() -> Arc<MemberScope> {
     }))
 }
 
-/// The library modules that tests building a checker directly import (D11 of
-/// `explicit-library`): `/prism/core`, `/prism/collections` and `/prism/compose/runtime`, the
-/// modules of the former prelude, whose ABIs are parsed once per process. Their inline sources
-/// test the checker and the stages after it, not name resolution, which the fixtures cover with
-/// real imports.
+/// The library files that tests building a checker directly import (D11 of
+/// `explicit-library`): `/prism/core`, `/prism/core/equality` and the files of
+/// `/prism/collections` and `/prism/compose/runtime`, the declarations of the former prelude,
+/// whose ABIs are parsed once per process. Their inline sources test the checker and the
+/// stages after it, not name resolution, which the fixtures cover with real imports.
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_library_imports() -> &'static [FileAbi] {
     static ABIS: std::sync::OnceLock<Vec<FileAbi>> = std::sync::OnceLock::new();
-    ABIS.get_or_init(|| bundled_abis(&["prism/core", "prism/collections", "prism/compose/runtime"]))
+    ABIS.get_or_init(|| {
+        let modules: Vec<&str> = prism_library::MODULES
+            .iter()
+            .map(|(module, _)| *module)
+            .filter(|module| !prism_library::MEMBER_MODULES.contains(module))
+            .filter(|module| {
+                ["prism/core", "prism/core/equality"].contains(module)
+                    || module.starts_with("prism/collections/")
+                    || module.starts_with("prism/compose/runtime/")
+            })
+            .collect();
+        bundled_abis(&modules)
+    })
 }
 
 #[cfg(test)]

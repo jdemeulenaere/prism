@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/material3/text
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
+
+fun main() {
+    runApp {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Text("a")
+        }
+    }
+}

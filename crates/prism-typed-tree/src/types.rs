@@ -34,9 +34,6 @@ impl NominalId {
     }
 }
 
-/// The compose runtime module, `/prism/compose/runtime` (D15 of `compose-transform`).
-pub const COMPOSE_RUNTIME_MODULE: &str = "prism/compose/runtime";
-
 /// A type parameter of a generic function, struct or enum: its position in its declaration's
 /// list, its name and its bound. A type only ever mentions the parameters of one declaration, so
 /// the index identifies the parameter; the name is for rendering.

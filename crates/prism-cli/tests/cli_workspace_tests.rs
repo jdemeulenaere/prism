@@ -963,8 +963,7 @@ fn prism_output_on(test_name: &str, arguments: &[&str], source: &str) -> String 
 /// token keeps its line and column, since the dumps print positions.
 #[test]
 fn test_cli_binary_the_two_spellings_compile_alike() {
-    let kotlin = "import /prism/compose/runtime\n\
-        import /prism/core\n\
+    let kotlin = "import /prism/compose/runtime/composition\nimport /prism/compose/runtime/state\nimport /prism/core\n\
         public struct RowScope : Copy {}\n\
         @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { val scope = RowScope(); if (on > 0) { scope.content() } }\n\
         @Composable public fun Label(text: &String, bold: Boolean, extra: (@Composable () -> Unit)?) { if (bold) { println(text) } }\n\

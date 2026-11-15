@@ -1,6 +1,6 @@
 package run.compose
 
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 // A counter for the reference program of `prism run` (examples/run/main.prism). Its

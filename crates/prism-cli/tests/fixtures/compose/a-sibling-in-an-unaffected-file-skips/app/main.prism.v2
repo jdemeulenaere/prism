@@ -1,7 +1,7 @@
 package app
-import /prism/compose/ui
-import /prism/compose/layout
-import /prism/compose/material3
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/ui/run_app
 import /lib/badge
 import /prism/core
 

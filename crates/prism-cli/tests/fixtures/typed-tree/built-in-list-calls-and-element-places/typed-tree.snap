@@ -5,7 +5,7 @@ fun main::f(xs: &List<Int>, i: Int): Int @4:1
   local %2 ys: List<Int> (var)
   block: Int @4:36
     let %2 ys @5:5
-      call prism/collections::listOf<Int>: List<Int> @5:14
+      call prism/collections/list_of::listOf<Int>: List<Int> @5:14
         argument elements: call builtin varargList<Int>: List<Int> @5:21
           argument e1: literal 1: Int @5:21
           argument e2: literal 2: Int @5:24
@@ -20,7 +20,7 @@ fun main::f(xs: &List<Int>, i: Int): Int @4:1
             index: local %1 i: Int @6:15
     expression @7:5
       if: Unit @7:5
-        condition: call prism/core::List<T>.isEmpty<Int>: Boolean @7:9
+        condition: call prism/collections/list::List<T>.isEmpty<Int>: Boolean @7:9
           receiver: borrow (receiver): &List<Int> @7:9
             local %2 ys: List<Int> @7:9
         then: return: Nothing @7:23

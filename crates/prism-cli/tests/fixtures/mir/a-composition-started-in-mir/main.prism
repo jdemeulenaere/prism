@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 
 compose fun Hello() {}
 

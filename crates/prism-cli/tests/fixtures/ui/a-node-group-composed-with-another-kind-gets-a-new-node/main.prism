@@ -6,11 +6,13 @@
 // The raw groups are of the kinds measured natively, text and text field, since a node of a
 // layout kind needs the measure policy only the toolkit gives (`layout-primitive`); the texts
 // inside the first are not laid out, so they are unplaced.
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/current_composer
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
 import /prism/composer
 
 compose fun Raw(flag: Bool) {

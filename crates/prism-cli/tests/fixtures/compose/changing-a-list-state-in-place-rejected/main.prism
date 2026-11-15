@@ -1,6 +1,5 @@
 // expect: E4003
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 
 fun add(todos: &MutableState<List<Int>>) {
     todos.value.add(1)

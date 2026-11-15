@@ -1,4 +1,4 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/recompose_scope
 
 fun f(scope: RecomposeScope) { scope.invalidate() }

@@ -1,0 +1,7 @@
+// The text styles of a theme, after Material 3's `Typography`.
+package prism.compose.material3
+
+import /prism/compose/ui/text_style
+
+// The text styles of the Material theme that the components use.
+public struct Typography : Copy { val bodyLarge: TextStyle, val labelLarge: TextStyle }

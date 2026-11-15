@@ -1,4 +1,6 @@
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
 import /prism/core
 
 compose fun Label(n: Int, times: Int) {

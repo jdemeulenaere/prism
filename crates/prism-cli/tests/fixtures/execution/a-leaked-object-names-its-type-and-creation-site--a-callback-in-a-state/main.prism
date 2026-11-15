@@ -1,6 +1,6 @@
 // expect: ok
 // run: 102
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 // A view model whose state holds a callback that captures the view model: the model and the

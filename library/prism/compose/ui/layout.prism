@@ -1,0 +1,20 @@
+// The layout primitive, after Compose's `Layout`.
+package prism.compose.ui
+
+import constraints
+import measurable
+import measure_scope
+import modifier
+import node
+
+// A layout of `content`'s children, which `measurePolicy` measures and places: Compose's
+// `Layout`. The policy measures each child at most once with `measure`, then calls `layout`
+// with the content's size, whose block places the children; a child it does not place is not
+// shown.
+public compose fun Layout(
+    content: compose () -> Unit,
+    modifier: Modifier = Modifier,
+    measurePolicy: &(MeasureScope.(&List<Measurable>, Constraints) -> MeasureResult),
+) {
+    LayoutNode(layoutKind, measurePolicy, modifier, { node -> }, content)
+}

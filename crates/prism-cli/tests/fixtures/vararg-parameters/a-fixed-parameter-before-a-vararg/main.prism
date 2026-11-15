@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 fun join(a: Int): Int = 1
 fun join(vararg xs: Int): Int = 2
 fun main() {

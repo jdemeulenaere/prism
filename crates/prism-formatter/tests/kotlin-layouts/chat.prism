@@ -6,11 +6,23 @@
 // columns.
 package samples.chat
 
-import /prism/collections
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
-import /prism/compose/ui
+import /prism/collections/for_each
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/compose/layout/arrangement
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/layout/row
+import /prism/compose/layout/size
+import /prism/compose/material3/material_theme
+import /prism/compose/material3/surface
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/runtime/state
+import /prism/compose/ui/alignment
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
 
 struct Message(val id: Int, val author: String, val text: String, val sentAt: Int)
 

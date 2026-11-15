@@ -1,4 +1,4 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/any
 
 fun f(xs: &List<Int>): Bool = xs.any { x -> x > 2 }

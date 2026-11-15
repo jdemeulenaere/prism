@@ -1,5 +1,4 @@
 // expect: ok
-import /prism/collections
 
 struct Bag { var items: List<Int>, var count: Int }
 

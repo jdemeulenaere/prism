@@ -1,5 +1,4 @@
 // expect: ok
-import /prism/collections
 
 fun isReady(x: &Any): Boolean = true
 

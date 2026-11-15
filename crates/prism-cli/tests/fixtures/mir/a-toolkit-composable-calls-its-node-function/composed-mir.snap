@@ -48,7 +48,7 @@ compose composed skippable fun prism/compose/test::T(_1: &String, _2: Int, _3: I
     storage_live _4 @6:17
     _4 = closure prism/compose/test::T#closure0 [] @6:17
     storage_live _5 @6:5
-    _5 = call compose prism/compose/ui::LeafNode(const 4, move _4, copy _2, const 6) -> bb1 @6:5
+    _5 = call compose prism/compose/ui/node::LeafNode(const 4, move _4, copy _2, const 6) -> bb1 @6:5
   bb6:
     switch copy _8 [0 -> bb7, otherwise -> bb5] @5:1
   bb7:

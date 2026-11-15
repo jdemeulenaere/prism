@@ -1,6 +1,5 @@
 // expect: ok
-import /prism/collections
-import /prism/compose/runtime
+import /prism/compose/runtime/snapshot_state_list
 struct Todo { val id: Int, var done: Bool }
 struct TodoList { val items: SnapshotStateList<Rc<Todo>> }
 fun TodoList.remove(id: Int) { }

@@ -1,6 +1,7 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 
 compose fun Empty() { }
 fun main() {

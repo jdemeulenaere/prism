@@ -1,5 +1,5 @@
 // expect: E5004
-import /prism/collections
+import /prism/collections/list_of
 
 struct Bag { var items: List<String> }
 fun greet(s: &String) {}

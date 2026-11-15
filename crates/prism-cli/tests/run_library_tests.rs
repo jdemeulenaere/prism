@@ -39,8 +39,8 @@ fn no_window_and_no_headless_mode() {
     let entry = directory.join("main.prism");
     std::fs::write(
         &entry,
-        "import /prism/compose/ui
-import /prism/compose/material3
+        "import /prism/compose/material3/text
+import /prism/compose/ui/run_app
 
 fun main() { runApp { Text(\"hi\") } }
 ",

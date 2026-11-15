@@ -31,8 +31,7 @@ const TARGET_MILLISECONDS: f64 = 50.0;
 /// The counter app, whose text shows `label` before its count.
 fn counter(label: &str) -> String {
     format!(
-        "import /prism/compose/runtime\nimport /prism/compose/ui\nimport /prism/compose/foundation\nimport /prism/compose/layout\nimport /prism/compose/material3\n\
-         compose fun Counter() {{\n    val c = remember {{ mutableStateOf(0) }}\n    \
+        "import /prism/compose/layout/arrangement\nimport /prism/compose/layout/column\nimport /prism/compose/layout/padding\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\nimport /prism/compose/ui/dp\nimport /prism/compose/ui/modifier\nimport /prism/compose/ui/run_app\ncompose fun Counter() {{\n    val c = remember {{ mutableStateOf(0) }}\n    \
          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {{\n        \
          Text(\"{}: ${{c.value}}\")\n        Button(onClick = {{ c.value += 1 }}) {{ Text(\"+\") }}\n    }}\n}}\n\
          fun main() {{ runApp(width = 400, height = 300) {{ Counter() }} }}\n",

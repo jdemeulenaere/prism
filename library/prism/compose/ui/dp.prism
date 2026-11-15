@@ -1,0 +1,14 @@
+// Density-independent pixels, after Compose's `Dp`.
+package prism.compose.ui
+
+// A size in whole logical pixels; negative values are unspecified where a size may be.
+public struct Dp : Copy { val value: Int }
+
+// The size that is not given.
+public struct Dps : Copy { val Unspecified: Dp }
+
+// `Dp.Unspecified`.
+public val Dp: Dps = Dps(Unspecified = Dp(-1))
+
+// `n` logical pixels, as `16.dp`.
+public val Int.dp: Dp get() = Dp(this)
