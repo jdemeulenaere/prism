@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+// `e as? T` with `e` assignable to `T` is the conversion `e as T` is, as a `T?`: a cast that
+// cannot fail, as in Kotlin.
+struct Todo { val title: String }
+
+operator mut fun Todo.drop() { println("drop $title") }
+
+fun main() {
+    val a: Any? = 1.5 as? Any
+    println(a == 1.5)
+    val t = Rc(Todo("t"))
+    val b: Any? = t.clone() as? Any
+    println(b != null)
+    val c: Rc<Todo>? = t as? Rc<Todo>
+    println(c != null)
+    val d: Char? = 'c' as? Char
+    println(d ?: 'z')
+    val n: Double? = null
+    val e: Any? = n as? Any?
+    println(e == null)
+    val x: Any = 2.5
+    val g: Any? = x as? Any
+    println(g == 2.5)
+    println("end")
+}

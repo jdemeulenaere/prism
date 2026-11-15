@@ -719,10 +719,11 @@ pub enum NoTextFormReason {
 pub enum InvalidTypeTestReason {
     /// The operand, of this type, is neither an `Any` nor an `Any?`.
     OperandNotAWord(Type),
-    /// The type named has no word form yet: a string, a struct, an enum, a list, a box, a
-    /// function value, `Unit` or a reference.
+    /// The type named has no word form yet: a string, a struct, an enum, a list, a box,
+    /// `Unit` or a reference.
     NoWordForm(Type),
-    /// The type named is a share whose contents may carry loans, which no `Any` holds.
+    /// The type named may carry loans, which no `Any` holds: a function value or a keeper,
+    /// or a share of one.
     MayHoldBorrows(Type),
     /// The type named is this type parameter, which does not exist when the program runs.
     TypeParameter(String),

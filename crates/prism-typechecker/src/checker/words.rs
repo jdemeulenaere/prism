@@ -6,8 +6,9 @@
 //!   reference to one, read in place and never moved; `T` is a type with a word form, or the
 //!   nullable of one. No fact follows: the operand keeps its type.
 //! - **`e as T`**, when `e` is assignable to `T`, is that conversion and nothing more (`1.5 as
-//!   Any`). Otherwise it is an **unbox** of a word: checked when the program runs, of type `T`.
-//!   **`e as? T`** is always an unbox, of type `T?`, giving `null` where `as` fails.
+//!   Any`), and **`e as? T`** the same value as a `T?`. Otherwise a cast is an **unbox** of a
+//!   word, checked when the program runs: `e as T` has the type `T`, and `e as? T` the type
+//!   `T?`, giving `null` where `as` fails.
 //! - **What a cast does to its operand** is what reading a field of that type out of the word
 //!   would: a `Copy` type (a number, a character, a boolean) is copied out and the word stays
 //!   usable, also through a reference; a share or a word is not `Copy`, so the operand is
@@ -55,8 +56,9 @@ impl TypeChecker {
     }
 
     /// `operand as ty`, or `operand as? ty` when `safe` (D7): the plain conversion when the
-    /// operand is assignable to the type, and otherwise an unbox coercion over a word, read in
-    /// place when the cast's type is `Copy` and consumed otherwise.
+    /// operand is assignable to the type (wrapped as a nullable for a safe cast), and otherwise
+    /// an unbox coercion over a word, read in place when the cast's type is `Copy` and consumed
+    /// otherwise.
     pub(super) fn infer_cast(
         &mut self,
         operand: &Expr,
@@ -76,11 +78,16 @@ impl TypeChecker {
         // A place's move waited for this decision, as a leaf's does where a value is checked
         // against a type.
         let deferred_move = is_move_leaf(operand) || matches!(operand.kind, ExprKind::This);
-        // `e as T` with `e` assignable to `T` is that conversion alone.
-        if !safe && found.is_assignable_to(&target) {
-            return self.with_origin(Origin::Value, |c| {
+        // `e as T` with `e` assignable to `T` is that conversion alone, and `e as? T` the
+        // same value as a `T?`: a cast that cannot fail, as in Kotlin.
+        if found.is_assignable_to(&target) {
+            let converted = self.with_origin(Origin::Value, |c| {
                 c.fit(operand, value, &target, Site::Value, deferred_move)
             });
+            return match safe {
+                true => self.coerce_to(converted, &target.nullable()),
+                false => converted,
+            };
         }
         // Otherwise the cast reads a word, through the references around it.
         let mut word = &found;
@@ -139,8 +146,13 @@ impl TypeChecker {
             Type::Parameter(parameter) => {
                 InvalidTypeTestReason::TypeParameter(parameter.name.clone())
             }
-            // A share whose contents may carry loans: an `Any` never holds one.
-            _ if target.has_word_form() => InvalidTypeTestReason::MayHoldBorrows(target.clone()),
+            // A reference is no value at all.
+            Type::Reference { .. } => InvalidTypeTestReason::NoWordForm(target.clone()),
+            // A share whose contents may carry loans, and a function value or a keeper, a
+            // share of which would: an `Any` never holds one, so sharing it is no help.
+            _ if self.types.carries_loans(payload) => {
+                InvalidTypeTestReason::MayHoldBorrows(target.clone())
+            }
             _ => InvalidTypeTestReason::NoWordForm(target.clone()),
         };
         self.errors.push(TypeError::InvalidTypeTest {

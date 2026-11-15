@@ -176,8 +176,22 @@ impl TypeChecker {
         else {
             return true;
         };
+        // A step that boxes follows the rule of every conversion to a word: a share that may
+        // carry loans has no word form (D5 of `uniform-words`), in an adapter as where a
+        // conversion is written.
+        let boxes_a_loan_carrier = |from: &Type, to: &Type| {
+            let payload = match from {
+                Type::Nullable(inner) => inner.as_ref(),
+                other => other,
+            };
+            to.is_word()
+                && !payload.is_word()
+                && *payload != Type::Nothing
+                && !self.types.has_word_form(payload)
+        };
         let adapts = |from: &Type, to: &Type| {
-            !(from.is_function_value() || to.is_function_value()) || from.converts_in_place(to)
+            (!(from.is_function_value() || to.is_function_value()) || from.converts_in_place(to))
+                && !boxes_a_loan_carrier(from, to)
         };
         expected_params
             .iter()
@@ -315,7 +329,7 @@ impl TypeChecker {
                 // A value whose type has no word form given for a word says so (D5 of
                 // `uniform-words`); a value that may be `null` where one that is not is
                 // needed says how to narrow it (D12 of `smart-casts`).
-                let help = word_form_help(expr, &found, expected)
+                let help = word_form_help(expr, &found, expected, &self.types)
                     .or_else(|| word_cast_help(expr, &found, expected))
                     .or_else(|| self.nullable_mismatch_help(found_id, &found, expected))
                     .or_else(|| borrow_help(expr, &found, expected, site))
@@ -328,10 +342,16 @@ impl TypeChecker {
 }
 
 /// The help for a value given for an `Any` or an `Any?` whose type has no word form (D5 of
-/// `uniform-words`): a string, a struct, an enum, a list, a box or a function value is not an
-/// object yet, and can be shared; a reference and a type parameter have no such form. None
-/// when the mismatch is about something else (an `Any?` given for an `Any`).
-fn word_form_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> {
+/// `uniform-words`): a string, a struct, an enum, a list or a box is not an object yet, and
+/// can be shared; a reference and a type parameter have no such form; and a function value or
+/// a keeper may hold borrows, so a share of one has no word form either and none is
+/// suggested. None when the mismatch is about something else (an `Any?` given for an `Any`).
+fn word_form_help(
+    expr: &Expr,
+    found: &Type,
+    expected: &Type,
+    types: &prism_typed_tree::TypeTable,
+) -> Option<String> {
     if !expected.is_word() {
         return None;
     }
@@ -350,6 +370,10 @@ fn word_form_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> 
             found
         )),
         Type::Unit | Type::Nothing => Some(format!("a '{}' has no word form", found)),
+        _ if types.carries_loans(payload) => Some(format!(
+            "a '{}' may hold borrows, which an 'Any' cannot hold",
+            found
+        )),
         _ => Some(format!(
             "a '{}' is not an object yet, so it cannot be given for an 'Any'; share it: 'Rc({})'",
             found, expr

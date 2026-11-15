@@ -44,6 +44,21 @@ An `Rc<T>` whose contents may carry loans (a function value, a keeper, or a null
 - **WHEN** `fun f(n: &Int) { val k = Rc({ n + 1 }); val a: Any = k }` is checked
 - **THEN** the type checker emits `E4002` at `k`, with help saying that an `Rc<() -> Int>` may hold borrows, which an `Any` cannot hold
 
+### Requirement: The Rule on Borrows Holds in Adapters, and Type Arguments Hold None
+The conversions that a named function's adapter makes of its parameters and result MUST follow the rule on shares that may hold borrows, like a conversion written out. A share of a type parameter (`Rc<T>`) MUST have a word form in a generic body and in each of its instances, whatever the type argument: a type argument holds no borrow (`generics`). A function value or a keeper MUST get help saying that it may hold borrows, without a suggestion to share it.
+
+#### Scenario: A named function converting a share of a function value rejected
+- **WHEN** `fun make(): Rc<() -> Int> { val n = 1; return Rc({ n + 1 }) }`, `fun number(): Double = 1.5`, `fun eat(x: Any?) {}`, `fun call(f: () -> Any): Any = f()` and `fun give(f: (Rc<() -> Int>) -> Unit) {}` are declared and `fun main() { val a = call(make); give(eat); val b = call(number) }` is checked
+- **THEN** the type checker emits `E4004` at `make` and at `eat`, and accepts `call(number)`, whose adapter converts the `Double`
+
+#### Scenario: A share of a type argument is a word in its instance
+- **WHEN** `struct Todo { val title: String }`, `fun <T> hide(x: T): Any = Rc(x)`, `fun <T> holds(x: &Any): Boolean = x is Rc<T>` and `fun <T> reveal(x: Any): Rc<T>? = x as? Rc<T>` are declared and a `main` runs `val t = Rc(Todo("captured")); val a = hide({ t.title.length })`, prints `holds<() -> Int>(&a)` and `holds<Int>(&a)`, and calls the function value of `reveal<() -> Int>(a)`, with `--check-allocations`
+- **THEN** it prints `true`, `false` and `8`, and exits with status 0: the closure given for `T` owns the share it captured, and the `Todo` is dropped once
+
+#### Scenario: A function value given for Any gets no suggestion to share it
+- **WHEN** `fun take(x: Any) {}` and `fun f(g: () -> Unit, x: Any) { take(g); val v = x is () -> Unit }` are checked
+- **THEN** the type checker emits `E4004` at `g` and `E4039` at the tested type, each with help saying that a `() -> Unit` may hold borrows, and neither names `Rc`
+
 ### Requirement: Values Are Copied Out of References on Their Way to Any
 A `Copy` value with a word form reached through references or a `Heap<T>` MUST convert to `Any` and `Any?` as it converts to its own type: it is copied out, then converted, so the word holds the value and no borrow. A word or a share reached through a reference is not `Copy`: given for an `Any`, it MUST be rejected with `E4017`, with help naming `.clone()`.
 
@@ -74,7 +89,7 @@ A function value MUST NOT convert to a function type whose parameters or result 
 - **THEN** the type checker emits `E4005` at `x`: it is still an `Any`
 
 ### Requirement: Casts Convert a Word to a Type With a Word Form
-`e as T` MUST have the type `T` and `e as? T` the type `T?`. When `e` is assignable to `T`, `e as T` MUST be that conversion and nothing more. Otherwise `e` MUST be an `Any` or an `Any?`, or a shared reference to one, and `T` a type that a type test accepts. Whether the cast succeeds is decided when the program runs (`execution`).
+`e as T` MUST have the type `T` and `e as? T` the type `T?`. When `e` is assignable to `T`, `e as T` MUST be that conversion and nothing more, and `e as? T` that conversion as a `T?`. Otherwise `e` MUST be an `Any` or an `Any?`, or a shared reference to one, and `T` a type that a type test accepts. Whether the cast succeeds is decided when the program runs (`execution`).
 
 #### Scenario: Casts typecheck
 - **WHEN** `struct Todo { val id: Int }` is declared and `fun f(x: Any, y: Any?, r: &Any): Double { val c: Char? = y as Char?; val t: Rc<Todo>? = y as? Rc<Todo>; val up: Any? = 1.5 as Any?; val b: Boolean = r as Boolean; return x as Double }` is checked
@@ -84,8 +99,12 @@ A function value MUST NOT convert to a function type whose parameters or result 
 - **WHEN** `fun f(x: Any?): Double? = x as? Double?` is checked
 - **THEN** the file typechecks: the cast has the type `Double?`, not a nullable of it
 
+#### Scenario: A safe cast that cannot fail
+- **WHEN** `struct Todo { val title: String }` is declared and a `main` runs `val a: Any? = 1.5 as? Any; val t = Rc(Todo("t")); val b: Any? = t.clone() as? Any; val c: Rc<Todo>? = t as? Rc<Todo>; val d: Char? = 'c' as? Char` and prints `a == 1.5`, `b != null`, `c != null` and `d ?: 'z'`, with `--check-allocations`
+- **THEN** it prints `true`, `true`, `true` and `c`, and exits with status 0: each safe cast is the conversion of its operand, as a nullable
+
 ### Requirement: Tests and Casts That Cannot Be Checked Are Rejected
-A type test, a safe cast, or a cast that is not a plain conversion MUST be rejected with `InvalidTypeTest` (`E4039`) when its operand is neither an `Any` nor an `Any?`, or when its type has no word form or is a type parameter. The help MUST say which, and for a type without a word form that its values are not objects yet.
+A type test, or a cast that is not a plain conversion, MUST be rejected with `InvalidTypeTest` (`E4039`) when its operand is neither an `Any` nor an `Any?`, or when its type has no word form or is a type parameter. The help MUST say which, and for a type without a word form that its values are not objects yet.
 
 #### Scenario: An operand that is not a word rejected
 - **WHEN** `fun f(n: Int, s: String) { val a = n is Int; val b = s as? Char; val c = n as Double }` is checked

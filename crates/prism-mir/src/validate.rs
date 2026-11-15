@@ -1024,17 +1024,18 @@ impl Validator<'_> {
                 }
             }
             // A box gives a word from a value that has a word form and is not one already (D6
-            // of `uniform-words`).
+            // of `uniform-words`). The form is the one the type alone gives
+            // (`Type::has_word_form`): that a share may carry loans is the type checker's
+            // rule, applied where a conversion is written. A body is also validated as an
+            // instance, where a share of a type argument (`Rc<T>` at `T = () -> Int`) is a
+            // share of a value that holds no borrow, as no type argument does (`generics`).
             Rvalue::Box(operand) => {
                 if !ty.is_word() {
                     self.report(format!("{} boxes into a {}", at, ty));
                 }
                 if let Some(found) = self.operand_type(operand, at) {
                     let nullable = matches!(found, Type::Nullable(_));
-                    if found.is_word()
-                        || !self.types.has_word_form(&found)
-                        || (nullable && *ty == Type::Any)
-                    {
+                    if found.is_word() || !found.has_word_form() || (nullable && *ty == Type::Any) {
                         self.report(format!("{} boxes a {} into a {}", at, found, ty));
                     }
                 }
@@ -1043,7 +1044,7 @@ impl Validator<'_> {
             // `Copy`, and consumes the word otherwise (D7 of `uniform-words`).
             Rvalue::Unbox(operand) | Rvalue::UnboxOrNull(operand) => {
                 let safe = matches!(rvalue, Rvalue::UnboxOrNull(_));
-                if !self.types.has_word_form(ty) || (safe && !matches!(ty, Type::Nullable(_))) {
+                if !ty.has_word_form() || (safe && !matches!(ty, Type::Nullable(_))) {
                     self.report(format!("{} unboxes into a {}", at, ty));
                 }
                 if let Some(found) = self.operand_type(operand, at) {
@@ -1060,7 +1061,7 @@ impl Validator<'_> {
                 }
             }
             Rvalue::IsType(operand, tested) => {
-                if !self.types.has_word_form(tested) {
+                if !tested.has_word_form() {
                     self.report(format!("{} tests for a {}", at, tested));
                 }
                 match self.operand_type(operand, at) {

@@ -1,0 +1,10 @@
+error[E4004]: argument type mismatch: expected 'Any', found '() -> Unit'
+  --> main.prism:8:10
+    8 |     take(g)
+      |          ^
+   = help: a '() -> Unit' may hold borrows, which an 'Any' cannot hold
+error[E4039]: 'is' cannot check for '() -> Unit': no 'Any' holds a value that may hold borrows
+  --> main.prism:9:18
+    9 |     val v = x is () -> Unit
+      |                  ^
+   = help: a '() -> Unit' may hold borrows of what it captured, and an 'Any' holds no borrow

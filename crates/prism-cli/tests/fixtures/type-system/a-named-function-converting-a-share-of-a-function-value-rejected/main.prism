@@ -1,0 +1,23 @@
+// expect: E4004
+// A named function given for a function type converts its parameters and its result in an
+// adapter. An adapter that would box a share of a function value is refused like the
+// conversion written out: `val a: Any = make()` is `E4002`.
+fun make(): Rc<() -> Int> {
+    val n = 1
+    return Rc({ n + 1 })
+}
+
+fun number(): Double = 1.5
+
+fun eat(x: Any?) {}
+
+fun call(f: () -> Any): Any = f()
+
+fun give(f: (Rc<() -> Int>) -> Unit) {}
+
+fun main() {
+    val a = call(make)
+    give(eat)
+    // A result that has a word form converts in the adapter.
+    val b = call(number)
+}

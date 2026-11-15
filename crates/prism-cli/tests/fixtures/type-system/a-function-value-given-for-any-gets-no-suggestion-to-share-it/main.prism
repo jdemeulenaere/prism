@@ -1,0 +1,12 @@
+// expect: E4004 E4039
+// run: 1
+// A function value may hold borrows, and so may a share of one: neither has a word form, so
+// the help does not suggest `Rc(g)`, which would be refused in turn.
+fun take(x: Any) {}
+
+fun f(g: () -> Unit, x: Any) {
+    take(g)
+    val v = x is () -> Unit
+}
+
+fun main() {}
