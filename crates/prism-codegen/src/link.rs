@@ -1212,6 +1212,14 @@ pub struct CompiledCode {
     pub relocations: Vec<FinalizedMachReloc>,
 }
 
+/// The bytes of machine code compiled in this process, for measurements (`PRISM_CODE_STATS`).
+static COMPILED_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The bytes of machine code Cranelift compiled in this process so far.
+pub fn compiled_code_bytes() -> u64 {
+    COMPILED_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Compiles the function in `context` with `normal`, or with `large`, the single-pass
 /// allocator's ISA, when it is large ([`crate::isa::is_large`]), so that compiling one function
 /// stays linear in its size however large it is.
@@ -1232,6 +1240,10 @@ pub fn compile_function(
     let compiled = context
         .compiled_code()
         .expect("a function just compiled has code");
+    COMPILED_BYTES.fetch_add(
+        compiled.code_buffer().len() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     Ok(CompiledCode {
         alignment: u64::from(compiled.buffer.alignment),
         code: compiled.code_buffer().to_vec(),

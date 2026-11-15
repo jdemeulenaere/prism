@@ -425,6 +425,33 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 StatementKind::OnError(target) => Some(target),
                 _ => None,
             });
+        // The drop flags `bb0` sets first hold before the check, which may raise to a chain
+        // that reads them: an argument's flag says it holds its value (D8 of `error-returns`).
+        if self.error_returns {
+            let entry_flags: Vec<(Place, Rvalue, Span)> = self.body.blocks[prism_mir::BlockId(0)]
+                .statements
+                .iter()
+                .skip_while(|statement| {
+                    matches!(
+                        statement.kind,
+                        StatementKind::OnError(_) | StatementKind::StorageLive(_)
+                    )
+                })
+                .map_while(|statement| match &statement.kind {
+                    StatementKind::Assign(place, rvalue)
+                        if place.as_local().is_some_and(|local| {
+                            self.body.locals[local].kind == LocalKind::DropFlag
+                        }) =>
+                    {
+                        Some((place.clone(), rvalue.as_ref().clone(), statement.span))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (place, rvalue, span) in entry_flags {
+                self.assign(&place, &rvalue, span)?;
+            }
+        }
         self.check_stack()?;
         self.on_error = None;
         self.builder.ins().jump(self.blocks[0], &[]);

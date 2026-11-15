@@ -596,6 +596,47 @@ fn verify_error_paths(
             .union(state);
     };
     let mut cursor = results.cursor(body);
+    // The entry check raises before `bb0` runs, once the drop flags `bb0` sets first hold
+    // (D17 of `error-returns`), to the first error block `bb0` names.
+    let entry = &body.blocks[BlockId(0)];
+    if let Some(target) = entry
+        .statements
+        .iter()
+        .find_map(|statement| match statement.kind {
+            StatementKind::OnError(target) => Some(target),
+            _ => None,
+        })
+    {
+        // As the backend does: the leading markers, then the flag assignments that follow.
+        let is_flag = |statement: &Statement| match &statement.kind {
+            StatementKind::Assign(place, _) => place
+                .as_local()
+                .is_some_and(|local| body.locals[local].kind == LocalKind::DropFlag),
+            _ => false,
+        };
+        let markers = entry
+            .statements
+            .iter()
+            .take_while(|statement| {
+                matches!(
+                    statement.kind,
+                    StatementKind::OnError(_) | StatementKind::StorageLive(_)
+                )
+            })
+            .count();
+        let first = markers
+            + entry.statements[markers..]
+                .iter()
+                .take_while(|statement| is_flag(statement))
+                .count();
+        let state = cursor
+            .seek(Location {
+                block: BlockId(0),
+                statement: first,
+            })
+            .clone();
+        join(&mut entries, target, &state);
+    }
     let reached = crate::location::reverse_postorder(body);
     for block in reached {
         let data = &body.blocks[block];

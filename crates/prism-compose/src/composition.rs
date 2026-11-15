@@ -330,10 +330,42 @@ fn abort_scope(state: &mut State, index: usize, windows: (u32, usize)) {
             }
         }
     }
+    // The values the open groups replaced in this pass stay alive with them: what the error
+    // skipped, kept as it was, may name them by address (a handler registered with an old
+    // closure, a callee that kept an old argument's address).
+    let open: std::collections::HashSet<Handle> =
+        state.frames.iter().map(|frame| frame.group).collect();
+    let parked: std::collections::HashSet<usize> = state
+        .replaced_slots
+        .iter()
+        .filter(|(group, _)| open.contains(group))
+        .map(|(_, index)| *index)
+        .collect();
+    if !parked.is_empty() {
+        let owners: std::collections::HashMap<usize, Handle> = state
+            .replaced_slots
+            .iter()
+            .filter(|(_, index)| parked.contains(index))
+            .map(|(group, index)| (*index, *group))
+            .collect();
+        let releases = std::mem::take(&mut state.releases);
+        for (index, release) in releases.into_iter().enumerate() {
+            match (owners.get(&index), release) {
+                (Some(group), Release::Slot(slot)) => match state.groups.get_mut(*group) {
+                    Some(record) => record.parked.push(slot),
+                    None => state.releases.push_back(Release::Slot(slot)),
+                },
+                (_, release) => state.releases.push_back(release),
+            }
+        }
+    }
+    state.replaced_slots.clear();
+    state.aborting = true;
     while let Some(top) = state.frames.len().checked_sub(1) {
         crate::composer::skip_rest(state, top, pass);
         finish_frame(state);
     }
+    state.aborting = false;
     state.creation_windows = windows.0;
     while state.remember_windows.len() > windows.1 {
         let window = state.remember_windows.pop().flatten();
@@ -537,6 +569,7 @@ fn inside_removed_group(state: &State, group: Handle) -> bool {
 /// Ends the active pass: the scopes invalidated during it go to their compositions' queues.
 fn end_pass(state: &mut State) {
     state.active = None;
+    state.replaced_slots.clear();
     crate::observation::pass_ended();
     state.retired_in_pass.clear();
     for index in 0..state.deferred.len() {
@@ -658,6 +691,11 @@ fn next_release(state: &mut State) -> ReleaseStep {
                     return ReleaseStep::Continue;
                 }
                 if let Some(slot) = record.slots.pop() {
+                    state.release_work.push(work);
+                    return ReleaseStep::Slot(slot);
+                }
+                // What a pass that raised kept for it goes with it.
+                if let Some(slot) = record.parked.pop() {
                     state.release_work.push(work);
                     return ReleaseStep::Slot(slot);
                 }

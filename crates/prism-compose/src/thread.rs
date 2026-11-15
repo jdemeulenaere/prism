@@ -199,6 +199,11 @@ pub struct State {
     pub pass_error: u64,
     /// Whether a side effect of the pass returned that error, rather than a composable.
     pub pass_error_in_effect: bool,
+    /// The slots the pass replaced, by group, and where the replaced value waits in
+    /// `releases`, for a pass that raises to keep them (D13 of `error-returns`).
+    pub replaced_slots: Vec<(Handle, usize)>,
+    /// Whether the pass is closing the frames a raised error left open.
+    pub aborting: bool,
     /// The pass whose releases run now, 0 outside them.
     pub releasing_pass: u64,
     /// A spare effect queue, swapped with a composition's while its effects run.
@@ -250,6 +255,8 @@ impl State {
             creation_windows: 0,
             pass_error: 0,
             pass_error_in_effect: false,
+            replaced_slots: Vec::new(),
+            aborting: false,
             releasing_pass: 0,
             spare_effects: Vec::new(),
             handlers: Arena::new(),

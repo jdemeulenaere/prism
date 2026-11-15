@@ -1215,6 +1215,19 @@ impl<'a> Rewriter<'a> {
                 StatementKind::OnError(target) => Some(target),
                 _ => None,
             });
+        // So do the drop flags the replayed entry sets first, which that chain may read.
+        let entry_flags: Vec<Statement> = self.blocks[moved.index()]
+            .statements
+            .iter()
+            .skip(usize::from(entry_error.is_some()))
+            .take_while(|statement| match &statement.kind {
+                StatementKind::Assign(place, _) => place.as_local().is_some_and(|local| {
+                    self.body.locals[local].kind == prism_mir::LocalKind::DropFlag
+                }),
+                _ => false,
+            })
+            .cloned()
+            .collect();
         for block in &mut self.blocks {
             for successor in block.terminator.kind.successors_mut() {
                 if *successor == BlockId(0) {
@@ -1230,6 +1243,7 @@ impl<'a> Rewriter<'a> {
         self.current = BlockId(0);
         if let Some(target) = entry_error {
             self.push(StatementKind::OnError(target), self.span);
+            self.pending.extend(entry_flags);
         }
         let end = self.end.expect("a composable body has an end");
         let ret = self.new_block();

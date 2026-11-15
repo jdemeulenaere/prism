@@ -653,6 +653,9 @@ unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -
             } else {
                 let old = std::mem::replace(slot, Slot::typed(slot_type, value));
                 let stored = slot.typed_match(slot_type).expect("the slot just stored");
+                state
+                    .replaced_slots
+                    .push((frame.group, state.releases.len()));
                 state.releases.push_back(Release::Slot(old));
                 stored
             }
@@ -683,6 +686,9 @@ unsafe fn store_new(state: &mut State, slot_type: *const SlotType, value: *mut u
     match slots.get_mut(cursor) {
         Some(old) => {
             let old = std::mem::replace(old, slot);
+            state
+                .replaced_slots
+                .push((frame.group, state.releases.len()));
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(slot),
@@ -700,6 +706,9 @@ fn store_word(state: &mut State, tag: i64, value: i64) {
         Some(slot @ Slot::Word { .. }) => *slot = Slot::Word { tag, value },
         Some(slot) => {
             let old = std::mem::replace(slot, Slot::Word { tag, value });
+            state
+                .replaced_slots
+                .push((frame.group, state.releases.len()));
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(Slot::Word { tag, value }),
@@ -1059,6 +1068,15 @@ pub(crate) fn finish_frame(state: &mut State) {
     let frame = state.frames.pop().unwrap();
     let pass = state.active.unwrap().identifier;
     let group = frame.group;
+    // A group that ends in a pass that does not raise names nothing a pass that raised kept
+    // for it any more (D13 of `error-returns`).
+    if !state.aborting && frame.kind != FrameKind::Window {
+        if let Some(record) = state.groups.get_mut(group) {
+            for slot in std::mem::take(&mut record.parked) {
+                state.releases.push_back(Release::Slot(slot));
+            }
+        }
+    }
     // A window's group is its scope's parent, which did not run.
     if frame.kind != FrameKind::Window {
         crate::handlers::finish_group(state, group, frame.handler_cursor, frame.handler_last);

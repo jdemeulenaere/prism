@@ -996,6 +996,10 @@ pub fn prepare_run(entry: &Path, options: &RunOptions) -> Result<CompiledProgram
             )
         );
     }
+    // The bytes of machine code the load compiled, for measurements of code size.
+    if std::env::var_os("PRISM_CODE_STATS").is_some() {
+        eprintln!("code: {} bytes", prism_codegen::compiled_code_bytes());
+    }
     if options.timings {
         print_load_timings(compiled.timings, options);
     }

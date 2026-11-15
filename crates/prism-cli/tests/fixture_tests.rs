@@ -622,6 +622,7 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
     if case.watch_script.is_some()
         || case.inject.is_some()
         || matches!(case.run_status, Some(1) | Some(102))
+        || case.run_returns == Some(102)
         || source.contains("import /prism/composer\n")
     {
         return Ok(());
@@ -1662,30 +1663,73 @@ fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
         if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
-    command.arg("run").arg("--check-allocations");
-    if watching {
+    let session = |inject: Option<String>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
+        command.arg("run").arg("--check-allocations");
+        if let Some(inject) = &inject {
+            command.arg(format!("--inject-error={}", inject));
+        }
+        if watching {
+            command
+                .arg("--watch")
+                .arg("--edits")
+                .arg(sessions.join("scripted.edits"));
+        }
+        match session_header(&text, "headless") {
+            Some(size) => command.arg(format!("--headless={}", size)),
+            None => command.arg("--headless"),
+        };
         command
-            .arg("--watch")
-            .arg("--edits")
-            .arg(sessions.join("scripted.edits"));
-    }
-    match session_header(&text, "headless") {
-        Some(size) => command.arg(format!("--headless={}", size)),
-        None => command.arg("--headless"),
+            .arg("--events")
+            .arg(&relative)
+            .arg(&entry)
+            .current_dir(&examples)
+            .env("PRISM_CACHE", &cache)
+            .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
+            .output()
+            .expect("prism runs")
     };
-    let output = command
-        .arg("--events")
-        .arg(&relative)
-        .arg(&entry)
-        .current_dir(&examples)
-        .env("PRISM_CACHE", &cache)
-        .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
-        .output()
-        .expect("prism runs");
+    let output = session(None);
+    // With the error word on, a session also balances with an error injected at its first
+    // entry, its last and two between, or at every one up to 2,000 with `PRISM_INJECT=all`
+    // (D19 of `error-returns`).
+    let mut injected = Vec::new();
+    if returns && !watching {
+        let counted = session(Some("count".to_string()));
+        let count = String::from_utf8_lossy(&counted.stderr)
+            .lines()
+            .rev()
+            .find_map(|line| {
+                line.strip_prefix("inject: ")?
+                    .strip_suffix(" function entries")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .unwrap_or(0);
+        let mut entries: BTreeSet<u64> = BTreeSet::new();
+        if std::env::var_os("PRISM_INJECT").is_some_and(|value| value == "all") {
+            entries.extend(1..=count.min(2000));
+        } else if count > 0 {
+            entries.extend([1, count, 1 + count / 3, 1 + 2 * count / 3]);
+        }
+        for at in entries {
+            let output = session(Some(at.to_string()));
+            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            if output.status.code().is_none() || stderr.contains("allocation check:") {
+                injected.push(format!(
+                    "{}: an error injected at entry {} of {}: status {:?}\n--- stderr\n{}",
+                    relative.display(),
+                    at,
+                    count,
+                    output.status.code(),
+                    stderr
+                ));
+            }
+        }
+    }
     let _ = fs::remove_dir_all(&cache);
     let bless = std::env::var_os("PRISM_BLESS").is_some();
-    let mut problems = Vec::new();
+    let mut problems = injected;
     if output.status.code() != Some(0) {
         problems.push(format!(
             "{}: exit status {:?}, expected 0\n--- stderr\n{}",

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+// The second pass keeps a new handler, which owns its label, then raises before the button
+// is given it: the button keeps its old handler, whose closure stays alive with the group
+// that replaced it, so the next click calls it.
+compose fun Greeter() {
+    val c = remember { mutableStateOf(0) }
+    val label = "clicked ${c.value}"
+    Button(onClick = { println(label); c.value += 1 }, enabled = 10 / (1 - c.value) > -100) {
+        Text("greet")
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Greeter() } }

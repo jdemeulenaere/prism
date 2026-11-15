@@ -1,0 +1,11 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// inject: 2
+import /prism/core
+
+// The entry check of `keep` raises before its body runs: the chain that frees `s` reads the
+// flag of a conditionally moved argument, which must hold already.
+fun take(s: String) {}
+fun keep(s: String, c: Bool) { if (c) take(s) }
+fun main() { keep("a" + "b", true) }
