@@ -43,6 +43,7 @@ Up to three agents worked on `main` at once (a proposer next to an implementer, 
 
 - **Stage explicit paths only.** Never `git add -A` or `git add .`. Commit only your own hunks of a shared file.
 - **Edit shared files with small targeted edits.** `docs/decisions-for-review.md`, `ROADMAP.md`, `AGENTS.md`, `Cargo.toml`, `Cargo.lock`. Never rewrite them from an earlier read, and never `git checkout`, `git restore` or `git stash` a file that may hold another agent's uncommitted edits.
+- **One implementer in the shared checkout at a time; the others in worktrees** (`isolation: worktree`), each keeping its branch rebased on `main` for the orchestrator to merge (a worktree agent cannot run git in the shared checkout). Two implementers staging their own hunks of the same files left `main` not compiling on 2026-11-15, although the working tree built.
 - Run two implementers in parallel only when their crates are disjoint. Building a new crate alongside a front-end change worked; two type-checker changes did not.
 - A red `cargo test --workspace` may be another agent's half-finished edit. Test your own crates, wait and retry, and don't "fix" files you don't own.
 - A worktree (`isolation: worktree`) gives full isolation, but it costs a full `target/` per worktree and a merge afterwards. On this machine disk space made it a last resort.
