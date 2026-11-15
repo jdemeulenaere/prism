@@ -132,6 +132,14 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
 const LINEAR_STAGES: [&str; 1] = ["word-coercions"];
+/// The shapes whose type check is held to near-linear growth (`overloads`): a call of an
+/// overloaded name checks each of its arguments once, whatever the number of candidates, and
+/// costs its candidates besides. Their `type` time may grow at most `BACKEND_GROWTH` per x4
+/// on average from the smallest size to the largest: with the calls for `overload-sets` and
+/// `overload-lambdas`, with the overloads for `overload-widths`.
+const LINEAR_TYPE: [&str; 3] = ["overload-sets", "overload-lambdas", "overload-widths"];
+/// The numbers of overloads of the `overload-widths` shape, whose calls stay 1,024.
+const WIDTHS: &[usize] = &[16, 64, 256];
 const DEPTHS: &[usize] = &[30, 60, 120];
 /// The depths of the shapes nesting calls through their trailing lambdas, as a compose UI does
 /// (`Column { Row { Button(onClick = { ... }) { Text("...") } } }`): each doubles the one
@@ -852,6 +860,93 @@ fn live_handlers(n: usize) -> String {
         writeln!(body, "    total += h{i}()").unwrap();
     }
     format!("fun main() {{\n{body}    println(total)\n}}\n")
+}
+
+/// `n` calls of one name with 16 overloads, over 12 struct types and 4 counts, with defaults
+/// (D18 of `overloads`): each call has an argument every candidate agrees on, an argument
+/// typed alone that selects the overload, and a named argument.
+fn overload_sets(n: usize) -> String {
+    let mut source = String::new();
+    for i in 0..12 {
+        writeln!(
+            source,
+            "struct S{i} : Copy {{ val v: Int }}\nfun draw(tag: &String, s: S{i}, scale: Int = 1): Int = s.v * scale + {i}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun draw(tag: &String): Int = 0\n\
+         fun draw(tag: &String, a: Int, b: Int, scale: Int = 1): Int = (a + b) * scale\n\
+         fun draw(tag: &String, a: Int, b: Int, c: Int, scale: Int = 1): Int = (a + b + c) * scale\n\
+         fun draw(tag: &String, a: Int, b: Int, c: Int, d: Int, scale: Int = 1): Int = (a + b + c + d) * scale\n",
+    );
+    let mut body = String::from("var total = 0\nval tag = \"t\"\n");
+    for i in 0..n {
+        if i % 8 == 7 {
+            writeln!(body, "total += draw(tag, {i}, {i}, scale = 2)").unwrap();
+        } else {
+            writeln!(body, "total += draw(tag, S{}({i}), scale = 2)", i % 12).unwrap();
+        }
+    }
+    write!(source, "fun main() {{\n{body}println(total)\n}}\n").unwrap();
+    source
+}
+
+/// `n` calls of an extension with 16 overloads, each taking a trailing lambda, in chains of
+/// eight, each call in the lambda of the one before (D18 of `overloads`). A quarter of the
+/// calls choose between two candidates by their lambda's result, so a lambda checked once
+/// per candidate would cost twice as much per level of nesting.
+fn overload_lambdas(n: usize) -> String {
+    const CHAIN: usize = 8;
+    let mut source = String::from("struct Box : Copy { val v: Int }\n");
+    for i in 0..14 {
+        writeln!(
+            source,
+            "struct K{i} : Copy {{ val v: Int }}\nfun Box.each(k: K{i}, body: (Int) -> Int): Int = body(v + k.v + {i})"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fun Box.each(body: () -> Int): Int = body()\n\
+         fun Box.each(body: () -> Double): Double = body()\n",
+    );
+    let mut body = String::from("var total = 0\nval b = Box(1)\n");
+    for chain in 0..n / CHAIN {
+        let mut call = String::from("1");
+        for level in (0..CHAIN).rev() {
+            let index = chain * CHAIN + level;
+            call = if level % 4 == 3 {
+                format!("b.each {{ {call} }}")
+            } else {
+                format!(
+                    "b.each(K{}({index})) {{ x{level} -> x{level} + {call} }}",
+                    index % 14
+                )
+            };
+        }
+        writeln!(body, "total += {call}").unwrap();
+    }
+    write!(source, "fun main() {{\n{body}println(total)\n}}\n").unwrap();
+    source
+}
+
+/// 1,024 calls of one name with `k` overloads over `k` struct types (D18 of `overloads`):
+/// what a call costs in the number of its candidates.
+fn overload_widths(k: usize) -> String {
+    let mut source = String::new();
+    for i in 0..k {
+        writeln!(
+            source,
+            "struct W{i} : Copy {{ val v: Int }}\nfun draw(tag: &String, s: W{i}, scale: Int = 1): Int = s.v * scale + {i}"
+        )
+        .unwrap();
+    }
+    let mut body = String::from("var total = 0\nval tag = \"t\"\n");
+    for i in 0..1024 {
+        writeln!(body, "total += draw(tag, W{}({i}), scale = 2)", (i * 7) % k).unwrap();
+    }
+    write!(source, "fun main() {{\n{body}println(total)\n}}\n").unwrap();
+    source
 }
 
 /// `n` functions, each calling the one before.
@@ -1832,6 +1927,9 @@ fn shapes() -> Vec<Shape> {
         shape("traced-fields", true, SIZES, traced_fields),
         shape("word-coercions", true, SIZES, word_coercions),
         shape("kotlin-spellings", true, SIZES, kotlin_spellings),
+        shape("overload-sets", true, SIZES, overload_sets),
+        shape("overload-lambdas", true, SIZES, overload_lambdas),
+        shape("overload-widths", true, WIDTHS, overload_widths),
     ]
 }
 
@@ -2098,7 +2196,8 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
             || LINEAR_BORROW_HEAVY.contains(&shape.name)
             || LINEAR_DEPTH.contains(&shape.name)
             || LINEAR_BACKEND.contains(&shape.name)
-            || LINEAR_STAGES.contains(&shape.name);
+            || LINEAR_STAGES.contains(&shape.name)
+            || LINEAR_TYPE.contains(&shape.name);
         let min_runs = if asserted { ASSERTED_RUNS } else { MIN_RUNS };
         let times = best_of(&program, shape.compiled, min_runs);
         let mut line = format!("  {:<28}", format!("{}-{}", shape.name, size));
@@ -2161,6 +2260,8 @@ fn measure_shape(shape: &Shape) -> Vec<String> {
     // `LINEAR_STAGES` the type checker, MIR lowering and the borrow checker too.
     let linear_stages: &[usize] = if LINEAR_STAGES.contains(&shape.name) {
         &[3, 4, 5, 8, 9]
+    } else if LINEAR_TYPE.contains(&shape.name) {
+        &[3]
     } else if LINEAR_BACKEND.contains(&shape.name) {
         &[8, 9]
     } else {
