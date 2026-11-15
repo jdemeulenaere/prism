@@ -2,10 +2,16 @@
 // run: 0
 // headless: 400x300
 // events: events.txt
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/layout/size
+import /prism/compose/ui/constraints
+import /prism/compose/ui/dp
+import /prism/compose/ui/layout
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
 import /prism/core
+import /prism/compose/ui/measure_scope
 
 fun main() {
     runApp(width = 400, height = 300) {

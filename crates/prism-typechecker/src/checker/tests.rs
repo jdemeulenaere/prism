@@ -715,7 +715,6 @@ fn test_cross_module_abi_ingestion_and_package_visibility() {
         package: Some("core.math".to_string()),
         module: "core/math/math".to_string(),
         in_library: false,
-        names: Default::default(),
         type_definitions: Vec::new(),
         symbols: vec![
             ExportedSymbol::Function {
@@ -1480,10 +1479,10 @@ fn returning_a_value_from_a_block_body_without_a_return_type() {
 #[test]
 fn a_library_declaration_without_a_body_or_return_type_returns_unit() {
     let file = prism_parser::parse_source(
-            "package kotlin.io\npublic intrinsic fun <T> print(value: &T)\nfun main() {\n    val u: Unit = print(1)\n}\n",
+            "package prism.core\npublic intrinsic fun <T> print(value: &T)\nfun main() {\n    val u: Unit = print(1)\n}\n",
         )
         .expect("source must parse");
-    let mut checker = TypeChecker::new(Some("kotlin.io".to_string()), "kotlin/io/Console");
+    let mut checker = TypeChecker::new(Some("prism.core".to_string()), "prism/core");
     checker.check_module(&file);
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
 }

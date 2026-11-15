@@ -3,7 +3,7 @@
 // run: 0
 package app
 
-import /prism/collections
+import /prism/collections/list_of
 import /lib/own
 
 fun <T> hold(x: T) {}

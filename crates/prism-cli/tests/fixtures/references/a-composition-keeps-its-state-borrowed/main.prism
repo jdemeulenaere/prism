@@ -1,5 +1,6 @@
 // expect: E5005
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 import /prism/core
 compose fun Screen(s: &MutableState<Int>) { println(s.value) }
 fun consume(s: MutableState<Int>) {}

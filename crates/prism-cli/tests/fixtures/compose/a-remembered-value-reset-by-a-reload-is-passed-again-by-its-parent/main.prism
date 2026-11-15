@@ -2,8 +2,8 @@
 // run: 0
 // watch: edits
 // events: events
-import /prism/compose/ui
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
 import /prism/core
 
 struct Pick { val id: Int }

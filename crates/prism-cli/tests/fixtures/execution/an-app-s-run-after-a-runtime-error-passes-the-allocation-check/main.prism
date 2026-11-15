@@ -2,12 +2,12 @@
 // run: 0
 // watch: edits
 // events: events
-import /prism/collections
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
-import /prism/compose/ui
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/ui/run_app
 import /prism/core
 
 // The first run stops on a runtime error in a handler, with its composition, its nodes and

@@ -3,7 +3,8 @@
 // entry: app/main.prism
 package app
 
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 
 // A composable that creates a state during its pass, outside `remember`.
 compose fun Bad() {

@@ -1,0 +1,20 @@
+// The click modifier, after Compose's `Modifier.clickable`.
+package prism.compose.foundation
+
+import /prism/compose/ui/handler_id
+import /prism/compose/ui/modifier
+import /prism/compose/ui/role
+
+// This chain followed by a click target over the bounds of the rest of the chain, calling
+// `onClick` when it is enabled; a disabled one absorbs clicks. Only while an app runs.
+public fun Modifier.clickable(
+    enabled: Bool = true,
+    role: Role? = null,
+    onClick: &() -> Unit,
+): Modifier = append(
+    ModifierElement.Clickable(HandlerId(prism_ui_register_click(onClick)), enabled, roleCode(role)),
+)
+
+// Registers a click handler with the group open at the call and gives its id, the word of its
+// handle; it moves nothing.
+private external fun prism_ui_register_click(handler: &() -> Unit): Int

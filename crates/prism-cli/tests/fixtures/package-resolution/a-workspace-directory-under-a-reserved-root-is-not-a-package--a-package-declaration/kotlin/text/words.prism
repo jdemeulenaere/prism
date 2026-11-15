@@ -1,5 +1,0 @@
-// expect: E1008
-// run: 1
-package kotlin.text
-
-fun main() {}

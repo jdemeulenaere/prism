@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 struct Grid { var cells: List<Int>, val width: Int }
 operator fun Grid.get(i: Int): Int = cells[i]
 operator fun Grid.get(row: Int, column: Int): Int = cells[row * width + column]

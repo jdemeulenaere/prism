@@ -8,7 +8,7 @@ compose fun prism/compose/test::T(_1: &String): Unit @5:1
     storage_live _2 @6:17
     _2 = closure prism/compose/test::T#closure0 [] @6:17
     storage_live _3 @6:5
-    _3 = call compose androidx/compose/ui/node/Nodes::LeafNode(const 4, move _2) -> bb1 @6:5
+    _3 = call compose prism/compose/ui/node::LeafNode(const 4, move _2) -> bb1 @6:5
   bb1:
     storage_dead _3 @6:5
     storage_dead _2 @6:5

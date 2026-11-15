@@ -1,9 +1,13 @@
 package app
 
 import /lib/gaps
-import /prism/collections
-import /prism/compose/material3
-import /prism/compose/ui
+import /prism/collections/map
+import /prism/compose/material3/text
+import /prism/compose/ui/layout
+import /prism/compose/ui/measurable
+import /prism/compose/ui/placeable
+import /prism/compose/ui/run_app
+import /prism/compose/ui/measure_scope
 
 // Stacks its children with `gap()` pixels after each, a function of another file.
 compose fun Spaced(content: compose () -> Unit) {

@@ -1,0 +1,58 @@
+// Arrangements, after Compose's `Arrangement`: how a row or a column spaces its children.
+package prism.compose.layout
+
+import /prism/compose/ui/dp
+
+// Where a row's or column's children go along its main axis, by its code and spacing.
+public struct Arrangement : Copy { val code: Int, val space: Int }
+
+// Jetpack Compose's arrangements.
+public struct Arrangements : Copy {
+    val Top: Arrangement
+    val Bottom: Arrangement
+    val Start: Arrangement
+    val End: Arrangement
+    val Center: Arrangement
+    val SpaceBetween: Arrangement
+    val SpaceAround: Arrangement
+    val SpaceEvenly: Arrangement
+}
+
+// The arrangements, as `Arrangement.Top`.
+public val Arrangement: Arrangements = Arrangements(
+    Top = Arrangement(0, 0),
+    Bottom = Arrangement(1, 0),
+    Start = Arrangement(2, 0),
+    End = Arrangement(3, 0),
+    Center = Arrangement(4, 0),
+    SpaceBetween = Arrangement(5, 0),
+    SpaceAround = Arrangement(6, 0),
+    SpaceEvenly = Arrangement(7, 0),
+)
+
+// The arrangement placing children from the start with `space` between them.
+public fun Arrangements.spacedBy(space: Dp): Arrangement = Arrangement(8, space.value)
+
+// Where an arrangement places the first of `count` children in `free` pixels of space.
+internal fun arrangementStart(code: Int, free: Int, count: Int): Int = if (code == 1 || code == 3) {
+    free
+} else if (code == 4) {
+    free / 2
+} else if (code == 6) {
+    if (count == 0) 0 else free / count / 2
+} else if (code == 7) {
+    free / (count + 1)
+} else {
+    0
+}
+
+// The extra gap an arrangement puts between `count` children in `free` pixels of space.
+internal fun arrangementGap(code: Int, free: Int, count: Int): Int = if (code == 5) {
+    if (count <= 1) 0 else free / (count - 1)
+} else if (code == 6) {
+    if (count == 0) 0 else free / count
+} else if (code == 7) {
+    free / (count + 1)
+} else {
+    0
+}

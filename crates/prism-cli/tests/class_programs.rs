@@ -756,7 +756,7 @@ impl Writer {
 
 /// The declarations every program starts with, in the form `form`.
 fn declarations(form: Form) -> String {
-    let mut text = String::from("import /prism/collections\nimport /prism/core\n\n");
+    let mut text = String::from("import /prism/collections/list_of\nimport /prism/core\n\n");
     text.push_str(
         "fun label(k: Int): String = when (k % 3) {\n    0 -> \"a\"\n    1 -> \"bb\"\n    else -> \"ccc\"\n}\n\nstruct Button {\n    val onClick: () -> Int\n}\n\n",
     );

@@ -1,3 +1,0 @@
-package app
-
-package fun c(n: Int): Int = if (n == 0) 3 else a(n - 1) + b(n - 1)

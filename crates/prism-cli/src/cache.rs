@@ -1,23 +1,18 @@
 //! The build cache (the `build-cache` spec; D3 to D8 of `abi-cache`, D5, D8 and D11 of
 //! `instance-cache`).
 //!
-//! A per-user, content-addressed store of entries of five kinds. A **check** entry records that
-//! a file passes Phase 2 against what the names it mentions resolve to, with the file's summary
+//! A per-user, content-addressed store of entries of four kinds. A **check** entry records that
+//! a file passes Phase 2 against its direct imports' ABI hashes, with the file's summary
 //! ([`FileSummary`]). A **record** entry holds a generic record, addressed by its
 //! Monomorphization Hash. A **unit** entry holds the compiled code of a file's unit and an
 //! **instance** entry that of an instance, both as relocatable artifacts keyed by everything
-//! their code depends on and the target. An **index** entry holds the outlines of the files of
-//! one package directory, keyed by their names and contents (D5 of `packages-and-imports`).
-//! Entries live under
+//! their code depends on and the target. Entries live under
 //! `<directory>/v<format>/<first two hex digits of the key>/<key>`, are written atomically,
 //! carry a text header and a checksum around a binary body, and any problem reading or writing
 //! one is a miss: the cache never fails a check or a run.
 
 use prism_abi::{ContentHash, DeterministicHasher};
-use prism_ast::{ImportDecl, ImportKind, Span, Visibility};
-use prism_mir::codec::{Decoder, Encoder};
 use prism_mir::{FileSummary, GenericRecord};
-use prism_parser::outline::{Outline, OutlineKind, OutlinedDeclaration};
 use std::cell::Cell;
 use std::fs;
 use std::io::Read;
@@ -51,8 +46,9 @@ pub enum EntryKind {
     Unit,
     /// The compiled code of an instance's unit.
     Instance,
-    /// The outlines of the source files of one package directory.
-    Index,
+    /// The unit entries of the library files a program reaches, together (D9 of
+    /// `explicit-file-imports`).
+    Library,
     /// The hash of the compiler executable, keyed by its path and file metadata, so that a
     /// process need not read and hash its whole executable to know its identity.
     Executable,
@@ -65,39 +61,10 @@ impl EntryKind {
             EntryKind::Record => "record",
             EntryKind::Unit => "unit",
             EntryKind::Instance => "instance",
-            EntryKind::Index => "index",
+            EntryKind::Library => "library",
             EntryKind::Executable => "executable",
         }
     }
-}
-
-/// One declaration a name of a file resolves to, as its check key covers it (D8 of
-/// `packages-and-imports`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InputCandidate<'a> {
-    /// The level of the file's scope that gives the name, 1 to 4.
-    pub level: u8,
-    /// The kind of provider: a file of the bundled library, or one of the workspace.
-    pub in_library: bool,
-    /// The declaring unit: the file's module path.
-    pub unit: &'a str,
-    /// The name it is declared under there, which an aliased import renames.
-    pub declared: &'a str,
-    /// The declaring unit's ABI hash.
-    pub abi_hash: ContentHash,
-}
-
-/// What the check of a file reads of other files, which its key covers and nothing else does
-/// (D8 of `packages-and-imports`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CheckInputs<'a> {
-    /// Each name the file mentions that resolves, in name order, with its candidates in level
-    /// and path order. A name that resolves nowhere is not listed, so a declaration added
-    /// somewhere changes the key of the files that mention its name and have it in scope.
-    pub names: Vec<(&'a str, Vec<InputCandidate<'a>>)>,
-    /// The files of the file's root-anchored and sibling imports, in import order: module path
-    /// and ABI hash.
-    pub path_imports: Vec<(&'a str, ContentHash)>,
 }
 
 /// The keys of build cache entries for one compiler (D3 and D8 of `instance-cache`), apart from
@@ -123,30 +90,19 @@ impl CacheKeys {
     }
 
     /// The key of a file's check entry: the format version, the compiler, the file's module
-    /// path and exact source text, and what its check reads of other files (D5 of `abi-cache`,
-    /// D3 of `instance-cache`, D8 of `packages-and-imports`): for each name it mentions that
-    /// resolves, in name order, the name and each of its candidates in level and path order;
-    /// then the files of its root-anchored and sibling imports, in import order; each with
-    /// its ABI hash, which covers no body.
-    pub fn check_key(&self, module: &str, source: &str, inputs: &CheckInputs) -> ContentHash {
+    /// path and exact source text, and its direct imports' ABI hashes in import order (D5 of
+    /// `abi-cache`, D3 of `instance-cache`).
+    pub fn check_key(
+        &self,
+        module: &str,
+        source: &str,
+        import_hashes: &[ContentHash],
+    ) -> ContentHash {
         let mut hasher = self.hasher(EntryKind::Check);
         hasher.write_str(module);
         hasher.write_hash(&ContentHash::of(source.as_bytes()));
-        hasher.write_u64(inputs.names.len() as u64);
-        for (name, candidates) in &inputs.names {
-            hasher.write_str(name);
-            hasher.write_u64(candidates.len() as u64);
-            for candidate in candidates {
-                hasher.write_u8(candidate.level);
-                hasher.write_u8(u8::from(candidate.in_library));
-                hasher.write_str(candidate.unit);
-                hasher.write_str(candidate.declared);
-                hasher.write_hash(&candidate.abi_hash);
-            }
-        }
-        hasher.write_u64(inputs.path_imports.len() as u64);
-        for (unit, hash) in &inputs.path_imports {
-            hasher.write_str(unit);
+        hasher.write_u64(import_hashes.len() as u64);
+        for hash in import_hashes {
             hasher.write_hash(hash);
         }
         hasher.finish()
@@ -187,25 +143,15 @@ impl CacheKeys {
         hasher.finish()
     }
 
-    /// The key of the index entry of a package directory: the name and the content hash of
-    /// each of its source files, in name order (D5 of `packages-and-imports`). No path is
-    /// part of it, so two directories holding the same files share an entry.
-    pub fn index_key(&self, files: &[(&str, ContentHash)]) -> ContentHash {
-        let mut hasher = self.hasher(EntryKind::Index);
-        hasher.write_u64(files.len() as u64);
-        for (name, content) in files {
-            hasher.write_str(name);
-            hasher.write_hash(content);
+    /// The key of the library entry of a program: the unit keys of the library files it
+    /// reaches, in check order (D9 of `explicit-file-imports`). Two programs that reach the
+    /// same library files share it, and an edit of a workspace file never changes it.
+    pub fn library_key(&self, unit_keys: &[ContentHash]) -> ContentHash {
+        let mut hasher = self.hasher(EntryKind::Library);
+        hasher.write_u64(unit_keys.len() as u64);
+        for key in unit_keys {
+            hasher.write_hash(key);
         }
-        hasher.finish()
-    }
-
-    /// The key of the index entry of the bundled library, the outlines of all its files: the
-    /// library is part of the compiler, whose identity every key covers, so nothing of it is
-    /// hashed. No package directory's key equals it: those hash a count first.
-    pub fn library_index_key(&self) -> ContentHash {
-        let mut hasher = self.hasher(EntryKind::Index);
-        hasher.write_str("the bundled library");
         hasher.finish()
     }
 
@@ -227,8 +173,6 @@ pub struct BuildCache {
     tagged: Cell<bool>,
     /// The number of entries this cache wrote, for `--explain-cache` tests and benchmarks.
     writes: Cell<u64>,
-    /// Whether the index entry of the bundled library was read or written through this cache.
-    library_held: Cell<bool>,
     /// The number of valid entries read through this cache, for tests of what a warm run
     /// reads.
     reads: Cell<u64>,
@@ -243,7 +187,6 @@ impl BuildCache {
             keys: CacheKeys::new(compiler),
             tagged: Cell::new(false),
             writes: Cell::new(0),
-            library_held: Cell::new(false),
             reads: Cell::new(0),
         }
     }
@@ -279,8 +222,13 @@ impl BuildCache {
     }
 
     /// The key of a file's check entry ([`CacheKeys::check_key`]).
-    pub fn check_key(&self, module: &str, source: &str, inputs: &CheckInputs) -> ContentHash {
-        self.keys.check_key(module, source, inputs)
+    pub fn check_key(
+        &self,
+        module: &str,
+        source: &str,
+        import_hashes: &[ContentHash],
+    ) -> ContentHash {
+        self.keys.check_key(module, source, import_hashes)
     }
 
     /// The key of a record entry ([`CacheKeys::record_key`]).
@@ -329,27 +277,6 @@ impl BuildCache {
     /// `record_hash`.
     pub fn write_record(&self, record_hash: &ContentHash, encoding: &[u8]) {
         self.write_entry(EntryKind::Record, &self.record_key(record_hash), encoding);
-    }
-
-    /// The key of a package directory's index entry ([`CacheKeys::index_key`]), from its
-    /// files' names and contents.
-    pub fn index_key(&self, files: &[(&str, &str)]) -> ContentHash {
-        let hashed: Vec<(&str, ContentHash)> = files
-            .iter()
-            .map(|(name, content)| (*name, ContentHash::of(content.as_bytes())))
-            .collect();
-        self.keys.index_key(&hashed)
-    }
-
-    /// The outlines in the index entry `key`, one per file of its directory in name order, or
-    /// `None` on a miss.
-    pub fn read_index(&self, key: &ContentHash) -> Option<Vec<Outline>> {
-        decode_outlines(&self.read_entry(EntryKind::Index, key)?)
-    }
-
-    /// Records the index entry `key` holding `outlines`.
-    pub fn write_index(&self, key: &ContentHash, outlines: &[&Outline]) {
-        self.write_entry(EntryKind::Index, key, &encode_outlines(outlines));
     }
 
     /// The bytes of the code entry `key` of `kind` ([`EntryKind::Unit`] or
@@ -433,187 +360,6 @@ impl BuildCache {
             self.writes.set(self.writes.get() + 1);
         }
     }
-}
-
-/// The index entries are the outlines a build keeps from one run to the next: a hit lexes no
-/// file of the package for its outline.
-impl prism_resolver::OutlineCache for BuildCache {
-    fn read(&self, files: &[(&str, &str)]) -> Option<Vec<Outline>> {
-        self.read_index(&self.index_key(files))
-    }
-
-    fn write(&self, files: &[(&str, &str)], outlines: &[&Outline]) {
-        self.write_index(&self.index_key(files), outlines);
-    }
-
-    fn read_library(&self, files: &[(&str, usize)]) -> Option<Vec<Outline>> {
-        let body = self.read_entry(EntryKind::Index, &self.keys.library_index_key())?;
-        let outlines = decode_outlines(body.strip_prefix(library_files(files).as_slice())?)?;
-        self.library_held.set(true);
-        Some(outlines)
-    }
-
-    fn write_library(&self, files: &[(&str, usize)], outlines: &[&Outline]) {
-        let mut body = library_files(files);
-        body.extend(encode_outlines(outlines));
-        self.write_entry(EntryKind::Index, &self.keys.library_index_key(), &body);
-        self.library_held.set(true);
-    }
-
-    fn holds_library(&self) -> bool {
-        self.library_held.get()
-    }
-}
-
-/// The start of the body of the library's index entry: the module path and the source length
-/// of each of the library's files, in order. An entry that starts otherwise was written for
-/// another library, by a compiler given the same identity, and is a miss.
-fn library_files(files: &[(&str, usize)]) -> Vec<u8> {
-    let mut encoder = Encoder::new();
-    encoder.length(files.len());
-    for (module, length) in files {
-        encoder.string(module);
-        encoder.length(*length);
-    }
-    encoder.finish()
-}
-
-/// The body of an index entry: the outlines of a directory's files, in the canonical encoding
-/// of [`prism_mir::codec`]. Each outline is its package, its imports with their spans, which
-/// `E1010` is located by, and its declarations.
-fn encode_outlines(outlines: &[&Outline]) -> Vec<u8> {
-    let mut encoder = Encoder::new();
-    let strings = |encoder: &mut Encoder, values: &[String]| {
-        encoder.length(values.len());
-        for value in values {
-            encoder.string(value);
-        }
-    };
-    let optional = |encoder: &mut Encoder, value: &Option<String>| {
-        encoder.bool(value.is_some());
-        if let Some(value) = value {
-            encoder.string(value);
-        }
-    };
-    encoder.length(outlines.len());
-    for outline in outlines {
-        encoder.bool(outline.package.is_some());
-        if let Some(package) = &outline.package {
-            strings(&mut encoder, package);
-        }
-        encoder.length(outline.imports.len());
-        for import in &outline.imports {
-            match &import.kind {
-                ImportKind::Package { alias } => {
-                    encoder.u8(0);
-                    optional(&mut encoder, alias);
-                }
-                ImportKind::Star => encoder.u8(1),
-                ImportKind::Root => encoder.u8(2),
-                ImportKind::Sibling => encoder.u8(3),
-            }
-            strings(&mut encoder, &import.path);
-            encoder.length(import.span.start);
-            encoder.length(import.span.end);
-            encoder.u32(import.span.line);
-            encoder.u32(import.span.column);
-        }
-        encoder.length(outline.declarations.len());
-        for declaration in &outline.declarations {
-            encoder.string(&declaration.name);
-            encoder.u8(match declaration.kind {
-                OutlineKind::Function => 0,
-                OutlineKind::Value => 1,
-                OutlineKind::Type => 2,
-                OutlineKind::Extension => 3,
-            });
-            optional(&mut encoder, &declaration.receiver);
-            optional(&mut encoder, &declaration.context);
-            encoder.u8(match declaration.visibility {
-                Visibility::Private => 0,
-                Visibility::Package => 1,
-                Visibility::Internal => 2,
-                Visibility::Public => 3,
-            });
-        }
-    }
-    encoder.finish()
-}
-
-/// The outlines `bytes` encode, or `None` when they are malformed or hold anything more.
-fn decode_outlines(bytes: &[u8]) -> Option<Vec<Outline>> {
-    let mut decoder = Decoder::new(bytes);
-    let strings = |decoder: &mut Decoder| -> Option<Vec<String>> {
-        let length = decoder.sequence_length()?;
-        (0..length).map(|_| decoder.string()).collect()
-    };
-    let optional = |decoder: &mut Decoder| -> Option<Option<String>> {
-        Some(match decoder.bool()? {
-            true => Some(decoder.string()?),
-            false => None,
-        })
-    };
-    let count = decoder.sequence_length()?;
-    let mut outlines = Vec::with_capacity(count);
-    for _ in 0..count {
-        let package = match decoder.bool()? {
-            true => Some(strings(&mut decoder)?),
-            false => None,
-        };
-        let mut imports = Vec::new();
-        for _ in 0..decoder.sequence_length()? {
-            let kind = match decoder.u8()? {
-                0 => ImportKind::Package {
-                    alias: optional(&mut decoder)?,
-                },
-                1 => ImportKind::Star,
-                2 => ImportKind::Root,
-                3 => ImportKind::Sibling,
-                _ => return None,
-            };
-            let path = strings(&mut decoder)?;
-            let span = Span::new(
-                decoder.length()?,
-                decoder.length()?,
-                decoder.u32()?,
-                decoder.u32()?,
-            );
-            imports.push(ImportDecl { kind, path, span });
-        }
-        let mut declarations = Vec::new();
-        for _ in 0..decoder.sequence_length()? {
-            let name = decoder.string()?;
-            let kind = match decoder.u8()? {
-                0 => OutlineKind::Function,
-                1 => OutlineKind::Value,
-                2 => OutlineKind::Type,
-                3 => OutlineKind::Extension,
-                _ => return None,
-            };
-            let receiver = optional(&mut decoder)?;
-            let context = optional(&mut decoder)?;
-            let visibility = match decoder.u8()? {
-                0 => Visibility::Private,
-                1 => Visibility::Package,
-                2 => Visibility::Internal,
-                3 => Visibility::Public,
-                _ => return None,
-            };
-            declarations.push(OutlinedDeclaration {
-                name,
-                kind,
-                receiver,
-                context,
-                visibility,
-            });
-        }
-        outlines.push(Outline {
-            package,
-            imports,
-            declarations,
-        });
-    }
-    decoder.is_finished().then_some(outlines)
 }
 
 /// The length of the line `\nchecksum <64 hex digits>\n` that ends every entry.
@@ -865,103 +611,10 @@ mod tests {
         }
     }
 
-    /// build-cache: "Package Indexes Are Cached by Content": an index entry gives back the
-    /// outlines it was written with, every kind of import and declaration among them, and a
-    /// body cut short or with a byte more is no entry.
-    #[test]
-    fn an_index_entry_gives_back_its_outlines() {
-        let sources = [
-            "package app.ui\nimport a.b.C\nimport a.b.D as E\nimport a.b.*\nimport /lib/text\nimport sibling\n\
-             public fun f(): Int = 1\ninternal val limit: Int = 2\npackage struct S(val n: Int)\n\
-             fun Int.twice(): Int = this * 2\ncontext(scope: Scope) fun S.show() {}\n",
-            "fun main() {}\n",
-        ];
-        let outlines: Vec<Outline> = sources
-            .iter()
-            .map(|source| prism_parser::outline(source).expect("the source outlines"))
-            .collect();
-        let borrowed: Vec<&Outline> = outlines.iter().collect();
-        let bytes = encode_outlines(&borrowed);
-        assert_eq!(decode_outlines(&bytes), Some(outlines.clone()));
-        assert_eq!(decode_outlines(&bytes[..bytes.len() - 1]), None);
-        let mut longer = bytes.clone();
-        longer.push(0);
-        assert_eq!(decode_outlines(&longer), None);
-
-        // The entry is found by its files' names and contents, in order.
-        let directory = std::env::temp_dir().join(format!(
-            "prism_cache_index_{}_{}",
-            std::process::id(),
-            line!()
-        ));
-        let cache = BuildCache::open(&directory, ContentHash::of(b"a compiler"));
-        let files = [("a.prism", sources[0]), ("main.prism", sources[1])];
-        let key = cache.index_key(&files);
-        assert_eq!(cache.read_index(&key), None);
-        cache.write_index(&key, &borrowed);
-        assert_eq!(cache.read_index(&key), Some(outlines));
-        assert!(cache.has_entry(EntryKind::Index, &key));
-        for other in [
-            [("a.prism", sources[0]), ("main.prism", "fun main() { }\n")],
-            [("b.prism", sources[0]), ("main.prism", sources[1])],
-            [("main.prism", sources[1]), ("a.prism", sources[0])],
-        ] {
-            assert_ne!(cache.index_key(&other), key);
-        }
-        assert_ne!(cache.index_key(&files[..1]), key);
-        fs::remove_dir_all(&directory).ok();
-    }
-
-    /// build-cache: "The Library's Index Is Recorded Once per Compiler": the entry is found by
-    /// the compiler's identity, gives back the outlines it was written with for the files it
-    /// was written for, and is a miss for another list of files or another compiler.
-    #[test]
-    fn the_library_s_index_entry_is_found_by_the_compiler() {
-        use prism_resolver::OutlineCache;
-        let (directory, cache) = temporary_cache("library_index");
-        let library = prism_library::Library::bundled();
-        let files: Vec<(&str, usize)> = library
-            .modules()
-            .iter()
-            .map(|module| (module.path.as_str(), module.source.len()))
-            .collect();
-        let outlines: Vec<Outline> = library
-            .modules()
-            .iter()
-            .map(|module| prism_parser::outline(&module.source).expect("a library file outlines"))
-            .collect();
-        assert_eq!(cache.read_library(&files), None);
-        assert!(!cache.holds_library());
-        cache.write_library(&files, &outlines.iter().collect::<Vec<_>>());
-        assert!(cache.holds_library());
-        assert_eq!(cache.writes(), 1, "one entry for the whole library");
-        assert_eq!(cache.read_library(&files), Some(outlines));
-
-        // A library whose files differ, as another build of the compiler given this identity
-        // would have: one file longer, or one file fewer.
-        let mut longer = files.clone();
-        longer[0].1 += 1;
-        assert_eq!(cache.read_library(&longer), None);
-        assert_eq!(cache.read_library(&files[1..]), None);
-        // Another compiler has an entry of its own.
-        let other = BuildCache::open(&directory, identity_of("0.0.0", &ContentHash([8; 32])));
-        assert_eq!(other.read_library(&files), None);
-        assert_ne!(
-            other.keys().library_index_key(),
-            cache.keys().library_index_key()
-        );
-        // No package directory's entry has the library's key.
-        assert_ne!(
-            cache.keys().index_key(&[]),
-            cache.keys().library_index_key()
-        );
-        fs::remove_dir_all(&directory).ok();
-    }
-
     #[test]
     fn a_check_entry_round_trips() {
         let (directory, cache) = temporary_cache("round_trip");
-        let key = cache.check_key("app/main", "fun main() {}\n", &imports(&[[1; 32]]));
+        let key = cache.check_key("app/main", "fun main() {}\n", &[ContentHash([1; 32])]);
         assert_eq!(cache.read_check(&key), None);
         cache.write_check(&key, &summary());
         assert_eq!(cache.read_check(&key), Some(summary()));
@@ -1031,7 +684,7 @@ mod tests {
     #[test]
     fn invalid_entries_are_misses() {
         let (directory, cache) = temporary_cache("invalid");
-        let key = cache.check_key("app/main", "", &CheckInputs::default());
+        let key = cache.check_key("app/main", "", &[]);
         cache.write_check(&key, &summary());
         let path = cache.entry_path(&key);
         let valid = fs::read(&path).unwrap();
@@ -1112,7 +765,7 @@ mod tests {
         let (directory, _) = temporary_cache("unwritable");
         fs::write(&directory, "a regular file").unwrap();
         let cache = BuildCache::open(&directory, ContentHash([1; 32]));
-        let key = cache.check_key("app/main", "", &CheckInputs::default());
+        let key = cache.check_key("app/main", "", &[]);
         cache.write_check(&key, &summary());
         cache.write_code(EntryKind::Unit, &key, &[1]);
         cache.write_record(&key, &[1]);
@@ -1127,14 +780,14 @@ mod tests {
     #[test]
     fn a_different_compiler_re_checks_everything() {
         let (directory, cache) = temporary_cache("compilers");
-        let key = cache.check_key("app/main", "fun main() {}\n", &CheckInputs::default());
+        let key = cache.check_key("app/main", "fun main() {}\n", &[]);
         cache.write_check(&key, &summary());
         for other_compiler in [
             identity_of("0.0.0", &ContentHash([8; 32])),
             identity_of("0.0.1", &ContentHash([7; 32])),
         ] {
             let other = BuildCache::open(&directory, other_compiler);
-            let other_key = other.check_key("app/main", "fun main() {}\n", &CheckInputs::default());
+            let other_key = other.check_key("app/main", "fun main() {}\n", &[]);
             assert_ne!(key, other_key);
             assert_eq!(other.read_check(&other_key), None);
             assert_ne!(cache.unit_key(&key, "t"), other.unit_key(&key, "t"));
@@ -1147,76 +800,26 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
     }
 
-    /// The inputs of a file whose path imports have the ABI hashes `hashes`.
-    fn imports(hashes: &[[u8; 32]]) -> CheckInputs<'static> {
-        CheckInputs {
-            path_imports: hashes
-                .iter()
-                .map(|hash| ("lib/text", ContentHash(*hash)))
-                .collect(),
-            ..CheckInputs::default()
-        }
-    }
-
-    /// The inputs of a file that mentions `name`, declared under `declared` by `unit`, whose
-    /// ABI hash is `hash`, at `level`.
-    fn named(
-        name: &'static str,
-        level: u8,
-        unit: &'static str,
-        declared: &'static str,
-        hash: u8,
-    ) -> CheckInputs<'static> {
-        CheckInputs {
-            names: vec![(
-                name,
-                vec![InputCandidate {
-                    level,
-                    in_library: false,
-                    unit,
-                    declared,
-                    abi_hash: ContentHash([hash; 32]),
-                }],
-            )],
-            ..CheckInputs::default()
-        }
-    }
-
     #[test]
     fn keys_cover_every_input() {
         let (_, cache) = temporary_cache("keys");
-        let base = cache.check_key("app/main", "a", &imports(&[[1; 32]]));
-        assert_eq!(base, cache.check_key("app/main", "a", &imports(&[[1; 32]])));
+        let base = cache.check_key("app/main", "a", &[ContentHash([1; 32])]);
+        assert_eq!(
+            base,
+            cache.check_key("app/main", "a", &[ContentHash([1; 32])])
+        );
         for other in [
-            cache.check_key("app/other", "a", &imports(&[[1; 32]])),
-            cache.check_key("app/main", "b", &imports(&[[1; 32]])),
-            cache.check_key("app/main", "a", &imports(&[[2; 32]])),
-            cache.check_key("app/main", "a", &CheckInputs::default()),
-            cache.check_key("app/main", "a", &imports(&[[1; 32], [1; 32]])),
+            cache.check_key("app/other", "a", &[ContentHash([1; 32])]),
+            cache.check_key("app/main", "b", &[ContentHash([1; 32])]),
+            cache.check_key("app/main", "a", &[ContentHash([2; 32])]),
+            cache.check_key("app/main", "a", &[]),
+            cache.check_key(
+                "app/main",
+                "a",
+                &[ContentHash([1; 32]), ContentHash([1; 32])],
+            ),
         ] {
             assert_ne!(base, other);
-        }
-        // build-cache: "Check Keys Name What Each Mentioned Name Resolves To": the name, and
-        // each candidate's level, provider kind, declaring unit, declared name and ABI hash.
-        let resolved = named("helper", 2, "app/util", "helper", 1);
-        let key = cache.check_key("app/main", "a", &resolved);
-        assert_eq!(key, cache.check_key("app/main", "a", &resolved));
-        let mut library = resolved.clone();
-        library.names[0].1[0].in_library = true;
-        let mut two = resolved.clone();
-        let again = two.names[0].1[0].clone();
-        two.names[0].1.push(again);
-        for other in [
-            CheckInputs::default(),
-            named("other", 2, "app/util", "helper", 1),
-            named("helper", 3, "app/util", "helper", 1),
-            named("helper", 2, "app/other", "helper", 1),
-            named("helper", 2, "app/util", "renamed", 1),
-            named("helper", 2, "app/util", "helper", 2),
-            library,
-            two,
-        ] {
-            assert_ne!(key, cache.check_key("app/main", "a", &other));
         }
 
         let unit = cache.unit_key(&base, "aarch64 flags");

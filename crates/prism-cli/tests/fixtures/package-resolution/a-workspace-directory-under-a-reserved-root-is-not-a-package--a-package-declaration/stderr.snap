@@ -1,4 +1,0 @@
-error[E1008]: reserved package
-  --> kotlin/text/words.prism:1:1
-   = note: the package 'kotlin.text' is reserved: the root package 'kotlin' names the bundled library
-   = help: Rename the package: the root packages 'kotlin', 'kotlinx', 'androidx' and 'prism' name the bundled library.

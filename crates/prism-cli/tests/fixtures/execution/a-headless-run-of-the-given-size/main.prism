@@ -2,5 +2,5 @@
 // run: 0
 // headless: 320x200
 // events: events.txt
-import /prism/compose/ui
+import /prism/compose/ui/run_app
 fun main() { runApp(width = 800, height = 600) { } }

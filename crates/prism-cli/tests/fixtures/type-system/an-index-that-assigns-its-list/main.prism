@@ -1,6 +1,5 @@
 // expect: E4040
 // run: 1
-import /prism/collections
 
 fun wipe(xs: &mut List<Int>?): Int {
     *xs = null

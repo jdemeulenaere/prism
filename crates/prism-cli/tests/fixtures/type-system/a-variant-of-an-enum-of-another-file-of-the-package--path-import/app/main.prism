@@ -1,6 +1,0 @@
-// expect: ok
-package app
-
-import colors
-
-fun f(): Color = Red

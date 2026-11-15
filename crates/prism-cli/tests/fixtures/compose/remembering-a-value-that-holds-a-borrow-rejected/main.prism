@@ -1,4 +1,4 @@
 // expect: E4022
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
 
 compose fun C(r: &Int) { val s = remember<&Int> { r } }

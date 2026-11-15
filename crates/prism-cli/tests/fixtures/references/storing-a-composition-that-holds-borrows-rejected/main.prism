@@ -1,5 +1,6 @@
 // expect: E5007
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 import /prism/core
 struct App { val c: Composition }
 fun main() {

@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 struct Cell { var n: Int }
 struct Table { var cells: List<Cell>, val width: Int }
 operator fun Table.get(i: Int): &Cell = &cells[i]

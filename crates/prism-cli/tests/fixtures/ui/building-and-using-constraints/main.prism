@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/compose/ui
+import /prism/compose/ui/constraints
 import /prism/core
 
 fun main() {

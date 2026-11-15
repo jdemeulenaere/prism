@@ -3,8 +3,9 @@
 // Composables take the list and the items they show, and their callbacks call these methods.
 package apps.todo
 
-import /prism/collections
-import /prism/compose/runtime
+import /prism/collections/list_of
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/runtime/state
 
 // One item: its identifier, which keys its row, its title and whether it is done, a state of
 // its own, so that checking it off writes only this item's state.

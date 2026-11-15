@@ -453,33 +453,30 @@ pub struct ScopeStack {
     /// The innermost level [`Self::take_locals`] hides, `0` when none is hidden: a binding is
     /// visible when it is the module scope's or declared deeper than this.
     hidden_through: usize,
-    /// The symbols the file's scope brings, by level (D3 of `packages-and-imports`): its
-    /// package imports of one name, its package's other files, its star imports and its
-    /// root-anchored and sibling imports, and the default imports. Each name maps to one
-    /// candidate per declaring module; the first level with a candidate of the kind wanted
-    /// decides, and a name with several candidates there is ambiguous at use. The package
-    /// imports come before the module scope, the other levels after it.
-    imports: [HashMap<String, Vec<(String, Symbol)>>; IMPORT_LEVELS],
+    /// Symbols exported by direct imports, below the module scope. Each name maps to one
+    /// candidate per exporting module, and to each function a module gives under the name;
+    /// a name several modules give is ambiguous at use, unless a call chooses among their
+    /// functions (D8 of `overloads`).
+    imports: HashMap<String, Vec<(String, Symbol)>>,
     /// The functions of the module scope that share their name with an earlier function of it,
     /// in declaration order (D2 of `overloads`): the first function of a name is its binding,
     /// as for a name declared once, and the others are here.
     more_functions: HashMap<String, Vec<Symbol>>,
-    /// The names that functions or structs the file's scope brings are declared under, with
+    /// The names that functions or structs the file's imports give are declared under, with
     /// how many of them each has.
     imported_callables: HashMap<String, u32>,
     /// The names that bind an overload set (D2 of `overloads`): those with several functions,
-    /// or a function and a struct, over the module scope and the levels of the file's scope.
-    /// A call of any other name takes the path it took before overloading, after one test of
-    /// this set, which hashes nothing while it is empty.
+    /// or a function and a struct, over the module scope and the file's imports. A call of any
+    /// other name takes the path it took before overloading, after one test of this set, which
+    /// hashes nothing while it is empty.
     overloaded: HashSet<String>,
 }
 
 /// One function or struct constructor a call of a bare name may mean (D2 of `overloads`).
 #[derive(Debug, Clone, Copy)]
 pub struct Callable<'a> {
-    /// The level that declares it, in the order names resolve: 0 for the file's package
-    /// imports of the name, 1 for the file, then its package's other files, its star and path
-    /// imports and the default imports.
+    /// The level that declares it, in the order names resolve: [`OWN_LEVEL`] for the file,
+    /// [`IMPORT_LEVEL`] for the files it imports.
     pub level: u8,
     /// The declaring module of an imported callable; `None` for the file's own.
     pub module: Option<&'a str>,
@@ -488,38 +485,10 @@ pub struct Callable<'a> {
 }
 
 /// The level of the file's own declarations among those of [`Callable::level`].
-pub const OWN_LEVEL: u8 = 1;
+pub const OWN_LEVEL: u8 = 0;
 
-/// The number of levels of a file's scope.
-pub const IMPORT_LEVELS: usize = 4;
-
-/// The level of the names a file's scope brings (D3 of `packages-and-imports`), in the order
-/// names resolve through them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ImportLevel {
-    /// A package import of the name (`import a.b.C`, `import a.b.C as D`), which comes before
-    /// the file's own declarations.
-    Explicit = 0,
-    /// The other files of the file's package.
-    Package = 1,
-    /// A star import (`import a.b.*`), or a root-anchored or sibling import.
-    Star = 2,
-    /// A default import.
-    Default = 3,
-}
-
-impl ImportLevel {
-    /// The level numbered `level`, from 1 for a package import to 4 for a default import, as
-    /// the resolver numbers them.
-    pub fn numbered(level: u8) -> Self {
-        match level {
-            1 => ImportLevel::Explicit,
-            2 => ImportLevel::Package,
-            3 => ImportLevel::Star,
-            _ => ImportLevel::Default,
-        }
-    }
-}
+/// The level of the declarations the file's imports give.
+pub const IMPORT_LEVEL: u8 = 1;
 
 /// The nested levels [`ScopeStack::take_locals`] hid, which [`ScopeStack::restore_locals`]
 /// shows again.
@@ -548,49 +517,23 @@ impl ScopeStack {
             bindings: HashMap::new(),
             levels: vec![Vec::new()],
             hidden_through: 0,
-            imports: Default::default(),
+            imports: HashMap::new(),
             more_functions: HashMap::new(),
             imported_callables: HashMap::new(),
             overloaded: HashSet::new(),
         }
     }
 
-    /// Adds a symbol exported by the module `module` at the level of star and path imports
-    /// ([`Self::define_import_at`]).
+    /// Adds a symbol exported by the imported module `module` to the import layer. A module
+    /// contributes at most one candidate per name, except a struct and its companion value
+    /// (D4 of `ui-toolkit`), which it contributes both.
     pub fn define_import(&mut self, module: &str, symbol: Symbol) {
-        let name = symbol.name.clone();
-        self.define_import_at(ImportLevel::Star, module, &name, symbol);
-    }
-
-    /// Adds a symbol declared by the module `module` to the level `level` of the file's scope,
-    /// under the name `visible`: the symbol's own, or the alias of an import
-    /// (`import a.b.C as D`), the symbol keeping the name it is declared under. A module
-    /// contributes at most one candidate per name and level, except a struct and its companion
-    /// value (D4 of `ui-toolkit`), which it contributes both, and the functions of the name,
-    /// overloads of each other and of the struct's constructor (D2 of `overloads`), which it
-    /// contributes all.
-    pub fn define_import_at(
-        &mut self,
-        level: ImportLevel,
-        module: &str,
-        visible: &str,
-        symbol: Symbol,
-    ) {
-        // A declaration that another level already gives (a file reached by its path and as
-        // a default import, say) is no second callable of the name.
-        let elsewhere = is_callable(&symbol)
-            && self.imports.iter().enumerate().any(|(other, names)| {
-                other != level as usize
-                    && names.get(visible).is_some_and(|given| {
-                        given
-                            .iter()
-                            .any(|(m, other)| m == module && same_declaration(other, &symbol))
-                    })
-            });
-        let candidates = self.imports[level as usize]
-            .entry(visible.to_string())
-            .or_default();
+        let visible = symbol.name.clone();
+        let candidates = self.imports.entry(visible.clone()).or_default();
         let is_function = |symbol: &Symbol| matches!(symbol.kind, SymbolKind::Function { .. });
+        // What one module may give under one name besides a first candidate: a struct's
+        // companion value (D4 of `ui-toolkit`), and the functions of the name, overloads of
+        // each other and of the struct's constructor (D2 of `overloads`).
         let coexists = |other: &Symbol| {
             matches!(
                 (&other.kind, &symbol.kind),
@@ -608,21 +551,18 @@ impl ScopeStack {
         {
             return;
         }
-        let callable = is_callable(&symbol) && !elsewhere;
+        let callable = is_callable(&symbol);
         candidates.push((module.to_string(), symbol));
         if callable {
-            let count = self
-                .imported_callables
-                .entry(visible.to_string())
-                .or_insert(0);
+            let count = self.imported_callables.entry(visible.clone()).or_insert(0);
             *count += 1;
-            let own = self.bindings.get(visible).is_some_and(|bindings| {
+            let own = self.bindings.get(&visible).is_some_and(|bindings| {
                 bindings
                     .iter()
                     .any(|(level, symbol)| *level == 0 && is_callable(symbol))
             });
             if *count > 1 || own {
-                self.overloaded.insert(visible.to_string());
+                self.overloaded.insert(visible);
             }
         }
     }
@@ -634,14 +574,12 @@ impl ScopeStack {
 
     /// What a call of the bare name `name` may mean, level by level (D2 and D8 of
     /// `overloads`): the functions of the name and the constructor of a struct of the name
-    /// that each level declares. A local hides them all (the result is empty), and a level
-    /// that binds the name to a value or an enum ends the list. One hash lookup per level.
+    /// that the file declares, then those its imports give. A local hides them all (the
+    /// result is empty), and a level that binds the name to a value or an enum ends the list.
+    /// One hash lookup per level.
     pub fn callables(&self, name: &str) -> Vec<Callable<'_>> {
         let mut found = Vec::new();
         if self.local(name).is_some() {
-            return found;
-        }
-        if !self.level_callables(0, name, &mut found) {
             return found;
         }
         let own: Vec<&Symbol> = self
@@ -669,25 +607,16 @@ impl ScopeStack {
                     symbol,
                 }),
         );
-        for level in 1..IMPORT_LEVELS {
-            if !self.level_callables(level, name, &mut found) {
-                break;
-            }
-        }
+        self.add_imported_callables(name, &mut found);
         found
     }
 
-    /// Adds to `found` the callables that the level `level` of the file's scope gives `name`,
-    /// or returns `false` when that level binds the name to a value or an enum, which ends
-    /// the list. A struct's companion value is no callable and ends nothing.
-    fn level_callables<'a>(
-        &'a self,
-        level: usize,
-        name: &str,
-        found: &mut Vec<Callable<'a>>,
-    ) -> bool {
-        let Some(declared) = self.imports[level].get(name) else {
-            return true;
+    /// Adds to `found` the callables that the file's imports give `name`, unless an import
+    /// binds the name to a value or an enum. A struct's companion value is no callable and
+    /// ends nothing.
+    fn add_imported_callables<'a>(&'a self, name: &str, found: &mut Vec<Callable<'a>>) {
+        let Some(declared) = self.imports.get(name) else {
+            return;
         };
         let lone_value = declared.iter().any(|(module, symbol)| {
             !is_callable(symbol)
@@ -696,25 +625,18 @@ impl ScopeStack {
                 })
         });
         if lone_value {
-            return false;
+            return;
         }
-        let number = if level == 0 { 0 } else { level as u8 + 1 };
-        // A declaration an earlier level gave already is the same candidate; those of this
-        // level are compared with none of their own.
-        let earlier = found.len();
-        for (module, symbol) in declared.iter().filter(|(_, symbol)| is_callable(symbol)) {
-            let given = found[..earlier].iter().any(|earlier| {
-                earlier.module == Some(module.as_str()) && same_declaration(earlier.symbol, symbol)
-            });
-            if !given {
-                found.push(Callable {
-                    level: number,
+        found.extend(
+            declared
+                .iter()
+                .filter(|(_, symbol)| is_callable(symbol))
+                .map(|(module, symbol)| Callable {
+                    level: IMPORT_LEVEL,
                     module: Some(module.as_str()),
                     symbol,
-                });
-            }
-        }
-        true
+                }),
+        );
     }
 
     /// The file's own functions named `name`, in declaration order.
@@ -837,50 +759,23 @@ impl ScopeStack {
         Ok(())
     }
 
-    /// Looks `name` up among the levels of the file's scope, keeping only candidates accepted
-    /// by `keep`: the first level with one decides. A module that gives a struct and its
-    /// companion value under the name counts once, as its value: the struct is what
-    /// [`Self::lookup_type`] and [`Self::lookup_constructor`] find.
+    /// Looks `name` up among the imports, keeping only candidates accepted by `keep`. A module
+    /// that exports a struct and its companion value under the name counts once, as its value:
+    /// the struct is what [`Self::lookup_type`] and [`Self::lookup_constructor`] find.
     pub fn lookup_import(&self, name: &str, keep: impl Fn(&Symbol) -> bool) -> ImportLookup<'_> {
-        self.lookup_levels(0..IMPORT_LEVELS, name, keep)
-    }
-
-    /// [`Self::lookup_import`] among the levels `levels` only.
-    fn lookup_levels(
-        &self,
-        levels: std::ops::Range<usize>,
-        name: &str,
-        keep: impl Fn(&Symbol) -> bool,
-    ) -> ImportLookup<'_> {
-        for level in &self.imports[levels] {
-            let Some(declared) = level.get(name) else {
-                continue;
-            };
-            let mut candidates: Vec<&(String, Symbol)> =
-                declared.iter().filter(|(_, sym)| keep(sym)).collect();
-            if candidates.len() > 1 {
-                value_meanings(&mut candidates);
-            }
-            match candidates.as_slice() {
-                [] => continue,
-                [(_, sym)] => return ImportLookup::One(sym),
-                many => {
-                    return ImportLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect())
-                }
-            }
+        let mut candidates: Vec<&(String, Symbol)> = self
+            .imports
+            .get(name)
+            .map(|c| c.iter().filter(|(_, sym)| keep(sym)).collect())
+            .unwrap_or_default();
+        if candidates.len() > 1 {
+            value_meanings(&mut candidates);
         }
-        ImportLookup::None
-    }
-
-    /// The levels after the module scope: the package, star and default levels.
-    const AFTER_MODULE: std::ops::Range<usize> = 1..IMPORT_LEVELS;
-    /// The level before the module scope: the file's package imports of one name.
-    const BEFORE_MODULE: std::ops::Range<usize> = 0..1;
-
-    /// Whether a package import of the file gives `name`, which then means that import
-    /// wherever no local declares it, the file's own declaration of the name included.
-    fn is_explicitly_imported(&self, name: &str) -> bool {
-        self.imports[ImportLevel::Explicit as usize].contains_key(name)
+        match candidates.as_slice() {
+            [] => ImportLookup::None,
+            [(_, sym)] => ImportLookup::One(sym),
+            many => ImportLookup::Ambiguous(many.iter().map(|(m, _)| m.clone()).collect()),
+        }
     }
 
     /// The innermost visible binding of `name` that is a local: declared in a scope nested
@@ -1027,15 +922,8 @@ impl ScopeStack {
 
     /// The struct a call `name(...)` constructs: the innermost binding of `name` when it is a
     /// struct, the struct of a companion value the name otherwise resolves to (D4 of
-    /// `ui-toolkit`), or `None`. A package import of the name comes before the module scope,
-    /// the other levels of the file's scope after it.
+    /// `ui-toolkit`), or `None`.
     pub fn lookup_constructor(&self, name: &str) -> Option<&Symbol> {
-        if self.local(name).is_some() {
-            return None;
-        }
-        if self.is_explicitly_imported(name) {
-            return self.imported_constructor(Self::BEFORE_MODULE, name);
-        }
         let mut visible = self.visible(name);
         if let Some((level, symbol)) = visible.next() {
             return match &symbol.kind {
@@ -1052,16 +940,8 @@ impl ScopeStack {
                 _ => None,
             };
         }
-        self.imported_constructor(Self::AFTER_MODULE, name)
-    }
-
-    /// The struct the first of `levels` that gives `name` constructs by it: the one candidate
-    /// when it is a struct, or the struct of one module's struct and companion value.
-    fn imported_constructor(&self, levels: std::ops::Range<usize>, name: &str) -> Option<&Symbol> {
-        let candidates = self.imports[levels]
-            .iter()
-            .find_map(|level| level.get(name))?;
         // One module's struct, with its companion value and the functions of its name.
+        let candidates = self.imports.get(name)?;
         let (first, _) = candidates.first()?;
         if candidates.iter().any(|(module, _)| module != first) {
             return None;
@@ -1074,88 +954,46 @@ impl ScopeStack {
 
     /// Looks up an identifier starting from the innermost scope outwards without emitting an error.
     ///
-    /// A name no local declares is looked up among the file's package imports, then in the
-    /// module scope, then in the other levels of the file's scope; an ambiguous level gives
+    /// Falls back to the imports when no scope declares the name; an ambiguous import gives
     /// `None` (use [`Self::resolve`] to report it).
     pub fn lookup(&self, name: &str) -> Option<&Symbol> {
-        if let Some(symbol) = self.local(name) {
+        if let Some((_, symbol)) = self.visible(name).next() {
             return Some(symbol);
         }
-        let levels = if self.is_explicitly_imported(name) {
-            Self::BEFORE_MODULE
-        } else if let Some((_, symbol)) = self.visible(name).next() {
-            return Some(symbol);
-        } else {
-            Self::AFTER_MODULE
-        };
-        match self.lookup_levels(levels, name, |_| true) {
+        match self.lookup_import(name, |_| true) {
             ImportLookup::One(symbol) => Some(symbol),
             ImportLookup::None | ImportLookup::Ambiguous(_) => None,
         }
     }
 
-    /// Looks up a nominal type name (struct or enum declaration): a package import of the name
-    /// that is a type, then the scopes from the innermost outwards, skipping value symbols
-    /// (variables, functions) that share the name, then the other levels of the file's scope.
-    /// An ambiguous level gives `None` (see [`Self::lookup_import`]).
+    /// Looks up a nominal type name (struct or enum declaration) from the innermost scope outwards,
+    /// skipping value symbols (variables, functions) that share the name, then among the imports.
+    /// An ambiguous imported type name gives `None` (see [`Self::lookup_import`]).
     pub fn lookup_type(&self, name: &str) -> Option<&Symbol> {
-        if self.is_explicitly_imported(name) {
-            match self.lookup_levels(Self::BEFORE_MODULE, name, is_type_symbol) {
-                ImportLookup::One(symbol) => return Some(symbol),
-                ImportLookup::Ambiguous(_) => return None,
-                ImportLookup::None => {}
-            }
-        }
         let in_scope = self
             .visible(name)
             .map(|(_, symbol)| symbol)
             .find(|symbol| is_type_symbol(symbol));
         match in_scope {
             Some(symbol) => Some(symbol),
-            None => match self.lookup_levels(Self::AFTER_MODULE, name, is_type_symbol) {
+            None => match self.lookup_import(name, is_type_symbol) {
                 ImportLookup::One(symbol) => Some(symbol),
                 ImportLookup::None | ImportLookup::Ambiguous(_) => None,
             },
         }
     }
 
-    /// The modules that give the type name `name` at the level that decides it, when several
-    /// do (`E4012`): a package import of the name, else, when no scope declares a type of the
-    /// name, the first other level with one.
-    pub fn ambiguous_type(&self, name: &str) -> Option<Vec<String>> {
-        if let ImportLookup::Ambiguous(modules) =
-            self.lookup_levels(Self::BEFORE_MODULE, name, is_type_symbol)
-        {
-            return Some(modules);
-        }
-        if self.lookup_type(name).is_some() {
-            return None;
-        }
-        match self.lookup_levels(Self::AFTER_MODULE, name, is_type_symbol) {
-            ImportLookup::Ambiguous(modules) => Some(modules),
-            _ => None,
-        }
-    }
-
-    /// Resolves an identifier: a local, then the file's package imports of the name, then the
-    /// module scope, then the other levels of the file's scope.
+    /// Resolves an identifier starting from the innermost scope outwards, then among the imports.
     ///
-    /// Returns `Err(TypeError::UnresolvedSymbol)` (`E4001`) if nothing declares it, and
-    /// `Err(TypeError::AmbiguousImport)` (`E4012`) if the level that decides it has several
-    /// candidates.
+    /// Returns `Err(TypeError::UnresolvedSymbol)` (`E4001`) if no scope or import declares it,
+    /// and `Err(TypeError::AmbiguousImport)` (`E4012`) if no scope declares it and several
+    /// imports export it.
     #[allow(clippy::result_large_err)]
     pub fn resolve(&self, name: &str, span: Span) -> Result<&Symbol, TypeError> {
-        if let Some(symbol) = self.local(name) {
+        if let Some((_, symbol)) = self.visible(name).next() {
             return Ok(symbol);
         }
-        let levels = if self.is_explicitly_imported(name) {
-            Self::BEFORE_MODULE
-        } else if let Some((_, symbol)) = self.visible(name).next() {
-            return Ok(symbol);
-        } else {
-            Self::AFTER_MODULE
-        };
-        match self.lookup_levels(levels, name, |_| true) {
+        match self.lookup_import(name, |_| true) {
             ImportLookup::One(symbol) => Ok(symbol),
             ImportLookup::Ambiguous(modules) => Err(TypeError::AmbiguousImport {
                 name: name.to_string(),
@@ -1166,6 +1004,7 @@ impl ScopeStack {
                 name: name.to_string(),
                 span,
                 import_suggestions: Vec::new(),
+                receiver: None,
             }),
         }
     }
@@ -1206,7 +1045,7 @@ impl ScopeStack {
     /// Whether `name` currently resolves to a module-level symbol (it is declared at module
     /// level and no nested scope shadows it).
     pub fn resolves_at_module_level(&self, name: &str) -> bool {
-        matches!(self.visible(name).next(), Some((0, _))) && !self.is_explicitly_imported(name)
+        matches!(self.visible(name).next(), Some((0, _)))
     }
 
     /// Whether `name` currently resolves to a local: a symbol of a scope nested inside the module
@@ -1235,16 +1074,6 @@ impl ScopeStack {
             _ => {}
         }
         true
-    }
-}
-
-/// Whether `a` and `b`, callables one module gives under one name, are one declaration: the
-/// same struct, or functions of equal parameter types.
-fn same_declaration(a: &Symbol, b: &Symbol) -> bool {
-    match (&a.kind, &b.kind) {
-        (SymbolKind::Struct { id, .. }, SymbolKind::Struct { id: other, .. }) => id == other,
-        (SymbolKind::Function { .. }, SymbolKind::Function { .. }) => a.same_parameter_types(b),
-        _ => false,
     }
 }
 
@@ -1422,9 +1251,9 @@ mod tests {
             levels,
             [
                 (OWN_LEVEL, None),
-                (3, Some("a/lib")),
-                (3, Some("a/lib")),
-                (3, Some("b/lib"))
+                (IMPORT_LEVEL, Some("a/lib")),
+                (IMPORT_LEVEL, Some("a/lib")),
+                (IMPORT_LEVEL, Some("b/lib"))
             ]
         );
         env.enter_scope();
@@ -1661,208 +1490,6 @@ mod tests {
         env.define_import("lib/other", top_level_value("Size", Type::Int));
         assert!(env.lookup("Size").is_none());
         assert!(env.lookup_constructor("Size").is_none());
-    }
-
-    fn function(name: &str, module: &str) -> Symbol {
-        Symbol::function(
-            name,
-            Type::function(false, Vec::new(), Type::Int),
-            Visibility::Public,
-            None,
-            Span::dummy(),
-        )
-        .with_module(module)
-    }
-
-    fn module_of(symbol: &Symbol) -> &str {
-        match &symbol.kind {
-            SymbolKind::Function { module, .. } => module,
-            SymbolKind::Variable { module, .. } => module.as_deref().unwrap_or(""),
-            SymbolKind::Struct { id, .. }
-            | SymbolKind::Enum { id, .. }
-            | SymbolKind::Class { id, .. } => &id.module,
-        }
-    }
-
-    /// type-system: "Top-Level Names Resolve by Level": a package import of the name, then the
-    /// module scope, then the package, the star and path imports, and the default imports;
-    /// the first level with a candidate decides.
-    #[test]
-    fn a_name_resolves_in_the_first_level_that_declares_it() {
-        let levels = [
-            (ImportLevel::Default, "kotlin/io/Console"),
-            (ImportLevel::Star, "lib/star"),
-            (ImportLevel::Package, "app/names"),
-        ];
-        let mut env = ScopeStack::new();
-        for (level, module) in levels {
-            env.define_import_at(level, module, "label", function("label", module));
-            assert_eq!(module_of(env.lookup("label").unwrap()), module);
-            assert_eq!(
-                module_of(env.resolve("label", Span::dummy()).unwrap()),
-                module
-            );
-        }
-        // The file's own declaration comes before its package's.
-        env.define(function("label", "app/main")).unwrap();
-        assert_eq!(module_of(env.lookup("label").unwrap()), "app/main");
-        assert!(env.resolves_at_module_level("label"));
-        // A package import of the name comes before the file's own declaration.
-        env.define_import_at(
-            ImportLevel::Explicit,
-            "lib/text",
-            "label",
-            function("label", "lib/text"),
-        );
-        assert_eq!(module_of(env.lookup("label").unwrap()), "lib/text");
-        assert_eq!(
-            module_of(env.resolve("label", Span::dummy()).unwrap()),
-            "lib/text"
-        );
-        assert!(!env.resolves_at_module_level("label"));
-        // A local comes before everything.
-        env.enter_scope();
-        env.define(Symbol::variable(
-            "label",
-            Type::Bool,
-            Mutability::Val,
-            Span::dummy(),
-        ))
-        .unwrap();
-        assert_eq!(env.lookup("label").unwrap().ty(), Type::Bool);
-        assert!(env.resolves_to_local("label"));
-    }
-
-    /// type-system: "Two star imports of one name": two files of one level are ambiguous at
-    /// the use, and a higher level that declares the name hides the ambiguity.
-    #[test]
-    fn two_candidates_of_the_deciding_level_are_ambiguous() {
-        let mut env = ScopeStack::new();
-        env.define_import_at(
-            ImportLevel::Star,
-            "a/lib",
-            "helper",
-            function("helper", "a/lib"),
-        );
-        env.define_import_at(
-            ImportLevel::Star,
-            "b/lib",
-            "helper",
-            function("helper", "b/lib"),
-        );
-        // The same file reached twice at one level is one candidate.
-        env.define_import_at(
-            ImportLevel::Star,
-            "b/lib",
-            "helper",
-            function("helper", "b/lib"),
-        );
-        assert!(env.lookup("helper").is_none());
-        let error = env.resolve("helper", Span::dummy()).unwrap_err();
-        assert_eq!(error.code(), "E4012");
-        match error {
-            TypeError::AmbiguousImport { modules, .. } => assert_eq!(modules, ["a/lib", "b/lib"]),
-            other => panic!("{:?}", other),
-        }
-        // An ambiguity of a lower level does not matter once a higher one declares the name.
-        env.define_import_at(
-            ImportLevel::Package,
-            "app/names",
-            "helper",
-            function("helper", "app/names"),
-        );
-        assert_eq!(module_of(env.lookup("helper").unwrap()), "app/names");
-        // Two package imports of one name are ambiguous, whatever the file declares.
-        env.define(function("helper", "app/main")).unwrap();
-        env.define_import_at(
-            ImportLevel::Explicit,
-            "x/a",
-            "helper",
-            function("helper", "x/a"),
-        );
-        env.define_import_at(
-            ImportLevel::Explicit,
-            "x/b",
-            "helper",
-            function("helper", "x/b"),
-        );
-        assert_eq!(
-            env.resolve("helper", Span::dummy()).unwrap_err().code(),
-            "E4012"
-        );
-    }
-
-    /// A type and a value of one name are looked up apart, each in its first level, and an
-    /// aliased import is found under its alias while its symbol keeps its declared name.
-    #[test]
-    fn types_values_and_aliases_through_the_levels() {
-        let mut env = ScopeStack::new();
-        let order = |module: &str| {
-            Symbol::struct_decl(
-                NominalId::new(module, "Order"),
-                Visibility::Public,
-                None,
-                Span::dummy(),
-            )
-        };
-        // A function of the package and a type of a star import share a name.
-        env.define_import_at(
-            ImportLevel::Package,
-            "app/names",
-            "Order",
-            function("Order", "app/names"),
-        );
-        env.define_import_at(
-            ImportLevel::Star,
-            "shop/models",
-            "Order",
-            order("shop/models"),
-        );
-        assert_eq!(module_of(env.lookup("Order").unwrap()), "app/names");
-        assert_eq!(module_of(env.lookup_type("Order").unwrap()), "shop/models");
-        assert!(env.ambiguous_type("Order").is_none());
-        env.define_import_at(
-            ImportLevel::Star,
-            "old/models",
-            "Order",
-            order("old/models"),
-        );
-        assert!(env.lookup_type("Order").is_none());
-        assert_eq!(
-            env.ambiguous_type("Order"),
-            Some(vec!["shop/models".to_string(), "old/models".to_string()])
-        );
-        // An aliased package import: found under the alias, declared under its own name.
-        env.define_import_at(
-            ImportLevel::Explicit,
-            "shop/models",
-            "O",
-            order("shop/models"),
-        );
-        let aliased = env.lookup_type("O").unwrap();
-        assert_eq!(aliased.name, "Order");
-        assert!(matches!(
-            env.lookup_constructor("O").unwrap().kind,
-            SymbolKind::Struct { .. }
-        ));
-        assert!(
-            env.lookup_constructor("Order").is_none(),
-            "ambiguous at its level"
-        );
-        // A package import of a type wins over the file's own type of the name.
-        env.define(order("app/main")).unwrap();
-        assert_eq!(module_of(env.lookup_type("Order").unwrap()), "app/main");
-        env.define_import_at(
-            ImportLevel::Explicit,
-            "x/models",
-            "Order",
-            order("x/models"),
-        );
-        assert_eq!(module_of(env.lookup_type("Order").unwrap()), "x/models");
-        assert_eq!(
-            module_of(env.lookup_constructor("Order").unwrap()),
-            "x/models"
-        );
     }
 
     #[test]

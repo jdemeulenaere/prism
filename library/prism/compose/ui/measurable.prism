@@ -1,0 +1,52 @@
+// What a measure policy measures, after Compose's `Measurable`, with the data the toolkit's
+// layouts read of a child.
+package prism.compose.ui
+
+import constraints
+import placeable
+
+// A child of a layout, which its parent's measure policy measures once, or the rest of a modifier
+// chain, which a layout modifier's step measures once: a node and the position in its chain that
+// measuring starts at, 0 for a child. Compose's `Measurable`.
+public struct Measurable : Copy {
+    internal val node: Int
+    internal val element: Int
+}
+
+// Measures this child, or rest of a chain, under `constraints` and gives its placeable: once per
+// measurement, from the measure policy of the child's parent or the step the rest follows only.
+public fun Measurable.measure(constraints: Constraints): Placeable = prism_ui_measure(
+    node,
+    element,
+    constraints,
+)
+
+// A child's data for the toolkit's layouts: the first `weight` of its chain (0.0 for none)
+// with its `fill`, and the code of its first `align` (-1 for none).
+internal struct ParentData : Copy {
+    val weight: Double
+    val alignment: Int
+    val fill: Bool
+}
+
+// This child's data for the toolkit's layouts.
+internal val Measurable.parentData: ParentData get() = prism_ui_parent_data(node)
+
+// A child measured in the running measurement of its parent, as the toolkit's layouts place it
+// without keeping a list of placeables: its size, and the code of its first `align` (-1 for
+// none).
+internal struct MeasuredChild : Copy {
+    val width: Int
+    val height: Int
+    val alignment: Int
+}
+
+// Measures a child of the running measure policy's node (`element` 0), or the rest of the chain
+// after the running step (`element` the step's plus one).
+internal external fun prism_ui_measure(node: Int, element: Int, constraints: Constraints): Placeable
+
+// The size and alignment of a child measured by the running measure policy.
+internal external fun prism_ui_measured(node: Int): MeasuredChild
+
+// A child's data for the toolkit's layouts.
+internal external fun prism_ui_parent_data(node: Int): ParentData

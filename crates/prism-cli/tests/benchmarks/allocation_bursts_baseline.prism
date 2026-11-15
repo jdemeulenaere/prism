@@ -1,4 +1,4 @@
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 // The loops of allocation_bursts.prism holding the values in the list itself: its baseline.

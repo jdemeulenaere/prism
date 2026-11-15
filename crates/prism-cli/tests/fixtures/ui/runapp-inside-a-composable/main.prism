@@ -1,3 +1,3 @@
 // expect: E4030
-import /prism/compose/ui
+import /prism/compose/ui/run_app
 compose fun Screen() { runApp { } }

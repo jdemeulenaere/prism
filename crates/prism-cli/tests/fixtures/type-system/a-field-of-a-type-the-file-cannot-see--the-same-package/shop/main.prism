@@ -1,0 +1,10 @@
+// expect: ok
+// run: 0
+package shop
+
+import /prism/core
+import api
+
+fun main() {
+    println(last().total)
+}

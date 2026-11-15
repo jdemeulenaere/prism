@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+package shop
+
+import /prism/core
+import models
+import text
+
+fun main() {
+    println(Order(1).label())
+}

@@ -1,0 +1,70 @@
+// Alignments, after Compose's `Alignment`: where a child sits in the space left to it.
+package prism.compose.ui
+
+// An alignment of a child in the space left to it, by its code: the nine two-axis values, then
+// the horizontal and vertical ones.
+public struct Alignment : Copy { val code: Int }
+
+// Jetpack Compose's alignments.
+public struct Alignments : Copy {
+    val TopStart: Alignment
+    val TopCenter: Alignment
+    val TopEnd: Alignment
+    val CenterStart: Alignment
+    val Center: Alignment
+    val CenterEnd: Alignment
+    val BottomStart: Alignment
+    val BottomCenter: Alignment
+    val BottomEnd: Alignment
+    val Start: Alignment
+    val CenterHorizontally: Alignment
+    val End: Alignment
+    val Top: Alignment
+    val CenterVertically: Alignment
+    val Bottom: Alignment
+}
+
+// The alignments, as `Alignment.Center`.
+public val Alignment: Alignments = Alignments(
+    TopStart = Alignment(0),
+    TopCenter = Alignment(1),
+    TopEnd = Alignment(2),
+    CenterStart = Alignment(3),
+    Center = Alignment(4),
+    CenterEnd = Alignment(5),
+    BottomStart = Alignment(6),
+    BottomCenter = Alignment(7),
+    BottomEnd = Alignment(8),
+    Start = Alignment(9),
+    CenterHorizontally = Alignment(10),
+    End = Alignment(11),
+    Top = Alignment(12),
+    CenterVertically = Alignment(13),
+    Bottom = Alignment(14),
+)
+
+// A child's horizontal offset in `free` pixels of space by the alignment of `code`. A vertical
+// alignment is at the start.
+internal fun horizontalOffset(code: Int, free: Int): Int {
+    val part = if (code <= 8) {
+        code % 3
+    } else if (code <= 11) {
+        code - 9
+    } else {
+        0
+    }
+    return if (part == 0) 0 else if (part == 1) free / 2 else free
+}
+
+// A child's vertical offset in `free` pixels of space by the alignment of `code`. A horizontal
+// alignment is at the top.
+internal fun verticalOffset(code: Int, free: Int): Int {
+    val part = if (code <= 8) {
+        code / 3
+    } else if (code >= 12) {
+        code - 12
+    } else {
+        0
+    }
+    return if (part == 0) 0 else if (part == 1) free / 2 else free
+}

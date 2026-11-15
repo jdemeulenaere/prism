@@ -26,6 +26,10 @@ pub enum TypeError {
         /// The library modules declaring `name` publicly, whose import would resolve it, which
         /// the driver fills before rendering (D8 of `explicit-library`); empty when built.
         import_suggestions: Vec<String>,
+        /// The type of the innermost implicit receiver where the name is used, if there is
+        /// one: an extension of it that a library file declares under the name is suggested
+        /// too (`layout` in a measure policy, whose receiver is a `MeasureScope`).
+        receiver: Option<Type>,
     },
 
     /// E4001: An annotation names a type that is neither built in, a type parameter in scope,
@@ -362,6 +366,14 @@ pub enum TypeError {
         message: String,
         span: Span,
         help: Option<String>,
+    },
+
+    /// E4014: A member of a struct or enum (a field, a variant, its constructor) is used, but the
+    /// module defining the type is not a direct import of the file.
+    MemberOfUnimportedType {
+        type_name: String,
+        module: String,
+        span: Span,
     },
 
     /// E4015: A `break` or `continue` has no enclosing loop in its function or closure body.
@@ -858,6 +870,7 @@ impl TypeError {
             TypeError::MissingReturnType { .. } => "E4011",
             TypeError::AmbiguousImport { .. } => "E4012",
             TypeError::CannotInferType { .. } => "E4013",
+            TypeError::MemberOfUnimportedType { .. } => "E4014",
             TypeError::BreakOutsideLoop { .. } => "E4015",
             TypeError::InvalidMarkerDeclaration { .. } => "E4016",
             TypeError::CannotMoveOut { .. } => "E4017",
@@ -932,6 +945,7 @@ impl TypeError {
             TypeError::MissingReturnType { span, .. } => *span,
             TypeError::AmbiguousImport { span, .. } => *span,
             TypeError::CannotInferType { span, .. } => *span,
+            TypeError::MemberOfUnimportedType { span, .. } => *span,
             TypeError::BreakOutsideLoop { span, .. } => *span,
             TypeError::InvalidMarkerDeclaration { span, .. } => *span,
             TypeError::NotCloneable { span, .. } => *span,
@@ -1370,6 +1384,12 @@ impl TypeError {
                 )
             }
             TypeError::CannotInferType { message, .. } => message.clone(),
+            TypeError::MemberOfUnimportedType {
+                type_name, module, ..
+            } => format!(
+                "'{}' is defined in module '{}', which this file does not import; add 'import /{}' to use the members of '{}'",
+                type_name, module, module, type_name
+            ),
             TypeError::BreakOutsideLoop { keyword, .. } => format!(
                 "'{}' is only allowed inside a loop, and cannot leave a closure",
                 keyword

@@ -1,5 +1,5 @@
 // expect: E4021 E4022
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
 
 compose fun K(s: String, r: (&Int)?) {
     val a = remember(s) { 1 }

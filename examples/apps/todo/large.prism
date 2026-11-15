@@ -3,8 +3,8 @@
 // `crates/prism-cli/tests/app_frame_timing.rs` headless.
 package apps.todo
 
-import /prism/compose/runtime
-import /prism/compose/ui
+import /prism/compose/runtime/remember
+import /prism/compose/ui/run_app
 import model
 import screen
 

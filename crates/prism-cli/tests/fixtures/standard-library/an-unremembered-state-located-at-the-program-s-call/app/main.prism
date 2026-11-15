@@ -2,6 +2,7 @@
 // run: 101
 // entry: app/main.prism
 package app
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 compose fun Bad() { val s = mutableStateOf(0) }
 fun main() { val c = composition { Bad() } }

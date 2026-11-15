@@ -1,0 +1,24 @@
+// Text, after Material 3's `Text`.
+package prism.compose.material3
+
+import /prism/compose/foundation/basic_text
+import /prism/compose/ui/color
+import /prism/compose/ui/modifier
+import /prism/compose/ui/text_style
+import /prism/compose/ui/text_unit
+import material_theme
+import typography
+
+// Shows `text`: in `color` and `fontSize` when they are specified, else in those of `style`.
+public compose fun Text(
+    text: &String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+) {
+    val specified = color.argb >= 0 && color.argb <= 0xFFFFFFFF
+    val drawn = if (specified) color else style.color
+    val size = if (fontSize.value >= 0) fontSize else style.fontSize
+    BasicText(text, modifier, TextStyle(drawn, size))
+}

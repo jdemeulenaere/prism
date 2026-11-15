@@ -1,5 +1,0 @@
-// expect: ok
-// entry: shop
-package shop
-
-public fun cost(o: &Order): Int = o.total()

@@ -1,4 +1,0 @@
-// expect: ok
-import androidx.compose.runtime.*
-
-fun f(s: &MutableState<Int>): Int = s.value

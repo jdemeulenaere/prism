@@ -1,5 +1,0 @@
-// expect: ok
-import a.*
-import b.*
-
-fun f(): Int = 1

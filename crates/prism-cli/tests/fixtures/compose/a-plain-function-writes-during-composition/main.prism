@@ -1,6 +1,7 @@
 // expect: ok
 // run: 101
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 
 fun reset(s: &MutableState<Int>) {
     s.value = 0

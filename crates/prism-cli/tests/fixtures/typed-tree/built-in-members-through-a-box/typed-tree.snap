@@ -1,7 +1,7 @@
 module main
 fun main::f(h: Heap<Int>): String @4:1
   local %0 h: Heap<Int> (parameter)
-  call kotlin/Primitives::Int.toString: String @4:31
+  call prism/core/primitives::Int.toString: String @4:31
     receiver: borrow (receiver): &Int @4:31
       deref: Int @4:31
         local %0 h: Heap<Int> @4:31

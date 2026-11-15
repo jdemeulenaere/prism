@@ -740,6 +740,13 @@ fn test_cli_binary_annotations_nested_to_any_depth_are_one_annotation() {
         ),
     )
     .unwrap();
+    let open = temp.join("open.prism");
+    fs::write(
+        &open,
+        format!("{}\nfun f(): Int = 1\n", "@Suppress(".repeat(depth)),
+    )
+    .unwrap();
+
     let output = prism()
         .arg("check")
         .arg(&nested)
@@ -747,15 +754,6 @@ fn test_cli_binary_annotations_nested_to_any_depth_are_one_annotation() {
         .expect("failed to execute prism CLI");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{}", stderr);
-
-    // Written after the check above: a file of the package that cannot be outlined fails
-    // every program of its package (`package-resolution`).
-    let open = temp.join("open.prism");
-    fs::write(
-        &open,
-        format!("{}\nfun f(): Int = 1\n", "@Suppress(".repeat(depth)),
-    )
-    .unwrap();
 
     let output = prism()
         .arg("check")
@@ -816,12 +814,9 @@ fn test_cli_binary_imported_signatures_keep_their_declared_types() {
     fs::remove_dir_all(&temp).ok();
 }
 
-/// type-system: "Members Need No Import, Names Do": a field of a value is read without an
-/// import of its type, and naming the type needs it in scope (`E4001`, with help naming its
-/// import). `E4014` is retired.
 #[test]
-fn test_cli_binary_members_need_no_import_names_do() {
-    let temp = create_temp_dir("members_need_no_import");
+fn test_cli_binary_member_of_unimported_type_e4014() {
+    let temp = create_temp_dir("member_of_unimported_type_e4014");
     for dir in ["model", "svc", "app"] {
         fs::create_dir_all(temp.join(dir)).unwrap();
     }
@@ -847,27 +842,11 @@ fn test_cli_binary_members_need_no_import_names_do() {
         .arg(&main)
         .output()
         .expect("failed to execute prism CLI");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{}", stderr);
 
-    fs::write(
-        &main,
-        "package app\nimport /svc/api\nfun total(i: Item): Int = i.price\n",
-    )
-    .unwrap();
-    let output = prism()
-        .arg("check")
-        .arg(&main)
-        .output()
-        .expect("failed to execute prism CLI");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("error[E4001]"), "{}", stderr);
-    assert!(
-        stderr.contains("'Item' is declared in 'model': add 'import model.Item'"),
-        "{}",
-        stderr
-    );
+    assert!(stderr.contains("error[E4014]"), "{}", stderr);
+    assert!(stderr.contains("add 'import /model/types'"), "{}", stderr);
     assert_eq!(stderr.matches("error[").count(), 1, "{}", stderr);
 
     fs::remove_dir_all(&temp).ok();
@@ -984,8 +963,7 @@ fn prism_output_on(test_name: &str, arguments: &[&str], source: &str) -> String 
 /// token keeps its line and column, since the dumps print positions.
 #[test]
 fn test_cli_binary_the_two_spellings_compile_alike() {
-    let kotlin = "import /prism/compose/runtime\n\
-        import /prism/core\n\
+    let kotlin = "import /prism/compose/runtime/composition\nimport /prism/compose/runtime/state\nimport /prism/core\n\
         public struct RowScope : Copy {}\n\
         @Composable public fun Row(on: Int, content: @Composable RowScope.() -> Unit) { val scope = RowScope(); if (on > 0) { scope.content() } }\n\
         @Composable public fun Label(text: &String, bold: Boolean, extra: (@Composable () -> Unit)?) { if (bold) { println(text) } }\n\
@@ -1349,7 +1327,7 @@ fn a_private_field_type_is_recorded_by_prism_abi() {
             "Exported Symbols (1):",
             "  public struct Outer : Copy { val s: Secret, val n: Int }",
             "Reachable Types (1):",
-            "  private struct lib/a::Secret : Copy { val k: Int }",
+            "  struct lib/a::Secret : Copy { val k: Int }",
         ],
         "{}",
         stdout

@@ -1,5 +1,4 @@
 // expect: E4037
-import /prism/compose/runtime
 struct Box { var title: String, val name: String }
 compose fun Label(s: &String) { }
 compose fun A(b: &Box) { Label(b.title) }

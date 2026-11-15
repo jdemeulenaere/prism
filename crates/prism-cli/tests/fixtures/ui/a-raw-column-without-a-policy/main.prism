@@ -2,8 +2,8 @@
 // run: 101
 // headless: 400x300
 // events: events.txt
-import /prism/compose/ui
-import /prism/compose/runtime
+import /prism/compose/runtime/current_composer
+import /prism/compose/ui/run_app
 import /prism/composer
 
 compose fun Raw() {

@@ -95,7 +95,7 @@ fn reporting_timings() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "1\n");
     let lines: Vec<String> = stderr(&output).lines().map(str::to_string).collect();
-    // The resolution's time is part of the front end's (D9 of `packages-and-imports`).
+    // The resolution's time is part of the front end's.
     let stages = [
         "resolve",
         "front end",
@@ -178,7 +178,7 @@ fn dumping_a_file_s_ir() {
 fn state_declarations_are_imported() {
     let directory = single_file(
         "state_abi",
-        "import /prism/compose/runtime\ncompose fun Counter() { val count = remember { mutableStateOf(0) }; SideEffect { } }\npublic fun counter(): MutableState<Int> = mutableStateOf(0)\n",
+        "import /prism/compose/runtime/effects\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\ncompose fun Counter() { val count = remember { mutableStateOf(0) }; SideEffect { } }\npublic fun counter(): MutableState<Int> = mutableStateOf(0)\n",
     );
     let output = prism(&["abi", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -880,7 +880,7 @@ fn trace_glue_in_the_ir_dump() {
     let dump = clif_of(
         "trace_glue",
         &[],
-        "import /prism/collections\nstruct Leaf { val name: String }\n\
+        "import /prism/collections/list_of\nstruct Leaf { val name: String }\n\
          struct Node { var next: Rc<Node>?, val items: List<Rc<Leaf>>, val name: String }\n\
          fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
          fun node(): Rc<Node> = Rc(Node(null, listOf(), \"n\"))\n",
@@ -2171,52 +2171,6 @@ fn an_atomic_save_is_seen() {
     assert_eq!(reloads, 1, "{:#?}", seen);
 }
 
-/// hot-reload: "A file created in a referenced package is seen" (D10 of
-/// `packages-and-imports`): a file created in the directory of the entry's package is outlined
-/// without a reload while it declares nothing the program mentions, and reloads the program
-/// once it declares a function the program's star import had been giving it from another
-/// package, the package's own declaration coming first.
-#[test]
-fn a_file_created_in_a_referenced_package_is_seen() {
-    let directory = temporary_directory("watch_created_file");
-    write(
-        &directory.join("lib/text.prism"),
-        "package lib\npublic fun label(): Int = 1\n",
-    );
-    write(
-        &directory.join("app/main.prism"),
-        // The running `main` keeps its body, so it reaches the name through a function,
-        // whose new body a reload gives it at its next call.
-        "package app\nimport lib.*\nfun current(): Int = label()\nfun main() { var n = 0; while (current() == 1) { n += 1 }; println(current()) }\n",
-    );
-    let mut session = WatchedProgram::start_running(&directory, "app/main.prism");
-    // Created declaring nothing the program mentions: no name moves, so nothing is reloaded.
-    write(
-        &directory.join("app/names.prism"),
-        "package app\npackage fun other(): Int = 0\n",
-    );
-    session.drain_for(std::time::Duration::from_millis(500));
-    assert!(
-        !session.seen.iter().any(|line| line.starts_with("reload:")),
-        "{:#?}",
-        session.seen
-    );
-    // Saved again declaring `label`: the package's declaration wins over the star import's.
-    write(
-        &directory.join("app/names.prism"),
-        "package app\npackage fun label(): Int = 2\n",
-    );
-    session.wait_for(|line| line == "reload: applied app/names.prism, app/main.prism");
-    session.wait_for(|line| line == "watch: main returned with status 0; waiting for changes");
-    let (stdout, seen) = session.stop();
-    assert_eq!(stdout, "2\n");
-    let reloads = seen
-        .iter()
-        .filter(|line| line.starts_with("reload: applied"))
-        .count();
-    assert_eq!(reloads, 1, "{:#?}", seen);
-}
-
 /// hot-reload: "Removing the workspace root ends the session": a session whose program loops
 /// until it is edited ends, rather than run forever unseen.
 #[test]
@@ -2359,7 +2313,7 @@ fn the_record_of_a_kept_borrow() {
 fn restart_groups_and_slot_type_records_in_the_ir_dump() {
     let directory = single_file(
         "restart_group_ir",
-        "import /prism/core\nimport /prism/compose/runtime\nstruct Point : Copy { val x: Int }\n\
+        "import /prism/core\nimport /prism/compose/runtime/remember\nstruct Point : Copy { val x: Int }\n\
          compose fun Badge(n: Int) { println(n) }\n\
          compose fun P(n: Int) { val p = remember { Point(n) } }\n",
     );
@@ -2427,8 +2381,7 @@ fn events_without_headless_mode() {
 /// The counter screen of `ui-toolkit`, with `label` before its count.
 fn counter_app(label: &str) -> String {
     format!(
-        "import /prism/compose/runtime\nimport /prism/compose/ui\nimport /prism/compose/foundation\nimport /prism/compose/layout\nimport /prism/compose/material3\n\
-         compose fun Counter() {{\n    val c = remember {{ mutableStateOf(0) }}\n    \
+        "import /prism/compose/layout/arrangement\nimport /prism/compose/layout/column\nimport /prism/compose/layout/padding\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\nimport /prism/compose/ui/dp\nimport /prism/compose/ui/modifier\nimport /prism/compose/ui/run_app\ncompose fun Counter() {{\n    val c = remember {{ mutableStateOf(0) }}\n    \
          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {{\n        \
          Text(\"{}${{c.value}}\")\n        Button(onClick = {{ c.value += 1 }}) {{ Text(\"+\") }}\n    }}\n}}\n\
          fun main() {{ runApp(width = 400, height = 300) {{ Counter() }} }}\n",
@@ -2510,10 +2463,7 @@ fn timing_a_ui_reload() {
 }
 
 /// The counter screen of `ui`'s "Counter screen", in a 400 × 300 app.
-const COUNTER_SCREEN: &str = "import /prism/compose/runtime\nimport /prism/compose/ui
-import /prism/compose/layout
-import /prism/compose/material3
-compose fun Counter() {
+const COUNTER_SCREEN: &str = "import /prism/compose/layout/arrangement\nimport /prism/compose/layout/column\nimport /prism/compose/layout/padding\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/remember\nimport /prism/compose/runtime/state\nimport /prism/compose/ui/dp\nimport /prism/compose/ui/modifier\nimport /prism/compose/ui/run_app\ncompose fun Counter() {
     val c = remember { mutableStateOf(0) }
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(\"Count: ${c.value}\")
@@ -2866,10 +2816,7 @@ fn allocations_of_a_counter() {
 /// `pool-allocator`).
 #[test]
 fn frame_statistics_count_a_handlers_allocations() {
-    let source = "import /prism/compose/runtime\nimport /prism/compose/ui
-import /prism/compose/material3
-import /prism/collections
-import /prism/core
+    let source = "import /prism/collections/list\nimport /prism/collections/list_of\nimport /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/runtime/snapshot_state_list\nimport /prism/compose/ui/run_app\nimport /prism/core
 fun work() {
     var xs = listOf<String>()
     for (i in 0..<1000) { xs.add(\"s\" + i.toString()) }
@@ -2983,9 +2930,7 @@ fn clicking_empty_space() {
 /// allocations fell by one per click.
 #[test]
 fn a_scripts_targets_and_lines_are_not_the_apps_allocations() {
-    let source = "import /prism/compose/runtime\nimport /prism/compose/ui
-import /prism/compose/material3
-fun main() { runApp(width = 400, height = 300) { Button(onClick = { }) { Text(\"go\") } } }
+    let source = "import /prism/compose/material3/button\nimport /prism/compose/material3/text\nimport /prism/compose/ui/run_app\nfun main() { runApp(width = 400, height = 300) { Button(onClick = { }) { Text(\"go\") } } }
 ";
     let directory = single_file("frame_stats_script_targets", source);
     write(
@@ -3303,7 +3248,7 @@ fn annotations_change_the_abi_hash() {
 fn the_drop_glue_of_a_composition_calls_its_hook() {
     let directory = single_file(
         "composition_drop_glue",
-        "import /prism/compose/runtime\n\nstruct Screen { val c: Composition }\n\nfun f(s: Screen) {}\n",
+        "import /prism/compose/runtime/composition\n\nstruct Screen { val c: Composition }\n\nfun f(s: Screen) {}\n",
     );
     let output = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -3317,13 +3262,13 @@ fn the_drop_glue_of_a_composition_calls_its_hook() {
     };
     let screen = glue("main#drop(main::Screen)");
     assert!(
-        screen.contains("%\"main#drop(androidx/compose/runtime/Runtime::Composition)\""),
+        screen.contains("%\"main#drop(prism/compose/runtime/composition::Composition)\""),
         "{}",
         screen
     );
-    let composition = glue("main#drop(androidx/compose/runtime/Runtime::Composition)");
+    let composition = glue("main#drop(prism/compose/runtime/composition::Composition)");
     assert!(
-        composition.contains("androidx/compose/runtime/Runtime.Composition.drop#slot")
+        composition.contains("prism/compose/runtime/composition.Composition.drop#slot")
             && composition.contains("call_indirect"),
         "{}",
         composition
@@ -3479,7 +3424,7 @@ fn glue_of_a_list_of_words() {
     let dump = clif_of(
         "word_list_glue",
         &[],
-        "import /prism/collections\nfun f(xs: List<Any?>): List<Any?> = xs.clone()\n",
+        "fun f(xs: List<Any?>): List<Any?> = xs.clone()\n",
     );
     let clone = function_ir(&dump, "main#clone(List<Any?>)");
     assert!(calls_directly(clone, "prism_rt_word_clone_at"), "{}", clone);

@@ -1,5 +1,0 @@
-// expect: E4001
-// run: 1
-fun <T> same(a: &T, b: &T): Bool = structurallyEqual(a, b)
-
-fun main() {}

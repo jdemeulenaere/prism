@@ -51,35 +51,18 @@ fn check_workspace(modules: &[(&str, &str)], app_imports: &[&str], app: &str) ->
     let file = prism_parser::parse_source(app).expect("app must parse");
     let mut checker = TypeChecker::new(file.package.as_ref().map(|p| p.package_string()), "app")
         .with_library_imports();
-    let bind_in = |module: &str, name: &str| {
-        parsed
-            .iter()
-            .filter(|(other, _)| *other != module)
-            .find_map(|(other, f)| exported(f, name).map(|header| (header, other.to_string())))
-    };
-    // The definition of every type of every module, as a build records them, so that an ABI
-    // holds the definitions its exports reach in other modules.
-    let definitions: Vec<prism_abi::AbiTypeDefinition> = parsed
-        .iter()
-        .flat_map(|(module, dep_file)| {
-            prism_abi::type_definitions(dep_file, module, &|name: &str| bind_in(module, name))
-        })
-        .collect();
-    let definition = |module: &str, name: &str| {
-        definitions
-            .iter()
-            .find(|definition| definition.module == module && definition.name == name)
-            .cloned()
-    };
     for (module, dep_file) in &parsed {
         if !app_imports.contains(module) {
             continue;
         }
-        let bind = |name: &str| bind_in(module, name);
-        checker.ingest_file_abi(
-            &FileAbi::extract_with_definitions(dep_file, module, &bind, &definition)
-                .expect("ABI must extract"),
-        );
+        let bind = |name: &str| {
+            parsed
+                .iter()
+                .filter(|(other, _)| other != module)
+                .find_map(|(other, f)| exported(f, name).map(|header| (header, other.to_string())))
+        };
+        checker
+            .ingest_file_abi(&FileAbi::extract(dep_file, module, &bind).expect("ABI must extract"));
     }
     checker.check_module(&file);
     checker.errors
@@ -889,20 +872,7 @@ fn imported_signature_names_resolve_in_the_exporter() {
     );
 }
 
-// Members need no import, names do (D7 of `packages-and-imports`, which retired `E4014`).
-
-/// The import an `E4001` of a type the file knows but does not have in scope suggests.
-fn suggested_import(error: &TypeError) -> Vec<String> {
-    match error {
-        TypeError::UnresolvedSymbol {
-            import_suggestions, ..
-        }
-        | TypeError::UnresolvedTypeName {
-            import_suggestions, ..
-        } => import_suggestions.clone(),
-        other => panic!("{:?}", other),
-    }
-}
+// Members of a type require importing its module (typechecker-soundness D9).
 
 const SHOP_MODELS: (&str, &str) = (
     "shop/models",
@@ -922,13 +892,15 @@ fn assert_shop_codes(app_imports: &[&str], app: &str, expected: &[&str]) -> Vec<
 
 #[test]
 fn field_access_on_a_type_from_an_unimported_module() {
-    // Reading a field of a value needs no import of its type: the definition comes with the
-    // ABI of the declaration that gives the value.
-    assert_shop_codes(
+    let errors = assert_shop_codes(
         &["shop/api"],
         "package app\nfun g(): Int = first().price\n",
-        &[],
+        &["E4014"],
     );
+    let message = errors[0].message();
+    for part in ["'Order'", "shop/models", "import /shop/models"] {
+        assert!(message.contains(part), "{}", message);
+    }
 }
 
 #[test]
@@ -955,24 +927,27 @@ fn naming_an_unimported_type_in_an_annotation() {
     let errors = assert_shop_codes(
         &["shop/api"],
         "package app\nfun total(o: Order): Int = o.price\n",
-        &["E4001"],
+        &["E4014"],
     );
-    assert_eq!(suggested_import(&errors[0]), ["shop.Order"]);
+    let message = errors[0].message();
+    for part in ["'Order'", "shop/models", "import /shop/models"] {
+        assert!(message.contains(part), "{}", message);
+    }
     // Every annotation site: local, return type, struct field.
     assert_shop_codes(
         &["shop/api"],
         "package app\nfun g() {\n    val o: Order = first()\n}\n",
-        &["E4001"],
+        &["E4014"],
     );
     assert_shop_codes(
         &["shop/api"],
         "package app\nfun g(): Order = first()\n",
-        &["E4001"],
+        &["E4014"],
     );
     assert_shop_codes(
         &["shop/api"],
         "package app\nstruct Box {\n    val o: Order\n}\n",
-        &["E4001"],
+        &["E4014"],
     );
     // Importing the defining module makes the name usable.
     assert_shop_codes(
@@ -984,36 +959,35 @@ fn naming_an_unimported_type_in_an_annotation() {
 
 #[test]
 fn writing_matching_or_constructing_an_unimported_type() {
-    // Field assignment, and matching a value of the enum, need no import: a `when` over the
-    // value accepts the bare names of its variants.
+    // Field assignment.
     assert_shop_codes(
         &["shop/api"],
         "package app\nfun g() {\n    var o = first()\n    o.price = 2\n}\n",
-        &[],
+        &["E4014"],
     );
+    // Matching on its variants.
     assert_shop_codes(
         &["shop/api"],
         "package app\nfun g(): Int = when (kind()) {\n    else -> 1\n}\n",
-        &[],
+        &["E4014"],
+    );
+    // Constructing it or naming a variant.
+    assert_shop_codes(
+        &["shop/api"],
+        "package app\nfun g() {\n    send(Order(1))\n}\n",
+        &["E4014"],
     );
     assert_shop_codes(
         &["shop/api"],
-        "package app\nfun g(): Int = when (kind()) {\n    Retail -> 1\n    Bulk -> 2\n}\n",
-        &[],
-    );
-    // Constructing it or naming a variant names the type, which needs it in scope.
-    let errors = assert_shop_codes(
-        &["shop/api"],
-        "package app\nfun g() {\n    send(Order(1))\n}\n",
-        &["E4001"],
-    );
-    assert_eq!(suggested_import(&errors[0]), ["shop.Order"]);
-    let errors = assert_shop_codes(
-        &["shop/api"],
         "package app\nfun g(): Int = 1\nval k = Kind.Bulk\n",
-        &["E4001"],
+        &["E4014"],
     );
-    assert_eq!(suggested_import(&errors[0]), ["shop.Kind"]);
+    assert_shop_codes(
+        &["shop/api"],
+        "package app\nfun g(): Int = when (kind()) {\n    Kind.Retail -> 1\n    else -> 2\n}\n",
+        // Reported once, at the subject: patterns are not checked against an unusable enum.
+        &["E4014"],
+    );
 }
 
 // --- Extension functions (`extension-methods`)
@@ -1123,12 +1097,11 @@ fn range_pattern_without_a_subject_rejected() {
 }
 
 /// D4 of `codegen-aggregates`: the definitions an import's ABI records for its reachable types
-/// reach the importer's type table. `app` imports `geo/shapes` alone, whose `Circle` holds a
-/// `geo/core::Vec`: the table knows `Vec`'s fields, and since `Vec` is public the file reads
-/// them (D7 of `packages-and-imports`), while constructing a `Vec` names it, which needs it in
-/// scope (`E4001`).
+/// reach the importer's type table, for layout only. `app` imports `geo/shapes` alone, whose
+/// `Circle` holds a `geo/core::Vec`: the table knows `Vec`'s fields, while reading one of them or
+/// constructing a `Vec` still reports `E4014`.
 #[test]
-fn reachable_definitions_give_the_fields_of_visible_types() {
+fn reachable_definitions_are_recorded_for_layout_only() {
     use prism_abi::{no_imports, type_definitions};
     use prism_typed_tree::NominalId;
     let core = prism_parser::parse_source("package geo\npublic struct Vec : Copy { val x: Int }\n")
@@ -1172,11 +1145,10 @@ fn reachable_definitions_give_the_fields_of_visible_types() {
     assert_eq!(tree.types.marker(&vec), Some(prism_ast::TypeMarker::Copy));
 
     let (_, errors) = check("package app\nimport /geo/shapes\nfun f(): Int = unit().center.x\n");
-    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(codes(&errors), ["E4014"], "{:?}", errors);
     let (_, errors) =
         check("package app\nimport /geo/shapes\nfun f(): Int { val v = Vec(1); return 1 }\n");
-    assert_eq!(codes(&errors), ["E4001"], "{:?}", errors);
-    assert_eq!(suggested_import(&errors[0]), ["geo.Vec"]);
+    assert_eq!(codes(&errors), ["E4014"], "{:?}", errors);
 }
 
 /// type-system: "A cycle across modules". Each file of the cycle reports its own declaration,

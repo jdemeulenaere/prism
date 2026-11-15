@@ -19,8 +19,8 @@ use crate::plan::{
 };
 use crate::workspace::{
     assert_workspace_boundary, elaborate_and_summarize, elaborate_file, explain_cache,
-    extract_abis, file_check_key, instance_errors, module_path, program_graph, source_of,
-    validate_entry_file, CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
+    extract_abis, file_check_key, instance_errors, module_path, source_of, validate_entry_file,
+    CacheOutcome, ElaboratedFile, InstanceOutcome, WorkspaceError,
 };
 use prism_abi::ContentHash;
 use prism_codegen::{
@@ -166,9 +166,8 @@ impl RunOptions {
 /// The time each stage of `prism run` took.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Timings {
-    /// The part of the front end spent resolving the program: reading and parsing its files,
-    /// outlining and indexing the packages it references, and looking up the names it
-    /// mentions (D5 and D6 of `packages-and-imports`).
+    /// The part of the front end spent resolving the program: reading and parsing its files
+    /// and following their imports.
     pub resolve: Duration,
     /// Resolution, parsing, Phase 1 and Phase 2 of every file, or reading its cached verdict
     /// and code.
@@ -386,27 +385,76 @@ pub(crate) fn build_program(
     let mut files: Vec<FileState> = Vec::new();
     // The code of the files whose unit entry gave their summary, by position in `files`.
     let mut loaded_units: Vec<Option<UnitArtifact>> = Vec::new();
-    for cluster in graph.topological_order() {
-        for path in &cluster.files {
+    // The keys of every file, in check order: the library's unit keys name its library entry.
+    let keyed: Vec<(&PathBuf, &SourceNode, ContentHash, ContentHash)> = graph
+        .topological_order()
+        .iter()
+        .flat_map(|cluster| &cluster.files)
+        .map(|path| {
             let node = graph.get_node(path).expect("node must exist in graph");
             let check_key = file_check_key(keys, graph, &abis, path);
             let code_key = keys.unit_key(&check_key, &target);
-            let module = module_path(node);
-            let kept = kept
-                .files
-                .get(path)
-                .filter(|kept| kept.check_key == check_key);
-            // A program that starts needs the code of every file, and a file's unit entry
-            // holds its summary with its code: an unchanged file is one entry read, not a
-            // check entry and then a code entry. A reload asks for the summary alone, since it
-            // loads the code of the few units that changed.
-            let unit = match (kept, cache, running) {
-                (None, Some(cache), None) => read_unit(cache, &code_key),
-                _ => None,
-            };
-            if let Some((summary, artifact)) = unit {
-                loaded_units.push(Some(artifact));
-                files.push(FileState {
+            (path, node, check_key, code_key)
+        })
+        .collect();
+    // A program that starts reads the units of its library files with one read.
+    let mut library = match (cache, running) {
+        (Some(cache), None) => Some(LibraryUnits::read(
+            cache,
+            keys,
+            keyed
+                .iter()
+                .filter(|(_, node, _, _)| node.is_library())
+                .map(|(_, _, _, code_key)| *code_key)
+                .collect(),
+        )),
+        _ => None,
+    };
+    for (path, node, check_key, code_key) in keyed {
+        let module = module_path(node);
+        let kept = kept
+            .files
+            .get(path)
+            .filter(|kept| kept.check_key == check_key);
+        // A program that starts needs the code of every file, and a file's unit entry
+        // holds its summary with its code: an unchanged file is one entry read, not a
+        // check entry and then a code entry. A reload asks for the summary alone, since it
+        // loads the code of the few units that changed.
+        let unit = match (kept, cache, running) {
+            (None, Some(cache), None) => match &mut library {
+                Some(library) if node.is_library() => library.unit(cache, &code_key),
+                _ => read_unit(cache, &code_key),
+            },
+            _ => None,
+        };
+        if let Some((summary, artifact)) = unit {
+            loaded_units.push(Some(artifact));
+            files.push(FileState {
+                path: path.clone(),
+                module,
+                outcome: CacheOutcome::Reused,
+                summary,
+                elaborated: None,
+                checked_now: false,
+                check_key,
+                code_key,
+            });
+            continue;
+        }
+        loaded_units.push(None);
+        let state = match kept {
+            Some(kept) => FileState {
+                path: path.clone(),
+                module,
+                outcome: CacheOutcome::Reused,
+                summary: kept.summary.clone(),
+                elaborated: kept.elaborated.clone(),
+                checked_now: false,
+                check_key,
+                code_key,
+            },
+            None => match cache.and_then(|cache| cache.read_check(&check_key)) {
+                Some(summary) => FileState {
                     path: path.clone(),
                     module,
                     outcome: CacheOutcome::Reused,
@@ -415,52 +463,26 @@ pub(crate) fn build_program(
                     checked_now: false,
                     check_key,
                     code_key,
-                });
-                continue;
-            }
-            loaded_units.push(None);
-            let state = match kept {
-                Some(kept) => FileState {
-                    path: path.clone(),
-                    module,
-                    outcome: CacheOutcome::Reused,
-                    summary: kept.summary.clone(),
-                    elaborated: kept.elaborated.clone(),
-                    checked_now: false,
-                    check_key,
-                    code_key,
                 },
-                None => match cache.and_then(|cache| cache.read_check(&check_key)) {
-                    Some(summary) => FileState {
+                None => {
+                    let file = elaborate_and_summarize(graph, &abis, path)?;
+                    if let Some(cache) = cache {
+                        file.record(cache, &check_key);
+                    }
+                    FileState {
                         path: path.clone(),
                         module,
-                        outcome: CacheOutcome::Reused,
-                        summary,
-                        elaborated: None,
-                        checked_now: false,
+                        outcome: CacheOutcome::Checked,
+                        summary: file.summary.clone(),
+                        elaborated: Some(Rc::new(file)),
+                        checked_now: true,
                         check_key,
                         code_key,
-                    },
-                    None => {
-                        let file = elaborate_and_summarize(graph, &abis, path)?;
-                        if let Some(cache) = cache {
-                            file.record(cache, &check_key);
-                        }
-                        FileState {
-                            path: path.clone(),
-                            module,
-                            outcome: CacheOutcome::Checked,
-                            summary: file.summary.clone(),
-                            elaborated: Some(Rc::new(file)),
-                            checked_now: true,
-                            check_key,
-                            code_key,
-                        }
                     }
-                },
-            };
-            files.push(state);
-        }
+                }
+            },
+        };
+        files.push(state);
     }
     let front_end = start.elapsed();
 
@@ -536,6 +558,9 @@ pub(crate) fn build_program(
         if !is_needed(id.clone()) {
             continue;
         }
+        let node = graph
+            .get_node(&file.path)
+            .expect("node must exist in graph");
         let artifact = match cached {
             Some(artifact) => artifact,
             None => {
@@ -546,15 +571,19 @@ pub(crate) fn build_program(
                 let artifact = linker
                     .compile_unit(mir, &mir.module)
                     .map_err(WorkspaceError::Backend)?;
-                write_unit(cache, &file.code_key, &file.summary, &artifact);
+                let body = write_unit(cache, &file.code_key, &file.summary, &artifact);
+                if let (Some(library), Some(body), true) = (&mut library, body, node.is_library()) {
+                    library.add(file.code_key, body);
+                }
                 artifact
             }
         };
-        let node = graph
-            .get_node(&file.path)
-            .expect("node must exist in graph");
         value_keys.extend(initializer_hashes(&file.module, node));
         units.push(BuiltUnit { id, artifact });
+    }
+    // The library entry of this program, for its next start.
+    if let (Some(library), Some(cache)) = (library, cache) {
+        library.record(cache);
     }
 
     let needed_instances: Vec<&InstanceState> = instances
@@ -621,7 +650,7 @@ pub(crate) fn build_program(
     };
     let composable_functions = files
         .iter()
-        .filter(|file| !crate::library_index::is_library_module(&file.module))
+        .filter(|file| !file.module.starts_with("prism/"))
         .flat_map(|file| file.summary.composable_functions.iter().cloned())
         .collect();
     Ok(Build {
@@ -686,7 +715,7 @@ pub fn compile_program_with(
 ) -> Result<CompiledProgram, WorkspaceError> {
     let start = Instant::now();
     validate_entry_file(entry)?;
-    let graph = program_graph(&[entry], &options.library, options.cache.as_ref())?;
+    let graph = DependencyGraph::from_entries_with_library(&[entry], &options.library)?;
     assert_workspace_boundary(&graph)?;
     let entry_path = entry_in_graph(&graph, entry)?;
     let graph_time = start.elapsed();
@@ -758,29 +787,129 @@ fn write_code(
 
 /// Records the unit entry `key` of a file: its summary, then its code. The summary is what
 /// the file's check entry holds, so that a program that starts unchanged reads one entry per
-/// file (`build-cache`, "A File's Unit Entry Holds Its Summary").
+/// file (`build-cache`, "A File's Unit Entry Holds Its Summary"). Returns the entry's body.
 fn write_unit(
     cache: Option<&BuildCache>,
     key: &ContentHash,
     summary: &FileSummary,
     artifact: &UnitArtifact,
-) {
-    if let (Some(cache), Some(code)) = (cache, artifact.encode()) {
-        let mut encoder = prism_mir::codec::Encoder::new();
-        encoder.bytes(&summary.encode());
-        encoder.bytes(&code);
-        cache.write_code(EntryKind::Unit, key, &encoder.finish());
-    }
+) -> Option<Vec<u8>> {
+    let (cache, code) = (cache?, artifact.encode()?);
+    let mut encoder = prism_mir::codec::Encoder::new();
+    encoder.bytes(&summary.encode());
+    encoder.bytes(&code);
+    let body = encoder.finish();
+    cache.write_code(EntryKind::Unit, key, &body);
+    Some(body)
 }
 
 /// The summary and the code of the unit entry `key`, or `None` when the cache has no valid
 /// one.
 fn read_unit(cache: &BuildCache, key: &ContentHash) -> Option<(FileSummary, UnitArtifact)> {
-    let bytes = cache.read_code(EntryKind::Unit, key)?;
-    let mut decoder = prism_mir::codec::Decoder::new(&bytes);
+    decode_unit(&cache.read_code(EntryKind::Unit, key)?)
+}
+
+/// The summary and the code a unit entry's body holds.
+fn decode_unit(bytes: &[u8]) -> Option<(FileSummary, UnitArtifact)> {
+    let mut decoder = prism_mir::codec::Decoder::new(bytes);
     let summary = FileSummary::decode(decoder.bytes()?)?;
     let artifact = UnitArtifact::decode(decoder.bytes()?)?;
     decoder.is_finished().then_some((summary, artifact))
+}
+
+/// The unit entries of the library files a program reaches, read with one read (D9 of
+/// `explicit-file-imports`): the library is many small files, and what each costs a start
+/// that changes nothing is mostly opening its entry. The library entry of a program holds the
+/// bodies of those unit entries, under a key made of their unit keys, so it is exactly as
+/// valid as they are; a start that finds none reads or compiles each unit and writes the
+/// library entry for the next one.
+struct LibraryUnits {
+    key: ContentHash,
+    /// The unit keys of the program's library files, in check order.
+    unit_keys: Vec<ContentHash>,
+    /// The body of each unit entry by its key: what the library entry held, or what this
+    /// start read or wrote one by one.
+    bodies: HashMap<ContentHash, Vec<u8>>,
+    /// Whether the cache held the library entry.
+    found: bool,
+}
+
+impl LibraryUnits {
+    /// The library entry of the program whose library files have the unit keys `unit_keys`,
+    /// when the cache holds a valid one.
+    fn read(cache: &BuildCache, keys: &CacheKeys, unit_keys: Vec<ContentHash>) -> Self {
+        let key = keys.library_key(&unit_keys);
+        let bodies = cache
+            .read_code(EntryKind::Library, &key)
+            .and_then(|bytes| Self::decode(&bytes, &unit_keys));
+        Self {
+            key,
+            unit_keys,
+            found: bodies.is_some(),
+            bodies: bodies.unwrap_or_default(),
+        }
+    }
+
+    /// The bodies a library entry holds, which must be those of `unit_keys`, in order.
+    fn decode(bytes: &[u8], unit_keys: &[ContentHash]) -> Option<HashMap<ContentHash, Vec<u8>>> {
+        let mut decoder = prism_mir::codec::Decoder::new(bytes);
+        if decoder.u64()? != unit_keys.len() as u64 {
+            return None;
+        }
+        let mut bodies = HashMap::with_capacity(unit_keys.len());
+        for key in unit_keys {
+            if decoder.bytes()? != key.0 {
+                return None;
+            }
+            bodies.insert(*key, decoder.bytes()?.to_vec());
+        }
+        decoder.is_finished().then_some(bodies)
+    }
+
+    /// The summary and the code of the library file whose unit key is `key`: from the library
+    /// entry, else from the file's own unit entry.
+    fn unit(
+        &mut self,
+        cache: &BuildCache,
+        key: &ContentHash,
+    ) -> Option<(FileSummary, UnitArtifact)> {
+        if self.found {
+            if let Some(unit) = self.bodies.get(key).and_then(|body| decode_unit(body)) {
+                return Some(unit);
+            }
+        }
+        let body = cache.read_code(EntryKind::Unit, key)?;
+        let unit = decode_unit(&body)?;
+        if !self.found {
+            self.bodies.insert(*key, body);
+        }
+        Some(unit)
+    }
+
+    /// Takes the body of the unit entry `key`, which this start wrote.
+    fn add(&mut self, key: ContentHash, body: Vec<u8>) {
+        if !self.found {
+            self.bodies.insert(key, body);
+        }
+    }
+
+    /// Writes the library entry when the cache had none and this start read or wrote every
+    /// unit entry it is made of.
+    fn record(self, cache: &BuildCache) {
+        if self.found || self.unit_keys.len() < 2 {
+            return;
+        }
+        let mut encoder = prism_mir::codec::Encoder::new();
+        encoder.u64(self.unit_keys.len() as u64);
+        for key in &self.unit_keys {
+            let Some(body) = self.bodies.get(key) else {
+                return;
+            };
+            encoder.bytes(&key.0);
+            encoder.bytes(body);
+        }
+        cache.write_code(EntryKind::Library, &self.key, &encoder.finish());
+    }
 }
 
 /// The entry file's `main`: its summary's when it records one, otherwise `find_main`'s error
@@ -1185,15 +1314,15 @@ mod tests {
         assert_eq!(warm.compiled_functions, 0, "a warm run compiles nothing");
         assert_eq!(warm.plan, before.plan);
         let before = before.plan.unwrap();
-        // The two files' units, and those of the four files that took over `/prism/core`,
-        // which the entry imports by its former path (D13 of `packages-and-imports`).
+        // The two files' units, the two member files' and `/prism/core`'s (D3 of
+        // `standard-library`, D5 of `explicit-file-imports`).
         let workspace_units = before
             .units
             .iter()
-            .filter(|unit| !crate::library_index::is_library_module(&unit.module))
+            .filter(|unit| !unit.module.starts_with("prism/"))
             .count();
         assert_eq!(workspace_units, 2);
-        assert_eq!(before.units.len(), 6);
+        assert_eq!(before.units.len(), 5);
         assert_eq!(before.instances.len(), 2);
         assert!(before.changed_since(&before).is_empty());
 

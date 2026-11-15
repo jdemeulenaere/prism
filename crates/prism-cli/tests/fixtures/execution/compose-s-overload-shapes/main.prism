@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 struct Dp : Copy { val value: Int }
 struct Modifier : Copy { val tag: Int }
 fun Modifier.padding(all: Dp): Modifier = Modifier(1)

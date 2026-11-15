@@ -1,4 +1,0 @@
-// expect: ok
-package app
-
-fun main(): Int = button()

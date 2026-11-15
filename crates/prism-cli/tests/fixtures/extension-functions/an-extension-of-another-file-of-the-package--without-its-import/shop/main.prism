@@ -1,0 +1,10 @@
+// expect: E4006
+// run: 1
+package shop
+
+import /prism/core
+import models
+
+fun main() {
+    println(Order(1).label())
+}

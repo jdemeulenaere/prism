@@ -1,0 +1,14 @@
+// The colours of a theme, after Material 3's `ColorScheme`.
+package prism.compose.material3
+
+import /prism/compose/ui/color
+
+// The colours of the Material theme that the components use.
+public struct ColorScheme : Copy {
+    val primary: Color
+    val onPrimary: Color
+    val surface: Color
+    val onSurface: Color
+    val onSurfaceVariant: Color
+    val outline: Color
+}

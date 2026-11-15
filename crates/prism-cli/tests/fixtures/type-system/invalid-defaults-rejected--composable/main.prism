@@ -1,6 +1,6 @@
 // expect: E4008
 // run: 1
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
 
 struct D { val n: Int = remember { 0 } }
 fun main() {}

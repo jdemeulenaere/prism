@@ -1,7 +1,0 @@
-// expect: ok
-package app
-
-import /lib/text
-import lib.shout
-
-fun f(): String = shout("a")

@@ -1,3 +1,0 @@
-package lib
-
-public fun label(): Int = 1

@@ -1,4 +1,5 @@
 // expect: E4017
-import /prism/collections
+import /prism/collections/list_of
+import /prism/collections/map
 
 fun g(): List<String> = listOf("a").map { it }

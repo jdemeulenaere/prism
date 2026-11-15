@@ -1,0 +1,12 @@
+// The background modifier, after Compose's `Modifier.background`.
+package prism.compose.foundation
+
+import /prism/compose/ui/color
+import /prism/compose/ui/modifier
+import /prism/compose/ui/shape
+
+// This chain followed by a background of `color` in `shape`, drawn over the bounds of the rest
+// of the chain.
+public fun Modifier.background(color: Color, shape: Shape = RectangleShape): Modifier = append(
+    ModifierElement.Background(color, shape),
+)

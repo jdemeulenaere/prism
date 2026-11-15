@@ -1,8 +1,8 @@
 module main
-import struct androidx/compose/foundation/layout/Layout::Arrangement : Copy
+import struct prism/compose/layout/arrangement::Arrangement : Copy
   field 0 val code: Int
   field 1 val space: Int
-import struct androidx/compose/foundation/layout/Layout::Arrangements : Copy
+import struct prism/compose/layout/arrangement::Arrangements : Copy
   field 0 val Top: Arrangement
   field 1 val Bottom: Arrangement
   field 2 val Start: Arrangement
@@ -11,71 +11,39 @@ import struct androidx/compose/foundation/layout/Layout::Arrangements : Copy
   field 5 val SpaceBetween: Arrangement
   field 6 val SpaceAround: Arrangement
   field 7 val SpaceEvenly: Arrangement
-import struct androidx/compose/foundation/layout/Layout::BoxScope : Copy
-import struct androidx/compose/foundation/layout/Layout::ColumnScope : Copy
-import struct androidx/compose/foundation/layout/Layout::RowScope : Copy
-import struct androidx/compose/material3/Material3::ButtonColors : Copy
+import struct prism/compose/layout/column::ColumnScope : Copy
+import struct prism/compose/layout/row::RowScope : Copy
+import struct prism/compose/material3/button::ButtonColors : Copy
   field 0 val containerColor: Color
   field 1 val contentColor: Color
   field 2 val disabledContainerColor: Color
   field 3 val disabledContentColor: Color
-import struct androidx/compose/material3/Material3::ButtonDefaultsValues : Copy
+import struct prism/compose/material3/button::ButtonDefaultsValues : Copy
   field 0 val shape: Shape
   field 1 val MinWidth: Dp
   field 2 val MinHeight: Dp
-import struct androidx/compose/material3/Material3::ColorScheme : Copy
-  field 0 val primary: Color
-  field 1 val onPrimary: Color
-  field 2 val surface: Color
-  field 3 val onSurface: Color
-  field 4 val onSurfaceVariant: Color
-  field 5 val outline: Color
-import struct androidx/compose/material3/Material3::MaterialThemeValues : Copy
-  field 0 val colorScheme: ColorScheme
-  field 1 val typography: Typography
-import struct androidx/compose/material3/Material3::Typography : Copy
-  field 0 val bodyLarge: TextStyle
-  field 1 val labelLarge: TextStyle
-import struct androidx/compose/runtime/Runtime::Composition
-  field 0 val handle: Int
-import struct androidx/compose/runtime/Runtime::MutableState<T>
+import struct prism/compose/runtime/observer::Observer
+  field 0 val word: Int
+import struct prism/compose/runtime/state::MutableState<T>
   field 0 val state: State<T>
-import struct androidx/compose/runtime/Runtime::Observer
-  field 0 val word: Int
-import struct androidx/compose/runtime/Runtime::RecomposeScope : Copy
-  field 0 val word: Int
-import struct androidx/compose/runtime/Runtime::State<T>
+import struct prism/compose/runtime/state::State<T>
   field 0 var stored: Rc<T>
   field 1 val observer: Observer
-import struct androidx/compose/runtime/snapshots/SnapshotStateList::SnapshotStateList<T>
-  field 0 var items: List<T>
-  field 1 var length: Int
-  field 2 val observer: Observer
-import struct androidx/compose/ui/Modifier::Alignment : Copy
+import struct prism/compose/ui/alignment::Alignment : Copy
   field 0 val code: Int
-import struct androidx/compose/ui/Modifier::Alignments : Copy
-  field 0 val TopStart: Alignment
-  field 1 val TopCenter: Alignment
-  field 2 val TopEnd: Alignment
-  field 3 val CenterStart: Alignment
-  field 4 val Center: Alignment
-  field 5 val CenterEnd: Alignment
-  field 6 val BottomStart: Alignment
-  field 7 val BottomCenter: Alignment
-  field 8 val BottomEnd: Alignment
-  field 9 val Start: Alignment
-  field 10 val CenterHorizontally: Alignment
-  field 11 val End: Alignment
-  field 12 val Top: Alignment
-  field 13 val CenterVertically: Alignment
-  field 14 val Bottom: Alignment
-import struct androidx/compose/ui/Modifier::HandlerId : Copy
+import struct prism/compose/ui/color::Color : Copy
+  field 0 val argb: Int
+import struct prism/compose/ui/dp::Dp : Copy
+  field 0 val value: Int
+import struct prism/compose/ui/dp::Dps : Copy
+  field 0 val Unspecified: Dp
+import struct prism/compose/ui/handler_id::HandlerId : Copy
   field 0 val word: Int
-import struct androidx/compose/ui/Modifier::Modifier : Copy
+import struct prism/compose/ui/modifier::Modifier : Copy
   field 0 val count: Int
   field 1 val first: ModifierElements
   field 2 val second: ModifierElements
-import enum androidx/compose/ui/Modifier::ModifierElement : Copy
+import enum prism/compose/ui/modifier::ModifierElement : Copy
   variant 0 None
   variant 1 Padding(Int, Int, Int, Int)
   variant 2 Size(Int, Int)
@@ -90,7 +58,7 @@ import enum androidx/compose/ui/Modifier::ModifierElement : Copy
   variant 11 TextFieldFrame(Color, Color)
   variant 12 Offset(Int, Int)
   variant 13 LayoutModifier(HandlerId)
-import struct androidx/compose/ui/Modifier::ModifierElements : Copy
+import struct prism/compose/ui/modifier::ModifierElements : Copy
   field 0 val e0: ModifierElement
   field 1 val e1: ModifierElement
   field 2 val e2: ModifierElement
@@ -99,182 +67,112 @@ import struct androidx/compose/ui/Modifier::ModifierElements : Copy
   field 5 val e5: ModifierElement
   field 6 val e6: ModifierElement
   field 7 val e7: ModifierElement
-import struct androidx/compose/ui/graphics/Graphics::Color : Copy
-  field 0 val argb: Int
-import struct androidx/compose/ui/graphics/Graphics::Colors : Copy
-  field 0 val Black: Color
-  field 1 val DarkGray: Color
-  field 2 val Gray: Color
-  field 3 val LightGray: Color
-  field 4 val White: Color
-  field 5 val Red: Color
-  field 6 val Green: Color
-  field 7 val Blue: Color
-  field 8 val Yellow: Color
-  field 9 val Cyan: Color
-  field 10 val Magenta: Color
-  field 11 val Transparent: Color
-  field 12 val Unspecified: Color
-import struct androidx/compose/ui/graphics/Graphics::Shape : Copy
+import struct prism/compose/ui/shape::Shape : Copy
   field 0 val cornerRadius: Int
   field 1 val cornerPercent: Int
-import struct androidx/compose/ui/layout/Layout::Measurable : Copy
-  field 0 val node: Int
-  field 1 val element: Int
-import struct androidx/compose/ui/layout/Layout::MeasureResult : Copy
-  field 0 val width: Int
-  field 1 val height: Int
-  field 2 val node: Int
-  field 3 val element: Int
-import struct androidx/compose/ui/layout/Layout::MeasureScope : Copy
-  field 0 val node: Int
-  field 1 val element: Int
-import struct androidx/compose/ui/layout/Layout::MeasuredChild : Copy
-  field 0 val width: Int
-  field 1 val height: Int
-  field 2 val alignment: Int
-import struct androidx/compose/ui/layout/Layout::ParentData : Copy
-  field 0 val weight: Double
-  field 1 val alignment: Int
-  field 2 val fill: Boolean
-import struct androidx/compose/ui/layout/Layout::Placeable : Copy
-  field 0 val node: Int
-  field 1 val element: Int
-  field 2 val width: Int
-  field 3 val height: Int
-import struct androidx/compose/ui/layout/Layout::PlacementScope : Copy
-  field 0 val node: Int
-  field 1 val element: Int
-import struct androidx/compose/ui/node/Nodes::NodeId : Copy
-  field 0 val word: Int
-import struct androidx/compose/ui/semantics/Role::Role : Copy
-  field 0 val code: Int
-import struct androidx/compose/ui/semantics/Role::Roles : Copy
-  field 0 val Button: Role
-  field 1 val Checkbox: Role
-  field 2 val Switch: Role
-  field 3 val RadioButton: Role
-  field 4 val Tab: Role
-  field 5 val Image: Role
-  field 6 val DropdownList: Role
-import struct androidx/compose/ui/text/TextStyle::TextStyle : Copy
+import struct prism/compose/ui/text_style::TextStyle : Copy
   field 0 val color: Color
   field 1 val fontSize: TextUnit
-import struct androidx/compose/ui/text/TextStyle::TextStyles : Copy
-  field 0 val Default: TextStyle
-import struct androidx/compose/ui/unit/Units::Constraints : Copy
-  field 0 val minWidth: Int
-  field 1 val maxWidth: Int
-  field 2 val minHeight: Int
-  field 3 val maxHeight: Int
-import struct androidx/compose/ui/unit/Units::ConstraintsCompanion : Copy
-  field 0 val Infinity: Int
-import struct androidx/compose/ui/unit/Units::Dp : Copy
+import struct prism/compose/ui/text_unit::TextUnit : Copy
   field 0 val value: Int
-import struct androidx/compose/ui/unit/Units::Dps : Copy
-  field 0 val Unspecified: Dp
-import struct androidx/compose/ui/unit/Units::TextUnit : Copy
-  field 0 val value: Int
-import struct androidx/compose/ui/unit/Units::TextUnits : Copy
-  field 0 val Unspecified: TextUnit
-compose fun main::Counter(): Unit @10:1
+compose fun main::Counter(): Unit @15:1
   local %0 c: &MutableState<Int> (val)
   local %1 this: &ColumnScope (closure receiver)
   local %2 receiver#1: &MutableState<Int> (val)
   local %3 this: &RowScope (closure receiver)
-  block: Unit @10:23
-    let %0 c @11:5
-      call compose builtin remember<MutableState<Int>>: &MutableState<Int> @11:13
-        argument calculation: closure (): () -> MutableState<Int> @11:22
-          block: MutableState<Int> @11:24
-            tail: call androidx/compose/runtime/Runtime::mutableStateOf<Int>: MutableState<Int> @11:24
-              argument value: literal 0: Int @11:39
-    expression @12:5
-      call compose androidx/compose/foundation/layout/Layout::Column: Unit @12:5
-        argument modifier: call androidx/compose/foundation/layout/Layout::Modifier.padding: Modifier @12:23
-          receiver: borrow (receiver): &Modifier @12:23
-            value androidx/compose/ui/Modifier::Modifier: Modifier @12:23
-          argument all: call androidx/compose/ui/unit/Units::Int.dp: Dp @12:40
-            receiver: borrow (receiver): &Int @12:40
-              temporary: Int @12:40
-                literal 16: Int @12:40
+  block: Unit @15:23
+    let %0 c @16:5
+      call compose builtin remember<MutableState<Int>>: &MutableState<Int> @16:13
+        argument calculation: closure (): () -> MutableState<Int> @16:22
+          block: MutableState<Int> @16:24
+            tail: call prism/compose/runtime/state::mutableStateOf<Int>: MutableState<Int> @16:24
+              argument value: literal 0: Int @16:39
+    expression @17:5
+      call compose prism/compose/layout/column::Column: Unit @17:5
+        argument modifier: call prism/compose/layout/padding::Modifier.padding: Modifier @17:23
+          receiver: borrow (receiver): &Modifier @17:23
+            value prism/compose/ui/modifier::Modifier: Modifier @17:23
+          argument all: call prism/compose/ui/dp::Int.dp: Dp @17:40
+            receiver: borrow (receiver): &Int @17:40
+              temporary: Int @17:40
+                literal 16: Int @17:40
           argument horizontal: default
           argument vertical: default
           argument start: default
           argument top: default
           argument end: default
           argument bottom: default
-        argument verticalArrangement: call androidx/compose/foundation/layout/Layout::Arrangements.spacedBy: Arrangement @12:70
-          receiver: borrow (receiver): &Arrangements @12:70
-            value androidx/compose/foundation/layout/Layout::Arrangement: Arrangements @12:70
-          argument space: call androidx/compose/ui/unit/Units::Int.dp: Dp @12:91
-            receiver: borrow (receiver): &Int @12:91
-              temporary: Int @12:91
-                literal 8: Int @12:91
+        argument verticalArrangement: call prism/compose/layout/arrangement::Arrangements.spacedBy: Arrangement @17:70
+          receiver: borrow (receiver): &Arrangements @17:70
+            value prism/compose/layout/arrangement::Arrangement: Arrangements @17:70
+          argument space: call prism/compose/ui/dp::Int.dp: Dp @17:91
+            receiver: borrow (receiver): &Int @17:91
+              temporary: Int @17:91
+                literal 8: Int @17:91
         argument horizontalAlignment: default
-        argument content: closure compose (%1 this) captures [borrow %0 *c]: @Composable ColumnScope.() -> Unit @12:98
-          block: Unit @13:9
-            expression @13:9
-              call compose androidx/compose/material3/Material3::Text: Unit @13:9
-                argument text (moved): borrow (argument): &String @13:14
-                  temporary: String @13:14
-                    template: String @13:14
+        argument content: closure compose (%1 this) captures [borrow %0 *c]: @Composable ColumnScope.() -> Unit @17:98
+          block: Unit @18:9
+            expression @18:9
+              call compose prism/compose/material3/text::Text: Unit @18:9
+                argument text (moved): borrow (argument): &String @18:14
+                  temporary: String @18:14
+                    template: String @18:14
                       text "Count: "
-                      deref: Int @13:24
-                        call androidx/compose/runtime/Runtime::MutableState<T>.value<Int>: &Int @13:24
-                          receiver: borrow (receiver): &MutableState<Int> @13:24
-                            deref: MutableState<Int> @13:24
-                              local %0 c: &MutableState<Int> @13:24
+                      deref: Int @18:24
+                        call prism/compose/runtime/state::MutableState<T>.value<Int>: &Int @18:24
+                          receiver: borrow (receiver): &MutableState<Int> @18:24
+                            deref: MutableState<Int> @18:24
+                              local %0 c: &MutableState<Int> @18:24
                 argument modifier: default
                 argument color: default
                 argument fontSize: default
                 argument style: default
-            expression @14:9
-              call compose androidx/compose/material3/Material3::Button: Unit @14:9
-                argument onClick (moved): borrow (argument): &() -> Unit @14:26
-                  temporary: () -> Unit @14:26
-                    closure () captures [pointer %0 *c] (owning: kept by the composition here @14:26): () -> Unit @14:26
-                      block: Unit @14:28
-                        expression @14:28
-                          block: Unit @14:28
-                            let %2 receiver#1 @14:28
-                              borrow (written): &MutableState<Int> @14:28
-                                deref: MutableState<Int> @14:28
-                                  local %0 c: &MutableState<Int> @14:28
-                            tail: call operator = androidx/compose/runtime/Runtime::MutableState<T>.value#set<Int>: Unit @14:28
-                              receiver: borrow (receiver): &MutableState<Int> @14:28
-                                deref: MutableState<Int> @14:28
-                                  local %2 receiver#1: &MutableState<Int> @14:28
-                              argument value: binary +: Int @14:28
-                                deref: Int @14:28
-                                  call androidx/compose/runtime/Runtime::MutableState<T>.value<Int>: &Int @14:28
-                                    receiver: borrow (receiver): &MutableState<Int> @14:28
-                                      deref: MutableState<Int> @14:28
-                                        local %2 receiver#1: &MutableState<Int> @14:28
-                                literal 1: Int @14:39
+            expression @19:9
+              call compose prism/compose/material3/button::Button: Unit @19:9
+                argument onClick (moved): borrow (argument): &() -> Unit @19:26
+                  temporary: () -> Unit @19:26
+                    closure () captures [pointer %0 *c] (owning: kept by the composition here @19:26): () -> Unit @19:26
+                      block: Unit @19:28
+                        expression @19:28
+                          block: Unit @19:28
+                            let %2 receiver#1 @19:28
+                              borrow (written): &MutableState<Int> @19:28
+                                deref: MutableState<Int> @19:28
+                                  local %0 c: &MutableState<Int> @19:28
+                            tail: call operator = prism/compose/runtime/state::MutableState<T>.value#set<Int>: Unit @19:28
+                              receiver: borrow (receiver): &MutableState<Int> @19:28
+                                deref: MutableState<Int> @19:28
+                                  local %2 receiver#1: &MutableState<Int> @19:28
+                              argument value: binary +: Int @19:28
+                                deref: Int @19:28
+                                  call prism/compose/runtime/state::MutableState<T>.value<Int>: &Int @19:28
+                                    receiver: borrow (receiver): &MutableState<Int> @19:28
+                                      deref: MutableState<Int> @19:28
+                                        local %2 receiver#1: &MutableState<Int> @19:28
+                                literal 1: Int @19:39
                 argument modifier: default
                 argument enabled: default
                 argument shape: default
                 argument colors: default
-                argument content: closure compose (%3 this): @Composable RowScope.() -> Unit @14:44
-                  block: Unit @14:46
-                    expression @14:46
-                      call compose androidx/compose/material3/Material3::Text: Unit @14:46
-                        argument text (moved): borrow (argument): &String @14:51
-                          temporary: String @14:51
-                            literal "+": String @14:51
+                argument content: closure compose (%3 this): @Composable RowScope.() -> Unit @19:44
+                  block: Unit @19:46
+                    expression @19:46
+                      call compose prism/compose/material3/text::Text: Unit @19:46
+                        argument text (moved): borrow (argument): &String @19:51
+                          temporary: String @19:51
+                            literal "+": String @19:51
                         argument modifier: default
                         argument color: default
                         argument fontSize: default
                         argument style: default
-fun main::main(): Unit @17:1
-  block: Unit @17:12
-    expression @17:14
-      call prism/compose/ui/App::runApp: Unit @17:14
+fun main::main(): Unit @22:1
+  block: Unit @22:12
+    expression @22:14
+      call prism/compose/ui/run_app::runApp: Unit @22:14
         argument title: default
-        argument width: literal 400: Int @17:29
-        argument height: literal 300: Int @17:43
-        argument content: closure compose (): @Composable () -> Unit @17:48
-          block: Unit @17:50
-            expression @17:50
-              call compose main::Counter: Unit @17:50
+        argument width: literal 400: Int @22:29
+        argument height: literal 300: Int @22:43
+        argument content: closure compose (): @Composable () -> Unit @22:48
+          block: Unit @22:50
+            expression @22:50
+              call compose main::Counter: Unit @22:50

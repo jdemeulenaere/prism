@@ -1,0 +1,13 @@
+// `count`: how many elements of a list satisfy a predicate.
+package prism.collections
+
+// The number of elements that satisfy `predicate`.
+public fun <T> List<T>.count(predicate: (&T) -> Bool): Int {
+    var count = 0
+    for (element in this) {
+        if (predicate(element)) {
+            count += 1
+        }
+    }
+    return count
+}

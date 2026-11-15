@@ -1,4 +1,10 @@
-fun kotlin/collections/Collections::List<T>.map<Int, Int>(_1: &List<Int>, _2: (&Int) -> Int): List<Int> @26:1
+fun prism/collections/list_of::listOf<Int>(_1: List<Int>): List<Int> @6:1
+  local _0: List<Int> (return)
+  local _1 elements: List<Int> (argument)
+  bb0:
+    _0 = move _1 @6:54
+    return @6:1
+fun prism/collections/map::List<T>.map<Int, Int>(_1: &List<Int>, _2: (&Int) -> Int): List<Int> @8:1
   local _0: List<Int> (return)
   local _1 this: &List<Int> (argument)
   local _2 transform: (&Int) -> Int (argument)
@@ -15,68 +21,62 @@ fun kotlin/collections/Collections::List<T>.map<Int, Int>(_1: &List<Int>, _2: (&
   local _13: &mut List<Int> (temporary)
   local _14: Unit (temporary)
   bb0:
-    storage_live _3 @27:5
-    storage_live _4 @27:18
-    _4 = call builtin varargList<Int>() -> bb1 @27:18
+    storage_live _3 @9:5
+    storage_live _4 @9:18
+    _4 = call builtin varargList<Int>() -> bb1 @9:18
   bb1:
-    _3 = call kotlin/collections/Collections::listOf<Int>(move _4) -> bb2 @27:18
+    _3 = call prism/collections/list_of::listOf<Int>(move _4) -> bb2 @9:18
   bb2:
-    storage_dead _4 @27:5
-    storage_live _5 @28:5
-    _5 = &(*_1) (iteration) @28:21
-    storage_live _6 @28:5
-    storage_live _7 @28:5
-    storage_live _8 @28:5
-    storage_live _9 @28:5
-    _9 = &(*_5) (iteration) @28:5
-    _6 = call builtin size<Int>(move _9) -> bb3 @28:5
+    storage_dead _4 @9:5
+    storage_live _5 @10:5
+    _5 = &(*_1) (iteration) @10:21
+    storage_live _6 @10:5
+    storage_live _7 @10:5
+    storage_live _8 @10:5
+    storage_live _9 @10:5
+    _9 = &(*_5) (iteration) @10:5
+    _6 = call builtin size<Int>(move _9) -> bb3 @10:5
   bb3:
-    _7 = const 0 @28:5
-    _8 = copy _6 == const 0 @28:5
-    switch copy _8 [0 -> bb5, otherwise -> bb4] @28:5
+    _7 = const 0 @10:5
+    _8 = copy _6 == const 0 @10:5
+    switch copy _8 [0 -> bb5, otherwise -> bb4] @10:5
   bb4:
-    goto -> bb6 @28:5
+    goto -> bb6 @10:5
   bb5:
-    goto -> bb7 @28:5
+    goto -> bb7 @10:5
   bb6:
-    storage_dead _9 @28:5
-    storage_dead _8 @28:5
-    storage_dead _7 @28:5
-    storage_dead _6 @28:5
-    storage_dead _5 @28:5
-    _0 = move _3 @31:12
-    storage_dead _3 @31:5
-    drop _2 -> bb12 @26:1
+    storage_dead _9 @10:5
+    storage_dead _8 @10:5
+    storage_dead _7 @10:5
+    storage_dead _6 @10:5
+    storage_dead _5 @10:5
+    _0 = move _3 @13:12
+    storage_dead _3 @13:5
+    drop _2 -> bb12 @8:1
   bb7:
-    storage_live _10 @28:5
-    _10 = &(*_5)[_7] (iteration) @28:5
-    storage_live _11 @29:20
-    storage_live _12 @29:30
-    _12 = copy _10 @29:30
-    _11 = call _2(move _12) -> bb8 @29:20
+    storage_live _10 @10:5
+    _10 = &(*_5)[_7] (iteration) @10:5
+    storage_live _11 @11:20
+    storage_live _12 @11:30
+    _12 = copy _10 @11:30
+    _11 = call _2(move _12) -> bb8 @11:20
   bb8:
-    storage_live _13 @29:9
-    _13 = &mut _3 (receiver) @29:9
-    storage_live _14 @29:9
-    _14 = call builtin add<Int>(move _13, move _11) -> bb9 @29:9
+    storage_live _13 @11:9
+    _13 = &mut _3 (receiver) @11:9
+    storage_live _14 @11:9
+    _14 = call builtin add<Int>(move _13, move _11) -> bb9 @11:9
   bb9:
-    storage_dead _14 @29:9
-    storage_dead _13 @29:9
-    storage_dead _12 @29:9
-    storage_dead _11 @29:9
-    storage_dead _10 @30:5
-    _7 = copy _7 + const 1 @28:5
-    _8 = copy _7 == copy _6 @28:5
-    switch copy _8 [0 -> bb11, otherwise -> bb10] @28:5
+    storage_dead _14 @11:9
+    storage_dead _13 @11:9
+    storage_dead _12 @11:9
+    storage_dead _11 @11:9
+    storage_dead _10 @12:5
+    _7 = copy _7 + const 1 @10:5
+    _8 = copy _7 == copy _6 @10:5
+    switch copy _8 [0 -> bb11, otherwise -> bb10] @10:5
   bb10:
-    goto -> bb6 @28:5
+    goto -> bb6 @10:5
   bb11:
-    goto -> bb7 @28:5
+    goto -> bb7 @10:5
   bb12:
-    return @26:1
-fun kotlin/collections/Collections::listOf<Int>(_1: List<Int>): List<Int> @7:1
-  local _0: List<Int> (return)
-  local _1 elements: List<Int> (argument)
-  bb0:
-    _0 = move _1 @7:54
-    return @7:1
+    return @8:1

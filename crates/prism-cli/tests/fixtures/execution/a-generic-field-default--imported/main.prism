@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /lib/bag
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 fun main() {

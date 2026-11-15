@@ -17,12 +17,11 @@ fn compile(source: &str) -> Program {
     Program::compile(&[file]).unwrap_or_else(|error| panic!("{}", error))
 }
 
-/// The program of `source` with the library's member files and collections, for a
-/// source that calls `listOf`, a generic function of the library whose instances the program
-/// compiles from the library module's MIR.
+/// The program of `source` with the library's member modules and `/prism/collections/list_of`,
+/// for a source that calls `listOf`, a generic function of the library whose instances the
+/// program compiles from the library file's MIR.
 fn compile_with_collections(source: &str) -> Program {
-    let mut listed = test_support::bundled(prism_library::MEMBER_FILES);
-    listed.extend(test_support::bundled_module("prism/collections"));
+    let mut listed = test_support::bundled(&["prism/collections/list_of"]);
     listed.push(("main", source));
     let files = test_support::lower_files(&listed);
     for file in &files {
@@ -143,7 +142,7 @@ unsafe extern "C" fn record_visit(context: *mut u8, reference: *mut u8) {
 fn tracing_visits_each_share_once() {
     let _lock = prism_runtime::test_lock();
     let program = compile_with_collections(
-        "import /prism/collections\n\
+        "import /prism/collections/list_of\n\
          struct Leaf { val name: String }\n\
          struct Node { var next: Rc<Node>?, val items: List<Rc<Leaf>>, val name: String }\n\
          fun leaf(): Rc<Leaf> = Rc(Leaf(\"l\"))\n\
@@ -213,7 +212,7 @@ fn tracing_a_value_with_many_lists() {
         .map(|i| format!("listOf(Rc(Leaf({i})), Rc(Leaf({})))", 100 + i))
         .collect();
     let program = compile_with_collections(&format!(
-        "import /prism/collections\n\
+        "import /prism/collections/list_of\n\
          struct Leaf {{ val id: Int }}\n\
          struct Wide {{ {} }}\n\
          fun build(): Rc<Wide> = Rc(Wide({}))\n",

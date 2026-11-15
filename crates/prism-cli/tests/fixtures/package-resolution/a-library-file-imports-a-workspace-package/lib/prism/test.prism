@@ -1,6 +1,0 @@
-package prism
-
-import app.util.helper
-
-// Gives the workspace's number.
-public fun number(): Int = helper()

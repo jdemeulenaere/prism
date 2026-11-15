@@ -4,7 +4,10 @@
 // `to`, and Prism's imports.
 package samples.calc
 
-import /prism/collections
+import /prism/collections/join_to_string
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/collections/map
 import /prism/core
 
 // The syntax tree: one variant per kind of expression.

@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 
 struct Point : Copy { val x: Int }
 compose fun A(n: Int, p: Point) { }

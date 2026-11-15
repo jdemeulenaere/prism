@@ -104,10 +104,6 @@ The ABI MUST record the file's module path (its root-relative path without exten
 - **WHEN** `shop/models.prism` declares `package shop` and `public struct Order { val price: Int }`, and `shop/api.prism` declares `package shop` and `public fun first(): Order = Order(1)`, with no import
 - **THEN** the ABI of `shop/api` records the return type as `Order` from module `shop/models`
 
-#### Scenario: A package import of a type comes before the file's own
-- **WHEN** `lib/text.prism` declares `public struct Point { val x: Int }`, `app/own.prism` declares `package app`, `import lib.Point`, its own `package struct Point { val name: String }` and `package fun make(): Point = Point(7)`, and `app/main.prism`, of the same package, prints `make().x`
-- **THEN** the ABI of `app/own` records the return type as `Point` from module `lib/text`, the type the body of `make` builds, as the type checker resolves the name, and `prism run app/main.prism` prints `7`
-
 ### Requirement: Copy and Clone Markers in the ABI
 The ABI MUST record each exported struct's and enum's marker (`Copy`, `Clone` or none), and the ABI hash MUST cover it. A marker is part of the type's exported contract, so adding, removing or changing it MUST change the ABI hash, as changing a field type does.
 
@@ -268,18 +264,6 @@ Each exported generic struct or enum, and each reference to a nominal type in an
 #### Scenario: Cached and uncached checks agree
 - **WHEN** a workspace is checked once with the cache disabled and once from a warm cache
 - **THEN** both runs print the same report and exit with the same status
-
-#### Scenario: A declaration added to a package re-checks the files that mention its name
-- **WHEN** `lib/text.prism` declares `public fun shout(): Int = 1`; `app/a.prism` and `app/b.prism`, of the package `app`, both declare `import lib.*`, the first `package fun f(): Int = shout()` and the second `package fun g(): Int = 2`; `app/main.prism` declares `fun main() { println(f() + g()) }`; all have been checked; and `app/c.prism` is then added, declaring `package fun shout(): Int = 3`
-- **THEN** the next `prism check --explain-cache app/main.prism` prints `  checked app/c.prism` and `  checked app/a.prism`, whose `shout` now resolves in its package, and `  reused app/b.prism` and `  reused app/main.prism`, and `prism run app/main.prism` prints `5`
-
-#### Scenario: A new file that declares nothing mentioned re-checks nothing
-- **WHEN** in that workspace `app/d.prism` is added, declaring `package fun unused(): Int = 0`
-- **THEN** the next `prism check --explain-cache app/main.prism` reuses every file, and does not list `app/d.prism`
-
-#### Scenario: Edits to the files of a package re-check the files whose names moved
-- **WHEN** `app/main.prism` prints `label()`, which `app/a.prism` declares, and `show().length`, where `app/user.prism` declares `import shop.*` and `package fun show(): String = first().describe()` over `shop`'s `first(): Order` and `Order.describe()`, and a Rust test of `cache_tests.rs` follows each of these edits by `prism check --explain-cache app/main.prism` and a run: `label` moves to `app/b.prism`; `app/a.prism`, now only outlined, gains, renames and loses a declaration nothing mentions; it declares `package fun Order.describe()`, then makes it private; `app/c.prism` is created declaring `package fun println(n: Int)`, then deleted
-- **THEN** the move re-checks `app/b.prism` and `app/main.prism` alone; the three edits of the outlined file re-check nothing; the extension re-checks `app/a.prism` and `app/user.prism`, and the program prints its result; hiding it re-checks nothing, the verdicts of before being found again; the new `println` re-checks `app/c.prism` and `app/main.prism`, whose lines it then prints; and deleting it re-checks nothing
 
 ### Requirement: Reachable Type Changes Re-Check Importers
 A change to a struct or enum MUST re-check every file whose direct import's ABI records that type, as a symbol or as a reachable definition, through the ABI-hash keys of the build cache, and no other file because of it.
@@ -459,10 +443,6 @@ Phase 2 of a file, of the workspace or of the library, MUST see the declarations
 #### Scenario: Instances of generic members
 - **WHEN** a file importing `/prism/collections` and `/prism/system`, and not `/prism/core`, declares `fun main() { val xs = listOf("a"); exitProcess(if (xs.isNotEmpty()) 3 else 4) }` and runs with `prism run --explain-cache`
 - **THEN** the program's instances include `kotlin/collections/List::List.isNotEmpty<String>`, and the exit status is 3
-
-#### Scenario: A file that mentions no member depends on no member file
-- **WHEN** `prism check --explain-cache main.prism` runs on a file holding `fun main() {}`
-- **THEN** its file lines name `main.prism` alone
 
 ### Requirement: Operator Functions and Equality Operators in the ABI
 Phase 1 MUST record whether an exported function is `operator`, and, in the record of an exported struct or enum and in its definition among the reachable types, whether it has an `equals` operator; the ABI hash and the structural hash of definitions MUST cover both. Editing an operator function's body MUST change neither.

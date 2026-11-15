@@ -1,0 +1,14 @@
+// Text sizes, after Compose's `TextUnit`.
+package prism.compose.ui
+
+// A font size in whole logical pixels; negative values are unspecified.
+public struct TextUnit : Copy { val value: Int }
+
+// The font size that is not given.
+public struct TextUnits : Copy { val Unspecified: TextUnit }
+
+// `TextUnit.Unspecified`.
+public val TextUnit: TextUnits = TextUnits(Unspecified = TextUnit(-1))
+
+// A font size of `n` logical pixels, as `14.sp`.
+public val Int.sp: TextUnit get() = TextUnit(this)

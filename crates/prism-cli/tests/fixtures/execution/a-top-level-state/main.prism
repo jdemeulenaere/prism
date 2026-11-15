@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 val Count: MutableState<Int> = mutableStateOf(1)

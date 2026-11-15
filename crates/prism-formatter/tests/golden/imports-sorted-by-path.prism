@@ -2,5 +2,5 @@ package app
 import widgets
 import /prism/core
 import /app/model
-import /prism/collections
+import /prism/collections/map
 fun main() {}

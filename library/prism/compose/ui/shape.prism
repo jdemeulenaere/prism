@@ -1,0 +1,9 @@
+// Shapes, after Compose's `Shape` and `RectangleShape`.
+package prism.compose.ui
+
+// A shape: a corner radius in logical pixels and a percentage of the smaller side; the larger
+// of the two is drawn.
+public struct Shape : Copy { val cornerRadius: Int, val cornerPercent: Int }
+
+// The shape without rounded corners.
+public val RectangleShape: Shape = Shape(0, 0)

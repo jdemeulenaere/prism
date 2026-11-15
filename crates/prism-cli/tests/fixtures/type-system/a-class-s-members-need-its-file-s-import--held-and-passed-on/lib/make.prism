@@ -1,0 +1,6 @@
+package lib
+
+import todo
+
+public fun make(): Todo = Todo(7)
+public fun show(t: Todo): Int = t.label()

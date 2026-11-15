@@ -1,0 +1,30 @@
+// The theme, after Material 3's `MaterialTheme`.
+package prism.compose.material3
+
+import /prism/compose/ui/color
+import /prism/compose/ui/text_style
+import /prism/compose/ui/text_unit
+import color_scheme
+import typography
+
+// What `MaterialTheme` holds: its colour scheme and its typography.
+public struct MaterialThemeValues : Copy {
+    val colorScheme: ColorScheme
+    val typography: Typography
+}
+
+// Material 3's baseline light theme, as `MaterialTheme.colorScheme.primary`.
+public val MaterialTheme: MaterialThemeValues = MaterialThemeValues(
+    colorScheme = ColorScheme(
+        primary = Color(0xFF6750A4),
+        onPrimary = Color(0xFFFFFFFF),
+        surface = Color(0xFFFEF7FF),
+        onSurface = Color(0xFF1D1B20),
+        onSurfaceVariant = Color(0xFF49454F),
+        outline = Color(0xFF79747E),
+    ),
+    typography = Typography(
+        bodyLarge = TextStyle(Color.Unspecified, 16.sp),
+        labelLarge = TextStyle(Color.Unspecified, 14.sp),
+    ),
+)

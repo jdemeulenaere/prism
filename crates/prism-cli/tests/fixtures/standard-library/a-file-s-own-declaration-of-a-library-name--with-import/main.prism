@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun listOf(n: Int): Int = n
 fun f(): Int = listOf(3)

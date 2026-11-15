@@ -4,8 +4,8 @@
 // events: events
 // entry: app/main.prism
 package app
-import /prism/compose/ui
-import /prism/compose/layout
+import /prism/compose/layout/column
+import /prism/compose/ui/run_app
 import /lib/label
 val Greeting: String = "hello"
 compose fun Screen() {

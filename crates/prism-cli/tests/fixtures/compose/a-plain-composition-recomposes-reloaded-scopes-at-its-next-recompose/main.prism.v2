@@ -1,4 +1,4 @@
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
 import /prism/core
 
 compose fun Show() { println("show 2") }

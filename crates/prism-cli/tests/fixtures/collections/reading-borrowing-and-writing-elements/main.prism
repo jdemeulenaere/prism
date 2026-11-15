@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 struct Todo { val title: String, var done: Bool }
 fun show(t: &Todo) {}

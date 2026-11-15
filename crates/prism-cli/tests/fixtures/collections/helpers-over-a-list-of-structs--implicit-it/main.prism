@@ -1,6 +1,8 @@
 // expect: ok
 // run: 0
-import /prism/collections
+import /prism/collections/count
+import /prism/collections/join_to_string
+import /prism/collections/list_of
 import /prism/core
 
 struct Todo { val title: String, var done: Bool }

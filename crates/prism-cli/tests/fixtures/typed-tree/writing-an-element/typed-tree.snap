@@ -4,7 +4,7 @@ fun main::f(i: Int): Unit @4:1
   local %1 xs: List<Int> (var)
   block: Unit @4:15
     let %1 xs @5:5
-      call kotlin/collections/Collections::listOf<Int>: List<Int> @5:14
+      call prism/collections/list_of::listOf<Int>: List<Int> @5:14
         argument elements: call builtin varargList<Int>: List<Int> @5:21
           argument e1: literal 1: Int @5:21
     assign @6:5

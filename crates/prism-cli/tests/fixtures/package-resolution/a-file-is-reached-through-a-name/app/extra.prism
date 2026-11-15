@@ -1,3 +1,0 @@
-package app
-
-package fun unused(): Int = "never checked"

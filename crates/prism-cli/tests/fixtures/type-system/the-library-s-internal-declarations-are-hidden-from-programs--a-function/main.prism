@@ -1,0 +1,7 @@
+// expect: E4007
+// run: 1
+import /prism/compose/ui/modifier
+
+fun f(): Modifier = Modifier.element(0)
+
+fun main() {}

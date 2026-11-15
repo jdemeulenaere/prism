@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+package a
+
+import /a/lib
+import /prism/core
+import lib
+
+fun main() {
+    println(helper(1))
+    println(P(2).twice())
+}

@@ -1,5 +1,3 @@
 // expect: E4029
 // library: lib
-import /prism/core
-
 fun main() {}

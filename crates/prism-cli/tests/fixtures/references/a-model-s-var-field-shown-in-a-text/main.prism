@@ -1,7 +1,7 @@
 // expect: E4037
 // run: 1
-import /prism/compose/material3
-import /prism/compose/runtime
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
 
 struct Profile {
     var name: String = "Ada"

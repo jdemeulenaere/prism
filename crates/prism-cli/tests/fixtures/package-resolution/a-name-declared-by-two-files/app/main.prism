@@ -1,4 +1,0 @@
-// expect: E1009
-package app
-
-fun main() {}

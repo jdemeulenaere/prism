@@ -1,5 +1,6 @@
 // expect: E5001
-import /prism/collections
+import /prism/collections/filter
+import /prism/collections/list_of
 import /prism/core
 
 fun f(): List<String> {

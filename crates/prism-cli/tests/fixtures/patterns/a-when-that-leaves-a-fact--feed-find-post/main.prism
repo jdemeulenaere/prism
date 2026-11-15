@@ -5,7 +5,7 @@
 // `firstOrNull` (`stdlib-core`):
 //     fun findPost(id: Int): Post? =
 //         (uiState.value as? FeedUiState.Success)?.posts?.firstOrNull { it.id == id }
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 struct Post { val id: Int, val title: String }

@@ -1,0 +1,3 @@
+error[E1002]: imported file not found
+   = note: cannot resolve import '/shop': target file 'shop.prism' does not exist
+   = help: Check spelling or verify target file exists at root.

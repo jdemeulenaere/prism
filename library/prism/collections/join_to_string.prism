@@ -1,0 +1,16 @@
+// `joinToString`: the texts of the elements, with a separator between them.
+package prism.collections
+
+// The texts `transform` gives for the elements, in order, with `separator` between them.
+public fun <T> List<T>.joinToString(separator: &String = ", ", transform: (&T) -> String): String {
+    var text = ""
+    var first = true
+    for (element in this) {
+        if (!first) {
+            text = text + separator
+        }
+        text = text + transform(element)
+        first = false
+    }
+    return text
+}

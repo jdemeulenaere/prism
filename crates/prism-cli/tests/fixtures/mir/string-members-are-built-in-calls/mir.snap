@@ -31,7 +31,7 @@ fun main::g(_1: &String): String @3:1
   bb1:
     storage_live _4 @3:29
     _4 = &_2 (receiver) @3:29
-    _0 = call kotlin/Primitives::Int.toString(move _4) -> bb2 @3:29
+    _0 = call prism/core/primitives::Int.toString(move _4) -> bb2 @3:29
   bb2:
     storage_dead _4 @3:29
     storage_dead _3 @3:29

@@ -1,7 +1,7 @@
 // expect: E5005
 // library: lib
 import /prism/test
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 import /prism/core
 
 fun consume(s: MutableState<Int>) {}

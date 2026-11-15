@@ -1,5 +1,0 @@
-error[E4001]: unresolved type 'Order'
-  --> app/main.prism:7:14
-    7 | fun total(o: Order): Int = o.price
-      |              ^
-   = help: 'Order' is declared in 'shop': add 'import shop.Order'

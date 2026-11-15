@@ -1,8 +1,5 @@
 // expect: ok
 import /a/b
-import a.b.*
-import a.b.C
-import a.b.C as D
 import b
 
-fun main(): Int = C() + D() + fromFile() + sibling() + other()
+fun main(): Int = fromFile() + sibling()

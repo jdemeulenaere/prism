@@ -1,6 +1,6 @@
 package run.compose
 
-import /prism/compose/runtime
+import /prism/compose/runtime/remember
 import /prism/core
 
 // A composable screen for the reference program of `prism run` (examples/run/main.prism).

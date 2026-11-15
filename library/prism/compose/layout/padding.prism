@@ -1,0 +1,17 @@
+// The padding modifier, after Compose's `Modifier.padding`.
+package prism.compose.layout
+
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+
+// This chain followed by padding around the rest of the chain: Compose's three `padding`
+// overloads in one, each side defaulting to its axis and each axis to `all`.
+public fun Modifier.padding(
+    all: Dp = 0.dp,
+    horizontal: Dp = all,
+    vertical: Dp = all,
+    start: Dp = horizontal,
+    top: Dp = vertical,
+    end: Dp = horizontal,
+    bottom: Dp = vertical,
+): Modifier = append(ModifierElement.Padding(start.value, top.value, end.value, bottom.value))

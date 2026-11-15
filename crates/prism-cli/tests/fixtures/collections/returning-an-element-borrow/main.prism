@@ -1,5 +1,5 @@
 // expect: E5008
-import /prism/collections
+import /prism/collections/list_of
 
 fun first(xs: &List<String>): &String = &xs[0]
 fun bad(): &Int {

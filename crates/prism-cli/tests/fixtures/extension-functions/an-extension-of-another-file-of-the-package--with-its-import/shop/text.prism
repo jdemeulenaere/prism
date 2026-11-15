@@ -1,0 +1,5 @@
+package shop
+
+import models
+
+package fun Order.label(): String = "order"

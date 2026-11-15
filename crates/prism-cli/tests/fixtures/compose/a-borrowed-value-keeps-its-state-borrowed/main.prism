@@ -1,7 +1,7 @@
 // expect: E5005
 // run: 1
-import /prism/collections
-import /prism/compose/runtime
+import /prism/collections/list_of
+import /prism/compose/runtime/state
 import /prism/core
 
 fun take(s: MutableState<List<Int>>) {}

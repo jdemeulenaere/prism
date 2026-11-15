@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const SKIPPED_SAMPLES: &[(&str, &str)] = &[
     (
         "calc.kt",
-        "dotted imports (packages-and-imports), then classes",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     (
         "calc.prism",
@@ -32,12 +32,12 @@ const SKIPPED_SAMPLES: &[(&str, &str)] = &[
     ),
     (
         "chat.kt",
-        "dotted imports (packages-and-imports), then classes",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     ("chat.prism", "`data class` (data-enum-sealed)"),
     (
         "counter.kt",
-        "dotted imports (packages-and-imports), then `by`",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     (
         "counter.prism",
@@ -45,17 +45,17 @@ const SKIPPED_SAMPLES: &[(&str, &str)] = &[
     ),
     (
         "feed.kt",
-        "dotted imports (packages-and-imports), then classes",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     ("feed.prism", "`data class` (data-enum-sealed)"),
     (
         "settings.kt",
-        "dotted imports (packages-and-imports), then classes",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     ("settings.prism", "`data class` (data-enum-sealed)"),
     (
         "todo.kt",
-        "dotted imports (packages-and-imports), then classes",
+        "Kotlin's imports, which name declarations where a Prism import names a file (D-013)",
     ),
     ("todo.prism", "`class` (classes)"),
 ];

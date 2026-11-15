@@ -1,5 +1,4 @@
 // expect: E4002 E4004
-import /prism/collections
 import /prism/core
 
 enum Shade { Light, Dark }

@@ -4,10 +4,16 @@
 // Prism's imports.
 package samples.counter
 
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
-import /prism/compose/ui
+import /prism/compose/layout/arrangement
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/layout/row
+import /prism/compose/material3/button
+import /prism/compose/material3/material_theme
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
 
 // Stateful: owns the count.
 compose fun CounterScreen() {

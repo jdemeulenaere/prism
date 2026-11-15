@@ -107,17 +107,13 @@ pub struct Parser {
     split_log: Vec<(usize, Token)>,
     /// Every annotation taken so far, in source order ([`SourceFile::annotation_uses`]).
     annotation_uses: Vec<AnnotationUse>,
-    /// Whether to collect [`Self::mentions`] when the header has been read.
-    collect_mentions: bool,
-    /// The names the file's declarations mention, when collected.
-    mentions: Vec<String>,
 }
 
 /// A file's header ([`Parser::parse_header`]).
-pub(crate) struct FileHeader {
-    pub(crate) annotations: Vec<Annotation>,
-    pub(crate) package: Option<PackageDecl>,
-    pub(crate) imports: Vec<ImportDecl>,
+struct FileHeader {
+    annotations: Vec<Annotation>,
+    package: Option<PackageDecl>,
+    imports: Vec<ImportDecl>,
 }
 
 impl Parser {
@@ -139,8 +135,6 @@ impl Parser {
             speculating: false,
             split_log: Vec::new(),
             annotation_uses: Vec::new(),
-            collect_mentions: false,
-            mentions: Vec::new(),
         }
     }
 
@@ -308,17 +302,6 @@ impl Parser {
             .map_err(|err| self.surface_lexer_error(err))
     }
 
-    /// [`Self::parse_source_file`], also giving the names the file's declarations mention
-    /// ([`crate::outline::mentions_of`]), read from the tokens after the header before they
-    /// are parsed.
-    pub fn parse_source_file_with_mentions(
-        &mut self,
-    ) -> Result<(SourceFile, Vec<String>), ParseError> {
-        self.collect_mentions = true;
-        let file = self.parse_source_file()?;
-        Ok((file, std::mem::take(&mut self.mentions)))
-    }
-
     /// The parser never consumes a lexer `Error` token, so a syntax error
     /// raised while one is current is caused by it: report the lexer's own
     /// message and span instead of "unexpected token '<Error: ...>'".
@@ -331,10 +314,9 @@ impl Parser {
         }
     }
 
-    /// The file's header, read the same way for a parse and for an outline (D4 of
-    /// `packages-and-imports`): its `@file:` annotations, its package declaration and its
-    /// imports. The cursor is left at the first declaration.
-    pub(crate) fn parse_header(&mut self) -> Result<FileHeader, ParseError> {
+    /// The file's header: its `@file:` annotations, its package declaration and its imports.
+    /// The cursor is left at the first declaration.
+    fn parse_header(&mut self) -> Result<FileHeader, ParseError> {
         // 0. The file's annotations, `@file:Name(...)`, before everything else.
         let mut annotations = Vec::new();
         while matches!(self.peek_kind(), TokenKind::Annotation { target: Some(target), .. } if target == FILE_TARGET)
@@ -360,20 +342,6 @@ impl Parser {
         })
     }
 
-    /// The tokens from the cursor on, the closing `Eof` included.
-    pub(crate) fn remaining_tokens(&self) -> &[Token] {
-        &self.tokens[self.cursor.min(self.tokens.len() - 1)..]
-    }
-
-    /// [`Self::surface_lexer_error`] for the outline, whose scan stops at the token it cannot
-    /// place.
-    pub(crate) fn surface_lexer_error_at(token: &Token, err: ParseError) -> ParseError {
-        match &token.kind {
-            TokenKind::Error(message) => ParseError::new(message.clone(), token.span),
-            _ => err,
-        }
-    }
-
     fn parse_source_file_inner(&mut self) -> Result<SourceFile, ParseError> {
         let start_span = self.peek().span;
         let mut declarations = Vec::new();
@@ -383,9 +351,6 @@ impl Parser {
             package,
             imports,
         } = self.parse_header()?;
-        if self.collect_mentions {
-            self.mentions = crate::outline::mentions_of(self.remaining_tokens());
-        }
 
         // 3. Parse declarations until EOF
         while !self.is_eof() {
@@ -432,104 +397,93 @@ impl Parser {
         })
     }
 
-    /// An import (D2 of `packages-and-imports`), its form told from its shape: a leading `/`
-    /// is a root-anchored import of segments separated by `/`; one segment alone is a sibling
-    /// import; two or more segments separated by dots are a package import, which may end in
-    /// `.*` or be followed by `as` and a name. `as` is a word of the language only there.
     fn parse_import_decl(&mut self) -> Result<ImportDecl, ParseError> {
         let start_span = self.expect(TokenKind::Import)?.span;
+        let mut is_root = false;
         let mut path = Vec::new();
 
-        // A leading slash anchors the import to the root: `import /core/fmt`.
-        let is_root = self.peek_kind() == &TokenKind::Slash;
-        if is_root {
+        // Check if leading slash for root-anchored import: import /core/fmt
+        if self.peek_kind() == &TokenKind::Slash {
             self.bump(); // '/'
+            is_root = true;
         }
 
         self.reject_relative_import_segment()?;
+        self.reject_star_import()?;
         let (first, mut end_span) = self.expect_ident()?;
         path.push(first);
 
-        let mut kind = if is_root {
-            ImportKind::Root
-        } else {
-            ImportKind::Sibling
-        };
-        loop {
-            match self.peek_kind() {
-                TokenKind::Slash if is_root => {
-                    self.bump();
-                    self.reject_relative_import_segment()?;
-                    let (part, span) = self.expect_ident()?;
-                    path.push(part);
-                    end_span = span;
-                }
-                TokenKind::Dot if !is_root => {
-                    self.bump();
-                    if self.peek_kind() == &TokenKind::Star {
-                        end_span = self.bump().span;
-                        kind = ImportKind::Star;
-                        break;
-                    }
-                    self.reject_relative_import_segment()?;
-                    let (part, span) = self.expect_ident()?;
-                    path.push(part);
-                    end_span = span;
-                    kind = ImportKind::Package { alias: None };
-                }
-                TokenKind::Slash | TokenKind::Dot => {
-                    return Err(ParseError::new(
-                        "An import is a package import with dots ('import a.b.C'), or a root-anchored import with slashes ('import /a/b'); the two separators are not mixed",
-                        self.peek().span,
-                    ));
-                }
-                // `import a..b`: the lexer reads `..` as one token right after a segment.
-                TokenKind::DotDot => self.reject_relative_import_segment()?,
-                _ => break,
+        // A root-anchored import is names separated by slashes (`/core/fmt`), and a sibling
+        // import is one name (`doo`). A dot, or a slash in a sibling import, is where the
+        // import stops naming a file: the rest is read for the message alone.
+        let mut misplaced: Option<Span> = None;
+        while self.peek_kind() == &TokenKind::Slash || self.peek_kind() == &TokenKind::Dot {
+            if misplaced.is_none() && (!is_root || self.peek_kind() == &TokenKind::Dot) {
+                misplaced = Some(self.peek().span);
             }
+            self.bump();
+            self.reject_relative_import_segment()?;
+            self.reject_star_import()?;
+            let (part, s) = self.expect_ident()?;
+            path.push(part);
+            end_span = s;
         }
-        match self.peek_kind() {
-            // `import a.b.*.c`, `import a.b.* as c`: nothing follows the star on its line.
-            TokenKind::Dot | TokenKind::Slash | TokenKind::Star if kind == ImportKind::Star => {
-                return Err(ParseError::new(
-                    "A star import ends at its '*', as in 'import a.b.*'",
-                    self.peek().span,
-                ));
-            }
-            TokenKind::Star => {
-                return Err(ParseError::new(
-                    "A star import names a package and ends in '.*', as in 'import a.b.*'",
-                    self.peek().span,
-                ));
-            }
-            TokenKind::Ident(word) if word == "as" && !self.peek().is_preceded_by_newline => {
-                let as_span = self.bump().span;
-                if !matches!(kind, ImportKind::Package { .. }) {
-                    return Err(ParseError::new(
-                        "Only a package import of one name takes an alias, as in 'import a.b.C as D'",
-                        as_span,
-                    ));
-                }
-                if self.peek().is_preceded_by_newline
-                    || !matches!(self.peek_kind(), TokenKind::Ident(_))
-                {
-                    return Err(ParseError::new(
-                        "Expected a name after 'as', as in 'import a.b.C as D'",
-                        as_span,
-                    ));
-                }
-                let (alias, span) = self.expect_ident()?;
-                end_span = span;
-                kind = ImportKind::Package { alias: Some(alias) };
-            }
-            _ => {}
+        if self.peek_kind() == &TokenKind::DotDot {
+            // `import a..b`: the lexer reads `..` as one token right after a segment.
+            self.reject_relative_import_segment()?;
+        }
+        // `import a.b.C as D`: an import names a file, whose declarations keep their names.
+        // `as` is a name everywhere else, so only the one on the import's own line counts.
+        if matches!(self.peek_kind(), TokenKind::Ident(word) if word == "as")
+            && self.peek().span.line == end_span.line
+        {
+            return Err(ParseError::new(
+                "an import takes no alias: it names a file, whose declarations are used under their own names",
+                self.peek().span,
+            ));
+        }
+        if let Some(span) = misplaced {
+            return Err(ParseError::new(Self::dotted_import_message(&path), span));
         }
 
         Ok(ImportDecl {
-            kind,
+            is_root,
             path,
             span: start_span.merge(end_span),
         })
+    }
+
+    /// The message of an import whose path is not a file's (`import shop.models.Order`, as a
+    /// Kotlin file writes it, or `import shop/models`): what names a file. A last segment that
+    /// starts with a capital is a declaration by Kotlin's convention, so the file is what
+    /// comes before it.
+    fn dotted_import_message(path: &[String]) -> String {
+        let names_declaration = path
+            .last()
+            .and_then(|name| name.chars().next())
+            .is_some_and(char::is_uppercase);
+        let file = match names_declaration && path.len() > 1 {
+            true => &path[..path.len() - 1],
+            false => path,
+        };
+        format!(
+            "an import names a file, not a declaration or a package: write 'import /{}' for the file '{}.prism' under the workspace root, or 'import {}' for a file beside this one",
+            file.join("/"),
+            file.join("/"),
+            file.last().map(String::as_str).unwrap_or_default()
+        )
+    }
+
+    /// Rejects a `*` where an import path segment is expected (`import a.b.*`): an import names
+    /// one file, never the files of a directory or the declarations of a package.
+    fn reject_star_import(&self) -> Result<(), ParseError> {
+        if self.peek_kind() != &TokenKind::Star {
+            return Ok(());
+        }
+        Err(ParseError::new(
+            "an import names one file: there is no star import; import each file, as in 'import /core/fmt'",
+            self.peek().span,
+        ))
     }
 
     /// Rejects a `.` or `..` segment where an import path segment is expected. Import paths

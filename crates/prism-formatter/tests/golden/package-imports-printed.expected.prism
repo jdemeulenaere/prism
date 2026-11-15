@@ -1,6 +1,0 @@
-package app
-
-import a.b.*
-import a.b.C as D
-
-fun main() {}

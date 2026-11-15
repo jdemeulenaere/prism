@@ -1,6 +1,6 @@
 // expect: ok
 // run: 0
-import /prism/compose/ui
+import /prism/compose/ui/text_unit
 import /prism/core
 
 val Int.dp: Int get() = this * 2

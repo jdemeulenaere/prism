@@ -4,15 +4,14 @@
 //! then the import layer) to typed-tree nodes; written types are lowered by binding each name
 //! they mention; the members of the built-in types come from the file's imports, then from
 //! the member modules. This module also reports the names a file may not use: hidden
-//! (`E4007`), given by several files of one level (`E4012`) or known to the file but not in
-//! its scope (`E4001`, with help naming the import); and it binds the locals of the body being
-//! checked.
+//! (`E4007`), exported by several imports (`E4012`) or defined in a module the file does not
+//! import (`E4014`), with their help; and it binds the locals of the body being checked.
 
 use super::extensions::{Extension, ExtensionLookup, ReceiverKey};
 use super::ownership::{peel_indirection, peel_references, HEAP, RC};
 use super::{TypeChecker, IMPLICIT_PARAMETER, LIST, THIS};
 use crate::error::{MissingImplicitParameter, TypeError};
-use crate::scope::{Mutability, Symbol, SymbolKind};
+use crate::scope::{is_type_symbol, ImportLookup, Mutability, Symbol, SymbolKind};
 use crate::types::{NominalId, Type, TypeParameter, BUILTIN_MODULE};
 use prism_abi::AbiType;
 use prism_ast::expr::{Expr, ExprKind};
@@ -22,9 +21,8 @@ use prism_typed_tree::{
 };
 
 impl TypeChecker {
-    /// The member named `name` of the type constructor of `receiver`: an intrinsic extension
-    /// the file declares or was given, or an extension of a member file on a built-in type
-    /// (D13 of `packages-and-imports`).
+    /// The intrinsic member named `name` of the type constructor of `receiver`, declared or
+    /// imported by the file, else of the member modules (D2 of `explicit-library`).
     pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
         // A member function or a written accessor of a class, when it is visible here (D9
         // and D14 of `classes`).
@@ -32,7 +30,9 @@ impl TypeChecker {
             return self.class_member_extension(id, name);
         }
         let key = (ReceiverKey::of(receiver), name.to_string());
-        self.members.get(&key)
+        self.members
+            .get(&key)
+            .or_else(|| self.member_scope.as_ref()?.member(&key))
     }
 
     /// Whether `receiver` has a member property named `name` (`length` of `String`, `size`
@@ -67,10 +67,8 @@ impl TypeChecker {
         let ExprKind::Ident(name) = &callee.kind else {
             return None;
         };
-        // The symbol's own name: an aliased import gives it another one here.
-        let symbol = self.env.lookup(name)?;
-        match &symbol.kind {
-            SymbolKind::Function { module, .. } => self.intrinsic_function(module, &symbol.name),
+        match &self.env.lookup(name)?.kind {
+            SymbolKind::Function { module, .. } => self.intrinsic_function(module, name),
             _ => None,
         }
     }
@@ -96,10 +94,10 @@ impl TypeChecker {
                 None => sym.ty(),
             });
         }
-        match self.env.ambiguous_type(name) {
-            Some(_) => Some(Type::Error),
+        match self.env.lookup_import(name, is_type_symbol) {
+            ImportLookup::Ambiguous(_) => Some(Type::Error),
             _ if name == "Range" => Some(Type::plain_struct(NominalId::builtin_range())),
-            // Reported as `E4001` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
+            // Reported as `E4014` by `check_annotation_names`; `Error` avoids a follow-on `E4006`.
             _ if self.unimported_type_named(name).is_some() => Some(Type::Error),
             _ => None,
         }
@@ -297,14 +295,29 @@ impl TypeChecker {
             Err(TypeError::UnresolvedSymbol { .. })
                 if self.unimported_type_named(name).is_some() =>
             {
-                // The name is a type the file knows through a signature or a definition, but
-                // that is not in its scope: to construct it or name its variants, the file
-                // imports it, like any name (D7 of `packages-and-imports`).
+                // The name is a type that reached this file through an import's signature: to
+                // construct it or name its variants, the file must import its module.
                 let id = self.unimported_type_named(name).expect("checked above");
-                self.errors.push(TypeError::UnresolvedSymbol {
-                    name: name.to_string(),
+                self.errors.push(TypeError::MemberOfUnimportedType {
+                    type_name: id.name,
+                    module: id.module,
                     span,
-                    import_suggestions: self.import_of(&id).into_iter().collect(),
+                });
+                None
+            }
+            // The name may be an extension of the implicit receiver that a file not imported
+            // declares: the error carries the receiver for the help of its import.
+            Err(TypeError::UnresolvedSymbol {
+                name,
+                span,
+                import_suggestions,
+                ..
+            }) => {
+                self.errors.push(TypeError::UnresolvedSymbol {
+                    name,
+                    span,
+                    import_suggestions,
+                    receiver: self.implicit_receiver_type(),
                 });
                 None
             }
@@ -315,8 +328,8 @@ impl TypeChecker {
         }
     }
 
-    /// Records every struct and enum `ty` names, so the help of an `E4001` can name the import
-    /// of a type that reached this file through a signature.
+    /// Records every struct and enum `ty` names, so `E4014` can name types that reached this
+    /// file through an import's signature.
     pub(super) fn record_nominals(&mut self, ty: &AbiType) {
         match ty {
             AbiType::Nominal {
@@ -365,7 +378,9 @@ impl TypeChecker {
     /// Computed on error paths only.
     pub(super) fn unimported_module_help(&self, ty: &Type) -> Option<String> {
         match peel_indirection(ty) {
-            Type::Struct { id, .. } | Type::Enum { id, .. } if self.is_unimported(id) => {
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. }
+                if self.is_unimported(id) =>
+            {
                 Some(format!(
                     "'{}' is defined in module '{}', which this file does not import: add 'import /{}'",
                     id.name, id.module, id.module
@@ -375,15 +390,14 @@ impl TypeChecker {
         }
     }
 
-    /// The single type named `name` that this file knows, through a signature or a definition
-    /// of the ABIs it was given, but that its scope does not give: a type of another file. The
-    /// callers have looked the name up in the scope first.
+    /// The single type named `name` that reached this file through an import's signature but is
+    /// defined in a module the file does not import.
     pub(super) fn unimported_type_named(&self, name: &str) -> Option<NominalId> {
         let ids: Vec<&NominalId> = self
             .seen_nominals
             .get(name)?
             .iter()
-            .filter(|id| id.module != self.module_path && id.module != BUILTIN_MODULE)
+            .filter(|id| self.is_unimported(id))
             .collect();
         match ids.as_slice() {
             [id] => Some((*id).clone()),
@@ -391,18 +405,22 @@ impl TypeChecker {
         }
     }
 
-    /// The import that brings the type `id` into scope, for the help of a use of its name
-    /// (D15 and D17 of `packages-and-imports`): a package import of the name, or, for a type
-    /// of a file of the root package, a root-anchored import of its file. `None` for a type
-    /// the file may not use, which an import would not make usable.
-    fn import_of(&self, id: &NominalId) -> Option<String> {
-        if !self.exported_nominals.contains(id) {
-            return None;
+    /// Reports `E4014` and returns `true` if `ty` is a struct, enum or class whose defining
+    /// module is not a direct import, so its members cannot be used.
+    pub(super) fn reject_unimported_members(&mut self, ty: &Type, span: Span) -> bool {
+        match ty {
+            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. }
+                if self.is_unimported(id) =>
+            {
+                self.errors.push(TypeError::MemberOfUnimportedType {
+                    type_name: id.name.clone(),
+                    module: id.module.clone(),
+                    span,
+                });
+                true
+            }
+            _ => false,
         }
-        Some(match id.module.rsplit_once('/') {
-            Some((directory, _)) => format!("{}.{}", directory.replace('/', "."), id.name),
-            None => format!("/{}", id.module),
-        })
     }
 
     /// Whether the module `module` is of this file's origin: the workspace, or the bundled
@@ -463,8 +481,8 @@ impl TypeChecker {
 
     /// Reports the errors of an annotation, which [`Self::lower_type`] lowers silently: `E4012`
     /// for every nominal type name that several imports export, `E4007` for every one that has
-    /// `package` visibility in another package, `E4001` for one the file knows but does not
-    /// have in scope, `E4020` for a generic type, `Heap` or type parameter written with the wrong number
+    /// `package` visibility in another package, `E4014` for one only an import's signature
+    /// names, `E4020` for a generic type, `Heap` or type parameter written with the wrong number
     /// of type arguments, and `E4022` for a type argument holding a borrow (D7 of `generics`).
     /// A name nothing declares is recorded in [`Self::unknown_type_names`].
     pub(super) fn check_annotation_names(&mut self, ast_ty: &prism_ast::types::Type) {
@@ -484,20 +502,22 @@ impl TypeChecker {
                 } else {
                     if let Some(sym) = self.env.lookup_type(name).cloned() {
                         self.check_visibility(&sym, ast_ty.span);
-                    } else if let Some(modules) = self.env.ambiguous_type(name) {
+                    } else if let ImportLookup::Ambiguous(modules) =
+                        self.env.lookup_import(name, is_type_symbol)
+                    {
                         self.errors.push(TypeError::AmbiguousImport {
                             name: name.clone(),
                             modules,
                             span: ast_ty.span,
                         });
                     } else if let Some(id) = self.unimported_type_named(name) {
-                        // The name is a type this file knows but does not have in scope:
-                        // naming it needs it imported, like any name (D7 of
-                        // `packages-and-imports`).
-                        self.errors.push(TypeError::UnresolvedTypeName {
-                            name: name.clone(),
+                        // The name is a type this file only knows through an import's
+                        // signature: naming it requires importing its module, like using its
+                        // members.
+                        self.errors.push(TypeError::MemberOfUnimportedType {
+                            type_name: id.name,
+                            module: id.module,
                             span: ast_ty.span,
-                            import_suggestions: self.import_of(&id).into_iter().collect(),
                         });
                     } else if self.bind_type_name(name).is_none() {
                         // Neither built in, declared, imported nor seen in an import's
@@ -614,12 +634,7 @@ impl TypeChecker {
             {
                 self.overloaded_value_node(name, None, span)
             }
-            // The node names the declaration, which an aliased import (`import a.b.C as D`)
-            // gives another name in this file.
-            Some(sym) => {
-                let declared = sym.name.clone();
-                self.symbol_node(&sym, &declared, span)
-            }
+            Some(sym) => self.symbol_node(&sym, name, span),
             None => self.error_node(Vec::new(), span),
         }
     }
@@ -783,7 +798,7 @@ impl TypeChecker {
         // property of a receiver reads like a field (D6 of `core-library-in-prism`). A name
         // that no field, member or extension has is looked for on none: the usual case of a
         // name nested in receivers costs one probe.
-        if !self.receiver_names.contains(name.as_str()) {
+        if !self.is_receiver_name(name) {
             return None;
         }
         self.receiver_types()
@@ -822,7 +837,7 @@ impl TypeChecker {
         // first enclosing receiver that has the name is the one called (D10 of `classes`).
         // A name that no member and no extension has is a call of none: the usual case of
         // a call nested in receivers (`Column { Row { Text("...") } }`) costs one probe.
-        if !self.receiver_names.contains(name.as_str()) {
+        if !self.is_receiver_name(name) {
             return None;
         }
         self.receiver_types()

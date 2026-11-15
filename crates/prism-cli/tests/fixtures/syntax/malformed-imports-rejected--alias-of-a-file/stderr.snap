@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:3:13
+    3 | import /a/b as c
+      |             ^
+   = note: an import takes no alias: it names a file, whose declarations are used under their own names

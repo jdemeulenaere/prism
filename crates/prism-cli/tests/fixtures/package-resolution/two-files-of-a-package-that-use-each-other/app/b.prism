@@ -1,3 +1,0 @@
-package app
-
-package fun pong(n: Int): Int = ping(n)

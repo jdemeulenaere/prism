@@ -1,4 +1,4 @@
 // expect: ok
-import /prism/compose/ui
+import /prism/compose/ui/dp
 
 fun f(n: Int): Dp = n.dp

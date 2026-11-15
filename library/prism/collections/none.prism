@@ -1,0 +1,12 @@
+// `none`: whether no element of a list satisfies a predicate.
+package prism.collections
+
+// Whether no element satisfies `predicate`, calling it in order until one does.
+public fun <T> List<T>.none(predicate: (&T) -> Bool): Bool {
+    for (element in this) {
+        if (predicate(element)) {
+            return false
+        }
+    }
+    return true
+}

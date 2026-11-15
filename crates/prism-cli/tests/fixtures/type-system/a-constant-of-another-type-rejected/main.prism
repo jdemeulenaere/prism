@@ -1,6 +1,6 @@
 // expect: E4038
 // run: 1
-import /prism/collections
+import /prism/collections/list_of
 
 struct P : Copy { val x: Int }
 

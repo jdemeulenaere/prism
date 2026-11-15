@@ -3,7 +3,7 @@
 // The nullable handling of chat.kt (docs/design/studies/user-code-samples), in its summary:
 //     val latest = viewModel.messages.lastOrNull()
 //     if (latest != null) { Text("Last message at ${formatTime(latest.sentAt)}") }
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 struct Message { val author: String, val text: String, val sentAt: Int }

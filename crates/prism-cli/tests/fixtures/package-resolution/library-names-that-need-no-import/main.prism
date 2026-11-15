@@ -1,5 +1,0 @@
-// expect: ok
-// run: 0
-fun main() {
-    println(listOf(1, 2).map { x -> x + 1 }.size)
-}

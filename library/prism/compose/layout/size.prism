@@ -1,0 +1,39 @@
+// The size modifiers, after Compose's `Modifier.size`, `width`, `height`, `defaultMinSize` and
+// the `fillMax` modifiers.
+package prism.compose.layout
+
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+
+// This chain followed by an exact width for the rest of the chain.
+public fun Modifier.width(width: Dp): Modifier = append(ModifierElement.Size(width.value, -1))
+
+// This chain followed by an exact height for the rest of the chain.
+public fun Modifier.height(height: Dp): Modifier = append(ModifierElement.Size(-1, height.value))
+
+// This chain followed by an exact size for the rest of the chain.
+public fun Modifier.size(width: Dp, height: Dp = width): Modifier = append(
+    ModifierElement.Size(width.value, height.value),
+)
+
+// This chain followed by minimum sizes for the rest of the chain, on each axis whose minimum is
+// otherwise 0.
+public fun Modifier.defaultMinSize(
+    minWidth: Dp = Dp.Unspecified,
+    minHeight: Dp = Dp.Unspecified,
+): Modifier = append(ModifierElement.DefaultMinSize(minWidth.value, minHeight.value))
+
+// This chain followed by `fraction` of the maximum width the constraints allow.
+public fun Modifier.fillMaxWidth(fraction: Double = 1.0): Modifier = append(
+    ModifierElement.FillMax(true, false, fraction),
+)
+
+// This chain followed by `fraction` of the maximum height the constraints allow.
+public fun Modifier.fillMaxHeight(fraction: Double = 1.0): Modifier = append(
+    ModifierElement.FillMax(false, true, fraction),
+)
+
+// This chain followed by `fraction` of the maximum size the constraints allow.
+public fun Modifier.fillMaxSize(fraction: Double = 1.0): Modifier = append(
+    ModifierElement.FillMax(true, true, fraction),
+)

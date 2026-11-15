@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 
 struct Model { val count: Int = 0, var title: String = "untitled" }
 

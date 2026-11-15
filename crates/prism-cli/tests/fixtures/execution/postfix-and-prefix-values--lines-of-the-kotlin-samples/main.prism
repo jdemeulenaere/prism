@@ -2,7 +2,7 @@
 // run: 0
 // The lines marked with a file's name are taken unchanged from that file of
 // docs/design/studies/user-code-samples/.
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 struct TodoItem(val id: Int, val title: String)

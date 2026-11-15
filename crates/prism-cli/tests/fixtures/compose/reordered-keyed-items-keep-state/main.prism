@@ -1,6 +1,8 @@
 // expect: ok
 // run: 0
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/key
+import /prism/compose/runtime/remember
 import /prism/core
 
 compose fun Row(id: Int) { val v = remember { println("computed $id"); id * 10 }; println("row $id $v") }

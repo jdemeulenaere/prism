@@ -1,0 +1,6 @@
+error[E4006]: unknown field 'padding' on type 'Modifier'
+  --> main.prism:6:21
+    6 | fun f(): Modifier = Modifier.padding(4.dp)
+      |                     ^
+   = help: no field or extension function 'padding' is declared on 'Modifier' in this file or exported by its imports
+   = help: 'padding' is declared by the library module '/prism/compose/layout/padding': add 'import /prism/compose/layout/padding'

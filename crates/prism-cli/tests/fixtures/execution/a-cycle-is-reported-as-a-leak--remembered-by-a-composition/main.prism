@@ -1,6 +1,8 @@
 // expect: ok
 // run: 102
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
 import /prism/core
 
 // A composable remembers an object that is on a cycle. Disposing the composition releases its

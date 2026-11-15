@@ -1,0 +1,12 @@
+// The offset modifier, after Compose's `Modifier.offset`.
+package prism.compose.layout
+
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+
+// This chain followed by the rest of the chain placed `x` to the right and `y` down, without
+// changing the node's size or its place in its parent: the elements after it, the content and
+// the children are drawn and hit there. Compose's `offset`.
+public fun Modifier.offset(x: Dp = 0.dp, y: Dp = 0.dp): Modifier = append(
+    ModifierElement.Offset(x.value, y.value),
+)

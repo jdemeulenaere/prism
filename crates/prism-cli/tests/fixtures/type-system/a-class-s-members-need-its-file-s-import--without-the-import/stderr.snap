@@ -1,0 +1,20 @@
+error[E4014]: 'Todo' is defined in module 'lib/todo', which this file does not import; add 'import /lib/todo' to use the members of 'Todo'
+  --> app/main.prism:12:13
+   12 |     println(t.id)
+      |             ^
+   = help: add 'import /lib/todo' to this file
+error[E4014]: 'Todo' is defined in module 'lib/todo', which this file does not import; add 'import /lib/todo' to use the members of 'Todo'
+  --> app/main.prism:13:13
+   13 |     println(t.label())
+      |             ^
+   = help: add 'import /lib/todo' to this file
+error[E4014]: 'Todo' is defined in module 'lib/todo', which this file does not import; add 'import /lib/todo' to use the members of 'Todo'
+  --> app/main.prism:14:5
+   14 |     t.done = true
+      |     ^
+   = help: add 'import /lib/todo' to this file
+error[E4014]: 'Todo' is defined in module 'lib/todo', which this file does not import; add 'import /lib/todo' to use the members of 'Todo'
+  --> app/main.prism:15:13
+   15 |     val u = Todo(1)
+      |             ^
+   = help: add 'import /lib/todo' to this file

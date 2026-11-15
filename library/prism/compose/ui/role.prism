@@ -1,0 +1,30 @@
+// Semantic roles, after Compose's `Role`.
+package prism.compose.ui
+
+// The semantics role of a clickable or toggleable element, by its code.
+public struct Role : Copy { val code: Int }
+
+// Jetpack Compose's semantics roles.
+public struct Roles : Copy {
+    val Button: Role
+    val Checkbox: Role
+    val Switch: Role
+    val RadioButton: Role
+    val Tab: Role
+    val Image: Role
+    val DropdownList: Role
+}
+
+// The roles, as `Role.Button`.
+public val Role: Roles = Roles(
+    Button = Role(1),
+    Checkbox = Role(2),
+    Switch = Role(3),
+    RadioButton = Role(4),
+    Tab = Role(5),
+    Image = Role(6),
+    DropdownList = Role(7),
+)
+
+// The code of a role, 0 for none.
+internal fun roleCode(role: Role?): Int = role?.code ?: 0

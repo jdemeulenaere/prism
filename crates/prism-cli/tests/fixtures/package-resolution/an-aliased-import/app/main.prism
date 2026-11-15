@@ -1,6 +1,0 @@
-// expect: E4001
-package app
-
-import lib.shout as yell
-
-fun f(): String = yell("a") + shout("a")

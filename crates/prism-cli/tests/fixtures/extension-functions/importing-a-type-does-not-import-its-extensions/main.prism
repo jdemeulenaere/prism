@@ -1,0 +1,8 @@
+// expect: E4006
+// run: 1
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+
+fun f(): Modifier = Modifier.padding(4.dp)
+
+fun main() {}

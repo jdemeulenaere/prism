@@ -1,0 +1,31 @@
+// Text fields, after Material 3's `TextField`.
+package prism.compose.material3
+
+import /prism/compose/foundation/basic_text_field
+import /prism/compose/layout/padding
+import /prism/compose/layout/size
+import /prism/compose/ui/color
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/text_style
+import color_scheme
+import material_theme
+import typography
+
+// A text field showing `value` in an outlined frame, at least 200 pixels wide, its text 8
+// pixels inside the frame.
+public compose fun TextField(
+    value: &String,
+    onValueChange: &(String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Bool = true,
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+) {
+    val unfocused = if (enabled) MaterialTheme.colorScheme.outline else Color(0x1F1D1B20)
+    val focused = if (enabled) MaterialTheme.colorScheme.primary else Color(0x1F1D1B20)
+    val framed = modifier
+        .defaultMinSize(minWidth = 200.dp)
+        .textFieldFrame(unfocused, focused)
+        .padding(8.dp)
+    BasicTextField(value, onValueChange, framed, enabled, textStyle)
+}

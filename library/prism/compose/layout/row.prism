@@ -1,0 +1,47 @@
+// A layout that places its children one after the other, after Compose's `Row`.
+package prism.compose.layout
+
+import /prism/compose/ui/alignment
+import /prism/compose/ui/modifier
+import /prism/compose/ui/node
+import arrangement
+import row_column
+
+// The receiver of a row's content, which gives it `Modifier.weight` and `Modifier.align`.
+public struct RowScope : Copy {}
+
+// In a row, a share by `weight` of the width the children without one leave, exactly with
+// `fill` and at most without it.
+context(scope: RowScope)
+public fun Modifier.weight(weight: Double, fill: Bool = true): Modifier = append(
+    ModifierElement.Weight(weight, fill),
+)
+
+// In a row, where this child goes vertically, instead of the row's alignment.
+context(scope: RowScope)
+public fun Modifier.align(alignment: Alignment): Modifier = append(ModifierElement.Align(alignment))
+
+// Places its children one after the other, by `horizontalArrangement`, each aligned by its
+// `align` or by the vertical part of `verticalAlignment`.
+public compose fun Row(
+    modifier: Modifier = Modifier,
+    horizontalArrangement: Arrangement = Arrangement.Start,
+    verticalAlignment: Alignment = Alignment.Top,
+    content: compose RowScope.() -> Unit,
+) {
+    LayoutNode(
+        rowKind,
+        { measurables, constraints -> measureLine(false, measurables, constraints) },
+        modifier,
+        { node ->
+            prism_ui_set_arrangement(
+                node.word,
+                horizontalArrangement.code,
+                horizontalArrangement.space,
+            )
+            prism_ui_set_alignment(node.word, verticalAlignment.code)
+        },
+    ) {
+        content(RowScope())
+    }
+}

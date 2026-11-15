@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun f(): String {
     var names = listOf("a", "b")

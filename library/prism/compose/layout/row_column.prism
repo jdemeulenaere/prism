@@ -1,0 +1,143 @@
+// The measurement of a row or a column, after Compose's `RowColumnMeasurePolicy`.
+package prism.compose.layout
+
+import /prism/collections/list
+import /prism/compose/ui/alignment
+import /prism/compose/ui/constraints
+import /prism/compose/ui/measurable
+import /prism/compose/ui/measure_scope
+import /prism/compose/ui/placeable
+import /prism/core/primitives
+import arrangement
+
+// The larger of `a` and `b`.
+private fun larger(a: Int, b: Int): Int = if (a > b) a else b
+
+// The constraints of a row's (`vertical` false) or column's child, main axis first.
+private fun oriented(
+    vertical: Bool,
+    mainMinimum: Int,
+    mainMaximum: Int,
+    crossMaximum: Int,
+): Constraints = if (vertical) {
+    Constraints(0, crossMaximum, mainMinimum, mainMaximum)
+} else {
+    Constraints(mainMinimum, mainMaximum, 0, crossMaximum)
+}
+
+// A column (`vertical`) or a row: unweighted children in order under what remains of the main
+// axis, then weighted children sharing what is left of a bounded main axis, then placement by
+// the arrangement and each child's alignment. Compose's `RowColumnMeasurePolicy`. Its loops call
+// the runtime's entry points directly and spell out the axis choices, since every call of a
+// helper is a call through the function table in Tier 1 code.
+internal fun MeasureScope.measureLine(
+    vertical: Bool,
+    measurables: &List<Measurable>,
+    constraints: Constraints,
+): MeasureResult {
+    val properties = prism_ui_line_properties(node)
+    val arrangement = properties.code
+    val alignment = properties.alignment
+    val spacing = if (arrangement == 8) properties.space else 0
+    val mainMaximum = if (vertical) constraints.maxHeight else constraints.maxWidth
+    val crossMaximum = if (vertical) constraints.maxWidth else constraints.maxHeight
+    val bounded = mainMaximum != Constraints.Infinity
+    val count = measurables.size
+    var measured = 0
+    var used = 0
+    var cross = 0
+    var totalWeight = 0.0
+    var weighted = 0
+    for (measurable in measurables) {
+        val weight = prism_ui_parent_data(measurable.node).weight
+        if (bounded && weight > 0.0) {
+            totalWeight += weight
+            weighted += 1
+        } else {
+            var remaining = Constraints.Infinity
+            if (bounded) {
+                remaining = mainMaximum - used - spacing * measured
+                if (remaining < 0) {
+                    remaining = 0
+                }
+            }
+            val placeable = prism_ui_measure(
+                measurable.node,
+                0,
+                oriented(vertical, 0, remaining, crossMaximum),
+            )
+            val main = if (vertical) placeable.height else placeable.width
+            val across = if (vertical) placeable.width else placeable.height
+            used += main
+            if (across > cross) {
+                cross = across
+            }
+            measured += 1
+        }
+    }
+    val gaps = spacing * larger(count - 1, 0)
+    if (weighted > 0) {
+        val remaining = larger(mainMaximum - used - gaps, 0)
+        var given = 0
+        var seen = 0
+        for (measurable in measurables) {
+            val data = prism_ui_parent_data(measurable.node)
+            if (data.weight > 0.0) {
+                seen += 1
+                val share = if (seen == weighted) {
+                    remaining - given
+                } else {
+                    (remaining.toDouble() * (data.weight / totalWeight)).toInt()
+                }
+                given += share
+                val mainMinimum = if (data.fill) share else 0
+                val placeable = prism_ui_measure(
+                    measurable.node,
+                    0,
+                    oriented(vertical, mainMinimum, share, crossMaximum),
+                )
+                val main = if (vertical) placeable.height else placeable.width
+                val across = if (vertical) placeable.width else placeable.height
+                used += main
+                if (across > cross) {
+                    cross = across
+                }
+            }
+        }
+    }
+    val content = used + gaps
+    val width = constraints.constrainWidth(if (vertical) cross else content)
+    val height = constraints.constrainHeight(if (vertical) content else cross)
+    val mainSize = if (vertical) height else width
+    val crossSize = if (vertical) width else height
+    val free = larger(mainSize - content, 0)
+    val start = arrangementStart(arrangement, free, count)
+    val gap = arrangementGap(arrangement, free, count)
+    return layout(width, height) {
+        var position = start
+        for (measurable in measurables) {
+            val child = measurable.node
+            val placeable = prism_ui_measured(child)
+            val code = if (placeable.alignment >= 0) placeable.alignment else alignment
+            if (vertical) {
+                val along = horizontalOffset(code, crossSize - placeable.width)
+                prism_ui_place(node, element, child, 0, along, position)
+                position += placeable.height + spacing + gap
+            } else {
+                val along = verticalOffset(code, crossSize - placeable.height)
+                prism_ui_place(node, element, child, 0, position, along)
+                position += placeable.width + spacing + gap
+            }
+        }
+    }
+}
+
+// A row's or column's arrangement, by its code and spacing, and its alignment's code.
+private struct LineProperties : Copy {
+    val code: Int
+    val space: Int
+    val alignment: Int
+}
+
+// A row's or column's arrangement and alignment, as its node holds them.
+private external fun prism_ui_line_properties(node: Int): LineProperties

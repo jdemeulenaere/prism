@@ -1,4 +1,4 @@
-error[E4010]: extension 'List<T>.isEmpty' can never be called: the member 'isEmpty' of 'List<T>' that '/kotlin/collections/List' declares always takes precedence
-  --> main.prism:3:1
-    3 | fun <T> List<T>.isEmpty(): Bool = true
+error[E4010]: extension 'List<T>.isEmpty' can never be called: the member 'isEmpty' of 'List<T>' that '/prism/collections/list' declares always takes precedence
+  --> main.prism:6:1
+    6 | fun <T> List<T>.isEmpty(): Bool = true
       | ^

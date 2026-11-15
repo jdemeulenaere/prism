@@ -16,7 +16,7 @@ use prism_typed_tree::BuiltinFunction;
 /// One intrinsic the compiler provides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Intrinsic {
-    /// The library file declaring it (`kotlin/io/Console`).
+    /// The library module declaring it (`prism/core`).
     pub module: &'static str,
     /// The receiver type constructor of an intrinsic extension (`Int`, `List`), `None` for a
     /// plain function.
@@ -30,19 +30,23 @@ pub struct Intrinsic {
     pub rule_typed: bool,
 }
 
-/// The member file of the number types, `Bool`, `Char` and `String`.
-const PRIMITIVES: &str = "kotlin/Primitives";
+/// The file of `print` and `println`.
+const CORE: &str = "prism/core";
+/// The member file of the number types, `Bool`, `Char`, `String` and `Any`.
+const PRIMITIVES: &str = "prism/core/primitives";
 /// The member file of `List<T>`.
-const LIST: &str = "kotlin/collections/List";
-const CONSOLE: &str = "kotlin/io/Console";
-const EQUALITY: &str = "prism/Equality";
+const LIST: &str = "prism/collections/list";
+const EQUALITY: &str = "prism/core/equality";
+const REMEMBER: &str = "prism/compose/runtime/remember";
+const KEY: &str = "prism/compose/runtime/key";
+const OBSERVER: &str = "prism/compose/runtime/observer";
+const CURRENT_COMPOSER: &str = "prism/compose/runtime/current_composer";
 
-/// The member files (D13 of `packages-and-imports`, D3 of `core-library-in-prism`): every
+/// The member modules (D3 of `core-library-in-prism`, D5 of `explicit-file-imports`): every
 /// extension one declares on a built-in type, intrinsic or written in Prism, is a member of
-/// that type. `prism_library::MEMBER_FILES` lists the same files, which `library_tests.rs`
+/// that type. `prism_library::MEMBER_MODULES` lists the same files, which `library_tests.rs`
 /// checks.
-pub const MEMBER_FILES: &[&str] = &[PRIMITIVES, LIST];
-const COMPOSE_RUNTIME: &str = prism_typed_tree::COMPOSE_RUNTIME_MODULE;
+pub const MEMBER_MODULES: &[&str] = &[PRIMITIVES, LIST];
 
 const fn entry(
     module: &'static str,
@@ -64,10 +68,10 @@ const fn entry(
 
 /// Every intrinsic, in the order of the library's declarations.
 pub const CATALOG: &[Intrinsic] = &[
-    // `kotlin.io`: `print` and `println` take any argument with a text form (D9), and
+    // `/prism/core`: `print` and `println` take any argument with a text form (D9), and
     // `println` also none, until traits and overloading exist.
     entry(
-        CONSOLE,
+        CORE,
         None,
         "print",
         BuiltinFunction::Print,
@@ -75,7 +79,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        CONSOLE,
+        CORE,
         None,
         "println",
         BuiltinFunction::PrintLine,
@@ -189,12 +193,11 @@ pub const CATALOG: &[Intrinsic] = &[
         "public intrinsic mut fun <T> List<T>.clear(): Unit",
         false,
     ),
-    // `androidx.compose.runtime` (D15 of `compose-transform`, D11 of
-    // `compose-library-in-prism`):
+    // The compose runtime's files (D15 of `compose-transform`, D11 of `compose-library-in-prism`):
     // the compose transform lowers every call to the compose runtime's protocol. `remember`
     // also takes up to three keys before its calculation.
     entry(
-        COMPOSE_RUNTIME,
+        REMEMBER,
         None,
         "remember",
         BuiltinFunction::Remember,
@@ -202,7 +205,7 @@ pub const CATALOG: &[Intrinsic] = &[
         true,
     ),
     entry(
-        COMPOSE_RUNTIME,
+        KEY,
         None,
         "key",
         BuiltinFunction::Key,
@@ -212,7 +215,7 @@ pub const CATALOG: &[Intrinsic] = &[
     // A replaced value kept for the compositions that read it (D13 of `library-state`): the
     // composition protocol, as `remember` is.
     entry(
-        COMPOSE_RUNTIME,
+        OBSERVER,
         None,
         "keepForReaders",
         BuiltinFunction::KeepForReaders,
@@ -222,7 +225,7 @@ pub const CATALOG: &[Intrinsic] = &[
     // The composer of the running body, Compose's `currentComposer`: the one composer-access
     // primitive (D3 of `compose-library-in-prism`).
     entry(
-        COMPOSE_RUNTIME,
+        CURRENT_COMPOSER,
         None,
         "currentComposer",
         BuiltinFunction::CurrentComposer,

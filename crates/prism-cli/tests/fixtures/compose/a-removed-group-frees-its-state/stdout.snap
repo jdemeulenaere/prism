@@ -1,7 +1,7 @@
 ab
 true
 root
-  replaceable 6615352436707808951
+  replaceable 2251873378313706383
     restart 7816671982661643378
-      slot &androidx/compose/runtime/Runtime::State<Boolean>
+      slot &prism/compose/runtime/state::State<Boolean>
 nodes

@@ -1,0 +1,3 @@
+package other
+
+public fun title(): String = "Draft"

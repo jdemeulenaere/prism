@@ -1,0 +1,9 @@
+// expect: E4006
+// run: 1
+package app
+
+import /shop/api
+
+fun main() {
+    val (total) = last()
+}

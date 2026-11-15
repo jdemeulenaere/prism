@@ -1,5 +1,0 @@
-error[E4001]: unresolved symbol 'exitProcess'
-  --> main.prism:3:14
-    3 | fun main() { exitProcess(3) }
-      |              ^
-   = help: 'exitProcess' is declared in 'kotlin.system': add 'import kotlin.system.exitProcess'

@@ -1,6 +1,7 @@
 // expect: E4007
 package app
 
-import shop.last
+import /shop/api
+import /shop/models
 
 fun f(): Int = last().total + last().secret + last().note

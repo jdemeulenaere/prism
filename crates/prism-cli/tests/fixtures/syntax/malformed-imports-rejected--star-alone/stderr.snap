@@ -1,0 +1,5 @@
+error[E2001]: syntax error
+  --> main.prism:3:8
+    3 | import *
+      |        ^
+   = note: an import names one file: there is no star import; import each file, as in 'import /core/fmt'

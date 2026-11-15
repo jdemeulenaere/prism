@@ -247,6 +247,10 @@ impl TypeChecker {
         };
         if let Some(Type::Enum { id, arguments }) = &enum_part {
             if let Some(index) = self.variant_named(value, id) {
+                if self.reject_unimported_members(enum_part.as_ref().expect("an enum"), value.span)
+                {
+                    return Pattern::Value(self.error_node(Vec::new(), value.span));
+                }
                 let payloads = self.variant_payloads(id, arguments, index);
                 let pattern = Pattern::Variant {
                     enum_id: id.clone(),
@@ -464,6 +468,10 @@ impl TypeChecker {
             if part != &Type::Error {
                 self.report_mismatch(part, found, pattern.span);
             }
+            self.sub_patterns_of_error(arguments, mode, bindings);
+            return Pattern::Wildcard;
+        }
+        if self.reject_unimported_members(&target, callee.span) {
             self.sub_patterns_of_error(arguments, mode, bindings);
             return Pattern::Wildcard;
         }
@@ -801,8 +809,28 @@ impl TypeChecker {
         let ty = self.ty(value);
         let mut bindings = PatternBindings::default();
         let fields = match &ty {
-            Type::Struct { id, arguments } => self.types.instantiated_fields(id, arguments),
-            Type::Error => None,
+            Type::Struct { id, arguments }
+                if !self.reject_unimported_members(&ty, initializer.span) =>
+            {
+                // A struct whose members this file does not see (a private type an import's
+                // export reaches, or one the file may not name) has no field to destructure,
+                // as it has none to read.
+                if self.struct_fields(id).is_none() {
+                    for entry in entries {
+                        self.errors.push(TypeError::UnknownField {
+                            target_type: ty.clone(),
+                            field_name: entry.field.clone(),
+                            span: entry.field_span,
+                            help: None,
+                            import_suggestions: Vec::new(),
+                        });
+                    }
+                    None
+                } else {
+                    self.types.instantiated_fields(id, arguments)
+                }
+            }
+            Type::Struct { .. } | Type::Error => None,
             other => {
                 let help = matches!(other, Type::Enum { .. }).then(|| {
                     "use a 'when' to match the variants of an enum, binding their payloads with 'val'"

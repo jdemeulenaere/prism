@@ -1,6 +1,6 @@
 // expect: E4007
 // run: 1
-import androidx.compose.ui.node.NodeId
+import /prism/compose/ui/node
 
 fun f(n: NodeId) {}
 

@@ -1,5 +1,0 @@
-package app
-
-fun helper(): Int = 2
-
-package fun String.label(): String = "s"

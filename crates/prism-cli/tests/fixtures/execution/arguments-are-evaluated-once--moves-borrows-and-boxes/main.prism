@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 struct Name { val text: String }
 struct Other { val text: String }
 // Both take a `Name` first: it is checked against that type, and moved once.

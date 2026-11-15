@@ -7,7 +7,7 @@
 //     if (post == null) { Text("This post is no longer available") }
 //     else { Text("By ${post.author}"); Text(post.body) }
 // `let` is written as the `if` it stands for, and the title is cloned out of its borrow.
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 struct Post { val id: Int, val title: String, val author: String, val body: String }

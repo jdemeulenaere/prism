@@ -1,6 +1,6 @@
 // expect: ok
 // run: 102
-import /prism/collections
+import /prism/collections/list_of
 import /prism/core
 
 // A holds a list of B, B a nullable share of C, C a share of A: one cycle of three objects,

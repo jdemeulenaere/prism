@@ -1,9 +1,15 @@
 // expect: E5007
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
-import /prism/compose/material3
-import /prism/compose/runtime
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/layout/size
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/run_app
 import /prism/core
 
 compose fun Screen() {

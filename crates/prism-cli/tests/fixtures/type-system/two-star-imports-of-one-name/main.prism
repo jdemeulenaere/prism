@@ -1,5 +1,0 @@
-// expect: E4012
-import a.*
-import b.*
-
-fun f(): Int = helper()

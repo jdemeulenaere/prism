@@ -1,6 +1,0 @@
-// expect: E4001
-package app
-
-import lib.shout
-
-fun f(): String = shout("a") + whisper("a")

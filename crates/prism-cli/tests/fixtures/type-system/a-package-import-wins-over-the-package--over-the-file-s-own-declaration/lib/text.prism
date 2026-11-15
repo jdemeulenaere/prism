@@ -1,7 +1,0 @@
-package lib
-
-public fun label(): Int = 1
-
-public struct Tag : Copy { val n: Int }
-
-public fun Int.doubled(): Int = this * 2

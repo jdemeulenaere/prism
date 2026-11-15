@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun f(): List<Int?> {
     val a = listOf(1, 2, 3)

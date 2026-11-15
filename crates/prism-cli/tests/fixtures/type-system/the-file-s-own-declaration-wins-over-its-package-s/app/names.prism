@@ -1,3 +1,0 @@
-package app
-
-package fun label(): Int = 2

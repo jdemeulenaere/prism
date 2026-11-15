@@ -1,7 +1,7 @@
 // expect: ok
 // run: 101
-import /prism/collections
-import /prism/compose/runtime
+import /prism/collections/list_of
+import /prism/compose/runtime/composition
 import /prism/core
 
 struct Bag { var items: List<String> }

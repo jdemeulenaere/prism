@@ -1,0 +1,5 @@
+package shop
+
+package struct Receipt { val total: Int }
+
+public fun last(): Receipt = Receipt(1)

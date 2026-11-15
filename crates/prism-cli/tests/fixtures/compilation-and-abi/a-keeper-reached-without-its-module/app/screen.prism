@@ -1,6 +1,7 @@
 package app
 
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 import /prism/core
 
 public fun state(): MutableState<Int> = mutableStateOf(0)

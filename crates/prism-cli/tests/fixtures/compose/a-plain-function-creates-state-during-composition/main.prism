@@ -1,6 +1,7 @@
 // expect: ok
 // run: 101
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
 
 fun make(): MutableState<Int> = mutableStateOf(0)
 

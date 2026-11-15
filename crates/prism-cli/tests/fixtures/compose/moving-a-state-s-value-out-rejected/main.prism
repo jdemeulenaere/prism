@@ -1,5 +1,5 @@
 // expect: E4017
-import /prism/compose/runtime
+import /prism/compose/runtime/state
 
 fun take(t: String) {}
 

@@ -1,5 +1,5 @@
 // expect: ok
-import /prism/collections
+import /prism/collections/list_of
 
 fun f(): Int {
     var grid = listOf(listOf(1, 2), listOf(3))

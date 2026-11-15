@@ -1,7 +1,0 @@
-// expect: ok
-// run: 0
-package geo
-
-fun main() {
-    println(answer)
-}

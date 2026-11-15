@@ -1,0 +1,77 @@
+// Buttons, after Material 3's `Button`, `ButtonDefaults` and `ButtonColors`.
+package prism.compose.material3
+
+import /prism/compose/foundation/background
+import /prism/compose/foundation/clickable
+import /prism/compose/foundation/shapes
+import /prism/compose/layout/arrangement
+import /prism/compose/layout/padding
+import /prism/compose/layout/row
+import /prism/compose/layout/size
+import /prism/compose/ui/alignment
+import /prism/compose/ui/color
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import /prism/compose/ui/role
+import /prism/compose/ui/shape
+import color_scheme
+import material_theme
+import surface
+
+// The colours of a button, enabled and disabled.
+public struct ButtonColors : Copy {
+    val containerColor: Color
+    val contentColor: Color
+    val disabledContainerColor: Color
+    val disabledContentColor: Color
+}
+
+// What `ButtonDefaults` holds: a button's shape and minimum size.
+public struct ButtonDefaultsValues : Copy { val shape: Shape, val MinWidth: Dp, val MinHeight: Dp }
+
+// A button's defaults, as `ButtonDefaults.shape`.
+public val ButtonDefaults: ButtonDefaultsValues = ButtonDefaultsValues(
+    shape = CircleShape,
+    MinWidth = 58.dp,
+    MinHeight = 40.dp,
+)
+
+// A button's colours: the theme's primary container and content, and when disabled `onSurface`
+// at 12 and 38 percent alpha.
+public fun ButtonDefaultsValues.buttonColors(
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    disabledContainerColor: Color = Color(0x1F1D1B20),
+    disabledContentColor: Color = Color(0x611D1B20),
+): ButtonColors = ButtonColors(
+    containerColor,
+    contentColor,
+    disabledContainerColor,
+    disabledContentColor,
+)
+
+// A filled button calling `onClick`, its content in a row centred in at least 58 × 40 pixels
+// with 24 pixels of padding on the sides and 8 above and below.
+public compose fun Button(
+    onClick: &() -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Bool = true,
+    shape: Shape = ButtonDefaults.shape,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    content: compose RowScope.() -> Unit,
+) {
+    val container = if (enabled) colors.containerColor else colors.disabledContainerColor
+    val label = if (enabled) colors.contentColor else colors.disabledContentColor
+    val surface = modifier.background(container, shape).clickable(enabled, Role.Button, onClick)
+    SurfaceBox(surface, label) {
+        Row(
+            Modifier
+                .defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight)
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+        }
+    }
+}

@@ -1,7 +1,9 @@
 // expect: ok
-import /prism/compose/ui
-import /prism/compose/foundation
-import /prism/compose/layout
+import /prism/compose/foundation/clickable
+import /prism/compose/layout/box
+import /prism/compose/layout/size
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
 struct Model { var n: Int }
 fun Model.inc() { n += 1 }
 compose fun Card(model: &Model) {
