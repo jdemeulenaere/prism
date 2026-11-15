@@ -1,0 +1,5 @@
+package lib
+
+public class Todo(val id: Int) {
+    private val pad: String = "x"
+}

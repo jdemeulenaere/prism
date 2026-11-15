@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+}
+
+fun main() {
+    val a = Counter()
+    println(a.count)
+    val b = Counter()
+    println(a.count + b.count)
+}

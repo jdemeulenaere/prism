@@ -716,11 +716,16 @@ impl TypeTable {
         self.clone_hooks.extend(other.clone_hooks.iter().cloned());
         self.keepers.extend(other.keepers.iter().cloned());
         for (id, class) in &other.classes {
-            // The declaring file's record wins over an importer's view of the class.
+            // The declaring file's record wins over an importer's view of the class, and
+            // brings the contents it describes: the two views list different properties
+            // (D18 of `classes`).
             match self.classes.get(id) {
                 Some(existing) if !existing.imported || class.imported => {}
                 _ => {
                     self.classes.insert(id.clone(), class.clone());
+                    if let Some(definition) = other.definitions.get(id) {
+                        self.definitions.insert(id.clone(), definition.clone());
+                    }
                 }
             }
         }
@@ -731,6 +736,10 @@ impl TypeTable {
                 .map(|(id, index)| (id.clone(), *index)),
         );
         for (id, definition) in &other.definitions {
+            // The contents of a class came with its record, above.
+            if self.classes.contains_key(id) && self.definitions.contains_key(id) {
+                continue;
+            }
             debug_assert!(
                 self.definitions
                     .get(id)

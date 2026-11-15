@@ -683,6 +683,7 @@ const LAYOUT_SCENARIOS: &[&str] = &[
     "a-struct-holding-a-list",
     "layout-of-a-struct-holding-a-function-value",
     "the-layout-of-words",
+    "dumping-the-layout-of-a-class",
 ];
 
 const SNAPSHOTS: &[Snapshot] = &[
@@ -1348,6 +1349,13 @@ fn supported_fixtures_compile(cases: &[Case]) {
         match std::panic::catch_unwind(move || prism_codegen::Program::compile(&[mir]).map(|_| ()))
         {
             Ok(Ok(())) => {}
+            // The entry's unit alone does not link when it reads a property of a class of
+            // another unit: its offset cells are filled from that unit's layout (D18 of
+            // `classes`). The case's own run links the whole program.
+            Ok(Err(error))
+                if error
+                    .to_string()
+                    .contains("whose layout no unit of the program gives") => {}
             Ok(Err(error)) => failures.push(format!("{}: {}", case.name, error)),
             Err(panic) => failures.push(format!(
                 "{}: code generation panicked: {}",

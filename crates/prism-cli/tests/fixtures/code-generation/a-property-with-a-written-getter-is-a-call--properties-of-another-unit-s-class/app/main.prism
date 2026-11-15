@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+package app
+
+import /lib/model
+import /prism/core
+
+fun main() {
+    val todo = Todo(3, "write", Tag("work"))
+    println(todo.id)
+    println(todo.title)
+    todo.done = true
+    println(todo.done)
+    rename(todo, "read")
+    println(todo.title.length)
+    todo.title = "sleep"
+    println(todo.title)
+    println(todo.tag.name)
+    println(todo.labels.size)
+    println(todo.note == null)
+    todo.note = "soon"
+    println(todo.note?.length ?: 0)
+    todo.touch()
+    todo.touch()
+    println(todo.summary)
+    val any: Any = todo
+    println(any is Todo)
+    println(any is Tag)
+}

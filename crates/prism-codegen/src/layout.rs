@@ -533,6 +533,17 @@ pub fn dump_layouts(file: &MirFile, declared: &[NominalId], pointer: MachineType
             TypeDef::Enum { .. } => ("enum", Type::plain_enum(id.clone())),
         };
         let parameters = definition.parameters();
+        // A class value is one word, a reference that is never zero; its contents follow
+        // (D19 of `classes`).
+        if types.is_class(id) {
+            let pointer = pointer.bytes();
+            writeln!(
+                text,
+                "class {}::{} (size {}, align {}, reference)",
+                id.module, id.name, pointer, pointer
+            )
+            .unwrap();
+        }
         if parameters.is_empty() {
             write_entry(&mut text, &layouts, &ty);
         } else {
@@ -601,7 +612,7 @@ fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>,
     if matches!(
         ty,
         Type::Nullable(_) | Type::Struct { .. } | Type::Enum { .. } | Type::List(_)
-    ) && held.insert(rendered_name(ty), ty.clone()).is_some()
+    ) && held.insert(rendered_name(ty, types), ty.clone()).is_some()
     {
         return;
     }
@@ -612,8 +623,14 @@ fn collect_held(ty: &Type, types: &TypeTable, held: &mut BTreeMap<String, Type>,
 
 /// The name an entry of the dump gives `ty`: a struct or enum qualified by its module, with its
 /// type arguments as written; any other type as written.
-fn rendered_name(ty: &Type) -> String {
+fn rendered_name(ty: &Type, types: &TypeTable) -> String {
     match ty {
+        // A class value is named as its class, not as the share of its contents it is from
+        // MIR on (D2 of `classes`).
+        Type::Nullable(inner) if types.is_object_reference(inner) => match inner.as_ref() {
+            Type::Rc(contents) => format!("{}?", contents),
+            other => format!("{}?", other),
+        },
         Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
             let mut name = format!("{}::{}", id.module, id.name);
             if !arguments.is_empty() {
@@ -629,6 +646,7 @@ fn rendered_name(ty: &Type) -> String {
 /// Writes the entry of `ty`: its header, then one line per field, variant or payload.
 fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
     let kind = match ty {
+        Type::Struct { id, .. } if layouts.types().is_class(id) => "contents of",
         Type::Struct { .. } => "struct",
         Type::Enum { .. } => "enum",
         Type::List(_) => "list",
@@ -639,7 +657,7 @@ fn write_entry(text: &mut String, layouts: &LayoutTable, ty: &Type) {
         .nominal_id()
         .and_then(|id| layouts.types().marker(id))
         .map_or(String::new(), |marker| format!(" : {}", marker.as_str()));
-    let name = format!("{} {}{}", kind, rendered_name(ty), marker);
+    let name = format!("{} {}{}", kind, rendered_name(ty, layouts.types()), marker);
     let layout = match layouts.layout(ty) {
         Ok(layout) => layout,
         Err(construct) => {

@@ -734,6 +734,40 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         }
                     };
                 }
+                // A stored property of another unit's class is at the offset its cell
+                // holds, which the load fills from that unit's layout: this unit knows only
+                // the properties the class's ABI entry gives, not where they are (D18 of
+                // `classes`).
+                Projection::Field(index) if self.is_imported_contents(&ty) => {
+                    let Type::Struct { id, arguments } = &ty else {
+                        unreachable!("the contents of a class are a struct");
+                    };
+                    let types = &self.context.file.types;
+                    let name = types
+                        .struct_fields(id)
+                        .and_then(|fields| fields.get(*index))
+                        .map(|(name, _, _)| name.clone())
+                        .ok_or_else(|| {
+                            BackendError::new(format!("no property {} in {}", index, ty))
+                        })?;
+                    let field_ty =
+                        types
+                            .instantiated_field(id, arguments, *index)
+                            .ok_or_else(|| {
+                                BackendError::new(format!("no property {} in {}", index, ty))
+                            })?;
+                    let cell = self.context.offset_cell(id, &name)?;
+                    let cell = self.data(cell);
+                    let offset = self.builder.ins().load(types::I32, aligned(), cell, 0);
+                    let offset = self.builder.ins().uextend(pointer, offset);
+                    let Location::Memory(address) = location else {
+                        return Err(BackendError::new(
+                            "a property of an object that is not in memory",
+                        ));
+                    };
+                    location = Location::Memory(self.builder.ins().iadd(address, offset));
+                    ty = field_ty;
+                }
                 Projection::Field(index) => {
                     let layout = self.layout(&ty)?;
                     let field = match &layout.shape {
@@ -797,6 +831,20 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
         }
         Ok(location)
+    }
+
+    /// Whether `ty` is the contents of a class that another unit declares, whose layout
+    /// this unit does not know (D18 of `classes`).
+    fn is_imported_contents(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Struct { id, .. } => self
+                .context
+                .file
+                .types
+                .class(id)
+                .is_some_and(|class| class.imported),
+            _ => false,
+        }
     }
 
     /// The location `offset` bytes into the memory location `location`.

@@ -35,6 +35,8 @@ pub struct ReloadWrites {
     slots: Vec<SlotWrite>,
     stored: Vec<(String, StoredValue)>,
     descriptors: Vec<PublishedDescriptor>,
+    /// The layouts of the classes the load's units declare (D18 of `classes`).
+    layouts: Vec<crate::artifact::ClassLayout>,
 }
 
 /// A type id and the address of the descriptor a load publishes for it.
@@ -59,7 +61,12 @@ impl ReloadWrites {
             slots: Vec::new(),
             stored: Vec::new(),
             descriptors: Vec::new(),
+            layouts: Vec::new(),
         }
+    }
+
+    pub(crate) fn layout(&mut self, layout: crate::artifact::ClassLayout) {
+        self.layouts.push(layout);
     }
 
     pub(crate) fn slot(
@@ -120,6 +127,9 @@ impl ReloadWrites {
         for (symbol, stored) in &self.stored {
             self.values.commit(symbol, *stored);
         }
+        for layout in &self.layouts {
+            self.table.commit_layout(layout.clone());
+        }
         for (type_id, descriptor) in &self.descriptors {
             prism_runtime::type_registry::publish(
                 *type_id,
@@ -144,6 +154,11 @@ pub struct PreparedReload {
     module: JITModule,
     /// The units of the reload, by name, with the symbols whose slots each refers to.
     units: Vec<(String, BTreeSet<String>)>,
+    /// The classes, `<module>::<Class>` in name order, whose objects the reload lays out
+    /// otherwise than the running program does (D20 of `classes`): such a reload is not
+    /// applied, since the program holds objects of the old layout that the new code would
+    /// read at the new offsets; the session runs `main` again in a fresh program.
+    pub changed_layouts: Vec<String>,
 }
 
 impl PreparedReload {
@@ -154,12 +169,14 @@ impl PreparedReload {
         retired: Vec<usize>,
         module: JITModule,
         units: Vec<(String, BTreeSet<String>)>,
+        changed_layouts: Vec<String>,
     ) -> Self {
         Self {
             writes,
             splits,
             renames,
             retired,
+            changed_layouts,
             module,
             units,
         }

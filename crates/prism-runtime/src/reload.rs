@@ -64,6 +64,9 @@ pub type EditHook = Arc<dyn Fn(Vec<ScriptedEdit>) + Send + Sync>;
 /// A reload compiled and finalized, waiting for the program thread.
 pub struct PendingReload {
     apply: Box<dyn FnOnce() -> AppliedReload + Send>,
+    /// Whether the program's run ends where the reload would be applied
+    /// ([`PendingReload::restart`]).
+    restart: bool,
 }
 
 impl PendingReload {
@@ -71,6 +74,21 @@ impl PendingReload {
     pub fn new(apply: impl FnOnce() -> AppliedReload + Send + 'static) -> Self {
         Self {
             apply: Box::new(apply),
+            restart: false,
+        }
+    }
+
+    /// A reload that cannot be applied to the running program (D20 of `classes`: the layout
+    /// of a class changed, and the program holds objects of the old one): where it would be
+    /// applied, the program thread prints `message` and ends its run without an error, as
+    /// after a runtime error, so that the session runs `main` again in a fresh program.
+    pub fn restart(message: String) -> Self {
+        Self {
+            apply: Box::new(move || AppliedReload {
+                message,
+                ..AppliedReload::default()
+            }),
+            restart: true,
         }
     }
 }
@@ -205,12 +223,13 @@ pub fn apply_pending() -> Option<AppliedReload> {
     INTERRUPT_PENDING.store(false, Ordering::SeqCst);
     REQUESTED.store(false, Ordering::SeqCst);
     flush();
+    let restart = reload.restart;
     let applied = (reload.apply)();
     instruction_barrier();
     let hook = *APPLIED_HOOK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(hook) = hook {
+    if let (Some(hook), false) = (hook, restart) {
         hook(&applied);
     }
     {
@@ -219,6 +238,10 @@ pub fn apply_pending() -> Option<AppliedReload> {
         let _ = stderr.flush();
     }
     drop(pending);
+    // The run ends here, with no lock held: no further code of the program runs.
+    if restart {
+        crate::panic::stop(0);
+    }
     Some(applied)
 }
 

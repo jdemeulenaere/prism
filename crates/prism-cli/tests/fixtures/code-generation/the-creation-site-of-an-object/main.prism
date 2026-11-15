@@ -1,0 +1,10 @@
+// expect: ok
+// run: 102
+class Node {
+    var next: Node? = null
+}
+
+fun main() {
+    val a = Node()
+    a.next = a
+}

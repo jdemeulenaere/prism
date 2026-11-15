@@ -1,0 +1,13 @@
+import /prism/core
+
+class Counter {
+    var step: Int = 2
+    var count: Int = 0
+}
+
+fun main() {
+    val c = Counter()
+    c.count = 7
+    println(c.count + c.step)
+    println(c.count + c.step)
+}

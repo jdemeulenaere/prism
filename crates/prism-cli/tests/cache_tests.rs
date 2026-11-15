@@ -2857,3 +2857,113 @@ fn a_warm_package_index() {
     assert_eq!(explanation(&third), lines(&["reused app/main.prism"]));
     assert_eq!(workspace.entries_of_kind("index").len(), 2);
 }
+
+/// The files of the class scenarios of `compilation-and-abi`: a library exporting a class, and
+/// an importer that reads one of its properties and writes another.
+const TODO: &str = "package lib\npublic class Todo(val id: Int) {\n    var done: Boolean = false\n    fun label(): Int = id * 2\n}\n";
+const TODO_MAIN: &str = "package app\nimport /lib/todo\nimport /prism/core\nfun main() {\n    val t = Todo(7)\n    t.done = true\n    println(t.id)\n    println(t.done)\n    println(t.label())\n}\n";
+
+/// A run of `app/main.prism` after `lib/todo.prism` became `source`: its output, and whether
+/// the importer was reused.
+#[track_caller]
+fn rerun_with_todo(workspace: &Workspace, source: &str) -> (String, bool) {
+    workspace.write("lib/todo.prism", source);
+    let (stdout, explained) = workspace.run_explain("app/main.prism");
+    assert!(
+        explained.contains(&"checked lib/todo.prism".to_string()),
+        "{:?}",
+        explained
+    );
+    let reused = explained.contains(&"reused app/main.prism".to_string());
+    (stdout, reused)
+}
+
+/// compilation-and-abi: "A private property added to an imported class". The importer is
+/// neither checked nor generated again, and reads the properties where the new layout puts
+/// them: its offset cells are filled when the program is linked (D18 of `classes`).
+#[test]
+fn a_private_property_added_to_an_imported_class() {
+    let workspace = Workspace::new(
+        "class_private",
+        &[("lib/todo.prism", TODO), ("app/main.prism", TODO_MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "7\ntrue\n14\n");
+    let padded = TODO.replace(
+        "    var done: Boolean = false\n",
+        "    private val pad: String = \"x\"\n    private var more: Int = 3\n    var done: Boolean = false\n",
+    );
+    let (stdout, reused) = rerun_with_todo(&workspace, &padded);
+    assert_eq!(stdout, "7\ntrue\n14\n");
+    assert!(
+        reused,
+        "the importer of a class with a new private property"
+    );
+}
+
+/// compilation-and-abi: "Edits that keep the hash". A member's body, an initializer, a
+/// private member function and the order of the members are not in the class's ABI entry.
+#[test]
+fn edits_of_a_class_that_keep_the_hash() {
+    let workspace = Workspace::new(
+        "class_keep",
+        &[("lib/todo.prism", TODO), ("app/main.prism", TODO_MAIN)],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "7\ntrue\n14\n");
+    // A member's body.
+    let (stdout, reused) = rerun_with_todo(&workspace, &TODO.replace("id * 2", "id * 3"));
+    assert_eq!(stdout, "7\ntrue\n21\n");
+    assert!(reused, "a member's body");
+    // An initializer, a private member function and an `init` block.
+    let edited = TODO.replace(
+        "    fun label(): Int = id * 2\n",
+        "    fun label(): Int = helper()\n    private fun helper(): Int = id\n    init {\n        done = false\n    }\n",
+    );
+    let (stdout, reused) = rerun_with_todo(&workspace, &edited);
+    assert_eq!(stdout, "7\ntrue\n7\n");
+    assert!(reused, "a private member function and an init block");
+    // The order of the members.
+    let reordered = "package lib\npublic class Todo(val id: Int) {\n    fun label(): Int = id * 2\n    var done: Boolean = false\n}\n";
+    let (stdout, reused) = rerun_with_todo(&workspace, reordered);
+    assert_eq!(stdout, "7\ntrue\n14\n");
+    assert!(reused, "the order of the members");
+}
+
+/// compilation-and-abi: "Edits that change the hash". A member's signature, a property's
+/// type, mutability or visibility and a constructor parameter are in the class's ABI entry.
+#[test]
+fn edits_of_a_class_that_change_the_hash() {
+    for (what, old, new) in [
+        (
+            "a member with a new parameter",
+            "fun label(): Int = id * 2",
+            "fun label(by: Int = 2): Int = id * by",
+        ),
+        (
+            "a new member",
+            "fun label(): Int = id * 2",
+            "fun label(): Int = id * 2\n    fun other(): Int = 1",
+        ),
+        (
+            "a property made val",
+            "var done: Boolean = false",
+            "var done: Boolean = false\n    val extra: Int = 1",
+        ),
+        (
+            "a new default",
+            "Todo(val id: Int)",
+            "Todo(val id: Int, val rank: Int = 0)",
+        ),
+    ] {
+        let workspace = Workspace::new(
+            "class_change",
+            &[("lib/todo.prism", TODO), ("app/main.prism", TODO_MAIN)],
+        );
+        let (stdout, _) = workspace.run_explain("app/main.prism");
+        assert_eq!(stdout, "7\ntrue\n14\n");
+        let (stdout, reused) = rerun_with_todo(&workspace, &TODO.replace(old, new));
+        assert_eq!(stdout, "7\ntrue\n14\n", "{}", what);
+        assert!(!reused, "{}: the importer is checked again", what);
+    }
+}

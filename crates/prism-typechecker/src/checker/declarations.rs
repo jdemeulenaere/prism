@@ -1140,7 +1140,13 @@ impl TypeChecker {
             };
         // An intrinsic member of the library always takes precedence (D7 of
         // `standard-library`).
-        let member_clash = self.member(&receiver_ty, &f.name).map(|m| m.module.clone());
+        // A member of a class another file declares takes precedence too, silently: the
+        // extension is accepted and never chosen for a class value, as in Kotlin (D9 of
+        // `classes`).
+        let member_clash = match &receiver_ty {
+            Type::Class { .. } => None,
+            _ => self.member(&receiver_ty, &f.name).map(|m| m.module.clone()),
+        };
         let context = symbol.context().cloned();
         let extension = Extension {
             mode: receiver.mode,
