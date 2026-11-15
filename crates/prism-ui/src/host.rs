@@ -151,8 +151,8 @@ impl std::fmt::Debug for HostConfiguration {
 
 static CONFIGURATION: Mutex<HostConfiguration> = Mutex::new(HostConfiguration::None);
 
-/// How many lines of the configured event script the process's headless hosts have handed
-/// to their apps.
+/// How many lines of the configured event script the headless host of the app that runs,
+/// or ran last, has handed to it.
 static SCRIPT_LINES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Sets the host every later `runApp` of the process uses.
@@ -197,10 +197,15 @@ pub fn configuration() -> HostConfiguration {
 pub fn configured_host(title: &str, width: i64, height: i64) -> Option<Box<dyn Host>> {
     match configuration() {
         HostConfiguration::None => None,
-        HostConfiguration::Headless { size, commands } => Some(Box::new(HeadlessHost::new(
-            size.unwrap_or((width, height)),
-            commands,
-        ))),
+        HostConfiguration::Headless { size, commands } => {
+            // Each app counts its own lines: one that ran to its end, and was not resumed,
+            // leaves nothing for the next to skip.
+            SCRIPT_LINES_TAKEN.store(0, std::sync::atomic::Ordering::SeqCst);
+            Some(Box::new(HeadlessHost::new(
+                size.unwrap_or((width, height)),
+                commands,
+            )))
+        }
         HostConfiguration::Window(factory) => Some(factory(title, width, height)),
     }
 }
