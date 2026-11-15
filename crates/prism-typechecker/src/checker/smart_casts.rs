@@ -8,7 +8,7 @@
 //! check a condition, a branch, a loop, a lambda or a write.
 
 use super::TypeChecker;
-use crate::error::TypeError;
+use crate::error::{SmartCastObstacle, TypeError};
 use crate::flow::{Fact, FactList, Implications, Impossible, PathId};
 use crate::types::Type;
 use prism_ast::decl::Declaration;
@@ -176,10 +176,15 @@ impl TypeChecker {
                 if intern && self.is_var_field(base, index) {
                     return None;
                 }
-                // The field is read through the pointers around its struct.
+                // The field is read through the pointers around its struct. No stable path goes
+                // through a reference to a `Copy` value (D26): a known path never does.
                 let mut owner = base;
                 while let ExpressionKind::Deref { pointer } = self.builder.kind(owner) {
-                    owner = *pointer;
+                    let pointer = *pointer;
+                    if intern && self.refers_to_copy(pointer) {
+                        return None;
+                    }
+                    owner = pointer;
                 }
                 let parent = self.path_of(owner, intern, in_chain)?;
                 if intern {
@@ -190,6 +195,108 @@ impl TypeChecker {
             }
             _ => None,
         }
+    }
+
+    /// Whether the node `pointer` is a reference to a value of a `Copy` type (D26). What it
+    /// refers to may be a `var` field, which any code holding its struct may write: a field of
+    /// a `Copy` type has no guard, since a read of it copies. So a test of what the reference
+    /// reaches says nothing of the next read, as for a `var` field read directly. A box owns
+    /// its contents and a share's are never replaced: neither is such a pointer. Nor is the
+    /// variable of a `for` loop over a list: it refers to an element, and nothing writes the
+    /// list while the loop holds it.
+    fn refers_to_copy(&self, pointer: ExpressionId) -> bool {
+        if let ExpressionKind::Local(local) = self.builder.kind(pointer) {
+            if self.builder.element_variables.contains(local) {
+                return false;
+            }
+        }
+        match self.builder.type_of(pointer) {
+            Type::Reference { inner, .. } => self.is_copy(inner),
+            _ => false,
+        }
+    }
+
+    /// The binding the place node `place` is reached from, through fields, dereferences,
+    /// payloads and smart casts.
+    fn root_binding(&self, place: ExpressionId) -> Option<LocalId> {
+        let mut current = place;
+        loop {
+            current = match self.builder.kind(current) {
+                ExpressionKind::Local(local) => return Some(*local),
+                ExpressionKind::Field { base: next, .. }
+                | ExpressionKind::Deref { pointer: next }
+                | ExpressionKind::NonNullPayload { nullable: next }
+                | ExpressionKind::SmartCast { place: next } => *next,
+                _ => return None,
+            };
+        }
+    }
+
+    /// Checks that the smart casts of the place node `place` still hold: asked where a place
+    /// is read after code that was checked after it (D25). A place is not evaluated where it
+    /// is written but where it is used: the target of an assignment after the assigned value,
+    /// a list after its index, the subject of a `when` again at each branch. A smart cast in
+    /// it whose binding that code assigned would read a payload that is not there (`E4040`).
+    pub(super) fn recheck_place(&mut self, place: ExpressionId) {
+        if self.builder.flow.is_idle() {
+            return;
+        }
+        let mut current = place;
+        loop {
+            current = match self.builder.kind(current) {
+                ExpressionKind::SmartCast { place: narrowed } => {
+                    let narrowed = *narrowed;
+                    if self.report_ended_smart_cast(current, narrowed) {
+                        return;
+                    }
+                    narrowed
+                }
+                ExpressionKind::Field { base: next, .. }
+                | ExpressionKind::Index { base: next, .. }
+                | ExpressionKind::Deref { pointer: next }
+                | ExpressionKind::NonNullPayload { nullable: next }
+                | ExpressionKind::Move { place: next }
+                | ExpressionKind::Copy { place: next }
+                | ExpressionKind::Borrow { place: next, .. } => *next,
+                _ => return,
+            };
+        }
+    }
+
+    /// Reports the smart cast node `cast` of the place `narrowed` if no fact narrows the place
+    /// any more, and returns whether it did.
+    fn report_ended_smart_cast(&mut self, cast: ExpressionId, narrowed: ExpressionId) -> bool {
+        let Some(path) = self.path_of(narrowed, false, false) else {
+            return false;
+        };
+        if self.builder.flow.still_narrows(path) {
+            return false;
+        }
+        let Some(local) = self.root_binding(narrowed) else {
+            return false;
+        };
+        // A binding that a lambda assigns is reported once, when the body ends (D7).
+        if self.builder.flow.is_assigned_in_lambda(local) {
+            return true;
+        }
+        let span = self.builder.span_of(cast);
+        // A place asked about twice (an element assigned, the subject of a `when` at each
+        // branch) is reported once.
+        let reported = self.errors.iter().rev().any(|error| {
+            matches!(error, TypeError::SmartCastImpossible { span: earlier, .. } if *earlier == span)
+        });
+        if reported {
+            return true;
+        }
+        let assignment = self.builder.flow.last_assignment(path).unwrap_or(span);
+        self.errors.push(TypeError::SmartCastImpossible {
+            name: self.builder.body().locals[local].name.clone(),
+            ty: self.builder.type_of(cast).clone(),
+            obstacle: SmartCastObstacle::Evaluation,
+            assignment,
+            span,
+        });
+        true
     }
 
     /// The node `id`, a place just built for a read, as a smart cast of it when a fact proves
@@ -333,13 +440,18 @@ impl TypeChecker {
         self.builder.flow.set_condition(node, implications);
     }
 
-    /// What a branch of a `when` over `subject` gives when its patterns match, and when they
-    /// do not (D9). A branch runs when any of its patterns matches: it sees what every pattern
-    /// gives when it matches, and what follows it sees what any pattern gives when it does
-    /// not. A guarded branch that does not run says nothing.
+    /// What a branch of a `when` gives when its patterns match, and when they do not (D9). A
+    /// branch runs when any of its patterns matches: it sees what every pattern gives when it
+    /// matches, and what follows it sees what any pattern gives when it does not. A guarded
+    /// branch that does not run says nothing.
+    ///
+    /// `subject` is what the subject's value says when it is not `null`, observed where the
+    /// subject was read, `None` for a `when` without a subject. The branches test that value,
+    /// which may be a copy: a branch checked after a guard or a pattern assigned the subject's
+    /// binding learns nothing of the binding from it.
     pub(super) fn branch_facts(
         &mut self,
-        subject: Option<ExpressionId>,
+        subject: Option<&FactList>,
         patterns: &[Pattern],
         guarded: bool,
     ) -> (FactList, FactList) {
@@ -364,7 +476,7 @@ impl TypeChecker {
             }
             return (matched, unmatched);
         };
-        if !matches!(self.builder.type_of(subject), Type::Nullable(_)) || patterns.is_empty() {
+        if subject.is_empty() || patterns.is_empty() {
             return (matched, unmatched);
         }
         // Every pattern matches only values that are not `null`: so is the subject in the
@@ -373,10 +485,10 @@ impl TypeChecker {
             .iter()
             .all(|pattern| self.matches_only_non_null(pattern))
         {
-            matched = self.non_null_facts(subject);
+            matched = self.builder.flow.duplicate(subject);
         }
         if !guarded && patterns.iter().any(|pattern| self.is_null_pattern(pattern)) {
-            unmatched = self.non_null_facts(subject);
+            unmatched = self.builder.flow.duplicate(subject);
         }
         (matched, unmatched)
     }
@@ -506,12 +618,37 @@ impl TypeChecker {
         )
     }
 
-    /// Gives the stable path the node `place` reads the fact that it is not `null`, when the
-    /// node `value` assigned to it is not.
-    pub(super) fn learn_from_assignment(&mut self, place: ExpressionId, value: ExpressionId) {
-        if !self.is_wrapped_non_null(value) {
-            return;
+    /// Whether the node `value`, written to a place of nullable type, is known not to be
+    /// `null` where it was evaluated (D2): a value of a non-null type made nullable, or a
+    /// place read at its nullable type that a fact narrows there (D29). Such a place hands its
+    /// fact on, so its read is recorded as one that used it: `E4040` if a lambda assigns its
+    /// binding. A fact from before a loop the checker is in hands nothing on, since the rest
+    /// of the loop may assign the binding.
+    pub(super) fn assigned_non_null(&mut self, value: ExpressionId) -> bool {
+        if self.is_wrapped_non_null(value) {
+            return true;
         }
+        if self.builder.flow.is_idle() {
+            return false;
+        }
+        let mut place = value;
+        while let ExpressionKind::Move { place: inner } | ExpressionKind::Copy { place: inner } =
+            self.builder.kind(place)
+        {
+            place = *inner;
+        }
+        if !matches!(self.builder.type_of(place), Type::Nullable(_)) {
+            return false;
+        }
+        match self.path_of(place, false, false) {
+            Some(path) => self.builder.flow.carries(path, place),
+            None => false,
+        }
+    }
+
+    /// Gives the stable path the node `place` reads the fact that it is not `null`: the value
+    /// just assigned to it is not ([`Self::assigned_non_null`]).
+    pub(super) fn learn_from_assignment(&mut self, place: ExpressionId) {
         if let Some(path) = self.path_of(place, true, false) {
             let fact = self.builder.flow.list_of(path, Fact::not_null());
             self.builder.flow.assume(&fact);
@@ -521,7 +658,7 @@ impl TypeChecker {
     /// Gives the binding `local`, just declared, the fact that it is not `null`, when its
     /// initializer `value` is not.
     pub(super) fn learn_from_initializer(&mut self, local: LocalId, value: ExpressionId) {
-        if !self.is_wrapped_non_null(value) {
+        if !self.assigned_non_null(value) {
             return;
         }
         let binding = &self.builder.body().locals[local];
@@ -599,6 +736,19 @@ impl TypeChecker {
                 }
                 // A nullable behind a pointer is not the binding's own value (D1).
                 ExpressionKind::Deref { .. } if current == top => return other,
+                // What a reference to a `Copy` value reaches may change between two reads
+                // (D26).
+                ExpressionKind::Deref { pointer } if self.refers_to_copy(*pointer) => {
+                    let holder = self.place_text(*pointer).unwrap_or_default();
+                    let referent = match self.builder.type_of(*pointer) {
+                        Type::Reference { inner, .. } => inner.to_string(),
+                        other => other.to_string(),
+                    };
+                    return format!(
+                        "'{}' is not smart cast because '{}' refers to a value of the 'Copy' type '{}', which may change between the test and the use; read it into a 'val' first, as in 'val current = {}'",
+                        text, holder, referent, text
+                    );
+                }
                 ExpressionKind::Deref { pointer: inner }
                 | ExpressionKind::SmartCast { place: inner } => *inner,
                 _ => break,
@@ -645,14 +795,33 @@ impl TypeChecker {
         found: &Type,
         expected: &Type,
     ) -> Option<String> {
-        let Type::Nullable(payload) = found else {
-            return None;
+        // A nullable, or a reference to one, which no test narrows (D1).
+        let payload = match found {
+            Type::Nullable(payload) => payload,
+            Type::Reference { inner, .. } => match inner.as_ref() {
+                Type::Nullable(payload) => payload,
+                _ => return None,
+            },
+            _ => return None,
         };
         let needed = match expected {
             Type::Reference { inner, .. } => inner.as_ref(),
             other => other,
         };
         (payload.as_ref() == needed).then(|| self.unnarrowed_help(id))
+    }
+
+    /// The help of an arithmetic or ordering operator one of whose operands, `left` or
+    /// `right`, may be `null`: why no test narrowed it (D12).
+    pub(super) fn nullable_operand_help(
+        &self,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> Option<String> {
+        [left, right]
+            .into_iter()
+            .find(|operand| matches!(self.builder.type_of(*operand), Type::Nullable(_)))
+            .map(|operand| self.unnarrowed_help(operand))
     }
 
     /// Reports the reads of the finished body that are not smart casts after all (`E4040`): a
@@ -664,12 +833,24 @@ impl TypeChecker {
         );
         for read in self.builder.flow.finish() {
             let name = self.builder.body().locals[read.local].name.clone();
-            let ty = self.builder.type_of(read.node).clone();
+            // A smart cast has the narrowed type; a place that handed its fact on was read at
+            // its declared one ([`Self::assigned_non_null`]).
+            let ty = match (
+                self.builder.kind(read.node),
+                self.builder.type_of(read.node),
+            ) {
+                (ExpressionKind::SmartCast { .. }, ty) => ty.clone(),
+                (_, Type::Nullable(payload)) => (**payload).clone(),
+                (_, ty) => ty.clone(),
+            };
             let span = self.builder.span_of(read.node);
             self.errors.push(TypeError::SmartCastImpossible {
                 name,
                 ty,
-                in_lambda: read.reason == Impossible::Lambda,
+                obstacle: match read.reason {
+                    Impossible::Lambda => SmartCastObstacle::Lambda,
+                    Impossible::Loop => SmartCastObstacle::Loop,
+                },
                 assignment: read.assignment,
                 span,
             });

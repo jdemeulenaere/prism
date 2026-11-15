@@ -411,6 +411,75 @@ D4 costs two scopes per branch: a push, a pop and a union-find node each, in eve
 - **`FORMAT_VERSION` of the build cache goes from 4 to 6**: one step for the node (cached typed results), one for the two ABI flags. `packages-and-imports` bumps it again for its own changes.
 - **A `do`/`while` loop's condition is checked inside the loop's scope**, so a test in it reads the body's facts, unless the body holds a `continue`, which reaches the condition from the middle of the body: the condition then sees what the body assigned and none of what it learned. Its false list holds after the loop as a `while`'s does; the body's own facts do not (difference 4 below).
 
+## Review (2026-11-15)
+
+The reviewer attacked the change with about 150 programs run under `--check-allocations`. Seven accepted programs read a `null` as a value, three of them freed memory; one shape crashed the compiler. D25 to D28 are the fixes, each with fixtures named after the scenarios added to the delta specs. D29 is the fix of the sixth difference from Kotlin the implementer reported, and D30 and D31 the tests and timings of the review.
+
+### D25. A smart cast holds where its place is read (added at review)
+
+The checker narrows a place where it is written, and MIR evaluates a place where it is used. The two differ in three constructs, and in each a later-written expression ran first and could assign the binding: `u.p.count = wipe(&mut u)` wrote through a box that `wipe` had freed (the allocation check reported `freed memory was written`), `xs[wipe(&mut xs)]` read a freed list, and `when (s) { A if wipe(&mut s) -> …; B(val t) -> … }` tested the payload of a `null` in its later branches. The borrow checker sees nothing: no loan is live between the two.
+
+`recheck_place` (`checker/smart_casts.rs`) walks the nodes of such a place once the code that runs before it is checked, and asks the flow pass whether each smart cast still holds (`FlowFacts::still_narrows`); if not it reports `E4040` with a third obstacle, `'u' is assigned before it is read here`, the assignment as a related location, and help saying to move the assignment to a statement before. It is called for the target of `=` and of a compound assignment after the value, for an indexed list after its index, and for the subject of a `when` after each branch's patterns and guard. A compound assignment's target reached through a reference is pinned by MIR before its value runs (`pin_referent`), whose two walks now look through a smart cast.
+
+Every other operand is evaluated where it is written (arguments, operator operands, template parts, receivers: copies are made in order, and borrows hold a loan that the borrow checker enforces), which the reviewer checked with programs for each.
+
+- *Compile time:* the nodes of the place, once, at each assignment, index and `when` branch of a body that has tested something; nothing in a body that has not.
+- *Rejected:* checking the value before the target (the target's type is the value's expected type); evaluating targets first in MIR, as Kotlin does (a place is a path from a local, not a pointer: there is nothing to evaluate early without a borrow, which the memory model's migration will give); ending the fact where the binding is assigned and narrowing lazily (the node is built when the place is typed).
+
+### D26. No stable path goes through a reference to a `Copy` value (added at review)
+
+`fun g(n: &Node, h: &Holder): Int { if (n.n != null) { h.node = Node(null); return n.n + 1 }; return 0 }`, called as `g(h.node, h)` with `struct Node : Copy { val n: Int? }` and `struct Holder { var node: Node }`, returned garbage: `n` refers to the `var` field, which `h` may write, and a `var` field of a `Copy` type has no guard, because a read of it copies. D10 relied on the guard for every reference into a `var` field. The same held for `this` in an extension of a `Copy` struct.
+
+So a path stops at a dereference of a reference (`&T`, `&mut T`) whose referent type is `Copy` (`refers_to_copy`, asked when a path gets its id). A box owns its contents, a share's are never replaced, and the variable of a `for` loop over a list refers to an element, which nothing writes while the loop holds its list: those three are not such references. The help says why and suggests `val current = r.n`.
+
+This asks for a `val` in extensions of `Copy` structs that test their own nullable fields. It ends with references, at stage 3 of the memory model: a value is then immutable and copied.
+
+- *Compile time:* one type test per dereference of a path that gets an id.
+- *Rejected:* ending such facts at every call and every write of a `var` field (a second kind of epoch in both implementations of the pass, for a rule the next stages delete); copying a `Copy` field out where it is lent (a change to the references of a model that is being replaced).
+
+### D27. A `when`'s guard and later patterns are operands, and its subject is read once (added at review)
+
+Three holes in D9, each of which read a `null`:
+
+- *A guard was checked in its branch's scope*, so what it assigned was hidden from the branches after it, although it had run when they do: `when (x) { 5 if clear(&mut s) -> 0; else -> s.length }` read a freed string. A guard is now checked as the right operand of `&&` is (`in_operand`, under what the patterns give), before the branch's scope opens.
+- *The patterns and conditions of a branch after its first were checked in the scope of what follows the `when`'s earlier branches*, although they run only when those before them did not match: `when { c, (s != null || return 0) -> s.length }` learned `s` from a condition that had not run. Each is now checked as the right operand of `||` is, a condition under what those before it give when false, so `when { s == null, s.length == 0 -> … }` typechecks, as in Kotlin.
+- *Each branch observed the subject's facts when it was checked*, although a `Copy` subject that a guard or pattern may write is copied once, before the branches (`lower_when`): after `5 if clear(&mut n) -> …`, the branch `else -> n + 1` read `n` as the value the copy held. The subject's facts are now observed once, where the subject is read, and each branch takes a copy of that list (`FlowFacts::duplicate`), whose stamps a later assignment makes stale (D19).
+
+- *Compile time:* one more scope per guard and per pattern after a branch's first; the subject's facts are computed once instead of once per branch.
+
+### D28. A narrowed value taken apart moves through a temporary (added at review)
+
+`val (name, nick) = u` and `when (u) { User(val a, val b) -> … }` on a narrowed `u` panicked in MIR lowering (`a value taken apart is a whole local`): the place is the local's payload. `take_apart` moves such a place into a temporary first, as it does the payload a non-null pattern matched, and `declare_branch_locals` plans the temporary when the subject's place is not a whole local.
+
+### D29. A fact narrows a read only where the narrowed type is needed (added at review)
+
+D22 gives every `var x: T? = value` a fact, so the sixth difference was not a corner: `var current: String? = "start"; while (…) { show(current); current = next() }` was `E4040` for a `show` that takes a `String?`. A read is now at its declared type, with no smart cast node and nothing recorded, where that type serves:
+
+| Read | Why the declared type serves |
+|---|---|
+| A place checked against the type it is declared with (an argument, an assigned value, a declaration with a written type, a returned value) | It fits as it is. `check_expr_kind` hands the expectation to the place's arm of `infer_expr_kind`. |
+| The left operand of `?:`, the receiver of `?.` | They test for `null`, as `== null` does (D15). A safe call's result is nullable whatever is known of its receiver, as in Kotlin since 1.7. |
+| An operand of `==` or `!=` | A `T?` is compared with a `T`. An operand holding a pointer (`(&T)?`, `Heap<T>?`) is still narrowed: the operator reads through the pointer. |
+| The subject of a `when` with an `else` branch and no binding at the top of a branch | Patterns match a nullable as they match its payload, and `else` covers `null`. A top-level binding takes the subject's type, so it keeps the narrowed one. |
+
+**Facts handed on.** `val y: T? = x` and `y = x` used to make `y` non-null because the value was a smart cast made nullable again. With `x` read at its declared type, `assigned_non_null` asks the pass instead (`FlowFacts::carries`): `y` gets the fact when one holds for `x` that is not from before a loop the checker is in, and the read of `x` is recorded as one that used the fact, so a lambda that assigns `x` makes it `E4040` there. A fact from before a loop is not handed on, since the rest of the loop may assign `x`: `y` is then nullable, and a use of it says so.
+
+What still differs from Kotlin is listed below (6 to 8).
+
+- *Compile time:* one type comparison per place checked against a nullable type; nothing per body.
+- *Rejected:*
+  - *Deciding when the body ends, and rewriting the reads that were not needed.* A read that was made nullable again could lose its cast, but the facts it handed on, and the types inferred from it, could not be taken back.
+  - *Provenance on facts* (each entry naming the read it came from, through joins), which would make `y`'s reads the errors rather than `x`'s: a set per entry in both implementations of the pass, for a corner.
+  - *Reading every `when` subject at its declared type.* A `when` without `else` needs the narrowed type to be exhaustive without a `null` branch.
+
+### D30. The pass is also tested through the checker (added at review)
+
+The differential test of D13 drives `FlowFacts` as the checker does, by hand, so it could not see D25 or D27: both were errors of the checker's calls, not of the pass. `checker/tests.rs` now has `generated_programs_never_read_null`: a seeded generator of real source (the constructs of D13's generator, and those the review found: `when` with a subject, guards, several patterns per branch, assignments whose value assigns, compound assignments, safe calls, `?:`), checked by the type checker, then run by an interpreter of the same tree that knows which reads the checker accepted: a read accepted at a non-null type that meets `null` fails the test.
+
+### D31. Timings at review (added at review)
+
+See the tables under "As reviewed" in D13's section.
+
 ## Where this differs from Kotlin
 
 1. A `val` field of a struct of another file is narrowed (`surface.md` §2).
@@ -418,7 +487,10 @@ D4 costs two scopes per branch: a push, a pop and a union-find node each, in eve
 3. A read that a loop invalidates is an error at the read (`E4040`), where Kotlin silently does not narrow and reports the use; the program is rejected by both.
 4. Facts established in a `do`/`while` body do not hold after the loop.
 5. `x == y` with a non-null `y` proves nothing about `x`.
-6. A read that a loop or a lambda makes impossible is `E4040` even where the narrowed type was not needed (`take(s)` for a parameter of type `String?`, `s?.length`): the pass narrows a read before it knows what the read is for. Kotlin accepts those. A test against `null` is not such a read (D15).
+6. A read that a loop or a lambda makes impossible is `E4040` where the read takes its type from the narrowed one, although nothing later needs it: a declaration without a written type (`val t = s`, where Kotlin gives `t` the nullable type and reports its uses), an argument that gives a type parameter its type (`listOf(s)`), the subject of a `when` without `else`, and a place whose fact an assignment hands on when a lambda later assigns it (D29). Every other read that needs no narrowing is accepted, as in Kotlin.
+7. A fact from before a loop is not handed on by `val y: T? = x` or `y = x` inside the loop (D29): Kotlin narrows `y` when the loop does not assign `x`.
+8. A path through a reference to a `Copy` value is not narrowed (D26), nor is a binding that is itself a reference to a nullable (D1): both ask for a `val` and end with references.
+9. An assignment, an index or a `when` whose later-written part assigns a binding that its place narrowed is `E4040` (D25). Kotlin evaluates the receiver first and accepts.
 
 ## Risks / Trade-offs
 

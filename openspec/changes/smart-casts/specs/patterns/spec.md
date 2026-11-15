@@ -61,6 +61,25 @@ In a `when` whose subject is a stable path of type `T?` (`type-system`, "Stable 
 - **WHEN** `fun f(s: String?): Int { when (s) { null -> return 0; else -> {} }; return s.length }` is checked
 - **THEN** the file typechecks
 
+### Requirement: Guards and Later Patterns Are Checked as Operands
+A guard MUST be checked as the right operand of `&&` is, and each pattern or condition of a branch after its first as the right operand of `||` is, a condition seeing what those before it give when false: what they assign MUST be seen by the branches that follow, and what they learn MUST hold nowhere else. A branch MUST learn of its subject only what held where the subject was read, since the branches may test a copy of it.
+
+#### Scenario: A guard that assigns
+- **WHEN** `fun clear(s: &mut String?): Boolean { *s = null; return false }` and `fun f(a: String?, x: Int): Int { var s = a; if (s == null) return 0; return when (x) { 5 if clear(&mut s) -> 0; else -> s.length } }` are checked
+- **THEN** the type checker emits `E4006` for `s.length`: the guard may have run before the branch after it
+
+#### Scenario: A guard that assigns the subject
+- **WHEN** `fun clear(n: &mut Int?): Boolean { *n = null; return false }`, `fun take(n: Int): Int = n` and `fun f(a: Int?): Int { var n = a; return when (n) { 5 if clear(&mut n) -> 0; null -> -1; else -> take(n) } }` are checked
+- **THEN** the type checker emits `E4004` for `n` in `take(n)`: the branches tested the value `n` held before the guard ran
+
+#### Scenario: A pattern after the first
+- **WHEN** `fun take(n: Int): Int = n` and `fun f(n: Int?, x: Int): Int = when (x) { 1, (n ?: return 0) -> take(n); else -> 1 }` are checked
+- **THEN** the type checker emits `E4004` for `n` in `take(n)`: the second pattern is not evaluated when the first matches
+
+#### Scenario: A condition after the first
+- **WHEN** `fun f(s: String?): Int = when { s == null, s.length == 0 -> 0; else -> s.length }` and a `main` that prints `f(null)`, `f("")` and `f("abc")` run with `--check-allocations`, and `fun g(s: String?, c: Boolean): Int = when { c, (s != null || return 0) -> s.length; else -> 1 }` is checked
+- **THEN** the first prints `0`, `0` and `3`, the second condition seeing `s` non-null, and the second reports `E4006` for `s.length`
+
 ### Requirement: A When May Declare Its Subject
 `when (val x = e)` MUST evaluate `e` once into a `val` local `x`, whose written type, if any, `e` is checked against, and match the branches against `x`. `x` MUST be visible in the patterns' guards and in the branch bodies and nowhere after the `when`, and it is a stable path that the branches narrow. `e` is in a consuming position, as a local's initializer is.
 

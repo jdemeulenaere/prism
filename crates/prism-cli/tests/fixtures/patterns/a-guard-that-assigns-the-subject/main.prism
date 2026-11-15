@@ -1,0 +1,19 @@
+// expect: E4004
+// run: 1
+fun clear(n: &mut Int?): Boolean {
+    *n = null
+    return false
+}
+
+fun take(n: Int): Int = n
+
+fun f(a: Int?): Int {
+    var n = a
+    return when (n) {
+        5 if clear(&mut n) -> 0
+        null -> -1
+        else -> take(n)
+    }
+}
+
+fun main() {}

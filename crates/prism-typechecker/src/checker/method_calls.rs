@@ -87,7 +87,11 @@ impl TypeChecker {
         } = call;
         let is_place = self.is_place(target) || self.is_optional_place(target);
         let (receiver, writable) = self.with_origin(Origin::Value, |c| {
-            if is_place {
+            if is_place && is_safe_nav {
+                // The receiver of `?.` is tested against `null`: its place is read at its
+                // declared type (D15 and D29 of `smart-casts`).
+                c.infer_declared_place(target)
+            } else if is_place {
                 c.infer_place(target)
             } else {
                 (c.with_consuming(true, |c| c.infer_expr(target)), true)

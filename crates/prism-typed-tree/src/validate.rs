@@ -1472,16 +1472,20 @@ impl Validator<'_> {
     }
 
     /// Reports a value that a moving binding takes apart and that is not a whole binding or a
-    /// temporary (D6 of `payload-patterns`).
+    /// temporary (D6 of `payload-patterns`). A narrowed binding is its whole payload: taking
+    /// it apart moves the binding (D28 of `smart-casts`).
     fn expect_whole_value(&mut self, id: ExpressionId, role: &str) {
         if !self.error_free {
             return;
         }
-        let whole = self.body.expressions.get(id).is_some_and(|e| {
-            matches!(
-                e.kind,
-                ExpressionKind::Local(_) | ExpressionKind::Temporary { .. }
-            )
+        let whole = self.body.expressions.get(id).is_some_and(|e| match e.kind {
+            ExpressionKind::Local(_) | ExpressionKind::Temporary { .. } => true,
+            ExpressionKind::SmartCast { place } => self
+                .body
+                .expressions
+                .get(place)
+                .is_some_and(|narrowed| matches!(narrowed.kind, ExpressionKind::Local(_))),
+            _ => false,
         });
         if !whole {
             self.report(format!(

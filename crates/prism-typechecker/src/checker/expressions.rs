@@ -189,6 +189,26 @@ impl TypeChecker {
         self.peel_indirection_nodes(id)
     }
 
+    /// Infers an operand of `==` or `!=` as [`Self::infer_operand`] does. A nullable is compared
+    /// as it is, so its place is read at its declared type and no fact is needed (D29 of
+    /// `smart-casts`), unless what it holds is a pointer: the operator reads through a
+    /// reference, a box or a share, which it reaches once the place is narrowed.
+    fn infer_equality_operand(&mut self, expr: &Expr) -> ExpressionId {
+        let id = self.with_origin(Origin::Value, |c| c.infer_declared_read(expr));
+        let id = match self.builder.type_of(id) {
+            Type::Nullable(payload)
+                if matches!(
+                    **payload,
+                    Type::Reference { .. } | Type::Heap(_) | Type::Rc(_)
+                ) =>
+            {
+                self.narrowed(id)
+            }
+            _ => id,
+        };
+        self.peel_indirection_nodes(id)
+    }
+
     /// Checks an operator operand or a condition against `expected`, reading through references
     /// like [`Self::infer_operand`]. A mismatch is a plain `E4002`.
     pub(super) fn check_operand(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
@@ -385,8 +405,17 @@ impl TypeChecker {
         // leaf's move check waits for the fit, which decides whether anything moves.
         let consuming = self.parent_consuming;
         let deferred_move = consuming && is_move_leaf(expr);
+        // A place knows what is expected of it: one whose declared type fits is not narrowed
+        // (D29 of `smart-casts`).
+        let expectation = matches!(
+            expr.kind,
+            ExprKind::Ident(_) | ExprKind::This | ExprKind::MemberAccess { .. }
+        )
+        .then_some(expected);
         let inferred = self.with_origin(Origin::Value, |c| {
-            c.with_consuming(consuming && !deferred_move, |c| c.infer_expr(expr))
+            c.with_consuming(consuming && !deferred_move, |c| {
+                c.infer_expr_expecting(expr, expectation)
+            })
         });
         self.fit(expr, inferred, expected, Site::Value, deferred_move)
     }
@@ -441,12 +470,21 @@ impl TypeChecker {
                 self.add(ExpressionKind::Literal(lit.clone()), ty, expr.span)
             }
 
-            // A place read where a fact holds is a smart cast of it (D3 of `smart-casts`).
+            // A place read where a fact holds is a smart cast of it (D3 of `smart-casts`),
+            // unless the type it is declared with is the type expected of it: a fact narrows
+            // a read only where the narrowed type is needed (D29).
             ExprKind::Ident(_) | ExprKind::This | ExprKind::MemberAccess { .. } => {
                 let id = self
                     .infer_unnarrowed(expr)
                     .expect("a name, 'this' or a member access");
-                self.narrowed(id)
+                match expected {
+                    Some(expected @ Type::Nullable(_))
+                        if self.builder.type_of(id).is_assignable_to(expected) =>
+                    {
+                        id
+                    }
+                    _ => self.narrowed(id),
+                }
             }
 
             ExprKind::Binary { op, left, right } => {
@@ -722,12 +760,12 @@ impl TypeChecker {
                 let left_id = if tested == Some(true) {
                     self.infer_declared_operand(left)
                 } else {
-                    self.infer_operand(left)
+                    self.infer_equality_operand(left)
                 };
                 let right_id = if tested == Some(false) {
                     self.infer_declared_operand(right)
                 } else {
-                    self.infer_operand(right)
+                    self.infer_equality_operand(right)
                 };
                 let (left_ty, right_ty) = (self.ty(left_id), self.ty(right_id));
                 // What the test gives (D2 of `smart-casts`), once its node is built.
@@ -840,9 +878,26 @@ impl TypeChecker {
             }
 
             BinaryOp::Elvis => {
-                // Both sides produce the result, so both are consumed when it is.
+                // Both sides produce the result, so both are consumed when it is. The left
+                // side is tested against `null`: a place is read at its declared type, as the
+                // operand of `== null` is (D15 and D29 of `smart-casts`).
                 let consuming = self.parent_consuming;
-                let left_id = self.with_consuming(consuming, |c| c.infer_expr(left));
+                let left_is_path = matches!(
+                    left.kind,
+                    ExprKind::Ident(_) | ExprKind::This | ExprKind::MemberAccess { .. }
+                );
+                let left_id = if left_is_path {
+                    let id = self.infer_declared_read(left);
+                    if consuming {
+                        let ty = self.ty(id);
+                        self.check_move_source(left, &ty);
+                        self.consume(id)
+                    } else {
+                        id
+                    }
+                } else {
+                    self.with_consuming(consuming, |c| c.infer_expr(left))
+                };
                 // The right side is checked even when the left side cannot be null. A borrowed
                 // nullable `&(T?)` is read as `(&T)?` (D8 of `reference-access`).
                 let left_ty = self.ty(left_id);
@@ -966,12 +1021,14 @@ impl TypeChecker {
                 });
                 Type::Error
             } else {
-                // Strict typing: no implicit widening (e.g. Int + Float rejected)
+                // Strict typing: no implicit widening (e.g. Int + Float rejected). An operand
+                // that may be `null` says why no test narrowed it (D12 of `smart-casts`).
+                let help = self.nullable_operand_help(left_id, right_id);
                 self.errors.push(TypeError::TypeMismatch {
                     expected: left_ty,
                     found: right_ty,
                     span,
-                    help: None,
+                    help,
                 });
                 Type::Error
             };
@@ -987,12 +1044,14 @@ impl TypeChecker {
             } else {
                 // Two `Bool`s or two `String`s must not read "expected 'Bool', found
                 // 'Bool'": the operator, not an operand, does not apply.
-                let help = type_parameter_operator_help(op, &left_ty, &right_ty).or_else(|| {
-                    Some(format!(
+                let help = type_parameter_operator_help(op, &left_ty, &right_ty)
+                    .or_else(|| self.nullable_operand_help(left_id, right_id))
+                    .or_else(|| {
+                        Some(format!(
                         "'{}' needs two operands that are both 'Int', both 'Double' or both 'Char'",
                         operator_text(op)
                     ))
-                });
+                    });
                 self.errors.push(TypeError::OperatorMismatch {
                     operator: operator_text(op).to_string(),
                     left: left_ty,
@@ -1124,6 +1183,9 @@ impl TypeChecker {
         match self.ty(base) {
             Type::List(element) => {
                 let base = self.as_place(base);
+                // The list is read where the element is, after the index is evaluated (D25
+                // of `smart-casts`).
+                self.recheck_place(base);
                 let writable = contents_writable(&target_ty, target_writable);
                 let kind = ExpressionKind::Index {
                     base,
@@ -1206,7 +1268,13 @@ impl TypeChecker {
                 if let Some((node, _)) = self.type_name_member(target, member, expr.span) {
                     return (node, true);
                 }
-                let (base, _) = self.infer_place(target);
+                // The target of `?.` is tested against `null`, at its declared type (D15 and
+                // D29 of `smart-casts`).
+                let (base, _) = if *is_safe_nav {
+                    self.infer_declared_place(target)
+                } else {
+                    self.infer_place(target)
+                };
                 let (node, is_var) =
                     self.build_member_access(base, member, *is_safe_nav, expr.span);
                 let node = if narrow { self.narrowed(node) } else { node };

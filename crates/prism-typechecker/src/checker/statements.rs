@@ -6,6 +6,7 @@ use super::{patterns, Origin, TypeChecker};
 use crate::builder::LoopJumps;
 use crate::error::TypeError;
 use crate::exhaustiveness;
+use crate::flow::FactList;
 use crate::scope::Mutability;
 use crate::types::{NominalId, Type, TypeRelations};
 use prism_ast::expr::{Expr, ExprKind, PatternKind, WhenBranch, WhenPattern};
@@ -228,6 +229,9 @@ impl TypeChecker {
                 );
                 let local = Self::local_of(&sym).expect("a bound local");
                 self.define_local(sym);
+                if matches!(iteration, ForIteration::List { .. }) {
+                    self.builder.element_variables.insert(local);
+                }
                 let id = self.builder.reserve_statement(statement.span);
                 self.builder.flow.enter_loop();
                 self.builder.flow.open();
@@ -538,8 +542,27 @@ impl TypeChecker {
                 )
             })
         });
+        // So is the subject of a `when` with an `else` branch, which covers `null`: its
+        // patterns match a nullable as they match its payload, so no fact is needed (D29). A
+        // binding at the top of a branch takes the subject's type, and keeps the narrowed
+        // one.
+        let covers_null = !tests_null && {
+            let mut has_else = false;
+            let mut binds_whole = false;
+            for pattern in branches.iter().flat_map(|branch| &branch.patterns) {
+                match pattern {
+                    WhenPattern::Else => has_else = true,
+                    WhenPattern::Pattern(prism_ast::Pattern {
+                        kind: PatternKind::Binding { .. },
+                        ..
+                    }) => binds_whole = true,
+                    WhenPattern::Pattern(_) => {}
+                }
+            }
+            has_else && !binds_whole
+        };
         let mut subject = target.map(|t| {
-            let mut id = if tests_null {
+            let mut id = if tests_null || covers_null {
                 self.infer_declared_read(t)
             } else {
                 self.infer_read(t)
@@ -567,10 +590,21 @@ impl TypeChecker {
         // the top of a later branch then binds the payload.
         let mut after_null = false;
 
+        // What the subject's value says when it is not `null`, observed here, where it is
+        // read: the branches test that value, whatever their guards and patterns assign.
+        let subject_facts = subject.map(|id| match self.builder.type_of(id) {
+            Type::Nullable(_) => self.non_null_facts(id),
+            _ => FactList::default(),
+        });
+
         for branch in branches {
             let mut patterns = Vec::new();
             // The bindings of the branch's first pattern, which its alternatives must repeat.
             let mut first: Option<Vec<patterns::PatternBinding>> = None;
+            // A pattern after the first is evaluated only when those before it did not match:
+            // it is checked in a scope of its own, under what they give when they do not. What
+            // it learns holds nowhere else, and what it assigns may have been assigned.
+            let mut operands = 0;
             for pattern in &branch.patterns {
                 let pattern = match pattern {
                     WhenPattern::Else => {
@@ -579,6 +613,14 @@ impl TypeChecker {
                     }
                     WhenPattern::Pattern(pattern) => pattern,
                 };
+                if let Some(previous) = patterns.last() {
+                    self.builder.flow.open();
+                    operands += 1;
+                    if let Pattern::Condition(previous) = previous {
+                        let unmatched = self.builder.flow.condition_when_false(*previous);
+                        self.builder.flow.assume(&unmatched);
+                    }
+                }
                 let Some(s_ty) = &subject_ty else {
                     patterns.push(self.condition_pattern(pattern));
                     continue;
@@ -604,31 +646,49 @@ impl TypeChecker {
                     }
                 }
             }
+            for _ in 0..operands {
+                let operand = self.builder.flow.close();
+                self.builder.flow.absorb(operand);
+            }
             let bindings = first.unwrap_or_default();
             pattern_errors |= self.errors.len() > errors_before;
 
             let (matched, unmatched) =
-                self.branch_facts(subject, &patterns, branch.guard.is_some());
+                self.branch_facts(subject_facts.as_ref(), &patterns, branch.guard.is_some());
             after_null |= branch.guard.is_none()
                 && matches!(patterns.as_slice(), [only] if self.is_null_pattern(only));
+
+            // A guard runs when the patterns match, as the right operand of `&&` does: it is
+            // checked under what they give, in a scope of its own that ends before the
+            // branch's opens. What it assigns may have been assigned whether or not the
+            // branch then runs, so the branches that follow see it.
+            let guard = branch.guard.as_ref().map(|guard| {
+                let (guard, _) = self.in_operand(&matched, |c| {
+                    c.env.enter_scope();
+                    for binding in &bindings {
+                        c.define_local(binding.symbol(true));
+                    }
+                    let guarded = bindings.iter().map(|b| (b.local, b.mode)).collect();
+                    let saved = std::mem::replace(&mut c.guard_bindings, guarded);
+                    let guard = c.check_operand(guard, &Type::Bool);
+                    c.guard_bindings = saved;
+                    c.env.exit_scope();
+                    guard
+                });
+                guard
+            });
+            // The branches that follow read the subject again, where it is: a smart cast in
+            // it must have outlived this branch's patterns and guard (D25 of `smart-casts`).
+            if let Some(subject) = subject {
+                self.recheck_place(subject);
+            }
             self.builder.flow.open();
             self.builder.flow.assume(&matched);
-
-            let guard = branch.guard.as_ref().map(|guard| {
-                self.env.enter_scope();
-                for binding in &bindings {
-                    self.define_local(binding.symbol(true));
-                }
-                let guarded = bindings.iter().map(|b| (b.local, b.mode)).collect();
-                let saved = std::mem::replace(&mut self.guard_bindings, guarded);
-                let guard = self.check_operand(guard, &Type::Bool);
-                self.guard_bindings = saved;
-                self.env.exit_scope();
+            if let Some(guard) = guard {
                 // What the guard gives when true holds in the body.
                 let implications = self.builder.flow.take_condition(guard);
                 self.builder.flow.assume(&implications.when_true);
-                guard
-            });
+            }
 
             self.env.enter_scope();
             for binding in &bindings {

@@ -1,0 +1,21 @@
+// expect: E4004
+// run: 1
+struct Node : Copy { val n: Int? }
+
+fun take(n: Int): Int = n
+
+fun f(r: &Node): Int {
+    if (r.n != null) {
+        return take(r.n)
+    }
+    return 0
+}
+
+fun Node.g(): Int {
+    if (n != null) {
+        return take(n)
+    }
+    return 0
+}
+
+fun main() {}

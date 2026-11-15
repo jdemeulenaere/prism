@@ -1,0 +1,16 @@
+// expect: E4040
+// run: 1
+import /prism/collections
+
+fun wipe(xs: &mut List<Int>?): Int {
+    *xs = null
+    return 0
+}
+
+fun f(a: List<Int>?): Int {
+    var xs = a
+    if (xs == null) return 0
+    return xs[wipe(&mut xs)]
+}
+
+fun main() {}

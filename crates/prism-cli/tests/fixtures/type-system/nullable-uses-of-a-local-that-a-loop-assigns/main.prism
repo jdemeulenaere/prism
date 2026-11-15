@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun show(n: Int?) {}
+
+fun next(): Int? = null
+
+fun Int.twice(): Int = this * 2
+
+fun f(): Int {
+    var n: Int? = 1
+    var sum = 0
+    var last: Int? = null
+    var i = 0
+    while (i < 3) {
+        show(n)
+        if (n == 1) {
+            sum += 10
+        }
+        sum += n ?: 100
+        sum += n?.twice() ?: 1000
+        when (n) {
+            1 -> sum += 5
+            else -> sum += 7
+        }
+        last = n
+        n = next()
+        i += 1
+    }
+    return sum + (last ?: 1)
+}
+
+fun main() {
+    println(f())
+}

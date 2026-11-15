@@ -1,0 +1,9 @@
+// expect: E4002
+// run: 1
+fun f(s: String?): Int {
+    if (s == null) return 0
+    val a = s?.length
+    return a + 1
+}
+
+fun main() {}

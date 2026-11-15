@@ -1,0 +1,38 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct User { val name: String, val nick: String }
+
+enum Shape { Dot, Named(String) }
+
+fun f(u: User?): Int {
+    if (u == null) return 0
+    val (name, nick) = u
+    return name.length + nick.length
+}
+
+fun g(u: User?): Int {
+    if (u == null) return 0
+    return when (u) {
+        User(val a, val b) -> a.length + b.length
+    }
+}
+
+fun h(s: Shape?): String {
+    if (s == null) return "none"
+    return when (s) {
+        Shape.Dot -> "dot"
+        Shape.Named(val n) -> n
+    }
+}
+
+fun main() {
+    println(f(null))
+    println(f(User("abc", "de")))
+    println(g(null))
+    println(g(User("abc", "de")))
+    println(h(null))
+    println(h(Shape.Dot))
+    println(h(Shape.Named("named")))
+}

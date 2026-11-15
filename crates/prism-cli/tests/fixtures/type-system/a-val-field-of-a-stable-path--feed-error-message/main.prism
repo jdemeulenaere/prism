@@ -1,0 +1,34 @@
+// expect: ok
+// run: 0
+// The nullable handling of feed.kt's error state and of calc.kt's numbers
+// (docs/design/studies/user-code-samples), the text cloned out of its field where today's
+// ownership asks, and `return` where the sample throws (`exceptions-surface`):
+//     FeedUiState.Error(e.message ?: "Something went wrong")
+//     val value = text.toDoubleOrNull() ?: throw ParseException("Invalid number '$text'", start)
+import /prism/core
+
+struct Failure { val message: String? }
+
+fun describe(e: &Failure): String = e.message?.clone() ?: "Something went wrong"
+
+fun explain(e: &Failure): String {
+    if (e.message != null) return e.message.clone()
+    return "Something went wrong"
+}
+
+fun toIntOrNull(text: &String): Int? = if (text.length > 0) text.length else null
+
+fun parse(text: &String): Int {
+    val value = toIntOrNull(text)
+        ?: return -1
+    return value
+}
+
+fun main() {
+    println(describe(Failure(null)))
+    println(describe(Failure("boom")))
+    println(explain(Failure(null)))
+    println(explain(Failure("boom")))
+    println(parse("abc"))
+    println(parse(""))
+}

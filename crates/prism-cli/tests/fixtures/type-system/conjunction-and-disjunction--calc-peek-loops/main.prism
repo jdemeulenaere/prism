@@ -1,0 +1,42 @@
+// expect: ok
+// run: 0
+// The nullable handling of calc.kt's lexer (docs/design/studies/user-code-samples), as
+// written there but for `getOrNull`, which `stdlib-core` declares:
+//     private fun peek(): Char? = source.getOrNull(pos)
+//     while (peek()?.isWhitespace() == true) pos++
+//     while (peek()?.isDigit() == true || peek() == '.') pos++
+//     if (peek() != c) return false
+import /prism/core
+
+struct Parser { val source: String, var pos: Int }
+
+fun Char.isDigit(): Boolean = this >= '0' && this <= '9'
+
+fun Char.isWhitespace(): Boolean = this == ' '
+
+fun Parser.peek(): Char? = if (pos < source.length) source[pos] else null
+
+fun Parser.skipSpaces() {
+    while (peek()?.isWhitespace() == true) pos++
+}
+
+fun Parser.number(): Int {
+    val start = pos
+    while (peek()?.isDigit() == true || peek() == '.') pos++
+    return pos - start
+}
+
+fun Parser.match(c: Char): Boolean {
+    skipSpaces()
+    if (peek() != c) return false
+    pos++
+    return true
+}
+
+fun main() {
+    val parser = Parser("  12.5 +", 0)
+    parser.skipSpaces()
+    println(parser.number())
+    println(parser.match('+'))
+    println(parser.match('+'))
+}

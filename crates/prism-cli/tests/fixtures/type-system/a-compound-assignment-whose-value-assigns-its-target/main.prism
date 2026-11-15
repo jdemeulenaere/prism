@@ -1,0 +1,15 @@
+// expect: E4040
+// run: 1
+fun clear(n: &mut Int?): Int {
+    *n = null
+    return 1
+}
+
+fun f(a: Int?): Int {
+    var n = a
+    if (n == null) return 0
+    n += clear(&mut n)
+    return n
+}
+
+fun main() {}

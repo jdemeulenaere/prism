@@ -1,0 +1,8 @@
+// expect: E4006
+// run: 1
+fun g(s: String?, c: Boolean): Int = when {
+    c, (s != null || return 0) -> s.length
+    else -> 1
+}
+
+fun main() {}

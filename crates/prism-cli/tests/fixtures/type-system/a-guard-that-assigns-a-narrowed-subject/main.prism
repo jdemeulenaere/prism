@@ -1,0 +1,20 @@
+// expect: E4040
+// run: 1
+enum Shape { Dot, Named(String) }
+
+fun wipe(s: &mut Shape?): Boolean {
+    *s = null
+    return false
+}
+
+fun f(a: Shape?): Int {
+    var s = a
+    if (s == null) return 0
+    return when (s) {
+        Shape.Dot if wipe(&mut s) -> 0
+        Shape.Dot -> 2
+        Shape.Named(val t) -> 3
+    }
+}
+
+fun main() {}

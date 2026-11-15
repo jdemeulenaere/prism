@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+// The nullable handling of feed.kt's view model (docs/design/studies/user-code-samples), with
+// a `when` where the sample casts with `as?` (`interfaces-and-inheritance`) and a loop for
+// `firstOrNull` (`stdlib-core`):
+//     fun findPost(id: Int): Post? =
+//         (uiState.value as? FeedUiState.Success)?.posts?.firstOrNull { it.id == id }
+import /prism/collections
+import /prism/core
+
+struct Post { val id: Int, val title: String }
+
+enum FeedUiState { Loading, Success(List<Post>), Error(String) }
+
+fun findPost(state: &FeedUiState, id: Int): (&Post)? {
+    val posts = when (state) {
+        FeedUiState.Success(val posts) -> posts
+        else -> return null
+    }
+    for (post in posts) {
+        if (post.id == id) return post
+    }
+    return null
+}
+
+fun main() {
+    val state = FeedUiState.Success(listOf(Post(1, "one")))
+    val found = findPost(state, 1)
+    println(found?.title?.clone() ?: "none")
+    if (found != null) println(found.id)
+    println(findPost(FeedUiState.Loading, 1)?.id ?: -1)
+}

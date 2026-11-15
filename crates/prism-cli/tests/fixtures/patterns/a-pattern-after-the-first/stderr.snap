@@ -1,0 +1,5 @@
+error[E4004]: argument type mismatch: expected 'Int', found 'Int?'
+  --> main.prism:6:32
+    6 |     1, (n ?: return 0) -> take(n)
+      |                                ^
+   = help: 'n' may be null here: test it ('if (n != null)') or use '?.'

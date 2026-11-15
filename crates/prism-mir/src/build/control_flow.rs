@@ -731,7 +731,8 @@ impl Builder<'_> {
         for (body, branch, pattern_blocks) in bodies {
             self.push_scope(branch.span);
             let patterns: Vec<&Pattern> = branch.patterns.iter().collect();
-            let locals = self.declare_branch_locals(&patterns, subject_ty);
+            let whole = subject.as_local().is_some();
+            let locals = self.declare_branch_locals(&patterns, subject_ty, whole);
             for (index, block) in pattern_blocks {
                 self.current = Some(block);
                 let mut failures = Vec::new();
@@ -802,7 +803,10 @@ impl Builder<'_> {
             let patterns: Vec<&Pattern> = branch.patterns.iter().collect();
             let locals = match &subject_ty {
                 Some(ty) => {
-                    let mut locals = self.declare_branch_locals(&patterns, ty);
+                    let whole = subject
+                        .as_ref()
+                        .is_none_or(|subject| subject.subject_place().as_local().is_some());
+                    let mut locals = self.declare_branch_locals(&patterns, ty, whole);
                     if branch.guard.is_some() {
                         self.declare_guard_borrows(&mut locals, &patterns, ty);
                     }

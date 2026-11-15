@@ -48,6 +48,10 @@ pub(crate) struct BodyBuilder {
     /// `core-library-in-prism`): calls, whose results are temporaries rather than fields, so
     /// moving one moves nothing out of its receiver.
     pub(crate) property_read_spans: HashSet<Span>,
+    /// The variables of the `for` loops over lists: references to elements, which nothing
+    /// writes while the loop holds its list, so a path through one is stable whatever the
+    /// element's type (D26 of `smart-casts`).
+    pub(crate) element_variables: HashSet<LocalId>,
     /// What the body's tests prove about its stable paths at the current point (`smart-casts`).
     /// It lives here so that it is reset and swapped with the body it describes.
     pub(crate) flow: FlowFacts,
@@ -97,6 +101,7 @@ impl BodyBuilder {
             accessor_places: HashMap::new(),
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
+            element_variables: HashSet::new(),
             flow: FlowFacts::new(),
         }
     }

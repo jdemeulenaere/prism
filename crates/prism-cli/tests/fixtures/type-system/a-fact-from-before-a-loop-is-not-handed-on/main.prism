@@ -1,0 +1,14 @@
+// expect: E4002
+// run: 1
+fun f(a: Int?): Int {
+    var x = a
+    if (x == null) return 0
+    var n = 0
+    while (n < 3) {
+        val b: Int? = x
+        n += b + 1
+    }
+    return n
+}
+
+fun main() {}

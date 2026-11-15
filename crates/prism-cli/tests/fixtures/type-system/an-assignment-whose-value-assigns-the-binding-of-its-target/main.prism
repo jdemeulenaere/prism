@@ -1,0 +1,18 @@
+// expect: E4040
+// run: 1
+struct P { var count: Int }
+struct U { val p: Heap<P>? }
+
+fun wipe(u: &mut U?): Int {
+    *u = null
+    return 7
+}
+
+fun f(a: U?) {
+    var u = a
+    if (u != null && u.p != null) {
+        u.p.count = wipe(&mut u)
+    }
+}
+
+fun main() {}

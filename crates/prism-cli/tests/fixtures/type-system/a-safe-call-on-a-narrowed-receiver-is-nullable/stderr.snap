@@ -1,0 +1,5 @@
+error[E4002]: type mismatch: expected 'Int?', found 'Int'
+  --> main.prism:6:12
+    6 |     return a + 1
+      |            ^
+   = help: 'a' may be null here: test it ('if (a != null)') or use '?.'

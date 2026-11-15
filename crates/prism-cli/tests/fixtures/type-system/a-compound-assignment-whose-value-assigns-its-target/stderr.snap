@@ -1,0 +1,8 @@
+error[E4040]: smart cast to 'Int' is impossible: 'n' is assigned before it is read here
+  --> main.prism:11:5
+   11 |     n += clear(&mut n)
+      |     ^
+  --> main.prism:11:21
+   11 |     n += clear(&mut n)
+      |                     ^ 'n' is assigned here
+   = help: what assigns 'n' runs before this read of it: move it to a statement before this one

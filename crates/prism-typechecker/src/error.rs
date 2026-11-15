@@ -4,6 +4,18 @@ use crate::types::Type;
 use prism_ast::{Span, TypeMarker, Visibility};
 use std::fmt;
 
+/// What assigns a local where a fact about it cannot see the assignment (`E4040`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmartCastObstacle {
+    /// A lambda, which may run at any time.
+    Lambda,
+    /// The loop around the read, the fact being from before the loop.
+    Loop,
+    /// An expression written after the read and evaluated before it: the value of an
+    /// assignment whose target is the read, or the index of a list that is.
+    Evaluation,
+}
+
 /// Semantic and type checking error categories (`E4001` - `E4025`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeError {
@@ -49,13 +61,13 @@ pub enum TypeError {
         span: Span,
     },
 
-    /// E4040: A read that a fact narrowed to `ty`, of the local `name` that a lambda assigns
-    /// (`in_lambda`) or that the loop around the read assigns, at `assignment` (D6, D7 and D12
+    /// E4040: A read that a fact narrowed to `ty`, of the local `name` that is assigned, at
+    /// `assignment`, where the fact cannot see it: `obstacle` says where (D6, D7, D12 and D25
     /// of `smart-casts`).
     SmartCastImpossible {
         name: String,
         ty: Type,
-        in_lambda: bool,
+        obstacle: SmartCastObstacle,
         assignment: Span,
         span: Span,
     },
@@ -896,16 +908,16 @@ impl TypeError {
             TypeError::SmartCastImpossible {
                 name,
                 ty,
-                in_lambda,
+                obstacle,
                 ..
             } => format!(
                 "smart cast to '{}' is impossible: '{}' is assigned {}",
                 ty,
                 name,
-                if *in_lambda {
-                    "in a lambda"
-                } else {
-                    "by this loop"
+                match obstacle {
+                    SmartCastObstacle::Lambda => "in a lambda",
+                    SmartCastObstacle::Loop => "by this loop",
+                    SmartCastObstacle::Evaluation => "before it is read here",
                 }
             ),
             TypeError::IncrementMismatch { operator, ty, .. } => {

@@ -373,7 +373,10 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         // The assignment is a related location (D12 of `smart-casts`).
         TypeError::SmartCastImpossible {
-            name, assignment, ..
+            name,
+            assignment,
+            obstacle,
+            ..
         } => {
             out.push_str(&format!(
                 "  --> {}:{}:{}\n",
@@ -387,10 +390,18 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
             {
                 out.push_str(&format!("{}\n", snippet));
             }
-            out.push_str(&format!(
-                "   = help: read it into a 'val' and test that, as in 'val current = {}'\n",
-                name
-            ));
+            match obstacle {
+                // The value of an assignment and the index of an element run before the
+                // place they were written after is read (D25 of `smart-casts`).
+                prism_typechecker::SmartCastObstacle::Evaluation => out.push_str(&format!(
+                    "   = help: what assigns '{}' runs before this read of it: move it to a statement before this one\n",
+                    name
+                )),
+                _ => out.push_str(&format!(
+                    "   = help: read it into a 'val' and test that, as in 'val current = {}'\n",
+                    name
+                )),
+            }
         }
         TypeError::ArgumentDoesNotOutliveComposable {
             label,

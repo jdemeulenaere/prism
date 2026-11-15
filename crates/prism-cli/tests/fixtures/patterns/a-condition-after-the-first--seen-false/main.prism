@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(s: String?): Int = when {
+    s == null, s.length == 0 -> 0
+    else -> s.length
+}
+
+fun main() {
+    println(f(null))
+    println(f(""))
+    println(f("abc"))
+}

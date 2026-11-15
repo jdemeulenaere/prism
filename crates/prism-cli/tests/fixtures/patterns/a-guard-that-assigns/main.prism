@@ -1,0 +1,17 @@
+// expect: E4006
+// run: 1
+fun clear(s: &mut String?): Boolean {
+    *s = null
+    return false
+}
+
+fun f(a: String?, x: Int): Int {
+    var s = a
+    if (s == null) return 0
+    return when (x) {
+        5 if clear(&mut s) -> 0
+        else -> s.length
+    }
+}
+
+fun main() {}

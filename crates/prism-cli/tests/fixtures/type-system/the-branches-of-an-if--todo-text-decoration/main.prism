@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+// The nullable arguments of todo.kt and feed.kt (docs/design/studies/user-code-samples):
+//     textDecoration = if (todo.done) TextDecoration.LineThrough else null,
+//     contentDescription = null,
+import /prism/core
+
+enum TextDecoration : Copy { LineThrough, Underline }
+
+struct Todo { val done: Boolean }
+
+fun text(
+    label: &String,
+    textDecoration: TextDecoration? = null,
+    contentDescription: String? = null,
+) {
+    val decoration = when (textDecoration) {
+        null -> "plain"
+        TextDecoration.LineThrough -> "struck"
+        TextDecoration.Underline -> "underlined"
+    }
+    println("$label $decoration ${contentDescription ?: "none"}")
+}
+
+fun row(todo: &Todo) {
+    text(
+        "todo",
+        textDecoration = if (todo.done) TextDecoration.LineThrough else null,
+        contentDescription = null,
+    )
+}
+
+fun main() {
+    row(Todo(true))
+    row(Todo(false))
+}

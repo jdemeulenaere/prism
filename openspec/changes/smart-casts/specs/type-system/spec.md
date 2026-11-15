@@ -73,6 +73,59 @@ A fact MUST attach only to a stable path: `this`, a parameter, a `val` local, a 
 - **WHEN** `fun f(r: &String?): Int { if (r != null) { return r.length }; return 0 }` is checked
 - **THEN** the type checker emits `E4006` for `r.length`, while `fun g(r: &String?): Int { val s = r ?: return 0; return s.length }` typechecks
 
+### Requirement: No Stable Path Through a Reference to a Copy Value
+A path MUST NOT be stable past a reference (`&T`, `&mut T`) to a value of a `Copy` type: what such a reference reaches may be a `var` field, which has no guard and which any code holding its struct may write between a test and a use. The diagnostic's help MUST say so and suggest reading the value into a `val`. A box, a share and the variable of a `for` loop over a list are not such references, and a `Copy` value held by a binding itself is stable.
+
+#### Scenario: A reference to a Copy value is not narrowed
+- **WHEN** `struct Node : Copy { val n: Int? }`, `fun take(n: Int): Int = n`, `fun f(r: &Node): Int { if (r.n != null) { return take(r.n) }; return 0 }` and `fun Node.g(): Int { if (n != null) { return take(n) }; return 0 }` are checked
+- **THEN** the type checker emits `E4004` for `r.n` and for `n`, each with help saying that the reference is to a value of the `Copy` type `Node`, which may change between the test and the use
+
+#### Scenario: A Copy value read into a val is narrowed
+- **WHEN** `struct Node : Copy { val n: Int? }`, `struct Holder { var node: Node }`, `fun g(r: &Node, h: &Holder): Int { val n = r.n; if (n != null) { h.node = Node(null); return n + 1 }; return 0 }`, `fun own(node: Node): Int = if (node.n != null) node.n + 1 else 0`, `fun sum(xs: &List<Node>): Int { var total = 0; for (x in xs) { if (x.n != null) { total += x.n } }; return total }` and a `main` that prints `g(h.node, h)` for `val h = Holder(Node(41))`, `own(Node(1))` and `sum(listOf(Node(1), Node(null), Node(2)))` run with `--check-allocations`
+- **THEN** it prints `42`, `2` and `3` and exits with status 0: the loop's variable refers to an element, which nothing writes during the loop
+
+### Requirement: A Smart Cast Holds Where Its Place Is Read
+A place is read where it is used: the target of an assignment or a compound assignment after the assigned value, an indexed list after its index, the subject of a `when` again by each branch. A smart cast in such a place MUST be `E4040` when its binding is assigned between where the place is written and where it is read, with the assignment as a related location.
+
+#### Scenario: An assignment whose value assigns the binding of its target
+- **WHEN** `struct P { var count: Int }`, `struct U { val p: Heap<P>? }`, `fun wipe(u: &mut U?): Int { *u = null; return 7 }` and `fun f(a: U?) { var u = a; if (u != null && u.p != null) { u.p.count = wipe(&mut u) } }` are checked
+- **THEN** the type checker emits `E4040` at `u.p`, saying that `u` is assigned before it is read here, with `&mut u` as a related location and help saying to move the assignment to a statement before this one
+
+#### Scenario: A compound assignment whose value assigns its target
+- **WHEN** `fun clear(n: &mut Int?): Int { *n = null; return 1 }` and `fun f(a: Int?): Int { var n = a; if (n == null) return 0; n += clear(&mut n); return n }` are checked
+- **THEN** the type checker emits `E4040` at the target `n`
+
+#### Scenario: An index that assigns its list
+- **WHEN** `fun wipe(xs: &mut List<Int>?): Int { *xs = null; return 0 }` and `fun f(a: List<Int>?): Int { var xs = a; if (xs == null) return 0; return xs[wipe(&mut xs)] }` are checked
+- **THEN** the type checker emits `E4040` at `xs`
+
+#### Scenario: A guard that assigns a narrowed subject
+- **WHEN** `enum Shape { Dot, Named(String) }`, `fun wipe(s: &mut Shape?): Boolean { *s = null; return false }` and `fun f(a: Shape?): Int { var s = a; if (s == null) return 0; return when (s) { Shape.Dot if wipe(&mut s) -> 0; Shape.Dot -> 2; Shape.Named(val t) -> 3 } }` are checked
+- **THEN** the type checker emits `E4040` at the subject `s`, once
+
+### Requirement: Facts Narrow Only Where the Narrowed Type Is Needed
+A place whose declared type is the type expected of it, the left operand of `?:`, the receiver of `?.`, an operand of `==` or `!=` that holds no pointer, and the subject of a `when` with an `else` branch and no binding at the top of a branch MUST be read at the declared type, so that no fact is needed and none can be impossible. A safe call's result is nullable whatever is known of its receiver.
+
+#### Scenario: Nullable uses of a local that a loop assigns
+- **WHEN** `fun show(n: Int?) {}`, `fun next(): Int? = null`, `fun Int.twice(): Int = this * 2`, `fun f(): Int { var n: Int? = 1; var sum = 0; var last: Int? = null; var i = 0; while (i < 3) { show(n); if (n == 1) { sum += 10 }; sum += n ?: 100; sum += n?.twice() ?: 1000; when (n) { 1 -> sum += 5; else -> sum += 7 }; last = n; n = next(); i += 1 }; return sum + (last ?: 1) }` and a `main` that prints `f()` run with `--check-allocations`
+- **THEN** it typechecks, although the initializer made `n` non-null before the loop that assigns it, and prints `2233`
+
+#### Scenario: Nullable uses of a local that a lambda assigns
+- **WHEN** `fun show(s: &String?) {}`, `fun take(n: Int?) {}`, `fun run(f: () -> Unit) { f() }` and `fun f(): Int { var s: String? = "a"; var n: Int? = 1; run { s = null; n = null }; show(s); take(n); val m: Int? = n; return (s ?: "none").length + (n ?: 7) + (m ?: 0) }` are checked
+- **THEN** the file typechecks
+
+#### Scenario: A safe call on a narrowed receiver is nullable
+- **WHEN** `fun f(s: String?): Int { if (s == null) return 0; val a = s?.length; return a + 1 }` is checked
+- **THEN** the type checker emits `E4002` for `a + 1`, with help saying that `a` may be null, as Kotlin does
+
+#### Scenario: A fact handed on by an assignment
+- **WHEN** `fun f(a: Int?): Int { if (a == null) return 0; val b: Int? = a; var c: Int? = null; c = a; return b + c }` is checked, and `fun run(f: () -> Unit) { f() }` with `fun g(a: Int?): Int { var x = a; if (x == null) return 0; val b: Int? = x; run { x = null }; return b + 1 }`
+- **THEN** the first typechecks, `b` and `c` being non-null as `a` is, and the second reports `E4040` at `x` in the declaration of `b`: a lambda assigns `x`, whose fact `b` was given
+
+#### Scenario: A fact from before a loop is not handed on
+- **WHEN** `fun f(a: Int?): Int { var x = a; if (x == null) return 0; var n = 0; while (n < 3) { val b: Int? = x; n += b + 1 }; return n }` is checked
+- **THEN** the type checker emits `E4002` for `b + 1`, with help saying that `b` may be null: the rest of the loop may assign `x`
+
 ### Requirement: Null Tests Give Facts
 `p != null` MUST make the stable path `p` non-null where it is true, and `p == null` where it is false, with `null` on either side. `!c` MUST swap what `c` gives. `a && b` MUST give, when true, what both give, `b` being checked under what `a` gives when true; `a || b` MUST give, when false, what both give when false, `b` being checked under what `a` gives when false.
 

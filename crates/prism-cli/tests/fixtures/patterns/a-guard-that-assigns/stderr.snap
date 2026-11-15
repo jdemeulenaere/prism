@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'length' on type 'String?'
+  --> main.prism:13:17
+   13 |         else -> s.length
+      |                 ^
+   = help: 's' may be null here: test it ('if (s != null)') or use '?.'

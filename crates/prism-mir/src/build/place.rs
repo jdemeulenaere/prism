@@ -922,7 +922,11 @@ impl Builder<'_> {
         span: Span,
     ) {
         let ty = self.expression(value).ty.clone();
-        let locals = self.declare_branch_locals(&[pattern], &ty);
+        let whole = !matches!(
+            self.expression(value).kind,
+            ExpressionKind::SmartCast { .. }
+        );
+        let locals = self.declare_branch_locals(&[pattern], &ty, whole);
         self.mark_branch_locals(&locals, true, span);
         let place = self.place(value);
         self.bind_copies_and_borrows(&place, &ty, pattern, span);

@@ -52,11 +52,14 @@ pub(super) struct BranchLocals {
 
 impl Builder<'_> {
     /// Declares the locals of a branch whose patterns are `patterns`, matching a value of type
-    /// `ty`, in the innermost scope (the branch's), without marking them live.
+    /// `ty`, in the innermost scope (the branch's), without marking them live. `whole` says
+    /// that the value's place is a whole local; the payload of a narrowed one is not, and a
+    /// pattern that takes it apart first moves it into a temporary (D3 of `smart-casts`).
     pub(super) fn declare_branch_locals(
         &mut self,
         patterns: &[&Pattern],
         ty: &Type,
+        whole: bool,
     ) -> BranchLocals {
         let mut locals = BranchLocals::default();
         // The patterns of a branch share one binding per name: the first one declares them.
@@ -84,6 +87,9 @@ impl Builder<'_> {
         }
         for pattern in patterns {
             let mut types = Vec::new();
+            if !whole && pattern.moves() && Self::constructor_parts(pattern).is_some() {
+                types.push(ty.clone());
+            }
             self.take_apart_types(pattern, ty, &mut types);
             let mut temporaries = Vec::new();
             for ty in types {
@@ -519,9 +525,17 @@ impl Builder<'_> {
         let Some((variant, fields)) = Self::constructor_parts(pattern) else {
             return;
         };
-        let source = place
-            .as_local()
-            .expect("internal error: a value taken apart is a whole local");
+        let Some(source) = place.as_local() else {
+            // The payload of a narrowed local: it moves into a temporary, which is taken
+            // apart, as the payload a non-null pattern matched is (D3 of `smart-casts`). The
+            // borrow checker records the move as one of the local.
+            let temporary = *temporaries
+                .next()
+                .expect("internal error: a value taken apart is a whole local");
+            let rvalue = Rvalue::Use(Operand::Move(place, span));
+            self.assign(Place::local(temporary), rvalue, span);
+            return self.take_apart(Place::local(temporary), ty, pattern, temporaries, span);
+        };
         let mut parts = Vec::new();
         let mut nested = Vec::new();
         for (field, sub) in fields.iter().enumerate() {

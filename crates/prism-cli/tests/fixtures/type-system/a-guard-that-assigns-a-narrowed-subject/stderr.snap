@@ -1,0 +1,8 @@
+error[E4040]: smart cast to 'Shape' is impossible: 's' is assigned before it is read here
+  --> main.prism:13:18
+   13 |     return when (s) {
+      |                  ^
+  --> main.prism:14:32
+   14 |         Shape.Dot if wipe(&mut s) -> 0
+      |                                ^ 's' is assigned here
+   = help: what assigns 's' runs before this read of it: move it to a statement before this one

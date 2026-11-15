@@ -1,0 +1,10 @@
+error[E4004]: argument type mismatch: expected 'Int', found 'Int?'
+  --> main.prism:9:21
+    9 |         return take(r.n)
+      |                     ^
+   = help: 'r.n' is not smart cast because 'r' refers to a value of the 'Copy' type 'Node', which may change between the test and the use; read it into a 'val' first, as in 'val current = r.n'
+error[E4004]: argument type mismatch: expected 'Int', found 'Int?'
+  --> main.prism:16:21
+   16 |         return take(n)
+      |                     ^
+   = help: 'this.n' is not smart cast because 'this' refers to a value of the 'Copy' type 'Node', which may change between the test and the use; read it into a 'val' first, as in 'val current = this.n'

@@ -846,7 +846,13 @@ impl TypeChecker {
         if let Some((node, _)) = self.type_name_member(target, member, span) {
             return node;
         }
-        let target_id = self.infer_read(target);
+        // The target of `?.` is tested against `null`: its place is read at its declared type,
+        // as the operand of `== null` is (D15 and D29 of `smart-casts`).
+        let target_id = if is_safe_nav {
+            self.infer_declared_read(target)
+        } else {
+            self.infer_read(target)
+        };
         let target_ty = self.ty(target_id);
         if !self.has_member(&target_ty, member) && self.extension_named(&target_ty, member) {
             // An extension is not a value: only a call reaches it.

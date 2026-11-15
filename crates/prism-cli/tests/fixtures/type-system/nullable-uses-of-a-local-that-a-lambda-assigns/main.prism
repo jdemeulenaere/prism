@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun show(s: &String?) {}
+
+fun take(n: Int?) {}
+
+fun run(f: () -> Unit) {
+    f()
+}
+
+fun f(): Int {
+    var s: String? = "a"
+    var n: Int? = 1
+    run {
+        s = null
+        n = null
+    }
+    show(s)
+    take(n)
+    val m: Int? = n
+    return (s ?: "none").length + (n ?: 7) + (m ?: 0)
+}
+
+fun main() {
+    println(f())
+}

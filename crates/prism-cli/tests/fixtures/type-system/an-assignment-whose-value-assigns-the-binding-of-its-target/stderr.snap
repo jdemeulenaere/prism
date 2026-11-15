@@ -1,0 +1,8 @@
+error[E4040]: smart cast to 'Heap<P>' is impossible: 'u' is assigned before it is read here
+  --> main.prism:14:9
+   14 |         u.p.count = wipe(&mut u)
+      |         ^
+  --> main.prism:14:31
+   14 |         u.p.count = wipe(&mut u)
+      |                               ^ 'u' is assigned here
+   = help: what assigns 'u' runs before this read of it: move it to a statement before this one

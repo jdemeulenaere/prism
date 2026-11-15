@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(a: Int?): Int {
+    if (a == null) return 0
+    val b: Int? = a
+    var c: Int? = null
+    c = a
+    return b + c
+}
+
+fun main() {
+    println(f(null))
+    println(f(4))
+}

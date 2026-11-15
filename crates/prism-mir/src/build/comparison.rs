@@ -366,7 +366,9 @@ impl Builder<'_> {
                 self.expression(*pointer).ty,
                 Type::Reference { mutable: false, .. }
             ),
-            ExpressionKind::Field { base, .. } => self.outermost_dereference_is_mutable(*base),
+            ExpressionKind::Field { base, .. } | ExpressionKind::SmartCast { place: base } => {
+                self.outermost_dereference_is_mutable(*base)
+            }
             _ => true,
         }
     }
@@ -377,7 +379,9 @@ impl Builder<'_> {
         let expression = self.expression(id);
         match &expression.kind {
             ExpressionKind::Deref { .. } => Some(expression.ty.clone()),
-            ExpressionKind::Field { base, .. } => self.outermost_dereference_type(*base),
+            ExpressionKind::Field { base, .. } | ExpressionKind::SmartCast { place: base } => {
+                self.outermost_dereference_type(*base)
+            }
             _ => None,
         }
     }

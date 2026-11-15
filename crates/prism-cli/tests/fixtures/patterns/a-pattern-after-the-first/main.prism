@@ -1,0 +1,10 @@
+// expect: E4004
+// run: 1
+fun take(n: Int): Int = n
+
+fun f(n: Int?, x: Int): Int = when (x) {
+    1, (n ?: return 0) -> take(n)
+    else -> 1
+}
+
+fun main() {}

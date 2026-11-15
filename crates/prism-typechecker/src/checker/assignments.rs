@@ -266,8 +266,13 @@ impl TypeChecker {
         if let TreeStatementKind::Assign { target, value } =
             self.builder.body().statements[statement].kind
         {
+            // The target is evaluated after the value (D25).
+            self.recheck_place(target);
+            let non_null = self.assigned_non_null(value);
             self.place_written(target, span);
-            self.learn_from_assignment(target, value);
+            if non_null {
+                self.learn_from_assignment(target);
+            }
         }
         statement
     }
@@ -373,6 +378,8 @@ impl TypeChecker {
         if let TreeStatementKind::CompoundAssign { target, .. } =
             self.builder.body().statements[statement].kind
         {
+            // The target is written after the value is evaluated (D25).
+            self.recheck_place(target);
             self.place_written(target, span);
         }
         statement

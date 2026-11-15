@@ -1,0 +1,39 @@
+// expect: ok
+// run: 0
+// The nullable handling of settings.kt's form (docs/design/studies/user-code-samples):
+//     val displayNameError: String? get() = when { …; else -> null }
+//     val emailError: String? get() = if (…) null else "Enter a valid email"
+//     val isValid: Boolean get() = displayNameError == null && emailError == null
+//     Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+import /prism/core
+
+struct Form { val displayName: String, val email: String }
+
+val Form.displayNameError: String?
+    get() = when {
+        displayName.length == 0 -> "Name is required"
+        displayName.length > 5 -> "Name is too long"
+        else -> null
+    }
+
+val Form.emailError: String?
+    get() = if (email.length == 0 || email.length > 3) null else "Enter a valid email"
+
+val Form.isValid: Boolean
+    get() = displayNameError == null && emailError == null
+
+fun field(error: String?, onCheckedChange: ((Boolean) -> Unit)? = null) {
+    val isError = error != null
+    println(isError)
+    if (error != null) println(error)
+    if (onCheckedChange != null) onCheckedChange(isError)
+}
+
+fun main() {
+    val form = Form("", "ab")
+    println(form.isValid)
+    field(form.displayNameError)
+    field(form.emailError, onCheckedChange = null)
+    field(null) { checked -> println(checked) }
+    println(Form("Ada", "ada@x").isValid)
+}

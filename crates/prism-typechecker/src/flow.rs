@@ -1515,6 +1515,24 @@ impl FlowFacts {
         }
     }
 
+    /// A copy of `list`, each fact as it was observed: for a value read once and tested more
+    /// than once, as the subject of a `when` is by each of its branches (D9). A branch checked
+    /// after something assigned the subject's root learns nothing from the copy.
+    pub(crate) fn duplicate(&mut self, list: &FactList) -> FactList {
+        let mut copy = FactList::EMPTY;
+        let mut cell = list.head;
+        while cell != 0 {
+            let (path, fact, stamps, next) = {
+                let cell = &self.cells[cell as usize - 1];
+                (cell.path, cell.fact.clone(), cell.stamps, cell.next)
+            };
+            let one = self.push_cell(path, fact, stamps);
+            copy = self.concat(copy, one);
+            cell = next;
+        }
+        copy
+    }
+
     /// The facts both lists give: what holds whichever of two outcomes happened, `earlier`
     /// being the list of the outcome decided first. A fact is kept only if each root still holds
     /// the value both tests observed: on the path of `earlier`, the rest of the condition did
@@ -1609,6 +1627,19 @@ impl FlowFacts {
             return Implications::default();
         }
         self.conditions.remove(&node).unwrap_or_default()
+    }
+
+    /// What the condition node `node` gives when false, left with the node for the expression
+    /// that uses it: a view of that list for what is checked meanwhile and runs only when the
+    /// condition is false, the next condition of a `when` branch (D9). A view is only assumed.
+    pub(crate) fn condition_when_false(&self, node: ExpressionId) -> FactList {
+        match self.conditions.get(&node) {
+            Some(implications) => FactList {
+                head: implications.when_false.head,
+                tail: implications.when_false.tail,
+            },
+            None => FactList::EMPTY,
+        }
     }
 
     /// Records what is not `null` when the safe navigation `node` is not.
@@ -1931,6 +1962,64 @@ impl FlowFacts {
             reference.flatten().and_then(|(_, provisional)| provisional),
         ));
         Some(fact)
+    }
+
+    /// Whether a fact makes `path` not `null` here: asked of a smart cast built earlier whose
+    /// place is evaluated only now, after code checked since (the target of an assignment
+    /// after its value, an indexed list after its index).
+    pub(crate) fn still_narrows(&mut self, path: PathId) -> bool {
+        let scoped = self
+            .scoped
+            .read(&self.paths, path)
+            .is_some_and(|(fact, _)| fact.not_null);
+        let reference = self.reference.as_mut().map(|reference| {
+            reference
+                .read(&self.paths, path)
+                .is_some_and(|(fact, _)| fact.not_null)
+        });
+        if let Some(reference) = reference {
+            self.check(
+                scoped == reference,
+                "a fact still holds for one implementation only",
+            );
+        }
+        scoped
+    }
+
+    /// Whether a fact makes `path` not `null` here whatever the rest of a loop around it
+    /// does: one that is not from before a loop the checker is in. The node `node` reads the
+    /// path at its declared type and hands that fact to the binding it is assigned to (D29),
+    /// so the read is recorded as one that used the fact: a lambda that assigns the path's
+    /// binding makes it impossible, as it does a narrowed read (D7).
+    pub(crate) fn carries(&mut self, path: PathId, node: ExpressionId) -> bool {
+        let Some(fact) = self.read(path) else {
+            return false;
+        };
+        let provisional = self.last_read.take().unwrap_or((None, None));
+        if !fact.not_null || provisional.0.is_some() {
+            return false;
+        }
+        let root = self.paths.root_of(path);
+        if let Some(local) = self.paths.roots[root as usize].local {
+            self.reads.push(NarrowedRead {
+                node,
+                local,
+                impossible: None,
+            });
+        }
+        true
+    }
+
+    /// Whether a lambda the binding `local` is declared outside of was seen assigning it.
+    pub(crate) fn is_assigned_in_lambda(&self, local: LocalId) -> bool {
+        self.lambda_assigned.contains_key(&local)
+    }
+
+    /// Where the root of `path` was last assigned, if it was.
+    pub(crate) fn last_assignment(&mut self, path: PathId) -> Option<Span> {
+        let root = self.paths.root_of(path);
+        let state = self.scoped.root_state(root);
+        (state.last_write != 0).then_some(state.last_write_span)
     }
 
     /// Records that the read of `path` by the smart cast `node` was narrowed by the fact
