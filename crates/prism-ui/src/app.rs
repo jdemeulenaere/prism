@@ -339,14 +339,13 @@ impl App {
     /// allocations (dumps, edits, waits for reloads, pauses, and finding the node a script's
     /// target names).
     fn unmeasured<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
-        let Some(statistics) = self.statistics.take() else {
+        let Some(mut statistics) = self.statistics.take() else {
             return f(self);
         };
         let started = Instant::now();
         let usage = statistics.usage();
         let (allocations, frees) = thread_counts();
         let result = f(self);
-        let mut statistics = statistics;
         let (allocations_after, frees_after) = thread_counts();
         statistics.exclude(allocations_after - allocations, frees_after - frees);
         statistics.exclude_usage(usage);

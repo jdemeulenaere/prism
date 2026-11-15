@@ -51,6 +51,17 @@ On a machine with performance and efficiency cores, where the platform says whic
 - **WHEN** a Rust test of `prism-ui` ends three frames of a thread whose counters it gives: 0.25 ms and 4,000,000 instructions; 2.9 ms, 2 ms of it on an efficiency core, and 4,100,100 instructions; and 0.3 ms and 4,001,000 instructions of which 0.05 ms and 1,000 instructions were excluded; with two pauses of 100 ms and 100.25 ms
 - **THEN** the report holds, after its `frame` line, `frame stats: frame cpu median 0.250 ms, p90 2.900 ms, p99 2.900 ms, max 2.900 ms`, `frame stats: frame cpu on performance cores median 0.250 ms, p90 0.250 ms, p99 0.250 ms, max 0.250 ms`, `frame stats: frame instructions median 4000000, p90 4100100, p99 4100100, max 4100100` and `frame stats: frames on efficiency cores 1 of 3`, then the window's lines, then `frame stats: pauses 2, 200.250 ms asleep`, then the allocation lines; and a report of a platform that counts nothing has none of the four
 
+### Requirement: Counters That Cannot Be Read Are Not Reported
+A reading of the program thread's counters that the system refuses MUST NOT be reported as a measurement: from that reading on, the report MUST hold none of the thread's own lines, and the run MUST go on and report everything else. Where macOS does not give the kernel's per-thread counters (a kernel without the entry, a virtual machine whose counters read zero, a sandbox that refuses the call, or an x86-64 process that Rosetta translates), the report MUST give the processor time from the thread's processor clock, and none of `frame cpu on performance cores`, `frame instructions` and `frames on efficiency cores`. Where both sources exist they MUST agree.
+
+#### Scenario: A reading the system refuses is no reading
+- **WHEN** a Rust test of `prism-ui` ends one frame with the counters it gives, then, with a clock whose readings are refused, excludes a stretch and ends two frames that took 0.4 and 0.5 ms, the first after two allocations
+- **THEN** the report holds three frames, `frame stats: frame median 0.400 ms, p90 0.500 ms, p99 0.500 ms, max 0.500 ms` and the allocation lines, and no line of the thread's counters; and a refused reading of the clock itself is none, not a usage of zeros
+
+#### Scenario: The fallback clock agrees with the kernel's counters
+- **WHEN** a Rust test of `prism-ui` on a Mac that gives the kernel's counters reads them and the thread's processor clock around a loop of twenty million steps
+- **THEN** the two processor times differ by at most a hundredth of the stretch and 20 µs
+
 ### Requirement: The Thread's Counters Leave Out What Is Not Measured
 What the statistics do not measure (dumps, edits, waits for reloads, pauses, and finding the node a script's target names) MUST be taken out of the thread's processor time, instructions and efficiency-core time as it is out of the frame's time. Reading the counters MUST allocate nothing, and without frame statistics the frame loop MUST NOT read them.
 

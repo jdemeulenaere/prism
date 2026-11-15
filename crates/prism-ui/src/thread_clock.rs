@@ -14,13 +14,16 @@
 //! - **macOS**: the three, from the kernel's per-thread counters (`thread_selfcounts`, one
 //!   system call for all of them). The entry point is not in the SDK's headers, so it is
 //!   looked up by name when a clock is made, and a machine or a kernel without it, or one
-//!   whose counters read zero (a virtual machine without performance counters), falls back to
-//!   the thread's processor clock alone. Efficiency cores are told apart only on a machine
-//!   with two kinds of cores.
+//!   whose counters read zero (a virtual machine without performance counters), a sandbox
+//!   that refuses the call, or a translated process (an x86-64 binary under Rosetta, which is
+//!   told a timebase that is not the kernel's), falls back to the thread's processor clock
+//!   alone. Efficiency cores are told apart only on a machine with two kinds of cores.
 //! - **Linux**: processor time, from the thread's clock.
 //! - **Elsewhere**: nothing.
 //!
-//! Reading the counters allocates nothing.
+//! Reading the counters allocates nothing. A reading that the system refuses is no reading
+//! ([`ThreadClock::now`] gives `None`), never one of zeros: a report says nothing of counters
+//! it could not read.
 
 /// What the current thread has used since it started.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,6 +68,9 @@ pub struct Capabilities {
 #[derive(Debug, Clone, Copy)]
 pub struct ThreadClock {
     source: imp::Source,
+    /// A clock whose readings the system refuses, for tests.
+    #[cfg(test)]
+    refused: bool,
 }
 
 impl Default for ThreadClock {
@@ -78,6 +84,18 @@ impl ThreadClock {
     pub fn new() -> ThreadClock {
         ThreadClock {
             source: imp::Source::find(),
+            #[cfg(test)]
+            refused: false,
+        }
+    }
+
+    /// The clock of this platform, every reading of which the system refuses: what a kernel
+    /// that stops answering looks like.
+    #[cfg(test)]
+    pub fn refused() -> ThreadClock {
+        ThreadClock {
+            refused: true,
+            ..ThreadClock::new()
         }
     }
 
@@ -86,8 +104,13 @@ impl ThreadClock {
         self.source.capabilities()
     }
 
-    /// What the current thread has used so far.
-    pub fn now(&self) -> ThreadUsage {
+    /// What the current thread has used so far, or `None` when the platform counts nothing or
+    /// the system refused the reading.
+    pub fn now(&self) -> Option<ThreadUsage> {
+        #[cfg(test)]
+        if self.refused {
+            return None;
+        }
         self.source.now()
     }
 }
@@ -197,8 +220,34 @@ mod imp {
         read == 0 && name.starts_with(b"Efficiency")
     }
 
+    /// Whether the process is translated: an x86-64 binary that Rosetta runs on Apple
+    /// silicon. The kernel's counters give times in its own ticks (125/3 ns), and such a
+    /// process is told a timebase of one nanosecond per tick, so its times would read 41 times
+    /// too short. Not verified on a machine with Rosetta.
+    fn translated() -> bool {
+        if !cfg!(target_arch = "x86_64") {
+            return false;
+        }
+        let mut translated: c_int = 0;
+        let mut size = std::mem::size_of::<c_int>();
+        // SAFETY: the name is a C string, and the buffer is `translated` with its size.
+        let read = unsafe {
+            sysctlbyname(
+                c"sysctl.proc_translated".as_ptr(),
+                (&raw mut translated).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        read == 0 && translated == 1
+    }
+
     impl Source {
         pub fn find() -> Source {
+            if translated() {
+                return Source::Clock;
+            }
             // SAFETY: the symbol's name is a C string; a null result is checked.
             let symbol = unsafe { dlsym(RTLD_DEFAULT, c"thread_selfcounts".as_ptr()) };
             if symbol.is_null() {
@@ -248,7 +297,7 @@ mod imp {
             }
         }
 
-        pub fn now(&self) -> ThreadUsage {
+        pub fn now(&self) -> Option<ThreadUsage> {
             match *self {
                 Source::Counters {
                     call,
@@ -257,27 +306,40 @@ mod imp {
                     denominator,
                 } => {
                     let mut records = [TimeAndInstructions::default(); 2];
-                    if core_kinds {
-                        read(call, PER_CORE_KIND, &mut records);
+                    let filled = if core_kinds {
+                        read(call, PER_CORE_KIND, &mut records)
                     } else {
-                        read(call, TOTALS, &mut records[..1]);
+                        read(call, TOTALS, &mut records[..1])
+                    };
+                    if !filled {
+                        return None;
                     }
                     let nanoseconds = |record: &TimeAndInstructions| {
                         (record.user_time + record.system_time) * numerator / denominator
                     };
                     let efficiency = nanoseconds(&records[1]);
-                    ThreadUsage {
+                    Some(ThreadUsage {
                         cpu: nanoseconds(&records[0]) + efficiency,
                         efficiency,
                         instructions: records[0].instructions + records[1].instructions,
-                    }
+                    })
                 }
-                Source::Clock => ThreadUsage {
+                Source::Clock => {
                     // SAFETY: the call reads the calling thread's clock.
-                    cpu: unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) },
-                    ..ThreadUsage::default()
-                },
+                    let cpu = unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) };
+                    // The call gives zero when it fails, which no running thread has used.
+                    (cpu > 0).then_some(ThreadUsage {
+                        cpu,
+                        ..ThreadUsage::default()
+                    })
+                }
             }
+        }
+
+        /// The thread's processor clock alone, which the counters' time must agree with.
+        #[cfg(test)]
+        pub fn clock() -> Source {
+            Source::Clock
         }
     }
 }
@@ -317,17 +379,19 @@ mod imp {
             }
         }
 
-        pub fn now(&self) -> ThreadUsage {
+        pub fn now(&self) -> Option<ThreadUsage> {
             let mut time = Timespec {
                 seconds: 0,
                 nanoseconds: 0,
             };
             // SAFETY: the pointer is to a local of the call's type.
-            unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut time) };
-            ThreadUsage {
+            if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut time) } != 0 {
+                return None;
+            }
+            Some(ThreadUsage {
                 cpu: time.seconds as u64 * 1_000_000_000 + time.nanoseconds as u64,
                 ..ThreadUsage::default()
-            }
+            })
         }
     }
 }
@@ -353,8 +417,8 @@ mod imp {
             Capabilities::default()
         }
 
-        pub fn now(&self) -> ThreadUsage {
-            ThreadUsage::default()
+        pub fn now(&self) -> Option<ThreadUsage> {
+            None
         }
     }
 }
@@ -374,13 +438,16 @@ mod tests {
             if cfg!(any(target_os = "macos", target_os = "linux")) {
                 assert!(capabilities.cpu, "{:?}", capabilities);
             }
-            let before = clock.now();
+            // A platform that counts nothing gives no reading, and one that counts gives one.
+            assert_eq!(clock.now().is_some(), capabilities.cpu);
+            let now = || clock.now().unwrap_or_default();
+            let before = now();
             let mut sum = 0u64;
             for step in 0..2_000_000u64 {
                 sum = std::hint::black_box(sum.wrapping_add(step));
             }
             std::hint::black_box(sum);
-            let worked = clock.now().since(before);
+            let worked = now().since(before);
             if capabilities.cpu {
                 assert!(worked.cpu > 0, "{:?}", worked);
             }
@@ -391,10 +458,63 @@ mod tests {
             if !capabilities.core_kinds {
                 assert_eq!(worked.efficiency, 0);
             }
-            let before = clock.now();
+            let before = now();
             std::thread::sleep(std::time::Duration::from_millis(50));
-            let slept = clock.now().since(before);
+            let slept = now().since(before);
             assert!(slept.cpu < 25_000_000, "{:?}", slept);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// ui: "A reading the system refuses is no reading". A clock whose readings are refused
+    /// gives none, not a usage of zeros.
+    #[test]
+    fn a_refused_reading_is_no_reading() {
+        let clock = ThreadClock::refused();
+        assert_eq!(clock.now(), None);
+    }
+
+    /// ui: "The fallback clock agrees with the kernel's counters". Where macOS gives the
+    /// kernel's counters, the processor time they give for a stretch of work is the thread's
+    /// processor clock's, which a machine without the counters falls back to: within a
+    /// hundredth of the stretch and 20 µs, what the two readings' own calls take.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_fallback_clock_agrees_with_the_kernels_counters() {
+        std::thread::spawn(|| {
+            let counters = ThreadClock::new();
+            if !counters.capabilities().instructions {
+                // No counters on this machine: the clock is all there is.
+                return;
+            }
+            let clock = ThreadClock {
+                source: imp::Source::clock(),
+                refused: false,
+            };
+            assert_eq!(
+                clock.capabilities(),
+                Capabilities {
+                    cpu: true,
+                    instructions: false,
+                    core_kinds: false
+                }
+            );
+            let (counted_before, clocked_before) = (counters.now().unwrap(), clock.now().unwrap());
+            let mut sum = 0u64;
+            for step in 0..20_000_000u64 {
+                sum = std::hint::black_box(sum.wrapping_add(step));
+            }
+            std::hint::black_box(sum);
+            let counted = counters.now().unwrap().since(counted_before).cpu;
+            let clocked = clock.now().unwrap().since(clocked_before).cpu;
+            assert!(clocked > 1_000_000, "the loop used {} ns", clocked);
+            assert!(
+                counted.abs_diff(clocked) <= clocked / 100 + 20_000,
+                "{} ns by the counters, {} ns by the clock",
+                counted,
+                clocked
+            );
         })
         .join()
         .unwrap();

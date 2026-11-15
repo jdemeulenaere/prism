@@ -22,7 +22,9 @@
 //!   What is not measured is taken out of them as it is out of the frame's time. A thread that
 //!   waits uses no processor, so waiting for events is in none of them; unlike the frame's
 //!   time, they do not grow when the thread waits for a core or runs on a slow one, which is
-//!   what makes the instructions the same from run to run.
+//!   what makes the instructions the same from run to run. A reading that the system refuses
+//!   ends them for the run: the report then says nothing of the thread's counters, rather
+//!   than a frame of zeros and one that holds everything since.
 //! - **Pauses** of an event script are counted, with the time the thread slept in all.
 //! - **Allocations** are the program thread's, from `prism_runtime::allocation_counter`, which
 //!   the `prism` binary enables with the option: per frame, and live after each frame.
@@ -293,6 +295,20 @@ impl FrameStatistics {
         FrameStatistics::with_clock(allocations, clock, clock.capabilities())
     }
 
+    /// The thread's counters now, or `None` when nothing is counted: the platform counts
+    /// nothing, or the system refused a reading, after which the report holds none of the
+    /// thread's lines (a refused reading is not a usage of zero).
+    fn read(&mut self) -> Option<ThreadUsage> {
+        if self.capabilities == Capabilities::default() {
+            return None;
+        }
+        let usage = self.clock.now();
+        if usage.is_none() {
+            self.capabilities = Capabilities::default();
+        }
+        usage
+    }
+
     /// [`FrameStatistics::new`] reading `clock`, and reporting what `capabilities` names: a
     /// test reports counters the platform does not have, from the usage it gives each frame.
     pub fn with_clock(
@@ -330,7 +346,7 @@ impl FrameStatistics {
             current: [None; STAGES],
             busy: 0,
             work: false,
-            usage_at_start: clock.now(),
+            usage_at_start: clock.now().unwrap_or_default(),
             excluded_usage: ThreadUsage::default(),
             allocations_at_start: allocations,
             excluded_allocations: 0,
@@ -377,16 +393,18 @@ impl FrameStatistics {
     }
 
     /// What the program thread has used so far, to take out of the current frame what
-    /// instrumentation uses ([`FrameStatistics::exclude_usage`]).
-    pub fn usage(&self) -> ThreadUsage {
-        self.clock.now()
+    /// instrumentation uses ([`FrameStatistics::exclude_usage`]); `None` when nothing is
+    /// counted.
+    pub fn usage(&mut self) -> Option<ThreadUsage> {
+        self.read()
     }
 
     /// Excludes from the current frame what the program thread used since `before` for
     /// instrumentation: its processor time and instructions are no work of the app.
-    pub fn exclude_usage(&mut self, before: ThreadUsage) {
-        let used = self.clock.now().since(before);
-        self.excluded_usage.add(used);
+    pub fn exclude_usage(&mut self, before: Option<ThreadUsage>) {
+        if let (Some(before), Some(now)) = (before, self.read()) {
+            self.excluded_usage.add(now.since(before));
+        }
     }
 
     /// Counts a pause of the event script, in which the thread slept for `slept`.
@@ -411,7 +429,8 @@ impl FrameStatistics {
     /// Ends the current frame, the program thread's counts of allocations and frees being
     /// `allocations` and `frees`.
     pub fn end_frame(&mut self, allocations: u64, frees: u64) {
-        let usage = self.clock.now();
+        // Without a reading nothing of the thread is recorded: `read` saw to that.
+        let usage = self.read().unwrap_or_default();
         self.end_frame_with(allocations, frees, usage);
     }
 
@@ -720,6 +739,51 @@ mod tests {
              frame stats: frame median 0.005 ms, p90 0.050 ms, p99 0.050 ms, max 0.050 ms\n\
              frame stats: allocations per frame median 0, max 4, none in 1 of 2 frames\n\
              frame stats: live allocations after each frame from 12 to 12\n"
+        );
+    }
+
+    /// ui: "A reading the system refuses is no reading". A frame is counted, then the system
+    /// refuses the readings: the report holds none of the thread's lines, not a frame of zero
+    /// processor time and instructions, and the frames, their times and their allocations are
+    /// all there.
+    #[test]
+    fn a_report_after_a_refused_reading() {
+        let all = Capabilities {
+            cpu: true,
+            instructions: true,
+            core_kinds: true,
+        };
+        let mut statistics = FrameStatistics::with_clock(0, ThreadClock::new(), all);
+        let start = statistics.usage_at_start;
+        statistics.busy(Duration::from_micros(300));
+        statistics.end_frame_with(
+            0,
+            0,
+            ThreadUsage {
+                cpu: start.cpu + 250_000,
+                efficiency: start.efficiency,
+                instructions: start.instructions + 4_000_000,
+            },
+        );
+        statistics.clock = ThreadClock::refused();
+        // Around something that is not measured, and at the end of two frames.
+        let before = statistics.usage();
+        assert_eq!(before, None);
+        statistics.exclude_usage(before);
+        statistics.busy(Duration::from_micros(400));
+        statistics.end_frame(2, 0);
+        statistics.busy(Duration::from_micros(500));
+        statistics.end_frame(2, 0);
+        assert_eq!(
+            statistics.report(&[]),
+            "frame stats: frames 3, events 0, passes 0, reloads 0, first frame ready 0.000 ms after runApp, 0.000 ms after start\n\
+             frame stats: events none\n\
+             frame stats: recomposition none\n\
+             frame stats: layout none\n\
+             frame stats: display list none\n\
+             frame stats: frame median 0.400 ms, p90 0.500 ms, p99 0.500 ms, max 0.500 ms\n\
+             frame stats: allocations per frame median 0, max 2, none in 2 of 3 frames\n\
+             frame stats: live allocations after each frame from 0 to 2\n"
         );
     }
 
