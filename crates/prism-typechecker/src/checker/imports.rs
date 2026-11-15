@@ -463,7 +463,12 @@ impl TypeChecker {
                             ),
                         );
                         let extension = Extension {
-                            mode: receiver.mode,
+                            // An extension on a class receives the object (D5 of
+                            // `classes`).
+                            mode: match receiver_ty {
+                                Type::Class { .. } => prism_ast::ReceiverMode::Consuming,
+                                _ => receiver.mode,
+                            },
                             receiver: receiver_ty,
                             module: abi.module.clone(),
                             symbol: symbol.with_context(context_ty.clone()),

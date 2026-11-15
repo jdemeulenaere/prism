@@ -1,0 +1,6 @@
+// expect: E4010
+class Todo(val id: Int) {
+    fun label(): Int = id
+}
+
+fun Todo.label(): Int = 0

@@ -1083,6 +1083,10 @@ impl TypeChecker {
     /// parentheses (D6 of `core-library-in-prism`), which shares the table, and so the checks,
     /// of extension functions.
     fn register_extension_decl(&mut self, f: &FunctionDecl, property: bool) {
+        // An extension on a class receives the object (D5 of `classes`).
+        let written = f;
+        let on_class = self.class_receiver_declaration(f);
+        let f = on_class.as_ref().unwrap_or(f);
         let receiver = f.receiver.as_ref().expect("an extension has a receiver");
         if f.is_external() {
             self.check_external(f);
@@ -1094,6 +1098,11 @@ impl TypeChecker {
         let symbol = self.function_symbol(f);
         if receiver_ty == Type::Error {
             return;
+        }
+        if let Type::Class { id, .. } = &receiver_ty {
+            if !self.check_class_extension(written, id) {
+                return;
+            }
         }
         // An operator declaration of the wrong shape is reported once, and not registered.
         if f.is_operator && !self.check_operator_declaration(f, Some(&receiver_ty)) {

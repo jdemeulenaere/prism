@@ -1027,6 +1027,87 @@ impl TypeChecker {
         Some(id)
     }
 
+    /// The extension `f` as it is checked when its receiver is a class: it receives the
+    /// object, another reference to it, where an extension on any other type borrows its
+    /// receiver (D5 of `classes`). `None` for any other declaration.
+    pub(super) fn class_receiver_declaration(&self, f: &FunctionDecl) -> Option<FunctionDecl> {
+        let receiver = f.receiver.as_ref()?;
+        if receiver.mode == ReceiverMode::Consuming {
+            return None;
+        }
+        let prism_ast::types::TypeKind::Named { name, type_args } = &receiver.ty.kind else {
+            return None;
+        };
+        if !type_args.is_empty() {
+            return None;
+        }
+        self.class_type_named(name)?;
+        let mut declaration = f.clone();
+        if let Some(receiver) = declaration.receiver.as_mut() {
+            receiver.mode = ReceiverMode::Consuming;
+        }
+        Some(declaration)
+    }
+
+    /// Reports what an extension `f` on the class `id` may not be (D5, D9 and D23 of
+    /// `classes`): declared with a receiver mode, a hook or an `equals` operator, or named
+    /// like a member of its own file's class that is visible there. Gives whether it is
+    /// registered.
+    pub(super) fn check_class_extension(&mut self, f: &FunctionDecl, id: &NominalId) -> bool {
+        let written_mode = f.receiver.as_ref().map(|receiver| receiver.mode);
+        let hook = f.is_operator && matches!(f.name.as_str(), "drop" | "clone");
+        if let (false, Some(mode @ (ReceiverMode::Mutable | ReceiverMode::Consuming))) =
+            (hook, written_mode)
+        {
+            let word = if mode == ReceiverMode::Mutable {
+                "mut"
+            } else {
+                "consuming"
+            };
+            self.invalid_class(
+                format!(
+                    "an extension on the class '{}' takes no receiver mode: every reference to an object can change it",
+                    id.name
+                ),
+                Some(format!("remove '{}'", word)),
+                f.span,
+            );
+        }
+        if f.is_operator {
+            let message = match f.name.as_str() {
+                "drop" => Some(format!(
+                    "the class '{}' has no destructor in this version: a drop hook is declared for a struct or an enum",
+                    id.name
+                )),
+                "clone" => Some(format!(
+                    "a value of the class '{}' is shared, never copied: a class has no clone hook",
+                    id.name
+                )),
+                "equals" => Some(format!(
+                    "values of the class '{}' are equal when they are one object: 'equals' needs 'override', which is not supported yet",
+                    id.name
+                )),
+                _ => None,
+            };
+            if let Some(message) = message {
+                self.invalid_class(message, None, f.span);
+                return false;
+            }
+        }
+        let own = self.classes.get(id).is_some_and(|info| info.own);
+        if own && self.class_member(id, &f.name).is_some() {
+            self.errors.push(TypeError::DuplicateSymbol {
+                name: format!(
+                    "{}.{}: the class declares a member of this name, which a call or a read always means",
+                    id.name, f.name
+                ),
+                span: f.span,
+            });
+            return false;
+        }
+        true
+    }
+
     /// Records the type `ty` inferred for the property `name` of the class `id` of this file:
     /// in its table, and as the storage of its backing field.
     fn set_property_type(&mut self, id: &NominalId, name: &str, ty: Type) {

@@ -1,0 +1,6 @@
+// expect: E4017
+struct Row {
+    val name: String
+}
+
+fun f(r: &Row): String = r.name

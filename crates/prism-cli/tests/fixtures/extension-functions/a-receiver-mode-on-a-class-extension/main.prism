@@ -1,0 +1,5 @@
+// expect: E4044
+class Todo(val id: Int)
+
+mut fun Todo.reset() {
+}

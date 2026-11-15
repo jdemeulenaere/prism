@@ -1,0 +1,6 @@
+// expect: E4003
+class Todo(val id: Int)
+
+fun f(t: Todo) {
+    t.id = 2
+}

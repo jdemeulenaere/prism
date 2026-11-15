@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+    val step: Int = 2
+}
+
+struct Button {
+    val onClick: () -> Int
+}
+
+fun main() {
+    val c = Counter()
+    val b = Button({ c.count + c.step })
+    c.count = 5
+    println(b.onClick())
+    println(c.count)
+}

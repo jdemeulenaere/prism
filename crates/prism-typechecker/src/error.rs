@@ -119,16 +119,6 @@ pub enum TypeError {
     /// one of the library's (D8 of `kotlin-spellings`).
     UnresolvedAnnotation { name: String, span: Span },
 
-    /// E4001: A bare name found only on an outer receiver, a field (`field`) or an extension
-    /// of `receiver`, which the innermost lambda with a receiver hides (D4 of
-    /// `receiver-lambdas`).
-    OuterReceiverName {
-        name: String,
-        receiver: Type,
-        field: bool,
-        span: Span,
-    },
-
     /// E4001: A bare name in a pattern that resolves to nothing. A bare name compares with a
     /// value; a binding needs `val` (D1 of `payload-patterns`).
     UnboundPatternName { name: String, span: Span },
@@ -835,7 +825,6 @@ impl TypeError {
             TypeError::PropertyNotInitialized { .. } => "E4042",
             TypeError::TypeNotWritten { .. } => "E4043",
             TypeError::IncrementMismatch { .. } => "E4002",
-            TypeError::OuterReceiverName { .. } => "E4001",
             TypeError::UnboundPatternName { .. } => "E4001",
             TypeError::ThisOutsideExtension { .. } => "E4001",
             TypeError::UnresolvedImplicitParameter { .. } => "E4001",
@@ -910,7 +899,6 @@ impl TypeError {
             TypeError::HiddenMember { span, .. } => *span,
             TypeError::TypeNotWritten { span, .. } => *span,
             TypeError::IncrementMismatch { span, .. } => *span,
-            TypeError::OuterReceiverName { span, .. } => *span,
             TypeError::UnboundPatternName { span, .. } => *span,
             TypeError::CannotTakeApart { span, .. } => *span,
             TypeError::MoveInGuard { span, .. } => *span,
@@ -1084,10 +1072,6 @@ impl TypeError {
                     )
                 }
             }
-            TypeError::OuterReceiverName { name, .. } => format!(
-                "unresolved symbol '{}': only the innermost receiver is implicit",
-                name
-            ),
             TypeError::UnboundPatternName { name, .. } => {
                 format!(
                     "unresolved symbol '{}': a bare name in a pattern is a value compared with the matched part",
@@ -1546,37 +1530,6 @@ impl TypeError {
             variable,
             variable,
             callee
-        ))
-    }
-
-    /// The help of [`TypeError::OuterReceiverName`]: where the name was found, and how to reach
-    /// it. `None` for every other error.
-    pub fn outer_receiver_help(&self) -> Option<String> {
-        let TypeError::OuterReceiverName {
-            name,
-            receiver,
-            field,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let receiver_name = receiver.to_string();
-        let mut binding: String = receiver_name
-            .chars()
-            .take_while(|c| c.is_alphanumeric())
-            .collect();
-        if let Some(first) = binding.get_mut(..1) {
-            first.make_ascii_lowercase();
-        }
-        let (what, used) = if *field {
-            ("a field", format!("{}.{}", binding, name))
-        } else {
-            ("an extension", format!("{}.{}()", binding, name))
-        };
-        Some(format!(
-            "'{}' is {} of the outer receiver '{}', which a lambda with a receiver hides; bind it before the lambda ('val {} = this') and write '{}'",
-            name, what, receiver_name, binding, used
         ))
     }
 }

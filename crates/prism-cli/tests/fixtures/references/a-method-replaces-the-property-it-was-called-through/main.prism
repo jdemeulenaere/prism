@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Node(val id: Int) {
+    fun replaceIn(h: Holder): Int {
+        h.current = Node(id + 1)
+        return id
+    }
+}
+
+class Holder(var current: Node)
+
+fun main() {
+    val h = Holder(Node(1))
+    println(h.current.replaceIn(h))
+    println(h.current.id)
+}

@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Scope : Copy {}
+
+fun column(f: Scope.() -> Unit) {
+    f(Scope())
+}
+
+class Screen(val title: Int) {
+    var shown: Int = 0
+
+    fun show() {
+        column {
+            shown = title + 1
+        }
+    }
+}
+
+fun main() {
+    val s = Screen(4)
+    s.show()
+    println(s.shown)
+}

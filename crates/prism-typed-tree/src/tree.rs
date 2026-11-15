@@ -1546,6 +1546,8 @@ pub fn path_type(
                 CaptureProjection::Deref,
                 Type::Reference { inner, .. } | Type::Heap(inner) | Type::Rc(inner),
             ) => *inner,
+            // An object's contents (D2 of `classes`).
+            (CaptureProjection::Deref, ty @ Type::Class { .. }) => ty.shared_contents()?,
             _ => return None,
         };
     }

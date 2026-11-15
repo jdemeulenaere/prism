@@ -1163,12 +1163,14 @@ impl Validator<'_> {
                             self.report(message);
                         }
                     }
-                    // A share is of an `Rc` (D4 of `shared-references`).
+                    // A share is of an `Rc` (D4 of `shared-references`) or of a class value (D4
+                    // of `classes`).
                     if capture.mode == CaptureMode::Share
                         && !matches!(path_type, Type::Rc(_) | Type::Error)
+                        && !path_type.is_class_value()
                     {
                         let message = format!(
-                            "closure {} shares '{}', whose type {} is not an Rc",
+                            "closure {} shares '{}', whose type {} is neither an Rc nor a class",
                             id.0, path, path_type
                         );
                         self.report(message);

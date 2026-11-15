@@ -1,0 +1,5 @@
+// expect: E4044
+class Session(val id: Int)
+
+operator mut fun Session.drop() {
+}

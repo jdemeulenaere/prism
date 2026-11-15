@@ -1,0 +1,92 @@
+// expect: ok
+// run: 0
+// The model classes of `docs/design/studies/user-code-samples/todo.kt`. What still differs
+// from the Kotlin text is listed in `openspec/changes/classes/design.md`, "Gate 1 evidence".
+import /prism/collections
+import /prism/compose/runtime
+import /prism/core
+
+class TodoItem(val id: Int, val title: String, initialDone: Boolean = false) {
+    val done: MutableState<Boolean> = mutableStateOf(initialDone)
+}
+
+enum TodoFilter : Copy {
+    All
+    Active
+    Done
+}
+
+fun TodoFilter.shows(item: TodoItem): Boolean = when (this) {
+    TodoFilter.All -> true
+    TodoFilter.Active -> !item.done.value
+    TodoFilter.Done -> item.done.value
+}
+
+class TodoViewModel {
+    private val _todos = mutableStateListOf<TodoItem>()
+
+    var filter: TodoFilter = TodoFilter.All
+        private set
+
+    val itemsLeft: Int
+        get() = _todos.count { !it.done.value }
+
+    private var nextId = 1
+
+    fun todo(index: Int): TodoItem = _todos[index]
+
+    fun visibleTodos(): List<TodoItem> {
+        var visible: List<TodoItem> = listOf()
+        for (item in _todos) {
+            if (filter.shows(item)) {
+                visible.add(item)
+            }
+        }
+        return visible
+    }
+
+    fun add(title: String) {
+        if (title.length == 0) return
+        _todos.add(TodoItem(nextId, title))
+        nextId += 1
+    }
+
+    fun toggle(item: TodoItem) {
+        item.done.value = !item.done.value
+    }
+
+    fun remove(item: TodoItem) {
+        _todos.remove(item)
+    }
+
+    fun clearCompleted() {
+        var index = _todos.indexOfFirst { it.done.value }
+        while (index >= 0) {
+            _todos.removeAt(index)
+            index = _todos.indexOfFirst { it.done.value }
+        }
+    }
+
+    fun select(filter: TodoFilter) {
+        this.filter = filter
+    }
+}
+
+fun main() {
+    val model = TodoViewModel()
+    model.add("write")
+    model.add("read")
+    model.add("sleep")
+    val second = model.todo(1)
+    model.toggle(second)
+    model.remove(model.todo(0))
+    model.select(TodoFilter.All)
+    println(model.itemsLeft)
+    for (item in model.visibleTodos()) {
+        println(item.title)
+    }
+    println(second == model.todo(0))
+    model.clearCompleted()
+    model.select(TodoFilter.Done)
+    println(model.visibleTodos().size)
+}

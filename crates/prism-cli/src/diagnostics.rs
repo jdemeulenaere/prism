@@ -716,11 +716,6 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
                 out.push_str(&format!("   = help: {}\n", help));
             }
         }
-        TypeError::OuterReceiverName { .. } => {
-            if let Some(help) = err.outer_receiver_help() {
-                out.push_str(&format!("   = help: {}\n", help));
-            }
-        }
         TypeError::UnboundPatternName { name, .. } => {
             out.push_str(&format!("   = help: to bind it, write 'val {}'\n", name));
         }

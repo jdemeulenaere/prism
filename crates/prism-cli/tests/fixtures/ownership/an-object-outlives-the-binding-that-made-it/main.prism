@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Node(val id: Int)
+
+class Holder {
+    var node: Node? = null
+}
+
+fun fill(h: Holder) {
+    val n = Node(9)
+    h.node = n
+}
+
+fun main() {
+    val h = Holder()
+    fill(h)
+    println(h.node?.id ?: 0)
+    h.node = Node(1)
+    println(h.node?.id ?: 0)
+}

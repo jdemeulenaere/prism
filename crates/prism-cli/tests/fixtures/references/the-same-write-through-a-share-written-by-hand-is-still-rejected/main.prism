@@ -1,0 +1,13 @@
+// expect: E5004
+import /prism/core
+
+struct Counter {
+    var n: Int
+}
+
+fun main() {
+    val c = Rc(Counter(1))
+    val show = { println(c.n) }
+    c.n = 3
+    show()
+}

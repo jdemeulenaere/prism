@@ -1,4 +1,4 @@
-// expect: E4001
+// expect: ok
 struct User { val name: String }
 struct Scope : Copy {}
 fun column(f: Scope.() -> Unit) { f(Scope()) }

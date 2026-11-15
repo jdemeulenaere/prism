@@ -1,0 +1,23 @@
+// expect: ok
+struct User {
+    val name: String
+}
+
+struct Scope : Copy {}
+
+fun column(f: Scope.() -> Unit) {
+    f(Scope())
+}
+
+fun show(s: &String) {}
+
+fun User.greet(): Int = 1
+
+fun User.card(): Int {
+    var n = 0
+    column {
+        show(name)
+        n = greet()
+    }
+    return n
+}

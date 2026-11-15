@@ -432,8 +432,16 @@ impl Builder<'_> {
                 };
                 let held_expression = self.expression(held);
                 let (held_ty, held_span) = (held_expression.ty.clone(), held_expression.span);
-                let temporary = self.new_temporary(held_ty, held_span);
-                self.expression_into(Some(&Place::local(temporary)), held);
+                let is_place = held_expression.kind.is_place();
+                let temporary = self.new_temporary(held_ty.clone(), held_span);
+                // A place that holds an object keeps it: the composition is given another
+                // reference to the object (D22 of `classes`).
+                if is_place && self.is_object_reference(&held_ty) {
+                    let place = self.place(held);
+                    self.share_into(Place::local(temporary), place, held_span);
+                } else {
+                    self.expression_into(Some(&Place::local(temporary)), held);
+                }
                 let operand = Operand::Move(Place::local(temporary), held_span);
                 let local = self.new_temporary(ty, span);
                 self.assign(Place::local(local), Rvalue::Keep(operand), span);

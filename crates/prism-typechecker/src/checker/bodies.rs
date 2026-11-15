@@ -622,6 +622,9 @@ impl TypeChecker {
 
     // Also ownership: the type of `this` by receiver mode, and what a default value borrows.
     fn check_function_body_in_scope(&mut self, f: &FunctionDecl) {
+        // An extension on a class receives the object (D5 of `classes`).
+        let on_class = self.class_receiver_declaration(f);
+        let f = on_class.as_ref().unwrap_or(f);
         let receiver_ty = f.receiver.as_ref().map(|r| self.lower_type(&r.ty));
         let context_ty = f
             .context
