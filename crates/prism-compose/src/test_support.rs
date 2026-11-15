@@ -31,9 +31,10 @@ static CONTENT_DESCRIPTOR: Descriptor = Descriptor {
     duplicate_environment: None,
 };
 
-unsafe extern "C" fn call_closure(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn call_closure(environment: *mut u8, composer: u64) -> u64 {
     let closure = &*(environment as *const Closure);
-    closure(Composer(composer))
+    closure(Composer(composer));
+    0
 }
 
 unsafe extern "C" fn drop_closure(environment: *mut u8) {
@@ -62,9 +63,10 @@ static COMPOSABLE_DESCRIPTOR: Descriptor = Descriptor {
     duplicate_environment: None,
 };
 
-unsafe extern "C" fn call_composable(environment: *mut u8, composer: u64, changed: u64) {
+unsafe extern "C" fn call_composable(environment: *mut u8, composer: u64, changed: u64) -> u64 {
     let closure = &*(environment as *const ComposableClosure);
-    closure(Composer(composer), changed)
+    closure(Composer(composer), changed);
+    0
 }
 
 unsafe extern "C" fn drop_composable(environment: *mut u8) {
@@ -94,9 +96,10 @@ static EFFECT_DESCRIPTOR: Descriptor = Descriptor {
     duplicate_environment: None,
 };
 
-unsafe extern "C" fn call_effect(environment: *mut u8) {
+unsafe extern "C" fn call_effect(environment: *mut u8) -> u64 {
     let effect = &*(environment as *const Effect);
-    effect()
+    effect();
+    0
 }
 
 unsafe extern "C" fn drop_effect(environment: *mut u8) {
@@ -176,7 +179,7 @@ pub fn registered(function: FunctionValue) -> crate::composer::ComposeResult<cra
 
 /// A static descriptor whose slot holds `code` and whose environment needs no drop. Leaked
 /// once per call, so tests make it before what they measure.
-pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+pub fn descriptor(code: unsafe extern "C" fn(*mut u8, u64) -> u64) -> &'static Descriptor {
     let slot: &'static AtomicUsize =
         Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
     Box::leak(Box::new(Descriptor {
@@ -194,7 +197,7 @@ unsafe extern "C" fn inline_words_equal(a: *const u8, b: *const u8) -> u8 {
 /// A static descriptor of a keepable closure whose slot holds `code` and whose environment is
 /// one inline `Copy` word, compared by its equality entry (D9 of `compose-transform`): what a
 /// handler over one `Int` has. Leaked once per call.
-pub fn keepable_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+pub fn keepable_descriptor(code: unsafe extern "C" fn(*mut u8, u64) -> u64) -> &'static Descriptor {
     let slot: &'static AtomicUsize =
         Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
     Box::leak(Box::new(Descriptor {
@@ -220,7 +223,7 @@ unsafe extern "C" fn drop_pair(environment: *mut u8) {
 /// A static descriptor of a keepable closure whose slot holds `code` and whose allocated
 /// environment holds two `Copy` words, with the drop, equality and duplicate entries generated
 /// code gives one. Leaked once per call.
-pub fn pair_descriptor(code: unsafe extern "C" fn(*mut u8, u64)) -> &'static Descriptor {
+pub fn pair_descriptor(code: unsafe extern "C" fn(*mut u8, u64) -> u64) -> &'static Descriptor {
     let slot: &'static AtomicUsize =
         Box::leak(Box::new(AtomicUsize::new(code as *const () as usize)));
     Box::leak(Box::new(Descriptor {

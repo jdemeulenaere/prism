@@ -125,7 +125,7 @@ fn an_interrupt_does_not_end_the_program() {
     let (sender, receiver) = mpsc::channel();
     let main = DeclarationPath::new("main", "main");
     let running = program
-        .start(&main, Vec::new(), false, move |status| {
+        .start(&main, Vec::new(), false, move |status, _| {
             let _ = sender.send(status);
         })
         .expect("the program starts");
@@ -147,15 +147,17 @@ type Handshake = (mpsc::Sender<()>, mpsc::Receiver<()>);
 static FIRST_TICK: Mutex<Option<Handshake>> = Mutex::new(None);
 
 /// The test's frame loop's reload point, which the program calls between iterations.
-extern "C" fn test_frame() {
+/// Returns the error word, zero, as every function in a slot does (D2 of `error-returns`).
+extern "C" fn test_frame() -> u64 {
     if let Some(applied) = reload::reload_point() {
         APPLIED.lock().unwrap().push(applied.units);
     }
+    0
 }
 
 /// Records what an iteration computed; on the first, lets the test request a reload while the
 /// iteration runs.
-extern "C" fn test_tick(value: i64) {
+extern "C" fn test_tick(value: i64) -> u64 {
     let first = {
         let mut ticks = TICKS.lock().unwrap();
         ticks.push(value);
@@ -167,14 +169,21 @@ extern "C" fn test_tick(value: i64) {
             requested.recv().unwrap();
         }
     }
+    0
 }
 
 fn wake() {}
 
 /// Points the slots of `main::frame` and `main::tick` of `table` at the test's functions.
 fn install_hooks(table: &prism_codegen::FunctionTable) {
-    table.set("main::frame", test_frame as extern "C" fn() as *const u8);
-    table.set("main::tick", test_tick as extern "C" fn(i64) as *const u8);
+    table.set(
+        "main::frame",
+        test_frame as extern "C" fn() -> u64 as *const u8,
+    );
+    table.set(
+        "main::tick",
+        test_tick as extern "C" fn(i64) -> u64 as *const u8,
+    );
 }
 
 /// hot-reload: "A deferred reload is applied at the reload point".
@@ -194,7 +203,7 @@ fn a_deferred_reload_is_applied_at_the_reload_point() {
     let (sender, receiver) = mpsc::channel();
     let main = DeclarationPath::new("main", "main");
     let running = program
-        .start(&main, Vec::new(), false, move |status| {
+        .start(&main, Vec::new(), false, move |status, _| {
             let _ = sender.send(status);
         })
         .expect("the program starts");
@@ -222,14 +231,21 @@ fn a_deferred_reload_is_applied_at_the_reload_point() {
 
 /// The test's `leave`: the frame loop stops deferring reloads, as `runApp` does when it
 /// returns.
-extern "C" fn test_leave() {
+extern "C" fn test_leave() -> u64 {
     reload::apply_at_next_call();
+    0
 }
 
 /// Points the slots of `main::leave` and `main::tick` of `table` at the test's functions.
 fn install_leave_hooks(table: &prism_codegen::FunctionTable) {
-    table.set("main::leave", test_leave as extern "C" fn() as *const u8);
-    table.set("main::tick", test_tick as extern "C" fn(i64) as *const u8);
+    table.set(
+        "main::leave",
+        test_leave as extern "C" fn() -> u64 as *const u8,
+    );
+    table.set(
+        "main::tick",
+        test_tick as extern "C" fn(i64) -> u64 as *const u8,
+    );
 }
 
 /// compose-hot-reload, hot-reload: "A reload pending when runApp returns". A reload requested
@@ -251,7 +267,7 @@ fn a_reload_pending_when_reload_points_end_is_applied_at_the_next_call() {
     let (sender, receiver) = mpsc::channel();
     let main = DeclarationPath::new("main", "main");
     let running = program
-        .start(&main, Vec::new(), false, move |status| {
+        .start(&main, Vec::new(), false, move |status, _| {
             let _ = sender.send(status);
         })
         .expect("the program starts");

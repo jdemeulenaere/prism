@@ -597,7 +597,7 @@ pub unsafe extern "C" fn prism_rt_word_is(word: u64, descriptor: *const TypeDesc
 
 /// What a word holds, as the cast error names it: `null`, the name of the type of an
 /// immediate, or the name in an object's descriptor.
-unsafe fn held_name(word: u64) -> String {
+pub(crate) unsafe fn held_name(word: u64) -> String {
     if is_reference(word) {
         return (*(*ObjectHeader::of(word as *mut u8)).descriptor)
             .name()

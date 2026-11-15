@@ -255,15 +255,23 @@ fn signatures_of_scalar_functions() {
     let dump = prism(&["dump-clif", "main.prism"], &directory);
     assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
     let dump = stdout(&dump);
+    // The error word follows the result while the convention is behind its switch (D19 of
+    // `error-returns`).
+    let results = match error_returns() {
+        true => "f64, i64",
+        false => "f64",
+    };
     assert!(
-        function_ir(&dump, "main::f")
-            .starts_with("function %\"main::f\"(i32, i8 uext, i32, f64, i64) -> f64 "),
+        function_ir(&dump, "main::f").starts_with(&format!(
+            "function %\"main::f\"(i32, i8 uext, i32, f64, i64) -> {} ",
+            results
+        )),
         "{}",
         dump
     );
     let g = function_ir(&dump, "main::g");
     assert!(g.starts_with("function %\"main::g\"(i32) "), "{}", g);
-    assert!(!g.lines().next().unwrap().contains("->"), "{}", g);
+    assert_returns_only_the_error_word(g.lines().next().unwrap());
 }
 
 #[test]
@@ -436,7 +444,7 @@ fn signatures_of_functions_over_structs() {
         "{}",
         before
     );
-    assert!(!before.contains("->"), "{}", before);
+    assert_returns_only_the_error_word(&before);
     write(
         &directory.join("main.prism"),
         &source.replace("val y: Int }", "val y: Int, val z: Int }"),
@@ -601,8 +609,23 @@ fn signature_of_a_function_over_strings() {
         "{}",
         signature
     );
-    assert!(!signature.contains("->"), "{}", signature);
+    assert_returns_only_the_error_word(signature);
     fs::remove_dir_all(&directory).ok();
+}
+
+/// Whether the tests' `prism` runs with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
+/// `error-returns`), which the child inherits.
+fn error_returns() -> bool {
+    std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1")
+}
+
+/// Asserts that the signature line returns nothing but the error word, when there is one.
+fn assert_returns_only_the_error_word(signature: &str) {
+    if error_returns() {
+        assert!(signature.contains(") -> i64 "), "{}", signature);
+    } else {
+        assert!(!signature.contains("->"), "{}", signature);
+    }
 }
 
 /// execution: "A program that frees what it allocates".
@@ -3118,10 +3141,17 @@ fn drop_glue_calls_the_hook_through_its_slot() {
     let hook = glue
         .find("call_indirect")
         .unwrap_or_else(|| panic!("no hook call in\n{}", glue));
+    let reference = glue
+        .lines()
+        .find_map(|line| {
+            let (reference, rest) = line.trim().split_once(" = ")?;
+            rest.starts_with("%\"prism_rt_string_drop\"")
+                .then(|| reference.to_string())
+        })
+        .unwrap_or_else(|| panic!("no string drop declared in\n{}", glue));
     let string = glue
-        .find("call fn2(")
+        .find(&format!("call {}(", reference))
         .unwrap_or_else(|| panic!("no string drop in\n{}", glue));
-    assert!(glue.contains("fn2 = %\"prism_rt_string_drop\""), "{}", glue);
     assert!(slot < hook && hook < string, "{}", glue);
     let f = function_ir(&dump, "main::f");
     assert!(f.contains("%\"main#drop(main::Session)\""), "{}", f);

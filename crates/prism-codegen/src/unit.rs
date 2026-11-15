@@ -951,6 +951,14 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let symbol = accessor_symbol(path);
         let mut accessor_signature = ir::Signature::new(self.call_conv);
         accessor_signature.returns.push(AbiParam::new(self.pointer));
+        // The accessor returns the error word too: its initializer's, when that raised (D16 of
+        // `error-returns`).
+        let error_returns = crate::errors::enabled();
+        if error_returns {
+            accessor_signature
+                .returns
+                .push(AbiParam::new(crate::errors::ERROR_WORD));
+        }
         let id = self.declare_function(&symbol, &accessor_signature)?;
         let mut function =
             Function::with_name_signature(UserFuncName::user(0, id.as_u32()), accessor_signature);
@@ -1003,7 +1011,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 .ins()
                 .icmp_imm_s(IntCC::Equal, current, state::DROPPED);
             let unavailable = builder.ins().uextend(pointer, dropped);
-            builder.ins().return_(&[unavailable]);
+            if error_returns {
+                let none = builder.ins().iconst(crate::errors::ERROR_WORD, 0);
+                builder.ins().return_(&[unavailable, none]);
+            } else {
+                builder.ins().return_(&[unavailable]);
+            }
 
             builder.switch_to_block(initialize);
             let marker = builder.ins().iconst(types::I8, state::INITIALIZING);
@@ -1020,20 +1033,36 @@ impl<'m, M: Module> UnitContext<'m, M> {
             let slot_address = data_address(&mut builder, initializer, pointer);
             let target = builder.ins().load(pointer, flags, slot_address, 0);
             let signature_ref = builder.import_signature(initializer_signature);
-            match value_representation {
-                Some(Representation::Memory) => {
-                    builder
-                        .ins()
-                        .call_indirect(signature_ref, target, &[storage_address]);
-                }
-                Some(Representation::Scalar(_)) => {
-                    let call = builder.ins().call_indirect(signature_ref, target, &[]);
-                    let value = builder.inst_results(call)[0];
-                    builder.ins().store(flags, value, storage_address, 0);
-                }
-                Some(Representation::Empty) | None => {
-                    builder.ins().call_indirect(signature_ref, target, &[]);
-                }
+            let arguments: &[ir::Value] = match value_representation {
+                Some(Representation::Memory) => &[storage_address],
+                _ => &[],
+            };
+            let call = builder
+                .ins()
+                .call_indirect(signature_ref, target, arguments);
+            let results = builder.inst_results(call).to_vec();
+            if error_returns {
+                // The initializer raised: the program-code window ends, the value stays
+                // uninitialized, so that the next read runs the initializer again, and the
+                // reader gets the error.
+                let word = *results.last().expect("the initializer's error word");
+                let failed = builder.create_block();
+                let succeeded = builder.create_block();
+                builder.set_cold_block(failed);
+                builder.ins().brif(word, failed, &[], succeeded, &[]);
+                builder.switch_to_block(failed);
+                let end = self.module.declare_func_in_func(end_program, builder.func);
+                builder.ins().call(end, &[pushed]);
+                let marker = builder.ins().iconst(types::I8, state::UNINITIALIZED);
+                builder.ins().store(flags, marker, state_address, 0);
+                let null = builder.ins().iconst(pointer, 0);
+                builder.ins().return_(&[null, word]);
+                builder.switch_to_block(succeeded);
+            }
+            if let (Some(Representation::Scalar(_)), Some(value)) =
+                (value_representation, results.first())
+            {
+                builder.ins().store(flags, *value, storage_address, 0);
             }
             if let (Some(glue), Some(register)) = (drop_glue, register) {
                 let glue = self.glue_reference(glue, builder.func)?;
@@ -1050,7 +1079,12 @@ impl<'m, M: Module> UnitContext<'m, M> {
             builder.ins().jump(done, &[]);
 
             builder.switch_to_block(done);
-            builder.ins().return_(&[storage_address]);
+            if error_returns {
+                let none = builder.ins().iconst(crate::errors::ERROR_WORD, 0);
+                builder.ins().return_(&[storage_address, none]);
+            } else {
+                builder.ins().return_(&[storage_address]);
+            }
             builder.seal_all_blocks();
             builder.finalize(self.module.target_config());
         }

@@ -261,9 +261,17 @@ fn calls_through_slots() {
 
 static INITIALIZATIONS: AtomicUsize = AtomicUsize::new(0);
 
-extern "C" fn counting_initializer() -> i64 {
+/// A value and the error word, zero, as a function with an `Int` result returns them (D2 of
+/// `error-returns`): in the first two integer return registers.
+#[repr(C)]
+struct IntAndError {
+    value: i64,
+    error: u64,
+}
+
+extern "C" fn counting_initializer() -> IntAndError {
     INITIALIZATIONS.fetch_add(1, Ordering::SeqCst);
-    5
+    IntAndError { value: 5, error: 0 }
 }
 
 #[test]
@@ -281,7 +289,7 @@ fn a_top_level_value_initializes_once() {
     // function shows how often it runs; the value is initialized already, so it never does.
     program.table().set(
         "main::V#init",
-        counting_initializer as extern "C" fn() -> i64 as *const u8,
+        counting_initializer as extern "C" fn() -> IntAndError as *const u8,
     );
     assert_eq!(read(0), 10);
     assert_eq!(INITIALIZATIONS.load(Ordering::SeqCst), 0);
@@ -289,7 +297,7 @@ fn a_top_level_value_initializes_once() {
     let fresh = compile("val V: Int = 1\nfun read(): Int = V + V + V\n");
     fresh.table().set(
         "main::V#init",
-        counting_initializer as extern "C" fn() -> i64 as *const u8,
+        counting_initializer as extern "C" fn() -> IntAndError as *const u8,
     );
     let read: extern "C" fn() -> i64 = function(&fresh, "main::read");
     assert_eq!(read(), 15);
@@ -471,10 +479,11 @@ fn equality_of_structs_enums_and_nullables() {
 
 static AGGREGATE_INITIALIZATIONS: AtomicUsize = AtomicUsize::new(0);
 
-extern "C" fn counting_point_initializer(result: *mut [i32; 2]) {
+extern "C" fn counting_point_initializer(result: *mut [i32; 2]) -> u64 {
     AGGREGATE_INITIALIZATIONS.fetch_add(1, Ordering::SeqCst);
     // SAFETY: the accessor passes the value's storage, 8 bytes aligned to 4.
     unsafe { *result = [3, 4] };
+    0
 }
 
 #[test]
@@ -486,7 +495,7 @@ fn a_top_level_struct_initializes_once() {
     );
     program.table().set(
         "main::ORIGIN#init",
-        counting_point_initializer as extern "C" fn(*mut [i32; 2]) as *const u8,
+        counting_point_initializer as extern "C" fn(*mut [i32; 2]) -> u64 as *const u8,
     );
     let read: ToInt = function(&program, "main::read");
     assert_eq!(read(), 344);
@@ -1627,5 +1636,85 @@ fn types_that_hold_references_and_types_that_are_traced() {
             ty
         );
         assert_eq!(needs_trace(&ty, types), traced, "{} is traced", ty);
+    }
+}
+
+/// code-generation: "The error word in the IR dump" (D2 of `error-returns`): with the error
+/// word on, a function returns its result and then the word, zero where it returns normally.
+#[test]
+fn the_error_word_in_the_ir_dump() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file = lower_source(
+        "fun half(n: Int): Int = n / 2\nfun greet(name: String): String = name\nfun log() {}\n",
+    );
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    let half = function_ir(&dump, "main::half");
+    assert!(
+        half.contains("function %\"main::half\"(i64) -> i64, i64 "),
+        "{}",
+        half
+    );
+    let greet = function_ir(&dump, "main::greet");
+    assert!(
+        greet.contains("function %\"main::greet\"(i64, i64) -> i64 "),
+        "{}",
+        greet
+    );
+    let log = function_ir(&dump, "main::log");
+    assert!(log.contains("function %\"main::log\"() -> i64 "), "{}", log);
+    for ir in [half, greet, log] {
+        assert!(ir.lines().any(|line| line.contains("return ")), "{}", ir);
+    }
+}
+
+/// code-generation: "The test in the IR dump" (D9 of `error-returns`): every call of generated
+/// code is followed by a branch on its error word, whose taken side is a cold block.
+#[test]
+fn the_test_in_the_ir_dump() {
+    if !crate::errors::enabled() {
+        return;
+    }
+    let file = lower_source(
+        "fun one(): Int = 1\nfun twice(f: () -> Int): Int = f() + f()\n\
+         fun main() { println(twice(one) + one()) }\n",
+    );
+    let dump = crate::dump::dump_file(&file).expect("it lowers");
+    for (function, calls) in [("main::twice", 2), ("main::main", 2)] {
+        let ir = function_ir(&dump, function);
+        let lines: Vec<&str> = ir.lines().collect();
+        let mut tested = 0;
+        for (index, line) in lines.iter().enumerate() {
+            if !line.contains("call_indirect") {
+                continue;
+            }
+            // `vN, vM = call_indirect ...`: the last result is the word.
+            let results = line.trim().split(" = ").next().unwrap();
+            let word = results.rsplit(", ").next().unwrap().trim();
+            // Skipping the aliases the dump prints after the call.
+            let branch = lines[index + 1..]
+                .iter()
+                .map(|line| line.trim())
+                .find(|line| !line.contains(" -> "))
+                .unwrap();
+            assert!(
+                branch.starts_with(&format!("brif {}, block", word)),
+                "{}\n{}",
+                line,
+                ir
+            );
+            let cold = branch.split(", ").nth(1).unwrap();
+            let cold = cold.split('(').next().unwrap();
+            assert!(
+                ir.lines()
+                    .any(|line| line.starts_with(cold) && line.contains(" cold:")),
+                "{} is not cold in\n{}",
+                cold,
+                ir
+            );
+            tested += 1;
+        }
+        assert_eq!(tested, calls, "{}", ir);
     }
 }

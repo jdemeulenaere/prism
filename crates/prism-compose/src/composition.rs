@@ -239,13 +239,15 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         };
         // SAFETY: the runtime keeps the function value alive until the end of the pass at
         // least, since a replaced one is released only then.
-        unsafe {
+        let error = unsafe {
             if composable {
                 function.call_composable(identifier, FORCE)
             } else {
                 function.call_with_word(identifier)
             }
         };
+        // SAFETY: the content returned the word, which is null or a live error.
+        unsafe { prism_runtime::errors::fatal_if_error(error) };
         with_state(|state| {
             if state.frames.len() != 1 {
                 abort_pass(state);
@@ -295,7 +297,9 @@ fn run_effects(composition: Handle) {
             }
         };
         // SAFETY: as above.
-        Composition::run_handler(composition, || unsafe { function.call() });
+        let error = Composition::run_handler(composition, || unsafe { function.call() });
+        // SAFETY: the effect returned the word, which is null or a live error.
+        unsafe { prism_runtime::errors::fatal_if_error(error) };
     }
     with_state(|state| {
         if state.spare_effects.capacity() < effects.capacity() {

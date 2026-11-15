@@ -970,7 +970,7 @@ pub fn dump_instance_clif(entry: &Path) -> Result<String, WorkspaceError> {
 /// between [`prepare_run`] and [`start_run`] instead (D3 of `desktop-window`).
 pub fn run_file(entry: &Path, options: &RunOptions) -> Result<i32, WorkspaceError> {
     let compiled = prepare_run(entry, options)?;
-    start_run(&compiled, options, |_| {})?
+    start_run(&compiled, options, |_, _| {})?
         .join()
         .map_err(WorkspaceError::Backend)
 }
@@ -1010,7 +1010,7 @@ pub fn prepare_run(entry: &Path, options: &RunOptions) -> Result<CompiledProgram
 pub fn start_run(
     compiled: &CompiledProgram,
     options: &RunOptions,
-    on_return: impl FnOnce(i32) + Send + 'static,
+    on_return: impl FnOnce(i32, bool) + Send + 'static,
 ) -> Result<prism_codegen::RunningProgram, WorkspaceError> {
     compiled
         .program

@@ -56,6 +56,10 @@ pub fn set_stack_limit(stack_top: usize, stack_size: usize) {
     }
 }
 
+/// Called where a boundary of the runtime took a raised error: the stack limit lowered while a
+/// stack overflow propagated is restored (D17 of `error-returns`).
+pub(crate) fn error_caught() {}
+
 /// Disables the check, at the end of a run.
 pub fn clear_stack_limit() {
     REAL_LIMIT.store(0, Ordering::SeqCst);

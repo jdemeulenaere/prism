@@ -378,9 +378,14 @@ impl WatchSession {
             &main,
             self.options.arguments.clone(),
             self.options.check_allocations,
-            move |status| {
+            move |status, raised| {
                 if let Ok(sender) = sender.lock() {
-                    let _ = sender.send(SessionEvent::MainReturned(status));
+                    // A run whose `main` returned an error stopped with a runtime error,
+                    // its frames cleaned up (D11 of `error-returns`).
+                    let _ = sender.send(match raised {
+                        true => SessionEvent::Stopped(status),
+                        false => SessionEvent::MainReturned(status),
+                    });
                 }
             },
         );

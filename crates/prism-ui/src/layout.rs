@@ -526,10 +526,12 @@ fn call_step(call: &StepCall) {
             }
         }
     };
-    let _result: MeasureResultMirror = match call.composition {
+    let (_result, error): (MeasureResultMirror, _) = match call.composition {
         Some(composition) => runtime::run_handler(composition, run),
         None => run(),
     };
+    // SAFETY: the step returned the word, which is null or a live error.
+    unsafe { prism_runtime::errors::fatal_if_error(error) };
 }
 
 /// After a step returned: pops its frame, checks that it placed the rest of its chain (D10 of
@@ -806,10 +808,12 @@ fn call_policy(id: NodeId, call: &PolicyCall) {
         // list's buffer is not touched until the call returns (D4).
         unsafe { runtime::call_measure_policy(&call.function, &scope, &call.list, &constraints) }
     };
-    let _result: MeasureResultMirror = match call.composition {
+    let (_result, error): (MeasureResultMirror, _) = match call.composition {
         Some(composition) => runtime::run_handler(composition, run),
         None => run(),
     };
+    // SAFETY: the policy returned the word, which is null or a live error.
+    unsafe { prism_runtime::errors::fatal_if_error(error) };
 }
 
 /// After a node's policy returned: pops its frame, checks that it called `layout`, forgets the
@@ -1831,12 +1835,13 @@ mod tests {
             _: *const ElementMirror,
             measurable: *const MeasurableMirror,
             constraints: *const ConstraintsMirror,
-        ) {
+        ) -> u64 {
             let scope = Position::of_words((*scope).node, (*scope).element);
             let rest = Position::of_words((*measurable).node, (*measurable).element);
             let size = measure_position(rest, (*constraints).into()).unwrap();
             begin_placement(scope, size.width, size.height).unwrap();
             end_placement(scope).unwrap();
+            0
         }
         SLOT.store(hide as *const () as usize, Ordering::Release);
         FunctionValue {

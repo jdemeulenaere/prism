@@ -96,7 +96,13 @@ pub fn target_identity() -> Result<String, BackendError> {
         .get_or_init(|| {
             let normal = isa().map_err(|error| error.to_string())?;
             let large = large_function_isa().map_err(|error| error.to_string())?;
-            Ok(identity_of(&[&*normal, &*large]))
+            let mut identity = identity_of(&[&*normal, &*large]);
+            // Code compiled with and without the error word never mixes (D18 of
+            // `error-returns`).
+            if crate::errors::enabled() {
+                identity.push_str("error returns\n");
+            }
+            Ok(identity)
         })
         .clone()
         .map_err(BackendError::new)
@@ -142,7 +148,12 @@ mod tests {
         assert!(identity.contains("triple "), "{}", identity);
         let normal = isa().unwrap();
         let large = large_function_isa().unwrap();
-        assert_eq!(identity, identity_of(&[&*normal, &*large]));
+        let expected = identity_of(&[&*normal, &*large]);
+        if crate::errors::enabled() {
+            assert_eq!(identity, expected + "error returns\n");
+        } else {
+            assert_eq!(identity, expected);
+        }
         // build-cache: "Another target generates code again": any other setting is another
         // identity.
         let other = isa_with(&[("preserve_frame_pointers", "false")]).unwrap();

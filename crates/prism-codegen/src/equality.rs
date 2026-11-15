@@ -525,8 +525,13 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             .builder
             .ins()
             .call_indirect(signature, target, &[left, right]);
-        let equal = self.builder.inst_results(call)[0];
-        self.join(equal);
+        let results = self.builder.inst_results(call).to_vec();
+        // An error escaping an `equals` operator that glue or a comparison runs ends the
+        // program (D15 of `error-returns`).
+        if let [_, word] = results[..] {
+            crate::errors::fatal_if_error(self.builder, self.context, word)?;
+        }
+        self.join(results[0]);
         Ok(())
     }
 

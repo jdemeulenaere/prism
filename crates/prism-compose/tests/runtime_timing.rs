@@ -74,12 +74,14 @@ fn reader(k: Composer, id: u64) {
         .unwrap();
 }
 
-unsafe extern "C" fn reader_code(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn reader_code(environment: *mut u8, composer: u64) -> u64 {
     reader(Composer(composer), inline_word(environment));
+    0
 }
 
-unsafe extern "C" fn reader_root_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn reader_root_code(_: *mut u8, composer: u64) -> u64 {
     reader(Composer(composer), 0);
+    0
 }
 
 /// The median time per read of passes that recompose `size` readers of one state after a
@@ -160,15 +162,17 @@ fn group(k: Composer, id: u64) {
         .unwrap();
 }
 
-unsafe extern "C" fn group_code(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn group_code(environment: *mut u8, composer: u64) -> u64 {
     group(Composer(composer), inline_word(environment));
+    0
 }
 
-unsafe extern "C" fn root_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn root_code(_: *mut u8, composer: u64) -> u64 {
     group(Composer(composer), 0);
+    0
 }
 
-unsafe extern "C" fn movable_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn movable_code(_: *mut u8, composer: u64) -> u64 {
     let k = Composer(composer);
     let reversed = REVERSED.with(Cell::get);
     for index in 0..1000i64 {
@@ -181,6 +185,7 @@ unsafe extern "C" fn movable_code(_: *mut u8, composer: u64) {
         }
         k.end_group().unwrap();
     }
+    0
 }
 
 fn median(mut samples: Vec<Duration>) -> Duration {
@@ -334,13 +339,15 @@ thread_local! {
     static PAIR: Cell<Option<&'static Descriptor>> = const { Cell::new(None) };
 }
 
-unsafe extern "C" fn pair_code(_: *mut u8, _: u64) {}
+unsafe extern "C" fn pair_code(_: *mut u8, _: u64) -> u64 {
+    0
+}
 
 /// The root of `re_registering_equal_handlers`: one group keeping and registering `HANDLERS`
 /// closures whose environments, two `Copy` words, are built in the frame, as generated code
 /// keeps closures given to function-reference parameters and the toolkit registers them (D4
 /// and D12 of `composable-arguments-outlive`).
-unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) -> u64 {
     let k = Composer(composer);
     k.start_group(GroupKind::Replaceable, 1, 0).unwrap();
     let descriptor = PAIR.with(Cell::get).unwrap();
@@ -351,6 +358,7 @@ unsafe extern "C" fn handlers_code(_: *mut u8, composer: u64) {
         std::hint::black_box(prism_compose::handlers::register(kept).unwrap());
     }
     k.end_group().unwrap();
+    0
 }
 
 /// The median time per registration of passes re-registering `count` equal handlers.

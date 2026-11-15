@@ -14,6 +14,17 @@ What the code does today, where this packet touches it:
 - **The runtime calls program code** in seven places, all through `FunctionValue::call*` (`prism-runtime/src/function_value.rs`) or a transmuted `main`: the program's entry (`prism-codegen/src/program.rs`), root content and restart functions (`run_pass`, `prism-compose/src/composition.rs`), side effects (`run_effects`), event handlers (`App::perform`, `prism-ui/src/app.rs`), measure policies and layout steps (`call_policy`, `call_step`, `prism-ui/src/layout.rs`). Every one returns `Unit` or writes its result through an address. Glue (drop, clone, equality, index-of, trace, environment entries) is called by both generated code and the runtimes, and calls hooks and `equals` operators through their slots.
 - **Reload points** are function and glue entries, through the cold path of the stack check, except while `runApp` runs, when they are the top of the frame loop.
 
+## Reconciliation
+
+Re-read on `main` at `5c7681de` (2026-11-15), before the first change of the implementation.
+
+- **The main specs this change touches are as the packet was written against.** Since `70a73d78` (the proposal) only `diagnostics` changed on `main`, in its catalog table, not in "Stable Diagnostic Codes", which this packet modifies. Every MODIFIED block keeps every scenario of its main requirement (checked by script); the RENAMED requirements exist under their old names.
+- **`classes` is merged (4c92952e) and not archived.** Its delta specs are not in the main specs, so nothing here modifies them. What it adds to this packet's code: `PanicKind::UninitializedProperty` and `StatementKind::CheckInitialized`, a raise site (the D5 row "uninitialized property" applies, and `raise.rs` lists the statement); class objects are shares of their contents (`Rc`), so their counts on error paths are the share drops the chains already release; offset cells and naive counts add no raise site.
+- **`numeric-tower` has not landed.** Integer overflow stays a raised error, and "Aggregates Are Passed by Address" and "External Functions Are Called by Symbol" are re-based on today's main text. Whichever packet applies second re-bases those two blocks (its task 1.1 says so).
+- **`overloads` and `frame-measurement` are archived.** `app_frame_timing` now compares each scenario's median frame with an instruction record (D-014); D20's row on instructions is judged against those records, and the flipping commit re-records them with the before and after figures in its message.
+- **`explicit-file-imports` is being implemented in a worktree.** Fixtures use the imports `main` accepts today; they follow the library's split when it lands.
+- **Functions the tasks name.** All exist under the names given, except: `check_run` and `run_session` live in the harness (`crates/prism-cli/tests/fixture_tests.rs`) as named; `accessor` is the method `UnitContext::accessor` (`unit.rs`); the fatal entry for runtime crates is `errors::fatal` (task 3.3) beside `prism_rt_fatal` for generated code. `open_scope`, `skip_rest` and `finish_frame` are in `prism-compose` (`composition.rs`, `composer.rs`) as the tasks say.
+
 ## Goals / Non-Goals
 
 **Goals:**

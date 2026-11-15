@@ -1375,10 +1375,23 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         for _ in call_arguments {
             signature.params.push(AbiParam::new(pointer));
         }
+        // A hook is a function: it returns the error word, which glue cannot propagate, so an
+        // error escaping a hook ends the program (D15 of `error-returns`).
+        let error_returns = crate::errors::enabled();
+        if error_returns {
+            signature
+                .returns
+                .push(AbiParam::new(crate::errors::ERROR_WORD));
+        }
         let signature = self.builder.import_signature(signature);
-        self.builder
+        let call = self
+            .builder
             .ins()
             .call_indirect(signature, target, call_arguments);
+        if error_returns {
+            let word = self.builder.inst_results(call)[0];
+            crate::errors::fatal_if_error(&mut self.builder, self.context, word)?;
+        }
         Ok(())
     }
 

@@ -310,6 +310,12 @@ pub extern "C" fn prism_rt_unlinked_function() -> ! {
     ))
 }
 
+/// Flushes the program's output, writes `text` to stderr and ends the program with
+/// [`PANIC_EXIT_STATUS`] and no cleanup: a fatal error (D6 of `error-returns`).
+pub(crate) fn report_fatal(text: &str) -> ! {
+    report(text)
+}
+
 /// Flushes the program's output, writes `report` to stderr and exits with
 /// [`PANIC_EXIT_STATUS`].
 fn report(report: &str) -> ! {

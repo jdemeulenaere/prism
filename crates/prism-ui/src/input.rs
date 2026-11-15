@@ -68,7 +68,7 @@ impl Action {
     ///
     /// `function` must be the live function value of the action's handler, whose kind the
     /// setters checked when the node was given it.
-    pub unsafe fn perform(self, function: &FunctionValue) {
+    pub unsafe fn perform(self, function: &FunctionValue) -> prism_runtime::errors::ErrorWord {
         match self {
             Action::Click(_) => runtime::call_unit(function),
             Action::Toggle(_, value) => runtime::call_with_bool(function, value),
@@ -256,7 +256,8 @@ mod tests {
     fn perform(builder: &TreeBuilder, action: Action) {
         let _ = builder;
         let function = crate::handlers::function(action.handler()).unwrap();
-        unsafe { action.perform(&function) }
+        let error = unsafe { action.perform(&function) };
+        assert!(error.is_none());
     }
 
     /// `Button(onClick)` holding a text, as material3 builds it.

@@ -155,8 +155,9 @@ fn child(k: Composer) {
         .unwrap();
 }
 
-unsafe extern "C" fn child_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn child_code(_: *mut u8, composer: u64) -> u64 {
     child(Composer(composer));
+    0
 }
 
 /// compose-hot-reload, D8: a scope whose restart function a reload retired is recomposed by

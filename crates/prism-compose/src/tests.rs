@@ -521,7 +521,9 @@ fn kept_and_registered(k: Composer, function: FunctionValue) -> Handle {
     unsafe { crate::handlers::register(kept) }.unwrap()
 }
 
-unsafe extern "C" fn handler_code(_: *mut u8, _: u64) {}
+unsafe extern "C" fn handler_code(_: *mut u8, _: u64) -> u64 {
+    0
+}
 
 /// D12 of `composable-arguments-outlive`: a group's registrations are matched in order with
 /// its last run's by their function value's address alone: the same function value keeps its
@@ -860,20 +862,22 @@ thread_local! {
     static CODE_RUNS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
-unsafe extern "C" fn first_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn first_code(_: *mut u8, composer: u64) -> u64 {
     CODE_RUNS.with(|runs| runs.borrow_mut().push("first"));
     let k = Composer(composer);
     k.start_group(GroupKind::Restart, 5, 0).unwrap();
     k.end_restart_group(inline_function(RESTART.with(|r| r.get().unwrap()), 0))
         .unwrap();
+    0
 }
 
-unsafe extern "C" fn other_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn other_code(_: *mut u8, composer: u64) -> u64 {
     CODE_RUNS.with(|runs| runs.borrow_mut().push("other"));
     let k = Composer(composer);
     k.start_group(GroupKind::Restart, 5, 0).unwrap();
     k.end_restart_group(inline_function(RESTART.with(|r| r.get().unwrap()), 0))
         .unwrap();
+    0
 }
 
 thread_local! {

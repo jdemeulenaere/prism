@@ -114,6 +114,24 @@
 //! `runtime-strings-and-drops`), each one also asserts that no allocation outlives its owner and
 //! none is freed twice: a leak or an invalid free changes its status to `102`.
 //!
+//! ## Error returns
+//!
+//! Until the error-return convention is unconditional (D19 of `error-returns`), every
+//! executable case and app session runs twice, with `PRISM_ERROR_RETURNS` set to `0` and to
+//! `1` on the child, against the same snapshots and status, except where the header says
+//! otherwise:
+//!
+//! ```text
+//! // run-returns: <status>     the exit status with the error word on, when it differs
+//! // error-returns: only       the case runs, and its dumps are checked, only with it on
+//! ```
+//!
+//! and a case whose output differs by design holds `stdout.returns.snap` or
+//! `stderr.returns.snap` beside its snapshots, which `PRISM_BLESS=1` writes only when the
+//! output with the error word on differs from the plain one. In-process dumps (`mir.snap` and
+//! the others) follow this process's own `PRISM_ERROR_RETURNS`: a case's are checked only in
+//! the mode it records, so the suite is run both ways.
+//!
 //! ## Library cases
 //!
 //! A case whose header has a `// library: <dir>` line adds test modules to the bundled library
@@ -215,6 +233,18 @@ struct Case {
     events: Option<String>,
     /// The window size of a headless case, `<width>x<height>`.
     headless: Option<String>,
+    /// The exit status with the error word on, when it differs (`// run-returns:`).
+    run_returns: Option<i32>,
+    /// Whether the case runs, and its dumps are checked, only with the error word on
+    /// (`// error-returns: only`).
+    returns_only: bool,
+}
+
+/// Whether this process compiles with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
+/// `error-returns`): in-process dumps of cases are checked only in the mode their snapshots
+/// record.
+fn error_returns() -> bool {
+    std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1")
 }
 
 /// The scenarios of the `hot-reload` spec whose WHEN is a Rust test or a save on disk, tested in
@@ -323,7 +353,19 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
     let mut library = None;
     let mut events = None;
     let mut headless = None;
+    let mut run_returns = None;
+    let mut returns_only = false;
     for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("// run-returns:") {
+            let status = rest
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("{}: bad run-returns status '{}'", name, rest.trim()))?;
+            run_returns = Some(status);
+        }
+        if line.trim() == "// error-returns: only" {
+            returns_only = true;
+        }
         if let Some(rest) = line.strip_prefix("// events:") {
             events = Some(rest.trim().to_string());
         }
@@ -397,6 +439,8 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
         library,
         events,
         headless,
+        run_returns,
+        returns_only,
     })
 }
 
@@ -498,14 +542,44 @@ fn run(case: &Case) -> Result<(), String> {
 /// wrote, which must give the same output and status and write no entry (the `execution`
 /// scenario "Every executable fixture runs warm as cold", D9 of `instance-cache`).
 fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
-    let Some(expected_status) = case.run_status else {
+    if case.run_status.is_none() {
+        return Ok(());
+    }
+    // Each case runs with the error word off and on, whatever this process's mode, until the
+    // convention is unconditional (D19 of `error-returns`); a case marked
+    // `// error-returns: only` runs only with it on.
+    let mut problems = Vec::new();
+    for returns in [false, true] {
+        if case.returns_only && !returns {
+            continue;
+        }
+        if let Err(problem) = check_run_in(case, entry, returns) {
+            problems.push(problem);
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// [`check_run`] in one mode of the error word: with it on, the status is `// run-returns:`'s
+/// when there is one and the outputs are compared with `stdout.returns.snap` and
+/// `stderr.returns.snap` when the case holds them.
+fn check_run_in(case: &Case, entry: &Path, returns: bool) -> Result<(), String> {
+    let Some(mut expected_status) = case.run_status else {
         return Ok(());
     };
+    if returns {
+        expected_status = case.run_returns.unwrap_or(expected_status);
+    }
     let relative = entry.strip_prefix(&case.dir).unwrap_or(entry);
     let cache = std::env::temp_dir().join(format!(
-        "prism_fixture_cache_{}_{}",
+        "prism_fixture_cache_{}_{}{}",
         std::process::id(),
-        case.name.replace('/', "_")
+        case.name.replace('/', "_"),
+        if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
     let run = || {
@@ -526,6 +600,7 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
             .arg(relative)
             .current_dir(&case.dir)
             .env("PRISM_CACHE", &cache)
+            .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
             .output()
             .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))
     };
@@ -563,27 +638,46 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
         ));
     }
     for (file, actual) in [("stdout.snap", &stdout), ("stderr.snap", &stderr)] {
-        let path = case.dir.join(file);
+        let plain = case.dir.join(file);
+        // With the error word on, a case whose output differs by design holds its own
+        // snapshot; blessing writes it only when the output differs from the plain one.
+        let path = match returns && !case.returns_only {
+            true => case.dir.join(file.replace(".snap", ".returns.snap")),
+            false => plain.clone(),
+        };
         if bless {
-            if actual.is_empty() {
+            if returns && !case.returns_only {
+                let plain = fs::read_to_string(&plain).unwrap_or_default();
+                if plain == *actual {
+                    let _ = fs::remove_file(&path);
+                } else {
+                    fs::write(&path, actual).unwrap();
+                }
+            } else if actual.is_empty() {
                 let _ = fs::remove_file(&path);
             } else {
                 fs::write(&path, actual).unwrap();
             }
             continue;
         }
-        let expected = fs::read_to_string(&path).unwrap_or_default();
+        let expected = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(_) => fs::read_to_string(&plain).unwrap_or_default(),
+        };
         if expected != *actual {
             problems.push(format!(
                 "stale {} (re-bless with PRISM_BLESS=1):\n--- expected\n{}--- actual\n{}",
-                file, expected, actual
+                path.file_name().unwrap().to_string_lossy(),
+                expected,
+                actual
             ));
         }
     }
     if problems.is_empty() {
         Ok(())
     } else {
-        Err(format!("{}: {}", case.name, problems.join("\n")))
+        let mode = if returns { " (error returns)" } else { "" };
+        Err(format!("{}{}: {}", case.name, mode, problems.join("\n")))
     }
 }
 
@@ -763,8 +857,12 @@ fn needs_snapshot(case: &Case, snapshot: &Snapshot) -> bool {
     (snapshot.required_for)(spec, dir)
 }
 
-/// Compares each dump of `entry` with the case's snapshot, or writes it with `PRISM_BLESS`.
+/// Compares each dump of `entry` with the case's snapshot, or writes it with `PRISM_BLESS`: in
+/// the mode of the error word the case's snapshots record, and not in the other.
 fn check_snapshot(case: &Case, entry: &Path) -> Result<(), String> {
+    if case.returns_only != error_returns() {
+        return Ok(());
+    }
     for snapshot in SNAPSHOTS {
         check_one_snapshot(case, entry, snapshot)?;
     }
@@ -1422,6 +1520,13 @@ fn session_name(script: &Path) -> String {
 /// A session may be named after a scenario of the main spec or of an active change's delta (so
 /// a change's sessions can land before it is archived).
 fn run_session(script: &Path) -> Result<(), String> {
+    // Each session runs with the error word off and on, against the same snapshots, until the
+    // convention is unconditional (D19 of `error-returns`).
+    run_session_in(script, false)?;
+    run_session_in(script, true)
+}
+
+fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
     let examples = examples_root();
     let texts = spec_texts("example-apps");
     assert!(!texts.is_empty(), "no example-apps spec");
@@ -1444,9 +1549,10 @@ fn run_session(script: &Path) -> Result<(), String> {
         .lines()
         .any(|line| line.trim_start().starts_with("edit "));
     let cache = std::env::temp_dir().join(format!(
-        "prism_session_cache_{}_{}",
+        "prism_session_cache_{}_{}{}",
         std::process::id(),
-        name
+        name,
+        if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_prism"));
@@ -1467,6 +1573,7 @@ fn run_session(script: &Path) -> Result<(), String> {
         .arg(&entry)
         .current_dir(&examples)
         .env("PRISM_CACHE", &cache)
+        .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
         .output()
         .expect("prism runs");
     let _ = fs::remove_dir_all(&cache);

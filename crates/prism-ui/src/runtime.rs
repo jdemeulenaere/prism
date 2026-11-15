@@ -8,14 +8,16 @@
 use crate::geometry::Constraints;
 use crate::modifier::ElementMirror;
 use prism_compose::Handle;
+use prism_runtime::errors::ErrorWord;
 use prism_runtime::{FunctionValue, PrismList, PrismString};
 
-/// Calls a `() -> Unit` function value.
+/// Calls a `() -> Unit` function value, giving the error word it returns (D12 of
+/// `error-returns`): every call of program code here does.
 ///
 /// # Safety
 ///
 /// `function` must be a live function value of type `() -> Unit`.
-pub unsafe fn call_unit(function: &FunctionValue) {
+pub unsafe fn call_unit(function: &FunctionValue) -> ErrorWord {
     function.call_unit()
 }
 
@@ -24,7 +26,7 @@ pub unsafe fn call_unit(function: &FunctionValue) {
 /// # Safety
 ///
 /// `function` must be a live function value of type `(Bool) -> Unit`.
-pub unsafe fn call_with_bool(function: &FunctionValue, value: bool) {
+pub unsafe fn call_with_bool(function: &FunctionValue, value: bool) -> ErrorWord {
     function.call_with_bool(value)
 }
 
@@ -33,7 +35,7 @@ pub unsafe fn call_with_bool(function: &FunctionValue, value: bool) {
 /// # Safety
 ///
 /// `function` must be a live function value of type `(String) -> Unit`.
-pub unsafe fn call_with_string(function: &FunctionValue, value: PrismString) {
+pub unsafe fn call_with_string(function: &FunctionValue, value: PrismString) -> ErrorWord {
     function.call_with_string(value)
 }
 
@@ -173,15 +175,15 @@ pub unsafe fn call_measure_policy(
     scope: &MeasureScopeMirror,
     list: &PrismList,
     constraints: &ConstraintsMirror,
-) -> MeasureResultMirror {
+) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
-    function.call_with_addresses(
+    let error = function.call_with_addresses(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
         (list as *const PrismList).cast(),
         (constraints as *const ConstraintsMirror).cast(),
     );
-    result
+    (result, error)
 }
 
 /// Calls the app's element measurer with its scope, a built-in layout element, the measurable of
@@ -198,16 +200,16 @@ pub unsafe fn call_element_measurer(
     element: &ElementMirror,
     measurable: &MeasurableMirror,
     constraints: &ConstraintsMirror,
-) -> MeasureResultMirror {
+) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
-    function.call_with_four_addresses(
+    let error = function.call_with_four_addresses(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
         (element as *const ElementMirror).cast(),
         (measurable as *const MeasurableMirror).cast(),
         (constraints as *const ConstraintsMirror).cast(),
     );
-    result
+    (result, error)
 }
 
 /// Calls a `Modifier.layout` step with its scope, the measurable of the rest of the chain and
@@ -222,15 +224,15 @@ pub unsafe fn call_layout_modifier(
     scope: &MeasureScopeMirror,
     measurable: &MeasurableMirror,
     constraints: &ConstraintsMirror,
-) -> MeasureResultMirror {
+) -> (MeasureResultMirror, ErrorWord) {
     let mut result = MeasureResultMirror::default();
-    function.call_with_addresses(
+    let error = function.call_with_addresses(
         (&mut result as *mut MeasureResultMirror).cast(),
         (scope as *const MeasureScopeMirror).cast(),
         (measurable as *const MeasurableMirror).cast(),
         (constraints as *const ConstraintsMirror).cast(),
     );
-    result
+    (result, error)
 }
 
 /// Whether a handler may be given to a second node, by a duplicate of its environment: its

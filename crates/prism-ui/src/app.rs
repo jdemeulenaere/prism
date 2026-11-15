@@ -592,7 +592,9 @@ impl App {
         };
         // SAFETY: the entry is live and its kind was checked when its node was given it; no
         // pass or release runs before the call returns.
-        runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
+        let error = runtime::run_handler(self.composition, || unsafe { action.perform(&function) });
+        // SAFETY: the handler returned the word, which is null or a live error.
+        unsafe { prism_runtime::errors::fatal_if_error(error) };
     }
 
     /// Rebuilds the display list when it is stale, or always when `force` is set.

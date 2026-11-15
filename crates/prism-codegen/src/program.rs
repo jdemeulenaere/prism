@@ -90,20 +90,21 @@ impl Program {
         arguments: Vec<String>,
         check_allocations: bool,
     ) -> Result<i32, BackendError> {
-        self.start(main, arguments, check_allocations, |_| {})?
+        self.start(main, arguments, check_allocations, |_, _| {})?
             .join()
     }
 
     /// Starts the program from `main` as [`Program::run`] does, without waiting for it:
     /// `on_return` is called on the program's thread with the exit status once `main` returned
-    /// and the run finished. Under watch mode a runtime error parks the thread instead
+    /// and the run finished, and whether `main` returned an error, which was reported (D11 of
+    /// `error-returns`). Under watch mode a fatal runtime error parks the thread instead
     /// (`prism_runtime::set_watch_mode`), and `on_return` is never called.
     pub fn start(
         &self,
         main: &DeclarationPath,
         arguments: Vec<String>,
         check_allocations: bool,
-        on_return: impl FnOnce(i32) + Send + 'static,
+        on_return: impl FnOnce(i32, bool) + Send + 'static,
     ) -> Result<RunningProgram, BackendError> {
         let symbol = function_symbol(main);
         let address = self
@@ -133,19 +134,37 @@ impl Program {
                 let top = std::hint::black_box(std::ptr::addr_of!(top)) as usize;
                 prism_runtime::set_stack_limit(top, PROGRAM_STACK_SIZE);
                 // SAFETY: `address` is the compiled `main`, whose signature `find_main` checked:
-                // no parameters, no result, the host's C calling convention.
-                let main: extern "C" fn() = unsafe { std::mem::transmute(address) };
-                main();
+                // no parameters, no result but the error word, the host's C calling
+                // convention.
+                let main: extern "C" fn() -> u64 = unsafe { std::mem::transmute(address) };
+                let error = prism_runtime::errors::ErrorWord::from_register(main());
+                // The program's entry is a boundary: an error that reached it is reported as
+                // the run's end, its frames having released what they held, and the run ends
+                // as one whose `main` returned, with status 101 unless the allocation check
+                // fails (D11 of `error-returns`).
+                let raised = error.is_error();
+                if raised {
+                    // SAFETY: `main` returned the word of a live error object.
+                    unsafe {
+                        prism_runtime::errors::report_uncaught(
+                            error,
+                            prism_runtime::errors::Boundary::Entry,
+                        )
+                    };
+                }
                 // The run ends with the limit still in force: the glue that drops the
                 // top-level values and traces the leaked objects raises "stack overflow" like
                 // any other, but no reload is applied to a run that is over.
                 prism_runtime::end_interrupts();
-                let status = prism_runtime::finish();
+                let status = match prism_runtime::finish() {
+                    0 if raised => prism_runtime::PANIC_EXIT_STATUS,
+                    status => status,
+                };
                 prism_runtime::clear_stack_limit();
                 // The thread of the next run may start before this one has ended: the place
                 // of the program thread is free from here.
                 prism_runtime::pool::leave_program_thread();
-                on_return(status);
+                on_return(status, raised);
                 status
             })
             .map_err(|error| BackendError::new(format!("starting the program: {}", error)))?;

@@ -8,6 +8,7 @@ pub mod dump;
 pub mod entry;
 mod equality;
 pub mod error;
+mod errors;
 pub mod externals;
 pub mod glue;
 pub mod instances;

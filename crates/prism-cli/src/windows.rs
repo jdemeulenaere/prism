@@ -30,7 +30,7 @@ pub fn run_with_windows(
         }
     };
     prism_ui::configure(prism_ui::HostConfiguration::Window(windows.factory()));
-    let running = match start_run(&compiled, options, move |_| windows.program_ended()) {
+    let running = match start_run(&compiled, options, move |_, _| windows.program_ended()) {
         Ok(running) => running,
         Err(err) => {
             eprint!("{}", err.render());

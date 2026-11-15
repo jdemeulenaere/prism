@@ -131,24 +131,28 @@ unsafe extern "C" fn inline_words_equal(a: *const u8, b: *const u8) -> u8 {
     (a == b) as u8
 }
 
-unsafe extern "C" fn call_unit(environment: *mut u8) {
-    ((*(environment as *const UnitEnvironment)).body)()
+unsafe extern "C" fn call_unit(environment: *mut u8) -> u64 {
+    ((*(environment as *const UnitEnvironment)).body)();
+    0
 }
 
-unsafe extern "C" fn call_bool(environment: *mut u8, value: u8) {
-    ((*(environment as *const BoolEnvironment)).body)(value != 0)
+unsafe extern "C" fn call_bool(environment: *mut u8, value: u8) -> u64 {
+    ((*(environment as *const BoolEnvironment)).body)(value != 0);
+    0
 }
 
 /// Takes the string the caller moved in, as closure code owns its parameters, and drops it.
-unsafe extern "C" fn call_text(environment: *mut u8, value: *mut PrismString) {
+unsafe extern "C" fn call_text(environment: *mut u8, value: *mut PrismString) -> u64 {
     let mut value = std::ptr::read(value);
     ((*(environment as *const TextEnvironment)).body)(value.as_str());
     prism_runtime::prism_rt_string_drop(&mut value);
+    0
 }
 
-unsafe extern "C" fn call_inline(environment: *mut u8) {
+unsafe extern "C" fn call_inline(environment: *mut u8) -> u64 {
     INLINE_CALLS.with(|calls| calls.set(calls.get() + 1));
     INLINE_LAST.with(|last| last.set(environment as usize as u64));
+    0
 }
 
 unsafe extern "C" fn drop_unit(environment: *mut u8) {
@@ -220,10 +224,11 @@ static PAIR_DESCRIPTOR: Descriptor = Descriptor {
     duplicate_environment: Some(duplicate_pair),
 };
 
-unsafe extern "C" fn call_pair(environment: *mut u8) {
+unsafe extern "C" fn call_pair(environment: *mut u8) -> u64 {
     let [a, b] = *(environment as *const [u64; 2]);
     INLINE_CALLS.with(|calls| calls.set(calls.get() + 1));
     INLINE_LAST.with(|last| last.set(a + b));
+    0
 }
 
 unsafe extern "C" fn pairs_equal(a: *const u8, b: *const u8) -> u8 {
@@ -646,12 +651,13 @@ unsafe extern "C" fn probe_policy_code(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
     let body = PROBE
         .with(|probe| probe.borrow().clone())
         .expect("a probe policy's body");
     write_result(result, scope, body(scope, measurables, c));
+    0
 }
 
 /// A policy that measures every child under its constraints but places only the first, at the
@@ -681,7 +687,7 @@ pub type PolicyCode = unsafe extern "C" fn(
     *const MeasureScopeMirror,
     *const PrismList,
     *const ConstraintsMirror,
-);
+) -> u64;
 
 fn capture_free(
     slot: &'static AtomicUsize,
@@ -760,9 +766,10 @@ unsafe extern "C" fn column_policy(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
     write_result(result, scope, measure_line(scope, measurables, c, true));
+    0
 }
 
 unsafe extern "C" fn row_policy(
@@ -771,9 +778,10 @@ unsafe extern "C" fn row_policy(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
     write_result(result, scope, measure_line(scope, measurables, c, false));
+    0
 }
 
 unsafe extern "C" fn box_policy(
@@ -782,9 +790,10 @@ unsafe extern "C" fn box_policy(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let (scope, measurables, c) = policy_arguments(scope, list, constraints);
     write_result(result, scope, measure_box(scope, measurables, c));
+    0
 }
 
 unsafe extern "C" fn spacer_policy(
@@ -793,12 +802,13 @@ unsafe extern "C" fn spacer_policy(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let (scope, _, c) = policy_arguments(scope, list, constraints);
     let size = c.constrain(Size::ZERO);
     or_raise(layout::begin_placement(scope, size.width, size.height));
     or_raise(layout::end_placement(scope));
     write_result(result, scope, size);
+    0
 }
 
 unsafe extern "C" fn counting_policy_code(
@@ -807,9 +817,10 @@ unsafe extern "C" fn counting_policy_code(
     scope: *const MeasureScopeMirror,
     list: *const PrismList,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     POLICY_CALLS.with(|calls| calls.set(calls.get() + 1));
-    column_policy(result, environment, scope, list, constraints)
+    column_policy(result, environment, scope, list, constraints);
+    0
 }
 
 /// The constraints of one axis pair, main axis first, for rows (horizontal) and columns.
@@ -1062,7 +1073,7 @@ unsafe extern "C" fn element_step(
     element: *const ElementMirror,
     measurable: *const MeasurableMirror,
     constraints: *const ConstraintsMirror,
-) {
+) -> u64 {
     let scope = Position::of_words((*scope).node, (*scope).element);
     let rest = Position::of_words((*measurable).node, (*measurable).element);
     let c: Constraints = (*constraints).into();
@@ -1127,6 +1138,7 @@ unsafe extern "C" fn element_step(
     };
     or_raise(layout::layout_rest(scope, size.width, size.height, x, y));
     write_result(result, scope, size);
+    0
 }
 
 /// Creates a text node in the thread's tree and never places or releases it.

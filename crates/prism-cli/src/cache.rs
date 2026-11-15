@@ -578,7 +578,7 @@ pub fn compiler_identity() -> Option<ContentHash> {
     *IDENTITY.get_or_init(|| {
         let executable = std::env::current_exe().ok()?;
         Some(identity_of(
-            env!("CARGO_PKG_VERSION"),
+            &compiler_version(),
             &ContentHash::of(&fs::read(executable).ok()?),
         ))
     })
@@ -593,8 +593,19 @@ pub fn compiler_identity_in(directory: &Path) -> Option<ContentHash> {
     *IDENTITY.get_or_init(|| {
         let executable = std::env::current_exe().ok()?;
         let hash = executable_hash(directory, &executable, std::time::SystemTime::now())?;
-        Some(identity_of(env!("CARGO_PKG_VERSION"), &hash))
+        Some(identity_of(&compiler_version(), &hash))
     })
+}
+
+/// The compiler's version as its identity takes it: the package's, with the error-return
+/// switch while the convention is behind it, so that check entries and records made with and
+/// without the switch never mix (D18 of `error-returns`).
+fn compiler_version() -> String {
+    let mut version = env!("CARGO_PKG_VERSION").to_string();
+    if prism_runtime::errors::enabled() {
+        version.push_str("+error-returns");
+    }
+    version
 }
 
 /// How long after its last change an executable's hash is first recorded: a file changed this

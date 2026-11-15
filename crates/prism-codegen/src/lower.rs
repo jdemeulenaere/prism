@@ -194,6 +194,11 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
     framed: HashSet<LocalId>,
+    /// Whether functions return an error word (D2 of `error-returns`).
+    error_returns: bool,
+    /// The cold block that ends the program with an error that reached a call without an error
+    /// block, created on first use.
+    unhandled_error: Option<Block>,
 }
 
 /// How many words [`BodyLowering::fail_if`] carries to a cold block.
@@ -230,6 +235,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             failure_words: None,
             replaced: HashSet::new(),
             framed: HashSet::new(),
+            error_returns: crate::errors::enabled(),
+            unhandled_error: None,
         };
         lowering.framed = lowering.framed_closures();
         lowering.lower_body()?;
@@ -385,7 +392,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.lower_block(next, &self.body.blocks[next])?;
             }
         }
-        Ok(())
+        self.finish_error_blocks()
     }
 
     /// Ends the current block by going to `target`: a jump, or nothing when `target` is
@@ -1975,6 +1982,52 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(())
     }
 
+    // Errors.
+
+    /// Continues in a new block when the error word `word` a call returned is zero, and
+    /// otherwise at the call's error block `error` in a cold path (D9 of `error-returns`).
+    fn branch_on_error(
+        &mut self,
+        word: Value,
+        error: Option<prism_mir::BlockId>,
+    ) -> Result<(), BackendError> {
+        let target = match error {
+            Some(_) | None => self.unhandled_error()?,
+        };
+        let resume = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(word, target, &[ir::BlockArg::Value(word)], resume, &[]);
+        self.builder.switch_to_block(resume);
+        Ok(())
+    }
+
+    /// The cold block, taking the error word as its parameter, that ends the program with an
+    /// error no error block handles: a call in a body without error edges. It is filled once
+    /// the body is lowered ([`Self::finish_error_blocks`]).
+    fn unhandled_error(&mut self) -> Result<Block, BackendError> {
+        if let Some(block) = self.unhandled_error {
+            return Ok(block);
+        }
+        let block = self.builder.create_block();
+        self.builder.set_cold_block(block);
+        self.builder
+            .append_block_param(block, crate::errors::ERROR_WORD);
+        self.unhandled_error = Some(block);
+        Ok(block)
+    }
+
+    /// Fills the blocks of the error paths that were branched to.
+    fn finish_error_blocks(&mut self) -> Result<(), BackendError> {
+        if let Some(block) = self.unhandled_error {
+            self.builder.switch_to_block(block);
+            let word = self.builder.block_params(block)[0];
+            self.call_runtime(crate::errors::FATAL, &[word])?;
+            self.builder.ins().trap(UNREACHABLE);
+        }
+        Ok(())
+    }
+
     // Calls.
 
     /// Loads the address in the slot of `symbol`.
@@ -1999,9 +2052,19 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         let target = self.slot_target(&accessor_symbol(path))?;
         let mut accessor = ir::Signature::new(self.context.call_conv);
         accessor.returns.push(ir::AbiParam::new(pointer));
+        if self.error_returns {
+            accessor
+                .returns
+                .push(ir::AbiParam::new(crate::errors::ERROR_WORD));
+        }
         let signature = self.builder.import_signature(accessor);
         let call = self.builder.ins().call_indirect(signature, target, &[]);
         let address = self.builder.inst_results(call)[0];
+        // The initializer's error, which the reader raises (D16 of `error-returns`).
+        if self.error_returns {
+            let word = self.builder.inst_results(call)[1];
+            self.branch_on_error(word, None)?;
+        }
         // The accessor gives 0 for a read during the value's own initialization and 1 for a
         // read after the allocation check dropped it (D13 of `drop-and-clone-hooks`): the fast
         // path tests the address once. The cold path tells them apart from the address carried
@@ -2148,7 +2211,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 };
                 let signature = self.builder.import_signature(signature);
                 let call = self.builder.ins().call_indirect(signature, target, &values);
-                if let Some(result) = self.builder.inst_results(call).first().copied() {
+                let mut results = self.builder.inst_results(call).to_vec();
+                // The error word comes last and is tested before the result is read (D9 of
+                // `error-returns`).
+                if self.error_returns {
+                    let word = results.pop().expect("the error word");
+                    self.branch_on_error(word, None)?;
+                }
+                if let Some(result) = results.first().copied() {
                     self.write_place(destination, Lowered::Scalar(result), false)?;
                 }
                 if let Some(temporary) = result_temporary {
@@ -3090,15 +3160,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             )?,
             TerminatorKind::Return => {
                 // A result in memory is already in the caller's memory.
-                match self.representation(self.body.return_type()) {
-                    Some(Representation::Scalar(_)) => {
-                        let value = self.read_place(&Place::return_place())?.scalar()?;
-                        self.builder.ins().return_(&[value]);
-                    }
-                    _ => {
-                        self.builder.ins().return_(&[]);
-                    }
+                let mut values = Vec::new();
+                if let Some(Representation::Scalar(_)) =
+                    self.representation(self.body.return_type())
+                {
+                    values.push(self.read_place(&Place::return_place())?.scalar()?);
                 }
+                // No error (D2 of `error-returns`).
+                if self.error_returns {
+                    values.push(self.builder.ins().iconst(crate::errors::ERROR_WORD, 0));
+                }
+                self.builder.ins().return_(&values);
             }
             TerminatorKind::Unreachable => self.panic(PanicKind::Unreachable, "", span)?,
             TerminatorKind::Remembered {

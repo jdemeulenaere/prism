@@ -73,14 +73,16 @@ fn child(k: Composer, index: u64) {
     k.end_restart_group(restart).unwrap();
 }
 
-unsafe extern "C" fn child_code(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn child_code(environment: *mut u8, composer: u64) -> u64 {
     child(Composer(composer), inline_word(environment));
+    0
 }
 
-unsafe extern "C" fn root_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn root_code(_: *mut u8, composer: u64) -> u64 {
     for index in 0..CHILDREN {
         child(Composer(composer), index);
     }
+    0
 }
 
 #[test]
@@ -125,14 +127,16 @@ fn reader(k: Composer, index: u64) {
     k.end_restart_group(restart).unwrap();
 }
 
-unsafe extern "C" fn reader_code(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn reader_code(environment: *mut u8, composer: u64) -> u64 {
     reader(Composer(composer), inline_word(environment));
+    0
 }
 
-unsafe extern "C" fn readers_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn readers_code(_: *mut u8, composer: u64) -> u64 {
     for index in 0..CHILDREN {
         reader(Composer(composer), index);
     }
+    0
 }
 
 /// compose: "Steady-state reads allocate nothing": 1,000 restart scopes that each read one
@@ -181,17 +185,21 @@ fn holder(k: Composer, index: u64) {
     k.end_restart_group(restart).unwrap();
 }
 
-unsafe extern "C" fn holder_code(environment: *mut u8, composer: u64) {
+unsafe extern "C" fn holder_code(environment: *mut u8, composer: u64) -> u64 {
     holder(Composer(composer), inline_word(environment));
+    0
 }
 
-unsafe extern "C" fn holders_code(_: *mut u8, composer: u64) {
+unsafe extern "C" fn holders_code(_: *mut u8, composer: u64) -> u64 {
     for index in 0..CHILDREN {
         holder(Composer(composer), index);
     }
+    0
 }
 
-unsafe extern "C" fn pair_code(_: *mut u8, _: u64) {}
+unsafe extern "C" fn pair_code(_: *mut u8, _: u64) -> u64 {
+    0
+}
 
 /// compose: "Rebuilding equal closures allocates nothing" (D4 and D12 of
 /// `composable-arguments-outlive`): 1,000 restart groups each keep and register a closure

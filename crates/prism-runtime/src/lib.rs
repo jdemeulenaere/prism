@@ -32,6 +32,7 @@ mod access;
 mod allocation;
 pub mod allocation_counter;
 mod double;
+pub mod errors;
 mod function_value;
 mod functions;
 mod list;

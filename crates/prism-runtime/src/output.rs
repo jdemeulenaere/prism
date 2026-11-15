@@ -99,11 +99,14 @@ pub fn start(arguments: Vec<String>, check_allocations: bool) {
     start_tracking(check_allocations);
     crate::access::clear_accesses();
     crate::object::clear_destruction();
+    crate::errors::reset_reports();
 }
 
 /// Ends a run whose `main` returned: flushes the output and gives the exit status, `0`, or,
 /// when the allocation check finds allocations still live once the top-level values are
-/// released, reports them on stderr and gives [`ALLOCATION_CHECK_EXIT_STATUS`].
+/// released, reports them on stderr and gives [`ALLOCATION_CHECK_EXIT_STATUS`]. A run that
+/// reported an uncaught error where the program went on gives [`crate::PANIC_EXIT_STATUS`]
+/// when the check passes (D11 of `error-returns`).
 pub fn finish() -> i32 {
     flush();
     // Dropping the top-level values under the check runs their hooks, which may print (D13 of
@@ -111,6 +114,7 @@ pub fn finish() -> i32 {
     let report = finish_tracking();
     flush();
     match report {
+        None if crate::errors::reported_uncaught() => crate::PANIC_EXIT_STATUS,
         None => 0,
         Some(report) => {
             let mut stderr = std::io::stderr().lock();

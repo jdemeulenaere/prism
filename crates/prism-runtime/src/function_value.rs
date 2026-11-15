@@ -12,9 +12,14 @@
 //! a keepable closure whose environment is allocated, or null. Closure code takes
 //! `(result?, environment, parameters...)` with the host's C calling convention.
 //!
+//! Closure code returns the error word after its result (D2 of `error-returns`): since every
+//! value called from here has its result in memory or none, the word is the code's one return
+//! value, which each call gives as an [`ErrorWord`].
+//!
 //! Calls load the code from the slot each time, so a slot repointed by a hot reload is followed
 //! by every value built before it. Nothing here keeps a code address.
 
+use crate::errors::ErrorWord;
 use crate::string::PrismString;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -90,10 +95,10 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `(Int) -> Unit`.
-    pub unsafe fn call_with_word(&self, word: u64) {
+    pub unsafe fn call_with_word(&self, word: u64) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8, u64) = std::mem::transmute(code);
-        code(self.environment, word)
+        let code: unsafe extern "C" fn(*mut u8, u64) -> u64 = std::mem::transmute(code);
+        ErrorWord::from_register(code(self.environment, word))
     }
 
     /// Calls the value as a composable `compose () -> Unit` function, with the composer word
@@ -104,10 +109,10 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `compose () -> Unit`.
-    pub unsafe fn call_composable(&self, composer: u64, changed: u64) {
+    pub unsafe fn call_composable(&self, composer: u64, changed: u64) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8, u64, u64) = std::mem::transmute(code);
-        code(self.environment, composer, changed)
+        let code: unsafe extern "C" fn(*mut u8, u64, u64) -> u64 = std::mem::transmute(code);
+        ErrorWord::from_register(code(self.environment, composer, changed))
     }
 
     /// Calls the value as a `() -> Unit` function.
@@ -115,10 +120,10 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `() -> Unit`.
-    pub unsafe fn call(&self) {
+    pub unsafe fn call(&self) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8) = std::mem::transmute(code);
-        code(self.environment)
+        let code: unsafe extern "C" fn(*mut u8) -> u64 = std::mem::transmute(code);
+        ErrorWord::from_register(code(self.environment))
     }
 
     /// Calls the value as a `(Bool) -> Unit` function with `value`, passed as one byte, 0 or 1,
@@ -127,10 +132,10 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `(Bool) -> Unit`.
-    pub unsafe fn call_with_bool(&self, value: bool) {
+    pub unsafe fn call_with_bool(&self, value: bool) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8, u8) = std::mem::transmute(code);
-        code(self.environment, value as u8)
+        let code: unsafe extern "C" fn(*mut u8, u8) -> u64 = std::mem::transmute(code);
+        ErrorWord::from_register(code(self.environment, value as u8))
     }
 
     /// Calls the value as a `(String) -> Unit` function with `value`, which the callee owns
@@ -140,11 +145,12 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `(String) -> Unit`.
-    pub unsafe fn call_with_string(&self, value: PrismString) {
+    pub unsafe fn call_with_string(&self, value: PrismString) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8, *mut PrismString) = std::mem::transmute(code);
+        let code: unsafe extern "C" fn(*mut u8, *mut PrismString) -> u64 =
+            std::mem::transmute(code);
         let mut value = std::mem::ManuallyDrop::new(value);
-        code(self.environment, &mut *value)
+        ErrorWord::from_register(code(self.environment, &mut *value))
     }
 
     /// Calls the value as a function of three parameters held in memory whose result is held
@@ -164,11 +170,11 @@ impl FunctionValue {
         first: *const u8,
         second: *const u8,
         third: *const u8,
-    ) {
+    ) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        let code: unsafe extern "C" fn(*mut u8, *mut u8, *const u8, *const u8, *const u8) =
+        let code: unsafe extern "C" fn(*mut u8, *mut u8, *const u8, *const u8, *const u8) -> u64 =
             std::mem::transmute(code);
-        code(result, self.environment, first, second, third)
+        ErrorWord::from_register(code(result, self.environment, first, second, third))
     }
 
     /// [`FunctionValue::call_with_addresses`] with four parameters, as the element measurer
@@ -185,7 +191,7 @@ impl FunctionValue {
         second: *const u8,
         third: *const u8,
         fourth: *const u8,
-    ) {
+    ) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
         let code: unsafe extern "C" fn(
             *mut u8,
@@ -194,8 +200,8 @@ impl FunctionValue {
             *const u8,
             *const u8,
             *const u8,
-        ) = std::mem::transmute(code);
-        code(result, self.environment, first, second, third, fourth)
+        ) -> u64 = std::mem::transmute(code);
+        ErrorWord::from_register(code(result, self.environment, first, second, third, fourth))
     }
 
     /// Calls the value as a `() -> Unit` function: [`FunctionValue::call`].
@@ -203,7 +209,7 @@ impl FunctionValue {
     /// # Safety
     ///
     /// The value must be a live function value of type `() -> Unit`.
-    pub unsafe fn call_unit(&self) {
+    pub unsafe fn call_unit(&self) -> ErrorWord {
         self.call()
     }
 
@@ -283,12 +289,14 @@ mod tests {
         static DROPS: Cell<u32> = const { Cell::new(0) };
     }
 
-    unsafe extern "C" fn first(environment: *mut u8, word: u64) {
+    unsafe extern "C" fn first(environment: *mut u8, word: u64) -> u64 {
         SEEN.with(|seen| seen.set(environment as u64 + word));
+        0
     }
 
-    unsafe extern "C" fn second(_: *mut u8, word: u64) {
+    unsafe extern "C" fn second(_: *mut u8, word: u64) -> u64 {
         SEEN.with(|seen| seen.set(word * 100));
+        0
     }
 
     unsafe extern "C" fn count_drop(_: *mut u8) {
@@ -303,7 +311,7 @@ mod tests {
             descriptor: &descriptor,
             environment: std::ptr::without_provenance_mut(5),
         };
-        unsafe { value.call_with_word(2) };
+        assert!(unsafe { value.call_with_word(2) }.is_none());
         assert_eq!(
             SEEN.with(Cell::get),
             7,
@@ -311,7 +319,7 @@ mod tests {
         );
         // A repointed slot is followed by the value built before.
         slot.store(second as *const () as usize, Ordering::Release);
-        unsafe { value.call_with_word(3) };
+        assert!(unsafe { value.call_with_word(3) }.is_none());
         assert_eq!(SEEN.with(Cell::get), 300);
         assert_eq!(unsafe { value.slot() }, &slot as *const AtomicUsize);
     }
@@ -358,13 +366,15 @@ mod tests {
         static STRING: Cell<usize> = const { Cell::new(0) };
     }
 
-    unsafe extern "C" fn take_bool(environment: *mut u8, value: u8) {
+    unsafe extern "C" fn take_bool(environment: *mut u8, value: u8) -> u64 {
         FLAGS.with(|flags| flags.set(environment as u8 + value));
+        0
     }
 
-    unsafe extern "C" fn take_string(_: *mut u8, value: *mut PrismString) {
+    unsafe extern "C" fn take_string(_: *mut u8, value: *mut PrismString) -> u64 {
         STRING.with(|length| length.set((*value).character_count));
         crate::prism_rt_string_drop(value);
+        0
     }
 
     unsafe extern "C" fn words_equal(a: *const u8, b: *const u8) -> u8 {
@@ -394,7 +404,7 @@ mod tests {
             descriptor: &descriptor,
             environment: std::ptr::without_provenance_mut(10),
         };
-        unsafe { value.call_with_bool(true) };
+        assert!(unsafe { value.call_with_bool(true) }.is_none());
         assert_eq!(FLAGS.with(Cell::get), 11);
         crate::output::start(Vec::new(), true);
         let slot = AtomicUsize::new(take_string as *const () as usize);
@@ -403,7 +413,7 @@ mod tests {
             descriptor: &descriptor,
             environment: std::ptr::null_mut(),
         };
-        unsafe { value.call_with_string(PrismString::owned("abc")) };
+        assert!(unsafe { value.call_with_string(PrismString::owned("abc")) }.is_none());
         assert_eq!(STRING.with(Cell::get), 3);
         assert_eq!(crate::finish(), 0, "the callee freed the string");
     }
