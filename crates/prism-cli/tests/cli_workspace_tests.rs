@@ -1516,3 +1516,69 @@ fun main() {
 
     fs::remove_dir_all(&temp).ok();
 }
+
+/// ownership: "A list of objects is still moved, and named as written". The stages after the
+/// type checker see a class value as the share of its contents; their diagnostics name the
+/// class, and the help for a member that returns a borrow of a property does not speak of a
+/// receiver mode the member never wrote.
+#[test]
+fn test_cli_binary_borrow_errors_name_classes_as_written() {
+    let temp = create_temp_dir("classes_as_written");
+    let declarations = r#"import /prism/collections/list_of
+import /prism/core
+
+class Todo(val id: Int, val title: String)
+
+fun eat(todos: List<Todo?>): Int = todos.size
+"#;
+    let moved = r#"
+fun main() {
+    val todos: List<Todo?> = listOf(Todo(1, "a"))
+    println(eat(todos))
+    println(eat(todos))
+}
+"#;
+    let borrowed = r#"
+class Keeper(val first: Todo) {
+    var onDone: ((Todo) -> Unit)? = null
+
+    fun keep(callback: (Todo) -> Unit) {
+        onDone = callback
+    }
+
+    fun name(): &String = &first.title
+}
+
+fun pick(todo: Todo): &String = &todo.title
+
+fun main() {
+}
+"#;
+    let check = |name: &str, body: &str| {
+        let file = temp.join(name);
+        fs::write(&file, format!("{}{}", declarations, body)).unwrap();
+        let output = prism()
+            .arg("check")
+            .arg(&file)
+            .output()
+            .expect("failed to execute prism CLI");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        assert!(!stderr.contains("Rc<"), "{}", stderr);
+        assert!(!stderr.contains("consuming"), "{}", stderr);
+        stderr
+    };
+    let stderr = check("moved.prism", moved);
+    let note = "   = note: 'todos' has type 'List<Todo?>', which is not 'Copy'\n";
+    assert!(stderr.contains(note), "{}", stderr);
+    let stderr = check("borrowed.prism", borrowed);
+    for expected in [
+        "   = help: take 'todo' as a reference parameter ('&Todo') so that the result can borrow the caller's value\n",
+        "   = help: declare it as 'callback: escaping (Todo) -> Unit' if the function may keep it\n",
+        "   = help: return the value itself instead of a borrow of it: a clone of it, or the object that holds it\n",
+    ] {
+        assert!(stderr.contains(expected), "missing {:?} in\n{}", expected, stderr);
+    }
+
+    fs::remove_dir_all(&temp).ok();
+}

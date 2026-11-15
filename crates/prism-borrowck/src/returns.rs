@@ -456,6 +456,14 @@ impl Returns<'_> {
                 "take the callback as a parameter ('onClick: &() -> Unit') and pass it on, so that the caller makes it"
                     .to_string()
             }
+            // The object of a member or of an extension on a class: the callee is given
+            // another reference to it, which ends with the call (D5 of `classes`).
+            (Borrowed::Parameter(_), _)
+                if declaration.name.as_deref() == Some("this")
+                    && self.file.types.is_object_reference(&declaration.ty) =>
+            {
+                "return the value itself instead of a borrow of it: a clone of it, or the object that holds it".to_string()
+            }
             // A `consuming fun` receiver: a `fun` one is a shared reference, tied by rule 2.
             (Borrowed::Parameter(_), _) if declaration.name.as_deref() == Some("this") => {
                 "declare the method with 'fun' instead of 'consuming fun', so that the receiver is a shared reference".to_string()
@@ -468,7 +476,8 @@ impl Returns<'_> {
                 let parameter = declaration.name.clone().unwrap_or_default();
                 format!(
                     "take '{}' as a reference parameter ('&{}') so that the result can borrow the caller's value",
-                    parameter, declaration.ty
+                    parameter,
+                    self.file.types.written_classes(&declaration.ty)
                 )
             }
             (_, BodyOwner::Value(_)) => {
@@ -537,9 +546,10 @@ impl Returns<'_> {
                     "declare the method with 'fun' instead of 'consuming fun', so that the receiver is a shared reference".to_string()
                 } else {
                     let ty = match &declaration.ty {
-                        Type::Reference { inner, .. } => inner.to_string(),
-                        other => other.to_string(),
+                        Type::Reference { inner, .. } => inner.as_ref(),
+                        other => other,
                     };
+                    let ty = self.file.types.written_classes(ty);
                     format!("declare {} as a reference parameter ('&{}')", quoted, ty)
                 };
                 (

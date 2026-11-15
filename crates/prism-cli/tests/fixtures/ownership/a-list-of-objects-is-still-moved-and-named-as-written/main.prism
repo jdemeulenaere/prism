@@ -1,0 +1,15 @@
+// expect: E5001
+// A list is still a single-owner value, whatever it holds. The note names its type as the
+// program wrote it, `List<Todo>` (pinned by a CLI test).
+import /prism/collections/list_of
+import /prism/core
+
+class Todo(val id: Int)
+
+fun eat(todos: List<Todo>): Int = todos.size
+
+fun main() {
+    val todos = listOf(Todo(1))
+    println(eat(todos))
+    println(eat(todos))
+}

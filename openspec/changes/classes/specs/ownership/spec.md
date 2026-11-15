@@ -20,6 +20,10 @@ A consuming position ("Consuming Positions") whose value is a place of class typ
 - **WHEN** `class Todo(val id: Int)`, `struct Row { val todo: Todo }`, `val First: Todo = Todo(1)` and `fun main() { val r = Row(Todo(2)); val xs = listOf(Todo(3)); val a = r.todo; val b = xs[0]; val ref: &Todo = &a; val c: Todo = ref; val d = First; println(a.id + b.id + c.id + d.id) }` run with `--check-allocations`
 - **THEN** stdout is `8`, and the exit status is 0: none of the four is a move out of where the value lives
 
+#### Scenario: A list of objects is still moved, and named as written
+- **WHEN** `class Todo(val id: Int)`, `fun eat(todos: List<Todo>): Int = todos.size` and `fun main() { val todos = listOf(Todo(1)); println(eat(todos)); println(eat(todos)) }` are checked
+- **THEN** the borrow checker emits `E5001` for `todos`, with the note `'todos' has type 'List<Todo>', which is not 'Copy'`: a diagnostic of any stage names a class as the program wrote it, never as the share it is lowered to
+
 #### Scenario: The same uses of a string are still moves
 - **WHEN** `struct Row { val name: String }` and `fun f(r: &Row): String = r.name` and `fun g(s: String): Int { val a = s; return s.length }` are checked
 - **THEN** the type checker emits `E4017` in `f` and the borrow checker `E5001` in `g`, as before

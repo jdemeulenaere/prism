@@ -302,6 +302,55 @@ impl TypeTable {
         std::borrow::Cow::Owned(lowered)
     }
 
+    /// `ty` as the program wrote it: the share of a class's contents is the class again, at
+    /// any depth. The stages after the type checker see a class value as `Rc<Struct { id }>`
+    /// (D2 of `classes`); a diagnostic of theirs prints this type, so that no message shows
+    /// a share the program never wrote.
+    pub fn written_classes(&self, ty: &Type) -> Type {
+        if !self.has_classes() {
+            return ty.clone();
+        }
+        let written = |types: &[Type]| types.iter().map(|ty| self.written_classes(ty)).collect();
+        match ty {
+            Type::Rc(contents) => match contents.as_ref() {
+                Type::Struct { id, arguments } if self.is_class(id) => Type::Class {
+                    id: id.clone(),
+                    arguments: written(arguments),
+                },
+                contents => Type::Rc(Box::new(self.written_classes(contents))),
+            },
+            Type::Reference { mutable, inner } => Type::Reference {
+                mutable: *mutable,
+                inner: Box::new(self.written_classes(inner)),
+            },
+            Type::Nullable(inner) => Type::Nullable(Box::new(self.written_classes(inner))),
+            Type::Heap(inner) => Type::Heap(Box::new(self.written_classes(inner))),
+            Type::List(inner) => Type::List(Box::new(self.written_classes(inner))),
+            Type::Struct { id, arguments } => Type::Struct {
+                id: id.clone(),
+                arguments: written(arguments),
+            },
+            Type::Enum { id, arguments } => Type::Enum {
+                id: id.clone(),
+                arguments: written(arguments),
+            },
+            Type::Fn {
+                is_compose,
+                receiver,
+                params,
+                kinds,
+                ret,
+            } => Type::Fn {
+                is_compose: *is_compose,
+                receiver: *receiver,
+                params: written(params),
+                kinds: kinds.clone(),
+                ret: Box::new(self.written_classes(ret)),
+            },
+            other => other.clone(),
+        }
+    }
+
     /// Records the definition of `id`, unless one is already recorded.
     pub fn insert_definition(&mut self, id: NominalId, definition: TypeDef) {
         if !self.definitions.contains_key(&id) {

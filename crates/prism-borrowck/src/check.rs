@@ -281,7 +281,11 @@ impl Checker<'_> {
                 name
             ));
         }
-        let mut notes = vec![format!("'{}' has type '{}', which is not 'Copy'", name, ty)];
+        let mut notes = vec![format!(
+            "'{}' has type '{}', which is not 'Copy'",
+            name,
+            self.file.types.written_classes(&ty)
+        )];
         // A composable keeps what it is given, so a local given to one is moved into the
         // composition (D4 of `composable-arguments-outlive`).
         if moves.iter().any(|event| self.kept_move(*event)) {

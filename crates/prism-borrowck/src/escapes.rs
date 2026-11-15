@@ -609,7 +609,7 @@ impl Escapes<'_> {
                         (Some(name), LocalKind::Argument) => vec![format!(
                             "declare it as '{}: escaping {}' if the function may keep it",
                             name,
-                            escaping_type(&declaration.ty)
+                            escaping_type(&self.file.types.written_classes(&declaration.ty))
                         )],
                         _ => Vec::new(),
                     };
