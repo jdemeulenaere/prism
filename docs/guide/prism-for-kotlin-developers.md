@@ -2,7 +2,7 @@
 
 > **This guide describes the target language** (the design in [`../design/surface.md`](../design/surface.md), 2026-11-14), not what today's compiler accepts.
 
-Prism is Kotlin's language with Jetpack Compose's toolkit, compiled to native code. Write the Kotlin you would write for Compose Desktop: classes, data classes, sealed interfaces, generics, null safety and smart casts, lambdas, extensions, delegates (`by remember { mutableStateOf(0) }`), exceptions, coroutines and flows. Compose's functions have the same names, parameters and defaults, and the same imports (`androidx.compose.…`, `androidx.lifecycle.…`, `kotlinx.coroutines.…`).
+Prism is Kotlin's language with Jetpack Compose's toolkit, compiled to native code. Write the Kotlin you would write for Compose Desktop: classes, data classes, sealed interfaces, generics, null safety and smart casts, lambdas, extensions, delegates (`by remember { mutableStateOf(0) }`), exceptions, coroutines and flows. Compose's functions have the same names, parameters and defaults. What differs is how a file names what it uses: a Prism file imports files, by path (below).
 
 This page lists only what differs.
 
@@ -11,6 +11,19 @@ This page lists only what differs.
 - Source files end in `.prism`; a `.kt` file that follows this page is accepted too. There is no Gradle and no build file.
 - A file's folder must match its package: `package app.ui` lives in `…/app/ui/`. The folder that contains `app` is the project; nothing marks it.
 - `prism run app/Main.prism` runs that file's `main`. `prism check <path>` reports errors. `prism fmt <path>` formats in Kotlin's style and keeps your line breaks.
+- A file imports the files it uses, one line each: a library file by its path (`import /prism/compose/material3/button`), a file of the project by its path from the project folder (`import /app/ui/theme`), a file of the same folder by its name (`import model`). The library's files are named after Compose's own source files, one component each. A file sees nothing it does not import: not another file of its folder, and not `println` (`import /prism/core`). Only the built-in types and their members need no import (`Int`, `String`, `List`, `xs.size`). When a name is missing, the error gives the import line to add, and `prism fmt` keeps the lines sorted. There is no `import a.b.C`, no `*` and no `as`.
+
+```kotlin
+import /prism/compose/layout/column
+import /prism/compose/layout/padding
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/dp
+import /prism/compose/ui/modifier
+import model
+```
 
 ```kotlin
 fun main() = application {

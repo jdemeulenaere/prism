@@ -39,7 +39,7 @@ One commit: the library's flag day.
 
 ## 5. Documents and final checks
 
-- [ ] 5.1 With small targeted edits: `AGENTS.md` §2 invariants 1 to 3 and the `package-resolution`, `type-system`, `compilation-and-abi`, `standard-library`, `hot-reload`, `build-cache` lines of §3, and the Compose principle of §5 (modules as directories of `/prism/compose`); the same invariants in `openspec/config.yaml`'s `context`; the import section of `docs/guide/prism-for-kotlin-developers.md`; `README.md`'s examples; `ROADMAP.md` (the lines of `packages-and-imports` that no longer apply, and this change's follow-ups).
+- [x] 5.1 With small targeted edits: `AGENTS.md` §2 invariants 1 to 3 and the `package-resolution`, `type-system`, `compilation-and-abi`, `standard-library`, `hot-reload`, `build-cache` lines of §3, and the Compose principle of §5 (modules as directories of `/prism/compose`); the same invariants in `openspec/config.yaml`'s `context`; the import section of `docs/guide/prism-for-kotlin-developers.md`; `README.md`'s examples; `ROADMAP.md` (the lines of `packages-and-imports` that no longer apply, and this change's follow-ups).
 - [ ] 5.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
 
 ## Workflow follow-up
