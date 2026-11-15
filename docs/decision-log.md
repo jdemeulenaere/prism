@@ -4,6 +4,18 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-016 (2026-11-16): No unit compiles in another file's class layout; a layout change restarts a watched program
+
+A class's layout depends on its private properties and on types only its own Phase 2 knows, so it is in no ABI. A file reads a stored property of its own classes at a constant offset, and a property of another file's class at an offset loaded from a 4-byte cell that the linker fills from the layout the class's unit exports (measured: at most 0.4 ns more per read; +0.01 ns in `class_timing`). So a private property is added or changed without rechecking or regenerating any other file, which is what the hermetic-builds invariant asks.
+
+Under `prism run --watch`, an edit that changes a class's layout (a stored property added, removed, reordered, renamed, retyped, or a `val` made a `var`) ends the program and runs `main` again, with a line saying which class changed. Edits to members, accessors, constructors, initializers and bodies keep the program and its state, as before. The layout fingerprint covers names and mutability because the review found two unsound reloads without them (two properties of one type swapped; a `val` made a `var` under code still lending it in place).
+
+This is weaker than what structs do today (only the state that reaches a changed struct is reset), and it touches the hot-reload invariant, so it is said here: the restart is the sound floor, not the target. The target is `class-layout-reloads` in `ROADMAP.md` (contracts finished at link from layout fingerprints, about 500 lines), scheduled when ported apps show how often the restart is hit.
+
+Rejected: accessor calls for every cross-file read (0.75 ns more and two shapes of access); the layout in dependents' code keys (a private edit regenerates every unit that reaches the class); a descriptor check at every property access.
+
+Would reverse it: ahead-of-time builds wanting constant offsets across units of one binary (then the linker patches instructions instead of cells, with the same rule for what a unit may know).
+
 ## D-015 (2026-11-15): A symbol carries its parameter types only when its name is overloaded
 
 With overloading, a function's symbol, its hot-reload slot and a composable's group key are built from its name alone unless the name is overloaded in its file's scope, in which case they include the parameter types. Programs without overloads keep every existing symbol, and a body edit never resets state. The cost is stated: a composable that becomes overloaded resets its state once, and while it is overloaded each edit of its parameter types resets it again. Ahead-of-time builds will make these symbols a link-time interface, which is when this choice becomes hard to change.
