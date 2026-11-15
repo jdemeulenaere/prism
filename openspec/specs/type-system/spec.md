@@ -1712,10 +1712,6 @@ The candidates of a call MUST be the functions of its name that the file declare
 - **WHEN** `a/lib` exports `public fun describe(x: Int?): Int = 1`, and a file importing it declares `fun describe(x: Int?): Int = 2` and `fun f(): Int = describe(1)`
 - **THEN** the call resolves to the file's own function, with no `E4012`
 
-#### Scenario: A declaration reached at two levels is one candidate
-- **WHEN** a file declares `import /prism/core` and `import /prism/collections`, `enum Option<T> { Some(T), None }`, and a `main` that declares `val xs: List<Option<Int>> = listOf(Option.None, Option.Some(1))` and prints `xs.size` and `listOf("a", "bc").map { s -> s.length }.size`
-- **THEN** it prints `2` and `2`: `listOf`, which also reaches the file without that import while default imports exist, is one candidate, so the first argument takes its type from the expected type as for a name declared once
-
 #### Scenario: A local function value hides the overloads
 - **WHEN** `fun twice(x: Int): Int = x * 2` and `fun twice(x: Double): Double = x` are declared and `fun f(twice: (String) -> Int): Int = twice("a")` is checked
 - **THEN** the file typechecks, the call calling the parameter

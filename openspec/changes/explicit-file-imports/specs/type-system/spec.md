@@ -23,6 +23,21 @@ When two imported modules export the same name and a file uses that name as a va
 - **WHEN** a file imports both `a/lib` and `b/lib`, which each export `helper`, declares its own `helper`, and uses it
 - **THEN** the use resolves to the local declaration and no `E4012` is reported
 
+### Requirement: The First Level That Accepts a Call Wins
+The candidates of a call MUST be the functions of its name that the file declares and that the files it imports give it, in two groups: the file's own, then its imports', a file imported under two spellings counting once. The first group holding a candidate that accepts the call's shape and argument types MUST give the call its candidates; the other MUST NOT be consulted. A local of function type MUST hide every function of its name.
+
+#### Scenario: The file's own overload is preferred
+- **WHEN** `a/lib` exports `public fun describe(x: Int?): Int = 1`, and a file importing it declares `fun describe(x: Int?): Int = 2` and `fun f(): Int = describe(1)`
+- **THEN** the call resolves to the file's own function, with no `E4012`
+
+#### Scenario: A file imported under two spellings is one candidate
+- **WHEN** `a/lib.prism` declares `package a`, `public fun helper(x: Int): Int = x + 1`, `public struct P { val x: Int }` and `public fun P.twice(): Int = x * 2`, and `a/main.prism` declares `package a`, `import /a/lib`, `import /prism/core`, `import lib` and a `main` that prints `helper(1)` and `P(2).twice()`
+- **THEN** it prints `2` and `4`, with no `E4012`: the two imports name one file, which the file imports once
+
+#### Scenario: A local function value hides the overloads
+- **WHEN** `fun twice(x: Int): Int = x * 2` and `fun twice(x: Double): Double = x` are declared and `fun f(twice: (String) -> Int): Int = twice("a")` is checked
+- **THEN** the file typechecks, the call calling the parameter
+
 ### Requirement: Members of a Type Require Importing Its Module
 A file MUST be able to receive and pass along a value whose nominal type is defined in a module it does not import directly. Reading or writing that value's fields, matching on its enum variants, constructing it, or naming the type in an annotation MUST be rejected with `E4014`, naming the type, its defining module and the import to add. The type checker MUST read only the ABIs of the file's direct imports. A type the file may not name, a `package` type of another package or an `internal` type of the other root, MUST hide its fields and variants (`E4006`) even when its module is imported.
 

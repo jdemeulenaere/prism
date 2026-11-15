@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Extensions Resolve Through the File and Its Imports
-A call `value.name(...)` MUST resolve to an extension `name` on the value's type after `&`, `&mut` and `Heap<T>` layers, declared in the file or exported by a direct import, a library module's included (`standard-library`, "Library Names Are Imported"). The file's own match MUST shadow imported ones. Several imported matches MUST be `E4012` at use, naming their modules, and none `E4006`. Calling an imported extension MUST NOT need an import of its receiver type's module.
+A call `value.name(...)` MUST resolve to an extension `name` on the value's type after `&`, `&mut` and `Heap<T>` layers, declared in the file or exported by a direct import, a library file's included (`standard-library`, "Library Names Are Imported"): the file's own extensions MUST be tried first, and the imports' only when none of the file's own accepts the call (type-system, "The First Level That Accepts a Call Wins"). Imported matches from several files with equal parameter types MUST be `E4012` at use, naming their modules, and none `E4006`. Calling an imported extension MUST NOT need an import of its receiver type's module.
 
 #### Scenario: Extension declared in another package
 - **WHEN** `models` exports `public struct User { val name: String }`, package `ui` imports `/models` and declares `public fun User.shout(): String`, and `app` imports `/models` and `/ui` and calls `u.shout()` for `u: User`
@@ -43,6 +43,10 @@ A call `value.name(...)` MUST resolve to an extension `name` on the value's type
 - **WHEN** a file declaring `import /prism/collections/any` declares `fun f(xs: &List<Int>): Bool = xs.any { x -> x > 2 }`, and the same declaration is checked in a file without imports
 - **THEN** the first typechecks, the call resolving to the extension `any` of `/prism/collections/any`, and the second is rejected with `E4006` for `any`, with help naming `import /prism/collections/any`
 
+#### Scenario: An imported overload the file's own does not cover
+- **WHEN** `models` exports `public struct User { val name: String }`, `a/lib` imports it and exports `public fun User.tag(n: Int): Int = n`, and a file importing both declares its own `fun User.tag(): Int = 0` and `fun f(u: User): Int = u.tag() + u.tag(2)`
+- **THEN** the file typechecks, the first call resolving to the file's own extension and the second to `a/lib`'s
+
 ### Requirement: Extension Receiver Types Follow Type Annotations
 The receiver type of an extension MUST follow the rules of type annotations (`E4007`, `E4012`, `E4014`).
 
@@ -51,7 +55,7 @@ The receiver type of an extension MUST follow the rules of type annotations (`E4
 - **THEN** the type checker emits `E4014` at the receiver type, naming `import /shop/models`
 
 ### Requirement: Context Extensions Resolve Layer by Layer
-A call MUST resolve in the first layer (the file's own extensions, then the imports') that declares an extension of its receiver and name, by the rule of "Extensions Differing Only by Context", and MUST be rejected with `E4034` when that layer has no match, naming the contexts it declares. Several imports exporting a matching extension of one receiver, name and context MUST be `E4012`.
+At each layer (the file's own extensions, then the imports') that declares an extension of the call's receiver and name, the context MUST be chosen by the rule of "Extensions Differing Only by Context", and the first layer that has no extension for the call's context MUST be `E4034`, naming the contexts it declares. Several imports giving a matching extension of equal parameter types MUST be `E4012`.
 
 #### Scenario: The file's own extension shadows an imported context extension
 - **WHEN** `layout/scope.prism` exports `public struct Modifier : Copy { val fraction: Double }`, `public struct RowScope : Copy {}`, `public fun row(f: RowScope.() -> Unit): Unit { f(RowScope()) }` and `context(scope: RowScope) public fun Modifier.weight(w: Double): Modifier = Modifier(w)`, and a file importing `/layout/scope` declares `fun Modifier.weight(w: Double): Bool = true` and `fun f() { row { val b: Bool = Modifier(0.0).weight(1.0) } }`

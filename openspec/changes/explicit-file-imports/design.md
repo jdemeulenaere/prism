@@ -225,6 +225,12 @@ What the implementation decided beyond the decisions above, group by group.
 - *Tests of the library's ABI read a directory's files together* (`abis_of` of `library_tests.rs`): "the public declarations of `/prism/compose/runtime`" is the union of nine files, still 30 declarations.
 - *`/prism/collections/list` appears in the help of `import /prism/collections`*, as the file of that directory it is. Importing a member file is allowed and changes nothing for a workspace file.
 
+**After group 3: `overloads` was archived on `main`.**
+
+- *Its requirements are in the main specs in the words of packages*, since `main` still had them: three requirements this change modifies gained text or a scenario ("Extensions Resolve Through the File and Its Imports", "Context Extensions Resolve Layer by Layer", "Ambiguous Imported Names Rejected at Use"), and "The First Level That Accepts a Call Wins" is new. The deltas now restate each with the rule of files and every scenario `overloads` added: a call's candidates are in two groups, the file's own and its imports'. The archived packet is left as `main` has it; the edits group 2 made to the packet while it was open are dropped with it.
+- *One more scenario leaves the main specs in place* (D11): "A declaration reached at two levels is one candidate" could only be stated with default imports. What remains true of "a declaration that reaches the file twice counting once" is a file imported under two spellings (`import /a/lib` and `import lib`), which the resolver makes one import: the scenario "A file imported under two spellings is one candidate" pins it with a function and an extension.
+- *Its later fixtures are converted like the rest*: nine imported a former library module; none depended on a package's files seeing each other.
+
 ## Risks / Trade-offs
 
 - [Import lists are long in UI files] → D7; the guide shows a screen's imports, and the help of an unresolved name gives the line to add.

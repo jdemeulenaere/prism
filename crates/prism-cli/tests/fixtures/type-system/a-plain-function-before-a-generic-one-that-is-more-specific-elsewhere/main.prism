@@ -1,7 +1,7 @@
 // expect: ok
 // run: 0
 import /prism/core
-import /prism/collections
+import /prism/collections/list_of
 struct Box<T> { val v: T }
 fun <T> deep(a: Box<List<T>>, n: Int): Int = 1
 fun deep(a: Box<List<Int>>, n: Int?): Int = 2

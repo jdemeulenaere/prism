@@ -1,4 +1,5 @@
-import /prism/compose/runtime
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/remember
 import /prism/core
 
 compose fun Counter(step: Int) {
