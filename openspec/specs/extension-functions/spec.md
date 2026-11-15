@@ -164,17 +164,6 @@ The receiver type of an extension MUST follow the rules of type annotations (`E4
 - **WHEN** `struct User { val name: String }` and `fun User.greet(): Int = 1` are declared and `fun f(u: User?): Int { if (u == null) return 0; return u.greet() }` and `fun g(u: User?): Int = if (u != null) u.greet() else 0` are checked
 - **THEN** both typecheck, the receiver being lent to `greet` as a `User`
 
-### Requirement: Only the Innermost Receiver Is Implicit
-Bare names MUST resolve through the innermost `this` only: inside a lambda with a receiver, the receivers of enclosing extensions and lambdas MUST NOT be consulted for fields or extensions, and a name found only on one of them MUST be rejected with `E4001`, with help naming that outer receiver and suggesting a binding of it before the lambda.
-
-#### Scenario: An outer receiver's field is hidden
-- **WHEN** `struct User { val name: String }`, `struct Scope : Copy {}`, `fun column(f: Scope.() -> Unit) { f(Scope()) }` and `fun show(s: &String) {}` are declared, and `fun User.card() { column { show(name) } }` and `fun User.card2() { val user = this; column { show(user.name) } }` are checked
-- **THEN** the type checker emits `E4001` at `name` in `card`, with help saying that `name` is a field of the outer receiver `User` and suggesting `val user = this` before the lambda, and accepts `card2`
-
-#### Scenario: Nested scopes see their own extensions only
-- **WHEN** `struct RowScope : Copy {}`, `struct BoxScope : Copy {}`, `fun row(f: RowScope.() -> Unit) { f(RowScope()) }`, `fun box(f: BoxScope.() -> Unit) { f(BoxScope()) }`, `fun RowScope.spacer() {}` and `fun BoxScope.overlay() {}` are declared, and `fun f() { row { spacer(); box { overlay() } } }` and `fun g() { row { box { spacer() } } }` are checked
-- **THEN** the type checker accepts `f` and emits `E4001` at `spacer` in `g`, with help naming the outer receiver `RowScope`
-
 ### Requirement: Context Parameters
 A function declared with a context parameter `context(name: T)` MUST be callable only where the call's context has a candidate of type `T`, and MUST receive that candidate, borrowed shared, as its context. Inside the function's body and defaults, `name` MUST be a `val` of type `&T`, and MUST NOT be an implicit receiver: bare names do not resolve through it.
 
@@ -405,3 +394,47 @@ A setter's body MUST be checked as the body of an extension function with a shar
 #### Scenario: A setter edit reaches the next assignment
 - **WHEN** `struct Counter { var n: Int }`, `var Counter.count: Int get() = n set(value) { n = value }` and `fun main() { val c = Counter(0); var i = 0; while (i < 4) { c.count = i; println(c.n); i += 1 } }` run under the script `after line 2: edit main.prism main.prism.v2`, where `main.prism.v2` declares the setter `set(value) { n = value * 10 }` and the same `main`
 - **THEN** stdout holds `0`, `1`, `20` and `30`, and the exit status is 0: a setter is a function with a slot, swapped at its next call
+
+### Requirement: Every Enclosing Receiver Is Implicit
+A bare name that is not a local or a parameter MUST resolve through each enclosing receiver in turn, innermost first: the receivers of the lambdas with a receiver, the extension or the class member around the name. The first receiver at which the name resolves MUST be used, and only then top-level declarations and imports. `this` alone MUST stay the innermost receiver.
+
+#### Scenario: An outer receiver's field and extension
+- **WHEN** `struct User { val name: String }`, `struct Scope : Copy {}`, `fun column(f: Scope.() -> Unit) { f(Scope()) }`, `fun show(s: &String) {}` and `fun User.greet(): Int = 1` are declared, and `fun User.card(): Int { var n = 0; column { show(name); n = greet() }; return n }` is checked
+- **THEN** the file typechecks: `name` is `this.name` and `greet()` is `this.greet()` of the extension's receiver, which the lambda captures
+
+#### Scenario: Nested scopes see the outer scopes' extensions
+- **WHEN** `struct RowScope : Copy {}`, `struct BoxScope : Copy {}`, `fun row(f: RowScope.() -> Unit) { f(RowScope()) }`, `fun box(f: BoxScope.() -> Unit) { f(BoxScope()) }`, `fun RowScope.spacer(): Int = 1`, `fun RowScope.gap(): Int = 3` and `fun BoxScope.spacer(): Int = 2` are declared and `fun main() { row { box { println(spacer()); println(gap()) }; println(spacer()) } }` runs with `--check-allocations`
+- **THEN** stdout is `2`, `3` and `1`, one per line: the innermost receiver that has the name wins, and a name only the outer one has is found there
+
+#### Scenario: A class member's properties inside a lambda with a receiver
+- **WHEN** `struct Scope : Copy {}`, `fun column(f: Scope.() -> Unit) { f(Scope()) }` and `class Screen(val title: Int) { var shown: Int = 0; fun show() { column { shown = title + 1 } } }` are declared and `fun main() { val s = Screen(4); s.show(); println(s.shown) }` runs with `--check-allocations`
+- **THEN** stdout is `5`, and the exit status is 0
+
+### Requirement: Receivers Are Tried Members First, at a Bounded Cost
+At each enclosing receiver, a visible member, field or member property of its type MUST be tried before an extension on its type. An outer receiver that a lambda uses this way MUST be a capture of that lambda, by the rules for captures. Resolving a bare name MUST cost at most one member lookup and one extension lookup per enclosing receiver.
+
+#### Scenario: Deep nesting resolves in linear time
+- **WHEN** the `compile_timing` shape `nested-receivers` is compiled at depths 16, 32, 64 and 128
+- **THEN** no stage of at least 5 ms grows on average faster than x2.5 per doubling of the depth
+
+### Requirement: Class Members Take Precedence Over Extensions
+A call `value.name(...)` or a read `value.name` on a value of class type MUST resolve to a member of the class visible at the use; failing that to a member of `Any`; failing that to a receiver function value named `name`; and only then to an extension. An extension declared in the class's own file with the name of a member visible there MUST be rejected with `E4010`. A member that is not visible MUST NOT take part.
+
+#### Scenario: A member wins over an imported extension
+- **WHEN** `lib/todo.prism` declares `public class Todo(val id: Int) { fun label(): Int = id }`, and a file importing it declares `fun Todo.label(): Int = 0` and `fun main() { println(Todo(7).label()) }`, and runs with `--check-allocations`
+- **THEN** stdout is `7`: the call is the member, and the extension of another file is accepted and never chosen for a class value
+
+#### Scenario: An extension named like a member of its own file
+- **WHEN** a file declares `class Todo(val id: Int) { fun label(): Int = id }` and `fun Todo.label(): Int = 0`
+- **THEN** the type checker emits `E4010` for the extension, saying that the member always takes precedence
+
+### Requirement: Extensions on a Class Type Receive the Object
+An extension function or property whose receiver type is a class MUST receive the object: in its body `this` MUST be a value of the class type, another reference to the object the call was made on. The receiver modes `mut` and `consuming` MUST be rejected on such an extension with `E4044`.
+
+#### Scenario: An extension stores its receiver
+- **WHEN** `class Todo(val id: Int)`, `class Box { var kept: Todo? = null }` and `fun Todo.keepIn(box: Box): Todo { box.kept = this; return this }` are declared and `fun main() { val t = Todo(1); val b = Box(); println(t.keepIn(b) == t); println(b.kept == t) }` runs with `--check-allocations`
+- **THEN** stdout is `true` and `true`, one per line, and the exit status is 0
+
+#### Scenario: A receiver mode on a class extension
+- **WHEN** `class Todo(val id: Int)` and `mut fun Todo.reset() { }` are checked
+- **THEN** the type checker emits `E4044`, saying that every reference to an object can change it and that no receiver mode applies

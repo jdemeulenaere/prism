@@ -557,7 +557,7 @@ Follow-ups of `hoisted-state`:
 
 Follow-ups of `struct-field-defaults`:
 - [ ] Defaults on enum payloads (non-goal of the change; Kotlin's positional payloads have none either).
-- [ ] `init` blocks, secondary constructors and computed (getter) fields (non-goals of the change).
+- [x] `init` blocks and computed (getter) properties: done in `classes`, for classes. Secondary constructors are its group 9 (below).
 - [ ] Defaults reading later fields, `this` or other defaults out of order (non-goal of the change).
 - [ ] Recompiling only the importers that construct a struct without a field whose default changed, rather than every importer, shared with parameter defaults (D4).
 - [ ] A `return` in a default value (of a parameter or a field) returns from its generator, so `fun f(x: Int = return 5)` gives `x` the value 5; Kotlin rejects `return` there (found in the review of the change; inherited from parameter defaults).
@@ -609,20 +609,24 @@ Follow-ups of `library-state`:
 - [ ] `val c = build(s.value, tick)` with `fun build(v: &T, ...): Composition` is `E5006`: an argument's access ends with its statement even when the binding it initializes holds a keeper that borrows it; keep such accesses for the binding's block, as a returned reference's are (found in the review of `library-state`).
 
 Follow-ups of `examples-with-model-objects`:
-- [ ] Model objects closer to Kotlin's classes, for the user (D6): field types inferred from their defaults (`val count = mutableStateOf(0)` is `E2001`), methods declared in the struct body (`fun inc()` there is `E2001`); delegated properties are the C3 item above. `++` and `--` are done in `kotlin-spellings`.
+- [x] Model objects closer to Kotlin's classes, for the user (D6): done in `classes` (properties typed by their initializers, member functions in the class body); delegated properties are the C3 item above. `++` and `--` are done in `kotlin-spellings`. The example apps keep their struct models until stage 4 ports them.
 - [ ] New example apps (non-goal of the change).
 
 Follow-ups of `classes` (packet 8 of [`docs/design/surface.md`](docs/design/surface.md) §8; its design names what each needs):
-- [ ] Secondary constructors and overloaded member functions (its task group 9): a class's constructors and members as candidates of `overloads`' resolution, delegation with `: this(...)`, the initialization pass over constructor bodies. Until then a secondary constructor is `E4044` and two member functions of one name are `E4010`.
+- [ ] `class-constructors-and-overloads` (task group 9 of `classes`, the one group it did not apply): secondary constructors and overloaded member functions. The parser, the formatter and the ABI entry have them; the checker reports `E4044` and `E4010`. It needs, of `checker/overloads.rs`: a class's constructors as one candidate set under the class's name (each secondary constructor a function symbol with its `Signature`, listed by `candidates` for `Source::Name`, as a struct's constructor is through `constructor_signature`); the member functions of one name as a set, in a layer of `choose_extension` before the extensions'; `this(...)` resolved among the class's own constructors, with `E4044` for a missing delegation and a cycle. Then bodies in Kotlin's order (the delegate, then the body; initializers before each constructor that does not delegate in a class without a primary one), the initialization pass over constructor bodies, symbols with parameter types (`symbols.rs`), and the three scenarios the archive took out of the delta (`openspec/changes/archive/2026-11-15-classes/design.md`, "What group 9 needs").
 - [ ] `generic-classes`: type parameters on classes, compiled once over words.
 - [ ] `shared-function-values`: environments as objects, so that a function value in a property is traced (a callback stored in the object it captures is listed as leaked, without the cycle line) and a share of one has a word form.
 - [ ] `class-layout-reloads`: a reload that changes a class's layout resets only the state that reaches the class, instead of running `main` again (D20): contracts finished at link from the layout fingerprints.
 - [ ] Composables keeping parameters of class type by value (stage 4): such a composable is not skippable today; one taking `&C` skips when given the same object.
 - [ ] The name of a `val` or `var` constructor parameter as the parameter again in initializers and `init` blocks (stage 3, once a second reference to a string costs a count); it denotes the property today.
-- [ ] `E4043`'s help quoting the declaration with its inferred type, from the summary of the defining file's check.
+- [x] `E4043`'s help quoting the declaration with its inferred type: done at the review, from a check of the declaring file made when the error is reported.
 - [ ] Operator members whose convention lends its receiver (`get`, `set`, `contains`, `compareTo`, `iterator`) and `override` of `toString`, `hashCode` and `equals`, with `interfaces-and-inheritance`.
 - [ ] The artifact-level tests of its tasks 7.3, 10.3, 10.4 and 12.2 (`lowering_tests.rs`: a dependent's artifact unchanged by a private property, one artifact linked against two layouts, the descriptor and the symbols of a class), which executable fixtures and `cache_tests.rs` cover from outside today.
-- [ ] `class_timing` and the frame comparison of the todo screen with a class model on an idle machine: its figures were taken under load.
+- [ ] `class_timing`, the frame comparison of the todo screen with a class model, and `compile_timing`'s `class-members` shape on an idle machine: the review retook them under load (load averages 6 to 32) and they agree with the apply's; `class-members` reads x4.5 to x4.8 per x4 in the MIR stage between 256 and 4,096 members against its bound of x4.6, and x4.19 beyond, its cost per member being flat from 4,096 on.
+- [ ] A `val` or `var` constructor parameter of function type without `escaping` (`class Row(val onClick: () -> Unit)` is `E5007` today): a property parameter is always stored. With `shared-function-values`, which removes the word.
+- [ ] An owning closure that borrows a class value held in a struct field as a place (`Button({ peek(row.item) })` for `peek(c: &C)`) takes the whole struct, so a later use of `row` is `E5001` on the struct; it should share the object, as for a path that goes through it. Ends when structs are data classes (stage 3).
+- [ ] `fun Model.name()` beside a property `name` of its file's class is `E4010`; Kotlin accepts an extension function named like a property.
+- [ ] `the_same_clicks_run_the_same_instructions` (`run_cli_tests.rs`, of `frame-measurement`) failed once in about twenty runs of the suite under load (345,564 against 338,152 instructions for one script): its tolerance or its script on a loaded machine.
 
 Follow-ups of `overloads`:
 - [ ] Members and secondary constructors as candidates, before extensions, with `classes` (packet 8), which also replaces the name test of `implicit_this_callee` by Kotlin's rule for implicit receivers.

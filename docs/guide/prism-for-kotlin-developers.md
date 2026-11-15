@@ -78,7 +78,7 @@ All your code runs on the UI thread. `Dispatchers.Default`, `IO` and `Main` are 
 ## 5. Classes
 
 - **A class is Kotlin's.** `class Todo(val id: Int, var title: String, done: Boolean = false) { ... }` with properties, initializers, `init` blocks, member functions, getters and setters, `private set`, nested classes. An object is shared by every variable, property, list and lambda that holds it, and `==` on two objects is identity until `equals` can be overridden.
-- **Write the type of a member another file uses.** `val items = mutableStateListOf<Todo>()` is fine inside its file; another file reading `model.items` asks for `val items: SnapshotStateList<Todo> = ...`. A literal's type counts as written (`var count = 0`).
+- **Write the type of a member another file uses.** `val items = mutableStateListOf<Todo>()` is fine inside its file; another file reading `model.items` asks for `val items: SnapshotStateList<Todo> = ...`, and the error quotes that line. A literal's type counts as written (`var count = 0`).
 - **Strings and lists in an object, until they are objects themselves.** Read them in place (`todo.title.length`, `for (x in model.items)`, `println(todo.title)`); to take one out, write `.clone()` (`val t = todo.title.clone()`), and declare a list that changes as a `var` property. The compiler says so where it matters.
 - **Not yet.** Secondary constructors, two member functions of one name, supertypes, `override`, `by`, `data class`, `enum class`, `object`, generic classes.
 - **Sealed types.** Declare the subclasses in the same file as the sealed class or interface.

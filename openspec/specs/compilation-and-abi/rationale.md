@@ -122,3 +122,9 @@ Decisions from `explicit-file-imports` (D-013 of `docs/decision-log.md`, the use
 Decisions from `overloads` (packet 6 of `docs/design/surface.md`, D-007 of `docs/decision-log.md`: Kotlin's overloading by parameter types; decided while proposing, implementing and reviewing the change, 2026-11-14 and 15):
 
 - **No flag says "overloaded"** (D12): an exported function is already recorded with its name, receiver, context and parameters; the hash orders the functions of one name by their parameter types, so reordering them changes nothing, and an importer computes whether a path carries its parameter types from the exported functions of the name. A private overload is not in the ABI and changes no exported symbol.
+
+Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of stage 2 of `docs/design/memory-model.md`, D-004 and D-007 of `docs/decision-log.md`; decided while proposing, implementing and reviewing the change, 2026-11-15):
+
+- **The ABI entry of a class is its header and the signatures of what is not private** (D17): no private member, no initializer, no body, and not the order or types of stored properties, which are found by name. Adding a private property or reordering members rechecks no other file.
+- **A member without a written type is listed by name** (D14): it takes part in resolving names in other files and its inferred type is in no hash. The line to write is found by checking the declaring file when `E4043` is reported, not kept in a summary (review).
+- **Object layout is in no dependent's code** (D18): see `code-generation`.

@@ -53,3 +53,8 @@ Decisions from `overloads` (packet 6 of `docs/design/surface.md`, D-007 of `docs
 
 - **Extensions keep their key and overload within it** (D1, D9): receiver type constructor, name and context, then parameter types. The receiver's first layer with an extension of the name gives the candidates and the context is chosen before the overloads, since neither uses an argument; `receiver_matches` is part of a candidate's shape. `Box<Int>.size()` beside `<T> Box<T>.size()` stays one declaration until `generics-surface`.
 - **A file's own extension no longer hides an imported one its arguments do not fit** (D8): the first level with a candidate that accepts the call wins, as for functions.
+
+Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of stage 2 of `docs/design/memory-model.md`, D-004 and D-007 of `docs/decision-log.md`; decided while proposing, implementing and reviewing the change, 2026-11-15):
+
+- **Every enclosing receiver is implicit, innermost first** (D10), replacing "Only the Innermost Receiver Is Implicit": a class member used inside a lambda with a receiver is the common case the old rule rejected. `@DslMarker` comes with the scope interfaces of packet 9.
+- **An extension on a class receives the object** (D5) and takes no receiver mode: every reference to an object can change it. It is written outside the class and sees no private member (review).

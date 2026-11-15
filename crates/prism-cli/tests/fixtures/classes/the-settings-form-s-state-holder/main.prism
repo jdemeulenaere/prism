@@ -1,8 +1,7 @@
 // expect: ok
 // run: 0
 // The state holder of `docs/design/studies/user-code-samples/settings.kt`. What still
-// differs from the Kotlin text is listed in `openspec/changes/classes/design.md`, "Gate 1
-// evidence".
+// differs from the Kotlin text is listed in `openspec/specs/classes/rationale.md`, "Gate 1".
 import /prism/compose/runtime/state
 import /prism/core
 
