@@ -8,10 +8,12 @@
 //! - **A box, a checked unbox and the release**: `word_boxes.prism` converts a `Double`, casts
 //!   it back and releases its box 10 million times, against `word_boxes_baseline.prism`.
 //!   Target: at most 2.4 ns, 1.5 times the 1.6 ns of a box there.
-//! - Reported without a target, each against `word_loop_baseline.prism`: a word cloned and
-//!   dropped, holding an immediate and holding a box; `==` on two words; `is`.
+//! - Reported without a target: `word_int_tags.prism`, an `Int` tagged and untagged, which
+//!   allocates nothing since `numeric-tower`, against `word_int_tags_baseline.prism`; and each
+//!   against `word_loop_baseline.prism`: a word cloned and dropped, holding an immediate and
+//!   holding a box; `==` on two words; `is`.
 //!
-//! The functions of the two first programs are called, not expanded, so that Cranelift
+//! The functions of the tag programs are called, not expanded, so that Cranelift
 //! cannot fold a tag into its untag; the baselines make the same calls.
 //!
 //! It is ignored by default, since a debug build or a busy machine says nothing about the
@@ -136,6 +138,14 @@ fn word_coercions_meet_their_targets() {
     println!(
         "  a box, a checked unbox and the release: {:.2} ns (best runs {:.2} ns; target {:.1} ns)",
         boxed, boxed_best, BOX_TARGET
+    );
+
+    // An `Int` is an immediate (D9 of `numeric-tower`): no allocation, a tag's cost.
+    let ints = measure(root, &["word_int_tags", "word_int_tags_baseline"], TAGS);
+    let (int_tag, int_tag_best) = cost(ints[0], ints[1], TAGS);
+    println!(
+        "  an Int tagged, untagged and dropped: {:.2} ns (best runs {:.2} ns), allocating nothing",
+        int_tag, int_tag_best
     );
 
     let others = measure(

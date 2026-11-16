@@ -256,6 +256,18 @@ Recorded with groups 3 and 4, which landed as one commit: the rank table of D5 i
 - **Size limits** are `MAXIMUM_LENGTH`, the largest `Int`, in `prism-runtime`'s `list.rs`, decided by `grown_capacity` and `concatenation_fits`, which the scenarios' Rust tests call, since raising "out of memory" ends the process.
 - **Recount.** 7 overflow fixtures moved to stdout (no `stderr.snap`); 15 sources with a literal over 32 bits rewritten (`recursive-calls` and the million adds to `Long`, one companion-value fixture's `Color.argb` to `Long`); 7 `layout.snap`, 3 `stdout.snap` and 2 `stderr.snap` (allocation sizes of `Int` contents) re-blessed, and no `mir.snap` or `typed-tree.snap`; about fifty Rust test assertions of widths updated (`lowering_tests.rs`, `run_cli_tests.rs`, the layout, representation, externals, word, object and modifier tests). One scenario changed for a reason other than the width: "Entries of closures" captures two `Long`s, since two `Int`s now fit an inline environment, which has no duplicate entry.
 
+### D20. As measured
+
+Release builds on 2026-11-16, before at `304e0ea9` (the commit before the flag day, built in a worktree of its own) and after at the flag day's successors. The machine was never idle: other agents' builds kept six processes at about 65% of a core each, so absolute figures are high and noisy, and before and after were measured back to back under the same load.
+
+- **Compile time at 4,096** (ms, before → after): `many-statements` lower 2.4 → 1.6, clif 8.8 → 3.0; `range-loops` lower 86.8 → 67.8, clif 205.5 → 76.0. The overflow checks were most of the generated code of an arithmetic body; nothing else moved beyond noise. `range-loops`' borrow stage grows ×5.1 per ×4 before as after, which main already has.
+- **The three new shapes** under `PRISM_ASSERT_TIMING=1` pass: no stage of `number-literals` or `literal-chains` grows past ×4.6 per ×4; `mixed-arithmetic`'s growth is ×4.1 (borrow, 1,024) and ×5.2 (mir, 4,096) at its worst step, within the average the assertion holds. At 4,096, `number-literals` checks in 2.7 ms and `literal-chains` in 0.7 ms, so D3's rule 4 stays linear.
+- **`list_timing`** (a million adds): median 10.2 → 8.1 ms (target 20 ms). The benchmarks whose sums pass 2^31 (`list_adds`, the three borrow benchmarks) accumulate in a `Long`.
+- **`run_timing`**: total to `main` cold 13.3 → 12.8 ms (target 15 ms), warm 2.68 → 2.68 ms.
+- **`app_frame_timing`**: instructions per frame fell or held in every session (counter click 74,619 → 69,543, toggle 3,819,061 → 3,808,894, typing 6,615,525 → 6,604,623, resize 17,624,248 → 17,528,395; the empty frames 9,832 and 1,491,955 → 1,491,955 within a hundred); allocations unchanged. The records were re-recorded in their own commit, which lists every figure.
+- **`word_timing`**: a new pair, `word_int_tags` against its baseline, tags an `Int` into an `Any` and back 100 million times: 0.10 ns a round (best runs 0.03 ns) and no allocation, where a `Long`, or the 64-bit `Int` before, takes a box, as a `Double` does (2.37 ns in the same run).
+- **Layout**: a `Todo` of the example app is 56 bytes before and after (its `id: Int` now at 48 in 4 bytes, the rest padding to the alignment of its `String`); a `TodoList` 48.
+
 ## Risks / Trade-offs
 
 - [A program that relied on 64 bits now wraps silently] → the fixtures that print a value over 2^31 are listed (20 `stdout.snap` files, 9 expected to change), `recursive-calls` (20 factorial) and the million-adds sum move to `Long`, and group 6 reads every blessed diff. Benchmarks under `tests/benchmarks/` whose sums pass 2^31 get `Long` accumulators.

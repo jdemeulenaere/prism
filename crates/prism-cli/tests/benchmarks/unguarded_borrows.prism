@@ -21,7 +21,7 @@ fun sum(b: &Bag): Int {
 
 fun main() {
     val bag = Bag(build())
-    var total = 0
+    var total = 0L
     for (pass in 0..<10000) { total += sum(bag) }
     println(total)
 }

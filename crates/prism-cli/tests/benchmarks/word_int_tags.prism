@@ -1,0 +1,18 @@
+import /prism/core
+
+// An `Int` converted to an `Any` and cast back, 100 million times: a 32-bit `Int` is the narrow
+// immediate of id 5 (D9 of `numeric-tower`), so this is one tag, one checked untag and a drop
+// that holds no object, and nothing is allocated. The two functions are called, not expanded,
+// as in word_tags.prism; the baseline makes the same calls on `Int`s.
+fun tag(n: Int): Any = n
+
+fun untag(a: &Any): Int = a as Int
+
+fun main() {
+    var total = 0
+    for (i in 0..<100000000) {
+        val a = tag(i)
+        if (untag(a) == i) total += 1
+    }
+    println(total)
+}

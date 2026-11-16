@@ -545,13 +545,13 @@ impl TypeChecker {
                         return Err(format!("takes a '{}', which is never 'null'", ty));
                     }
                 }
-                _ if super::numbers::is_integer_literal_expression(&arg.value) => {
-                    if !literal_fits(&arg.value, ty) {
-                        return Err(format!(
-                            "takes a '{}', which this integer literal is not",
-                            ty
-                        ));
-                    }
+                _ if super::numbers::is_integer_literal_expression(&arg.value)
+                    && !literal_fits(&arg.value, ty) =>
+                {
+                    return Err(format!(
+                        "takes a '{}', which this integer literal is not",
+                        ty
+                    ));
                 }
                 _ => {}
             }

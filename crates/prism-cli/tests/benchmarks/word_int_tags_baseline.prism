@@ -1,0 +1,15 @@
+import /prism/core
+
+// The baseline of word_int_tags.prism: the same loop and the same calls, on `Int`s.
+fun tag(n: Int): Int = n
+
+fun untag(a: &Int): Int = a
+
+fun main() {
+    var total = 0
+    for (i in 0..<100000000) {
+        val a = tag(i)
+        if (untag(a) == i) total += 1
+    }
+    println(total)
+}

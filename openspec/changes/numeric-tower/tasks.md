@@ -52,13 +52,13 @@ One commit. Before it, list what will be blessed: `git ls-files 'crates/prism-cl
 
 ## 7. Timing (D15)
 
-- [ ] 7.1 Add the shapes `number-literals`, `mixed-arithmetic` and `literal-chains` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first); record their growth in `design.md`.
-- [ ] 7.2 Record in `design.md`, before (at the commit before group 6) and after: the `lower` and `clif` times of `many-statements` and `range-loops` at 4,096, `list_timing`, `run_timing` and `app_frame_timing` (`PRISM_ASSERT_TIMING=1`), and the size of a `Todo` of the example app from `prism dump-layout examples/apps/todo/model.prism`. If a frame or startup figure is worse, measure again, then report it rather than tune it away.
+- [x] 7.1 Add the shapes `number-literals`, `mixed-arithmetic` and `literal-chains` to `crates/prism-cli/tests/compile_timing.rs` and run `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` on an idle machine (`top -l 1 -o cpu | head -15` first); record their growth in `design.md`.
+- [x] 7.2 Record in `design.md`, before (at the commit before group 6) and after: the `lower` and `clif` times of `many-statements` and `range-loops` at 4,096, `list_timing`, `run_timing` and `app_frame_timing` (`PRISM_ASSERT_TIMING=1`), and the size of a `Todo` of the example app from `prism dump-layout examples/apps/todo/model.prism`. If a frame or startup figure is worse, measure again, then report it rather than tune it away.
 
 ## 8. Documents and final checks
 
-- [ ] 8.1 Edit `openspec/specs/diagnostics/spec.md` in place: the rows of `E2001` (literal suffixes, the largest literal is a `Long`'s) and `E4002` (a number of another type, with help naming the conversion; mixed operands are no longer an example). Update the `type-system`, `execution`, `syntax`, `standard-library` and `code-generation` lines of `AGENTS.md` §3 with small targeted edits, and the numbers row of `docs/design/surface.md` §8's table as landed. Add to `ROADMAP.md`, one line each: companion constants (`Int.MAX_VALUE`) with packet 8; `LongRange` and `CharRange` with `stdlib-core`; the toolkit's `Float` parameters with `toolkit-as-compose`; the `infix` modifier's check with packet 13.
-- [ ] 8.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
+- [x] 8.1 Edit `openspec/specs/diagnostics/spec.md` in place: the rows of `E2001` (literal suffixes, the largest literal is a `Long`'s) and `E4002` (a number of another type, with help naming the conversion; mixed operands are no longer an example). Update the `type-system`, `execution`, `syntax`, `standard-library` and `code-generation` lines of `AGENTS.md` §3 with small targeted edits, and the numbers row of `docs/design/surface.md` §8's table as landed. Add to `ROADMAP.md`, one line each: companion constants (`Int.MAX_VALUE`) with packet 8; `LongRange` and `CharRange` with `stdlib-core`; the toolkit's `Float` parameters with `toolkit-as-compose`; the `infix` modifier's check with packet 13.
+- [x] 8.2 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `bash .github/scripts/check-examples.sh`, and read the `test result:` lines.
 
 ## Workflow follow-up
 
