@@ -27,7 +27,7 @@ The formatter comes before resolution because every fixture that parses is forma
 
 - [x] 5.1 Add the grouped form, in a clause each, to `docs/guide/prism-for-kotlin-developers.md` and to `AGENTS.md` section 2's summary of the zero-marker invariant; verify the guide's import example still checks.
 - [x] 5.2 After rebasing on `main`, rewrite as groups the imports of `examples/` and `library/` where a file imports three or more files of one directory, in one commit, with `prism fmt`; verify `prism fmt --check examples/ library/`, `prism check` on every example, the UI entries headless with `--check-allocations`, `the_shipped_library_is_the_library`, and record the import lines of the counter, the todo screen and the tour before and after.
-- [ ] 5.3 Measure the todo app's cold start (`cold_start_timing`) and run the whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1`; verify no shape over its bound in instructions, and the cold start not above the measured 197.4 M before the change by more than noise.
+- [x] 5.3 Measure the todo app's cold start (`cold_start_timing`) and run the whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1`; verify no shape over its bound in instructions, and the cold start not above the measured 197.4 M before the change by more than noise.
 
 ## Workflow follow-up
 

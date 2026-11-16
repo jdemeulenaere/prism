@@ -76,3 +76,11 @@ A group where a file imports three or more files of one directory, in `examples/
 ## Migration Plan
 
 Five task groups, each committed green: the parser and tree; resolution and error places; the formatter; measurements and the cache scenario; then the documents and the conversion of the examples and the library, as one commit after a rebase.
+
+## Measured
+
+On the owner's machine, release builds, `main` before the change against its head (instructions, which load does not move):
+
+- `many-imports` resolve / check / cached check at 4,096 files: 2,627 / 5,860 / 5,230 M before, 2,627 / 5,862 / 5,228 M after; `small-files` at 4,096: 2,422 / 4,596 / 4,908 M before, 2,414 / 4,590 / 4,904 M after. The new shape `grouped-imports` (the same lines as one group): 2,632 / 5,872 / 5,230 M, linear (x4.07, x4.01, x4.11 per x4).
+- Cold start of the todo app to `main`: 195.5 M instructions before and after the conversion of the examples and the library (the precompiled library serves library files without parsing them).
+- The whole `compile_timing` suite with `PRISM_ASSERT_TIMING=1`: no shape over its bound in instructions. Three are over their bound in time (`word-coercions` mir x4.6, `generic-overrides` type and mir x4.6), at the same figures on `main` before the change, on a machine 12 to 25 % busy: not this change's.
