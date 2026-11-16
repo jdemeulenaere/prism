@@ -87,6 +87,27 @@ pub(super) struct CaptureRecord {
     pub(super) mode: CaptureMode,
 }
 
+/// Rewrites, in the code of `members` (not in the object expressions and classes they hold),
+/// each use of one of `names` that nothing there binds as `this.<name>`: what makes a
+/// constructor parameter that is also an open property read as the property in the class's
+/// initializers, as Kotlin resolves it (D14 of `interfaces-and-inheritance`).
+pub(super) fn read_as_properties(members: &mut [ClassMember], names: &[String]) {
+    let mut visit = |name: &mut String, span: Span, _: bool| {
+        names
+            .contains(name)
+            .then(|| member_access(Expr::new(ExprKind::This, span), name, span))
+    };
+    let mut walk = FreeNames {
+        scopes: vec![Vec::new()],
+        in_supertype_arguments: false,
+        visit: &mut visit,
+        superclasses: Vec::new(),
+        own_code_only: true,
+        object_depth: 0,
+    };
+    walk.members(members);
+}
+
 /// The walk over an object expression's members: every name they use and do not bind, given to
 /// `visit` with whether it is read in the supertype's arguments, which may rename it or give
 /// the expression that replaces it.
@@ -96,6 +117,11 @@ struct FreeNames<'v> {
     visit: &'v mut dyn FnMut(&mut String, Span, bool) -> Option<Expr>,
     /// The superclass of each object expression walked, as written.
     superclasses: Vec<prism_ast::Type>,
+    /// Whether names are visited only in the walked members' own code, not in the object
+    /// expressions and nested classes they hold, whose `this` is another object.
+    own_code_only: bool,
+    /// How many object expressions the walk is in.
+    object_depth: usize,
 }
 
 impl FreeNames<'_> {
@@ -128,12 +154,14 @@ impl FreeNames<'_> {
         // A nested object expression is code of the enclosing one: its supertype's arguments
         // and members both run where it is made, in a member of the enclosing object (or in
         // its supertype's arguments), so they keep the flag of where they are written.
+        self.object_depth += 1;
         for supertype in &mut object.supertypes {
             for argument in supertype.arguments.iter_mut().flatten() {
                 self.expression(&mut argument.value);
             }
         }
         self.members(&mut object.members);
+        self.object_depth -= 1;
     }
 
     /// Every declaration of a file.
@@ -218,7 +246,10 @@ impl FreeNames<'_> {
                     }
                 }),
                 // Rejected in an object's body; walked for the object expressions of a file.
-                ClassMember::Class(class) => self.members(&mut class.members),
+                ClassMember::Class(class) if !self.own_code_only => {
+                    self.members(&mut class.members)
+                }
+                ClassMember::Class(_) => {}
             }
         }
     }
@@ -344,7 +375,7 @@ impl FreeNames<'_> {
             | ExprKind::Break
             | ExprKind::Continue => {}
             ExprKind::Ident(name) => {
-                if !self.is_bound(name) {
+                if !self.is_bound(name) && !(self.own_code_only && self.object_depth > 0) {
                     let in_supertype_arguments = self.in_supertype_arguments;
                     if let Some(replacement) = (self.visit)(name, span, in_supertype_arguments) {
                         *expression = replacement;
@@ -538,6 +569,8 @@ impl TypeChecker {
             in_supertype_arguments: false,
             visit: &mut ignore,
             superclasses: Vec::new(),
+            own_code_only: false,
+            object_depth: 0,
         };
         walk.declarations(&mut declarations);
         for written in walk.superclasses {
@@ -709,6 +742,8 @@ impl TypeChecker {
                 in_supertype_arguments: true,
                 visit: &mut visit,
                 superclasses: Vec::new(),
+                own_code_only: false,
+                object_depth: 0,
             };
             for supertype in &mut supertypes {
                 for argument in supertype.arguments.iter_mut().flatten() {

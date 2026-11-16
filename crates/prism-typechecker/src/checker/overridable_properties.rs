@@ -133,6 +133,17 @@ fn rewrite_class(class: &mut ClassDecl) {
         }
     }
     if !moved.is_empty() {
+        // In Kotlin the name of a constructor property reads the property in the class's
+        // initializers and `init` blocks, which a subclass may override; the parameter is
+        // left to the supertype's arguments and the parameters' defaults.
+        let names: Vec<String> = moved
+            .iter()
+            .filter_map(|member| match member {
+                ClassMember::Property(property) => Some(property.name.clone()),
+                _ => None,
+            })
+            .collect();
+        super::object_expressions::read_as_properties(&mut class.members, &names);
         moved.append(&mut class.members);
         class.members = moved;
     }
