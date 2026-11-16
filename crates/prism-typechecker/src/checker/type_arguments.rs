@@ -201,6 +201,8 @@ struct Declared<'a> {
     written: &'a prism_ast::types::Type,
     member: bool,
     position: Option<Position>,
+    /// A `vararg` parameter, whose value is a list of the written type.
+    vararg: bool,
 }
 
 fn is_private(visibility: Option<prism_ast::Visibility>) -> bool {
@@ -245,6 +247,7 @@ impl TypeChecker {
                     written: &parameter.param.ty,
                     member: true,
                     position,
+                    vararg: parameter.param.is_vararg,
                 });
             }
         }
@@ -256,6 +259,7 @@ impl TypeChecker {
                             written,
                             member: true,
                             position: property(decl.is_var, is_private(decl.visibility)),
+                            vararg: false,
                         });
                     }
                 }
@@ -267,11 +271,13 @@ impl TypeChecker {
                         written: &param.ty,
                         member: true,
                         position: checked.then_some(Position::In),
+                        vararg: param.is_vararg,
                     }));
                     declared.extend(member.function.return_type.iter().map(|written| Declared {
                         written,
                         member: true,
                         position: checked.then_some(Position::Out),
+                        vararg: false,
                     }));
                 }
                 _ => {}
@@ -282,12 +288,14 @@ impl TypeChecker {
                 written: &supertype.ty,
                 member: false,
                 position: Some(Position::Out),
+                vararg: false,
             }));
         }
         for Declared {
             written,
             member,
             position,
+            vararg,
         } in declared
         {
             let unsafe_variance = written
@@ -299,11 +307,17 @@ impl TypeChecker {
                 continue;
             }
             let lowered = self.lower_type(written);
-            if member && word_cannot_fill(&lowered, false) {
+            // A `vararg` parameter's value is a list of its written type.
+            let filled = if vararg {
+                Type::List(Box::new(lowered.clone()))
+            } else {
+                lowered.clone()
+            };
+            if member && word_cannot_fill(&filled, false) {
                 self.errors.push(TypeError::InvalidClassDeclaration {
                     message: format!(
                         "'{}': a type parameter of a class inside a list, a struct, a box or a function type in a member's declared type is not supported yet",
-                        lowered
+                        filled
                     ),
                     help: Some(
                         "declare an extension function, which is instantiated per type argument, or take a 'fun interface' over the parameter instead of a function type"

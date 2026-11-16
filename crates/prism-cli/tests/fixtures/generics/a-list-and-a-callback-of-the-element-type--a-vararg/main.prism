@@ -1,0 +1,12 @@
+// expect: E4044
+// A `vararg` parameter of a class's type parameter is a list of it (review R5 of
+// `generic-classes`: it was accepted, and the list of raw `Long`s was released as words).
+import /prism/core
+
+class Box<T>(var value: T) {
+    fun count(vararg items: T): Int = items.size
+}
+
+fun main() {
+    println(Box(1L).count(1L, 2L, 3L))
+}
