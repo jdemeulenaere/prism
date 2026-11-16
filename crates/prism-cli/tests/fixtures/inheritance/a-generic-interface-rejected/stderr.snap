@@ -1,0 +1,5 @@
+error[E4044]: interface 'Source': type parameters on an interface are not supported yet
+  --> main.prism:5:18
+    5 | interface Source<T> {
+      |                  ^
+   = help: declare the members with the types they take

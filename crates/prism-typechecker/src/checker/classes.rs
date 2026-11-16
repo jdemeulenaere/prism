@@ -456,6 +456,7 @@ impl TypeChecker {
             .map(|constructor| constructor.params.iter().collect())
             .unwrap_or_default();
         if interface && !class.type_parameters.is_empty() {
+            self.rejected_generic_interfaces.insert(id.clone());
             self.invalid_class(
                 format!(
                     "interface '{}': type parameters on an interface are not supported yet",

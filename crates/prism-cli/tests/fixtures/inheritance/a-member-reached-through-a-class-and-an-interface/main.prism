@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Order {
+    fun compare(a: Int, b: Int): Int
+}
+
+open class IntOrder {
+    open fun compare(a: Int, b: Int): Int = a - b
+}
+
+open class Reversed : IntOrder(), Order {
+    override fun compare(a: Int, b: Int): Int = b - a
+}
+
+class Plain : IntOrder(), Order
+
+fun main() {
+    val r = Reversed()
+    val o: IntOrder = r
+    val c: Order = r
+    val p: Order = Plain()
+    println(o.compare(1, 5))
+    println(c.compare(1, 5))
+    println(p.compare(1, 5))
+}

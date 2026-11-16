@@ -353,6 +353,9 @@ pub struct TypeChecker {
     /// for the help of a member of one of them (`(x as Shape).area()`, D17 of
     /// `interfaces-and-inheritance`). Written on narrowing, read on an error path.
     narrowed_alternatives: HashMap<Span, (String, Vec<Type>)>,
+    /// The file's interfaces with type parameters, rejected until `generic-classes`
+    /// (`E4044`): their overrides report nothing more.
+    rejected_generic_interfaces: HashSet<NominalId>,
     /// How many object expressions each enclosing declaration has declared, by its name.
     object_names: HashMap<String, usize>,
     /// The enclosing receivers each object class captured, innermost first: its properties
@@ -456,6 +459,7 @@ impl TypeChecker {
             object_ids: HashSet::new(),
             object_spans: HashMap::new(),
             narrowed_alternatives: HashMap::new(),
+            rejected_generic_interfaces: HashSet::new(),
             object_names: HashMap::new(),
             object_outer: HashMap::new(),
             object_captures: HashMap::new(),

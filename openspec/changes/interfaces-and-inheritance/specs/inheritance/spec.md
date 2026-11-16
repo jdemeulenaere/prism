@@ -1,7 +1,7 @@
 # Inheritance
 
 ## Purpose
-Interfaces and class inheritance are Kotlin's: a class extends one open or abstract class and implements any number of interfaces, overrides their members, and is used wherever a supertype is expected. This spec defines interfaces, supertype lists, overriding, abstract members, `protected`, `super`, construction across a hierarchy, the members of `Any`, object expressions and SAM conversion, generic interfaces, and which calls need no dispatch. Tests and casts are in `type-system`; tables and their cost in `code-generation`.
+Interfaces and class inheritance are Kotlin's: a class extends one open or abstract class and implements any number of interfaces, overrides their members, and is used wherever a supertype is expected. This spec defines interfaces, supertype lists, overriding, abstract members, `protected`, `super`, construction across a hierarchy, the members of `Any`, object expressions and SAM conversion, and which calls need no dispatch. Generic interfaces wait for `generic-classes`: an interface with type parameters is rejected. Tests and casts are in `type-system`; tables and their cost in `code-generation`.
 
 ## ADDED Requirements
 
@@ -15,6 +15,13 @@ An `interface` declaration MUST declare a type whose members are functions and p
 #### Scenario: State in an interface rejected
 - **WHEN** `interface Named { val name: Int = 3 }` and `interface Counter { init { } }` are checked
 - **THEN** the type checker emits `E4044` for the initializer of `name`, and the parser reports `E2001` for the `init` block
+
+### Requirement: Interfaces Have No Type Parameters Yet
+Until `generic-classes`, an interface MUST NOT declare type parameters (`E4044`, saying that they are not supported yet), and a class implementing such an interface MUST NOT be reported further for overriding its members.
+
+#### Scenario: A generic interface rejected
+- **WHEN** `interface Source<T> { fun next(): T }` and `class Numbers : Source<Int> { override fun next(): Int = 1 }` are checked
+- **THEN** the type checker emits `E4044` at `Source`, saying that type parameters on an interface are not supported yet, and reports nothing more for the class
 
 ### Requirement: An Interface Member May Have a Body
 A function or a property getter of an interface MAY have a body, which a class that implements the interface inherits unless it overrides the member. In the body `this` MUST be a value of the interface type, and a call of another member MUST run the implementing object's. A `private` member of an interface MUST have a body and MUST NOT be overridden.
@@ -193,25 +200,11 @@ An interface declared `fun interface` MUST have exactly one abstract function (`
 - **WHEN** `interface Plain { fun apply(n: Int): Int }`, `fun interface Two { fun a(): Int; fun b(): Int }` and `fun f(p: Plain): Int = 0` are declared and `fun g(): Int = f({ n -> n })` is checked
 - **THEN** the type checker emits `E4044` at `Two`, and `E4004` at the lambda in `g`, with help saying that `Plain` is not a `fun interface`
 
-### Requirement: Generic Interfaces Are Compiled Once
-An interface MAY declare type parameters. A member's signature MUST be checked at each use with the type arguments substituted, and the member MUST have one compiled body and one implementation per class whatever the type arguments: an implementing class's override, written with the substituted types, MUST be what every call through the interface runs. In a default body a value whose type is a type parameter MUST be shared, compared and passed like a value of interface type.
-
-#### Scenario: A comparator over numbers and over objects
-- **WHEN** `interface Comparator<T> { fun compare(a: T, b: T): Int; fun max(a: T, b: T): T = if (compare(a, b) >= 0) a else b }`, `class Todo(val id: Int)`, `class Ascending : Comparator<Int> { override fun compare(a: Int, b: Int): Int = a - b }` and `class ById : Comparator<Todo> { override fun compare(a: Todo, b: Todo): Int = a.id - b.id }` are declared and `fun main() { val n: Comparator<Int> = Ascending(); val t: Comparator<Todo> = ById(); println(n.max(3, 9)); println(t.max(Todo(4), Todo(2)).id); println(Ascending().compare(5, 1)) }` runs with `--check-allocations`
-- **THEN** stdout is `9`, `4` and `4`, one per line, and the exit status is 0
-
-### Requirement: A Type Argument of an Interface Is an Object or a Scalar
-Until strings, collections and data classes are objects, a type argument of a generic interface MUST be a type with a word form: a scalar, a class or interface type, an `Rc`, `Any`, or the nullable of one. Any other type argument MUST be rejected with `E4048`, saying that the type's values are not objects yet. Type parameters of interfaces MUST be invariant.
-
-#### Scenario: A string as a type argument
-- **WHEN** `interface Source<T> { fun next(): T }` is declared and `fun f(s: Source<String>): Int = 0`, `class Lines : Source<List<Int>> { override fun next(): List<Int> = listOf() }` and `fun g(s: Source<Int>): Source<Any> = s` are checked
-- **THEN** the type checker emits `E4048` at `String` and at `List<Int>`, and `E4005` in `g`: a `Source<Int>` is not a `Source<Any>`
-
 ### Requirement: One Member May Implement Members of Several Supertypes
-A member MUST be able to override members of the same name and parameter types of several supertypes at once, and a member a class inherits from its superclass MUST implement an interface's member of the same signature. A call through each supertype MUST run that one member, whatever the forms the supertypes declare its parameters in.
+A member MUST be able to override members of the same name and parameter types of several supertypes at once, and a member a class inherits from its superclass MUST implement an interface's member of the same signature. A call through each supertype MUST run that one member.
 
-#### Scenario: A member reached through a class and a generic interface
-- **WHEN** `interface Comparator<T> { fun compare(a: T, b: T): Int }`, `open class IntOrder { open fun compare(a: Int, b: Int): Int = a - b }`, `open class Reversed : IntOrder(), Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }` and `class Plain : IntOrder(), Comparator<Int>` are declared and `fun main() { val r = Reversed(); val o: IntOrder = r; val c: Comparator<Int> = r; val p: Comparator<Int> = Plain(); println(o.compare(1, 5)); println(c.compare(1, 5)); println(p.compare(1, 5)) }` runs with `--check-allocations`
+#### Scenario: A member reached through a class and an interface
+- **WHEN** `interface Order { fun compare(a: Int, b: Int): Int }`, `open class IntOrder { open fun compare(a: Int, b: Int): Int = a - b }`, `open class Reversed : IntOrder(), Order { override fun compare(a: Int, b: Int): Int = b - a }` and `class Plain : IntOrder(), Order` are declared and `fun main() { val r = Reversed(); val o: IntOrder = r; val c: Order = r; val p: Order = Plain(); println(o.compare(1, 5)); println(c.compare(1, 5)); println(p.compare(1, 5)) }` runs with `--check-allocations`
 - **THEN** stdout is `4`, `4` and `-4`, one per line, and the exit status is 0
 
 ### Requirement: Calls Known Within a File Need No Dispatch

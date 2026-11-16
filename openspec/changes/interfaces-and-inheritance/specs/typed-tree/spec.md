@@ -23,13 +23,6 @@ A value of class type used as a superclass MUST be under an upcast coercion to t
 - **WHEN** `open class Shape(val sides: Int)`, `class Circle(val r: Int) : Shape(0)` and `fun f(c: Circle, s: Shape): Int = c.sides + (if (s is Circle) s.r else 0)` are declared and `prism dump-typed-tree` runs
 - **THEN** `c.sides` is the field `sides` of the dereference of an `upcast` of `c` to `Shape`, and `s.r` the field `r` of the dereference of a `smart cast` of `s` to `Circle`
 
-### Requirement: Overrides Take Their Parameters in the Overridden Member's Form
-The body of an override MUST declare its parameters and result with the types of the declaration that introduces the member, and convert where its own types differ: a parameter introduced as a type parameter MUST be a word that the body unboxes into the local of the written type before its first statement, and a result MUST be converted to the introducer's type where the body returns. A call through any type MUST pass arguments in that same form.
-
-#### Scenario: An override of a generic member
-- **WHEN** `interface Comparator<T> { fun compare(a: T, b: T): Int }` and `class Ascending : Comparator<Int> { override fun compare(a: Int, b: Int): Int = a - b }` are declared, with `fun f(c: Ascending): Int = c.compare(2, 1)`, and `prism dump-typed-tree` runs
-- **THEN** the body `main::Ascending.compare` has two parameters of type `T`, each unboxed to an `Int` local, and a result of type `Int`; and the call in `f` passes `box` coercions of `2` and `1`
-
 ### Requirement: Object Expressions Are Classes With Capture Properties
 An object expression MUST be recorded as a final class named `<enclosing body's path>#object<index>`, in order of appearance in that body, with its supertypes, its members as bodies, and one hidden `val` property per capture, in capture order, each with the mode of a capture of a closure that owns its captures. The expression MUST be a construction of that class whose arguments are the captured values. The dump MUST print each capture property as `capture <index> <path>: <type>` with its mode.
 

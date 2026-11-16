@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: An Interface Value Is a Word in MIR
-In MIR a value of interface type, and in a body compiled once a value whose type is a type parameter, MUST have the type `Any`: every MIR rule for a word applies to it unchanged, and the borrow checker and the compose transform need no rule for interfaces. A share rvalue MUST be accepted over a place of type `Any` that the typed tree shares, and MUST then retain the word.
+In MIR a value of interface type MUST have the type `Any`: every MIR rule for a word applies to it unchanged, and the borrow checker and the compose transform need no rule for interfaces. A share rvalue MUST be accepted over a place of type `Any` that the typed tree shares, and MUST then retain the word.
 
 #### Scenario: A function over an interface
 - **WHEN** `interface Named { fun id(): Int }` and `fun keep(n: Named): Named = n` are declared and `prism dump-mir` runs

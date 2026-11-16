@@ -10,7 +10,7 @@ This is packet 9 of [`docs/design/surface.md`](../../../docs/design/surface.md).
 
 Everything is additive: no accepted program changes meaning.
 
-- **Interfaces.** `interface` declarations with abstract functions and properties, default bodies, private helpers, super-interfaces, and type parameters (compiled once: a member of a generic interface has one table slot, and a parameter or result declared as a type parameter is a word). A value of interface type is a word. `fun interface` with SAM conversion from a lambda.
+- **Interfaces.** `interface` declarations with abstract functions and properties, default bodies, private helpers and super-interfaces. A value of interface type is a word. `fun interface` with SAM conversion from a lambda. Type parameters on interfaces left this change for `generic-classes` (the owner, 2026-11-16; `design.md`, "For `generic-classes`") and are `E4044` until then.
 - **Inheritance.** Single inheritance from `open` and `abstract` classes and any number of interfaces; `override` required and checked against the supertypes' ABI entries; members final by default; `final override`; abstract and open properties; `protected`; `super.f()` and `super<T>.f()`; a subclass constructor calling its superclass's.
 - **Construction across the hierarchy** in Kotlin's order, with `this` an object of the constructed class from the first step: a superclass constructor that calls an override sees the subclass's properties as `classes` defines an early read (zero, `false`, `null`, or the `uninitialized property` error).
 - **`Any` as the root.** `equals`, `hashCode` and `toString` are the first three members of every class and can be overridden. `==` on class values calls `equals`; identity stays the default and stays inline where no override can exist. The runtime reaches an override through the descriptor's equality, hash and text entries, so `Any`-typed code, `println`, templates and the collections to come see it too.
@@ -21,13 +21,13 @@ Everything is additive: no accepted program changes meaning.
 - **Subclass layout without the superclass's.** A class whose superclass is declared in another file reaches its own properties from a base cell the linker fills, as `classes` does for offsets.
 - **Hot reload.** Bodies of overrides and default methods are swapped like functions. A reload that changes what a class's tables hold (a supertype, an overridable member's signature, an override added or removed) runs `main` again, as a layout change does.
 - **Devirtualization** only within a file: final classes and members, `super` calls, and members of a class private to its file that no class of the file overrides.
-- New error codes `E4045` (`InvalidSupertype`), `E4046` (`InvalidOverride`), `E4047` (`AbstractMemberNotImplemented`) and `E4048` (`TypeArgumentNotAnObject`); new cases of `E4044`, `E4007`, `E4039` and `E2001`.
+- New error codes `E4045` (`InvalidSupertype`), `E4046` (`InvalidOverride`) and `E4047` (`AbstractMemberNotImplemented`) (`E4048`, `TypeArgumentNotAnObject`, left with generic interfaces); new cases of `E4044`, `E4007`, `E4039` and `E2001`.
 - `dispatch_timing`, and the `compile_timing` shapes `deep-hierarchies`, `wide-interfaces`, `many-overrides` and `interface-calls`.
 
 Not in scope, each named in the design with what is left ready:
 
 - **Sealed classes and interfaces, data and enum classes, `object` and `companion object` declarations, Kotlin's `when` with `is` branches**: `data-enum-sealed`.
-- **Generic classes** (`class Box<T>`), which reuse the word form of type parameters built here: `generic-classes`. **Bounds other than markers and variance**: `generics-surface`; this packet fixes how a bounded call dispatches.
+- **Generic classes and generic interfaces** (`class Box<T>`, `interface Source<T>`), with the conventions of overrides and their thunks: `generic-classes`. **Bounds other than markers and variance**: `generics-surface`; this packet fixes how a bounded call dispatches.
 - **Member extensions and `@DslMarker`**, which `classes` assigned here: a small packet `member-extensions`, before `toolkit-as-compose`.
 - **The exception classes and `ViewModel`**: `exceptions-surface` and `toolkit-as-compose`. **Porting the state library** off `@Embedded`: stage 4.
 
@@ -35,7 +35,7 @@ Not in scope, each named in the design with what is left ready:
 
 ### New Capabilities
 
-- `inheritance`: interfaces, class inheritance, overriding, abstract members, `protected`, `super`, the members of `Any`, object expressions and SAM conversion, generic interfaces, and what within a file is called without dispatch.
+- `inheritance`: interfaces, class inheritance, overriding, abstract members, `protected`, `super`, the members of `Any`, object expressions and SAM conversion, and what within a file is called without dispatch.
 
 ### Modified Capabilities
 
@@ -51,7 +51,7 @@ Not in scope, each named in the design with what is left ready:
 - `hot-reload`: which edits of a hierarchy swap code and which run `main` again.
 - `formatting`: the new declarations printed.
 - `standard-library`: `Any`'s members and their defaults for objects.
-- `diagnostics` (catalog rows, edited in place): `E4045` to `E4048`, and the rows of `E4044`, `E4007`, `E4039` and `E2001`.
+- `diagnostics` (catalog rows, edited in place): `E4045` to `E4047`, and the rows of `E4044`, `E4007`, `E4039` and `E2001`.
 
 ## Impact
 
@@ -65,5 +65,5 @@ Not in scope, each named in the design with what is left ready:
 - `crates/prism-cli`: `watch.rs`, `compile_timing.rs`, a new `dispatch_timing.rs`, about 180 fixtures, the first of them the hierarchy lines of `docs/design/studies/user-code-samples/*.kt`.
 - The library's member module of `Any` gains `equals` and three default functions.
 - Compile time: one pass per class over its supertypes' members (linear in the table it builds), one memoized probe per inherited member lookup, one set per file for devirtualization; no stage is added.
-- Other packets: needs `classes` archived before this is (three of its requirements are modified). `error-returns` and `exceptions-surface` change how a failed cast is raised, not where. Generic interfaces build the word form of type parameters that `generic-classes` reuses.
+- Other packets: needs `classes` archived before this is (three of its requirements are modified). `error-returns` and `exceptions-surface` change how a failed cast is raised, not where. Generic interfaces moved to `generic-classes`.
 - Decision-log candidates, for the orchestrator: ids of classes and interfaces as constants derived from names, checked at link; tables at fixed offsets around the descriptor, positions from the ABI; a change of a class's tables restarting the program under `--watch`.

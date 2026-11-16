@@ -80,13 +80,6 @@ A class whose table holds, at position 0, 1 or 2, a function other than the defa
 - **WHEN** `class Leaf(val id: Int)`, `public open class Node(val id: Int)` and `fun f(a: Leaf, b: Leaf, c: Node, d: Node): Boolean = a == b || c == d` are declared and `prism dump-clif main.prism` runs
 - **THEN** `a == b` is one comparison of two words, and `c == d` loads the word at offset 32 of the descriptor of `c`, compares `c` and `d` on the path where it is null, and calls through offset 192 on the other
 
-### Requirement: Functions Take Their Parameters in the Introducing Declaration's Form
-A function that implements an overridable member MUST take its parameters and return its result in the form the declaration that introduces the member gives them: a raw scalar, a reference for a class type, a word for a type parameter, an interface or `Any`. When a member implements declarations of two supertypes whose forms differ, the class that joins them MUST get a thunk with its own slot, `<class>.<member>#as(<supertype>)`, that converts and calls the member, in the other supertype's table.
-
-#### Scenario: A thunk between a class and a generic interface
-- **WHEN** a Rust test lowers `interface Comparator<T> { fun compare(a: T, b: T): Int }`, `open class IntOrder { open fun compare(a: Int, b: Int): Int = a - b }` and `class Both : IntOrder(), Comparator<Int>`
-- **THEN** `main::IntOrder.compare` takes the receiver and two 64-bit integers; the unit defines `main::Both.compare#as(main::Comparator)`, which takes the receiver and two words, untags them and calls through the class table of the receiver; and the table of `Both` for `Comparator` holds the thunk's slot
-
 ### Requirement: A Subclass Reaches Its Own Part Through a Base Cell
 The contents of an object of a subclass MUST be its superclass's contents followed, at the next multiple of 8, by the stored properties the subclass declares. A unit MUST reach such a property at a constant offset when it declares the superclass, and otherwise at the offset in a 4-byte cell of its data, `<unit>#base(<superclass>)`, zero in the artifact, plus a constant. Nothing else of a unit MUST depend on the size or the private properties of another unit's class.
 

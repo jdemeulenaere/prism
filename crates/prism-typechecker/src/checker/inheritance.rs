@@ -1095,6 +1095,11 @@ impl TypeChecker {
                 span,
             );
         }
+        // An interface with type parameters is rejected where it is declared until
+        // `generic-classes` (`E4044`): its overrides are not checked against it.
+        if self.rejected_generic_interfaces.contains(owner) {
+            return;
+        }
         match (member, overridden) {
             (Member::Function(function), Member::Function(base)) => {
                 let (
@@ -1191,7 +1196,13 @@ impl TypeChecker {
         owner: &NominalId,
         span: Span,
     ) {
-        if found == expected || *found == Type::Error || *expected == Type::Error {
+        // An interface with type parameters is rejected where it is declared until
+        // `generic-classes` (`E4044`): nothing more is reported for its overrides.
+        if found == expected
+            || *found == Type::Error
+            || *expected == Type::Error
+            || self.rejected_generic_interfaces.contains(owner)
+        {
             return;
         }
         let payload = |ty: &Type| match ty {
