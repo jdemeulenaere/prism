@@ -4,7 +4,7 @@ Each group is one commit ("Implement generic-classes: <group>") with `cargo test
 
 ## 1. Reconciliation
 
-- [ ] 1.1 Re-read, on the `main` of the day, the main specs this change modifies and the code the tasks name; record under "Reconciliation" in `design.md` whether `strings-as-objects` has been archived and `error-unwinding` has landed (D19), and what each changed here. Re-copy every MODIFIED block whose main text moved, keeping every scenario of the main spec and of the other packet (`type-system`'s "Types Without a Word Form Do Not Convert to Any" and "Type Tests Have Type Boolean" are also modified by `strings-as-objects`, whose edits they already carry). Check that `E4048` and `E4049` are free in the catalog and in every packet in flight. Verify with `openspec validate generic-classes --strict`, which must print no "Archive would refuse" line.
+- [x] 1.1 Re-read, on the `main` of the day, the main specs this change modifies and the code the tasks name; record under "Reconciliation" in `design.md` whether `strings-as-objects` has been archived and `error-unwinding` has landed (D19), and what each changed here. Re-copy every MODIFIED block whose main text moved, keeping every scenario of the main spec and of the other packet (`type-system`'s "Types Without a Word Form Do Not Convert to Any" and "Type Tests Have Type Boolean" are also modified by `strings-as-objects`, whose edits they already carry). Check that `E4048` and `E4049` are free in the catalog and in every packet in flight. Verify with `openspec validate generic-classes --strict`, which must print no "Archive would refuse" line.
 
 ## 2. Grammar, syntax tree and formatter
 

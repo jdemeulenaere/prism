@@ -21,6 +21,8 @@ Probes of the release binary of `78af6163` confirmed these: `class Box<T>` is `E
 
 The first task of the apply adds what changed since: whether `strings-as-objects` is archived (re-copy if so), whether `error-unwinding` has landed and what D19 asks of it, and the codes checked free.
 
+**At the apply (2026-11-16, `58a36f02`).** Nothing in `openspec/specs/` moved since the proposal (the only commits after `1c22248a` are this packet's own), so no MODIFIED block is re-copied. `strings-as-objects` is merged and not archived: its deltas still modify "Types Without a Word Form Do Not Convert to Any" and "Type Tests Have Type Boolean", whose edits this packet's blocks already carry; no other requirement of this packet is touched by it or by `error-unwinding`. `error-unwinding`'s second half (the flip that removes `PRISM_ERROR_RETURNS`) has not landed: the suite runs both modes, and thunks and an override's entry unbox are written as ordinary bodies whose calls are raise sites (D19). `E4048` and `E4049` are free in the catalog, in the type checker's codes and in both packets in flight. `openspec validate generic-classes --strict` passes.
+
 ## Goals / Non-Goals
 
 **Goals:**
