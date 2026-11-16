@@ -659,6 +659,15 @@ Follow-ups of `numeric-tower`:
 - [ ] `==` of structs and `List<Double>.contains`/`indexOf` compare floating-point parts with IEEE `==` (`execution`, "Fields compare as their types do"), where Kotlin's `equals` makes NaN equal itself and `0.0` differ from `-0.0`; decide with data classes and `equals`.
 - [ ] A `Byte` or `Short` crossing an `external` is extended as the C convention of the host requires (`i8 uext` today, as a `Boolean`): no runtime entry takes one yet; interop's binding generator (`#[prism::export]`) must sign-extend them.
 
+Follow-ups of `strings-as-objects`:
+- [ ] A lone surrogate escape in a string literal (`"\uD83D"`), which the lexer rejects; `'\uD83D'.toString()` makes one today.
+- [ ] Unicode category tables for `Char.isDigit()` and `isLetter()` (and `isLetterOrDigit()`, `uppercaseChar()`, `lowercaseChar()`, `digitToInt()`), and Java's simple case mappings for `ignoreCase`: a unit whose full mapping is several units (`İ`, `ᾳ`) compares as itself today, where Java uses its one-unit mapping.
+- [ ] Extensions on a nullable receiver, for `isNullOrEmpty()`, `isNullOrBlank()` and `orEmpty()`.
+- [ ] A `for` loop over a string that carries its byte position, instead of finding each unit through the index.
+- [ ] An inline ASCII path for `s[i]`, without the runtime call.
+- [ ] `var` properties of class type without a guard, as `var` string properties are.
+- [ ] Overloaded library functions annotated `@TrackCaller` (their paths are recorded without their signature), so that `substring` can be Kotlin's two overloads instead of one with a default.
+
 Follow-ups of `overloads`:
 - [ ] Members and secondary constructors as candidates, before extensions, with `classes` (packet 8), which also replaces the name test of `implicit_this_callee` by Kotlin's rule for implicit receivers.
 - [x] (Done by `numeric-tower`.) The integer literal's deferred road (an `Int` literal fitting a `Long` or `Float` parameter, preferring `Int`), with the scenario "An integer literal among overloads" and its fixture, with `numeric-tower` (packet 3).

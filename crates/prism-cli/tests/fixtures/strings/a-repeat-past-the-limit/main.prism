@@ -1,0 +1,8 @@
+// expect: ok
+// run: 101
+import /prism/core
+import /prism/text/pad
+fun main() {
+    val s = "ab".repeat(1073741824)
+    println(s.length)
+}

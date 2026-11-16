@@ -264,7 +264,7 @@ Why not buffers: the runtime is Rust, so the shim can build Prism objects itself
 
 **Only immutable data is lent.** A `&str` or `&[u8]` points into a Prism object for the call. The caller holds a reference, the bytes never change, and the borrow ends with the call, so `rustc` rejects keeping it. Lists and arrays are copied, because a callback could grow a list while Rust reads its buffer.
 
-What this needs from strings: UTF-8 storage with a flag saying the bytes are valid UTF-8, which is false only for a string holding a lone surrogate. [`surface.md`](surface.md) stores strings that way, so nearly every string is lent without a copy; a string with a lone surrogate is transcoded for the call.
+What this needs from strings: UTF-8 storage with a flag saying the bytes are valid UTF-8, which is false only for a string holding a lone surrogate. [`surface.md`](surface.md) stores strings that way, so nearly every string is lent without a copy; a string with a lone surrogate is transcoded for the call. **Built** by `strings-as-objects`: the runtime table's `string_from_utf8`, `string_from_utf16`, `string_utf8` (the bytes lent, or null for a string holding a lone surrogate, the bit 31 of its byte length) and `string_to_utf8` (a copy with U+FFFD), table version 2.
 
 ## 3. Threads
 

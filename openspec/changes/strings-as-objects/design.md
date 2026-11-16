@@ -115,6 +115,8 @@ Applied on `main` at `f1983cf7`, where `numeric-tower`, `classes` and `explicit-
 - **The import help needed nothing**: the library's index of names already names `/prism/text/trim` for `trim` (`strings/a-function-used-without-its-import`).
 - **`string-members`** (9.4), release build, load average 17: 256, 1,024 and 4,096 calls take 9.0, 30.0 and 134.7 ms through all stages, borrow checking the largest (3.3, 11.4, 54.7 ms; x3.4 then x4.8 for x4.0 in instructions, within the harness's bound). The harness gives a program importing `/prism/text/` the ABIs of those files, as it does the toolkit's.
 
+**What the apply measured (group 10).** `string_timing.rs` (release build, load average 10.6 falling to 5.8, other worktrees busy; each figure the median of 5 runs of a program doing the operation 20 million times, less the same program without it): sequential `s[i]` 1.3 ns on ASCII text (target 3), 10.2 to 13.3 ns on Latin, CJK and emoji text (target 20), for 2,000 and 200,000 units alike; random `s[i]` 0.1 ns on ASCII (the walk's own arithmetic dominates) and 12.7 to 25.2 ns on the others (target 45); a share of a string 0.76 ns against 0.78 ns for an object (target within 0.2 ns). Every target met. Reported without a target: a `for` loop over 64 units 103 ns, `substring` 13 ns, a two-part template 36 ns, `==` on one object 0.75 ns and on two equal 64-byte strings 2.5 ns, `Int.toString()` 12.8 ns. The programs are generated into a temporary directory rather than kept under `tests/benchmarks/`: sixteen indexing programs and their baselines differ only in a unit and a length.
+
 ## Goals / Non-Goals
 
 **Goals:**

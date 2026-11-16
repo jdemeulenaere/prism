@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/index_of
+import /prism/text/pad
+import /prism/text/substring
+fun main() {
+    val s = "aé日🚀".repeat(60)
+    var ok = 0
+    for (i in 0..<s.length) {
+        if (s[i] == s[i % 5]) {
+            ok += 1
+        }
+    }
+    println(s.length)
+    println(ok)
+    println(s.substring(295) == "aé日🚀")
+    println(s.indexOf("🚀a", 250))
+}

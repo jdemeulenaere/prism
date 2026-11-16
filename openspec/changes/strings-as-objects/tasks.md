@@ -79,10 +79,10 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 10. Measurements and documents
 
-- [ ] 10.1 `crates/prism-cli/tests/string_timing.rs` and its programs under `tests/benchmarks/` (D24); run it on a release build on an idle machine and write the figures against their targets in `design.md`
-- [ ] 10.2 Documents: `docs/design/memory-model.md` (stage 3, first half, with the figures), `docs/design/surface.md` §2 (the length counted and the index written at creation) and §5 (what landed, what waits), `docs/design/interop.md` §9 (the string entries built), `docs/guide/prism-for-kotlin-developers.md` (strings), `AGENTS.md` §3 (the `strings` spec and the lines of the specs this change modifies)
-- [ ] 10.3 `ROADMAP.md`, one line each: a lone surrogate escape in a string literal; Unicode category tables for `Char.isDigit()` and `isLetter()`; extensions on a nullable receiver for `isNullOrEmpty()`; a `for` loop over a string that carries its byte position; an inline ASCII path for `s[i]`; `var` properties of class type without a guard
-- [ ] 10.4 The checks of `openspec/config.yaml`: `prism check` on every file under `examples/`, `prism fmt --check examples/`, `prism run --check-allocations examples/run/main.prism`, the four headless UI entries, and `openspec validate strings-as-objects --strict`
+- [x] 10.1 `crates/prism-cli/tests/string_timing.rs` and its programs under `tests/benchmarks/` (D24); run it on a release build on an idle machine and write the figures against their targets in `design.md`
+- [x] 10.2 Documents: `docs/design/memory-model.md` (stage 3, first half, with the figures), `docs/design/surface.md` §2 (the length counted and the index written at creation) and §5 (what landed, what waits), `docs/design/interop.md` §9 (the string entries built), `docs/guide/prism-for-kotlin-developers.md` (strings), `AGENTS.md` §3 (the `strings` spec and the lines of the specs this change modifies)
+- [x] 10.3 `ROADMAP.md`, one line each: a lone surrogate escape in a string literal; Unicode category tables for `Char.isDigit()` and `isLetter()`; extensions on a nullable receiver for `isNullOrEmpty()`; a `for` loop over a string that carries its byte position; an inline ASCII path for `s[i]`; `var` properties of class type without a guard
+- [x] 10.4 The checks of `openspec/config.yaml`: `prism check` on every file under `examples/`, `prism fmt --check examples/`, `prism run --check-allocations examples/run/main.prism`, the four headless UI entries, and `openspec validate strings-as-objects --strict`
 
 ## Workflow follow-up
 
