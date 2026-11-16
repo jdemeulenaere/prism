@@ -229,3 +229,9 @@ Decisions from `numeric-tower` (packet 3 of `docs/design/surface.md`, D-005 and 
 - **Mixed operands are a rank table, not 36 overloads per operator** (D5). `Byte`, `Short` and `Int` compute in `Int`, then `Long`, `Float`, `Double`; the checker wraps the lower operand in a number coercion, so MIR's binary operations keep one operand type. It costs a lookup per operator and leaves the built-in operators off overload resolution for good. `==` stays within one type, as Kotlin requires; a compound assignment is accepted when `t op v` has `t`'s type, so `b += 1` on a `Byte` is `E4002` and `b++` is not.
 - **Conversions are intrinsic members lowered as one rvalue** (D4): no implicit widening (Kotlin has none, and it would make `Int` overloads ambiguous), no `toByte()` or `toShort()` on floating-point numbers (removed in Kotlin), and help naming the conversion to write on every number mismatch.
 - **Sizes and indices stay `Int`** (D9), as in Kotlin, which caps a list or a string at 2,147,483,647 elements or bytes; a `Long` index is `E4002`.
+
+## class-constructors-and-overloads
+
+- **A lambda prefers a function type to a `fun interface`** (D9) as the last tie-breaker, as Kotlin does; before it, a `fun interface` parameter takes a lambda as its function's type does, so another argument decides first (review R7).
+- **After a type test, the members of the other known types and of the declared type stay visible** (D10), read through the path as the type that has them, for calls, reads and writes (review R10), as Kotlin's intersection types give them: one more lookup per known type, only when the first fails.
+- **The most specific candidate honours class subtyping** (review R6), and two members that a type argument makes equal (`remove(element: E)` and `remove(index: Int)` on a `Box<Int>`) are ambiguous, never one declaration (review R5).

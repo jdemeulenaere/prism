@@ -31,3 +31,12 @@ The model classes of two study programs (`docs/design/studies/user-code-samples/
 | Total | 87 | 53 | 88 | |
 
 The ports are longer than the Kotlin where `copy` and a collection operator are written out, which is why gate 1's measure exceeds the Kotlin's own lines. What this change makes equal: class headers with `val`, `var` and plain parameters and defaults, `private val`, `private set`, properties with initializers, computed properties on one line, member functions with bare property names, `nextId++` used for its value, `this.filter = filter`, and items shared between the list, the caller and callbacks with no `Rc` and no `.clone()` of an item.
+
+## class-constructors-and-overloads
+
+Decisions from `class-constructors-and-overloads` (group 9 of `classes`, 2026-11-16, with its review):
+
+- **A class's constructors are one overload set** (D5): `C(...)`, `this(...)`, a supertype call and `super(...)` choose among them as an overloaded call chooses; a private one is a candidate inside the class only, and outside it the visible ones are chosen among even when one is left (review R15). Two of equal parameter types are `E4010` (review R4).
+- **Every constructor of a class with secondary ones is an initializer and an allocating function** (D6), as an open class's already were: the allocation is zeroed because the initializer can raise before any property is written (`error-unwinding` D13). A delegating constructor evaluates `this(...)`'s arguments without the object, runs the chosen initializer, then its body; in a class without a primary constructor each constructor that does not delegate holds the super call, the initializers and its body, checked once per such constructor (`C#initializers` is the way out if a measured class needs it). Its parameters are in scope in its own `super(...)` arguments and body only, as in Kotlin (review R3).
+- **The initialization pass runs over each constructor body** (D7): a delegating body starts with every property initialized, so a `val` assigned there is `E4003`.
+- **The superclass of a class without a primary constructor is the supertype that binds to a class** (review R2), in the checker and in the ABI entry alike, since it is written without arguments: an ABI entry that took it for an interface broke every importer's layout and dispatch.

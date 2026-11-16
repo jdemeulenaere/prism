@@ -454,3 +454,14 @@ Under `prism run --watch`, an edit that only adds, removes or renames a type par
 #### Scenario: A parameter made nullable under a dispatched call
 - **WHEN** `prism run --watch` runs a program declaring `interface Sink<T> { fun put(x: T): Int }`, `class Counted : Sink<Int>` whose override adds `x` to a total, and `val kept: Counted`, whose `main` prints `feed(kept)` twice, `feed` calling `put(2)` through a `Sink<Int>`; after the first line `put`'s parameter is made `T?` and the override's `Int?`, adding `(x ?: 0) * 10`
 - **THEN** the edit is applied, since the member's form is a word before and after it (no table changes), and the second line is `22`
+
+### Requirement: A Member or Constructor That Becomes Overloaded
+A reload that makes a member function or a constructor overloaded, or leaves one declaration of a name that was, changes its symbol, and MUST say so as it says it of a function, naming the old and the new symbol. When the member is overridable its table key changes, so the reload changes the class's tables and MUST run `main` again ("A Reload That Changes a Class's Tables Runs main Again"); any other member, and a constructor, MUST be applied without running `main` again.
+
+#### Scenario: A private member that becomes overloaded
+- **WHEN** `class Counter { var count: Int = 0; fun inc() { step(1) }; private fun step(n: Int) { count += n } }` and a `main` that increments a `Counter` and prints its count in a loop run under an edit that gives `Counter` a second `private fun step(s: String) { count += s.length }` and makes `inc` call `step(10)`
+- **THEN** stderr holds `reload: applied main.prism` and then `reload: main::main.Counter.step is now main::main.Counter.step(Int); code already running keeps calling its previous version`, and the counts printed after the reload grow by 10 from the count before it: the object kept its state
+
+#### Scenario: An open member that becomes overloaded
+- **WHEN** `open class Counter { var count: Int = 0; open fun step(n: Int) { count += n } }` and a `main` that steps a `Counter` held in a top-level `val` and prints its count in a loop run under an edit that adds `open fun step(s: String) { count += s.length }`
+- **THEN** stderr holds `reload: the supertypes or overridable members of main::Counter changed; running main again`, and the lines printed after it come from a fresh program

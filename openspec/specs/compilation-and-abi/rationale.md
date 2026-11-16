@@ -128,3 +128,8 @@ Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of s
 - **The ABI entry of a class is its header and the signatures of what is not private** (D17): no private member, no initializer, no body, and not the order or types of stored properties, which are found by name. Adding a private property or reordering members rechecks no other file.
 - **A member without a written type is listed by name** (D14): it takes part in resolving names in other files and its inferred type is in no hash. The line to write is found by checking the declaring file when `E4043` is reported, not kept in a summary (review).
 - **Object layout is in no dependent's code** (D18): see `code-generation`.
+
+## class-constructors-and-overloads
+
+- **Keys and symbols carry parameter types only where a name is overloaded where it is introduced** (D2, confirming D-015 and D-019): a name declared once keeps the key `name()` and every symbol, slot and table of before; an override takes the key of what it overrides; a private overload changes nothing another file sees. Rejected: parameter types in every key (a flag day for every symbol and slot, and `Comparator<T>.compare` and a class's `compare(Int, Int)` would stop sharing a position); an ordinal (declaration order would move positions). A key depends on the supertypes, so an introducer that gains an overload re-keys its subtypes, whose files are rechecked through their direct imports' ABI hashes.
+- **A call dispatches only to the member the type keeps under the key** (review R1): an extension named like a member declared once, in a file that does not overload the name, has the member's key; dispatching it through the member's position called the member with the extension's arguments.

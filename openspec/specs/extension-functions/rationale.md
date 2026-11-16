@@ -58,3 +58,7 @@ Decisions from `classes` (packet 8 of `docs/design/surface.md` and the core of s
 
 - **Every enclosing receiver is implicit, innermost first** (D10), replacing "Only the Innermost Receiver Is Implicit": a class member used inside a lambda with a receiver is the common case the old rule rejected. `@DslMarker` comes with the scope interfaces of packet 9.
 - **An extension on a class receives the object** (D5) and takes no receiver mode: every reference to an object can change it. It is written outside the class and sees no private member (review).
+
+## class-constructors-and-overloads
+
+- **Members before extensions, decided per signature** (D3): a call's member functions of the name are the first level of its candidates and its extensions the next, so a member that accepts the call wins and an extension of other parameter types is reached, for classes and interfaces alike (review R9). An extension with a member's parameter types is `E4010` only in the type's own file; in another it is accepted and never chosen (Kotlin warns; Prism has no warnings). A name with one member and no extension never enters overload resolution.

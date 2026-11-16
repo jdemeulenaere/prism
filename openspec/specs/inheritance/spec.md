@@ -53,11 +53,15 @@ A class and a member of a class MUST be final unless marked `open` or `abstract`
 - **THEN** the type checker emits `E4046` at `f` in `C` and at `g` in `D`, each naming the final member it cannot override, and accepts `B`
 
 ### Requirement: Overriding Is Marked
-A member with the name and parameter types of a member its class inherits MUST be marked `override`, and a member marked `override` MUST override one; either mistake MUST be `E4046`, the first with the inherited declaration as a related location. A member with the signature of `equals`, `hashCode` or `toString` of `Any` MUST be marked like any other.
+A member with the name and parameter types of a member its class inherits MUST be marked `override`, and a member marked `override` MUST override the inherited member of its name and parameter types; either mistake is `E4046`, the first with the inherited declaration as a related location. A member of an inherited name and other parameter types is an overload, not marked `override`. A member with the signature of `equals`, `hashCode` or `toString` of `Any` MUST be marked like any other.
 
 #### Scenario: A missing and a stray override
 - **WHEN** `open class A { open fun f(): Int = 1 }`, `class B : A() { fun f(): Int = 2 }`, `class C : A() { override fun g(): Int = 2 }` and `class D { fun toString(): String = "d" }` are checked
 - **THEN** the type checker emits `E4046` at `f` in `B`, with help suggesting `override fun f`, at `g` in `C`, saying that it overrides nothing, and at `toString` in `D`, saying that it hides a member of `Any`
+
+#### Scenario: An override of a member of a file not imported
+- **WHEN** `lib/i.prism` declares `public interface I { fun f(x: Int): Int }`, `lib/mid.prism`, importing it, declares `public abstract class Mid : I { public open fun g(): Int = 7 }`, and `app/main.prism`, importing `lib/mid` alone, declares `public class Leaf : Mid() { override fun f(x: Int): Int = 2; override fun g(): Int = 8 }`
+- **THEN** the type checker emits `E4014` at `f`, naming `I` and `lib/i` with the help `add 'import /lib/i'`, rather than saying that `f` overrides nothing: the declaration it overrides is read only from an import
 
 ### Requirement: An Override Matches What It Overrides
 An override's parameter types MUST be the overridden member's, with the supertype's type arguments substituted, and its result type a subtype of the overridden one. A `val` MAY be overridden by a `var` and not the reverse; a property MUST NOT override a function, nor a function a property; and an override MUST NOT be less visible than what it overrides. Each mismatch MUST be `E4046`. An override without a written result or property type MUST have the overridden member's.
@@ -125,7 +129,7 @@ In a member of a class, and in a default body of an interface, `super.name` MUST
 - **THEN** the type checker emits `E4046` at `super.f()` (abstract), at `super.g()` (asking for `super<I>` or `super<J>`) and at `super<Any>` (not a direct supertype written by the class)
 
 ### Requirement: A Subclass Is Constructed After Its Superclass
-Constructing an object of a class with a superclass MUST, in this order: evaluate the constructor's arguments; make the object, of the constructed class; evaluate the superclass constructor's arguments; run the superclass's construction on the object, which does the same for its own superclass first; then initialize the class's constructor properties and run its initializers and `init` blocks as written. The superclass's constructor is chosen by its arguments as an overloaded call is.
+Constructing an object of a class with a superclass MUST, in order: evaluate the constructor's arguments; make the object, of the constructed class; evaluate the superclass constructor's arguments; run the superclass's construction on the object, its own superclass's first; then initialize the constructor properties and run the initializers and `init` blocks as written. The superclass's constructor is chosen by its arguments as an overloaded call is, in the supertype list or in `super(...)`.
 
 #### Scenario: Order across three levels
 - **WHEN** `open class A(val a: Int) { init { println("A " + a.toString()) } }`, `open class B(b: Int) : A(note(b)) { val twice: Int = b * 2; init { println("B") } }` and `class C : B(3) { init { println("C") } }` are declared with `fun note(n: Int): Int { println("arg"); return n + 1 }`, and `fun main() { val c = C(); println(c.a + c.twice) }` runs with `--check-allocations`
@@ -134,6 +138,10 @@ Constructing an object of a class with a superclass MUST, in this order: evaluat
 #### Scenario: An exception class of the study programs
 - **WHEN** `lib/errors.prism` declares `public open class Exception(val message: String)` and `app/main.prism`, importing it, declares `class ParseException(message: String, val position: Int) : Exception(message)` and `fun main() { val e: Exception = ParseException("Unexpected end", 7); println(e.message.length); println((e as ParseException).position) }`, which runs with `--check-allocations`
 - **THEN** stdout is `14` and `7`, one per line, and the exit status is 0
+
+#### Scenario: A superclass constructor chosen among several
+- **WHEN** `open class Shape { val name: String; constructor(n: Int) { name = "n" + n.toString() }; constructor(s: String) { name = s } }`, `class Dot : Shape("dot")` and `class Box(w: Int) : Shape(w * 2)` are declared and `fun main() { println(Dot().name); println(Box(3).name) }` runs with `--check-allocations`
+- **THEN** stdout is `dot` and `n6`, one per line, and the exit status is 0
 
 ### Requirement: Supertype Constructor Arguments Do Not Read the Object
 The arguments of the superclass's constructor MUST be evaluated with the constructor's parameters in scope and without `this`: a use of `this` or of a member of the class MUST be rejected with `E4045`, saying that the object is not initialized yet. The name of a constructor parameter, a `val` or `var` one included, MUST denote the argument's value there.
@@ -289,3 +297,29 @@ The generic types the paired study programs (`docs/design/studies/user-code-samp
 #### Scenario: A view model exposing its state
 - **WHEN** `interface StateFlow<out T> { val value: T }`, `class MutableStateFlow<T>(override var value: T) : StateFlow<T>`, `fun <T> MutableStateFlow<T>.update(function: (T) -> T) { value = function(value) }`, `interface FeedUiState`, `class Loading : FeedUiState`, `class Failed(val code: Int) : FeedUiState` and `class FeedViewModel { private val _uiState = MutableStateFlow<FeedUiState>(Loading()); val uiState: StateFlow<FeedUiState> = _uiState; fun fail() { _uiState.value = Failed(3) }; fun retry() { _uiState.update { state -> if (state is Failed) Loading() else state } } }` are declared and `fun main() { val vm = FeedViewModel(); println(vm.uiState.value is Loading); vm.fail(); val s = vm.uiState.value; println(if (s is Failed) s.code else 0); vm.retry(); println(vm.uiState.value is Loading) }` runs with `--check-allocations`
 - **THEN** stdout is `true`, `3` and `true`, one per line, and the exit status is 0
+
+### Requirement: Overload Sets Are Inherited and Extended
+The member functions of a name on a class or an interface MUST be those it declares and those it inherits, an inherited one being replaced by the override of its parameter types. A subtype MAY declare a member of an inherited name with other parameter types, without `override`, which joins the inherited ones. A call through any type MUST choose among the members of that type and run the implementation of the object's class.
+
+#### Scenario: A set extended in a subclass
+- **WHEN** `open class B { open fun f(x: Int): String = "B.int" }` and `class S : B() { fun f(x: String): String = "S.str"; override fun f(x: Int): String = "S.int" }` are declared and `fun main() { val o = S(); println(o.f(1)); println(o.f("a")); val b: B = o; println(b.f(2)) }` runs with `--check-allocations`
+- **THEN** stdout is `S.int`, `S.str` and `S.int`, one per line, and the exit status is 0
+
+#### Scenario: Overloads across interfaces and a class
+- **WHEN** `interface Bag<E> { fun add(element: E): Boolean }`, `interface Line<E> : Bag<E> { fun add(index: Int, element: E) }` and `class Store : Line<String> { var log: String = ""; override fun add(element: String): Boolean { log += element; return true }; override fun add(index: Int, element: String) { log += index.toString() + element } }` are declared and `fun main() { val s = Store(); val l: Line<String> = s; val b: Bag<String> = s; l.add(0, "a"); l.add("b"); b.add("c"); s.add(1, "d"); println(s.log) }` runs with `--check-allocations`
+- **THEN** stdout is `0abc1d`, and the exit status is 0
+
+#### Scenario: An override of an overload that does not exist
+- **WHEN** `open class B { open fun f(x: Int): Int = 1; open fun f(x: String): Int = 2 }` and `class S : B() { override fun f(x: Double): Int = 3 }` are checked
+- **THEN** the type checker emits `E4046` at `f` in `S`, saying that it overrides nothing and listing `f(Int)` and `f(String)`
+
+### Requirement: Two Supertypes Joining a Name Under Different Parameter Types
+A class or an interface that inherits, from two supertypes that each declare a member function of one name once, two members of that name with different parameter types MUST be rejected with `E4046` at its declaration, saying that joining them is not supported yet; so MUST one that inherits members of one name and one signature from a supertype that overloads the name and one that declares it once, whose keys differ.
+
+#### Scenario: Two supertypes declaring f differently
+- **WHEN** `open class A { open fun f(x: Int): Int = 1 }`, `interface I { fun f(x: String): Int }` and `class C : A(), I { override fun f(x: String): Int = 2 }` are checked
+- **THEN** the type checker emits `E4046` at `C`, saying that joining the members `f` of `A` and `I` is not supported yet
+
+#### Scenario: One signature overloaded in one supertype and not in the other
+- **WHEN** `open class A { open fun f(x: Int): Int = 1; open fun f(x: String): Int = 2 }`, `interface I { fun f(x: Int): Int }` and `class C : A(), I { override fun f(x: Int): Int = 5 }` are checked
+- **THEN** the type checker emits `E4046` at `C`, saying that joining the members `f` of `A` and `I`, overloaded in one and not in the other, is not supported yet, beside the `E4047` of the member of `I` that no position of `C` implements
