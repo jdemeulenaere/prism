@@ -49,29 +49,52 @@ pub(crate) fn char_text(unit: u16) -> *mut u8 {
     from_utf16(&[unit])
 }
 
-/// Kotlin's `toIntOrNull()`: an optional `+` or `-`, then ASCII digits, within `Int`.
+/// Kotlin's `toIntOrNull()`: an optional `+` or `-`, then decimal digits, within `Int`. A digit
+/// is any unit the JVM's `Character.digit(c, 10)` reads, as Kotlin's `digitOf` does: the ASCII
+/// digits and the other decimal digits of the Basic Multilingual Plane (U+0663, Arabic-Indic
+/// three, is 3).
 pub(crate) fn to_int(view: StringView) -> Option<i32> {
-    let bytes = view.bytes();
-    let (negative, digits) = match bytes.first()? {
-        b'-' => (true, &bytes[1..]),
-        b'+' => (false, &bytes[1..]),
-        _ => (false, bytes),
+    let mut units = Units::from(view, 0);
+    let first = units.next()?;
+    let (negative, first_digit) = match first {
+        0x2D => (true, None),
+        0x2B => (false, None),
+        _ => (false, Some(first)),
     };
-    if digits.is_empty() {
-        return None;
-    }
     let mut value: i64 = 0;
-    for byte in digits {
-        if !byte.is_ascii_digit() {
-            return None;
-        }
-        value = value * 10 + (byte - b'0') as i64;
+    let mut digits = 0;
+    for unit in first_digit.into_iter().chain(units) {
+        value = value * 10 + i64::from(decimal_digit(unit)?);
+        digits += 1;
         if value > 1 << 31 {
             return None;
         }
     }
+    if digits == 0 {
+        return None;
+    }
     let value = if negative { -value } else { value };
     i32::try_from(value).ok()
+}
+
+/// The first unit of each run of ten decimal digits of the Basic Multilingual Plane (Unicode's
+/// `Nd` category, as the JVM's `Character.digit(c, 10)` reads them on JDK 21), ASCII first.
+const DIGIT_ZEROS: [u16; 37] = [
+    0x0030, 0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66,
+    0x0CE6, 0x0D66, 0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946,
+    0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0,
+    0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+];
+
+/// The value of the decimal digit `unit`, or `None` when it is no digit.
+fn decimal_digit(unit: u16) -> Option<u8> {
+    let zero = match DIGIT_ZEROS.binary_search(&unit) {
+        Ok(index) => DIGIT_ZEROS[index],
+        Err(0) => return None,
+        Err(index) => DIGIT_ZEROS[index - 1],
+    };
+    let digit = unit - zero;
+    (digit < 10).then_some(digit as u8)
 }
 
 /// Kotlin's `toDoubleOrNull()` on the JVM: the grammar of `java.lang.Double.valueOf`, with
@@ -473,7 +496,13 @@ mod tests {
             ("-2147483648", Some(i32::MIN)),
             ("2147483648", None),
             ("99999999999999999999", None),
-            ("٣", None),
+            ("٣", Some(3)),
+            ("-١٢", Some(-12)),
+            ("９٩۹", Some(999)),
+            ("٩٪", None),
+            ("༩༪", None),
+            ("+", None),
+            ("-", None),
         ] {
             assert_eq!(to_int(SharedString::new(text).view()), expected, "{}", text);
         }

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/to_number
+fun main() {
+    println("\u0663".toIntOrNull() ?: -1)
+    println("-\u0661\u0662".toInt())
+    println("\uFF19\u0669".toIntOrNull() ?: -1)
+    println("\u0669\u066A".toIntOrNull() == null)
+    println("+\u0967\u0966".toIntOrNull() ?: -1)
+}
