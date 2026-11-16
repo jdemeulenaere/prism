@@ -877,7 +877,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 }
                 continue;
             }
+            // A lent local holds no count to release (D7 of `count-optimizer`).
             let wanted = match declaration.kind {
+                _ if self.body.is_lent(local) => false,
                 LocalKind::Argument => true,
                 LocalKind::Return | LocalKind::User | LocalKind::Temporary => {
                     crossing[local.0 as usize]
@@ -4368,56 +4370,9 @@ fn unreached_blocks(body: &Body) -> Vec<bool> {
     reached.into_iter().map(|reached| !reached).collect()
 }
 
-/// The blocks of `body` reached from `bb0` that are the only successor of their only
-/// predecessor, through a `Goto`, a `Call` that returns or a `Drop`: those the lowering continues
-/// into from their predecessor's Cranelift block. Each continued block's chain starts at a block
-/// that is not continued, since a cycle of them would be unreachable.
-pub(crate) fn continued_blocks(body: &Body) -> Vec<bool> {
-    let count = body.blocks.len();
-    // Every block's predecessors, reached or not, once per edge.
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); count];
-    // (D9 of `error-returns`).
-    for (block, data) in body.blocks.iter() {
-        for successor in data.terminator.kind.successors() {
-            predecessors[successor.0 as usize].push(block.0 as usize);
-        }
-    }
-    let mut reached = vec![false; count];
-    let mut stack = if count == 0 { Vec::new() } else { vec![0usize] };
-    while let Some(block) = stack.pop() {
-        if reached[block] {
-            continue;
-        }
-        reached[block] = true;
-        for successor in body.blocks[prism_mir::BlockId(block as u32)]
-            .terminator
-            .kind
-            .successors()
-        {
-            stack.push(successor.0 as usize);
-        }
-    }
-    (0..count)
-        .map(|block| {
-            let [predecessor] = predecessors[block][..] else {
-                return false;
-            };
-            let only_exit = match &body.blocks[prism_mir::BlockId(predecessor as u32)]
-                .terminator
-                .kind
-            {
-                TerminatorKind::Goto(target)
-                | TerminatorKind::Drop { target, .. }
-                | TerminatorKind::Call {
-                    target: Some(target),
-                    ..
-                } => target.0 as usize == block,
-                _ => false,
-            };
-            block != 0 && predecessor != block && reached[block] && only_exit
-        })
-        .collect()
-}
+// A run of blocks is the count pass's and the shadow frame's unit as well as the lowering's
+// (task 1.2 of `count-optimizer`): one definition, in `prism-mir`.
+pub(crate) use prism_mir::counts::continued_blocks;
 
 /// The temporaries of `body` that are wholly assigned once, by a statement, and mentioned
 /// otherwise only after that assignment and in its block: their value never crosses a block, so

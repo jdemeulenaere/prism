@@ -31,6 +31,8 @@ mod variables;
 mod word;
 
 #[cfg(test)]
+mod counts_tests;
+#[cfg(test)]
 mod lowering_tests;
 #[cfg(test)]
 mod reload_tests;
@@ -51,5 +53,6 @@ pub use layout::{dump_layouts, Layout, LayoutTable};
 pub use link::{compiled_code_bytes, FunctionTable, Linker, SlotChange, ValueKeys, ValueTable};
 pub use program::{Program, RunningProgram, PROGRAM_STACK_SIZE};
 pub use reload::{LiveProgram, PreparedReload, ReloadWrites, SlotKind};
+pub use shadow::{external_raises, record_candidates};
 pub use supported::check_file;
 pub use unit::CodeUnit;

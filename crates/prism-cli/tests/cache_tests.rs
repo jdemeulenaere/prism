@@ -3686,3 +3686,40 @@ fn an_interface_that_gains_an_overload_rechecks_its_implementers() {
         explained
     );
 }
+
+/// execution: "A mode does not reuse another mode's code" (`count-optimizer`). A program run
+/// in the default counting mode, then naive on the same cache, compiles its unit anew under
+/// another key; a third run in the default mode reads its first entries and writes nothing.
+#[test]
+fn a_mode_does_not_reuse_another_mode_s_code() {
+    let workspace = Workspace::new(
+        "counting_modes",
+        &[(
+            "main.prism",
+            "import /prism/core\nclass Child(val id: Int)\nclass Holder(var child: Child)\nfun main() { val h = Holder(Child(3)); println(h.child.id) }\n",
+        )],
+    );
+    let run = |counts: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+            .current_dir(&workspace.root)
+            .env("PRISM_CACHE", &workspace.cache)
+            .env("PRISM_COUNTS", counts)
+            .args(["run", "--explain-cache", "main.prism"])
+            .output()
+            .expect("failed to execute prism CLI");
+        assert_success(&output);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
+        String::from_utf8_lossy(&output.stderr).to_string()
+    };
+    run("all");
+    let optimized = workspace.entries();
+    let naive = run("naive");
+    let both = workspace.entries();
+    assert!(
+        both.len() > optimized.len() && optimized.is_subset(&both),
+        "the naive run wrote no entry of its own:\n{}",
+        naive
+    );
+    run("all");
+    assert_eq!(workspace.entries(), both, "the default mode compiled again");
+}

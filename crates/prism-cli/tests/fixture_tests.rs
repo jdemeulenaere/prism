@@ -542,7 +542,18 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
     }
     let mut problems = Vec::new();
     if let Err(problem) = check_output(case, entry) {
+        // A case that fails in the default counting mode is rerun naive; if that passes, the
+        // removal that makes the difference is found and named (D9 of `count-optimizer`).
         problems.push(problem);
+        if let Some(named) = name_the_removal(case, entry) {
+            problems.push(named);
+        }
+    } else if in_naive_sample(case) {
+        // One executable case in four also runs naive against its expected output, so that
+        // the reference mode cannot rot (D9 of `count-optimizer`).
+        if let Err(problem) = check_naive(case, entry) {
+            problems.push(problem);
+        }
     }
     // Every executable case balances under injection (D19 of `error-returns`).
     if let Err(problem) = check_injection(case, entry) {
@@ -552,6 +563,153 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(problems.join("\n"))
+    }
+}
+
+/// Whether `case` is in the naive sample: one executable case in four, chosen by the hash of
+/// its name (D9 of `count-optimizer`). `PRISM_COUNTS_SAMPLE=all` takes every case, and `none`
+/// none (to measure what the sample costs).
+fn in_naive_sample(case: &Case) -> bool {
+    if case.watch_script.is_some() {
+        return false;
+    }
+    match std::env::var("PRISM_COUNTS_SAMPLE").as_deref() {
+        Ok("all") => return true,
+        Ok("none") => return false,
+        _ => {}
+    }
+    let hash = case
+        .name
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    hash % 4 == 0
+}
+
+/// One run of `case` in the counting mode `counts`, under `limit` when given, logging its
+/// removal decisions to `log` when given, with no build cache (a run under a limit uses none).
+fn run_counted(
+    case: &Case,
+    entry: &Path,
+    counts: &str,
+    limit: Option<u64>,
+    log: Option<&Path>,
+) -> Result<std::process::Output, String> {
+    let mut command = case_command(case, entry, Path::new("off"), case.inject.as_deref());
+    command
+        .env("PRISM_CACHE", "off")
+        .env("PRISM_COUNTS", counts);
+    if let Some(limit) = limit {
+        command.env("PRISM_COUNTS_LIMIT", limit.to_string());
+    }
+    if let Some(log) = log {
+        command.env("PRISM_COUNTS_LOG", log);
+    }
+    command
+        .output()
+        .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))
+}
+
+/// Whether `output` is what `case` expects: its status and its snapshots.
+fn behaves_as_expected(case: &Case, output: &std::process::Output) -> bool {
+    let expected = |file: &str| fs::read_to_string(case.dir.join(file)).unwrap_or_default();
+    output.status.code() == case.run_status
+        && String::from_utf8_lossy(&output.stdout) == expected("stdout.snap")
+        && String::from_utf8_lossy(&output.stderr) == expected("stderr.snap")
+}
+
+/// The naive run of a case of the sample, against its expected output.
+fn check_naive(case: &Case, entry: &Path) -> Result<(), String> {
+    let output = run_counted(case, entry, "naive", None, None)?;
+    if behaves_as_expected(case, &output) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} (naive counts): status {:?}\n--- stdout\n{}--- stderr\n{}",
+        case.name,
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+/// The first of `decisions` numbered decisions whose application makes `passes` fail, given
+/// that `passes(0)` holds and `passes(decisions)` does not, and the number of runs it took: a
+/// binary search over the limit, about 17 runs for 100,000 decisions.
+fn first_failing_decision(decisions: u64, mut passes: impl FnMut(u64) -> bool) -> (u64, u32) {
+    // `passes(low)` holds and `passes(high)` does not.
+    let (mut low, mut high, mut runs) = (0u64, decisions, 0u32);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        runs += 1;
+        if passes(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    (high, runs)
+}
+
+/// For a case that fails in the default mode: its naive run, and when that passes, the
+/// removal whose application makes the difference, as `counts: removal <k> (<rule>) in <body>
+/// at <file>:<line>:<column>: <statement>`, found by bisection over `PRISM_COUNTS_LIMIT`.
+fn name_the_removal(case: &Case, entry: &Path) -> Option<String> {
+    if case.watch_script.is_some() {
+        return None;
+    }
+    let naive = run_counted(case, entry, "naive", None, None).ok()?;
+    if !behaves_as_expected(case, &naive) {
+        return Some(format!(
+            "{}: the naive run fails too, so no removal is to blame",
+            case.name
+        ));
+    }
+    let log = std::env::temp_dir().join(format!(
+        "prism_counts_log_{}_{}",
+        std::process::id(),
+        case.name.replace('/', "_")
+    ));
+    let _ = fs::remove_file(&log);
+    let all = run_counted(case, entry, "all", None, Some(&log)).ok()?;
+    let lines: Vec<String> = fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let _ = fs::remove_file(&log);
+    if behaves_as_expected(case, &all) || lines.is_empty() {
+        return Some(format!(
+            "{}: the naive run passes, and the default mode's failure did not repeat with its decisions logged",
+            case.name
+        ));
+    }
+    let (first, runs) = first_failing_decision(lines.len() as u64, |limit| {
+        run_counted(case, entry, "all", Some(limit), None)
+            .is_ok_and(|output| behaves_as_expected(case, &output))
+    });
+    Some(format!(
+        "{} ({} runs of the bisection)\n{}; PRISM_COUNTS_LIMIT={} passes",
+        case.name,
+        runs,
+        lines[first as usize - 1],
+        first - 1
+    ))
+}
+
+/// The bisection finds the first failing decision of 100,000 in at most 17 runs (task 1.6 of
+/// `count-optimizer`).
+fn the_bisection_finds_the_first_failing_decision(_: &[Case]) {
+    for wrong in [1u64, 2, 777, 54_321, 99_999, 100_000] {
+        let mut runs = 0;
+        let (found, counted) = first_failing_decision(100_000, |limit| {
+            runs += 1;
+            limit < wrong
+        });
+        assert_eq!(found, wrong);
+        assert_eq!(counted, runs);
+        assert!(runs <= 17, "{} runs for decision {}", runs, wrong);
     }
 }
 
@@ -1463,6 +1621,117 @@ fn example_elaborated_mir_is_well_formed() {
     );
 }
 
+/// The violations of the counted MIR of `units` (composed files), in the naive mode and with
+/// every rule (task 1.5 of `count-optimizer`): `MirFile::validate` over the counted file, and
+/// `prism_mir::counts::verify_counted` over each body the backend lowers, its holdings at raise
+/// sites checked against the records the shadow frame may hold.
+fn counted_violations(label: &str, units: &[prism_mir::MirFile], violations: &mut Vec<String>) {
+    use prism_mir::counts::{count_file, verify_counted, Decisions, Mode};
+    for mode in [Mode::naive(), Mode::all()] {
+        let decisions = Decisions::default();
+        for unit in units {
+            let counted = count_file(unit, &mode, &decisions);
+            // What the validator says of the counted file and not of the composed one: the
+            // library's files, which no other test validates, have violations of their own
+            // (boxes of `Any?` into `Any` in `ArrayList`), which the pass does not cause.
+            let composed: std::collections::HashSet<String> = unit.validate().into_iter().collect();
+            for violation in counted.validate() {
+                if !composed.contains(&violation) {
+                    violations.push(format!("{} ({}): {}", label, mode.key(), violation));
+                }
+            }
+            for (id, body) in counted.bodies.iter() {
+                if !body.type_parameters.is_empty() {
+                    continue;
+                }
+                let recorded = prism_codegen::record_candidates(body, &counted.types);
+                for violation in verify_counted(
+                    &counted,
+                    id,
+                    Some(&recorded),
+                    &prism_codegen::external_raises,
+                ) {
+                    violations.push(format!("{} ({}): {}", label, mode.key(), violation));
+                }
+            }
+        }
+    }
+}
+
+/// mir: "Counted MIR". The counted MIR of the entry file of every case that passes `prism
+/// check`, in both counting modes, balances: every owned counted local is released or moved
+/// once after each write on every path, has a record wherever it may be held across a raise
+/// site, and every lent local meets its rule (`prism_mir::counts::verify_counted`).
+fn fixture_counted_mir_is_balanced(cases: &[Case]) {
+    let mut violations = Vec::new();
+    let mut verified = 0;
+    for case in cases {
+        // A library case's program needs its injected modules, which the dumps do not take.
+        if !case.expected.is_empty() || case.library.is_some() {
+            continue;
+        }
+        let entry = entry_of(case);
+        if !entry.is_file() {
+            continue;
+        }
+        let composed = match prism_cli::dump_composed_mir(&entry) {
+            Ok(dump) => dump.mir,
+            Err(_) => continue,
+        };
+        verified += 1;
+        let check = || {
+            let mut found = Vec::new();
+            counted_violations(&case.name, std::slice::from_ref(&composed), &mut found);
+            found
+        };
+        match std::panic::catch_unwind(check) {
+            Ok(found) => violations.extend(found),
+            Err(panic) => violations.push(format!(
+                "{}: the count pass or its checker panicked: {}",
+                case.name,
+                panic_message(&panic)
+            )),
+        }
+    }
+    assert!(verified > 200, "only {} files counted", verified);
+    assert!(
+        violations.is_empty(),
+        "{} counted MIR violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// mir: "Counted MIR", over the programs of `examples/`: every unit the backend lowers for each
+/// example entry (its files, the library files it reaches, compiled from their sources, and its
+/// instances) balances in both counting modes.
+fn example_counted_mir_is_balanced() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut files = Vec::new();
+    prism_files(&examples, &mut files);
+    let mut violations = Vec::new();
+    let mut programs = 0;
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap_or_default();
+        if !source.contains("fun main(") {
+            continue;
+        }
+        let units = match prism_cli::program_composed_mir(file) {
+            Ok(units) => units,
+            Err(err) => panic!("{}: no composed MIR:\n{}", file.display(), err.render()),
+        };
+        programs += 1;
+        counted_violations(&file.display().to_string(), &units, &mut violations);
+    }
+    assert!(programs >= 4, "only {} example programs counted", programs);
+    assert!(
+        violations.is_empty(),
+        "{} counted MIR violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
 /// code-generation: "Symbols Derive from Declaration Paths". Every body of the elaborated MIR of
 /// every passing case's entry gets a symbol, and no two bodies of a file share one.
 fn fixture_symbols_are_distinct(cases: &[Case]) {
@@ -2098,6 +2367,17 @@ const CORPUS_CHECKS: &[CorpusCheck] = &[
     }),
     ("example_elaborated_mir_is_well_formed", |_| {
         example_elaborated_mir_is_well_formed()
+    }),
+    (
+        "fixture_counted_mir_is_balanced",
+        fixture_counted_mir_is_balanced,
+    ),
+    (
+        "the_bisection_finds_the_first_failing_decision",
+        the_bisection_finds_the_first_failing_decision,
+    ),
+    ("example_counted_mir_is_balanced", |_| {
+        example_counted_mir_is_balanced()
     }),
     ("the_examples_composables_take_no_state", |_| {
         the_examples_composables_take_no_state()

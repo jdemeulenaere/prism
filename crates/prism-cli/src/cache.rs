@@ -162,6 +162,14 @@ impl CacheKeys {
         hasher.write_str(kind.as_str());
         hasher.write_u64(FORMAT_VERSION);
         hasher.write_hash(&self.compiler);
+        // Code depends on the counting mode (D9 of `count-optimizer`): a naive run never reads
+        // an optimized entry, nor the reverse. Checks and records do not.
+        if matches!(
+            kind,
+            EntryKind::Unit | EntryKind::Instance | EntryKind::Library
+        ) {
+            hasher.write_str(&prism_mir::counts::run_mode().key());
+        }
         hasher
     }
 }
@@ -196,6 +204,12 @@ impl BuildCache {
     /// platform's per-user cache directory. `None` when the cache is `off`, when no cache
     /// directory is known, or when the compiler executable cannot be identified.
     pub fn from_environment() -> Option<Self> {
+        // A run under `PRISM_COUNTS_LIMIT` numbers the removals of every unit it compiles, so
+        // a unit loaded instead of compiled would shift the numbers of the next: it uses no
+        // cache (D9 of `count-optimizer`).
+        if prism_mir::counts::run_mode().limit().is_some() {
+            return None;
+        }
         let variable = |name: &str| std::env::var(name).ok();
         let directory = cache_directory(std::env::consts::OS, &variable)?;
         let compiler = compiler_identity_in(&directory)?;

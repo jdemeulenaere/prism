@@ -96,6 +96,18 @@ pub enum MirPhase {
     /// them, region markers became composer operations, and the compose runtime's intrinsics
     /// are composer operations too. What records, instances and the backend read.
     Composed,
+    /// Composed MIR through the count pass (`count-optimizer`, [`crate::counts`]), one body at
+    /// a time as the backend lowers it: the pass owns every retain and release of a counted
+    /// reference, and a body's lent locals ([`Body::lent_locals`]) hold one without a count.
+    /// Only `prism dump-mir --counted` and the tests' checker see a whole file of it.
+    Counted,
+}
+
+impl MirPhase {
+    /// Whether MIR of this phase went through the compose transform: composed and counted MIR.
+    pub fn is_composed(self) -> bool {
+        matches!(self, MirPhase::Composed | MirPhase::Counted)
+    }
 }
 
 /// What a body is the code of.
@@ -201,6 +213,11 @@ pub struct Body {
     /// last argument is the location of the call running it, a word, which its located
     /// run-time errors and its calls of other such functions use instead of their own.
     pub caller_location: bool,
+    /// The locals that hold a counted reference without a count of their own, by local index
+    /// (D2 of `count-optimizer`): set by the count pass alone, and empty before it, which every
+    /// body built, decoded, instantiated or composed is. A lent local is never dropped, never
+    /// recorded in a shadow frame and never moved into an owned position.
+    pub lent_locals: Vec<bool>,
     pub span: Span,
 }
 
@@ -305,7 +322,16 @@ impl ClosureStep {
 }
 
 impl Body {
-    /// Whether a call of the body requests an instance, read from its blocks: what
+    /// Whether `local` is lent: holds a counted reference without a count of its own (D2 of
+    /// `count-optimizer`).
+    pub fn is_lent(&self, local: LocalId) -> bool {
+        self.lent_locals
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether the body requests an instance, scanned from its blocks: what
     /// [`Body::requests_instances`] records.
     pub fn scan_requests_instances(&self) -> bool {
         crate::InstanceRequest::of_body(self).next().is_some()

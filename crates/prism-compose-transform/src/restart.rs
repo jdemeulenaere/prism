@@ -187,6 +187,7 @@ pub(crate) fn restart_body(
         origin: None,
         body_key: None,
         requests_instances: false,
+        lent_locals: Vec::new(),
         caller_location: false,
         span,
     };

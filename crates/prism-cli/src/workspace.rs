@@ -26,10 +26,23 @@ pub use prism_pipeline::{check_library, WorkspaceError};
 /// The precompiled library this executable ships (D4 of `precompiled-library`), parsed once;
 /// `None` when its build script could build none.
 pub fn shipped_library_image() -> Option<&'static LibraryImage> {
+    // `PRISM_COUNTS_LIBRARY=1` compiles the library from its sources in the run's counting
+    // mode (D9 of `count-optimizer`): the image holds the default mode's code.
+    if counts_compile_library() {
+        return None;
+    }
     static IMAGE: std::sync::OnceLock<Option<LibraryImage>> = std::sync::OnceLock::new();
     IMAGE
         .get_or_init(|| LibraryImage::parse(prism_library_image::IMAGE))
         .as_ref()
+}
+
+/// Whether `PRISM_COUNTS_LIBRARY=1` asks for the library compiled in the run's counting mode,
+/// read once.
+pub fn counts_compile_library() -> bool {
+    static LIBRARY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LIBRARY
+        .get_or_init(|| std::env::var_os("PRISM_COUNTS_LIBRARY").is_some_and(|value| value == "1"))
 }
 
 /// `image` when it was built for this process's target identity, compared once per call.
@@ -811,6 +824,22 @@ pub fn dump_composed_mir(entry: &Path) -> Result<MirDump, WorkspaceError> {
     Ok(MirDump {
         text: composed.dump(),
         mir: composed,
+    })
+}
+
+/// The counted MIR of the entry file `entry` (`prism dump-mir --counted`, D2 of
+/// `count-optimizer`): its composed MIR through the count pass in the run's counting mode,
+/// every compiled body as the backend lowers it.
+pub fn dump_counted_mir(entry: &Path) -> Result<MirDump, WorkspaceError> {
+    let (_, composed) = compose_entry(entry)?;
+    let counted = prism_mir::counts::count_file(
+        &composed,
+        prism_mir::counts::run_mode(),
+        &prism_mir::counts::Decisions::default(),
+    );
+    Ok(MirDump {
+        text: counted.dump(),
+        mir: counted,
     })
 }
 

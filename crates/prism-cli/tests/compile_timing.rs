@@ -2765,6 +2765,59 @@ fn literal_chains(n: usize) -> String {
     format!("fun main() {{\n{body}}}\n")
 }
 
+/// The classes of the count pass's shapes (`count-optimizer`, D12).
+const COUNTED_CLASSES: &str = "import /prism/core
+class Child(val id: Int)
+class Holder(var child: Child, val fixed: Child, var name: String)
+fun use(c: Child): Int = c.id
+";
+
+/// The `main` of a count pass shape around `body`.
+fn counted_main(body: &str) -> String {
+    format!(
+        "{COUNTED_CLASSES}fun main() {{\n    val h = Holder(Child(1), Child(2), \"a\")\n    val flag = h.fixed.id > 1\n    var total = 0\n{body}    println(total + h.child.id)\n}}\n"
+    )
+}
+
+/// `counted-calls`: `n` repetitions, in one straight body, of a call lending a `val` path, a
+/// `var` property read into a `val` local, and a call lending that local: the shape on which
+/// the proposal's probe of the count pass was quadratic (D1 of `count-optimizer`).
+fn counted_calls(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(body, "    total += use(h.fixed)").unwrap();
+        writeln!(body, "    val c{i} = h.child").unwrap();
+        writeln!(body, "    total += use(c{i})").unwrap();
+    }
+    counted_main(&body)
+}
+
+/// `fused-reads`: `n` reads of `var` properties of class and of string type, each used at once,
+/// in one run of blocks: the windows of the fusion rule (D6 of `count-optimizer`).
+fn fused_reads(n: usize) -> String {
+    let mut body = String::new();
+    for _ in 0..n / 2 {
+        writeln!(body, "    total += h.child.id").unwrap();
+        writeln!(body, "    total += h.name.length").unwrap();
+    }
+    counted_main(&body)
+}
+
+/// `last-use-moves`: `n` locals each stored into a new object at its last use, half of them
+/// inside a branch (D6 of `count-optimizer`, R3).
+fn last_use_moves(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        writeln!(body, "    val c{i} = Child({i})").unwrap();
+        if i % 2 == 0 {
+            writeln!(body, "    h.child = c{i}").unwrap();
+        } else {
+            writeln!(body, "    if (flag) {{ h.child = c{i} }}").unwrap();
+        }
+    }
+    counted_main(&body)
+}
+
 fn shapes() -> Vec<Shape> {
     let shape = |name, compiled, sizes, generate| Shape {
         name,
@@ -2963,11 +3016,16 @@ fn shapes() -> Vec<Shape> {
         shape("number-literals", true, SIZES, number_literals),
         shape("mixed-arithmetic", true, SIZES, mixed_arithmetic),
         shape("literal-chains", true, SIZES, literal_chains),
+        shape("counted-calls", true, SIZES, counted_calls),
+        shape("fused-reads", true, SIZES, fused_reads),
+        shape("last-use-moves", true, SIZES, last_use_moves),
     ]
 }
 
-const STAGES: [&str; 10] = [
-    "lex", "parse", "abi", "type", "mir", "borrow", "compose", "inst", "lower", "clif",
+/// `count`, the count pass (`count-optimizer`), runs between `inst` and `lower`; it is listed
+/// last so that the other stages keep their indices.
+const STAGES: [&str; 11] = [
+    "lex", "parse", "abi", "type", "mir", "borrow", "compose", "inst", "lower", "clif", "count",
 ];
 
 /// The host ISA with the backend's settings, then `extra`, overridden by
@@ -3208,8 +3266,8 @@ fn bounds(shape: &str, stage: &str, bound: f64) -> (f64, f64) {
 }
 
 /// The cost of each stage of `program`, `None` for the stages it does not reach.
-fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
-    let mut costs = [None; 10];
+fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 11] {
+    let mut costs = [None; 11];
     let source = program.source.as_str();
     let (tokens, cost) = timed(|| prism_lexer::Lexer::new(source).tokenize_all());
     costs[0] = Some(cost);
@@ -3268,6 +3326,23 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
     let mut module = JITModule::new(JITBuilder::with_isa(isa(&[]), default_libcall_names()));
     // The ISA the backend compiles large functions with (`prism_codegen::isa::is_large`).
     let large = isa(&[("regalloc_algorithm", "single_pass")]);
+    // The count pass over every body the backend lowers, the file's and the instances', in the
+    // default mode: timed apart, though the backend runs it again inside `lower`, before it
+    // lowers each body, so that its share of `lower` shows (D12 of `count-optimizer`).
+    let ((), cost) = timed(|| {
+        let decisions = prism_mir::counts::Decisions::default();
+        let mode = prism_mir::counts::Mode::all();
+        for file in std::iter::once(&files[0]).chain(instances.iter().map(|unit| &unit.file)) {
+            for (id, body) in file.bodies.iter() {
+                if body.type_parameters.is_empty() {
+                    std::hint::black_box(prism_mir::counts::count_body(
+                        file, id, &mode, &decisions,
+                    ));
+                }
+            }
+        }
+    });
+    costs[10] = Some(cost);
     let (units, cost) = timed(|| {
         prism_codegen::check_file(&files[0])
             .unwrap_or_else(|errors| panic!("unsupported: {:?}", errors));
@@ -3340,7 +3415,7 @@ const LONG_RUNS: usize = 3;
 /// of a shape is the denominator of every growth factor and takes a few milliseconds, so a
 /// single interrupted or frequency-scaled run of it would skew the growth in time most: it
 /// gets the most runs, for little time.
-fn best_of(program: &Generated, compiled: bool, min_runs: usize) -> [Option<Cost>; 10] {
+fn best_of(program: &Generated, compiled: bool, min_runs: usize) -> [Option<Cost>; 11] {
     let start = Instant::now();
     let mut best = compile(program, compiled);
     let total: Duration = best.iter().flatten().map(|cost| cost.time).sum();
@@ -3539,11 +3614,11 @@ fn measure_in_child(name: &str) -> Misses {
 /// finds too fast.
 fn measure_shape(shape: &Shape) -> Misses {
     let mut misses = Misses::default();
-    let mut previous: Option<(usize, [Option<Cost>; 10])> = None;
+    let mut previous: Option<(usize, [Option<Cost>; 11])> = None;
     // The size and `borrow` cost of each program.
     let mut borrow_costs: Vec<(usize, Cost)> = Vec::new();
     // The size and stage costs of each program.
-    let mut all_costs: Vec<(usize, [Option<Cost>; 10])> = Vec::new();
+    let mut all_costs: Vec<(usize, [Option<Cost>; 11])> = Vec::new();
     for &size in shape.sizes {
         let program = Generated {
             size,

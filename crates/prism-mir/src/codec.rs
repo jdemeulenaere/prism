@@ -2355,6 +2355,7 @@ impl Codec for Body {
             // Recomputed from the blocks when decoding, so the encoding (and every hash of it)
             // is that of the blocks alone.
             requests_instances: _,
+            lent_locals: _,
             caller_location,
             span,
         } = self;
@@ -2394,6 +2395,7 @@ impl Codec for Body {
             body_key: decoder.decode()?,
             explicit_groups: decoder.decode()?,
             requests_instances: false,
+            lent_locals: Vec::new(),
             caller_location: decoder.decode()?,
             span: decoder.decode()?,
         };

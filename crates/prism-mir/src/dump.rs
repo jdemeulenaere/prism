@@ -27,6 +27,7 @@ impl MirFile {
             MirPhase::Built => {}
             MirPhase::Elaborated => writeln!(out, "phase elaborated").unwrap(),
             MirPhase::Composed => writeln!(out, "phase composed").unwrap(),
+            MirPhase::Counted => writeln!(out, "phase counted").unwrap(),
         }
         for (id, body) in self.bodies.iter() {
             self.dump_body(&mut out, id, body);
@@ -85,14 +86,14 @@ impl MirFile {
         let compose = match (body.is_compose, self.phase) {
             (false, _) => String::new(),
             // A composable with explicit groups (D5 of `compose-library-in-prism`).
-            (true, MirPhase::Composed) if body.explicit_groups => {
+            (true, phase) if phase.is_composed() && body.explicit_groups => {
                 "compose composed explicit_groups ".to_string()
             }
             (true, _) if body.explicit_groups => "compose explicit_groups ".to_string(),
-            (true, MirPhase::Composed) if self.is_skippable(id) => {
+            (true, phase) if phase.is_composed() && self.is_skippable(id) => {
                 "compose composed skippable ".to_string()
             }
-            (true, MirPhase::Composed) => "compose composed ".to_string(),
+            (true, phase) if phase.is_composed() => "compose composed ".to_string(),
             (true, _) => "compose ".to_string(),
         };
         let at = position(body.span);
@@ -152,10 +153,13 @@ impl MirFile {
                 LocalKind::AccessRecord => "access record",
             };
             let var = if declaration.mutable { ", var" } else { "" };
+            // Counted MIR marks the locals that hold a reference without a count (D2 of
+            // `count-optimizer`).
+            let lent = if body.is_lent(local) { ", lent" } else { "" };
             writeln!(
                 out,
-                "  local _{}{}: {} ({}{})",
-                local.0, name, declaration.ty, kind, var
+                "  local _{}{}: {} ({}{}{})",
+                local.0, name, declaration.ty, kind, var, lent
             )
             .unwrap();
         }
@@ -167,96 +171,125 @@ impl MirFile {
         for (block, data) in body.blocks.iter() {
             writeln!(out, "  bb{}:", block.0).unwrap();
             for statement in &data.statements {
-                let text = match &statement.kind {
-                    // A conversion names its target, the type of the place it assigns (D13 of
-                    // `numeric-tower`).
-                    StatementKind::Assign(place, rvalue)
-                        if matches!(**rvalue, Rvalue::Convert(_)) =>
-                    {
-                        let Rvalue::Convert(operand) = &**rvalue else {
-                            unreachable!("matched above")
-                        };
-                        format!(
-                            "{} = convert {} as {}",
-                            printer.place(place),
-                            printer.operand(operand),
-                            place
-                                .try_ty(body, &self.types)
-                                .map_or_else(|| "?".to_string(), |ty| ty.to_string())
-                        )
-                    }
-                    StatementKind::Assign(place, rvalue) => {
-                        format!("{} = {}", printer.place(place), printer.rvalue(rvalue))
-                    }
-                    StatementKind::StorageLive(local) => format!("storage_live _{}", local.0),
-                    StatementKind::StorageDead(local) => format!("storage_dead _{}", local.0),
-                    StatementKind::Read(place) => format!("read {}", printer.place(place)),
-                    StatementKind::CheckInitialized {
-                        place,
-                        property,
-                        class,
-                    } => format!(
-                        "check initialized {} /* {} of {} */",
-                        printer.place(place),
-                        property,
-                        class
-                    ),
-                    StatementKind::Destructure {
-                        source,
-                        variant,
-                        parts,
-                    } => printer.destructure(*source, *variant, parts),
-                    StatementKind::GroupStart(group) => format!(
-                        "group_start g{} /* {} */",
-                        group.0,
-                        body.groups.get(*group).map_or_else(
-                            || "?".to_string(),
-                            |region| if region.continued {
-                                format!("{}, continued", region.step.describe())
-                            } else {
-                                region.step.describe()
-                            }
-                        )
-                    ),
-                    StatementKind::GroupEnd(group) => format!("group_end g{}", group.0),
-                    StatementKind::BeginAccess {
-                        place,
-                        exclusive,
-                        record,
-                        holder,
-                    } => format!(
-                        "_{} = access begin {} {}{}",
-                        record.0,
-                        if *exclusive { "exclusive" } else { "shared" },
-                        printer.place(place),
-                        holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
-                    ),
-                    StatementKind::AccessDepth { record, holder } => format!(
-                        "_{} = access depth{}",
-                        record.0,
-                        holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
-                    ),
-                    StatementKind::EndAccesses {
-                        start,
-                        end,
-                        handed_over,
-                    } => {
-                        let verb = if *handed_over { "hand over" } else { "end" };
-                        match end {
-                            Some(end) => format!("access {} _{}.._{}", verb, start.0, end.0),
-                            None => format!("access {} _{}", verb, start.0),
-                        }
-                    }
-                    StatementKind::KeepShare(place) => {
-                        format!("keep share {}", printer.place(place))
-                    }
-                };
+                let text = printer.statement(statement);
                 writeln!(out, "    {} {}", text, position(statement.span)).unwrap();
             }
             let terminator = &data.terminator;
             let text = printer.terminator(&terminator.kind);
             writeln!(out, "    {} {}", text, position(terminator.span)).unwrap();
         }
+    }
+}
+
+impl Printer<'_> {
+    /// A statement as the dump prints it, without its position.
+    fn statement(&self, statement: &crate::Statement) -> String {
+        match &statement.kind {
+            // A conversion names its target, the type of the place it assigns (D13 of
+            // `numeric-tower`).
+            StatementKind::Assign(place, rvalue) if matches!(**rvalue, Rvalue::Convert(_)) => {
+                let Rvalue::Convert(operand) = &**rvalue else {
+                    unreachable!("matched above")
+                };
+                format!(
+                    "{} = convert {} as {}",
+                    self.place(place),
+                    self.operand(operand),
+                    place
+                        .try_ty(self.body, self.types)
+                        .map_or_else(|| "?".to_string(), |ty| ty.to_string())
+                )
+            }
+            StatementKind::Assign(place, rvalue) => {
+                format!("{} = {}", self.place(place), self.rvalue(rvalue))
+            }
+            StatementKind::StorageLive(local) => format!("storage_live _{}", local.0),
+            StatementKind::StorageDead(local) => format!("storage_dead _{}", local.0),
+            StatementKind::Read(place) => format!("read {}", self.place(place)),
+            StatementKind::CheckInitialized {
+                place,
+                property,
+                class,
+            } => format!(
+                "check initialized {} /* {} of {} */",
+                self.place(place),
+                property,
+                class
+            ),
+            StatementKind::Destructure {
+                source,
+                variant,
+                parts,
+            } => self.destructure(*source, *variant, parts),
+            StatementKind::GroupStart(group) => format!(
+                "group_start g{} /* {} */",
+                group.0,
+                self.body.groups.get(*group).map_or_else(
+                    || "?".to_string(),
+                    |region| if region.continued {
+                        format!("{}, continued", region.step.describe())
+                    } else {
+                        region.step.describe()
+                    }
+                )
+            ),
+            StatementKind::GroupEnd(group) => format!("group_end g{}", group.0),
+            StatementKind::BeginAccess {
+                place,
+                exclusive,
+                record,
+                holder,
+            } => format!(
+                "_{} = access begin {} {}{}",
+                record.0,
+                if *exclusive { "exclusive" } else { "shared" },
+                self.place(place),
+                holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
+            ),
+            StatementKind::AccessDepth { record, holder } => format!(
+                "_{} = access depth{}",
+                record.0,
+                holder.map_or_else(String::new, |holder| format!(" for _{}", holder.0))
+            ),
+            StatementKind::EndAccesses {
+                start,
+                end,
+                handed_over,
+            } => {
+                let verb = if *handed_over { "hand over" } else { "end" };
+                match end {
+                    Some(end) => format!("access {} _{}.._{}", verb, start.0, end.0),
+                    None => format!("access {} _{}", verb, start.0),
+                }
+            }
+            StatementKind::KeepShare(place) => {
+                format!("keep share {}", self.place(place))
+            }
+        }
+    }
+}
+
+impl MirFile {
+    /// Statement `statement` of `body` as `prism dump-mir` prints it, without its position:
+    /// how the count pass's log and the fixture harness name a statement (D9 of
+    /// `count-optimizer`).
+    pub fn render_statement(&self, body: &Body, statement: &crate::Statement) -> String {
+        Printer {
+            file: self,
+            body,
+            types: &self.types,
+        }
+        .statement(statement)
+    }
+
+    /// A terminator of `body` as `prism dump-mir` prints it, without its position.
+    pub fn render_terminator(&self, body: &Body, kind: &TerminatorKind) -> String {
+        Printer {
+            file: self,
+            body,
+            types: &self.types,
+        }
+        .terminator(kind)
     }
 }
 
@@ -453,7 +486,7 @@ impl Printer<'_> {
                 // An owned capture is an operand, `move _1` or `copy _2`; elaborated MIR prints
                 // how the closure borrows each other capture (D10 of `borrowck-exclusivity`).
                 let modes = match self.file.phase {
-                    MirPhase::Elaborated | MirPhase::Composed => self
+                    MirPhase::Elaborated | MirPhase::Composed | MirPhase::Counted => self
                         .file
                         .bodies
                         .get(*body)
@@ -760,6 +793,7 @@ pub(crate) mod tests {
             origin: None,
             body_key: None,
             requests_instances: false,
+            lent_locals: Vec::new(),
             caller_location: false,
             span: span(1, 1),
         };

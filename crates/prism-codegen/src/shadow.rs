@@ -299,6 +299,33 @@ impl Pending {
     }
 }
 
+/// Whether the external `path` raises, as the runtime's table says.
+pub fn external_raises(path: &DeclarationPath) -> bool {
+    crate::externals::entry_point(&path.name).is_some_and(|entry| entry.raises)
+}
+
+/// The locals of `body` that its shadow frame may record, by local index: the owned arguments
+/// and the locals that cross a raise site, never a lent one (D7 of `count-optimizer`). What the
+/// tests' checker of counted MIR compares the holdings at raise sites with
+/// (`prism_mir::counts::verify_counted`); the frame leaves out those without drop glue.
+pub fn record_candidates(body: &Body, types: &TypeTable) -> Vec<bool> {
+    let continued = prism_mir::counts::continued_blocks(body);
+    let crossing = crossing_locals(body, types, &continued, &external_raises);
+    body.locals
+        .iter()
+        .map(|(local, declaration)| {
+            !body.is_lent(local)
+                && match declaration.kind {
+                    prism_mir::LocalKind::Argument => true,
+                    prism_mir::LocalKind::Return
+                    | prism_mir::LocalKind::User
+                    | prism_mir::LocalKind::Temporary => crossing[local.0 as usize],
+                    _ => false,
+                }
+        })
+        .collect()
+}
+
 /// Whether some statement or terminator of `body` can raise, the stack check at its entry
 /// left aside.
 pub(crate) fn body_raises(
@@ -343,7 +370,7 @@ mod tests {
             .map(|(_, body)| body)
             .find(|body| owner_name(body) == name)
             .expect("the body");
-        let continued = crate::lower::continued_blocks(body);
+        let continued = prism_mir::counts::continued_blocks(body);
         let crossing = crossing_locals(body, &file.types, &continued, &|_| false);
         body.locals
             .iter()

@@ -61,6 +61,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         origin: None,
         body_key: None,
         requests_instances: false,
+        lent_locals: Vec::new(),
         caller_location: false,
         span: Span::dummy(),
     }

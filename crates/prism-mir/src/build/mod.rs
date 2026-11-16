@@ -630,6 +630,7 @@ impl<'a> Builder<'a> {
             origin: self.origin,
             body_key: None,
             requests_instances: false,
+            lent_locals: Vec::new(),
             caller_location: self.caller_location,
             span: self.span,
         };

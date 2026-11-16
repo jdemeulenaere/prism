@@ -1,7 +1,7 @@
 //! End-to-end integration tests for `prism check` driving workspace resolution.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1046,6 +1046,73 @@ fn test_cli_binary_dump_mir_is_deterministic() {
     assert!(text.contains("fun main::f(_1: Int): Int @1:1"), "{}", text);
     assert!(text.contains("_0 = copy _1 + const 1 @1:22"), "{}", text);
     assert_eq!(first.stdout, second.stdout);
+}
+
+/// mir: "Counted MIR Dump" (`count-optimizer`): `prism dump-mir --counted` prints the counted
+/// phase of `examples/run/main.prism`, in the naive mode as in the default one.
+#[test]
+fn the_counted_mir_dump_prints_its_phase() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/run/main.prism");
+    for counts in ["all", "naive"] {
+        let output = prism()
+            .env("PRISM_COUNTS", counts)
+            .args(["dump-mir", "--counted"])
+            .arg(&example)
+            .output()
+            .expect("failed to execute prism CLI");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(text.contains("\nphase counted\n"), "{}", text);
+    }
+    let output = prism()
+        .env("PRISM_COUNTS", "-nothing")
+        .args(["dump-mir", "--counted"])
+        .arg(&example)
+        .output()
+        .expect("failed to execute prism CLI");
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("PRISM_COUNTS: `-nothing`"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// execution: "A naive library under an optimized program" (`count-optimizer`): with
+/// `PRISM_COUNTS_LIBRARY=1` the library is compiled from its sources in the naive mode, and a
+/// program adding to and reading from a list of objects prints what the default mode prints.
+#[test]
+fn a_naive_library_under_an_optimized_program() {
+    let temp = create_temp_dir("naive_library");
+    let file = temp.join("main.prism");
+    fs::write(
+        &file,
+        "import /prism/collections/mutable_list_of\nimport /prism/core\nclass Child(val id: Int)\nfun main() {\n    val xs = mutableListOf(Child(1))\n    for (i in 2..<6) { xs.add(Child(i)) }\n    var total = 0\n    for (c in xs) { total += c.id }\n    println(total * 100 + xs[3].id)\n}\n",
+    )
+    .unwrap();
+    let run = |counts: &str, library: &str| {
+        let output = prism()
+            .env("PRISM_CACHE", temp.join("cache"))
+            .env("PRISM_COUNTS", counts)
+            .env("PRISM_COUNTS_LIBRARY", library)
+            .args(["run", "--check-allocations"])
+            .arg(&file)
+            .output()
+            .expect("failed to execute prism CLI");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).to_string(),
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        )
+    };
+    let optimized = run("all", "");
+    assert_eq!(optimized, (Some(0), "1504\n".to_string(), String::new()));
+    assert_eq!(run("naive", "1"), optimized);
+    fs::remove_dir_all(&temp).ok();
 }
 
 /// mir: "Dumping a file with type errors".

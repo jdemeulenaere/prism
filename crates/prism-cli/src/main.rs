@@ -39,10 +39,12 @@ COMMANDS:
     dump-typed-tree <file.prism>
                            Print the typed tree of a source file, checked against the ABIs of
                            its imports
-    dump-mir [--elaborated | --composed | --instances] <file.prism>
+    dump-mir [--elaborated | --composed | --counted | --instances] <file.prism>
                            Print the MIR of a source file that typechecks; with
                            --elaborated, borrow-check it and print its elaborated MIR; with
                            --composed, print that MIR through the compose transform; with
+                           --counted, print that MIR through the count pass in the counting
+                           mode of PRISM_COUNTS, lent locals marked '(lent)'; with
                            --instances, compile the program the file is the entry of and
                            print the composed MIR of every instance of a generic it needs
     run [--timings] [--check-allocations] [--frame-stats] [--no-cache] [--explain-cache]
@@ -94,6 +96,14 @@ ENVIRONMENT:
                            instructions the compiling thread ran to main ('timing:
                            instructions to main'), and those main ran, where the platform
                            counts them
+    PRISM_COUNTS           The counting mode: 'all' (the default), 'naive' (no count
+                           removed), or the rules to remove from 'all' ('-lent', '-fusion',
+                           '-immediates', '-last-use', comma separated)
+    PRISM_COUNTS_LIMIT     Apply only the first <n> count removals of the run, numbered in
+                           the order of units, bodies and statements (no build cache is used)
+    PRISM_COUNTS_LIBRARY   '1' compiles the library in the counting mode instead of using
+                           the precompiled one
+    PRISM_COUNTS_LOG       A file each count removal is appended to, one line each
 "#,
         VERSION
     );
@@ -103,6 +113,22 @@ fn main() {
     let started = std::time::Instant::now();
     memory_limit::start();
     let args: Vec<String> = env::args().collect();
+    // The counting mode, read once before anything compiles (D9 of `count-optimizer`).
+    let variable = |name: &str| env::var(name).ok();
+    match prism_mir::counts::Mode::parse(
+        variable("PRISM_COUNTS").as_deref(),
+        variable("PRISM_COUNTS_LIMIT").as_deref(),
+        variable("PRISM_COUNTS_FAULT").as_deref(),
+    ) {
+        Ok(mode) => prism_mir::counts::set_run_mode(
+            mode,
+            env::var_os("PRISM_COUNTS_LOG").map(std::path::PathBuf::from),
+        ),
+        Err(message) => {
+            eprintln!("Error: {}", message);
+            process::exit(1);
+        }
+    }
 
     if args.len() < 2 {
         print_usage();
@@ -146,7 +172,10 @@ fn main() {
         }
         "dump-mir" => {
             let flag = args.get(2).filter(|arg| {
-                *arg == "--elaborated" || *arg == "--composed" || *arg == "--instances"
+                *arg == "--elaborated"
+                    || *arg == "--composed"
+                    || *arg == "--counted"
+                    || *arg == "--instances"
             });
             let path = args.get(if flag.is_some() { 3 } else { 2 });
             match path {
@@ -517,6 +546,7 @@ fn run_dump_mir(path: &str, flag: Option<&str>) {
     let dump = match flag {
         Some("--elaborated") => prism_cli::dump_elaborated_mir(path),
         Some("--composed") => prism_cli::dump_composed_mir(path),
+        Some("--counted") => prism_cli::dump_counted_mir(path),
         _ => prism_cli::dump_mir(path),
     };
     match dump {

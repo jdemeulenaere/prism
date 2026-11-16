@@ -111,7 +111,7 @@ impl CodeUnit {
         module: &mut M,
     ) -> Result<CodeUnit, BackendError> {
         // The backend compiles composed MIR alone (D20 of `compose-transform`).
-        if file.phase != prism_mir::MirPhase::Composed {
+        if !file.phase.is_composed() {
             return Err(BackendError::new(format!(
                 "{} reached the backend without being composed",
                 file.module
@@ -151,7 +151,20 @@ impl CodeUnit {
             let contract = slot_contract(body, environment, restarted, &mut context.fingerprints);
             let mut function =
                 Function::with_name_signature(UserFuncName::user(0, id.as_u32()), signature);
-            BodyLowering::lower(&mut context, body, &mut function, &mut builder_context)?;
+            // The count pass, on every body the backend lowers, instances included (D1 of
+            // `count-optimizer`), in the run's counting mode.
+            // A counted file (`count_file`) is lowered as it is.
+            let counted = if file.phase == prism_mir::MirPhase::Counted {
+                std::borrow::Cow::Borrowed(body)
+            } else {
+                prism_mir::counts::count_body(
+                    file,
+                    body_id,
+                    prism_mir::counts::run_mode(),
+                    prism_mir::counts::run_decisions(),
+                )
+            };
+            BodyLowering::lower(&mut context, &counted, &mut function, &mut builder_context)?;
             functions.push(LoweredFunction {
                 symbol,
                 id,

@@ -96,7 +96,7 @@ impl Validator<'_> {
         if !crate::regions::has_markers(self.body) {
             return;
         }
-        if self.file.phase == MirPhase::Composed {
+        if self.file.phase.is_composed() {
             self.report("a region marker in composed MIR".to_string());
             return;
         }
@@ -206,7 +206,7 @@ impl Validator<'_> {
         // elaborated (D10 of `borrowck-exclusivity`).
         let expected_modes = match self.file.phase {
             MirPhase::Built => 0,
-            MirPhase::Elaborated | MirPhase::Composed => body.capture_count,
+            MirPhase::Elaborated | MirPhase::Composed | MirPhase::Counted => body.capture_count,
         };
         if body.capture_modes.len() != expected_modes {
             self.report(format!(
@@ -217,6 +217,7 @@ impl Validator<'_> {
                     MirPhase::Built => "built",
                     MirPhase::Elaborated => "elaborated",
                     MirPhase::Composed => "composed",
+                    MirPhase::Counted => "counted",
                 }
             ));
         }
@@ -323,6 +324,11 @@ impl Validator<'_> {
             Operand::Move(place, _) => {
                 if place.projections.contains(&Projection::Deref) {
                     self.report(format!("{} moves out of a dereference", at));
+                } else if self.body.is_lent(place.local) {
+                    self.report(format!(
+                        "{} moves the lent _{} into an owned position",
+                        at, place.local.0
+                    ));
                 }
                 // An element stays in its list; only `removeAt` and `removeLast` take one out
                 // (D7 of `collections`).
@@ -479,6 +485,31 @@ impl Validator<'_> {
         for (index, statement) in data.statements.iter().enumerate() {
             let at = format!("bb{}[{}]", block.0, index);
             match &statement.kind {
+                // In counted MIR, an uncounted copy of a counted place into a lent local (D2 of
+                // `count-optimizer`); no other MIR copies a counted value.
+                StatementKind::Assign(place, rvalue)
+                    if self.file.phase == MirPhase::Counted
+                        && place.projections.is_empty()
+                        && self.body.is_lent(place.local) =>
+                {
+                    let Rvalue::Use(Operand::Copy(source, _)) = &**rvalue else {
+                        self.report(format!(
+                            "{} writes the lent _{} other than by a copy",
+                            at, place.local.0
+                        ));
+                        continue;
+                    };
+                    let target = self.place_type(place, &at);
+                    let found = self.place_type(source, &at);
+                    if let Some(ty) = &found {
+                        if !crate::counts::is_counted(ty) {
+                            self.report(format!("{} lends a {}, which is not counted", at, ty));
+                        }
+                    }
+                    if let Some(ty) = target {
+                        self.expect(found, &ty, &format!("{} rvalue", at));
+                    }
+                }
                 StatementKind::Assign(place, rvalue) => {
                     if let Some(ty) = self.place_type(place, &at) {
                         self.rvalue(rvalue, &ty, &at);
@@ -562,7 +593,7 @@ impl Validator<'_> {
                 destination,
                 ..
             } => {
-                if self.file.phase != MirPhase::Composed {
+                if !self.file.phase.is_composed() {
                     self.report(format!("{} reads a slot in MIR that is not composed", at));
                 }
                 let found = self.operand_type(composer, &at);
@@ -600,7 +631,7 @@ impl Validator<'_> {
                     ));
                 }
                 if let Callee::Composer(_) = callee {
-                    if self.file.phase != MirPhase::Composed {
+                    if !self.file.phase.is_composed() {
                         self.report(format!(
                             "{} calls the composer in MIR that is not composed",
                             at
@@ -612,7 +643,7 @@ impl Validator<'_> {
                 // `compose-transform`).
                 let all_parameters = parameters;
                 let (parameters, parameter_kinds) = match callee {
-                    Callee::Value(place, _) if self.file.phase == MirPhase::Composed => {
+                    Callee::Value(place, _) if self.file.phase.is_composed() => {
                         match place.try_ty(self.body, self.types) {
                             Some(Type::Fn {
                                 is_compose: true,
@@ -737,6 +768,11 @@ impl Validator<'_> {
                 }
             }
             TerminatorKind::Drop { place, target } => {
+                // A lent local holds no count to release (D2 of `count-optimizer`).
+                if !place.projections.contains(&Projection::Deref) && self.body.is_lent(place.local)
+                {
+                    self.report(format!("{} releases the lent _{}", at, place.local.0));
+                }
                 if let Some(ty) = self.place_type(place, &at) {
                     if !needs_drop(&ty, self.types) {
                         self.report(format!("{} drops a {}, which needs no drop", at, ty));
@@ -1091,8 +1127,11 @@ impl Validator<'_> {
                     // And of a string, an immutable object (D1 of `strings-as-objects`).
                     // And of a value of a type parameter shared as its bound (D10 of
                     // `generic-classes`), which each instance resolves.
+                    // And of a runtime array (D3 of `kotlin-collections`), counted like a
+                    // string.
                     if !matches!(shared, Type::Rc(_) | Type::Any | Type::String)
                         && !found.is_shared_word()
+                        && !found.is_array_value()
                     {
                         self.report(format!("{} shares a {}, which is no share", at, found));
                     }
@@ -1319,7 +1358,7 @@ impl Validator<'_> {
                             // A composed composable closure also takes the composer and its
                             // change words (D19 of `compose-transform`).
                             if *is_compose
-                                && self.file.phase == MirPhase::Composed
+                                && self.file.phase.is_composed()
                                 && arguments.len() > params.len()
                                 && arguments[params.len()..].iter().all(|ty| *ty == Type::Long)
                             {

@@ -10,6 +10,7 @@
 pub mod abi_codec;
 mod build;
 pub mod codec;
+pub mod counts;
 pub mod dump;
 pub mod instantiate;
 pub mod mir;

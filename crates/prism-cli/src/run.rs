@@ -1026,6 +1026,18 @@ pub fn dump_instance_mir(entry: &Path) -> Result<String, WorkspaceError> {
         .collect())
 }
 
+/// The composed MIR of every unit the backend lowers for the program whose entry file is
+/// `entry`: each of its files, library files included, compiled from their sources, then each
+/// instance unit it needs. What the tests' checker of counted MIR runs over (task 1.5 of
+/// `count-optimizer`).
+pub fn program_composed_mir(entry: &Path) -> Result<Vec<MirFile>, WorkspaceError> {
+    let (graph, files) = elaborate_program_graph(entry)?;
+    let instances = program_instances(&graph, &files, false)?;
+    let mut units: Vec<MirFile> = files.into_iter().map(|(_, mir)| mir).collect();
+    units.extend(instances.into_iter().map(|instance| instance.file));
+    Ok(units)
+}
+
 /// The Cranelift IR of every instance unit the program whose entry file is `entry` needs, as
 /// `prism dump-clif --instances` prints it (D11 of `monomorphization`), or the program's errors
 /// of any stage.

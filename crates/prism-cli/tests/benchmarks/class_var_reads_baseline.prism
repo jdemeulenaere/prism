@@ -1,0 +1,16 @@
+import /prism/core
+
+// The baseline of `class_var_reads.prism`: the same loop reading a `val` property of class
+// type, `h.fixed.id`, which takes no share.
+class Child(val id: Int)
+
+class Holder(var child: Child, val fixed: Child)
+
+fun main() {
+    val h = Holder(Child(1), Child(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        total += h.fixed.id
+    }
+    println(total)
+}

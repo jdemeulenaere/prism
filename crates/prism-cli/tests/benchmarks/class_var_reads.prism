@@ -1,0 +1,17 @@
+import /prism/core
+
+// A `var` property of class type read and used at once, 10 million times: `h.child.id`
+// (`count-optimizer`, the row "a read of a var property of class type"), against
+// `class_var_reads_baseline.prism`, which reads a `val` property instead.
+class Child(val id: Int)
+
+class Holder(var child: Child, val fixed: Child)
+
+fun main() {
+    val h = Holder(Child(1), Child(1))
+    var total = 0
+    for (i in 0..<10000000) {
+        total += h.child.id
+    }
+    println(total)
+}
