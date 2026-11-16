@@ -305,7 +305,11 @@ impl TypeChecker {
             }
             if found_sealed {
                 if let Some(info) = self.classes.get_mut(&found) {
-                    if !info.sealed_subtypes.contains(id) {
+                    // Each class's supertypes are resolved once, together, so a subtype
+                    // listed twice (`: S, S`) is the last one recorded: one compare, not a
+                    // search of every subtype so far, which made a sealed type of `n`
+                    // subtypes cost `n²` compares.
+                    if info.sealed_subtypes.last() != Some(id) {
                         info.sealed_subtypes.push(id.clone());
                     }
                 }
