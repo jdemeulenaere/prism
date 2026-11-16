@@ -1,0 +1,34 @@
+// expect: ok
+// run: 101
+// events: events.txt
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Model {
+    val items: MutableList<Int> = mutableListOf(1, 2)
+}
+
+fun grow(model: Model) {
+    for (item in model.items) model.items.add(item)
+}
+
+compose fun Screen() {
+    val model = remember { Model() }
+    val clicks = remember { mutableStateOf(0) }
+    Column {
+        Text("Clicks: ${clicks.value}")
+        Button(onClick = { clicks.value += 1; grow(model) }) { Text("grow") }
+    }
+}
+
+fun main() { runApp(width = 400, height = 300) { Screen() } }

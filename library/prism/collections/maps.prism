@@ -1,0 +1,65 @@
+// `Map` and `MutableMap` with their entries, as Kotlin's `kotlin.collections.Map` and
+// `MutableMap`. (The file is `maps`: `/prism/collections/map` is the `map` operator's.)
+package prism.collections
+
+import collection
+import set
+
+// Keys, each with one value.
+public interface Map<K, out V> {
+    // A key and its value.
+    public interface Entry<out K, out V> {
+        public val key: K
+        public val value: V
+    }
+
+    public val size: Int
+
+    public fun isEmpty(): Boolean
+
+    public fun containsKey(key: K): Boolean
+
+    public fun containsValue(value: @UnsafeVariance V): Boolean
+
+    // The value of `key`, or `null` when the map has no such key.
+    public operator fun get(key: K): V?
+
+    // The value of `key`, or `defaultValue` when the map has no such key.
+    public fun getOrDefault(key: K, defaultValue: @UnsafeVariance V): V
+
+    public val keys: Set<K>
+
+    public val values: Collection<V>
+
+    public val entries: Set<Map.Entry<K, V>>
+}
+
+// A map whose keys and values can be changed. Its `keys`, `values` and `entries` are views:
+// removing from them removes from the map.
+public interface MutableMap<K, V> : Map<K, V> {
+    // An entry whose value can be replaced.
+    public interface MutableEntry<K, V> : Map.Entry<K, V> {
+        public fun setValue(newValue: V): V
+    }
+
+    // Gives `key` the value `value`, and gives the value it replaced, or `null`.
+    public fun put(key: K, value: V): V?
+
+    // Removes `key` and gives its value, or `null` when the map had no such key.
+    public fun remove(key: K): V?
+
+    public fun putAll(from: Map<K, V>): Unit
+
+    public fun clear(): Unit
+
+    // `map[key] = value`; Kotlin's is an extension of the same meaning.
+    public operator fun set(key: K, value: V) {
+        put(key, value)
+    }
+
+    override val keys: MutableSet<K>
+
+    override val values: MutableCollection<V>
+
+    override val entries: MutableSet<MutableMap.MutableEntry<K, V>>
+}

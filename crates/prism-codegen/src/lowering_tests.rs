@@ -2171,6 +2171,30 @@ fn arrays_of_words_and_integers() {
     assert_eq!(checked(|| assert_eq!(empty(), 0)), 0);
 }
 
+/// An array held by a property of an object is released with the object, and a property
+/// replaced by a copy releases the array it held (`kotlin-collections` group 4).
+#[test]
+fn arrays_held_by_objects() {
+    const HELD: &str = "package prism.test\n\
+    import /prism/collections/array\n\
+    internal class Box(n: Int) {\n\
+        internal var words: WordArray = WordArray(n)\n\
+        internal fun grow() { words = words.copyOf(words.size + 2) }\n\
+    }\n\
+    internal fun keep(): Int {\n\
+        val b = Box(3)\n\
+        b.grow()\n\
+        return b.words.size\n\
+    }\n";
+    let files = lower_files(&with_library(
+        &["prism/collections/array"],
+        &[("prism/test", HELD)],
+    ));
+    let program = compile_files(files);
+    let keep: ToInt = function(&program, "prism/test::keep");
+    checked(|| assert_eq!(keep(), 5));
+}
+
 /// code-generation, "The Runtime's Arrays": an index outside the array, a negative one
 /// included, raises `IndexOutOfBoundsException` at the access, before anything changes.
 #[test]

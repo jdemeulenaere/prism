@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+class Id(val n: Int) {
+    override fun equals(other: Any?): Boolean = other is Id && other.n == n
+    override fun hashCode(): Int = n
+}
+
+fun main() {
+    println(mutableListOf(Id(1)) == mutableListOf(Id(1)))
+    println(setOf(Id(1), Id(1)).size)
+    println(mutableListOf(0.0 / 0.0) == mutableListOf(0.0 / 0.0))
+    println(mutableListOf(0.0) == mutableListOf(-0.0))
+    println(mutableListOf(Id(2)).indexOf(Id(2)))
+    println(Id(3) in setOf(Id(3)))
+}

@@ -1,0 +1,14 @@
+// `Set` and `MutableSet`, as Kotlin's `kotlin.collections.Set` and `MutableSet`.
+package prism.collections
+
+import collection
+import iterator
+
+// A collection without two equal elements.
+public interface Set<out E> : Collection<E> {}
+
+// A set that elements can be added to and removed from: adding an element the set holds
+// changes nothing and gives `false`.
+public interface MutableSet<E> : Set<E>, MutableCollection<E> {
+    override fun iterator(): MutableIterator<E>
+}

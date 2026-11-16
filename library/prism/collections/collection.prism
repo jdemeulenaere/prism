@@ -1,0 +1,35 @@
+// `Collection` and `MutableCollection`, as Kotlin's `kotlin.collections.Collection` and
+// `MutableCollection`.
+package prism.collections
+
+import iterable
+import iterator
+
+// A number of elements that can be walked and asked whether they hold a value.
+public interface Collection<out E> : Iterable<E> {
+    public val size: Int
+
+    public fun isEmpty(): Boolean
+
+    public operator fun contains(element: @UnsafeVariance E): Boolean
+
+    public fun containsAll(elements: Collection<@UnsafeVariance E>): Boolean
+}
+
+// A collection that elements can be added to and removed from. Each answers whether the
+// collection changed.
+public interface MutableCollection<E> : Collection<E>, MutableIterable<E> {
+    override fun iterator(): MutableIterator<E>
+
+    public fun add(element: E): Boolean
+
+    public fun remove(element: E): Boolean
+
+    public fun addAll(elements: Collection<E>): Boolean
+
+    public fun removeAll(elements: Collection<E>): Boolean
+
+    public fun retainAll(elements: Collection<E>): Boolean
+
+    public fun clear(): Unit
+}

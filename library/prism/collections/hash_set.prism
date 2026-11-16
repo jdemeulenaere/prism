@@ -1,0 +1,76 @@
+// `HashSet` and `LinkedHashSet`, as Kotlin's: the keys of a `HashMap`, as Java's `HashSet` is,
+// so in insertion order (D3 of `kotlin-collections`).
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import collection
+import collection_text
+import hash_map
+import hash_map_views
+import iterable
+import iterator
+import set
+import set_text
+
+// Elements without two equal ones, in the order they were first added.
+public open class HashSet<E>(initialCapacity: Int) : MutableSet<E> {
+    internal val map: HashMap<E, Boolean> = HashMap(initialCapacity)
+
+    public constructor() : this(0)
+
+    public constructor(elements: Collection<E>) : this(0) {
+        addAll(elements)
+    }
+
+    override val size: Int get() = map.size
+
+    override fun isEmpty(): Boolean = map.isEmpty()
+
+    override fun contains(element: E): Boolean = map.containsKey(element)
+
+    override fun containsAll(elements: Collection<E>): Boolean {
+        for (element in elements) {
+            if (!map.containsKey(element)) return false
+        }
+        return true
+    }
+
+    override fun iterator(): MutableIterator<E> = HashMapIterator(map, 0)
+
+    // Adds `element` unless the set holds an equal one: then nothing changes.
+    override fun add(element: E): Boolean = map.put(element, true) == null
+
+    override fun remove(element: E): Boolean = map.remove(element) != null
+
+    override fun addAll(elements: Collection<E>): Boolean {
+        var changed = false
+        for (element in elements) {
+            if (add(element)) changed = true
+        }
+        return changed
+    }
+
+    override fun removeAll(elements: Collection<E>): Boolean = map.keys.removeAll(elements)
+
+    override fun retainAll(elements: Collection<E>): Boolean = map.keys.retainAll(elements)
+
+    override fun clear() {
+        map.clear()
+    }
+
+    override fun equals(other: Any?): Boolean = setsEqual(this, other)
+
+    override fun hashCode(): Int = setHash(this)
+
+    override fun toString(): String = collectionText(this, iterator())
+}
+
+// Kotlin's `LinkedHashSet`: a `HashSet`, whose order is already the insertion order.
+public open class LinkedHashSet<E>(initialCapacity: Int) : HashSet<E>(initialCapacity) {
+    public constructor() : this(0)
+
+    public constructor(elements: Collection<E>) : this(0) {
+        addAll(elements)
+    }
+}

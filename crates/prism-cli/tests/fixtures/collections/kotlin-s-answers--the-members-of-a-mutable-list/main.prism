@@ -1,0 +1,32 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val xs = mutableListOf(1, 2, 3)
+    xs.add(0, 0)
+    xs.addAll(xs)
+    println(xs)
+    xs.removeAll(setOf(0, 2))
+    println(xs)
+    xs.retainAll(setOf(3))
+    println(xs)
+    println(xs.lastIndexOf(3))
+    xs.addAll(1, mutableListOf(8, 9))
+    println(xs)
+    println(ArrayList<Int>(xs))
+    println(xs.set(0, 5))
+    println(xs.contains(9))
+    println(xs.containsAll(setOf(8, 9)))
+}

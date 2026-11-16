@@ -1,0 +1,33 @@
+// `mapOf`, `mutableMapOf`, `hashMapOf`, `linkedMapOf` and `emptyMap`, as Kotlin's: a new map of
+// the pairs given, in their order, a later pair's value replacing an earlier one's of its key.
+package prism.collections
+
+import /prism/core
+import /prism/core/pair
+import /prism/core/primitives
+import collection
+import hash_map
+import iterable
+import iterator
+import linked_hash_map
+import list
+import maps
+
+// A read-only map of the pairs.
+public fun <K, V> mapOf(vararg pairs: Pair<K, V>): Map<K, V> = linkedMapOf(*pairs)
+
+// A new map of the pairs.
+public fun <K, V> mutableMapOf(vararg pairs: Pair<K, V>): MutableMap<K, V> = linkedMapOf(*pairs)
+
+// A new `HashMap` of the pairs.
+public fun <K, V> hashMapOf(vararg pairs: Pair<K, V>): HashMap<K, V> = linkedMapOf(*pairs)
+
+// A new `LinkedHashMap` of the pairs.
+public fun <K, V> linkedMapOf(vararg pairs: Pair<K, V>): LinkedHashMap<K, V> {
+    val map = LinkedHashMap<K, V>(pairs.size)
+    for (pair in pairs) map.put(pair.first, pair.second)
+    return map
+}
+
+// An empty map. Kotlin gives one shared object; this gives a new empty map each time.
+public fun <K, V> emptyMap(): Map<K, V> = LinkedHashMap()

@@ -1,0 +1,198 @@
+// `ArrayList`, as Kotlin's `kotlin.collections.ArrayList` (D3 of `kotlin-collections`): the
+// elements in the first `length` words of a runtime array, grown by half when full. Its
+// equality, hash and text are Kotlin's `AbstractList`'s; `modifications` is Java's `modCount`,
+// which its iterators and the `for` loop over it check (D6).
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import array
+import array_list_iterator
+import collection
+import collection_text
+import iterable
+import iterator
+import mutable_list
+
+// Elements in an order, in an array that grows by half when full.
+public class ArrayList<E>(initialCapacity: Int) : MutableList<E> {
+    // The layout `prism-object`'s `ArrayListContents` reads: the array, the length and the count
+    // of structural changes, in this order.
+    internal var storage: WordArray = WordArray(initialCapacity)
+    internal var length: Int = 0
+    internal var modifications: Int = 0
+
+    // An empty list; its array is the runtime's static empty one until the first `add`.
+    public constructor() : this(0)
+
+    // A list of the elements of `elements`, in their order.
+    public constructor(elements: Collection<E>) : this(0) {
+        addAll(elements)
+    }
+
+    override val size: Int get() = length
+
+    override fun isEmpty(): Boolean = length == 0
+
+    override fun contains(element: E): Boolean = indexOf(element) >= 0
+
+    override fun containsAll(elements: Collection<E>): Boolean {
+        for (element in elements) {
+            if (!contains(element)) return false
+        }
+        return true
+    }
+
+    override fun get(index: Int): E {
+        if (index < 0 || index >= length) prism_rt_raise_index_out_of_bounds(index, length)
+        return storage.get(index) as E
+    }
+
+    override fun indexOf(element: E): Int {
+        // The array and the length as they are now: an `equals` that changes the list does not
+        // move the walk (Java's `indexOfRange`).
+        val words = storage
+        val count = length
+        for (index in 0..<count) {
+            if (element == words.get(index)) return index
+        }
+        return -1
+    }
+
+    override fun lastIndexOf(element: E): Int {
+        val words = storage
+        var index = length - 1
+        while (index >= 0) {
+            if (element == words.get(index)) return index
+            index -= 1
+        }
+        return -1
+    }
+
+    override fun iterator(): MutableIterator<E> = ArrayListIterator(this)
+
+    override fun add(element: E): Boolean {
+        modifications += 1
+        if (length == storage.size) grow(length + 1)
+        storage.set(length, element)
+        length += 1
+        return true
+    }
+
+    override fun add(index: Int, element: E) {
+        if (index < 0 || index > length) prism_rt_raise_index_out_of_bounds(index, length)
+        modifications += 1
+        if (length == storage.size) grow(length + 1)
+        storage.copyInto(storage, index + 1, index, length)
+        storage.set(index, element)
+        length += 1
+    }
+
+    override fun addAll(elements: Collection<E>): Boolean = addAll(length, elements)
+
+    override fun addAll(index: Int, elements: Collection<E>): Boolean {
+        if (index < 0 || index > length) prism_rt_raise_index_out_of_bounds(index, length)
+        // The elements are copied first, so a list may add itself (Java's `toArray`).
+        val added = wordsOf(elements)
+        modifications += 1
+        val count = added.size
+        if (count == 0) return false
+        if (length + count > storage.size) grow(length + count)
+        storage.copyInto(storage, index + count, index, length)
+        added.copyInto(storage, index, 0, count)
+        length += count
+        return true
+    }
+
+    override fun remove(element: E): Boolean {
+        val index = indexOf(element)
+        if (index < 0) return false
+        removeAt(index)
+        return true
+    }
+
+    override fun removeAt(index: Int): E {
+        if (index < 0 || index >= length) prism_rt_raise_index_out_of_bounds(index, length)
+        modifications += 1
+        val removed = storage.get(index)
+        storage.copyInto(storage, index, index + 1, length)
+        length -= 1
+        storage.set(length, null)
+        return removed as E
+    }
+
+    override fun set(index: Int, element: E): E {
+        if (index < 0 || index >= length) prism_rt_raise_index_out_of_bounds(index, length)
+        val replaced = storage.get(index)
+        storage.set(index, element)
+        return replaced as E
+    }
+
+    override fun clear() {
+        modifications += 1
+        storage.fill(null, 0, length)
+        length = 0
+    }
+
+    override fun removeAll(elements: Collection<E>): Boolean = keepOnly(elements, false)
+
+    override fun retainAll(elements: Collection<E>): Boolean = keepOnly(elements, true)
+
+    // Keeps the elements whose membership in `elements` is `kept`, in a new array; a change of
+    // the list by `elements.contains` raises `ConcurrentModificationException`.
+    private fun keepOnly(elements: Collection<E>, kept: Boolean): Boolean {
+        val words = storage
+        val count = length
+        val expected = modifications
+        val left = WordArray(count)
+        var leftCount = 0
+        for (index in 0..<count) {
+            val element = words.get(index) as E
+            if (elements.contains(element) == kept) {
+                left.set(leftCount, element)
+                leftCount += 1
+            }
+        }
+        if (modifications != expected) prism_rt_raise_concurrent_modification()
+        if (leftCount == count) return false
+        modifications += 1
+        storage = left
+        length = leftCount
+        return true
+    }
+
+    // Makes room for at least `minimum` elements: half as many again, at least 10.
+    private fun grow(minimum: Int) {
+        var capacity = storage.size + storage.size / 2
+        if (capacity < minimum) capacity = minimum
+        if (capacity < 10) capacity = 10
+        storage = storage.copyOf(capacity)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (other === this) return true
+        if (other !is MutableList<*>) return false
+        return listsEqual(this, other)
+    }
+
+    override fun hashCode(): Int {
+        val expected = modifications
+        var hash = 1
+        for (index in 0..<length) {
+            val element = storage.get(index)
+            hash = 31 * hash + (if (element == null) 0 else element.hashCode())
+        }
+        if (modifications != expected) prism_rt_raise_concurrent_modification()
+        return hash
+    }
+
+    override fun toString(): String = collectionText(this, iterator())
+}
+
+// Raises `IndexOutOfBoundsException` for `index` in `0..<length`.
+@TrackCaller
+private external fun prism_rt_raise_index_out_of_bounds(index: Int, length: Int): Nothing
+
+// Raises `ConcurrentModificationException` at its caller.
+@TrackCaller
+private external fun prism_rt_raise_concurrent_modification(): Nothing

@@ -254,7 +254,20 @@ impl AbiType {
                 let args = type_args.iter().map(lower).collect();
                 // `Outer.Inner` names a class nested in the class `Outer` (D15 of `classes`):
                 // it is declared where `Outer` is.
+                // An interface nested in one is named so too (D16 of `kotlin-collections`).
                 if let Some((outer, _)) = name.split_once('.') {
+                    if let Some((_, module)) =
+                        bind(name).filter(|(header, _)| header.kind == NominalKind::Interface)
+                    {
+                        return AbiType::Nominal {
+                            kind: NominalKind::Interface,
+                            marker: None,
+                            marker_parameters: Vec::new(),
+                            module,
+                            name: name.clone(),
+                            args,
+                        };
+                    }
                     return match bind(name).or_else(|| bind(outer)) {
                         Some((header, module)) if header.kind == NominalKind::Class => {
                             AbiType::Nominal {

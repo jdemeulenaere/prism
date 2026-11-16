@@ -184,7 +184,9 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 18] = [
+const LINEAR_STAGES: [&str; 20] = [
+    "collection-literals",
+    "collection-classes",
     "data-classes",
     "data-class-properties",
     "word-coercions",
@@ -728,6 +730,61 @@ fn iterable_loops(n: usize) -> String {
         .unwrap();
     }
     source.push_str("fun main() {\n    val c = Count(3)\n    println(l0(c, c))\n}\n");
+    source
+}
+
+/// `n` functions each building a list, a map and a set of eight elements with the library's
+/// constructors (D19 of `kotlin-collections`): calls of generic functions over one instance
+/// each, and the classes of the collections compiled once.
+fn collection_literals(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections/collection\n\
+         import /prism/collections/map_of\n\
+         import /prism/collections/maps\n\
+         import /prism/collections/mutable_list\n\
+         import /prism/collections/mutable_list_of\n\
+         import /prism/collections/set\n\
+         import /prism/collections/set_of\n\
+         import /prism/core\n\
+         import /prism/core/pair\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun c{i}(): Int {{\n    val xs = mutableListOf({i}, 1, 2, 3, 4, 5, 6, 7)\n    \
+             val m = mutableMapOf(\"a\" to {i}, \"b\" to 1, \"c\" to 2, \"d\" to 3, \"e\" to 4, \
+             \"f\" to 5, \"g\" to 6, \"h\" to 7)\n    \
+             val s = setOf({i}, 1, 2, 3, 4, 5, 6, 7)\n    return xs.size + m.size + s.size\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(c0())\n}\n");
+    source
+}
+
+/// `n` generic classes implementing `Iterable<E>`, each with its iterator class implementing
+/// `Iterator<E>` (D19 of `kotlin-collections`): tables, thunks and the protocol's calls.
+fn collection_classes(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections/iterable\n\
+         import /prism/collections/iterator\n\
+         import /prism/core\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "public class S{i}<E>(public val first: E, public val second: E) : Iterable<E> {{\n    \
+             override fun iterator(): Iterator<E> = W{i}(this)\n}}\n\
+             public class W{i}<E>(private val source: S{i}<E>) : Iterator<E> {{\n    \
+             private var at: Int = 0\n\n    \
+             override fun hasNext(): Boolean = at < 2\n\n    \
+             override fun next(): E {{\n        at += 1\n        \
+             return if (at == 1) source.first else source.second\n    }}\n}}\n\
+             fun t{i}(): Int {{\n    var n = 0\n    for (x in S{i}({i}, 1)) n += x\n    return n\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(t0())\n}\n");
     source
 }
 
@@ -2667,6 +2724,8 @@ fn shapes() -> Vec<Shape> {
         shape("interface-calls", true, SIZES, interface_calls),
         shape("index-calls", true, SIZES, index_calls),
         shape("iterable-loops", true, SIZES, iterable_loops),
+        shape("collection-literals", true, SIZES, collection_literals),
+        shape("collection-classes", true, SIZES, collection_classes),
         shape("object-expressions", true, SIZES, object_expressions),
         shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),

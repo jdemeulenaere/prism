@@ -367,6 +367,11 @@ impl TypeChecker {
         if convention == Convention::Equals && !self.check_equality_operator(f, receiver_ty) {
             return false;
         }
+        // A member `set` may give a value, as `MutableList.set` gives the element it replaced
+        // (D7 of `kotlin-collections`); indexed assignment discards it.
+        if member && convention == Convention::Set {
+            return true;
+        }
         match &f.return_type {
             Some(annotation) => {
                 let type_parameters = self.function_type_parameters(f);

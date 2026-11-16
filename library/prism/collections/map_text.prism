@@ -1,0 +1,70 @@
+// What Kotlin's `AbstractMap` gives every map: its equality, hash and text, and its entries'.
+package prism.collections
+
+import /prism/core
+import /prism/core/bits
+import /prism/core/primitives
+import collection
+import collection_text
+import iterable
+import iterator
+import maps
+
+// Kotlin's `AbstractMap.equals` past identity and type: the same size, and each entry of
+// `other` held by `map` with an equal value.
+internal fun mapsEqual(map: Map<Any?, Any?>, other: Map<*, *>): Boolean {
+    if (map.size != other.size) return false
+    val theirs = other as Map<Any?, Any?>
+    for (entry in theirs.entries) {
+        val key = entry.key
+        val mine = map.get(key)
+        if (entry.value != mine) return false
+        if (mine == null && !map.containsKey(key)) return false
+    }
+    return true
+}
+
+// The sum of the entries' hashes.
+internal fun mapHash(map: Map<*, *>): Int {
+    var hash = 0
+    for (entry in (map as Map<Any?, Any?>).entries) hash += entryHash(entry.key, entry.value)
+    return hash
+}
+
+// `{a=1, b=2}`, `(this Map)` for the map itself as a key or a value.
+internal fun mapText(map: Map<*, *>): String {
+    var text = "{"
+    var first = true
+    for (entry in (map as Map<Any?, Any?>).entries) {
+        if (!first) text = text + ", "
+        first = false
+        text = text + elementText(map, entry.key, "(this Map)") + "="
+        text = text + elementText(map, entry.value, "(this Map)")
+    }
+    return text + "}"
+}
+
+// An entry's hash: the key's and the value's, `xor`.
+internal fun entryHash(key: Any?, value: Any?): Int {
+    val keyHash = if (key == null) 0 else key.hashCode()
+    val valueHash = if (value == null) 0 else value.hashCode()
+    return keyHash xor valueHash
+}
+
+// An entry's equality: `other` is an entry with an equal key and an equal value.
+internal fun entriesEqual(key: Any?, value: Any?, other: Any?): Boolean {
+    if (other !is Map.Entry<*, *>) return false
+    val entry = other as Map.Entry<Any?, Any?>
+    return key == entry.key && value == entry.value
+}
+
+// Kotlin's hash of a key: 0 for `null`.
+internal fun hashOf(key: Any?): Int = if (key == null) 0 else key.hashCode()
+
+// The hash with its high bits folded into its low ones, as Java's `HashMap.hash`.
+internal fun spread(hash: Int): Int = hash xor (hash ushr 16)
+
+internal fun removedWord(): Any = prism_rt_removed_word()
+
+// The runtime's `REMOVED` word.
+private external fun prism_rt_removed_word(): Any

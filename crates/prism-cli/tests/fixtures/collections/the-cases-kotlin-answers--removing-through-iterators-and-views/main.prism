@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val xs = mutableListOf(1, 2, 3, 4)
+    val walk = xs.iterator()
+    while (walk.hasNext()) {
+        if (walk.next() % 2 == 0) walk.remove()
+    }
+    println(xs)
+    val m = mutableMapOf(1 to 1, 2 to 2, 3 to 3)
+    m.keys.removeAll(setOf(2))
+    println(m)
+    m.values.remove(3)
+    println(m)
+    m.entries.clear()
+    println(m)
+}

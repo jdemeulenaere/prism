@@ -1,0 +1,185 @@
+// The views of a `HashMap`, its iterator and its entries. The iterator follows
+// `LinkedHashMap`'s: the next entry is found when the previous one is given, so an entry added
+// after the last one was given ends the walk instead of raising.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import array
+import collection
+import collection_text
+import hash_map
+import iterable
+import iterator
+import map_text
+import maps
+import set
+import set_text
+
+// Walks the entries that are not holes; gives keys (`kind` 0), values (1) or entries (2).
+internal class HashMapIterator<K, V, T>(
+    private val map: HashMap<K, V>,
+    private val kind: Int,
+) : MutableIterator<T> {
+    private var next: Int = -1
+    private var last: Int = -1
+    private var expected: Int = map.modifications
+
+    init {
+        advance(0)
+    }
+
+    private fun advance(from: Int) {
+        var entry = from
+        while (entry < map.used && map.keyWords.get(entry) === removedWord()) entry += 1
+        next = if (entry < map.used) entry else -1
+    }
+
+    override fun hasNext(): Boolean = next >= 0
+
+    override fun next(): T {
+        if (map.modifications != expected) prism_rt_raise_concurrent_modification()
+        val entry = next
+        if (entry < 0) prism_rt_raise_no_such_element("")
+        last = entry
+        advance(entry + 1)
+        if (kind == 0) return map.keyWords.get(entry) as T
+        if (kind == 1) return map.valueWords.get(entry) as T
+        return HashMapEntry(map, entry, map.keyWords.get(entry) as K) as T
+    }
+
+    override fun remove() {
+        if (last < 0) prism_rt_raise_illegal_state("")
+        if (map.modifications != expected) prism_rt_raise_concurrent_modification()
+        map.removeEntry(last)
+        last = -1
+        expected = map.modifications
+    }
+}
+
+// An entry of `map`: its value is the map's while the entry holds `key`.
+internal class HashMapEntry<K, V>(
+    private val map: HashMap<K, V>,
+    private val entry: Int,
+    override val key: K,
+) : MutableMap.MutableEntry<K, V> {
+    override val value: V get() = map.valueWords.get(entry) as V
+
+    override fun setValue(newValue: V): V {
+        val replaced = map.valueWords.get(entry)
+        map.valueWords.set(entry, newValue)
+        return replaced as V
+    }
+
+    override fun equals(other: Any?): Boolean = entriesEqual(key, value, other)
+
+    override fun hashCode(): Int = entryHash(key, value)
+
+    override fun toString(): String =
+        elementText(this, key, "") + "=" + elementText(this, value, "")
+}
+
+// What the three views share: their size, walk and removal are the map's.
+internal abstract class HashMapView<K, V, T>(
+    internal val map: HashMap<K, V>,
+    private val kind: Int,
+) : MutableCollection<T> {
+    override val size: Int get() = map.size
+
+    override fun isEmpty(): Boolean = map.isEmpty()
+
+    override fun iterator(): MutableIterator<T> = HashMapIterator(map, kind)
+
+    override fun containsAll(elements: Collection<T>): Boolean {
+        for (element in elements) {
+            if (!contains(element)) return false
+        }
+        return true
+    }
+
+    override fun add(element: T): Boolean = prism_rt_raise_unsupported_operation("")
+
+    override fun addAll(elements: Collection<T>): Boolean = prism_rt_raise_unsupported_operation("")
+
+    override fun remove(element: T): Boolean {
+        val walk = iterator()
+        while (walk.hasNext()) {
+            if (walk.next() == element) {
+                walk.remove()
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun removeAll(elements: Collection<T>): Boolean = removeWhere(elements, true)
+
+    override fun retainAll(elements: Collection<T>): Boolean = removeWhere(elements, false)
+
+    private fun removeWhere(elements: Collection<T>, held: Boolean): Boolean {
+        var changed = false
+        val walk = iterator()
+        while (walk.hasNext()) {
+            if (elements.contains(walk.next()) == held) {
+                walk.remove()
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    override fun clear() {
+        map.clear()
+    }
+
+    override fun toString(): String = collectionText(this, iterator())
+}
+
+internal class HashMapKeys<K, V>(map: HashMap<K, V>) : HashMapView<K, V, K>(map, 0), MutableSet<K> {
+    override fun contains(element: K): Boolean = map.containsKey(element)
+
+    override fun remove(element: K): Boolean {
+        val entry = map.findEntry(element, hashOf(element))
+        if (entry < 0) return false
+        map.removeEntry(entry)
+        return true
+    }
+
+    override fun equals(other: Any?): Boolean = setsEqual(this, other)
+
+    override fun hashCode(): Int = setHash(this)
+}
+
+internal class HashMapValues<K, V>(map: HashMap<K, V>) : HashMapView<K, V, V>(map, 1) {
+    override fun contains(element: V): Boolean = map.containsValue(element)
+}
+
+internal class HashMapEntries<K, V>(
+    map: HashMap<K, V>,
+) : HashMapView<K, V, MutableMap.MutableEntry<K, V>>(map, 2),
+    MutableSet<MutableMap.MutableEntry<K, V>> {
+    override fun contains(element: MutableMap.MutableEntry<K, V>): Boolean {
+        val entry = map.findEntry(element.key, hashOf(element.key))
+        return entry >= 0 && map.valueWords.get(entry) == element.value
+    }
+
+    override fun equals(other: Any?): Boolean = setsEqual(this, other)
+
+    override fun hashCode(): Int = setHash(this)
+}
+
+// Raises `ConcurrentModificationException` at its caller.
+@TrackCaller
+private external fun prism_rt_raise_concurrent_modification(): Nothing
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing
+
+// Raises `IllegalStateException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_illegal_state(message: &String): Nothing
+
+// Raises `UnsupportedOperationException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_unsupported_operation(message: &String): Nothing

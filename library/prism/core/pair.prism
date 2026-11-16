@@ -3,21 +3,9 @@ package prism.core
 
 import primitives
 
-// Two values. Its equality, hash and text are Kotlin's: two pairs are equal when their
-// firsts and seconds are, its hash is `31 * first + second` of their hashes (0 for `null`),
-// and its text is `(first, second)`. A plain class until data classes exist, which will make
-// it `data class Pair<out A, out B>` with nothing changing for programs.
-public class Pair<out A, out B>(public val first: A, public val second: B) {
-    override fun equals(other: Any?): Boolean {
-        if (other === this) return true
-        if (other !is Pair<*, *>) return false
-        return first == other.first && second == other.second
-    }
-
-    override fun hashCode(): Int {
-        return 31 * first.hashCode() + second.hashCode()
-    }
-
+// Two values, Kotlin's data class: equal when their firsts and seconds are, hashed
+// `31 * first + second` (0 for `null`), printed `(first, second)`.
+public data class Pair<out A, out B>(public val first: A, public val second: B) {
     override fun toString(): String = "(" + first.toString() + ", " + second.toString() + ")"
 }
 

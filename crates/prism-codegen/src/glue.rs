@@ -1662,7 +1662,9 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         let pointer = self.context.pointer;
         let flags = MemFlagsData::trusted();
         match ty {
-            Type::Rc(_) => {
+            // An array is an object, whose own trace entry visits its words (D3 of
+            // `kotlin-collections`).
+            Type::Rc(_) | Type::WordArray => {
                 let shared = self.builder.ins().load(pointer, flags, address, 0);
                 self.visit(visitor, shared);
                 Ok(())
@@ -1692,7 +1694,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 self.builder.switch_to_block(present);
                 match inner.as_ref() {
                     // The pointer that was tested is the share.
-                    Type::Rc(_) => self.visit(visitor, value),
+                    Type::Rc(_) | Type::WordArray => self.visit(visitor, value),
                     inner => self.trace_value(inner, address, visitor)?,
                 }
                 self.builder.ins().jump(done, &[]);

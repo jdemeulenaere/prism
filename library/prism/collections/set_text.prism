@@ -1,0 +1,27 @@
+// What Kotlin's `AbstractSet` gives every set: its equality and hash.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import collection
+import iterable
+import iterator
+import set
+
+// Kotlin's `AbstractSet.equals`: `other` is the set, or a set of the same size whose elements
+// `set` all holds.
+internal fun setsEqual(set: Set<*>, other: Any?): Boolean {
+    if (other === set) return true
+    if (other !is Set<*>) return false
+    if (set.size != other.size) return false
+    return (set as Set<Any?>).containsAll(other as Collection<Any?>)
+}
+
+// The sum of the elements' hashes, 0 for `null`.
+internal fun setHash(set: Set<*>): Int {
+    var hash = 0
+    for (element in set as Set<Any?>) {
+        if (element != null) hash += element.hashCode()
+    }
+    return hash
+}

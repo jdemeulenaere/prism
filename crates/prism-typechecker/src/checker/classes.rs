@@ -330,6 +330,11 @@ impl TypeChecker {
             };
             for class in top.with_nested() {
                 let id = self.class_id(class);
+                // A file in an import cycle sees its own classes in the ABI of the file that
+                // imports it back; its declaration replaces what that ABI said.
+                if self.classes.get(&id).is_some_and(|info| !info.own) {
+                    self.classes.remove(&id);
+                }
                 if self.classes.contains_key(&id) {
                     self.errors.push(TypeError::DuplicateSymbol {
                         name: format!("duplicate class '{}'", class.qualified_name),
