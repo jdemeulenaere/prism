@@ -1082,8 +1082,8 @@ An unbox or a type test MUST decide from the word alone, and MUST load nothing t
 A test or cast to `Rc<T>` MUST pass exactly when the word is a reference whose header's descriptor is the testing unit's own descriptor of `T`, or matches it by fingerprint, size and alignment, which the runtime's `prism_rt_word_is` decides. A box MUST never pass as a share, nor a share as a number. A passing cast MUST give the word itself as the share and change no count.
 
 #### Scenario: Casting to a share in the IR dump
-- **WHEN** `struct Todo { val id: Int }` and `fun f(x: Any): Rc<Todo> = x as Rc<Todo>` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` compares the 8 bytes before the address in the word with the address of the data `main#type(main::Todo)`, calls `prism_rt_word_is` with the word and that address only on the path where they differ, and returns its parameter; it adds to no count word
+- **WHEN** `struct Todo { val id: Int }`, `fun make(): Any = Rc(Todo(1))` and `fun f(): Rc<Todo> = make() as Rc<Todo>` are declared and `prism dump-clif main.prism` runs
+- **THEN** `f` compares the 8 bytes before the address in the word with the address of the data `main#type(main::Todo)`, calls `prism_rt_word_is` with the word and that address only on the path where they differ, and returns the call's result; it adds to no count word (a word place would be shared before the cast: `ownership`, "A Place of Word Type Is Read by Sharing")
 
 #### Scenario: A share made by another file
 - **WHEN** `lib/user.prism` declares `public struct User { val name: String }` and `public fun make(): Any = Rc(User("a" + "b"))`, and `app/main.prism` imports `/lib/user` and declares `fun main() { val u = make() as Rc<User>; println(u.name) }`
@@ -1528,3 +1528,21 @@ Keeping records MUST add at most one pass over each body's statements and work p
 #### Scenario: Timing the error shapes
 - **WHEN** `PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test compile_timing -- --ignored --nocapture` runs
 - **THEN** `error-edges` and `raise-sites` grow by at most 4.6 times from 1,024 to 4,096 in every stage, as every other shape does
+
+### Requirement: A Generic Class Has One Layout and One Descriptor
+A stored property whose declared type is a type parameter MUST be one word, null until written, whatever the type argument. A generic class MUST have one layout, one descriptor, one id and one set of tables, none of which names a type argument, and its drop and trace glue MUST release and trace such a property as a word.
+
+#### Scenario: Dumping the layout of a generic class
+- **WHEN** `prism dump-layout` runs on a file declaring `class Box<T>(val value: T, val count: Int)` and functions taking a `Box<Int>` and a `Box<Long>?`
+- **THEN** it prints `Box<Int>` and `Box<Long>?` as 8 bytes, and one `contents of main::Box` with `value: Any?` and `count: Int`
+
+### Requirement: Functions Take Their Parameters in the Introducing Declaration's Form
+A member's machine signature MUST be its introducing declaration's: a parameter or result declared with a type parameter there is a word, whatever an override writes. Where one member implements members whose introducing declarations give it different forms, its class MUST have a thunk `<class>.<member>#as(<supertype>)` in the second form, which converts and calls the member through the class's table.
+
+#### Scenario: A thunk between a class and a generic interface
+- **WHEN** `open class IntOrder { open fun compare(a: Int, b: Int): Int = a - b }` and `open class Reversed : IntOrder(), Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }` are declared and `prism dump-layout` and `prism dump-clif` run
+- **THEN** under `tables of main::Reversed` the class table fills `compare()` with `main::Reversed.compare`, and under `as prism/core/comparator::Comparator` the position `compare()` is filled with `main::Reversed.compare#as(Comparator)`, a function that takes the object and two words, unboxes them and calls the class table's position
+
+#### Scenario: An override in the generic form
+- **WHEN** `class Descending : Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }` is declared and `prism dump-clif` runs
+- **THEN** `main::Descending.compare` takes the object and two 64-bit words and returns a 32-bit integer, and the class has no thunk

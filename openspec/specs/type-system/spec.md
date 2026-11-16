@@ -625,7 +625,7 @@ A compound assignment whose target is a binding of reference type MUST be reject
 - **THEN** the type checker emits `E4003` for `f` and `E4002` for `g`, with help suggesting `*r += 1` and `*r += a`
 
 ### Requirement: Output Built-In Arguments
-`print` and `println` (`/prism/core`) MUST take one positional argument, `println` also none, with a text form by the rule of template parts ("Built-In Text Forms of Template Parts", "Other Template Parts Call toString"). An argument without one (a nullable, `Unit`, a function value, a type parameter, or a struct or enum without a usable `toString()`) MUST be `E4026`, with a template part's help. Another count or a named argument MUST be `E4004`. A call MUST have type `Unit`.
+`print` and `println` (`/prism/core`) MUST take one positional argument, `println` also none, with a text form by the rule of template parts ("Built-In Text Forms of Template Parts", "Other Template Parts Call toString"). An argument without one (a nullable, `Unit`, a function value, a type parameter that is not a word, or a struct or enum without a usable `toString()`) MUST be `E4026`, with a template part's help. Another count or a named argument MUST be `E4004`. A call MUST have type `Unit`.
 
 #### Scenario: Printing an unsupported value
 - **WHEN** `struct P { val x: Int }` is declared without a `toString()` and `fun f(n: Int?) { println(P(1)); println(n); println({ 1 }) }` is checked
@@ -772,7 +772,7 @@ A part of any other non-nullable type MUST be inserted as the result of `toStrin
 - **THEN** the importing file typechecks successfully, calling the imported extension
 
 ### Requirement: Parts Without a Text Form Are Rejected
-A template part MUST be rejected with `E4026` at the part (the name of a name part, the expression of an expression part) when it is nullable (any `T?`, including `String?` and `null`), `Unit`, a function value or a type parameter, or when it has no `toString()` member usable by "Other Template Parts Call toString". The diagnostic MUST name the type and the reason.
+A template part MUST be rejected with `E4026` at the part (the name of a name part, the expression of an expression part) when it is nullable (any `T?`, including `String?` and `null`), `Unit`, a function value or a type parameter that is not a word, or when it has no `toString()` member usable by "Other Template Parts Call toString". The diagnostic MUST name the type and the reason.
 
 #### Scenario: A nullable part rejected
 - **WHEN** `fun f(name: String?, n: Int?): String = "Hello $name, ${n}"` is checked
@@ -1176,7 +1176,7 @@ When the value of an increment is used, its target MUST be a variable, a field p
 - **THEN** it prints `121212` and `false`, and the exit status is 0: `s` is shared into each word and stays usable
 
 ### Requirement: Types Without a Word Form Do Not Convert to Any
-A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a reference or a type parameter MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form.
+A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a reference or a type parameter that is not a word MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form.
 
 #### Scenario: A string given for Any rejected
 - **WHEN** `struct P { val x: Int }` and `fun show(x: Any) {}` are declared and `fun f(s: String, p: P) { val a: Any = s; show(p) }` is checked
@@ -1185,6 +1185,10 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 #### Scenario: A type parameter given for Any rejected
 - **WHEN** `fun <T> f(x: T): Any = x` is checked
 - **THEN** the type checker emits `E4005`, with help saying that a `T` is not known to have a word form, and no suggestion of `Rc(...)`
+
+#### Scenario: A class's type parameter given for Any
+- **WHEN** `class Box<T>(val value: T) { fun word(): Any? = value }` and `fun <T : Any?> g(x: T): Any? = x` are checked
+- **THEN** the file typechecks: both type parameters are words
 
 ### Requirement: A Share That May Hold Borrows Has No Word Form
 An `Rc<T>` whose contents may carry loans (a function value, a keeper, or a nullable, a `Heap<T>` or a share of one) MUST NOT convert to `Any` or `Any?`, nor be the type of a test or cast: an `Any` holds no borrow, and its type would hide the loans from the borrow checker. The conversion MUST be rejected with the mismatch code of its site, with help saying that the share may hold borrows.
@@ -1227,7 +1231,7 @@ A function value MUST NOT convert to a function type whose parameters or result 
 - **THEN** the first call typechecks, and the type checker emits `E4004` at `g` in the second, with help suggesting `{ x -> g(x) }`
 
 ### Requirement: Type Tests Have Type Boolean
-`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any`, a value of a class or interface type, the nullable of one, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, `String`, an `Rc` type, a class, an interface or `Any`, or the nullable of one, for which `null` passes. What a test proves about `e` afterwards is in "Type Tests Give Facts".
+`e is T` and `e !is T` MUST have the type `Boolean`. `e` MUST be an `Any`, a value of a class or interface type or of a type parameter that is a word, the nullable of one, or a shared reference to one, and is read in place, never moved. `T` MUST be `Boolean`, `Char`, a number type, `String`, an `Rc` type, a class or interface (arguments `*` or implied by `e`'s type) or `Any`, or the nullable of one, for which `null` passes. What a test proves is in "Type Tests Give Facts".
 
 #### Scenario: Type tests typecheck
 - **WHEN** `struct Todo { val id: Int }` is declared and `fun f(x: Any, y: &Any?): Boolean = x is Double || x !is Rc<Todo> || y is Char? || y is Any` is checked
@@ -1244,6 +1248,10 @@ A function value MUST NOT convert to a function type whose parameters or result 
 #### Scenario: Testing and casting a string
 - **WHEN** `fun text(x: &Any): String = if (x is String) x as String else "other"` is declared and `fun main() { val a: Any = "abc"; val n: Any = 7; println(text(a).length); println(text(n)); println((n as? String) == null); println(a as String) }` runs with `--check-allocations`
 - **THEN** it prints `3`, `other`, `true` and `abc`, and the exit status is 0
+
+#### Scenario: Tests of generic types
+- **WHEN** `interface Source<out T> { fun next(): T }`, `open class Cell<T>(val value: T) : Source<T> { override fun next(): T = value }` and `class IntCell(v: Int) : Cell<Int>(v)` are declared and `fun f(x: Any, s: Source<Int>): Int = if (x is Cell<*> && s is Cell<Int>) s.value else if (s is IntCell) s.value + 1 else 0` and `fun main() { println(f(Cell(1), Cell(4))); println(f(2, IntCell(5))) }` run with `--check-allocations`
+- **THEN** stdout is `4` and `6`, one per line: `s is Cell<Int>` is accepted, since `Source<Int>` implies `Cell`'s argument, and narrows `s` to `Cell<Int>`
 
 ### Requirement: Casts Convert a Word to a Type With a Word Form
 `e as T` MUST have the type `T` and `e as? T` the type `T?`. When `e` is assignable to `T`, `e as T` MUST be that conversion and nothing more, and `e as? T` that conversion as a `T?`. Otherwise `e` MUST be an operand a type test accepts, and `T` a type that a type test accepts. Whether the cast succeeds is decided when the program runs (`execution`).
@@ -1265,15 +1273,19 @@ A function value MUST NOT convert to a function type whose parameters or result 
 - **THEN** the file typechecks, and `c as Shape` is the conversion of `c` to `Shape`
 
 ### Requirement: Tests and Casts That Cannot Be Checked Are Rejected
-A type test, or a cast that is not a plain conversion, MUST be rejected with `InvalidTypeTest` (`E4039`) when its operand is neither an `Any`, a value of a class or interface type nor the nullable of one, or when its type has no word form or is a type parameter. The help MUST say which, and for a type without a word form that its values are not objects yet.
+A test, or a cast that is not a plain conversion, MUST be `InvalidTypeTest` (`E4039`) when its operand is not one a type test accepts, or when its type has no word form or is a type parameter; and a test MUST be when its type's arguments are neither `*` nor implied by its operand's type. The help MUST say which, for a type without a word form that its values are not objects yet, and for arguments to write `*`.
 
 #### Scenario: An operand that is not a word rejected
 - **WHEN** `fun f(n: Int, s: String) { val a = n is Int; val b = s as? Char; val c = n as Double }` is checked
 - **THEN** the type checker emits `E4039` three times, each naming the operand's type and saying that only an `Any`, an object or the nullable of one is tested or cast
 
 #### Scenario: A type without a word form rejected
-- **WHEN** `struct P { val x: Int }` is declared and `fun f(x: Any) { val a = x is String; val b = x as? P; val c = x as List<Any> }` and `fun <T> g(x: Any): Boolean = x is T` are checked
+- **WHEN** `struct P { val x: Int }` is declared and `fun f(x: Any) { val a = x is Heap<Int>; val b = x as? P; val c = x as List<Any> }` and `fun <T> g(x: Any): Boolean = x is T` are checked
 - **THEN** the type checker emits `E4039` four times, the first three with help saying that the type's values are not objects yet, and the fourth saying that a type parameter cannot be tested
+
+#### Scenario: A test of an erased argument rejected, a cast of one accepted
+- **WHEN** `class Box<T>(val value: T)` is declared and `fun f(x: Any): Boolean = x is Box<Int>` and `fun g(x: Any): Int = (x as Box<Int>).value` are checked
+- **THEN** the type checker emits `E4039` in `f`, saying that the argument `Int` cannot be checked and suggesting `Box<*>`, and accepts `g`
 
 ### Requirement: Words Compare With Equality
 `==` and `!=` MUST accept two operands of type `Any` or `Any?`, and an operand of one of these with one of a type that converts to it, which is converted. Ordering operators MUST NOT apply to an `Any` (`E4002`).
@@ -1901,7 +1913,7 @@ The index of `xs[i]` and of `s[i]`, the indices `insert` and `removeAt` take, an
 - **THEN** the type checker emits `E4002` for the index, with help naming `l.toInt()`, and `E4002` for each bound of the range
 
 ### Requirement: Classes and Interfaces Are Subtypes of Their Supertypes
-A value of a class type MUST be assignable to the type of each class it extends and each interface it implements, directly or through others, and a value of an interface type to each interface that one extends; both MUST be assignable to `Any`, and their nullables to the nullables. The conversion MUST keep the object. Nothing MUST convert the other way without a cast. Two branches of class types MUST join to their nearest common superclass, or to `Any` when they have none.
+A value of a class type MUST be assignable to each class it extends and each interface it implements, directly or through others, with the arguments its supertypes are given substituted and compared by their variance; an interface's to each interface it extends; both to `Any`, their nullables to the nullables. The conversion MUST keep the object, and nothing MUST convert the other way without a cast. Two branches of class types MUST join to their nearest common superclass, or `Any`.
 
 #### Scenario: Up, never down
 - **WHEN** `interface Named`, `open class Shape : Named`, `class Circle : Shape()` and `class Square : Shape()` are declared and `fun a(c: Circle): Shape = c`, `fun b(c: Circle?): Named? = c`, `fun d(c: Circle): Any = c`, `fun e(s: Shape): Circle = s` and `fun f(n: Named): Shape = n` are checked
@@ -1910,6 +1922,10 @@ A value of a class type MUST be assignable to the type of each class it extends 
 #### Scenario: The join of two branches
 - **WHEN** with those declarations and `class Other`, `fun g(flag: Boolean): Shape { val s = if (flag) Circle() else Square(); return s }` and `fun h(flag: Boolean): Shape { val s = if (flag) Circle() else Other(); return s }` are checked
 - **THEN** `g` typechecks, `s` having the type `Shape`, and the type checker emits `E4005` in `h`, where `s` is an `Any`
+
+#### Scenario: Supertypes with arguments
+- **WHEN** `interface Source<T> { fun next(): T }`, `open class Cell<T>(val value: T) : Source<T> { override fun next(): T = value }` and `class Ints : Cell<Int>(1)` are declared and `fun a(i: Ints): Source<Int> = i`, `fun b(c: Cell<Long>): Source<Long> = c` and `fun c(i: Ints): Source<Any> = i` are checked
+- **THEN** `a` and `b` typecheck, and the type checker emits `E4005` in `c`: `Source`'s parameter is invariant
 
 ### Requirement: Type Tests Give Facts
 `p is T` MUST give the stable path `p` the fact that it is a `T` where the test is true, and `p !is T` where it is false; `p as T` MUST give it to the code that runs after the cast. A fact of a type that is not nullable MUST also be the fact that `p` is not `null`. Type facts MUST follow every rule null facts follow: where they hold, what ends them, loops, lambdas and `var` locals.
@@ -1957,3 +1973,10 @@ A `val` property MUST be a step of a stable path only when it is final and has i
 #### Scenario: Operands that do not concatenate
 - **WHEN** `fun f(n: Int?): String = "a" + n` and `fun g(): String = 1 + "a"` are checked
 - **THEN** the type checker emits `E4026` for `n` in `f`, with the help of a template part, and `E4002` in `g`
+
+### Requirement: A Value of a Type Parameter That Is a Word
+A value of a type parameter that is a word (a class's or interface's, or a function's that `generics` makes one) MUST be assignable to `Any?`, and to `Any` when its bound is not nullable. It MUST accept `==`, `!=`, `===`, `hashCode()`, `toString()`, a template, `print`, `println`, `?:`, `!!` and type tests, as a word does; `null` MUST print `null`.
+
+#### Scenario: Comparing, printing and testing the value of a box
+- **WHEN** `class Box<T>(val value: T) { fun same(other: T): Boolean = value == other; fun text(): String = "<$value>"; fun isNumber(): Boolean = value is Int; fun orZero(): Any = value ?: 0 }` is declared and `fun main() { val b = Box(3); println(b.same(3)); println(b.text()); println(b.isNumber()); val n: Box<Int?> = Box(null); println(n.text()); println(n.orZero()); println(Box("s").same("s")) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `<3>`, `true`, `<null>`, `0` and `true`, one per line, and the exit status is 0
