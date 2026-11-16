@@ -142,6 +142,21 @@ fun sinkTwo(t: Two): Int = t.b.length * 0
 fun plusOne(k: Int): Int = k + 1
 fun withDefault(n: Noisy, k: Int = 10 / zeroTop()): Int = n.name.length + k
 compose fun Keeper(n: Noisy, r: Int) { Text(n.name + r.toString()) }
+interface Source<T> { fun get(k: Int): T }
+class Tags(val base: Noisy) : Source<Tag> {
+    override fun get(k: Int): Tag {
+        val held = mkPlain(\"held\")
+        return Tag(mkPlain(\"th\" + (10 / k).toString() + held.name))
+    }
+}
+open class Shelf<T>(val item: T) {
+    open fun pick(k: Int): T = item
+}
+class Strict(item: Tag) : Shelf<Tag>(item) {
+    override fun pick(k: Int): Tag = if (k == 1) Tag(mkPlain(\"z\" + (5 / (k - 1)).toString())) else item
+}
+fun viaSource(s: Source<Tag>, k: Int): Int = s.get(k).n.name.length
+fun viaShelf(s: Shelf<Tag>, k: Int): Int = s.pick(k).n.name.length
 ";
 
 /// The line of the drop hook in [`PRELUDE`], one-based: an error injected there is fatal.
@@ -270,9 +285,11 @@ enum Site {
     Insert,
     RemoveAt,
     Default,
+    Thunk,
+    GenericOverride,
 }
 
-const SITES: [Site; 14] = [
+const SITES: [Site; 16] = [
     Site::Division,
     Site::Element,
     Site::Cast,
@@ -287,6 +304,8 @@ const SITES: [Site; 14] = [
     Site::Insert,
     Site::RemoveAt,
     Site::Default,
+    Site::Thunk,
+    Site::GenericOverride,
 ];
 
 impl Site {
@@ -344,6 +363,14 @@ impl Site {
                 format!("    var zs{t} = listOf(mk(ids, \"{t}z\"))\n", t = tag),
                 format!("zs{}.removeAt(mode * 3).name.length", tag),
             ),
+            Site::Thunk => (
+                none,
+                format!("viaSource(Tags(mk(ids, \"{}\")), 1 - mode)", tag),
+            ),
+            Site::GenericOverride => (
+                none,
+                format!("viaShelf(Strict(Tag(mk(ids, \"{}\"))), mode)", tag),
+            ),
             Site::Default => (
                 none,
                 format!("(if (mode == 0) 1 else withDefault(mk(ids, \"{}\")))", tag),
@@ -358,7 +385,9 @@ impl Site {
             | Site::Dispatched
             | Site::Initializer
             | Site::TopLevel
-            | Site::Default => "panic: division by zero",
+            | Site::Default
+            | Site::Thunk
+            | Site::GenericOverride => "panic: division by zero",
             Site::Element | Site::Insert | Site::RemoveAt => "panic: list index ",
             Site::Cast => "panic: ",
             Site::Substring | Site::Character => "panic: ",
