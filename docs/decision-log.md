@@ -4,6 +4,23 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-019 (2026-11-16): How classes and interfaces are identified and called
+
+Decided by `interfaces-and-inheritance` and recorded here because ahead-of-time builds will make it a link-time interface.
+
+- **A class or an interface has a 64-bit id derived from its name** (the first eight bytes of its nominal fingerprint), a constant in every unit that mentions it. The linker claims each id and fails the link when two names collide (3 in 10 billion for 100,000 types), naming both. So a type test or an interface call compares with an immediate and no unit needs another unit's data.
+- **A class's tables sit at fixed offsets around its type descriptor**: a display of ancestor ids for `is` to a class (one load and a compare), the table of virtual members after it, and before it a small hashed directory from interface id to that class's table for the interface, probed once. Tables hold addresses of function-table slots, so a reloaded body is followed by every object without rewriting a table.
+- **Positions follow from ABI entries in a canonical order** (`equals`, `hashCode`, `toString` first, then the superclass's, then the members a class introduces, sorted by name and parameter types), so the unit of a caller and the unit of a class agree without either reading the other's bodies, and declaration order does not matter.
+- **Three calls**: direct when the callee is known from declarations (final by default, `super`, a private class with no override in its file), virtual through the class table (+0.24 ns measured), interface through the directory (+0.48 ns). Nothing is devirtualized across files: a file's code never depends on files it does not import.
+- **Under `--watch`, an edit that changes a class's tables** (a supertype, an override added or removed, a member made `open`) runs `main` again, as a layout change does (D-016).
+- `===` is an operator of its own; a type test narrows a read by a cast that cannot fail; an object expression resolves enclosing locals before receivers' members, as Kotlin does.
+
+Rejected: dense ids filled at link (+0.15 ns per test and call, tables that depend on link order); a searched list of interfaces per class (+0.25 ns per entry passed; a list class implements seven); an inline cache per call site (writable data per site; can be added in front of the probe later); code addresses in tables (every table rewritten at each reload); devirtualizing at link.
+
+Open, with their figures: constructing a class two levels deep costs +3.3 to +3.7 ns against a target of 2.5 (the initializer shares `this`); `==` on an open class +0.4 to +0.6 ns, and the review argues the floor is 0.5; an object expression costs what a class instance costs, 6.5 ns more than a lambda. Generic interfaces move to `generic-classes` with generic classes.
+
+Would reverse the id scheme: a real collision rate above the estimate, or a platform where 64-bit immediates in compares are costly. The tables' place: a megamorphic benchmark on x86-64 that favours a pointer.
+
 ## D-018 (2026-11-16): Errors unwind to a protected call, over frames that record what they hold (replaces D-010's mechanism)
 
 D-010 stands for what errors are: Kotlin's exceptions, run-time errors thrown the same way, an error escaping a handler or a composable caught by the runtime at that boundary, and "may throw" in no signature and no ABI hash. Its mechanism, an error word returned by every function and tested after every call, is replaced.
