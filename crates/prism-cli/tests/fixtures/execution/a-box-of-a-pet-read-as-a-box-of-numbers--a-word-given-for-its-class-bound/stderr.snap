@@ -1,0 +1,2 @@
+panic: class cast: Int cannot be cast to main::Animal
+  at main.prism:13:28

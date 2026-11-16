@@ -32,6 +32,32 @@ fn object_conversion(found: &Type, expected: &Type) -> Option<CoercionKind> {
     }
 }
 
+/// Whether `ty` is a value of a word type parameter bounded by a class (`T : Animal`), or the
+/// nullable of one.
+fn is_class_bounded_word(ty: &Type) -> bool {
+    match ty {
+        Type::Parameter(parameter) => {
+            parameter.is_word
+                && matches!(
+                    parameter.upper_bound.as_deref(),
+                    Some(Type::Class { .. }) | Some(Type::Nullable(_))
+                )
+                && is_class_or_nullable_class(parameter.upper_bound.as_deref().unwrap())
+        }
+        Type::Nullable(inner) => is_class_bounded_word(inner),
+        _ => false,
+    }
+}
+
+/// Whether `ty` is a class type or the nullable of one.
+fn is_class_or_nullable_class(ty: &Type) -> bool {
+    match ty {
+        Type::Class { .. } => true,
+        Type::Nullable(inner) => matches!(inner.as_ref(), Type::Class { .. }),
+        _ => false,
+    }
+}
+
 impl TypeChecker {
     /// The payload of `id` reached through its references, when it is a nullable (D7): the
     /// projection that leaves the enclosing chain with `null`.
@@ -100,6 +126,18 @@ impl TypeChecker {
             let kind = ExpressionKind::Coerce {
                 value: id,
                 kind: CoercionKind::Diverge,
+            };
+            return self.add(kind, expected.clone(), span);
+        }
+        // A value of a word type parameter given for the class that bounds it, or for one of
+        // that class's superclasses: the checked unbox, as a member of the bound is called on
+        // it (D6 of `generic-classes`). The word may hold anything an unchecked cast let in
+        // (`as Base<Int>` of a `Sub<T : Animal>`), and a class value is read at its offsets.
+        if is_class_bounded_word(&found) && is_class_or_nullable_class(expected) {
+            let word = self.word_value(id);
+            let kind = ExpressionKind::Coerce {
+                value: word,
+                kind: CoercionKind::Unbox,
             };
             return self.add(kind, expected.clone(), span);
         }

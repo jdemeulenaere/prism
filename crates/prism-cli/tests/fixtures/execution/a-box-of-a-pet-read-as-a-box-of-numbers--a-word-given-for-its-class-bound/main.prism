@@ -1,0 +1,23 @@
+// expect: ok
+// run: 101
+// A value of a parameter bounded by a class, given for that class, is checked as an unbox is
+// (review R3 of `generic-classes`: it was an upcast that changed no bit, so a number that an
+// unchecked cast let into the word was read as a pointer to an `Animal`).
+import /prism/core
+
+open class Animal(val id: Int)
+
+open class Holder<T>(var held: T)
+
+class Pen<T : Animal>(first: T) : Holder<T>(first) {
+    fun animal(): Animal = held
+}
+
+fun main() {
+    val pen = Pen(Animal(1))
+    println(pen.animal().id)
+    val any: Any = pen
+    val numbers = any as Holder<Int>
+    numbers.held = 5
+    println(pen.animal().id)
+}
