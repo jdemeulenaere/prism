@@ -13,8 +13,9 @@ use crate::array::{
 };
 use crate::errors::{
     prism_rt_fatal, prism_rt_raise, prism_rt_raise_class_cast,
-    prism_rt_raise_concurrent_modification, prism_rt_raise_index_out_of_bounds,
-    prism_rt_raise_list_empty, prism_rt_raise_list_index, prism_rt_raise_no_such_element,
+    prism_rt_raise_concurrent_modification, prism_rt_raise_illegal_state,
+    prism_rt_raise_index_out_of_bounds, prism_rt_raise_list_empty, prism_rt_raise_list_index,
+    prism_rt_raise_no_such_element, prism_rt_raise_unsupported_operation,
 };
 use crate::function_value::prism_rt_empty_environments_equal;
 use crate::list::{
@@ -178,6 +179,22 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_raise_no_such_element",
         address: RuntimeAddress(prism_rt_raise_no_such_element as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_unsupported_operation",
+        address: RuntimeAddress(prism_rt_raise_unsupported_operation as *const u8),
+        parameters: &[Pointer, Pointer],
+        result: None,
+        never_returns: true,
+        raises: true,
+    },
+    RuntimeFunction {
+        name: "prism_rt_raise_illegal_state",
+        address: RuntimeAddress(prism_rt_raise_illegal_state as *const u8),
         parameters: &[Pointer, Pointer],
         result: None,
         never_returns: true,
@@ -844,12 +861,20 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         raises: false,
     },
     RuntimeFunction {
+        name: "prism_rt_pend_error",
+        address: RuntimeAddress(crate::pending::prism_rt_pend_error as *const u8),
+        parameters: &[I64],
+        result: None,
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
         name: "prism_rt_word_equals",
         address: RuntimeAddress(prism_rt_word_equals as *const u8),
         parameters: &[I64, I64],
         result: Some(I8),
         never_returns: false,
-        raises: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_word_equals_at",
@@ -857,7 +882,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[Pointer, Pointer],
         result: Some(I8),
         never_returns: false,
-        raises: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_word_hash",
@@ -865,7 +890,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[Pointer],
         result: Some(I32),
         never_returns: false,
-        raises: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_long_hash",
@@ -897,7 +922,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[Pointer],
         result: Some(Pointer),
         never_returns: false,
-        raises: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_word_identical",
@@ -921,7 +946,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[Pointer],
         result: Some(Pointer),
         never_returns: false,
-        raises: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_word_is",
@@ -1014,6 +1039,7 @@ mod tests {
             include_str!("object.rs"),
             include_str!("word.rs"),
             include_str!("data_class.rs"),
+            include_str!("pending.rs"),
             include_str!("errors.rs"),
             include_str!("unwind.rs"),
         ];

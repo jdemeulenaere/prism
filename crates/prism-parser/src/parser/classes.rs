@@ -280,10 +280,14 @@ impl Parser {
 
     /// An interface declaration from `fun` or the word `interface` on (D1 of
     /// `interfaces-and-inheritance`).
+    /// An interface declaration from the word `interface` (or `fun interface`) on. `outer` is
+    /// the qualified name of the class or interface whose body holds it (D16 of
+    /// `kotlin-collections`).
     pub(super) fn parse_interface(
         &mut self,
         visibility: Visibility,
         visibility_written: bool,
+        outer: Option<&str>,
         start_span: Span,
     ) -> Result<ClassDecl, ParseError> {
         let is_fun = self.peek_kind() == &TokenKind::Fun;
@@ -292,6 +296,10 @@ impl Parser {
         }
         self.bump(); // `interface`
         let (name, name_span) = self.expect_ident()?;
+        let qualified_name = match outer {
+            Some(outer) => format!("{}.{}", outer, name),
+            None => name.clone(),
+        };
         let mut end_span = name_span;
         let type_parameters = if self.peek_kind() == &TokenKind::Lt {
             let parameters =
@@ -310,7 +318,8 @@ impl Parser {
         };
         let has_body = self.peek_kind() == &TokenKind::LBrace;
         let members = if has_body {
-            let (members, end) = self.parse_member_block(&name, MemberPlace::Interface)?;
+            let (members, end) =
+                self.parse_member_block(&qualified_name, MemberPlace::Interface)?;
             end_span = end;
             members
         } else {
@@ -326,7 +335,7 @@ impl Parser {
             modifiers: Modifiers::default(),
             visibility,
             visibility_written,
-            qualified_name: name.clone(),
+            qualified_name,
             name,
             name_span,
             type_parameters,
@@ -679,10 +688,30 @@ impl Parser {
                 && matches!(self.peek_ahead(1), TokenKind::Ident(word) if word == INTERFACE)
                 && matches!(self.peek_ahead(2), TokenKind::Ident(_)))
         {
-            return Err(not_supported_yet(
-                "Interfaces declared in a body",
-                self.peek().span,
-            ));
+            // An interface nested in a class or an interface (D16 of `kotlin-collections`).
+            if place == MemberPlace::Object {
+                return Err(not_supported_yet(
+                    "Interfaces declared in an object expression",
+                    self.peek().span,
+                ));
+            }
+            if let Some(span) = composable {
+                return Err(Self::composable_marks_nothing(span));
+            }
+            if !modifiers.is_empty() {
+                return Err(ParseError::new(
+                    "'open', 'abstract', 'override' and 'final' mark a member function or property, or a class at the top level",
+                    modifiers_start,
+                ));
+            }
+            let mut nested = self.parse_interface(
+                visibility.unwrap_or(Visibility::Public),
+                visibility.is_some(),
+                Some(class),
+                start_span,
+            )?;
+            nested.annotations = annotations;
+            return Ok(ClassMember::Class(nested));
         }
         let takes_modifiers = matches!(
             self.peek_kind(),

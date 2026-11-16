@@ -343,8 +343,11 @@ impl TypeChecker {
                 continue;
             }
             let lowered = self.lower_type(written);
+            // The occurrences inside a type argument written `@UnsafeVariance` are not checked
+            // (D16 of `kotlin-collections`).
+            let checked = without_unsafe_variance(&lowered, written);
             if let Some((key, at)) = private {
-                if !unsafe_variance && self.violates_variance(&lowered, at) {
+                if !unsafe_variance && self.violates_variance(&checked, at) {
                     let id = self.class_id(class);
                     self.private_to_this.insert((id, key));
                 }
@@ -369,7 +372,7 @@ impl TypeChecker {
                 });
             }
             if let Some(position) = position {
-                self.check_variance_in(&lowered, &lowered, position, written.span);
+                self.check_variance_in(&checked, &lowered, position, written.span);
             }
         }
     }
@@ -515,5 +518,52 @@ impl TypeChecker {
             }
             _ => {}
         }
+    }
+}
+
+/// `lowered`, the lowering of `written`, with each part that `written` annotates
+/// `@UnsafeVariance` replaced by the error type, which the variance walks pass over (D16 of
+/// `kotlin-collections`). The two are walked together while their shapes agree.
+fn without_unsafe_variance(lowered: &Type, written: &prism_ast::types::Type) -> Type {
+    use prism_ast::types::TypeKind;
+    if written
+        .annotations
+        .iter()
+        .any(|annotation| annotation.name == prism_ast::UNSAFE_VARIANCE_ANNOTATION)
+    {
+        return Type::Error;
+    }
+    match (lowered, &written.kind) {
+        (Type::Nullable(inner), TypeKind::Nullable(written)) => {
+            Type::Nullable(Box::new(without_unsafe_variance(inner, written)))
+        }
+        (Type::Class { id, arguments }, TypeKind::Named { type_args, .. })
+            if arguments.len() == type_args.len() =>
+        {
+            Type::Class {
+                id: id.clone(),
+                arguments: arguments
+                    .iter()
+                    .zip(type_args)
+                    .map(|(argument, written)| without_unsafe_variance(argument, written))
+                    .collect(),
+            }
+        }
+        (Type::Interface { id, arguments }, TypeKind::Named { type_args, .. })
+            if arguments.len() == type_args.len() =>
+        {
+            Type::Interface {
+                id: id.clone(),
+                arguments: arguments
+                    .iter()
+                    .zip(type_args)
+                    .map(|(argument, written)| without_unsafe_variance(argument, written))
+                    .collect(),
+            }
+        }
+        (Type::List(inner), TypeKind::Named { type_args, .. }) if type_args.len() == 1 => {
+            Type::List(Box::new(without_unsafe_variance(inner, &type_args[0])))
+        }
+        _ => lowered.clone(),
     }
 }

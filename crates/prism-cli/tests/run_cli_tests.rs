@@ -736,7 +736,7 @@ fn assert_returns_only_the_error_word(signature: &str) {
 }
 
 /// Whether `ir` calls user code: through a slot, or through the register forms of the
-/// protected call, as glue does (D10 of `error-unwinding`).
+/// protected call, as glue does (D10 of `error-unwinding`), and an error it raises is raised again (D9 of `kotlin-collections`).
 fn calls_user_code(ir: &str) -> bool {
     ir.contains("call_indirect") || ir.contains("%\"prism_rt_protected_call")
 }
@@ -3954,7 +3954,8 @@ fn equality_in_the_ir_dump() {
         "one load of position 0 in\n{}",
         f
     );
-    // The override is called through the protected call (D10 of `error-unwinding`).
+    // The override is called through the protected call (D10 of `error-unwinding`), and an
+    // error it raises is raised again (D9 of `kotlin-collections`).
     let protected = f
         .lines()
         .find(|line| line.contains("= %\"prism_rt_protected_call2\""))

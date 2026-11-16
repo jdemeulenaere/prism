@@ -1,0 +1,39 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    println(mutableListOf(1, 2, 3) == mutableListOf(1, 2, 3))
+    val list: Any = mutableListOf(1, 2, 3)
+    println(list == setOf(1, 2, 3))
+    println(setOf(1, 2, 3) == setOf(3, 2, 1))
+    println(mapOf("a" to 1, "b" to 2) == mapOf("b" to 2, "a" to 1))
+    println(mutableListOf(1, 2, 3).hashCode())
+    println(setOf(1, 2, 3).hashCode())
+    println(mapOf("a" to 1).hashCode())
+    println(mutableListOf(mutableListOf(1), mutableListOf<Int>()))
+    println(mutableListOf("a", null))
+    val l = mutableListOf<Any>(1)
+    l.add(l)
+    println(l)
+    val m = mutableMapOf<Any, Any>()
+    m[1] = m
+    println(m)
+    // The two hold themselves: a cycle, which nothing collects yet.
+    l.clear()
+    m.clear()
+    println(mutableMapOf(1 to 2).entries)
+    println(mutableMapOf(1 to 2).keys)
+    println(mutableMapOf(1 to 2).values)
+}

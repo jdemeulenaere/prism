@@ -1,0 +1,15 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/pair
+
+fun move(from: Int, to: Int): Int = to - from
+
+fun main() {
+    val to = 3
+    val p = 1 to move(1, to)
+    println(p)
+    println("a".to(1))
+    println(p == Pair(1, 2))
+    println(("a" to 1).hashCode())
+}

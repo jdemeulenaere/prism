@@ -434,6 +434,23 @@ impl<'a> Pass<'a> {
             StatementKind::DoWhile { body, condition } => {
                 self.repeated(None, &[*body, *condition]);
             }
+            StatementKind::For {
+                iterable,
+                iteration: prism_typed_tree::ForIteration::Protocol(protocol),
+                body,
+                ..
+            } => {
+                // `iterator()` runs once, `hasNext()` and `next()` with each iteration.
+                self.repeated(
+                    Some(*iterable),
+                    &[
+                        protocol.iterator_call,
+                        protocol.has_next,
+                        protocol.next,
+                        *body,
+                    ],
+                );
+            }
             StatementKind::For { iterable, body, .. } => {
                 self.repeated(Some(*iterable), &[*body]);
             }

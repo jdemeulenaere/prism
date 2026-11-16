@@ -1674,6 +1674,34 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             return Ok(Some(array));
         }
         let (array, words) = self.array_reference(argument(0)?, span)?;
+        // A receiver given by value, as a property of an object is, is a share the built-in
+        // consumes: released once the operation is done.
+        let consumed = !matches!(
+            self.operand_type(argument(0)?),
+            Some(Type::Reference { .. })
+        );
+        let result = self.array_operation(builtin, arguments, array, words, span)?;
+        if consumed {
+            self.call_runtime(crate::glue::RELEASE, &[array])?;
+        }
+        Ok(result)
+    }
+
+    /// The array built-in `builtin` other than `ArrayNew` on `array`, a word array when
+    /// `words`.
+    fn array_operation(
+        &mut self,
+        builtin: BuiltinFunction,
+        arguments: &[Operand],
+        array: Value,
+        words: bool,
+        span: Span,
+    ) -> Result<Option<Value>, BackendError> {
+        let argument = |index: usize| {
+            arguments
+                .get(index)
+                .ok_or_else(|| BackendError::new("an array built-in without its arguments"))
+        };
         match builtin {
             BuiltinFunction::ArraySize => Ok(Some(self.builder.ins().load(
                 INT,

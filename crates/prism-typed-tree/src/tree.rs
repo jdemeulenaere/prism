@@ -882,6 +882,8 @@ pub enum SpelledOperator {
     /// `writable-extension-properties`), which evaluates its value before the call as an
     /// assignment does.
     Assign,
+    /// `iterator()`, `hasNext()` and `next()` of a `for` loop (D6 of `kotlin-collections`).
+    For,
 }
 
 impl SpelledOperator {
@@ -905,6 +907,7 @@ impl SpelledOperator {
             SpelledOperator::IndexAssign => "[]=",
             SpelledOperator::Invoke => "()",
             SpelledOperator::Assign => "=",
+            SpelledOperator::For => "for",
         }
     }
 }
@@ -1307,6 +1310,37 @@ pub enum ForIteration {
     /// Over a `String`, held by the loop as a share of it (D16 of `strings-as-objects`): the
     /// variable is each UTF-16 unit, a `Char`, in turn.
     String,
+    /// Over a type with Kotlin's iteration protocol (D6 of `kotlin-collections`): the iterable
+    /// is evaluated once into the protocol's `collection` local, `iterator()` once into its
+    /// `iterator` local, then `hasNext()` before each iteration and `next()` for each element,
+    /// whose result is the variable, fresh per iteration.
+    Protocol(Box<IterationProtocol>),
+}
+
+/// The calls of Kotlin's iteration protocol a `for` loop makes (D6 of `kotlin-collections`),
+/// as expressions over two hidden locals the loop declares: `collection`, holding the
+/// iterable, and `iterator`, holding `iterator()`'s result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IterationProtocol {
+    /// The local holding the iterable for the whole loop.
+    pub collection: LocalId,
+    /// The local holding the iterator for the whole loop.
+    pub iterator: LocalId,
+    /// `collection.iterator()`, evaluated once into `iterator`.
+    pub iterator_call: ExpressionId,
+    /// `iterator.hasNext()`, a `Boolean`, evaluated before each iteration.
+    pub has_next: ExpressionId,
+    /// `iterator.next()`, evaluated into the variable at the start of each iteration.
+    pub next: ExpressionId,
+    /// The variable's type, `next()`'s result.
+    pub element: Type,
+}
+
+impl IterationProtocol {
+    /// The protocol's expressions, in the order the loop first evaluates them.
+    pub fn expressions(&self) -> [ExpressionId; 3] {
+        [self.iterator_call, self.has_next, self.next]
+    }
 }
 
 /// The functions of the cursor protocol a `for` loop calls (D11 of `operator-conventions`):
@@ -2010,6 +2044,17 @@ impl StatementKind {
             StatementKind::Expression { value } => vec![*value],
             StatementKind::While { condition, body } => vec![*condition, *body],
             StatementKind::DoWhile { body, condition } => vec![*body, *condition],
+            StatementKind::For {
+                iterable,
+                iteration: ForIteration::Protocol(protocol),
+                body,
+                ..
+            } => {
+                let mut children = vec![*iterable];
+                children.extend(protocol.expressions());
+                children.push(*body);
+                children
+            }
             StatementKind::For { iterable, body, .. } => vec![*iterable, *body],
             StatementKind::Destructure { value, .. } => vec![*value],
         }

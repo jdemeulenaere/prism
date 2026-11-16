@@ -1,0 +1,15 @@
+// `Pair` and `to`, as Kotlin's `kotlin.Pair` and `kotlin.to`.
+package prism.core
+
+import primitives
+
+// Two values, Kotlin's data class: equal when their firsts and seconds are, hashed
+// `31 * first + second` (0 for `null`), printed `(first, second)`.
+public data class Pair<out A, out B>(public val first: A, public val second: B) {
+    override fun toString(): String = "(" + first.toString() + ", " + second.toString() + ")"
+}
+
+// `a to b` is a pair of `a` and `b`. Kotlin declares `infix fun <A, B> A.to(that: B)`, an
+// extension of a bare type parameter, which Prism does not have yet: until then `a to b` and
+// `a.to(b)` call this function when `a`'s type has no `to` of its own.
+public fun <A, B> to(first: A, second: B): Pair<A, B> = Pair(first, second)

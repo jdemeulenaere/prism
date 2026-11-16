@@ -72,8 +72,17 @@ impl Rng {
 
 /// The declarations every program shares. `mk` names each struct with a hook uniquely.
 const PRELUDE: &str = "import /prism/core
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
 import /prism/collections/list
 import /prism/collections/list_of
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
 import /prism/text/substring
 import /prism/text/to_number
 import /prism/compose/layout/column
@@ -555,6 +564,18 @@ fn level(
             "    var s0 = Slot(mk(ids, \"{}\"))\n    val s1 = s0.change(mk(ids, \"{}\"), 2)",
             tag("s"),
             tag("t")
+        );
+    }
+    // Kotlin's collections holding objects (`kotlin-collections`): an `ArrayList`, a map and a
+    // set, one element added after the others.
+    if rng.chance(40) {
+        let _ = writeln!(
+            body,
+            "    val k5 = mutableListOf<Tag>(Tag(mk(ids, \"{}\")))\n    val k6 = mutableMapOf<String, Tag>()\n    k6[\"k\"] = Tag(mk(ids, \"{}\"))\n    val k7 = mutableSetOf<Tag>(Tag(mk(ids, \"{}\")))\n    k5.add(Tag(mk(ids, \"{}\")))",
+            tag("c"),
+            tag("e"),
+            tag("f"),
+            tag("h")
         );
     }
     // A word read by sharing out of a cell's `var` field, then the field replaced.

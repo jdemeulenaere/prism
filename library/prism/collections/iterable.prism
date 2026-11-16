@@ -1,0 +1,15 @@
+// `Iterable` and `MutableIterable`, as Kotlin's `kotlin.collections.Iterable` and
+// `MutableIterable`: what a `for` loop iterates (D6 of `kotlin-collections`).
+package prism.collections
+
+import iterator
+
+// Values that can be walked in order, each walk by a new iterator.
+public interface Iterable<out T> {
+    public operator fun iterator(): Iterator<T>
+}
+
+// Values whose walk can remove what it walks.
+public interface MutableIterable<out T> : Iterable<T> {
+    override fun iterator(): MutableIterator<T>
+}

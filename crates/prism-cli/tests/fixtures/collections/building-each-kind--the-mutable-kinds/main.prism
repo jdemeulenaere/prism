@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/collections/array_list
+import /prism/collections/collection
+import /prism/collections/iterable
+import /prism/collections/iterator
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/collections/mutable_list
+import /prism/collections/mutable_list_of
+import /prism/collections/set
+import /prism/collections/set_of
+import /prism/core
+import /prism/core/pair
+
+// The scenario's `listOf`, `emptyList` and `listOfNotNull` give Kotlin's lists from group 5.
+
+fun main() {
+    val b = mutableListOf<String>()
+    b.add("x")
+    val c = setOf(2, 1, 2)
+    val d = mapOf("k" to 1)
+    println("$b $c $d ${emptyMap<String, Int>()} ${emptySet<Int>()} ${arrayListOf(1, 2)} ${hashMapOf(1 to 2)} ${linkedSetOf(1)}")
+}

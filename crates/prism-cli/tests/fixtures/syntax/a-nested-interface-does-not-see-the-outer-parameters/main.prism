@@ -1,0 +1,11 @@
+// expect-current: E4005
+// FIXME(decision): a type name no declaration gives is read as an opaque type in a declaration
+// (`fun f(x: Zzz)` checks) and rejected only where a value meets it, so `K` in `Row` is not
+// `E4001` where it is written; here it is not the `K` of `Table`, which `first` shows by `E4005`.
+interface Table<K> {
+    interface Row {
+        val key: K
+    }
+
+    fun first(row: Table.Row): K = row.key
+}

@@ -527,17 +527,16 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 prism_object::CLASS_TABLE_OFFSET as i32,
             );
             let code = comparison.builder.ins().load(pointer, flags, slot, 0);
-            // The override is called through the protected call, and an error escaping it ends
-            // the program, as for an `equals` operator (D10 of `error-unwinding`): `==` is no
-            // raise site, so nothing records the operands around it, and equality glue that
-            // runs it may have been called by the runtime.
+            // The override is called through the protected call, and an error escaping it is
+            // raised again from here: `==` of a value that may hold an object is a raise site
+            // (D9 of `kotlin-collections`).
             let (word, result) = crate::errors::protected_call(
                 comparison.builder,
                 comparison.context,
                 code,
                 &[left, right],
             )?;
-            crate::errors::fatal_if_error(comparison.builder, comparison.context, word)?;
+            crate::errors::raise_if_error(comparison.builder, comparison.context, word)?;
             let equal = comparison.builder.ins().ireduce(types::I8, result);
             comparison.join(equal);
             Ok(())

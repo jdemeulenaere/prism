@@ -35,9 +35,9 @@ use crate::error::{CaptureRefusal, TypeError};
 use prism_ast::{ParameterKind, Span};
 use prism_typed_tree::{
     Argument, ArgumentKeep, BindingMode, Body, BuiltinFunction, Callee, Capture, CaptureMode,
-    CaptureProjection, ConstructKind, ExpressionId, ExpressionKind, LocalId, LocalKind,
-    OwnershipReason, OwnershipReasonKind, Pattern, StatementId, StatementKind, Type, TypeTable,
-    Widening, WideningReason,
+    CaptureProjection, ConstructKind, ExpressionId, ExpressionKind, ForIteration, LocalId,
+    LocalKind, OwnershipReason, OwnershipReasonKind, Pattern, StatementId, StatementKind, Type,
+    TypeTable, Widening, WideningReason,
 };
 use std::collections::HashSet;
 
@@ -846,11 +846,19 @@ impl<'a> Graph<'a> {
             StatementKind::For {
                 variable,
                 iterable,
+                iteration,
                 body: loop_body,
-                ..
             } => {
                 self.expression(*iterable);
                 self.enter_scope();
+                // The hidden locals of Kotlin's protocol (D6 of `kotlin-collections`).
+                if let ForIteration::Protocol(protocol) = iteration {
+                    self.declare(protocol.collection);
+                    self.declare(protocol.iterator);
+                    for expression in protocol.expressions() {
+                        self.expression(expression);
+                    }
+                }
                 self.declare(*variable);
                 self.expression(*loop_body);
                 self.exit_scope();

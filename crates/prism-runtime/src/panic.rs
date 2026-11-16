@@ -159,11 +159,18 @@ pub enum PanicKind {
     /// key's `equals` or `hashCode` ran; no detail. Kotlin's `ConcurrentModificationException`
     /// (D10 of `kotlin-collections`).
     ConcurrentModification = 29,
+    /// An operation a collection does not support, as adding to a map's `keys`; the detail is
+    /// the message. Kotlin's `UnsupportedOperationException` (`kotlin-collections`).
+    UnsupportedOperation = 30,
+    /// An operation called in a state that does not allow it, as an iterator's `remove()`
+    /// before `next()`; the detail is the message. Kotlin's `IllegalStateException`
+    /// (`kotlin-collections`).
+    IllegalState = 31,
 }
 
 impl PanicKind {
     /// Every kind, in code order.
-    pub const ALL: [PanicKind; 26] = [
+    pub const ALL: [PanicKind; 28] = [
         PanicKind::DivisionByZero,
         PanicKind::ValueReadDuringInitialization,
         PanicKind::Unreachable,
@@ -190,6 +197,8 @@ impl PanicKind {
         PanicKind::NoSuchElement,
         PanicKind::IndexOutOfBounds,
         PanicKind::ConcurrentModification,
+        PanicKind::UnsupportedOperation,
+        PanicKind::IllegalState,
     ];
 
     /// The kind with code `code`.
@@ -240,6 +249,12 @@ pub fn panic_message(kind: PanicKind, detail: &str) -> String {
         PanicKind::NoSuchElement => format!("NoSuchElementException: {}", detail),
         PanicKind::IndexOutOfBounds => format!("IndexOutOfBoundsException: {}", detail),
         PanicKind::ConcurrentModification => "ConcurrentModificationException".to_string(),
+        PanicKind::UnsupportedOperation if detail.is_empty() => {
+            "UnsupportedOperationException".to_string()
+        }
+        PanicKind::UnsupportedOperation => format!("UnsupportedOperationException: {}", detail),
+        PanicKind::IllegalState if detail.is_empty() => "IllegalStateException".to_string(),
+        PanicKind::IllegalState => format!("IllegalStateException: {}", detail),
     }
 }
 
@@ -483,6 +498,16 @@ mod tests {
                 PanicKind::ConcurrentModification,
                 "",
                 "ConcurrentModificationException",
+            ),
+            (
+                PanicKind::UnsupportedOperation,
+                "",
+                "UnsupportedOperationException",
+            ),
+            (
+                PanicKind::IllegalState,
+                "remove() before next()",
+                "IllegalStateException: remove() before next()",
             ),
         ];
         assert_eq!(

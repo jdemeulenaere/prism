@@ -1,0 +1,44 @@
+// What Kotlin's `AbstractCollection` and `AbstractList` share among the collection classes:
+// their text and the equality of two lists.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import collection
+import iterable
+import iterator
+import mutable_list
+
+// `[a, b]`: the texts of the elements `elements` gives, `(this Collection)` for the collection
+// `collection` itself.
+internal fun collectionText(collection: Any, elements: Iterator<Any?>): String {
+    var text = "["
+    var first = true
+    while (elements.hasNext()) {
+        val element = elements.next()
+        if (!first) text = text + ", "
+        first = false
+        text = text + elementText(collection, element, "(this Collection)")
+    }
+    return text + "]"
+}
+
+// The text of `element` of `container`: `null`, `self` for the container itself, else its own.
+internal fun elementText(container: Any, element: Any?, self: String): String {
+    if (element == null) return "null"
+    if (element === container) return self
+    return element.toString()
+}
+
+// Kotlin's `AbstractList.equals` past identity and type: the same size, then each element of
+// `list` equal (`==`) to the element of `other` at its index.
+internal fun listsEqual(list: MutableList<*>, other: MutableList<*>): Boolean {
+    if (list.size != other.size) return false
+    val mine = list.iterator()
+    val theirs = other.iterator()
+    while (mine.hasNext()) {
+        if (!theirs.hasNext()) return false
+        if (mine.next() != theirs.next()) return false
+    }
+    return !theirs.hasNext()
+}

@@ -1,0 +1,4 @@
+// expect: E4035
+class Grid {
+    operator fun get(): Int = 0
+}

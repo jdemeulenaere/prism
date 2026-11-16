@@ -7,7 +7,9 @@
 //! `equals` to the other word, since the member takes its receiver and its argument as owned
 //! values while the runtime only lends them; loads the position from the object's own class
 //! table, and calls it. One adapter per member serves every class of the unit, so a unit has at
-//! most three, declared when a descriptor first needs one.
+//! most three, declared when a descriptor first needs one. An error the member raises is left
+//! pending for the word operation that called the entry, which raises it (D9 of
+//! `kotlin-collections`).
 
 use crate::error::BackendError;
 use crate::glue::retain_share;
@@ -130,9 +132,10 @@ impl<M: Module> UnitContext<'_, M> {
             .load(pointer, flags, descriptor, offset as i32);
         let code = builder.ins().load(pointer, flags, slot, 0);
         // The member is called through the protected call: an entry has no way to give an
-        // error, so one escaping it ends the program (D10 of `error-unwinding`).
+        // error, so one escaping it is left for the word operation that called the entry to
+        // raise, and the entry gives zero (D9 of `kotlin-collections`).
         let (word, result) = crate::errors::protected_call(&mut builder, self, code, &values)?;
-        crate::errors::fatal_if_error(&mut builder, self, word)?;
+        let result = crate::errors::pend_if_error(&mut builder, self, word, result)?;
         let results = match member_signature.returns.first() {
             Some(returned) if returned.value_type.bits() < 64 => {
                 vec![builder.ins().ireduce(returned.value_type, result)]

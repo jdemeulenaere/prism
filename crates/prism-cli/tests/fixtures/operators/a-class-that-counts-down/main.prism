@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/collections/iterator
+import /prism/core
+
+class Countdown(val from: Int) {
+    operator fun iterator(): Iterator<Int> = Down(from)
+}
+
+class Down(var n: Int) : Iterator<Int> {
+    override fun hasNext(): Boolean = n > 0
+    override fun next(): Int {
+        n -= 1
+        return n + 1
+    }
+}
+
+fun main() {
+    for (i in Countdown(3)) print(i)
+    println()
+}

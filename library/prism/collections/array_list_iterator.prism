@@ -1,0 +1,60 @@
+// The iterator of `ArrayList`, Java's `ArrayList.Itr`: `next()` raises
+// `ConcurrentModificationException` once the list changed structurally other than through the
+// iterator's own `remove()`, and `NoSuchElementException` past the last element.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import array
+import array_list
+import collection
+import iterable
+import iterator
+
+internal class ArrayListIterator<E>(private val list: ArrayList<E>) : MutableIterator<E> {
+    private var cursor: Int = 0
+    private var lastReturned: Int = -1
+    private var expected: Int = list.modifications
+
+    override fun hasNext(): Boolean = cursor != list.length
+
+    override fun next(): E {
+        if (list.modifications != expected) prism_rt_raise_concurrent_modification()
+        val index = cursor
+        if (index >= list.length) prism_rt_raise_no_such_element("")
+        val words = list.storage
+        if (index >= words.size) prism_rt_raise_concurrent_modification()
+        cursor = index + 1
+        lastReturned = index
+        return words.get(index) as E
+    }
+
+    override fun remove() {
+        if (lastReturned < 0) prism_rt_raise_no_such_element("remove() before next()")
+        if (list.modifications != expected) prism_rt_raise_concurrent_modification()
+        list.removeAt(lastReturned)
+        cursor = lastReturned
+        lastReturned = -1
+        expected = list.modifications
+    }
+}
+
+// The elements of `elements` in a new array of their number, in their order.
+internal fun wordsOf(elements: Collection<*>): WordArray {
+    if (elements is ArrayList<*>) return elements.storage.copyOf(elements.length)
+    val words = WordArray(elements.size)
+    var index = 0
+    for (element in elements) {
+        words.set(index, element)
+        index += 1
+    }
+    return words
+}
+
+// Raises `ConcurrentModificationException` at its caller.
+@TrackCaller
+private external fun prism_rt_raise_concurrent_modification(): Nothing
+
+// Raises `NoSuchElementException` with `message`.
+@TrackCaller
+private external fun prism_rt_raise_no_such_element(message: &String): Nothing

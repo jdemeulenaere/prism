@@ -1,0 +1,11 @@
+import /prism/collections/collection
+import /prism/collections/mutable_list
+import /prism/core
+
+// Whether the text of an element is `text`.
+public fun MutableList<Int>.contains(text: String): Boolean {
+    for (index in 0..<size) {
+        if (get(index).toString() == text) return true
+    }
+    return false
+}

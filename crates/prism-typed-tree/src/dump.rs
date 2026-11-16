@@ -889,6 +889,19 @@ impl Printer<'_> {
                         self.line(depth + 1, "", &text);
                         self.expression(*iterable, depth + 1, "iterable")
                     }
+                    ForIteration::Protocol(protocol) => {
+                        let text = format!(
+                            "protocol: collection {}, iterator {}, element {}",
+                            self.local_name(protocol.collection),
+                            self.local_name(protocol.iterator),
+                            protocol.element
+                        );
+                        self.line(depth + 1, "", &text);
+                        self.expression(*iterable, depth + 1, "iterable");
+                        self.expression(protocol.iterator_call, depth + 1, "iterator");
+                        self.expression(protocol.has_next, depth + 1, "hasNext");
+                        self.expression(protocol.next, depth + 1, "next");
+                    }
                 }
                 self.expression(*body, depth + 1, "body");
             }

@@ -184,11 +184,15 @@ const BACKEND_GROWTH: f64 = 4.6;
 /// conversions to `Any`, type tests, casts and comparisons of words cost a constant in every
 /// stage. Their `type`, `mir`, `borrow`, `lower` and `clif` times may each grow at most
 /// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_STAGES: [&str; 17] = [
+const LINEAR_STAGES: [&str; 21] = [
+    "collection-literals",
+    "collection-classes",
     "data-classes",
     "data-class-twins",
     "data-class-properties",
     "word-coercions",
+    "index-calls",
+    "iterable-loops",
     "generic-classes",
     "generic-uses",
     "generic-hierarchies",
@@ -691,6 +695,114 @@ fn interface_calls(n: usize) -> String {
         writeln!(source, "}}\nfun c{i}(x: I{i}): Int = x.g{i}()").unwrap();
     }
     source.push_str("fun main() {\n    println(c0(K0()))\n}\n");
+    source
+}
+
+/// `n` functions reading and writing by index through operator members (D7 of
+/// `kotlin-collections`): `get` and `set` of an interface and of a class implementing it, a
+/// compound assignment evaluating the receiver and the index once.
+fn index_calls(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/core\n\
+         public interface Cells {\n    public operator fun get(index: Int): Int\n\n    \
+         public operator fun set(index: Int, value: Int): Unit\n}\n\
+         public class Row(public var a: Int, public var b: Int) : Cells {\n    \
+         override fun get(index: Int): Int = if (index == 0) a else b\n\n    \
+         override fun set(index: Int, value: Int) {\n        \
+         if (index == 0) a = value else b = value\n    }\n}\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun c{i}(cells: Cells, row: Row): Int {{\n    cells[{k}] = cells[{j}] + {i}\n    \
+             cells[{k}] += 1\n    row[{j}] = row[{k}]\n    return cells[{j}] + row[{k}]\n}}",
+            k = i % 2,
+            j = (i + 1) % 2
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    val r = Row(1, 2)\n    println(c0(r, r))\n}\n");
+    source
+}
+
+/// `n` `for` loops over Kotlin's iteration protocol (D6 of `kotlin-collections`): over an
+/// interface whose `iterator()` returns the library's `Iterator`, and over a class.
+fn iterable_loops(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections/iterator\n\
+         import /prism/core\n\
+         public interface Source {\n    public operator fun iterator(): Iterator<Int>\n}\n\
+         public class Down(public var n: Int) : Iterator<Int> {\n    \
+         override fun hasNext(): Boolean = n > 0\n\n    \
+         override fun next(): Int {\n        n -= 1\n        return n\n    }\n}\n\
+         public class Count(public val from: Int) : Source {\n    \
+         override fun iterator(): Iterator<Int> = Down(from)\n}\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun l{i}(s: Source, c: Count): Int {{\n    var total = {i}\n    \
+             for (x in s) total += x\n    for (y in c) {{\n        \
+             if (y == {i}) break\n        total += y\n    }}\n    return total\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    val c = Count(3)\n    println(l0(c, c))\n}\n");
+    source
+}
+
+/// `n` functions each building a list, a map and a set of eight elements with the library's
+/// constructors (D19 of `kotlin-collections`): calls of generic functions over one instance
+/// each, and the classes of the collections compiled once.
+fn collection_literals(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections/collection\n\
+         import /prism/collections/map_of\n\
+         import /prism/collections/maps\n\
+         import /prism/collections/mutable_list\n\
+         import /prism/collections/mutable_list_of\n\
+         import /prism/collections/set\n\
+         import /prism/collections/set_of\n\
+         import /prism/core\n\
+         import /prism/core/pair\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "fun c{i}(): Int {{\n    val xs = mutableListOf({i}, 1, 2, 3, 4, 5, 6, 7)\n    \
+             val m = mutableMapOf(\"a\" to {i}, \"b\" to 1, \"c\" to 2, \"d\" to 3, \"e\" to 4, \
+             \"f\" to 5, \"g\" to 6, \"h\" to 7)\n    \
+             val s = setOf({i}, 1, 2, 3, 4, 5, 6, 7)\n    return xs.size + m.size + s.size\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(c0())\n}\n");
+    source
+}
+
+/// `n` generic classes implementing `Iterable<E>`, each with its iterator class implementing
+/// `Iterator<E>` (D19 of `kotlin-collections`): tables, thunks and the protocol's calls.
+fn collection_classes(n: usize) -> String {
+    let mut source = String::from(
+        "import /prism/collections/iterable\n\
+         import /prism/collections/iterator\n\
+         import /prism/core\n",
+    );
+    for i in 0..n {
+        writeln!(
+            source,
+            "public class S{i}<E>(public val first: E, public val second: E) : Iterable<E> {{\n    \
+             override fun iterator(): Iterator<E> = W{i}(this)\n}}\n\
+             public class W{i}<E>(private val source: S{i}<E>) : Iterator<E> {{\n    \
+             private var at: Int = 0\n\n    \
+             override fun hasNext(): Boolean = at < 2\n\n    \
+             override fun next(): E {{\n        at += 1\n        \
+             return if (at == 1) source.first else source.second\n    }}\n}}\n\
+             fun t{i}(): Int {{\n    var n = 0\n    for (x in S{i}({i}, 1)) n += x\n    return n\n}}"
+        )
+        .unwrap();
+    }
+    source.push_str("fun main() {\n    println(t0())\n}\n");
     source
 }
 
@@ -2629,6 +2741,10 @@ fn shapes() -> Vec<Shape> {
         shape("wide-interfaces", true, SIZES, wide_interfaces),
         shape("many-overrides", true, SIZES, many_overrides),
         shape("interface-calls", true, SIZES, interface_calls),
+        shape("index-calls", true, SIZES, index_calls),
+        shape("iterable-loops", true, SIZES, iterable_loops),
+        shape("collection-literals", true, SIZES, collection_literals),
+        shape("collection-classes", true, SIZES, collection_classes),
         shape("object-expressions", true, SIZES, object_expressions),
         shape("hierarchy-depth", true, HIERARCHY_DEPTHS, hierarchy_depth),
         shape("nested-receivers", true, CALL_DEPTHS, nested_receivers),
@@ -2689,6 +2805,18 @@ fn toolkit_abis() -> &'static [prism_abi::FileAbi] {
 
 /// The ABIs of the string library's files, `/prism/text/` (D20 of `strings-as-objects`),
 /// extracted once per process.
+fn collection_abis() -> &'static [prism_abi::FileAbi] {
+    static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
+    ABIS.get_or_init(|| {
+        let files: Vec<&'static str> = prism_library::MODULES
+            .iter()
+            .map(|(path, _)| *path)
+            .filter(|path| path.starts_with("prism/collections/") || *path == "prism/core/pair")
+            .collect();
+        prism_cli::library_abis(&files).unwrap_or_else(|error| panic!("{}", error.render()))
+    })
+}
+
 fn text_abis() -> &'static [prism_abi::FileAbi] {
     static ABIS: std::sync::OnceLock<Vec<prism_abi::FileAbi>> = std::sync::OnceLock::new();
     ABIS.get_or_init(|| {
@@ -2899,6 +3027,12 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 10] {
         // A UI program sees the toolkit modules' ABIs, which a cached build loads.
         if source.contains("import /prism/compose/") {
             for abi in toolkit_abis() {
+                checker.ingest_file_abi(abi);
+            }
+        }
+        // A program using Kotlin's collections sees their files' ABIs (`kotlin-collections`).
+        if source.contains("import /prism/collections/") {
+            for abi in collection_abis() {
                 checker.ingest_file_abi(abi);
             }
         }

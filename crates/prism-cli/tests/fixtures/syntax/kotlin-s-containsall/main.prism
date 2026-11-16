@@ -1,0 +1,9 @@
+// expect: E4049
+interface Collection<out E> {
+    val size: Int
+}
+
+interface Bag<out E> {
+    fun containsAll(elements: Collection<@UnsafeVariance E>): Boolean
+    fun first(other: Collection<E>): Boolean
+}

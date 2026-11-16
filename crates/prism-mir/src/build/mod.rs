@@ -16,6 +16,7 @@ mod closure;
 mod comparison;
 mod control_flow;
 mod groups;
+mod iteration;
 mod pattern;
 mod place;
 mod scope;

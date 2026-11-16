@@ -1,0 +1,31 @@
+// `setOf`, `mutableSetOf`, `hashSetOf`, `linkedSetOf` and `emptySet`, as Kotlin's: a new set
+// of the elements given, in their order, an element equal to an earlier one left out.
+package prism.collections
+
+import /prism/core
+import /prism/core/primitives
+import collection
+import hash_set
+import iterable
+import iterator
+import list
+import set
+
+// A read-only set of the elements.
+public fun <T> setOf(vararg elements: T): Set<T> = linkedSetOf(*elements)
+
+// A new set of the elements.
+public fun <T> mutableSetOf(vararg elements: T): MutableSet<T> = linkedSetOf(*elements)
+
+// A new `HashSet` of the elements.
+public fun <T> hashSetOf(vararg elements: T): HashSet<T> = linkedSetOf(*elements)
+
+// A new `LinkedHashSet` of the elements.
+public fun <T> linkedSetOf(vararg elements: T): LinkedHashSet<T> {
+    val set = LinkedHashSet<T>(elements.size)
+    for (element in elements) set.add(element)
+    return set
+}
+
+// An empty set. Kotlin gives one shared object; this gives a new empty set each time.
+public fun <T> emptySet(): Set<T> = LinkedHashSet()

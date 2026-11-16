@@ -284,7 +284,9 @@ impl TypeChecker {
         // Receiver modes.
         let mode_ok = match convention {
             Convention::Arithmetic | Convention::Unary => mode != ReceiverMode::Mutable,
-            Convention::CompareTo | Convention::Contains if member => true,
+            // A member's receiver is the object, as every member's is (D13 of `generic-classes`,
+            // D7 of `kotlin-collections`).
+            _ if member => true,
             Convention::CompareTo
             | Convention::Equals
             | Convention::Contains
@@ -322,11 +324,15 @@ impl TypeChecker {
                             inner: Box::new(receiver_ty.clone()),
                         }
             }
+            // Kotlin's protocol takes no parameter (D6 of `kotlin-collections`); the cursor
+            // protocol takes the cursor.
             Convention::HasNext => {
-                count == 1 && matches!(parameters[0], Type::Reference { mutable: false, .. })
+                count == 0
+                    || count == 1 && matches!(parameters[0], Type::Reference { mutable: false, .. })
             }
             Convention::Next => {
-                count == 1 && matches!(parameters[0], Type::Reference { mutable: true, .. })
+                count == 0
+                    || count == 1 && matches!(parameters[0], Type::Reference { mutable: true, .. })
             }
         };
         if !parameters_ok {
@@ -347,11 +353,11 @@ impl TypeChecker {
                     receiver_ty, receiver_ty, receiver_ty
                 ),
                 Convention::HasNext => {
-                    "takes the cursor as a shared borrow, as in 'hasNext(cursor: &Int)'"
+                    "takes no parameter, as in 'hasNext()', or the cursor as a shared borrow, as in 'hasNext(cursor: &Int)'"
                         .to_string()
                 }
                 Convention::Next => {
-                    "takes the cursor as a mutable borrow, as in 'next(cursor: &mut Int)'"
+                    "takes no parameter, as in 'next()', or the cursor as a mutable borrow, as in 'next(cursor: &mut Int)'"
                         .to_string()
                 }
                 Convention::Invoke => unreachable!("invoke takes any parameters"),
@@ -360,6 +366,11 @@ impl TypeChecker {
         }
         if convention == Convention::Equals && !self.check_equality_operator(f, receiver_ty) {
             return false;
+        }
+        // A member `set` may give a value, as `MutableList.set` gives the element it replaced
+        // (D7 of `kotlin-collections`); indexed assignment discards it.
+        if member && convention == Convention::Set {
+            return true;
         }
         match &f.return_type {
             Some(annotation) => {

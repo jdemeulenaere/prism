@@ -227,6 +227,8 @@ impl<'t> LayoutTable<'t> {
                 | Type::Class { .. }
                 | Type::Interface { .. }
                 | Type::String
+                | Type::WordArray
+                | Type::IntArray
                 | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),
