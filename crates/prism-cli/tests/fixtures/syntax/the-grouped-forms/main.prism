@@ -1,0 +1,9 @@
+// expect: ok
+// run: 0
+import /a/{b, c}
+import /prism/{core}
+import {d, e}
+
+fun main() {
+    println(b() + c() + d() + e())
+}

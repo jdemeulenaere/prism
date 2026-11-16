@@ -1,0 +1,7 @@
+import /app/theme
+import /prism/compose/ui/dp
+import /prism/compose/ui/graphics/color
+import /prism/compose/ui/{modifier, unit}
+import {model, view}
+
+fun main() {}

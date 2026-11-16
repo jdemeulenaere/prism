@@ -68,20 +68,34 @@ fn corpus() -> Vec<PathBuf> {
 /// whitespace that ends them.
 fn tokens_and_comments(source: &str) -> (String, Vec<String>) {
     let (tokens, comments) = Lexer::new(source).tokenize_with_comments();
-    let mut imports: Vec<String> = Vec::new();
+    // Each import line's tokens; a group's are read to its closing brace, over lines.
+    let mut lines: Vec<Vec<&str>> = Vec::new();
     let mut rest = String::new();
     let mut in_import = false;
+    let mut in_group = false;
     for token in &tokens {
         if token.kind == TokenKind::Eof {
             break;
         }
-        if token.is_preceded_by_newline {
+        if token.is_preceded_by_newline && !in_group {
             in_import = false;
         }
         if token.kind == TokenKind::Import {
             // An import is its line: `import` is a keyword, and nothing else starts with it.
             in_import = true;
-            imports.push(String::new());
+            lines.push(Vec::new());
+        }
+        let text = &source[token.span.start..token.span.end];
+        if in_import {
+            match token.kind {
+                TokenKind::LBrace => in_group = true,
+                TokenKind::RBrace => in_group = false,
+                _ => {}
+            }
+            if token.kind != TokenKind::Comma {
+                lines.last_mut().unwrap().push(text);
+            }
+            continue;
         }
         if matches!(
             token.kind,
@@ -89,13 +103,35 @@ fn tokens_and_comments(source: &str) -> (String, Vec<String>) {
         ) {
             continue;
         }
-        let text = &source[token.span.start..token.span.end];
-        match imports.last_mut() {
-            Some(import) if in_import => import.push_str(text),
-            _ => rest.push_str(text),
+        rest.push_str(text);
+    }
+    // The formatter sorts import lines and the names of a group, and prints a group of one as
+    // a plain line (D6 of `grouped-imports`): the imports are compared as the sorted list of
+    // the files they name, and which lines are groups apart.
+    let mut imports: Vec<String> = Vec::new();
+    let mut grouped: Vec<String> = Vec::new();
+    for line in &lines {
+        match line.iter().position(|text| *text == "{") {
+            Some(open) => {
+                let directory = line[..open].concat();
+                let names = &line[open + 1..line.len() - 1];
+                for name in names {
+                    imports.push(format!("{}{}", directory, name));
+                }
+                if names.len() > 1 {
+                    grouped.push(directory);
+                }
+            }
+            None => imports.push(line.concat()),
         }
     }
     imports.sort();
+    grouped.sort();
+    imports.extend(
+        grouped
+            .into_iter()
+            .map(|directory| format!("group {}", directory)),
+    );
     let comments = comments
         .iter()
         .map(|comment| {
@@ -340,6 +376,9 @@ fn places(source: &str) -> Option<Places> {
     // The token before each delimiter that is open.
     let mut opens: Vec<&TokenKind> = Vec::new();
     let mut in_header = false;
+    // Whether the token is inside an import group's braces, a list of names (D7 of
+    // `grouped-imports`).
+    let mut in_import_group = false;
     for (index, token) in tokens.iter().enumerate() {
         match &token.kind {
             TokenKind::Error(_) => return None,
@@ -348,12 +387,31 @@ fn places(source: &str) -> Option<Places> {
             TokenKind::TemplateEnd => template_depth -= 1,
             _ => {}
         }
-        if index == 0 || token.is_preceded_by_newline {
+        if (index == 0 || token.is_preceded_by_newline) && !in_import_group {
             in_header = matches!(token.kind, TokenKind::Import | TokenKind::Package);
         }
         let Some(previous) = index.checked_sub(1).map(|index| &tokens[index]) else {
             continue;
         };
+        if in_import_group {
+            let offset = token.span.start;
+            places.any.push(offset);
+            if matches!(previous.kind, TokenKind::LBrace | TokenKind::Comma)
+                || token.kind == TokenKind::RBrace
+            {
+                places.list.push(offset);
+            }
+            if token.kind == TokenKind::RBrace {
+                if previous.kind != TokenKind::Comma {
+                    places.comma.push(previous.span.end);
+                }
+                in_import_group = false;
+            }
+            continue;
+        }
+        if in_header && token.kind == TokenKind::LBrace {
+            in_import_group = true;
+        }
         if matches!(token.kind, TokenKind::LParen | TokenKind::LBracket) {
             opens.push(&previous.kind);
         }

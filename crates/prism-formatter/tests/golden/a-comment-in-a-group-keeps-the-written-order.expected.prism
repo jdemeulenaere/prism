@@ -1,0 +1,4 @@
+import /b/{d, c /* the c */}
+import /a/x
+
+fun main() {}

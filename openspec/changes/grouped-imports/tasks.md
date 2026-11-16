@@ -10,8 +10,8 @@
 
 The formatter comes before resolution because every fixture that parses is formatted by the corpus test: a fixture with a group needs the formatter to print groups.
 
-- [ ] 2.1 Print a group as its directory and a comma list in braces, a group of one as a plain line, and sort lines by their text and names within a group unless a comment lies among the imports (D3, D6); verify golden files for each scenario of "Import Groups Are Printed" and "Imports Are Sorted", and a `fmt` CLI test of idempotency on a broken group with comments inside it.
-- [ ] 2.2 Erase the group span in the meaning check (done with group 1, so that the parser's change formats as before), and make the corpus test read an import to its closing brace, compare imports as their sorted expansion, and treat a group's braces as a list in its layout variants (D7); verify `cargo test -p prism-formatter` and the fixture `syntax/the-grouped-forms`.
+- [x] 2.1 Print a group as its directory and a comma list in braces, a group of one as a plain line, and sort lines by their text and names within a group unless a comment lies among the imports (D3, D6); verify golden files for each scenario of "Import Groups Are Printed" and "Imports Are Sorted", among them a broken group with comments inside it, which also formats to itself (idempotency).
+- [x] 2.2 Erase the group span in the meaning check (done with group 1, so that the parser's change formats as before), and make the corpus test read an import to its closing brace, compare imports as their sorted expansion, and treat a group's braces as a list in its layout variants (D7); verify `cargo test -p prism-formatter` and the fixture `syntax/the-grouped-forms`.
 
 ## 3. Resolution per name, and the place of an import error
 

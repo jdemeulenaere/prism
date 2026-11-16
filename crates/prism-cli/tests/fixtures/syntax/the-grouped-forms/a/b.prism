@@ -1,0 +1,5 @@
+package a
+
+import /{d}
+
+public fun b(): Int = d() * 10

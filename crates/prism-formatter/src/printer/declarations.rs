@@ -11,8 +11,8 @@ enum TopLevelItem<'a> {
     /// A `@file:` annotation, above everything else (D11 of `kotlin-spellings`).
     Annotation(&'a Annotation),
     Package(&'a PackageDecl),
-    /// An import, printed at the place (the span) of the import that sorts there.
-    Import(&'a ImportDecl, Span),
+    /// An import line, printed at the place (the span) of the line that sorts there.
+    Import(ImportLine<'a>, Span),
     Declaration(&'a Declaration),
 }
 
@@ -24,6 +24,51 @@ impl TopLevelItem<'_> {
             TopLevelItem::Import(_, place) => *place,
             TopLevelItem::Declaration(declaration) => declaration.span(),
         }
+    }
+}
+
+/// An import line as written: one import, or the imports of one group, which the formatter
+/// never merges or splits (D6 of `grouped-imports`).
+struct ImportLine<'a> {
+    /// The line's imports, in written order until sorted.
+    imports: Vec<&'a ImportDecl>,
+    /// The whole line: the import's span, or its group's.
+    span: Span,
+    /// Whether it is printed as a group: written as one, of two names or more, or of one name
+    /// with a comment inside the braces, which a plain line would move (D3).
+    grouped: bool,
+}
+
+impl ImportLine<'_> {
+    /// The text the line is sorted by: an import's path, or a group's directory followed by
+    /// `/{` and its names, so that a group follows the plain imports of its directory (D6).
+    fn text(&self) -> String {
+        match (self.grouped, self.imports.as_slice()) {
+            (false, [import, ..]) => import_text(import),
+            _ => format!(
+                "{}{{{}}}",
+                self.directory(),
+                self.imports
+                    .iter()
+                    .map(|import| import.path.last().map_or("", String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+
+    /// The text before a group's `{`: `/`, the directory's segments each followed by `/`, or
+    /// nothing for a group of the importer's own directory.
+    fn directory(&self) -> String {
+        let Some(first) = self.imports.first() else {
+            return String::new();
+        };
+        let mut text = String::from(if first.is_root { "/" } else { "" });
+        for segment in &first.path[..first.path.len().saturating_sub(1)] {
+            text.push_str(segment);
+            text.push('/');
+        }
+        text
     }
 }
 
@@ -48,19 +93,25 @@ impl<'a> Printer<'a> {
         if let Some(package) = &file.package {
             items.push(TopLevelItem::Package(package));
         }
-        // The imports sorted by path, each printed at the place of the import that sorts there,
-        // unless a comment lies among them, which keeps them as written so that no comment
-        // moves relative to code (D9 of `explicit-library`).
-        let mut imports: Vec<&ImportDecl> = file.imports.iter().collect();
-        let sorted = !self.comment_among_imports(&file.imports);
+        // The import lines sorted by their text, and the names of each group, each line printed
+        // at the place of the line that sorts there, unless a comment lies among them, which
+        // keeps them as written so that no comment moves relative to code (D9 of
+        // `explicit-library`, D6 of `grouped-imports`).
+        let mut lines = self.import_lines(&file.imports);
+        let places: Vec<Span> = lines.iter().map(|line| line.span).collect();
+        let sorted = !self.comment_among_imports(&places);
         if sorted {
-            imports.sort_by_cached_key(|import| import_text(import));
+            for line in &mut lines {
+                line.imports
+                    .sort_by(|a, b| a.path.last().cmp(&b.path.last()));
+            }
+            lines.sort_by_cached_key(ImportLine::text);
         }
         items.extend(
-            imports
+            lines
                 .into_iter()
-                .zip(&file.imports)
-                .map(|(import, place)| TopLevelItem::Import(import, place.span)),
+                .zip(places)
+                .map(|(line, place)| TopLevelItem::Import(line, place)),
         );
         // The declarations an enum class stands for are no source (D9 of `data-enum-sealed`).
         items.extend(
@@ -102,7 +153,7 @@ impl<'a> Printer<'a> {
                 TopLevelItem::Package(package) => {
                     text(format!("package {}", package.path.join(".")))
                 }
-                TopLevelItem::Import(import, _) => text(format!("import {}", import_text(import))),
+                TopLevelItem::Import(line, _) => printer.import_line(line),
                 TopLevelItem::Declaration(declaration) => printer.declaration(declaration),
             },
             source_length,
@@ -111,18 +162,69 @@ impl<'a> Printer<'a> {
         .unwrap_or(Document::Empty)
     }
 
-    /// Whether a comment starts between the first import's start and the end of the last
-    /// import's line.
-    fn comment_among_imports(&self, imports: &[ImportDecl]) -> bool {
-        let (Some(first), Some(last)) = (imports.first(), imports.last()) else {
+    /// The import lines of a file as written: a plain import is a line, and the imports of
+    /// one group, which the parser records with the group's span, are one (D6 of
+    /// `grouped-imports`).
+    fn import_lines<'i>(&self, imports: &'i [ImportDecl]) -> Vec<ImportLine<'i>> {
+        let mut lines: Vec<ImportLine> = Vec::new();
+        for import in imports {
+            match (import.group, lines.last_mut()) {
+                (Some(group), Some(line)) if line.grouped && line.span == group => {
+                    line.imports.push(import)
+                }
+                (group, _) => lines.push(ImportLine {
+                    imports: vec![import],
+                    span: group.unwrap_or(import.span),
+                    grouped: group.is_some(),
+                }),
+            }
+        }
+        // A group of one is printed as a plain import (D3), unless a comment inside its braces
+        // would have to move.
+        for line in &mut lines {
+            if line.grouped && line.imports.len() == 1 {
+                line.grouped = self.comments.iter().any(|comment| {
+                    comment.span.start > line.span.start && comment.span.start < line.span.end
+                });
+            }
+        }
+        lines
+    }
+
+    /// An import line: a plain import, or a group's directory and its names as a comma list
+    /// of "Breaking Lists" (D6 of `grouped-imports`).
+    fn import_line(&mut self, line: &ImportLine) -> Document {
+        match (line.grouped, line.imports.as_slice()) {
+            (false, [import, ..]) => text(format!("import {}", import_text(import))),
+            _ => {
+                let names = self.comma_list(
+                    &line.imports,
+                    |import| import.span,
+                    |_, import| text(import.path.last().cloned().unwrap_or_default()),
+                    CommaList {
+                        open: "{",
+                        close: "}",
+                        close_offset: line.span.end - 1,
+                        trailing_comma: true,
+                    },
+                );
+                concat(vec![text(format!("import {}", line.directory())), names])
+            }
+        }
+    }
+
+    /// Whether a comment starts between the first import line's start and the end of the
+    /// line the last one ends on.
+    fn comment_among_imports(&self, lines: &[Span]) -> bool {
+        let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
             return false;
         };
-        let line_end = self.source[last.span.end..]
+        let line_end = self.source[last.end..]
             .find('\n')
-            .map_or(self.source.len(), |offset| last.span.end + offset);
+            .map_or(self.source.len(), |offset| last.end + offset);
         self.comments
             .iter()
-            .any(|comment| comment.span.start >= first.span.start && comment.span.start < line_end)
+            .any(|comment| comment.span.start >= first.start && comment.span.start < line_end)
     }
 
     fn declaration(&mut self, declaration: &Declaration) -> Document {
