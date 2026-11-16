@@ -26,11 +26,15 @@ A conversion between integer types MUST keep the low bits of the value, sign-ext
 - **THEN** it prints `3.5`, `3.0`, `3000000001`, `3`, `3.5` and `2.5`
 
 ### Requirement: Float Text Form
-A `Float` MUST be written as Kotlin writes it (Java's `Float.toString`): the shortest decimal that reads back as the same `Float`, with at least one digit after the point, in scientific notation when its magnitude is at least 10^7 or below 10^-3, and as `NaN`, `Infinity`, `-Infinity` and `-0.0` for those values.
+A `Float` MUST be written as Kotlin writes it (Java's `Float.toString`): the shortest decimal that reads back as the same `Float` (of two equally close, the one whose last digit is even), with at least one digit after the point, in scientific notation when its magnitude is at least 10^7 or below 10^-3, and as `NaN`, `Infinity`, `-Infinity` and `-0.0` for those values.
 
 #### Scenario: Printing floats
 - **WHEN** a program prints `1f`, `0.1f`, `1.1f`, `10000000f`, `0.0001f`, `3.4028235e38f`, `1.4e-45f` and `-0f`, each with `println`
 - **THEN** stdout holds the lines `1.0`, `0.1`, `1.1`, `1.0E7`, `1.0E-4`, `3.4028235E38`, `1.4E-45` and `-0.0`
+
+#### Scenario: A float halfway between two shortest decimals
+- **WHEN** a program prints `-2814685.25f` and `2814685.75f`, each exactly halfway between two decimals of the fewest digits that read back as it, with `println`
+- **THEN** stdout holds the lines `-2814685.2` and `2814685.8`, the even of the two, as Java writes them
 
 ### Requirement: Bit Operations
 `and`, `or` and `xor` MUST combine the bits of their operands, and `inv()` MUST flip every bit. `shl` MUST shift left, `shr` right copying the sign bit, and `ushr` right filling with zeros, by the low 5 bits of the count for an `Int` and the low 6 for a `Long`. On `Boolean`s, `and`, `or` and `xor` MUST evaluate both operands.

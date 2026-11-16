@@ -1,0 +1,8 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun main() {
+    println(128.001007080078125)
+    println(4232889110518.15625)
+}

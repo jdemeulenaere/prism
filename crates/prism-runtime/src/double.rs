@@ -26,7 +26,13 @@ pub fn format_double(value: f64) -> String {
         .to_string();
     }
     // `{:e}` writes the shortest round-trip digits as `d[.ddd]e<exponent>`.
-    let (mut digits, mut exponent) = decimal_digits(&format!("{:e}", value.abs()));
+    let (mut digits, mut exponent) = even_of_a_tie(
+        decimal_digits(&format!("{:e}", value.abs())),
+        |precision| format!("{:.*e}", precision, value.abs()),
+        // A `Double` has at most 767 significant digits.
+        800,
+        |text| text.parse::<f64>() == Ok(value.abs()),
+    );
     if digits.len() == 1 {
         // The closest decimal of two digits, when it reads back as the same value.
         let closest = format!("{:.1e}", value.abs());
@@ -69,7 +75,13 @@ pub fn format_float(value: f32) -> String {
         }
         .to_string();
     }
-    let (mut digits, mut exponent) = decimal_digits(&format!("{:e}", value.abs()));
+    let (mut digits, mut exponent) = even_of_a_tie(
+        decimal_digits(&format!("{:e}", value.abs())),
+        |precision| format!("{:.*e}", precision, value.abs()),
+        // A `Float` has at most 112 significant digits.
+        150,
+        |text| text.parse::<f32>() == Ok(value.abs()),
+    );
     if digits.len() == 1 {
         let closest = format!("{:.1e}", value.abs());
         if closest.parse::<f32>() == Ok(value.abs()) {
@@ -90,6 +102,67 @@ pub fn format_float(value: f32) -> String {
         text.push_str(&exponent.to_string());
     }
     text
+}
+
+/// The shortest digits `shortest` (with their exponent), or, when the value lies exactly halfway
+/// between two decimals of that many digits that both read back as it, the one whose last digit
+/// is even, as Java chooses (`-2814685.25f` is `-2814685.2`); Rust's `{:e}` may give the other.
+/// `scientific(p)` writes the value with `p` digits after the point in `{:e}` form, exact from
+/// `exact` digits on, and `reads_back` tells whether a decimal text reads back as the value.
+fn even_of_a_tie(
+    shortest: (String, i32),
+    scientific: impl Fn(usize) -> String,
+    exact: usize,
+    reads_back: impl Fn(&str) -> bool,
+) -> (String, i32) {
+    let (digits, exponent) = &shortest;
+    let length = digits.len();
+    // A midpoint rounds to a 5 in the next digit; only then is the exact expansion written.
+    if !decimal_digits(&scientific(length)).0.ends_with('5') {
+        return shortest;
+    }
+    let (exact_digits, exact_exponent) = decimal_digits(&scientific(exact));
+    if exact_exponent != *exponent || exact_digits.len() != length + 1 {
+        return shortest;
+    }
+    // Trailing zeros are gone, so a midpoint has exactly one digit more, a 5.
+    if !exact_digits.ends_with('5') {
+        return shortest;
+    }
+    let lower = exact_digits[..length].to_string();
+    let Some(upper) = increment(&lower) else {
+        return shortest;
+    };
+    let text = |digits: &str| format!("{}.{}e{}", &digits[..1], &digits[1..], exponent);
+    let even = |digits: &str| (digits.as_bytes()[length - 1] - b'0') % 2 == 0;
+    let candidates: Vec<&String> = [&lower, &upper]
+        .into_iter()
+        .filter(|candidate| reads_back(&text(candidate)))
+        .collect();
+    match candidates.iter().find(|candidate| even(candidate)) {
+        Some(chosen) if candidates.len() == 2 => {
+            let mut chosen = chosen.to_string();
+            while chosen.len() > 1 && chosen.ends_with('0') {
+                chosen.pop();
+            }
+            (chosen, *exponent)
+        }
+        _ => shortest,
+    }
+}
+
+/// `digits` plus one in its last place, or `None` when that needs another digit.
+fn increment(digits: &str) -> Option<String> {
+    let mut bytes = digits.as_bytes().to_vec();
+    for position in (0..bytes.len()).rev() {
+        if bytes[position] == b'9' {
+            bytes[position] = b'0';
+        } else {
+            bytes[position] += 1;
+            return String::from_utf8(bytes).ok();
+        }
+    }
+    None
 }
 
 /// The significant digits of `scientific`, written as `{:e}` writes it (`d[.ddd]e<exponent>`),
@@ -137,7 +210,7 @@ mod tests {
 
     #[test]
     fn printing_floats() {
-        let cases: [(f32, &str); 12] = [
+        let cases: [(f32, &str); 14] = [
             (1.0, "1.0"),
             (0.1, "0.1"),
             (1.1, "1.1"),
@@ -150,6 +223,9 @@ mod tests {
             (1.0 / 3.0, "0.33333334"),
             (16777216.0, "1.6777216E7"),
             (f32::NAN, "NaN"),
+            // Halfway between two shortest decimals: the even one, as Java writes it.
+            (-2814685.25, "-2814685.2"),
+            (2814685.75, "2814685.8"),
         ];
         for (value, text) in cases {
             assert_eq!(format_float(value), text, "{:?}", value);
@@ -181,6 +257,9 @@ mod tests {
             (f64::INFINITY, "Infinity"),
             (f64::NAN, "NaN"),
             (-0.0, "-0.0"),
+            // Halfway between two shortest decimals: the even one, as Java writes it.
+            (128.001007080078125, "128.00100708007812"),
+            (4232889110518.15625, "4.2328891105181562E12"),
         ];
         for (value, text) in cases {
             assert_eq!(format_double(value), text, "{value:?}");

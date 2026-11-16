@@ -70,11 +70,15 @@ The entry file MUST declare a top-level function `main` that has no type paramet
 - **THEN** stdout holds `(1, 2)`, a newline, `(1, 2)!` and a newline, and every string `toString()` built is freed
 
 ### Requirement: Double Text Form
-A `Double` MUST be written as Kotlin writes it (Java's `Double.toString`): as the shortest decimal that reads back as the same value, or, when that decimal has a single significant digit, as the closest decimal of one or two significant digits that reads back as the same value; with at least one digit after the point; in scientific notation (`1.0E7`, `1.0E-4`) when its magnitude is at least 10^7 or below 10^-3; and as `NaN`, `Infinity`, `-Infinity` and `-0.0` for those values.
+A `Double` MUST be written as Kotlin writes it (Java's `Double.toString`): as the shortest decimal that reads back as the same value (of two equally close, the one whose last digit is even), or, when that decimal has a single significant digit, as the closest decimal of one or two significant digits that reads back as the same value; with at least one digit after the point; in scientific notation (`1.0E7`, `1.0E-4`) when its magnitude is at least 10^7 or below 10^-3; and as `NaN`, `Infinity`, `-Infinity` and `-0.0` for those values.
 
 #### Scenario: Printing doubles
 - **WHEN** a program prints `1.0`, `0.1 + 0.2`, `10000000.0`, `0.0001`, `1.0 / 0.0`, `0.0 / 0.0` and `-0.0`, each with `println`
 - **THEN** stdout holds the lines `1.0`, `0.30000000000000004`, `1.0E7`, `1.0E-4`, `Infinity`, `NaN` and `-0.0`
+
+#### Scenario: A double halfway between two shortest decimals
+- **WHEN** a program prints `128.001007080078125` and `4232889110518.15625`, each exactly halfway between two decimals of the fewest digits that read back as it, with `println`
+- **THEN** stdout holds the lines `128.00100708007812` and `4.2328891105181562E12`, the even of the two, as Java writes them
 
 #### Scenario: Printing the smallest double
 - **WHEN** a program prints `4.9E-324`, the smallest positive `Double`, and `1.0E-323`, its double, each with `println`
