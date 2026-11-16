@@ -4049,3 +4049,39 @@ fn no_instance_of_a_generic_class() {
     // One constructor and one drop glue, whatever the arguments.
     assert_eq!(constructors, 2, "{}", text);
 }
+
+/// code-generation: "An override in the generic form" and "A thunk between a class and a
+/// generic interface" (D9 of `generic-classes`): an override of a member declared with a type
+/// parameter takes words, and a class that joins two forms has a thunk taking the words.
+#[test]
+fn an_override_in_the_generic_form() {
+    let directory = single_file(
+        "override_generic_form",
+        "fun interface Comparator<in T> { fun compare(a: T, b: T): Int }\nclass Descending : Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }\nopen class IntOrder { open fun compare(a: Int, b: Int): Int = a - b }\nopen class Reversed : IntOrder(), Comparator<Int> { override fun compare(a: Int, b: Int): Int = b - a }\nfun main() {}\n",
+    );
+    let dump = prism(&["dump-clif", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let text = stdout(&dump);
+    let signature = |symbol: &str| {
+        text.lines()
+            .find(|line| line.starts_with(&format!("function %\"{}\"(", symbol)))
+            .unwrap_or_else(|| panic!("no {} in:\n{}", symbol, text))
+            .to_string()
+    };
+    assert!(
+        signature("main::main.Descending.compare").contains("(i64, i64, i64) -> i32"),
+        "{}",
+        signature("main::main.Descending.compare")
+    );
+    assert!(
+        signature("main::main.Reversed.compare").contains("(i64, i32, i32) -> i32"),
+        "{}",
+        signature("main::main.Reversed.compare")
+    );
+    assert!(
+        signature("main::main.Reversed.compare#as(Comparator)").contains("(i64, i64, i64) -> i32"),
+        "{}",
+        signature("main::main.Reversed.compare#as(Comparator)")
+    );
+    assert!(!text.contains("Descending.compare#as"), "{}", text);
+}

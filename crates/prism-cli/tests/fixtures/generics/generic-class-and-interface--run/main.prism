@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Source<T> {
+    fun next(): T
+}
+class Cell<T>(var value: T) : Source<T> {
+    override fun next(): T = value
+}
+
+fun f(c: Cell<Int>): Int {
+    c.value = 2
+    return c.next()
+}
+
+fun main() {
+    val c = Cell(1)
+    val s: Source<Int> = c
+    println(f(c) + s.next())
+}

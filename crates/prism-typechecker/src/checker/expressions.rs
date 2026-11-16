@@ -711,6 +711,14 @@ impl TypeChecker {
                     }
                     None
                 };
+                // An override returning a word where its written result is typed (D9 of
+                // `generic-classes`).
+                let value = match value {
+                    Some(value) if self.word_return && !self.builder.in_closure() => {
+                        Some(self.word_of(value))
+                    }
+                    other => other,
+                };
                 self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span)
             }
 

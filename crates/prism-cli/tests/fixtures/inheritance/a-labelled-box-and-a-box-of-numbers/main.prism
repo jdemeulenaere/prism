@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Box<T>(val value: T) {
+    open fun describe(): T = value
+}
+class Labeled<T>(value: T, val label: Int) : Box<T>(value)
+class IntBox(v: Int) : Box<Int>(v) {
+    override fun describe(): Int = value * 10
+}
+
+fun main() {
+    val l = Labeled(Box(4), 1)
+    val b: Box<Box<Int>> = l
+    println(b.value.value + l.label)
+    val i: Box<Int> = IntBox(3)
+    println(i.describe())
+}

@@ -358,6 +358,16 @@ pub struct TypeChecker {
     /// The file's interfaces with type parameters, rejected until `generic-classes`
     /// (`E4044`): their overrides report nothing more.
     rejected_generic_interfaces: HashSet<NominalId>,
+    /// The written signature of each override whose function takes the form of the member it
+    /// overrides (D9 of `generic-classes`), by its path: its callers and its body check the
+    /// written types, and its parameters and result are words where that member's are.
+    pub(crate) written_views: HashMap<DeclarationPath, Type>,
+    /// Whether the body being checked returns a word in place of the written result type: an
+    /// override whose overridden member returns a type parameter (D9 of `generic-classes`).
+    pub(crate) word_return: bool,
+    /// The thunks each class of the file defines, checked with its members (D9 of
+    /// `generic-classes`).
+    pub(crate) pending_thunks: HashMap<NominalId, Vec<prism_ast::FunctionDecl>>,
     /// How many object expressions each enclosing declaration has declared, by its name.
     object_names: HashMap<String, usize>,
     /// The enclosing receivers each object class captured, innermost first: its properties
@@ -462,6 +472,9 @@ impl TypeChecker {
             object_spans: HashMap::new(),
             narrowed_alternatives: HashMap::new(),
             rejected_generic_interfaces: HashSet::new(),
+            written_views: HashMap::new(),
+            word_return: false,
+            pending_thunks: HashMap::new(),
             object_names: HashMap::new(),
             object_outer: HashMap::new(),
             object_captures: HashMap::new(),

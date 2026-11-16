@@ -96,7 +96,10 @@ impl TypeChecker {
             _ => return None,
         };
         let parameters = self.types.nominal_parameters(owner);
-        if parameters.is_empty() || arguments.is_empty() {
+        // A type written without its arguments, which only the compiler writes, gives none.
+        if parameters.is_empty()
+            || (arguments.is_empty() && !self.types.nominal_parameters(id).is_empty())
+        {
             return None;
         }
         Some(if id == owner {
@@ -136,7 +139,19 @@ impl TypeChecker {
             return value;
         }
         // Another class's parameter is the same word (D11): an upcast that changes no bit.
+        let nothing = matches!(target, Type::Nullable(inner) if **inner == Type::Nothing);
+        // `Nothing?` is read as the word, of which it is the null alone.
+        if nothing {
+            return value;
+        }
         if is_class_word(target) {
+            // The word is read as a value: a place is shared.
+            let value = if self.builder.kind(value).is_place() {
+                let ty = self.ty(value);
+                self.add(ExpressionKind::Share { place: value }, ty, span)
+            } else {
+                value
+            };
             let kind = ExpressionKind::Coerce {
                 value,
                 kind: CoercionKind::Upcast,
@@ -152,7 +167,7 @@ impl TypeChecker {
 
     /// Converts `value`, a node already checked against the type a use substitutes for a word
     /// position, into the word the position holds (D3): `Any?`.
-    pub(super) fn into_word(&mut self, value: ExpressionId) -> ExpressionId {
+    pub(super) fn word_of(&mut self, value: ExpressionId) -> ExpressionId {
         let found = self.ty(value);
         let word = nullable_any();
         if found == word || found == Type::Error {
@@ -217,7 +232,7 @@ impl TypeChecker {
     pub(super) fn word_value(&mut self, id: ExpressionId) -> ExpressionId {
         let id = self.peel_indirection_nodes(id);
         let id = self.consume(id);
-        self.into_word(id)
+        self.word_of(id)
     }
 
     /// The node `id`, a value or place of a word type parameter, as an `Any` whose members of
@@ -254,5 +269,373 @@ impl TypeChecker {
             kind: CoercionKind::Unbox,
         };
         Some(self.add(kind, bound, span))
+    }
+}
+
+/// The form a parameter or result of an override takes (D9): the word where the member it
+/// overrides takes one, its written type elsewhere.
+fn conventional(base: &Type, written: &Type) -> Type {
+    if is_word_position(base) || (base.is_word() && !written.is_word()) {
+        nullable_any()
+    } else {
+        written.clone()
+    }
+}
+
+/// Whether a position whose function takes `conventional` and whose callers and body see
+/// `written` holds a word that the written type is converted to and from.
+pub(super) fn crosses_word(conventional: &Type, written: &Type) -> bool {
+    *conventional == nullable_any() && !written.is_word()
+}
+
+impl TypeChecker {
+    /// Gives each override of the class or interface `id` whose overridden member declares a
+    /// type parameter at a parameter or its result the form of that member (D9): its function
+    /// takes and gives words there, whatever its declaration writes, so that a call through any
+    /// supertype and through its own class pass the same values. Its written signature is kept
+    /// in [`TypeChecker::written_views`] for its callers and its body.
+    pub(super) fn apply_override_conventions(&mut self, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        let overrides: Vec<String> = info
+            .members
+            .iter()
+            .filter(|(name, member)| {
+                !name.contains('#')
+                    && member.modifiers().is_override
+                    && matches!(member, super::classes::Member::Function(_))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in overrides {
+            let Some((_, super::classes::Member::Function(base))) = self.overridden(id, &name)
+            else {
+                continue;
+            };
+            let Some(super::classes::Member::Function(function)) = self
+                .classes
+                .get(id)
+                .and_then(|info| info.members.get(&name))
+            else {
+                continue;
+            };
+            let written = function.extension.symbol.ty();
+            let (
+                Type::Fn {
+                    params: base_params,
+                    ret: base_ret,
+                    ..
+                },
+                Type::Fn {
+                    is_compose,
+                    receiver,
+                    params,
+                    kinds,
+                    ret,
+                },
+            ) = (base.extension.symbol.ty(), written.clone())
+            else {
+                continue;
+            };
+            if base_params.len() != params.len() {
+                continue;
+            }
+            let convention = Type::Fn {
+                is_compose,
+                receiver,
+                params: base_params
+                    .iter()
+                    .zip(&params)
+                    .map(|(base, written)| conventional(base, written))
+                    .collect(),
+                kinds,
+                ret: Box::new(conventional(&base_ret, &ret)),
+            };
+            if convention == written {
+                continue;
+            }
+            let member = name.trim_end_matches("()").to_string();
+            let path = function.extension.path(&member);
+            self.written_views.insert(path, written);
+            if let Some(super::classes::Member::Function(function)) = self
+                .classes
+                .get_mut(id)
+                .and_then(|info| info.members.get_mut(&name))
+            {
+                if let crate::scope::SymbolKind::Function { fn_type, .. } =
+                    &mut function.extension.symbol.kind
+                {
+                    *fn_type = convention;
+                }
+            }
+        }
+    }
+}
+
+/// Where the positions of the thunks the checker writes start: past any source text.
+pub(super) const THUNK_POSITIONS: usize = 1 << 40;
+
+/// The machine form of a member's signature `ty`: its types as the stages after the type
+/// checker see them, a class's parameters the word (D9).
+fn machine_form(ty: &Type) -> Type {
+    ty.lowered_classes()
+}
+
+/// A written type for `ty`, for a declaration the checker writes.
+fn written_type(ty: &Type, span: Span) -> prism_ast::types::Type {
+    use prism_ast::types::Type as Written;
+    match ty {
+        Type::Nullable(inner) => Written::nullable(written_type(inner, span), span),
+        Type::Class { id, arguments }
+        | Type::Interface { id, arguments }
+        | Type::Struct { id, arguments }
+        | Type::Enum { id, arguments } => {
+            if arguments.is_empty() {
+                Written::named(id.name.clone(), span)
+            } else {
+                Written::generic(
+                    id.name.clone(),
+                    arguments
+                        .iter()
+                        .map(|argument| written_type(argument, span))
+                        .collect(),
+                    span,
+                )
+            }
+        }
+        Type::Bool => Written::named("Boolean", span),
+        other => Written::named(other.to_string(), span),
+    }
+}
+
+impl TypeChecker {
+    /// The signature, in its machine form, with which the class or interface `owner`
+    /// declares the member function named `name`.
+    fn member_form(&self, owner: &NominalId, name: &str) -> Option<Type> {
+        match self
+            .classes
+            .get(owner)?
+            .members
+            .get(&super::classes::function_key(name))?
+        {
+            super::classes::Member::Function(function) => {
+                Some(machine_form(&function.extension.symbol.ty()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The interface among `interface` and those it extends that declares the member keyed
+    /// `key`: the introducer whose form an interface call passes.
+    fn interface_introducer(&self, interface: &NominalId, key: &str) -> Option<NominalId> {
+        let declares = |candidate: &NominalId| {
+            self.classes
+                .get(candidate)
+                .is_some_and(|info| info.members.contains_key(key))
+        };
+        if declares(interface) {
+            return Some(interface.clone());
+        }
+        self.types
+            .implemented_interfaces(interface)
+            .into_iter()
+            .find(|candidate| declares(candidate))
+    }
+
+    /// Whether the class `id` implements the member keyed `key` of its interface `introducer`
+    /// by a class's member whose form differs from the introducer's.
+    fn forms_differ(&self, id: &NominalId, key: &str, introducer: &NominalId) -> bool {
+        let name = key.trim_end_matches("()");
+        let prism_typed_tree::hierarchy::Implementation::Declared(owner) =
+            self.types.implementation(id, key)
+        else {
+            return false;
+        };
+        if self.types.is_interface(&owner) {
+            return false;
+        }
+        match (
+            self.member_form(&owner, name),
+            self.member_form(introducer, name),
+        ) {
+            (Some(implemented), Some(introduced)) => implemented != introduced,
+            _ => false,
+        }
+    }
+
+    /// Records the members the class `id` joins in two forms and writes their thunks (D9): a
+    /// member of an interface the class implements, filled by a class's member whose form is
+    /// not the interface's, unless its superclass joined them already. Each thunk takes the
+    /// interface's form, converts, and calls the member through the class's table.
+    pub(super) fn record_thunks(&mut self, id: &NominalId) {
+        let superclass = self.types.superclass(id).cloned();
+        let mut thunks: Vec<(String, NominalId)> = Vec::new();
+        for interface in self.types.implemented_interfaces(id) {
+            for key in self.types.interface_table(&interface) {
+                if !key.ends_with("()") {
+                    continue;
+                }
+                let Some(introducer) = self.interface_introducer(&interface, &key) else {
+                    continue;
+                };
+                if thunks.contains(&(key.clone(), introducer.clone()))
+                    || !self.forms_differ(id, &key, &introducer)
+                {
+                    continue;
+                }
+                let joined_above = superclass.as_ref().is_some_and(|superclass| {
+                    self.types
+                        .implemented_interfaces(superclass)
+                        .contains(&introducer)
+                        && self.forms_differ(superclass, &key, &introducer)
+                });
+                if !joined_above {
+                    thunks.push((key, introducer));
+                }
+            }
+        }
+        if thunks.is_empty() {
+            return;
+        }
+        let mut declarations = Vec::new();
+        let written: usize = self.pending_thunks.values().map(Vec::len).sum();
+        for (key, introducer) in &thunks {
+            let index = written + declarations.len();
+            if let Some(declaration) = self.thunk_declaration(id, key, introducer, index) {
+                declarations.push(declaration);
+            }
+        }
+        if let Some(mut hierarchy) = self.types.class_hierarchy(id).cloned() {
+            hierarchy.thunks = thunks;
+            self.types.set_class_hierarchy(id, hierarchy);
+        }
+        self.pending_thunks.insert(id.clone(), declarations);
+    }
+
+    /// The declaration of the thunk of the class `id` for the member keyed `key` that
+    /// `introducer` introduces: `fun <Class>.<member>#as(<Interface>)(...)`, taking the
+    /// introducer's form with the class's arguments substituted, and calling the member with
+    /// each word unboxed, checked, to the type the class gives it.
+    fn thunk_declaration(
+        &self,
+        id: &NominalId,
+        key: &str,
+        introducer: &NominalId,
+        index: usize,
+    ) -> Option<prism_ast::FunctionDecl> {
+        use prism_ast::expr::{CallArg, Expr, ExprKind};
+        let name = key.trim_end_matches("()");
+        let super::classes::Member::Function(declared) = self
+            .classes
+            .get(introducer)?
+            .members
+            .get(&super::classes::function_key(name))?
+        else {
+            return None;
+        };
+        let Type::Fn { params, ret, .. } = declared.extension.symbol.ty() else {
+            return None;
+        };
+        let arguments = self
+            .types
+            .supertype_arguments(id, introducer)
+            .map(|arguments| arguments.as_ref().clone())
+            .unwrap_or_default();
+        let given: Vec<Type> = params
+            .iter()
+            .map(|param| param.substitute(&arguments))
+            .collect();
+        let given_ret = ret.substitute(&arguments);
+        // A thunk of a generic class's member over its own parameters is not written yet.
+        if given
+            .iter()
+            .chain(std::iter::once(&given_ret))
+            .any(Type::mentions_parameter)
+        {
+            return None;
+        }
+        // A position of its own, past any source text, so that its item is its own.
+        let start = THUNK_POSITIONS + index;
+        let span = Span {
+            start,
+            end: start,
+            line: 1,
+            column: 1,
+        };
+        let mut thunk_params = Vec::new();
+        let mut call_args = Vec::new();
+        for (index, (param, given)) in params.iter().zip(&given).enumerate() {
+            let parameter = format!("value{}", index);
+            let word = is_word_position(param) || param.is_word();
+            let declared_ty = if word { nullable_any() } else { given.clone() };
+            thunk_params.push(prism_ast::Param {
+                annotations: Vec::new(),
+                name: parameter.clone(),
+                ty: written_type(&declared_ty, span),
+                kind: prism_ast::ParameterKind::Plain,
+                default_value: None,
+                is_vararg: false,
+                span,
+            });
+            let read = Expr::new(ExprKind::Ident(parameter), span);
+            let value = if word && !given.is_word() {
+                Expr::new(
+                    ExprKind::Cast {
+                        expr: Box::new(read),
+                        ty: written_type(given, span),
+                        safe: false,
+                    },
+                    span,
+                )
+            } else {
+                read
+            };
+            call_args.push(CallArg {
+                name: None,
+                value,
+                span,
+                is_trailing_lambda: false,
+                is_spread: false,
+            });
+        }
+        let ret_ty = if is_word_position(&ret) || ret.is_word() {
+            nullable_any()
+        } else {
+            given_ret
+        };
+        let receiver_ty = match self.own_object_type(id) {
+            Type::Class { arguments, .. } if arguments.is_empty() => {
+                prism_ast::types::Type::named(id.name.clone(), span)
+            }
+            _ => return None,
+        };
+        let call = Expr::new(
+            ExprKind::Call {
+                callee: Box::new(Expr::new(ExprKind::Ident(name.to_string()), span)),
+                type_arguments: Vec::new(),
+                args: call_args,
+            },
+            span,
+        );
+        Some(prism_ast::FunctionDecl {
+            annotations: Vec::new(),
+            context: None,
+            visibility: prism_ast::Visibility::Public,
+            is_compose: false,
+            is_operator: false,
+            receiver: Some(Box::new(prism_ast::Receiver {
+                ty: receiver_ty,
+                mode: prism_ast::ReceiverMode::Consuming,
+                span,
+            })),
+            name: format!("{}#as({})", name, introducer.name),
+            type_parameters: Vec::new(),
+            params: thunk_params,
+            return_type: Some(written_type(&ret_ty, span)),
+            body: Some(prism_ast::FunctionBody::Expr(call)),
+            library: None,
+            span,
+        })
     }
 }

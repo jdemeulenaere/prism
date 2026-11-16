@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+
+class Money(val cents: Int)
+class ByCents : Comparator<Money> {
+    override fun compare(a: Money, b: Money): Int = a.cents - b.cents
+}
+class Descending : Comparator<Int> {
+    override fun compare(a: Int, b: Int): Int = b - a
+}
+
+fun <T> first(a: T, b: T, order: Comparator<T>): T = if (order.compare(a, b) <= 0) a else b
+
+fun main() {
+    println(first(Money(3), Money(2), ByCents()).cents)
+    println(first(1, 5, Descending()))
+}

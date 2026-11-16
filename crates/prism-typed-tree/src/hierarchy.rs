@@ -79,6 +79,10 @@ pub struct ClassHierarchy {
     pub superclass_arguments: Vec<Type>,
     /// The type arguments each interface of [`Self::interfaces`] is given, in the same order.
     pub interface_arguments: Vec<Vec<Type>>,
+    /// The members this class joins in two forms (D9 of `generic-classes`): each key with the
+    /// interface that introduces it in the other form, whose tables this class and its
+    /// subclasses fill with the thunk `<class>.<member>#as(<interface>)`.
+    pub thunks: Vec<(String, NominalId)>,
     pub is_open: bool,
     pub is_abstract: bool,
     /// The members the class declares that are not private, sorted by key.

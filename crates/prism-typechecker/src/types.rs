@@ -622,6 +622,7 @@ pub fn class_hierarchy_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree
             .filter(|ty| supertype_id(ty).is_some())
             .map(|ty| supertype_arguments(ty, &parameters))
             .collect(),
+        thunks: Vec::new(),
         is_open: class.is_open,
         is_abstract: class.is_abstract,
         members: table_members_from_abi(class),

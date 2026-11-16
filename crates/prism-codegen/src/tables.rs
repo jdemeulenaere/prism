@@ -48,6 +48,48 @@ pub fn implementation_symbol(types: &TypeTable, owner: &NominalId, key: &str) ->
     function_symbol(&path)
 }
 
+/// The symbol of the thunk `<class>.<member>#as(<interface>)` that the class `class` defines
+/// for the member keyed `key`, which `interface` introduces in another form (D9 of
+/// `generic-classes`).
+pub fn thunk_symbol(class: &NominalId, key: &str, interface: &NominalId) -> String {
+    let path = DeclarationPath::extension(
+        class.module.clone(),
+        Type::plain_class(class.clone()),
+        thunk_name(member_symbol(key), interface),
+    );
+    function_symbol(&path)
+}
+
+/// The name of the thunk of `member` for `interface`: `compare#as(Comparator)`.
+pub fn thunk_name(member: &str, interface: &NominalId) -> String {
+    format!("{}#as({})", member, interface.name)
+}
+
+/// The filler of the member keyed `key` of `interface`'s table in the class `class`: the thunk
+/// of the nearest class, itself or a superclass, that joins the member's two forms for that
+/// interface or one it extends (D9 of `generic-classes`), else the implementation.
+fn interface_filler(
+    types: &TypeTable,
+    class: &NominalId,
+    interface: &NominalId,
+    key: &str,
+) -> Filler {
+    for ancestor in types.superclass_chain(class) {
+        let Some(hierarchy) = types.class_hierarchy(&ancestor) else {
+            continue;
+        };
+        for (joined, introducer) in &hierarchy.thunks {
+            if joined == key
+                && (introducer == interface
+                    || types.implemented_interfaces(interface).contains(introducer))
+            {
+                return Filler::Slot(thunk_symbol(&ancestor, key, introducer));
+            }
+        }
+    }
+    filler(types, class, key)
+}
+
 /// What a position or an interface member is filled with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filler {
@@ -158,7 +200,7 @@ pub fn class_tables(types: &TypeTable, id: &NominalId) -> ClassTables {
                 .interface_table(interface)
                 .into_iter()
                 .map(|key| {
-                    let filler = filler(types, id, &key);
+                    let filler = interface_filler(types, id, interface, &key);
                     (key, filler)
                 })
                 .collect();

@@ -1121,9 +1121,26 @@ impl TypeChecker {
             }
             _ => None,
         };
-        let declared_signature = class_arguments
-            .as_ref()
-            .map(|_| (params.clone(), ret.clone()));
+        // An override in the form of the member it overrides is checked against its written
+        // signature, and passes words where its function takes them (D9 of `generic-classes`).
+        let written_view = if type_parameters.is_empty() {
+            match self.written_views.get(&extension.path(member)) {
+                Some(Type::Fn {
+                    params: written_params,
+                    ret: written_ret,
+                    ..
+                }) => Some((written_params.clone(), (**written_ret).clone())),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let declared_signature = (class_arguments.is_some() || written_view.is_some())
+            .then(|| (params.clone(), ret.clone()));
+        let (params, ret) = match written_view {
+            Some(view) => view,
+            None => (params, ret),
+        };
         let (params, ret) = match &class_arguments {
             Some(arguments) => (
                 params
@@ -1194,23 +1211,27 @@ impl TypeChecker {
             )) => {
                 // Values given for word positions become words (D3 of `generic-classes`).
                 let mut arguments = arguments;
-                let recorded_params = match (&declared_signature, &class_arguments) {
-                    (Some((declared, _)), Some(class_arguments)) => {
-                        for (argument, declared) in arguments.iter_mut().zip(declared) {
-                            if let (Argument::Written(node), true) =
-                                (argument, super::generic_members::is_word_position(declared))
-                            {
-                                *node = self.into_word(*node);
+                let recorded_params = match &declared_signature {
+                    Some((declared, _)) => {
+                        let class_arguments = class_arguments.clone().unwrap_or_default();
+                        let mut recorded = Vec::with_capacity(declared.len());
+                        for ((argument, declared), checked) in
+                            arguments.iter_mut().zip(declared).zip(&params)
+                        {
+                            let word = super::generic_members::is_word_position(declared)
+                                || super::generic_members::crosses_word(declared, checked);
+                            if let (Argument::Written(node), true) = (argument, word) {
+                                *node = self.word_of(*node);
                             }
+                            recorded.push(if word {
+                                super::generic_members::nullable_any()
+                            } else {
+                                super::generic_members::recorded_type(declared, &class_arguments)
+                            });
                         }
-                        declared
-                            .iter()
-                            .map(|declared| {
-                                super::generic_members::recorded_type(declared, class_arguments)
-                            })
-                            .collect()
+                        recorded
                     }
-                    _ => params.clone(),
+                    None => params.clone(),
                 };
                 // The receiver is the first argument, evaluated first (D8 of `typed-tree`).
                 let mut all_arguments = vec![Argument::Written(receiver_argument)];
@@ -1282,6 +1303,7 @@ impl TypeChecker {
                 // of `generic-classes`).
                 let word_result = declared_signature.as_ref().is_some_and(|(_, declared)| {
                     super::generic_members::is_word_position(declared)
+                        || super::generic_members::crosses_word(declared, &ret)
                 });
                 let call_type = if word_result {
                     super::generic_members::nullable_any()

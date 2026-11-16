@@ -1,0 +1,10 @@
+// expect: ok
+fun interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+
+class Descending : Comparator<Int> {
+    override fun compare(a: Int, b: Int): Int = b - a
+}
+
+fun f(d: Descending): Int = d.compare(1, 2)

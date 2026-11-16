@@ -380,6 +380,13 @@ impl TypeChecker {
                 self.inherit_override_visibilities(class, id);
             }
         }
+        // An override takes the form of the member it overrides (D9 of `generic-classes`),
+        // bases first so that a chain of overrides carries it down.
+        for (_, id, _) in &ordered {
+            if self.classes.get(id).is_some_and(|info| info.own) {
+                self.apply_override_conventions(id);
+            }
+        }
         for (_, id, _) in &ordered {
             if self.classes.get(id).is_some_and(|info| info.own) {
                 self.record_hierarchy(id);
@@ -388,6 +395,17 @@ impl TypeChecker {
         for (_, id, _) in &ordered {
             if self.classes.get(id).is_some_and(|info| info.own) {
                 self.record_overrides_below(id);
+            }
+        }
+        // The members a class joins in two forms get thunks (D9 of `generic-classes`), bases
+        // first so that a subclass sees where its superclass joined them.
+        for (_, id, _) in &ordered {
+            if self
+                .classes
+                .get(id)
+                .is_some_and(|info| info.own && !info.is_interface())
+            {
+                self.record_thunks(id);
             }
         }
         self.check_implementations(file);
@@ -1596,6 +1614,10 @@ impl TypeChecker {
         }
         let chain = self.class_chain(&id);
         let saved = std::mem::replace(&mut self.class_scope, chain);
+        // The thunks the class defines, bodies of its own (D9 of `generic-classes`).
+        for thunk in self.pending_thunks.remove(&id).unwrap_or_default() {
+            self.check_function_body(&thunk);
+        }
         self.check_overrides(class, &id);
         if !class.kind.is_interface() {
             self.check_constructor(class, &id);
@@ -2341,7 +2363,7 @@ impl TypeChecker {
             if let (prism_typed_tree::Argument::Written(node), true) =
                 (argument, super::generic_members::is_word_position(declared))
             {
-                *node = self.into_word(*node);
+                *node = self.word_of(*node);
             }
         }
         let params: Vec<Type> = declared_params
@@ -3049,7 +3071,7 @@ impl TypeChecker {
     /// ancestor, then the arguments left to right, lambdas last), each with a word form and
     /// within its bound. The call records no type argument for planning: the class has one
     /// constructor whatever its arguments (D3).
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn infer_generic_construction(
         &mut self,
         id: &NominalId,
@@ -3136,7 +3158,7 @@ impl TypeChecker {
             if let (prism_typed_tree::Argument::Written(node), true) =
                 (argument, super::generic_members::is_word_position(declared))
             {
-                *node = self.into_word(*node);
+                *node = self.word_of(*node);
             }
         }
         let recorded: Vec<Type> = params

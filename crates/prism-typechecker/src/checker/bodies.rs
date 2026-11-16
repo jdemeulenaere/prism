@@ -281,6 +281,20 @@ impl TypeChecker {
         for class in self.object_declarations() {
             self.class_items(&class, &mut file.items, &mut items);
         }
+        // The thunks the checker wrote, at positions past the source (D9 of
+        // `generic-classes`), in their order.
+        let mut thunks: Vec<Span> = file
+            .items
+            .keys()
+            .filter(|span| span.start >= super::generic_members::THUNK_POSITIONS)
+            .copied()
+            .collect();
+        thunks.sort_by_key(|span| span.start);
+        for span in thunks {
+            if let Some(item) = file.items.remove(&span) {
+                items.push(item);
+            }
+        }
         let externals = self.externals.clone();
         let tracked = self.track_caller.clone();
         TypedFile {
@@ -790,11 +804,56 @@ impl TypeChecker {
         }
         self.context_candidates.extend(context_candidate);
 
+        // An override in the form of the member it overrides takes words where that member
+        // does, and binds its written parameters to them, unboxed on entry (D9 of
+        // `generic-classes`).
+        let convention = match self.written_views.get(&path) {
+            Some(_) => match f.receiver.as_ref().and(receiver_ty.as_ref()) {
+                Some(Type::Class { id, .. } | Type::Interface { id, .. }) => self
+                    .classes
+                    .get(id)
+                    .and_then(|info| info.members.get(&super::classes::function_key(&f.name)))
+                    .and_then(|member| match member {
+                        super::classes::Member::Function(function) => {
+                            Some(function.extension.symbol.ty())
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            },
+            None => None,
+        };
+        let (conventional_params, conventional_ret) = match &convention {
+            Some(Type::Fn { params, ret, .. }) => (Some(params.clone()), Some((**ret).clone())),
+            _ => (None, None),
+        };
+        let mut prologue: Vec<(String, prism_typed_tree::LocalId, Type, Span)> = Vec::new();
         // Bind parameters in local scope. A default value is checked against its parameter type
         // before the parameter is bound, so it may refer to earlier parameters only.
         let mut parameters = Vec::new();
-        for p in &f.params {
+        for (index, p) in f.params.iter().enumerate() {
             let p_ty = self.parameter_type(p);
+            let word_parameter = conventional_params
+                .as_ref()
+                .and_then(|params| params.get(index))
+                .filter(|conventional| super::generic_members::crosses_word(conventional, &p_ty))
+                .cloned();
+            if let Some(word) = word_parameter {
+                let sym = self.bind_local(
+                    &format!("{}#word", p.name),
+                    word.clone(),
+                    Mutability::Val,
+                    LocalKind::Parameter,
+                    p.span,
+                );
+                let local = Self::local_of(&sym).expect("a bound local");
+                self.builder.body_mut().locals[local].parameter_kind = p.kind;
+                self.builder.body_mut().parameters.push(local);
+                self.builder.body_mut().defaults.push(None);
+                prologue.push((p.name.clone(), local, p_ty.clone(), p.span));
+                parameters.push((p.name.clone(), word));
+                continue;
+            }
             // A vararg's elements are stored in a list, so they hold no borrow (D2 of
             // `vararg`).
             if let (true, Type::List(element)) = (p.is_vararg, &p_ty) {
@@ -842,6 +901,27 @@ impl TypeChecker {
             parameters.push((p.name.clone(), p_ty));
         }
 
+        // The written parameters an override binds to its words, unboxed on entry.
+        let mut prologue_statements = Vec::new();
+        for (name, word, written, span) in prologue {
+            self.builder.use_local(word, span);
+            let read = self.add(
+                prism_typed_tree::ExpressionKind::Local(word),
+                super::generic_members::nullable_any(),
+                span,
+            );
+            let value = self.read_word(read, &written, true, span);
+            let sym = self.bind_local(&name, written, Mutability::Val, LocalKind::Let, span);
+            let local = Self::local_of(&sym).expect("a bound local");
+            self.define_local(sym);
+            prologue_statements.push(self.builder.add_statement(
+                prism_typed_tree::StatementKind::Let {
+                    local,
+                    initializer: value,
+                },
+                span,
+            ));
+        }
         let declared_ret = f.return_type.as_ref().map(|t| self.lower_type(t)).or({
             if matches!(f.body, Some(FunctionBody::Block(_)) | None) {
                 Some(Type::Unit)
@@ -851,6 +931,12 @@ impl TypeChecker {
         });
         let prev_ret = self.current_expected_return.take();
         self.current_expected_return = declared_ret.clone();
+        let word_return = matches!(
+            (&conventional_ret, &declared_ret),
+            (Some(conventional), Some(written))
+                if super::generic_members::crosses_word(conventional, written)
+        );
+        let prev_word_return = std::mem::replace(&mut self.word_return, word_return);
         let prev_unit_without_return_type = std::mem::replace(
             &mut self.unit_without_return_type,
             f.return_type.is_none() && matches!(f.body, Some(FunctionBody::Block(_))),
@@ -956,9 +1042,28 @@ impl TypeChecker {
                     value
                 }
             };
+            // The prologue that unboxes the written parameters, and the result as a word.
+            let mut value = value;
+            if word_return {
+                value = self.word_of(value);
+                return_type = super::generic_members::nullable_any();
+            }
+            if !prologue_statements.is_empty() {
+                let ty = self.ty(value);
+                value = self.add(
+                    prism_typed_tree::ExpressionKind::Block {
+                        statements: prologue_statements,
+                        tail: Some(value),
+                        close_brace: f.span,
+                    },
+                    ty,
+                    f.span,
+                );
+            }
             self.builder.body_mut().value = Some(value);
         }
 
+        self.word_return = prev_word_return;
         self.current_expected_return = prev_ret;
         self.unit_without_return_type = prev_unit_without_return_type;
         self.pop_compose_context();

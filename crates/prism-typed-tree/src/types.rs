@@ -1296,12 +1296,9 @@ impl Type {
     /// function's bounded by a class or an interface, or the nullable of one.
     pub fn is_shared_word(&self) -> bool {
         match self {
-            Type::Parameter(parameter) => {
-                parameter.is_class_parameter()
-                    || parameter.upper_bound.as_deref().is_some_and(|bound| {
-                        matches!(bound, Type::Class { .. } | Type::Interface { .. })
-                    })
-            }
+            // A function's word parameter too: each instance shares it where its argument is
+            // shared and copies it where it is `Copy`.
+            Type::Parameter(parameter) => parameter.is_word,
             Type::Nullable(inner) => inner.is_shared_word(),
             _ => false,
         }

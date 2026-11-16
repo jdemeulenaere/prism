@@ -1,0 +1,24 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Source<T> {
+    fun next(): T
+    fun orElse(fallback: T): T = fallback
+}
+class Longs : Source<Long> {
+    var n: Long = 0L
+    override fun next(): Long {
+        n += 3000000000L
+        return n
+    }
+    override fun orElse(fallback: Long): Long = fallback + 1L
+}
+
+fun main() {
+    val l = Longs()
+    val s: Source<Long> = l
+    println(l.next())
+    println(s.next())
+    println(s.orElse(1L) + l.orElse(1L))
+}

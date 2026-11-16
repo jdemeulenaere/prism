@@ -852,6 +852,7 @@ impl Codec for prism_typed_tree::ClassHierarchy {
         self.interfaces.encode(encoder);
         self.superclass_arguments.encode(encoder);
         self.interface_arguments.encode(encoder);
+        self.thunks.encode(encoder);
         self.is_open.encode(encoder);
         self.is_abstract.encode(encoder);
         self.members.encode(encoder);
@@ -862,6 +863,7 @@ impl Codec for prism_typed_tree::ClassHierarchy {
             interfaces: decoder.decode()?,
             superclass_arguments: decoder.decode()?,
             interface_arguments: decoder.decode()?,
+            thunks: decoder.decode()?,
             is_open: decoder.decode()?,
             is_abstract: decoder.decode()?,
             members: decoder.decode()?,

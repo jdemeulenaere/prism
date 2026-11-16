@@ -373,7 +373,7 @@ impl TypeChecker {
         let storage = self.ty(target_id);
         // A property of a type parameter stores the word (D3 of `generic-classes`).
         let value_id = if storage.is_word() && !target_ty.is_word() && target_ty != storage {
-            self.into_word(value_id)
+            self.word_of(value_id)
         } else {
             self.coerce_to(value_id, &storage)
         };

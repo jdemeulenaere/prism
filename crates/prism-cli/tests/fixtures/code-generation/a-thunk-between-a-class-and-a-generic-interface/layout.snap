@@ -1,0 +1,19 @@
+class main::IntOrder (size 8, align 8, reference)
+contents of main::IntOrder (size 0, align 1)
+  tables of main::IntOrder
+    display main::IntOrder
+    0 equals() -> prism/core/primitives::Any.identityEquals
+    1 hashCode() -> prism/core/primitives::Any.identityHashCode
+    2 toString() -> prism/core/primitives::Any.defaultToString
+    3 compare() -> main::main.IntOrder.compare
+class main::Reversed (size 8, align 8, reference)
+contents of main::Reversed (size 0, align 1)
+  tables of main::Reversed
+    display main::IntOrder, main::Reversed
+    0 equals() -> prism/core/primitives::Any.identityEquals
+    1 hashCode() -> prism/core/primitives::Any.identityHashCode
+    2 toString() -> prism/core/primitives::Any.defaultToString
+    3 compare() -> main::main.Reversed.compare
+    as main::Comparator
+    0 compare() -> main::main.Reversed.compare#as(Comparator)
+nullable Any? (size 8, align 8, null word)

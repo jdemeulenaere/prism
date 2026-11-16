@@ -150,7 +150,19 @@ impl Instance<'_> {
             Rvalue::Convert(operand) => Rvalue::Convert(self.operand(operand)),
             Rvalue::Keep(operand) => Rvalue::Keep(self.operand(operand)),
             Rvalue::Discriminant(place) => Rvalue::Discriminant(self.place(place)),
-            Rvalue::Share(place) => Rvalue::Share(self.place(place)),
+            // A word type parameter is shared where its argument is (D10 of
+            // `generic-classes`), and copied where its argument is `Copy`.
+            Rvalue::Share(place) => {
+                let copied = place
+                    .try_ty(self.body, self.types)
+                    .map(|ty| self.substitute(&ty))
+                    .is_some_and(|ty| self.types.is_copy(&ty));
+                if copied {
+                    Rvalue::Use(Operand::Copy(self.place(place), prism_ast::Span::dummy()))
+                } else {
+                    Rvalue::Share(self.place(place))
+                }
+            }
             Rvalue::Aggregate(kind, operands) => Rvalue::Aggregate(
                 match kind {
                     AggregateKind::Struct { id, arguments } => AggregateKind::Struct {

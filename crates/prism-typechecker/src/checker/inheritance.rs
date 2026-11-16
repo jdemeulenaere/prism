@@ -928,7 +928,7 @@ impl TypeChecker {
 
     /// The member keyed `key` that the class or interface `id` would override: the nearest
     /// declaration in its supertypes, with its owner, or one of `Any`'s.
-    fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
+    pub(super) fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
         let info = self.classes.get(id)?;
         let mut candidates: Vec<NominalId> = Vec::new();
         if let Some(superclass) = &info.superclass {
@@ -1222,8 +1222,15 @@ impl TypeChecker {
                         ..
                     },
                 ) = (
-                    function.extension.symbol.ty(),
-                    base.extension.symbol.ty().substitute(arguments),
+                    self.written_views
+                        .get(&function.extension.path(name))
+                        .cloned()
+                        .unwrap_or_else(|| function.extension.symbol.ty()),
+                    self.written_views
+                        .get(&base.extension.path(name))
+                        .cloned()
+                        .unwrap_or_else(|| base.extension.symbol.ty())
+                        .substitute(arguments),
                 )
                 else {
                     return;
@@ -1260,6 +1267,29 @@ impl TypeChecker {
                         Some(format!("declare it 'override var {}'", name)),
                         span,
                     );
+                }
+                // A property declared with a type parameter is a word in its accessors' form;
+                // an override that stores another form waits for its thunks (D9 of
+                // `generic-classes`).
+                if let (Some(declared), Some(ty)) = (&base.ty, &property.ty) {
+                    if super::generic_members::is_word_position(declared)
+                        && !super::generic_members::is_word_position(ty)
+                        && !ty.is_word()
+                        && *ty != Type::Error
+                    {
+                        self.override_error(
+                            format!(
+                                "'{}' overrides a property of a type parameter of '{}' with the type '{}', which is not supported yet",
+                                name, owner.name, ty
+                            ),
+                            Some(format!(
+                                "declare a function 'fun {}(): {}' in '{}' instead, or keep the type parameter",
+                                name, ty, owner.name
+                            )),
+                            span,
+                        );
+                        return;
+                    }
                 }
                 let base_ty = base.ty.as_ref().map(|ty| ty.substitute(arguments));
                 if let (Some(ty), Some(base_ty)) = (&property.ty, &base_ty) {

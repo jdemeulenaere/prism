@@ -1,0 +1,11 @@
+// expect: ok
+fun interface Comparator<in T> {
+    fun compare(a: T, b: T): Int
+}
+
+open class IntOrder {
+    open fun compare(a: Int, b: Int): Int = a - b
+}
+open class Reversed : IntOrder(), Comparator<Int> {
+    override fun compare(a: Int, b: Int): Int = b - a
+}
