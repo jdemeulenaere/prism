@@ -142,11 +142,31 @@ unsafe fn words(array: *mut u8) -> *mut u64 {
 unsafe extern "C" fn drop_words(array: *mut u8) {
     let length = contents(array).length as usize;
     let elements = words(array);
+    // Numbers, characters and `null` own nothing: an array of them is freed without a pass of
+    // releases.
+    if !holds_reference(elements, length) {
+        return;
+    }
     for index in 0..length {
         // Cleared before the release, so that nothing reads a released word from the array.
         let word = std::mem::replace(&mut *elements.add(index), 0);
         crate::word::prism_rt_word_release(word);
     }
+}
+
+/// Whether any of the `length` words at `elements` is a reference: one pass the compiler
+/// vectorizes, with no branch per word.
+///
+/// # Safety
+///
+/// `elements` must be valid for reads of `length` words.
+#[inline]
+unsafe fn holds_reference(elements: *const u64, length: usize) -> bool {
+    let words = std::slice::from_raw_parts(elements, length);
+    words
+        .iter()
+        .fold(0u64, |found, &word| found | u64::from(is_reference(word)))
+        != 0
 }
 
 /// The trace entry of word arrays: visits each word that is a reference.
@@ -271,10 +291,12 @@ pub unsafe extern "C" fn prism_rt_array_copy_of(
     let count = (source.length as usize).min(length as usize);
     if source.kind == ARRAY_WORD_KIND {
         let (from, to) = (words(array), words(copy));
-        for index in 0..count {
-            let word = *from.add(index);
-            crate::word::prism_rt_word_retain(word);
-            *to.add(index) = word;
+        std::ptr::copy_nonoverlapping(from, to, count);
+        // Each reference copied is counted once more; an array of numbers takes one pass.
+        if holds_reference(to, count) {
+            for index in 0..count {
+                crate::word::prism_rt_word_retain(*to.add(index));
+            }
         }
     } else {
         std::ptr::copy_nonoverlapping(

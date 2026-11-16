@@ -473,6 +473,9 @@ pub unsafe extern "C" fn prism_rt_word_equals(left: u64, right: u64) -> u8 {
         return 1;
     }
     let equal = different_words_equal(left, right);
+    if reaches_no_entry(left) {
+        return u8::from(equal);
+    }
     // An override that raised left its error: raised here, as the last action (D9 of
     // `kotlin-collections`).
     crate::pending::raise_pending();
@@ -572,9 +575,21 @@ pub unsafe extern "C" fn prism_rt_word_equals_at(left: *const u64, right: *const
 /// `value` must hold a word whose reference, if it is one, is to a live object.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_word_hash(value: *const u64) -> i32 {
-    let hash = hash_of(*value);
+    let word = *value;
+    let hash = hash_of(word);
+    if reaches_no_entry(word) {
+        return hash;
+    }
     crate::pending::raise_pending();
     hash
+}
+
+/// Whether the equality and the hash of `word`, compared with any word, run no entry of a
+/// type: `null`, and an immediate of one of the runtime's own kinds, compared and hashed by
+/// value. Only an entry, which may be an override's adapter, leaves an error pending, so an
+/// operation on such a word has none to raise and skips the thread's pending slot.
+fn reaches_no_entry(word: u64) -> bool {
+    !is_reference(word) && (!is_narrow(word) || id_of(tag_of(word)) < FIRST_ASSIGNED_ID)
 }
 
 unsafe fn hash_of(word: u64) -> i32 {
