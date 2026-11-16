@@ -61,7 +61,7 @@ The value of a destructuring declaration whose entries name fields, as "Destruct
 - **THEN** the type checker emits `E4024`
 
 ### Requirement: Destructuring Through componentN
-A destructuring declaration whose value is not a struct MUST declare one local per entry from the calls `component1()`, `component2()`, … of the value, in order, each an `operator` member or extension. `_` MUST call nothing, an entry's written type MUST be checked against its component's, and an entry with no `componentK` MUST be `E4024`, naming the missing function.
+A destructuring declaration whose value is not a struct MUST declare one local per entry from the calls `component1()`, `component2()`, … of the value, in order, each an `operator` member or extension. `_` MUST call nothing, an entry's written type MUST be checked against its component's, and an entry with no `componentK` MUST be `E4024`, naming the missing function; a value of a nullable type MUST be `E4024` once, saying that it may be null.
 
 #### Scenario: Destructuring a data class
 - **WHEN** `data class Todo(val id: Int, val title: String, val done: Boolean)` is declared and `fun main() { val (id, title) = Todo(1, "a", false); val (_, _, done: Boolean) = Todo(2, "b", true); println("$id $title $done") }` runs with `--check-allocations`
@@ -70,6 +70,10 @@ A destructuring declaration whose value is not a struct MUST declare one local p
 #### Scenario: A missing component
 - **WHEN** with that `Todo`, `fun f(t: Todo) { val (a, b, c, d) = t }` is checked
 - **THEN** the type checker emits `E4024`, saying that `Todo` has no `component4()`
+
+#### Scenario: Destructuring a nullable value
+- **WHEN** with that `Todo`, `fun f(t: Todo?) { val (a, b) = t }` is checked
+- **THEN** the type checker emits `E4024` once, with Kotlin's words that a value that is not nullable is required to call `component1()`, and help to test it for `null` first
 
 #### Scenario: An operator extension gives the components
 - **WHEN** `class Point(val x: Int, val y: Int)`, `operator fun Point.component1(): Int = x` and `operator fun Point.component2(): Int = y` are declared and `fun main() { val (a, b) = Point(3, 4); println(a + b) }` runs

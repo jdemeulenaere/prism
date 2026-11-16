@@ -128,7 +128,7 @@ The data classes of the study programs (`Message`, `Post`, `SettingsUiState`, th
 
 #### Scenario: Identity on numbers rejected
 - **WHEN** `fun f(a: Int, b: Int): Boolean = a === b` is checked
-- **THEN** the type checker emits `E4002`, with help suggesting `a == b`
+- **THEN** the type checker emits `E4002` with Kotlin's headline, `identity equality '===' for arguments of types 'Int' and 'Int' is prohibited`, and help suggesting `a == b`
 
 #### Scenario: An override decides equality and leaves identity alone
 - **WHEN** `open class Money(val cents: Int) { override fun equals(other: Any?): Boolean = other is Money && other.cents == cents; override fun hashCode(): Int = cents }` and `class Price(cents: Int) : Money(cents)` are declared and `fun main() { val a: Money = Price(5); val b = Money(5); val n: Money? = null; println(a == b); println(a != b); println(a === b); println(n == a); println(a == n) }` runs with `--check-allocations`

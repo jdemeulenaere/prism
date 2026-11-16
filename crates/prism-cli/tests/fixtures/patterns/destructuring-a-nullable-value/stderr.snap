@@ -1,0 +1,5 @@
+error[E4024]: not nullable value required to call 'component1()' method on destructuring declaration initializer of type 'P?'
+  --> main.prism:8:10
+    8 |     val (x, y) = p
+      |          ^
+   = help: the value may be null: test it first ('if (p != null)'), or give a default with '?:'

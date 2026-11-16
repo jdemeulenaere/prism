@@ -1065,17 +1065,20 @@ impl TypeChecker {
                         return self.error_node(vec![left_id, right_id], span);
                     }
                     if !has_identity(&left_ty) || !has_identity(&right_ty) {
-                        self.errors.push(TypeError::TypeMismatch {
-                            expected: left_ty,
-                            found: right_ty,
+                        // Kotlin's headline, as for a value without identity: a mismatch of
+                        // `Int` and `Int` would name no difference.
+                        self.errors.push(TypeError::IdentityOfValue {
+                            operator: op.as_str().to_string(),
+                            left: left_ty,
+                            right: right_ty,
                             span,
-                            help: Some(format!(
+                            help: format!(
                                 "'{}' compares identities, which only objects have; compare values with '{} {} {}'",
                                 op.as_str(),
                                 left,
                                 if positive { "==" } else { "!=" },
                                 right
-                            )),
+                            ),
                         });
                         return self.error_node(vec![left_id, right_id], span);
                     }

@@ -109,6 +109,7 @@ impl TypeChecker {
                 _ => None,
             },
         };
+        let mut reported_nullable = false;
         for (index, entry) in entries.iter().enumerate() {
             if entry.is_skipped() {
                 continue;
@@ -156,7 +157,27 @@ impl TypeChecker {
             let missing = self.errors[reported..]
                 .iter()
                 .any(|error| matches!(error, TypeError::UnknownField { field_name, .. } if *field_name == component));
-            if missing {
+            let nullable = matches!(target_type, Some(Type::Nullable(_)));
+            if missing && nullable {
+                // Kotlin's error for a value that may be null, once for the declaration: its
+                // components are its payload's, read after a test.
+                self.errors.truncate(reported);
+                if !reported_nullable {
+                    reported_nullable = true;
+                    let ty = target_type.as_ref().map(ToString::to_string).unwrap_or_default();
+                    self.errors.push(TypeError::InvalidPattern {
+                        message: format!(
+                            "not nullable value required to call '{}()' method on destructuring declaration initializer of type '{}'",
+                            component, ty
+                        ),
+                        span: entry.field_span,
+                        help: Some(format!(
+                            "the value may be null: test it first ('if ({} != null)'), or give a default with '?:'",
+                            initializer
+                        )),
+                    });
+                }
+            } else if missing {
                 self.errors.truncate(reported);
                 let ty = target_type
                     .clone()

@@ -1,0 +1,14 @@
+// expect: E4024
+// run: 1
+import /prism/core
+
+data class P(val a: Int, val b: Int)
+
+fun f(p: P?) {
+    val (x, y) = p
+    println(x + y)
+}
+
+fun main() {
+    f(null)
+}

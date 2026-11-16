@@ -1,0 +1,6 @@
+// expect: E4002
+// run: 1
+fun f(a: Int, b: Int): Boolean = a === b
+
+fun main() {
+}
