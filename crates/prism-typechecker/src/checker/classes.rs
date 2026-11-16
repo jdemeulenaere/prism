@@ -21,10 +21,11 @@ use crate::captures::BodyKind;
 use crate::error::TypeError;
 use crate::scope::{Mutability, Symbol, SymbolKind};
 use crate::types::{type_from_abi, NominalId, Type, TypeDef};
+use prism_abi::AbiModifiers;
 use prism_ast::decl::SETTER_SUFFIX;
 use prism_ast::expr::CallArg;
 use prism_ast::{
-    ClassDecl, ClassMember, Declaration, Expr, FunctionBody, FunctionDecl, PropertyDecl,
+    ClassDecl, ClassKind, ClassMember, Declaration, Expr, FunctionBody, FunctionDecl, PropertyDecl,
     ReceiverMode, SourceFile, Span, Visibility,
 };
 use prism_typed_tree::{
@@ -55,6 +56,54 @@ pub(crate) struct ClassInfo {
     /// blocks: what the initializer of a property inferred before its class's constructor is
     /// checked may read.
     pub(crate) plain_parameters: Vec<(String, Type, Span)>,
+    /// A class or an interface (D2 of `interfaces-and-inheritance`).
+    pub(crate) kind: ClassKind,
+    /// `open` or `abstract` before `class`.
+    pub(crate) is_open: bool,
+    pub(crate) is_abstract: bool,
+    /// The superclass, once the supertype list is resolved.
+    pub(crate) superclass: Option<NominalId>,
+    /// The interfaces it lists, in written order, once resolved.
+    pub(crate) interfaces: Vec<NominalId>,
+}
+
+impl ClassInfo {
+    /// The record of a type known by its name alone.
+    pub(crate) fn new(
+        visibility: Visibility,
+        package: String,
+        in_library: bool,
+        own: bool,
+        outer: Option<NominalId>,
+        kind: ClassKind,
+    ) -> Self {
+        ClassInfo {
+            visibility,
+            package,
+            in_library,
+            own,
+            outer,
+            members: HashMap::new(),
+            constructors: Vec::new(),
+            nested: HashMap::new(),
+            plain_parameters: Vec::new(),
+            kind,
+            is_open: false,
+            is_abstract: false,
+            superclass: None,
+            interfaces: Vec::new(),
+        }
+    }
+
+    /// Whether it is an interface.
+    pub(crate) fn is_interface(&self) -> bool {
+        self.kind.is_interface()
+    }
+
+    /// Whether a subclass may extend it: `open` or `abstract`.
+    pub(crate) fn is_extensible(&self) -> bool {
+        self.is_open || self.is_abstract
+    }
 }
 
 /// A constructor of a class: a function named like the class.
@@ -71,10 +120,31 @@ pub(crate) enum Member {
     Function(Box<MemberFunction>),
 }
 
+impl Member {
+    /// The member's visibility.
+    pub(crate) fn visibility(&self) -> Visibility {
+        match self {
+            Member::Property(property) => property.visibility,
+            Member::Function(function) => function.visibility,
+        }
+    }
+
+    /// Its inheritance modifiers, and whether it has a body.
+    pub(crate) fn modifiers(&self) -> AbiModifiers {
+        match self {
+            Member::Property(property) => property.modifiers,
+            Member::Function(function) => function.modifiers,
+        }
+    }
+}
+
 /// A property of a class (D11 of `classes`).
 #[derive(Debug, Clone)]
 pub(crate) struct Property {
     pub(crate) visibility: Visibility,
+    /// Its inheritance modifiers (D5 of `interfaces-and-inheritance`), and whether it has a
+    /// value or a getter.
+    pub(crate) modifiers: AbiModifiers,
     /// The visibility of assignments: the setter's when written, else the property's.
     pub(crate) setter_visibility: Visibility,
     pub(crate) is_var: bool,
@@ -98,6 +168,8 @@ pub(crate) struct Property {
 #[derive(Debug, Clone)]
 pub(crate) struct MemberFunction {
     pub(crate) visibility: Visibility,
+    /// Its inheritance modifiers, and whether it has a body.
+    pub(crate) modifiers: AbiModifiers,
     pub(crate) extension: Extension,
     /// Whether its declaration gives its result type (D14 of `classes`).
     pub(crate) written: bool,
@@ -113,7 +185,7 @@ pub(crate) struct PendingProperty {
 }
 
 /// The order of visibilities, the widest last.
-fn rank(visibility: Visibility) -> u8 {
+pub(super) fn rank(visibility: Visibility) -> u8 {
     match visibility {
         Visibility::Private => 0,
         Visibility::Protected => 1,
@@ -163,40 +235,6 @@ impl TypeChecker {
     /// fills.
     pub(super) fn register_class_names(&mut self, file: &SourceFile) {
         for declaration in &file.declarations {
-            if let Declaration::Interface(interface) = declaration {
-                self.not_checked_yet(interface.name_span);
-            }
-            let Declaration::Class(top) = declaration else {
-                continue;
-            };
-            for class in top.with_nested() {
-                if !class.supertypes.is_empty() || !class.modifiers.is_empty() {
-                    self.not_checked_yet(class.name_span);
-                }
-                for parameter in class.constructor.iter().flat_map(|c| &c.params) {
-                    if !parameter.modifiers.is_empty()
-                        || parameter.property.and_then(|p| p.visibility)
-                            == Some(Visibility::Protected)
-                    {
-                        self.not_checked_yet(parameter.span);
-                    }
-                }
-                for member in &class.members {
-                    let (modifiers, visibility, span) = match member {
-                        ClassMember::Property(p) => (p.modifiers, p.visibility, p.span),
-                        ClassMember::Function(f) => {
-                            (f.modifiers, Some(f.function.visibility), f.function.span)
-                        }
-                        ClassMember::Constructor(c) => (Default::default(), c.visibility, c.span),
-                        _ => continue,
-                    };
-                    if !modifiers.is_empty() || visibility == Some(Visibility::Protected) {
-                        self.not_checked_yet(span);
-                    }
-                }
-            }
-        }
-        for declaration in &file.declarations {
             let Declaration::Class(top) = declaration else {
                 continue;
             };
@@ -210,14 +248,26 @@ impl TypeChecker {
                     continue;
                 }
                 self.types.insert_marker(id.clone(), None, Vec::new());
-                self.types.insert_definition(
-                    id.clone(),
-                    TypeDef::Struct {
-                        parameters: Vec::new(),
-                        fields: Vec::new(),
-                    },
-                );
-                self.types.insert_class(id.clone(), ClassDef::default());
+                // An interface has no contents: its record is all there is of it (D2 of
+                // `interfaces-and-inheritance`).
+                if class.kind.is_interface() {
+                    self.types.insert_interface(
+                        id.clone(),
+                        prism_typed_tree::InterfaceDef {
+                            is_fun: class.kind == ClassKind::FunInterface,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    self.types.insert_definition(
+                        id.clone(),
+                        TypeDef::Struct {
+                            parameters: Vec::new(),
+                            fields: Vec::new(),
+                        },
+                    );
+                    self.types.insert_class(id.clone(), ClassDef::default());
+                }
                 let outer = class
                     .qualified_name
                     .rsplit_once('.')
@@ -232,20 +282,17 @@ impl TypeChecker {
                         }
                     }
                 }
-                self.classes.insert(
-                    id.clone(),
-                    ClassInfo {
-                        visibility: class.visibility,
-                        package: self.current_package.clone().unwrap_or_default(),
-                        in_library: self.in_library,
-                        own: true,
-                        outer,
-                        members: HashMap::new(),
-                        constructors: Vec::new(),
-                        nested: HashMap::new(),
-                        plain_parameters: Vec::new(),
-                    },
+                let mut info = ClassInfo::new(
+                    class.visibility,
+                    self.current_package.clone().unwrap_or_default(),
+                    self.in_library,
+                    true,
+                    outer,
+                    class.kind,
                 );
+                info.is_open = class.modifiers.is_open;
+                info.is_abstract = class.modifiers.is_abstract;
+                self.classes.insert(id.clone(), info);
                 if class.qualified_name == class.name {
                     let symbol = Symbol::class_decl(
                         id,
@@ -253,6 +300,11 @@ impl TypeChecker {
                         self.current_package.clone(),
                         class.span,
                     );
+                    let symbol = if class.kind.is_interface() {
+                        symbol.as_interface()
+                    } else {
+                        symbol
+                    };
                     if let Err(error) = self.env.define(symbol) {
                         self.errors.push(error);
                     }
@@ -265,6 +317,9 @@ impl TypeChecker {
     /// name is declared: its stored properties as the fields of its contents, its member
     /// functions and written accessors as functions with the class as their receiver.
     pub(super) fn register_class_members(&mut self, file: &SourceFile) {
+        // The supertypes first: a member's rules depend on what it overrides (D4 of
+        // `interfaces-and-inheritance`).
+        self.register_supertypes(file);
         for class in classes_of(file) {
             let id = self.class_id(class);
             if !self.classes.get(&id).is_some_and(|info| info.own) {
@@ -274,6 +329,39 @@ impl TypeChecker {
             let saved = std::mem::replace(&mut self.class_scope, chain);
             self.register_members_of(class, &id);
             self.class_scope = saved;
+        }
+        // An override that writes no visibility takes its overridden member's, bases first so
+        // that a chain of them carries it down.
+        let mut ordered: Vec<(&ClassDecl, NominalId, usize)> = classes_of(file)
+            .into_iter()
+            .map(|class| {
+                let id = self.class_id(class);
+                let depth = self.types.superclass_chain(&id).len();
+                (class, id, depth)
+            })
+            .collect();
+        ordered.sort_by_key(|(_, _, depth)| *depth);
+        for (class, id, _) in &ordered {
+            if self.classes.get(id).is_some_and(|info| info.own) {
+                self.inherit_override_visibilities(class, id);
+            }
+        }
+        for (_, id, _) in &ordered {
+            if self.classes.get(id).is_some_and(|info| info.own) {
+                self.record_hierarchy(id);
+            }
+        }
+        self.check_implementations(file);
+    }
+
+    /// The type of a value of the class or interface `id`: [`Type::Class`] or
+    /// [`Type::Interface`].
+    pub(super) fn object_type(&self, id: &NominalId) -> Type {
+        if self.classes.get(id).is_some_and(ClassInfo::is_interface) || self.types.is_interface(id)
+        {
+            Type::plain_interface(id.clone())
+        } else {
+            Type::plain_class(id.clone())
         }
     }
 
@@ -300,16 +388,6 @@ impl TypeChecker {
         }
     }
 
-    /// Until group 3 of `interfaces-and-inheritance`: the forms of inheritance parse, and
-    /// are reported here.
-    fn not_checked_yet(&mut self, span: Span) {
-        self.invalid_class(
-            "interfaces and supertypes are not checked yet".to_string(),
-            None,
-            span,
-        );
-    }
-
     fn invalid_class(&mut self, message: String, help: Option<String>, span: Span) {
         self.errors.push(TypeError::InvalidClassDeclaration {
             message,
@@ -319,7 +397,8 @@ impl TypeChecker {
     }
 
     fn register_members_of(&mut self, class: &ClassDecl, id: &NominalId) {
-        let class_ty = Type::plain_class(id.clone());
+        let class_ty = self.object_type(id);
+        let interface = class.kind.is_interface();
         let mut members: HashMap<String, Member> = HashMap::new();
         let mut fields: Vec<(String, bool, Type)> = Vec::new();
         let mut checked: Vec<bool> = Vec::new();
@@ -358,6 +437,16 @@ impl TypeChecker {
             .as_ref()
             .map(|constructor| constructor.params.iter().collect())
             .unwrap_or_default();
+        if interface && !class.type_parameters.is_empty() {
+            self.invalid_class(
+                format!(
+                    "interface '{}': type parameters on an interface are not supported yet",
+                    class.name
+                ),
+                Some("declare the members with the types they take".to_string()),
+                class.type_parameters[0].span,
+            );
+        }
         let mut parameter_types = Vec::new();
         for parameter in &parameters {
             self.check_annotation_names(&parameter.param.ty);
@@ -377,6 +466,13 @@ impl TypeChecker {
                         name.clone(),
                         Member::Property(Box::new(Property {
                             visibility,
+                            modifiers: AbiModifiers {
+                                is_open: parameter.modifiers.is_open,
+                                is_abstract: false,
+                                is_override: parameter.modifiers.is_override,
+                                is_final: parameter.modifiers.is_final,
+                                has_body: true,
+                            },
                             setter_visibility: visibility,
                             is_var: modifier.is_var,
                             ty: Some(ty),
@@ -394,7 +490,9 @@ impl TypeChecker {
                 }
             }
         }
-        {
+        // An interface has no constructor; an abstract class's is called only by its
+        // subclasses' constructors (D5 of `interfaces-and-inheritance`).
+        if !interface {
             let names: Vec<String> = parameters.iter().map(|p| p.param.name.clone()).collect();
             let defaults = parameters
                 .iter()
@@ -447,7 +545,10 @@ impl TypeChecker {
                     }
                     let registered = self.register_property(class, id, &class_ty, property);
                     let mut registered = registered;
-                    if property.is_stored() {
+                    // An abstract property, and one of an interface, has no backing field:
+                    // the object's class implements it (D5 of `interfaces-and-inheritance`).
+                    let abstract_property = interface || property.modifiers.is_abstract;
+                    if property.is_stored() && !abstract_property {
                         registered.field = Some(fields.len());
                         let storage = registered
                             .ty
@@ -507,20 +608,6 @@ impl TypeChecker {
                     ) {
                         continue;
                     }
-                    if hides_member_of_any(&declaration) {
-                        self.invalid_class(
-                            format!(
-                                "'{}' hides a member of 'Any', which needs 'override'; 'override' is not supported yet",
-                                declaration.name
-                            ),
-                            Some(format!(
-                                "give the function another name; every class has '{}' with Kotlin's default for now",
-                                declaration.name
-                            )),
-                            declaration.span,
-                        );
-                        continue;
-                    }
                     if declaration.is_operator {
                         if !self.check_operator_declaration(&declaration, Some(&class_ty)) {
                             continue;
@@ -574,6 +661,13 @@ impl TypeChecker {
                         function_key(&declaration.name),
                         Member::Function(Box::new(MemberFunction {
                             visibility: declaration.visibility,
+                            modifiers: AbiModifiers {
+                                is_open: member.modifiers.is_open,
+                                is_abstract: member.modifiers.is_abstract,
+                                is_override: member.modifiers.is_override,
+                                is_final: member.modifiers.is_final,
+                                has_body: declaration.body.is_some(),
+                            },
                             extension,
                             written,
                             span: declaration.span,
@@ -584,20 +678,24 @@ impl TypeChecker {
             }
         }
 
-        self.types.replace_definition(
-            id.clone(),
-            TypeDef::Struct {
-                parameters: Vec::new(),
-                fields,
-            },
-        );
-        self.types.insert_class(
-            id.clone(),
-            ClassDef {
-                checked,
-                imported: false,
-            },
-        );
+        if !interface {
+            self.types.replace_definition(
+                id.clone(),
+                TypeDef::Struct {
+                    parameters: Vec::new(),
+                    fields,
+                },
+            );
+            let hierarchy = self.types.class_hierarchy(id).cloned().unwrap_or_default();
+            self.types.insert_class(
+                id.clone(),
+                ClassDef {
+                    checked,
+                    imported: false,
+                    hierarchy,
+                },
+            );
+        }
         // A bare name is looked for on the receivers in scope only when something is named
         // so (D10): the members' names are such names.
         let names: Vec<String> = members
@@ -626,7 +724,25 @@ impl TypeChecker {
     ) -> Property {
         let visibility = property.visibility.unwrap_or(Visibility::Public);
         let setter_visibility = property.setter_visibility().unwrap_or(visibility);
-        if !property.is_stored() && property.initializer.is_some() {
+        if property.initializer.is_some() && class.kind.is_interface() {
+            self.invalid_class(
+                format!(
+                    "the initializer of '{}' is not allowed: an interface holds no state",
+                    property.name
+                ),
+                Some("give the property a getter, 'get() = ...', or leave it abstract".to_string()),
+                property.name_span,
+            );
+        } else if property.initializer.is_some() && property.modifiers.is_abstract {
+            self.errors.push(TypeError::InvalidOverride {
+                message: format!(
+                    "the abstract property '{}' has no value: its subclasses give it one",
+                    property.name
+                ),
+                help: Some("remove 'abstract', or the initializer".to_string()),
+                span: property.name_span,
+            });
+        } else if !property.is_stored() && property.initializer.is_some() {
             self.invalid_class(
                 format!(
                     "the initializer of '{}' is not allowed: the property has no backing field, since its accessors are written and do not use 'field'",
@@ -692,6 +808,19 @@ impl TypeChecker {
                 )),
                 property.name_span,
             ),
+            // An abstract property is read and assigned through accessors without a body,
+            // which the object's class implements (D5 of `interfaces-and-inheritance`).
+            (Some(written), false)
+                if property.modifiers.is_abstract || class.kind.is_interface() =>
+            {
+                let declaration = class.abstract_accessor(property, written, false);
+                getter = Some(self.member_extension(&declaration, class_ty, true));
+                if property.is_var {
+                    let declaration = class.abstract_accessor(property, written, true);
+                    setter = Some(self.member_extension(&declaration, class_ty, false));
+                    self.setter_names.insert(property.name.clone());
+                }
+            }
             (Some(written), true) => {
                 if let Some(mut declaration) = class.getter_function(property) {
                     declaration.return_type = Some(written.clone());
@@ -720,12 +849,23 @@ impl TypeChecker {
         }
         Property {
             visibility,
+            modifiers: AbiModifiers {
+                is_open: property.modifiers.is_open,
+                is_abstract: property.modifiers.is_abstract,
+                is_override: property.modifiers.is_override,
+                is_final: property.modifiers.is_final,
+                has_body: if class.kind.is_interface() {
+                    property.getter.is_some()
+                } else {
+                    !property.modifiers.is_abstract
+                },
+            },
             setter_visibility,
             is_var: property.is_var,
             ty,
             field: None,
-            default_getter: property.getter.is_none(),
-            default_setter: property.is_var && property.written_setter().is_none(),
+            default_getter: getter.is_none(),
+            default_setter: property.is_var && setter.is_none(),
             getter,
             setter,
             span: property.span,
@@ -755,21 +895,32 @@ impl TypeChecker {
                 return;
             }
         }
+        let interface = class.kind.is_interface();
         let (fields, record) = crate::types::class_contents_from_abi(class);
         self.types.insert_marker(id.clone(), None, Vec::new());
-        self.types.insert_definition(
-            id.clone(),
-            TypeDef::Struct {
-                parameters: Vec::new(),
-                fields: fields.clone(),
-            },
-        );
-        self.types.insert_class(id.clone(), record);
+        if interface {
+            self.types
+                .insert_interface(id.clone(), crate::types::interface_from_abi(class));
+        } else {
+            self.types.insert_definition(
+                id.clone(),
+                TypeDef::Struct {
+                    parameters: Vec::new(),
+                    fields: fields.clone(),
+                },
+            );
+            self.types.insert_class(id.clone(), record);
+        }
+        self.member_owners.borrow_mut().clear();
         let known = self.seen_nominals.entry(id.name.clone()).or_default();
         if !known.contains(id) {
             known.push(id.clone());
         }
-        let class_ty = Type::plain_class(id.clone());
+        let class_ty = if interface {
+            Type::plain_interface(id.clone())
+        } else {
+            Type::plain_class(id.clone())
+        };
         let visible = match visibility {
             Visibility::Public => true,
             Visibility::Internal => in_library == self.in_library,
@@ -780,17 +931,19 @@ impl TypeChecker {
             .name
             .rsplit_once('.')
             .map(|(outer, _)| NominalId::new(id.module.clone(), outer.to_string()));
-        let mut info = ClassInfo {
+        let mut info = ClassInfo::new(
             visibility,
-            package: package.to_string(),
+            package.to_string(),
             in_library,
-            own: false,
+            false,
             outer,
-            members: HashMap::new(),
-            constructors: Vec::new(),
-            nested: HashMap::new(),
-            plain_parameters: Vec::new(),
-        };
+            class.kind,
+        );
+        info.is_open = class.is_open;
+        info.is_abstract = class.is_abstract;
+        let hierarchy = crate::types::class_hierarchy_from_abi(class);
+        info.superclass = hierarchy.superclass;
+        info.interfaces = hierarchy.interfaces;
         if visible {
             self.exported_nominals.insert(id.clone());
             let package = Some(package.to_string()).filter(|package| !package.is_empty());
@@ -852,6 +1005,7 @@ impl TypeChecker {
                     function_key(&member.name),
                     Member::Function(Box::new(MemberFunction {
                         visibility: member.visibility,
+                        modifiers: member.modifiers,
                         extension: extension(
                             function(member, member.name.clone()),
                             false,
@@ -916,6 +1070,7 @@ impl TypeChecker {
                     property.name.clone(),
                     Member::Property(Box::new(Property {
                         visibility: property.visibility,
+                        modifiers: property.modifiers,
                         setter_visibility: property.setter_visibility,
                         is_var: property.is_var,
                         ty,
@@ -953,9 +1108,9 @@ impl TypeChecker {
             Visibility::Private => self.class_scope.contains(id),
             Visibility::Internal => info.in_library == self.in_library,
             Visibility::Package => info.package == self.current_package.as_deref().unwrap_or(""),
-            // Until `interfaces-and-inheritance` checks it, `protected` is reported where it
-            // is declared and is visible in the class only.
-            Visibility::Protected => self.class_scope.contains(id),
+            // In the bodies of the class and of its subclasses (D5 of
+            // `interfaces-and-inheritance`).
+            Visibility::Protected => self.protected_visible(id),
         }
     }
 
@@ -1160,7 +1315,9 @@ impl TypeChecker {
             }
         }
         let own = self.classes.get(id).is_some_and(|info| info.own);
-        if own && self.class_member(id, &f.name).is_some() {
+        // A member the class inherits hides the extension too (D6 of
+        // `interfaces-and-inheritance`).
+        if own && self.has_object_member(id, &f.name) {
             self.errors.push(TypeError::DuplicateSymbol {
                 name: format!(
                     "{}.{}: the class declares a member of this name, which a call or a read always means",
@@ -1294,9 +1451,14 @@ impl TypeChecker {
         }
         let chain = self.class_chain(&id);
         let saved = std::mem::replace(&mut self.class_scope, chain);
-        self.check_constructor(class, &id);
+        self.check_overrides(class, &id);
+        if !class.kind.is_interface() {
+            self.check_constructor(class, &id);
+        }
         for member in &class.members {
             match member {
+                // An abstract member has no body to check.
+                ClassMember::Function(member) if member.function.body.is_none() => {}
                 ClassMember::Function(member) => {
                     if !matches!(
                         self.classes
@@ -1764,26 +1926,90 @@ impl TypeChecker {
         if !self.classes.get(&id).is_some_and(|info| info.own) {
             return;
         }
-        let fields = self.struct_fields(&id).unwrap_or_default();
-        let properties = fields
-            .iter()
-            .enumerate()
-            .map(|(index, (name, is_var, _))| ClassProperty {
-                name: name.clone(),
-                is_var: *is_var,
-                ty: self
-                    .types
-                    .property_type(&id, &[], index)
-                    .unwrap_or(Type::Error),
-                checked: self.types.is_checked_property(&id, index),
+        let supertypes: Vec<NominalId> = self
+            .classes
+            .get(&id)
+            .map(|info| {
+                info.superclass
+                    .iter()
+                    .chain(info.interfaces.iter())
+                    .cloned()
+                    .collect()
             })
-            .collect();
-        items.push(Item::Class(ClassItem {
-            id,
-            visibility: class.visibility,
-            properties,
-            span: class.span,
-        }));
+            .unwrap_or_default();
+        // An interface has no contents and no constructor: its item lists its members, and
+        // its default bodies are items of their own.
+        if class.kind.is_interface() {
+            let mut members: Vec<String> = self
+                .classes
+                .get(&id)
+                .map(|info| {
+                    info.members
+                        .iter()
+                        .filter(|(name, _)| !name.contains('#'))
+                        .map(|(name, member)| match member {
+                            Member::Function(function) => match function.extension.symbol.ty() {
+                                Type::Fn { params, ret, .. } => format!(
+                                    "{}({}): {}",
+                                    function.extension.symbol.name,
+                                    params
+                                        .iter()
+                                        .map(ToString::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                    ret
+                                ),
+                                other => format!("{}: {}", name, other),
+                            },
+                            Member::Property(property) => format!(
+                                "{} {}: {}",
+                                if property.is_var { "var" } else { "val" },
+                                name,
+                                property
+                                    .ty
+                                    .as_ref()
+                                    .map_or_else(|| "<inferred>".to_string(), ToString::to_string)
+                            ),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            members.sort();
+            items.push(Item::Class(ClassItem {
+                id: id.clone(),
+                visibility: class.visibility,
+                properties: Vec::new(),
+                is_interface: true,
+                supertypes: supertypes.clone(),
+                members,
+                span: class.span,
+            }));
+        }
+        if !class.kind.is_interface() {
+            let fields = self.struct_fields(&id).unwrap_or_default();
+            let properties = fields
+                .iter()
+                .enumerate()
+                .map(|(index, (name, is_var, _))| ClassProperty {
+                    name: name.clone(),
+                    is_var: *is_var,
+                    ty: self
+                        .types
+                        .property_type(&id, &[], index)
+                        .unwrap_or(Type::Error),
+                    checked: self.types.is_checked_property(&id, index),
+                })
+                .collect();
+            items.push(Item::Class(ClassItem {
+                id,
+                visibility: class.visibility,
+                properties,
+                is_interface: false,
+                supertypes,
+                members: Vec::new(),
+                span: class.span,
+            }));
+        }
         items.extend(checked.remove(&class.name_span));
         for member in &class.members {
             match member {
@@ -1909,7 +2135,7 @@ impl TypeChecker {
         extension: &Extension,
         object: ExpressionId,
     ) -> ExpressionId {
-        if extension.receiver.is_class() {
+        if extension.receiver.is_object_type() {
             self.consume(object)
         } else {
             self.borrow(false, BorrowOrigin::Receiver, object)
@@ -2050,6 +2276,32 @@ impl TypeChecker {
         span: Span,
     ) -> ExpressionId {
         self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        // An abstract class and an interface have no object of their own (D5 of
+        // `interfaces-and-inheritance`).
+        let abstract_kind = self.classes.get(id).and_then(|info| {
+            if info.is_interface() {
+                Some("an interface")
+            } else if info.is_abstract {
+                Some("an abstract class")
+            } else {
+                None
+            }
+        });
+        if let Some(kind) = abstract_kind {
+            self.errors.push(TypeError::AbstractMemberNotImplemented {
+                message: format!("'{}' is {}, so it cannot be constructed", id.name, kind),
+                help: Some(format!(
+                    "construct a class that extends '{}' and implements its abstract members",
+                    id.name
+                )),
+                span: callee.span,
+            });
+            let children = args
+                .iter()
+                .map(|arg| self.with_origin(Origin::Value, |c| c.infer_expr(&arg.value)))
+                .collect();
+            return self.error_node(children, span);
+        }
         let constructor = self
             .classes
             .get(id)
@@ -2137,16 +2389,6 @@ impl TypeChecker {
                 )
             }
         }
-    }
-}
-
-/// Whether the member function `declaration` has the name and the parameters of a member of
-/// `Any`, which it would hide (D16 of `classes`).
-fn hides_member_of_any(declaration: &FunctionDecl) -> bool {
-    match declaration.name.as_str() {
-        "toString" | "hashCode" => declaration.params.is_empty(),
-        "equals" => declaration.params.len() == 1,
-        _ => false,
     }
 }
 

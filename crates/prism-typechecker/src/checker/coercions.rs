@@ -16,6 +16,22 @@ use prism_ast::expr::Expr;
 use prism_ast::Span;
 use prism_typed_tree::{CoercionKind, ExpressionId, ExpressionKind, SafeNavigationOrigin};
 
+/// The conversion of a class or interface value of type `found` to `expected` up its
+/// hierarchy, both or neither nullable, which the caller found assignable.
+fn object_conversion(found: &Type, expected: &Type) -> Option<CoercionKind> {
+    let (found, expected) = match (found, expected) {
+        (Type::Nullable(found), Type::Nullable(expected)) => (found.as_ref(), expected.as_ref()),
+        (Type::Nullable(_), _) | (_, Type::Nullable(_)) => return None,
+        pair => pair,
+    };
+    match (found, expected) {
+        (Type::Class { .. }, Type::Class { .. }) => Some(CoercionKind::Upcast),
+        (Type::Class { .. }, Type::Interface { .. }) => Some(CoercionKind::Box),
+        (Type::Interface { .. }, Type::Interface { .. } | Type::Any) => Some(CoercionKind::Upcast),
+        _ => None,
+    }
+}
+
 impl TypeChecker {
     /// The payload of `id` reached through its references, when it is a nullable (D7): the
     /// projection that leaves the enclosing chain with `null`.
@@ -75,7 +91,7 @@ impl TypeChecker {
         if &found == expected
             || found == Type::Error
             || expected == &Type::Error
-            || !found.is_assignable_to(expected)
+            || !found.is_assignable_in(expected, &self.types)
         {
             return id;
         }
@@ -85,6 +101,13 @@ impl TypeChecker {
                 value: id,
                 kind: CoercionKind::Diverge,
             };
+            return self.add(kind, expected.clone(), span);
+        }
+        // Up a hierarchy (D2 of `interfaces-and-inheritance`): a class to a superclass is an
+        // upcast, which changes no bit; a class to an interface is the box of a reference,
+        // the reference itself; an interface to a super-interface or to `Any` is the word.
+        if let Some(kind) = object_conversion(&found, expected) {
+            let kind = ExpressionKind::Coerce { value: id, kind };
             return self.add(kind, expected.clone(), span);
         }
         // A value with a word form given for a word is boxed (D6 of `uniform-words`): a `T`
@@ -389,12 +412,20 @@ fn word_cast_help(expr: &Expr, found: &Type, expected: &Type) -> Option<String> 
     while let Type::Reference { inner, .. } = word {
         word = inner;
     }
-    if !word.is_word() || expected.is_word() || !expected.has_word_form() {
+    let payload = |ty: &Type| match ty {
+        Type::Nullable(inner) => inner.as_ref().clone(),
+        other => other.clone(),
+    };
+    // A supertype's value is read as a subtype's by a cast too (D16 of
+    // `interfaces-and-inheritance`).
+    let object = payload(word).is_object_type() && payload(expected).is_object_type();
+    if !(word.is_word() || object) || expected.is_word() || !expected.has_word_form() {
         return None;
     }
+    let article = if word.is_word() { "an" } else { "a" };
     Some(format!(
-        "an '{}' is read as a '{}' by a cast, checked when the program runs: '{} as {}'",
-        word, expected, expr, expected
+        "{} '{}' is read as a '{}' by a cast, checked when the program runs: '{} as {}'",
+        article, word, expected, expr, expected
     ))
 }
 

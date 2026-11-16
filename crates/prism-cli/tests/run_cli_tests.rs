@@ -3761,3 +3761,18 @@ fn a_byte_printed_through_the_64_bit_entry() {
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
     assert_eq!(stdout(&run), "-3\n");
 }
+
+/// Until group 4 of `interfaces-and-inheritance` builds tables and dispatched calls, a file
+/// with an interface or a supertype checks and does not run.
+#[test]
+fn a_hierarchy_is_not_compiled_yet() {
+    let directory = single_file(
+        "hierarchy-not-compiled",
+        "import /prism/core\ninterface Named { fun id(): Int }\nclass A : Named { override fun id(): Int = 1 }\nfun main() { val n: Named = A(); println(n.id()) }\n",
+    );
+    let check = prism(&["check", "main.prism"], &directory);
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    let output = prism(&["run", "main.prism"], &directory);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("E6001"), "{}", stderr(&output));
+}

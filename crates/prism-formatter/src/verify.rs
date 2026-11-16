@@ -151,14 +151,6 @@ fn erase_declaration(declaration: &mut Declaration) {
             erase_expression(&mut variable.initializer);
         }
         Declaration::Class(class) => erase_class(class),
-        Declaration::Interface(interface) => {
-            erase(&mut interface.span);
-            erase(&mut interface.name_span);
-            erase_annotations(&mut interface.annotations);
-            erase_type_parameters(&mut interface.type_parameters);
-            erase_supertypes(&mut interface.supertypes);
-            erase_members(&mut interface.members);
-        }
         Declaration::ExtensionProperty(property) => {
             erase(&mut property.span);
             if let Some(library) = &mut property.library {
@@ -230,6 +222,7 @@ fn erase_class(class: &mut ClassDecl) {
             erase_parameter(&mut parameter.param);
         }
     }
+    erase_type_parameters(&mut class.type_parameters);
     erase_supertypes(&mut class.supertypes);
     erase_members(&mut class.members);
 }

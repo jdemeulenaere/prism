@@ -1,0 +1,4 @@
+// expect: E4044
+interface Named {
+    val name: Int = 3
+}

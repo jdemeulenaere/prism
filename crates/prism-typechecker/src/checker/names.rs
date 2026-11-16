@@ -26,8 +26,12 @@ impl TypeChecker {
     pub(super) fn member(&self, receiver: &Type, name: &str) -> Option<&Extension> {
         // A member function or a written accessor of a class, when it is visible here (D9
         // and D14 of `classes`).
-        if let Type::Class { id, .. } = receiver {
-            return self.class_member_extension(id, name);
+        if let Type::Class { id, .. } | Type::Interface { id, .. } = receiver {
+            // The type's own, then one it inherits (D6 of `interfaces-and-inheritance`).
+            return self.class_member_extension(id, name).or_else(|| {
+                let owner = self.inherited_owner(id, name)?;
+                self.class_member_extension(&owner, name)
+            });
         }
         let key = (ReceiverKey::of(receiver), name.to_string());
         self.members
@@ -82,7 +86,7 @@ impl TypeChecker {
         // `Outer.Inner` (D15 of `classes`).
         if !self.class_scope.is_empty() || name.contains('.') {
             if let Some(id) = self.class_type_named(name) {
-                return Some(Type::plain_class(id));
+                return Some(self.object_type(&id));
             }
         }
         if let Some(sym) = self.env.lookup_type(name) {
@@ -875,8 +879,7 @@ impl TypeChecker {
                 // A member of `Any` (`toString()`, `hashCode()`) is a member of every object
                 // (D9 and D16 of `classes`).
                 let found = self.has_member_function(receiver, name)
-                    || (matches!(receiver, Type::Class { .. })
-                        && self.member(&Type::Any, name).is_some())
+                    || (receiver.is_object_type() && self.member(&Type::Any, name).is_some())
                     || !matches!(self.find_extension(receiver, name), ExtensionLookup::None);
                 found.then(|| receiver_member(position, name, callee.span))
             })

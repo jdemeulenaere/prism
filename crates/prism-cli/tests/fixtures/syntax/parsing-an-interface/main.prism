@@ -1,4 +1,4 @@
 // expect: E4044
-interface Named
-interface Source<T>
+public interface Named
+public interface Source<T>
 public fun interface Mapper<T> : Named, Source<T> { fun apply(value: T): T; val name: Int; val twice: Int get() = name * 2; private fun helper(): Int = 1 }

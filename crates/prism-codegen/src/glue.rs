@@ -114,7 +114,7 @@ fn owns_storage_at(ty: &Type, types: &TypeTable, depth: usize) -> bool {
         // word when it holds an object (D10 of `uniform-words`).
         Type::String | Type::Heap(_) | Type::Rc(_) | Type::List(_) | Type::Any => true,
         // A class value owns one count of its object (D3 of `classes`).
-        Type::Class { .. } => true,
+        Type::Class { .. } | Type::Interface { .. } => true,
         Type::Fn { .. } => true,
         Type::Nullable(inner) => owns_storage_at(inner, types, depth + 1),
         Type::Struct { id, arguments } => types
@@ -175,7 +175,7 @@ fn reaches_reference(
 ) -> bool {
     match ty {
         // A word may be a reference to an object.
-        Type::Rc(_) | Type::Class { .. } | Type::Any => true,
+        Type::Rc(_) | Type::Class { .. } | Type::Interface { .. } | Type::Any => true,
         Type::Fn { .. } => functions,
         Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => {
             reaches_reference(inner, types, functions, visited)

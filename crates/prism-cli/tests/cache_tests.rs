@@ -2823,3 +2823,179 @@ fn a_body_that_starts_raising_changes_no_hash() {
         explained
     );
 }
+
+/// The files of "A changed base rechecks subclasses and their users"
+/// (`compilation-and-abi`, D19 of `interfaces-and-inheritance`).
+const BASE: &str = "package lib\npublic open class Base {\n    open fun step(n: Int): Int = n\n}\n";
+const SUBCLASS_MODEL: &str = "package app\nimport /lib/base\npublic class Model : Base() {\n    override fun step(n: Int): Int = n + 1\n}\n";
+const SUBCLASS_MAIN: &str =
+    "package app\nimport /prism/core\nimport model\nfun main() { println(Model().step(1)) }\n";
+const OTHER: &str = "package app\npublic fun other(): Int = 1\n";
+const SIDE: &str = "package app\nimport other\nfun side(): Int = other()\n";
+
+/// The explanation lines of a check of every file of the workspace, sorted.
+fn explain_all(workspace: &Workspace) -> Vec<String> {
+    let mut all = Vec::new();
+    for entry in ["app/main.prism", "app/side.prism"] {
+        for line in workspace.explain(entry) {
+            if !all.contains(&line) {
+                all.push(line);
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+/// compilation-and-abi: "A changed base rechecks subclasses and their users".
+#[test]
+fn a_changed_base_rechecks_subclasses_and_their_users() {
+    let files = [
+        ("lib/base.prism", BASE),
+        ("app/model.prism", SUBCLASS_MODEL),
+        ("app/main.prism", SUBCLASS_MAIN),
+        ("app/other.prism", OTHER),
+        ("app/side.prism", SIDE),
+    ];
+    let workspace = Workspace::new("changed-base", &files);
+    explain_all(&workspace);
+    workspace.write(
+        "lib/base.prism",
+        &BASE.replace("n\n}", "n\n    open fun reset(): Int = 0\n}"),
+    );
+    assert_eq!(
+        explain_all(&workspace),
+        lines(&[
+            "checked app/main.prism",
+            "checked app/model.prism",
+            "checked lib/base.prism",
+            "reused app/other.prism",
+            "reused app/side.prism",
+        ])
+    );
+    let workspace = Workspace::new("changed-base-body", &files);
+    explain_all(&workspace);
+    workspace.write("lib/base.prism", &BASE.replace("= n\n", "= n * 2\n"));
+    assert_eq!(
+        explain_all(&workspace),
+        lines(&[
+            "checked lib/base.prism",
+            "reused app/main.prism",
+            "reused app/model.prism",
+            "reused app/other.prism",
+            "reused app/side.prism",
+        ])
+    );
+}
+
+/// The file of "Edits that keep and that change the hash" (`compilation-and-abi`, D19 of
+/// `interfaces-and-inheritance`).
+const SHAPE: &str = "package lib\npublic open class Shape(val sides: Int) {\n    open fun area(): Int = 0\n    private fun helper(): Int = 1\n}\npublic class Square : Shape(4) {\n    override fun area(): Int = 16\n}\n";
+
+/// compilation-and-abi: "Edits that keep and that change the hash".
+#[test]
+fn edits_that_keep_and_that_change_the_hash_of_a_hierarchy() {
+    let workspace = Workspace::new("hierarchy-hash", &[("lib/shape.prism", SHAPE)]);
+    let (original, _) = abi_of(&workspace, "lib/shape.prism");
+    let kept = [
+        SHAPE.replace("= 16", "= 4 * 4"),
+        SHAPE.replace("Shape(4)", "Shape(2 + 2)"),
+        SHAPE.replace("    private fun helper(): Int = 1\n", ""),
+        SHAPE.replace(
+            "    open fun area(): Int = 0\n    private fun helper(): Int = 1\n",
+            "    private fun helper(): Int = 1\n    open fun area(): Int = 0\n",
+        ),
+    ];
+    for edit in &kept {
+        workspace.write("lib/shape.prism", edit);
+        assert_eq!(
+            abi_of(&workspace, "lib/shape.prism").0,
+            original,
+            "{}",
+            edit
+        );
+    }
+    let changed = [
+        SHAPE
+            .replace("open fun area", "fun area")
+            .replace("    override fun area(): Int = 16\n", ""),
+        SHAPE.replace("    override fun area(): Int = 16\n", ""),
+        SHAPE.replace("public class Square", "public open class Square"),
+    ];
+    for edit in &changed {
+        workspace.write("lib/shape.prism", edit);
+        assert_ne!(
+            abi_of(&workspace, "lib/shape.prism").0,
+            original,
+            "{}",
+            edit
+        );
+    }
+}
+
+/// The printed lines of `prism abi <file>`.
+fn abi_lines(workspace: &Workspace, file: &str) -> Vec<String> {
+    let output = workspace.run(&["abi", file]);
+    assert_success(&output);
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
+/// compilation-and-abi: "The printed entry of an interface".
+#[test]
+fn the_printed_entry_of_an_interface() {
+    let shapes = "package lib\npublic fun interface Mapper : Named {\n    fun apply(value: Int): Int\n    fun twice(value: Int): Int = apply(apply(value))\n    private fun helper(): Int = 1\n}\npublic interface Named {\n    val name: Int\n}\n";
+    let workspace = Workspace::new("interface-entry", &[("lib/shapes.prism", shapes)]);
+    let printed = abi_lines(&workspace, "lib/shapes.prism");
+    for expected in [
+        "public fun interface Mapper : Named",
+        "fun apply(value: Int): Int (abstract)",
+        "fun twice(value: Int): Int",
+        "public interface Named",
+        "val name: Int",
+    ] {
+        assert!(
+            printed.iter().any(|line| line == expected),
+            "{}: {:#?}",
+            expected,
+            printed
+        );
+    }
+    assert!(
+        !printed
+            .iter()
+            .any(|line| line.contains("helper") || line.contains("apply(apply")),
+        "{:#?}",
+        printed
+    );
+}
+
+/// compilation-and-abi: "The printed entry of a subclass".
+#[test]
+fn the_printed_entry_of_a_subclass() {
+    let lifecycle =
+        "package lib\npublic open class ViewModel {\n    protected open fun onCleared() { }\n}\n";
+    let vm = "package app\nimport /lib/lifecycle\npublic interface Named\npublic abstract class Screen(val id: Int) : ViewModel(), Named {\n    protected abstract fun title(): Int\n    final override fun toString(): String = \"s\"\n    open val depth: Int = 0\n    override fun onCleared() { }\n}\n";
+    let workspace = Workspace::new(
+        "subclass-entry",
+        &[("lib/lifecycle.prism", lifecycle), ("app/vm.prism", vm)],
+    );
+    let printed = abi_lines(&workspace, "app/vm.prism");
+    for expected in [
+        "public abstract class Screen : ViewModel(), Named",
+        "protected abstract fun title(): Int",
+        "final override fun toString(): String",
+        "open val depth: Int",
+        "override fun onCleared(): Unit",
+        "val id: Int",
+    ] {
+        assert!(
+            printed.iter().any(|line| line == expected),
+            "{}: {:#?}",
+            expected,
+            printed
+        );
+    }
+}

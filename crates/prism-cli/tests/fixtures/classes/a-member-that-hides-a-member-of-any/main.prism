@@ -1,4 +1,4 @@
-// expect: E4044
+// expect: E4046
 class Todo(val id: Int) {
     fun toString(): String = "todo"
 }

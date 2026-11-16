@@ -218,7 +218,6 @@ impl TypeChecker {
                     }
                 }
                 Declaration::Class(c) => self.class_items(c, &mut file.items, &mut items),
-                Declaration::Interface(_) => {}
                 // A getter is a function item; an intrinsic property has no code: its reads
                 // are lowered where they are.
                 Declaration::ExtensionProperty(p) => {
@@ -801,7 +800,9 @@ impl TypeChecker {
                     let block_ty = self.ty(block_id);
                     if let Some(expected) = &declared_ret {
                         // A `Unit` block body discards its final value (see `check_block`).
-                        if expected != &Type::Unit && !block_ty.is_assignable_to(expected) {
+                        if expected != &Type::Unit
+                            && !block_ty.is_assignable_in(expected, &self.types)
+                        {
                             self.errors.push(TypeError::ReturnTypeMismatch {
                                 expected: expected.clone(),
                                 found: block_ty,

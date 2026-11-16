@@ -1,0 +1,9 @@
+// expect: E4047
+abstract class Screen(val id: Int)
+
+interface Named
+
+fun f() {
+    val s = Screen(1)
+    val n = Named()
+}

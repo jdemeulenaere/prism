@@ -1167,8 +1167,9 @@ impl TypeChecker {
             })
             .map(|(index, result)| (*index, result))
             .collect();
-        let narrower =
-            |a: &Type, b: &Type| a != b && !a.mentions_parameter() && a.is_assignable_to(b);
+        let narrower = |a: &Type, b: &Type| {
+            a != b && !a.mentions_parameter() && a.is_assignable_in(b, &self.types)
+        };
         let best: Vec<usize> = accepting
             .iter()
             .filter(|(_, result)| !accepting.iter().any(|(_, other)| narrower(other, result)))

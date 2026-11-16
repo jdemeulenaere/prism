@@ -481,6 +481,15 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         TypeError::InvalidClassDeclaration {
             help: Some(help), ..
+        }
+        | TypeError::InvalidSupertype {
+            help: Some(help), ..
+        }
+        | TypeError::InvalidOverride {
+            help: Some(help), ..
+        }
+        | TypeError::AbstractMemberNotImplemented {
+            help: Some(help), ..
         } => {
             out.push_str(&format!("   = help: {}\n", help));
         }

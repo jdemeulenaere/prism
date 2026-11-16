@@ -71,14 +71,24 @@ impl TypedFile {
                     dump_variants(&mut out, &e.variants);
                 }
                 Item::Class(c) => {
+                    let supertypes: Vec<String> = c.supertypes.iter().map(nominal).collect();
                     writeln!(
                         out,
-                        "{}class {} {}",
+                        "{}{} {}{} {}",
                         visibility_prefix(c.visibility),
+                        if c.is_interface { "interface" } else { "class" },
                         nominal(&c.id),
+                        if supertypes.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" : {}", supertypes.join(", "))
+                        },
                         position(c.span)
                     )
                     .unwrap();
+                    for member in &c.members {
+                        writeln!(out, "  member {}", member).unwrap();
+                    }
                     for (index, property) in c.properties.iter().enumerate() {
                         writeln!(
                             out,
@@ -101,7 +111,7 @@ impl TypedFile {
                         parameters.push(match mode {
                             // A member's or a class extension's receiver is the object (D5 of
                             // `classes`).
-                            _ if receiver.is_class() => format!("this: {}", receiver),
+                            _ if receiver.is_object_type() => format!("this: {}", receiver),
                             ReceiverMode::Shared => "this".to_string(),
                             ReceiverMode::Mutable => "mut this".to_string(),
                             ReceiverMode::Consuming => "consuming this".to_string(),
@@ -364,6 +374,7 @@ impl Printer<'_> {
                 CoercionKind::Diverge => "coerce diverge".to_string(),
                 CoercionKind::Subtype => "coerce subtype".to_string(),
                 CoercionKind::Box => "coerce box".to_string(),
+                CoercionKind::Upcast => "coerce upcast".to_string(),
                 CoercionKind::Unbox => "coerce unbox".to_string(),
                 CoercionKind::UnboxOrNull => "coerce unbox or null".to_string(),
                 CoercionKind::Number => "coerce number".to_string(),

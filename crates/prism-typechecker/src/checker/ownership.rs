@@ -1224,7 +1224,7 @@ impl TypeChecker {
     /// nullable view, or by copying a `Copy` value out of borrows. Reports nothing.
     pub(super) fn coerce(&self, found: &Type, expected: &Type, site: Site) -> Coercion {
         let is_place = matches!(site, Site::Argument { is_place: true });
-        if found.is_assignable_to(expected) {
+        if found.is_assignable_in(expected, &self.types) {
             return Coercion::Fits(
                 if is_place && matches!(found, Type::Reference { mutable: true, .. }) {
                     Adjustment::Reborrow
@@ -1244,7 +1244,7 @@ impl TypeChecker {
         if let Some(adjustment) = self.embedded_coercion(found, expected, site) {
             return Coercion::Fits(adjustment);
         }
-        if nullable_view(found).is_some_and(|view| view.is_assignable_to(expected)) {
+        if nullable_view(found).is_some_and(|view| view.is_assignable_in(expected, &self.types)) {
             return Coercion::Fits(Adjustment::NullableView);
         }
         self.copy_out(found, expected)
@@ -1282,7 +1282,7 @@ impl TypeChecker {
                 _ => return Coercion::NoFit,
             };
             layers += 1;
-            if !referent.is_assignable_to(expected) {
+            if !referent.is_assignable_in(expected, &self.types) {
                 continue;
             }
             // A class value is shared out of where it is borrowed (D4 of `classes`).
@@ -1651,7 +1651,7 @@ impl TypeChecker {
         };
         let place = self.peel_reference_nodes(base);
         // `.clone()` of a class value is the share a consuming use takes (D4 of `classes`).
-        if cloned.is_class() {
+        if cloned.is_object_type() {
             let shared = self.consume(place);
             return if nullable {
                 self.close_chain(joined, shared, SafeNavigationOrigin::Written, span)

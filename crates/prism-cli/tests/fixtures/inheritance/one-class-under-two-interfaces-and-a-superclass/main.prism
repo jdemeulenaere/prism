@@ -1,0 +1,28 @@
+// expect: ok
+import /prism/core
+
+interface Named {
+    fun id(): Int
+}
+
+interface Sized {
+    fun size(): Int
+}
+
+open class Base(val seed: Int)
+
+class Item(seed: Int) : Named, Base(seed), Sized {
+    override fun id(): Int = seed
+    override fun size(): Int = seed * 2
+}
+
+fun a(n: Named): Int = n.id()
+
+fun b(s: Sized): Int = s.size()
+
+fun c(x: Base): Int = x.seed
+
+fun main() {
+    val i = Item(3)
+    println(a(i) + b(i) + c(i))
+}

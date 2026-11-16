@@ -1,0 +1,9 @@
+// expect: ok
+abstract class Screen {
+    abstract fun title(): Int
+    open fun depth(): Int = 0
+}
+
+class Home : Screen() {
+    override fun title(): Int = 1
+}

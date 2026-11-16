@@ -12,9 +12,9 @@ fn parse(src: &str) -> SourceFile {
 }
 
 #[track_caller]
-fn interface_of(src: &str) -> InterfaceDecl {
+fn interface_of(src: &str) -> ClassDecl {
     match &parse(src).declarations[..] {
-        [Declaration::Interface(interface)] => interface.clone(),
+        [Declaration::Class(interface)] if interface.kind.is_interface() => interface.clone(),
         other => panic!("expected one interface, got {:?}", other),
     }
 }
@@ -73,7 +73,7 @@ fn parsing_an_interface() {
     let mapper = interface_of(
         "public fun interface Mapper<T> : Named, Source<T> { fun apply(value: T): T; val name: Int; val twice: Int get() = name * 2; private fun helper(): Int = 1 }",
     );
-    assert!(mapper.is_fun);
+    assert_eq!(mapper.kind, ClassKind::FunInterface);
     assert_eq!(mapper.visibility, Visibility::Public);
     assert_eq!(mapper.name, "Mapper");
     let parameters: Vec<&str> = mapper

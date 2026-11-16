@@ -193,13 +193,22 @@ impl TypeChecker {
                 // members come with its entry ([`Self::ingest_class`]). A nested class is named
                 // through the class around it.
                 ExportedSymbol::Class {
-                    visibility, name, ..
-                } if !name.contains('.') => Symbol::class_decl(
-                    NominalId::new(abi.module.clone(), name.clone()),
-                    *visibility,
-                    abi.package.clone(),
-                    Span::dummy(),
-                ),
+                    visibility,
+                    name,
+                    class,
+                } if !name.contains('.') => {
+                    let symbol = Symbol::class_decl(
+                        NominalId::new(abi.module.clone(), name.clone()),
+                        *visibility,
+                        abi.package.clone(),
+                        Span::dummy(),
+                    );
+                    if class.kind.is_interface() {
+                        symbol.as_interface()
+                    } else {
+                        symbol
+                    }
+                }
                 _ => continue,
             };
             self.env.define_import(&abi.module, symbol);
@@ -301,7 +310,9 @@ impl TypeChecker {
                                 // An extension on a class receives the object (D5 of
                                 // `classes`).
                                 mode: match receiver_ty {
-                                    Type::Class { .. } => prism_ast::ReceiverMode::Consuming,
+                                    Type::Class { .. } | Type::Interface { .. } => {
+                                        prism_ast::ReceiverMode::Consuming
+                                    }
                                     _ => receiver.mode,
                                 },
                                 receiver: receiver_ty,

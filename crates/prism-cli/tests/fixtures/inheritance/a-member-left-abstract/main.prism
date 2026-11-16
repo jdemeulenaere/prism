@@ -1,0 +1,11 @@
+// expect: E4047
+abstract class Screen {
+    abstract fun title(): Int
+    open fun depth(): Int = 0
+}
+
+class Home : Screen() {
+    override fun title(): Int = 1
+}
+
+class Broken : Screen()

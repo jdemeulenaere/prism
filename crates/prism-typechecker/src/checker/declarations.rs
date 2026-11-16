@@ -339,7 +339,6 @@ impl TypeChecker {
                 Declaration::Enum(e) => (&e.name, e.span),
                 Declaration::Var(v) => (&v.name, v.span),
                 Declaration::Class(c) => (&c.name, c.span),
-                Declaration::Interface(i) => (&i.name, i.span),
                 Declaration::Function(_) | Declaration::ExtensionProperty(_) => continue,
             };
             // The number types are built in too (D1 of `numeric-tower`).
@@ -543,7 +542,7 @@ impl TypeChecker {
                     }
                 }
                 // A class's members are registered once every type name is known (below).
-                Declaration::Class(_) | Declaration::Interface(_) => {}
+                Declaration::Class(_) => {}
                 // Extensions are registered once every struct's fields are known (below).
                 Declaration::Function(f) if f.receiver.is_some() => {}
                 Declaration::ExtensionProperty(_) => {}

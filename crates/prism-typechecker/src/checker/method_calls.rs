@@ -85,6 +85,35 @@ impl TypeChecker {
             args,
             expected,
         } = call;
+        // `super.name(...)` calls the implementation the class inherits (D5 of
+        // `interfaces-and-inheritance`), on `this` upcast to the supertype that gives it.
+        if let ExprKind::Super { qualifier } = &target.kind {
+            let receiver = self.super_class(target.span).and_then(|class| {
+                let owner = self.super_target(&class, qualifier.as_ref(), member, span)?;
+                self.super_receiver(&owner, target.span)
+            });
+            let Some(receiver) = receiver else {
+                let children = args
+                    .iter()
+                    .map(|arg| self.abandoned_argument(&arg.value))
+                    .collect();
+                return self.error_node(children, span);
+            };
+            self.builder.super_receivers.insert(receiver);
+            let saved = std::mem::replace(&mut self.super_call, true);
+            let call = MethodCall {
+                callee,
+                target,
+                member,
+                is_safe_nav,
+                type_arguments,
+                args,
+                expected,
+            };
+            let id = self.method_call_on(call, receiver, false, false, span);
+            self.super_call = saved;
+            return id;
+        }
         let is_place = self.is_place(target) || self.is_optional_place(target);
         let (receiver, writable) = self.with_origin(Origin::Value, |c| {
             if is_place && is_safe_nav {
@@ -136,11 +165,28 @@ impl TypeChecker {
             return self.give_up_call(receiver, args, span);
         }
 
+        // A member the receiver's type inherits is called on the receiver upcast to the
+        // supertype that declares it (D6 of `interfaces-and-inheritance`).
+        if let Some(upcast) = self.receiver_for_inherited(receiver, member) {
+            let call = MethodCall {
+                callee,
+                target,
+                member,
+                is_safe_nav,
+                type_arguments,
+                args,
+                expected,
+            };
+            return self.method_call_on(call, upcast, false, false, span);
+        }
+
         // A member of `Any` is found on a class value after the class's own members and
         // before any extension (D9 and D16 of `classes`): the object is the word it is called
         // on.
         if !is_safe_nav {
-            if let Type::Class { id, .. } = peel_indirection(&receiver_ty) {
+            if let Type::Class { id, .. } | Type::Interface { id, .. } =
+                peel_indirection(&receiver_ty)
+            {
                 if self.class_member(id, member).is_none()
                     && self.member(&Type::Any, member).is_some()
                 {
@@ -164,7 +210,9 @@ impl TypeChecker {
         // 1. A field takes precedence over everything else, but a member function of a class
         // named like one of its properties, which is what a call names (D9 of `classes`).
         let member_function = match peel_indirection(&receiver_ty) {
-            Type::Class { id, .. } => self.class_function(id, member).is_some(),
+            Type::Class { id, .. } | Type::Interface { id, .. } => {
+                self.class_function(id, member).is_some()
+            }
             _ => false,
         };
         if !member_function && self.has_field(&receiver_ty, member) {
@@ -577,7 +625,9 @@ impl TypeChecker {
         // A member function of a class (D9 and D14 of `classes`): one of this file whose
         // result is left to its body is inferred first; one of another file must write it.
         let extension = match &reached {
-            Type::Class { id, .. } if self.class_member(id, member).is_some() => {
+            Type::Class { id, .. } | Type::Interface { id, .. }
+                if self.class_member(id, member).is_some() =>
+            {
                 let id = id.clone();
                 if self.classes.get(&id).is_some_and(|info| info.own) {
                     let key = InferenceKey::Extension {
@@ -718,7 +768,9 @@ impl TypeChecker {
             if self.member(&reached, name).is_some_and(|m| !m.property) {
                 return None;
             }
-            if reached.is_assignable_to(inner) && inner.is_assignable_to(&reached) {
+            if reached.is_assignable_in(inner, &self.types)
+                && inner.is_assignable_in(&reached, &self.types)
+            {
                 return Some(ReceiverValue {
                     mutable: *mutable,
                     layers,
@@ -857,7 +909,8 @@ impl TypeChecker {
         };
         let reached = this_type.as_ref().map(|ty| peel_references(ty).clone());
         let matches = reached.as_ref().is_some_and(|reached| {
-            reached.is_assignable_to(&receiver_ty) && receiver_ty.is_assignable_to(reached)
+            reached.is_assignable_in(&receiver_ty, &self.types)
+                && receiver_ty.is_assignable_in(reached, &self.types)
         });
         if !matches {
             self.errors.push(TypeError::MissingFunctionValueReceiver {
@@ -926,7 +979,8 @@ impl TypeChecker {
             unknowns.match_exact(&extension.receiver, reached);
             extension.receiver.substitute(&unknowns.partial())
         };
-        reached.is_assignable_to(&declared) && declared.is_assignable_to(reached)
+        reached.is_assignable_in(&declared, &self.types)
+            && declared.is_assignable_in(reached, &self.types)
     }
 
     // Also ownership (the type of `this` by receiver mode) and compose (`E4008`).
@@ -1167,7 +1221,7 @@ impl TypeChecker {
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
             Type::Enum { id, .. } => self.variant_index(id, member).is_some(),
             // A property of a class with the default getter is read as its backing field.
-            Type::Class { id, .. } => self
+            Type::Class { id, .. } | Type::Interface { id, .. } => self
                 .class_property(id, member)
                 .is_some_and(|property| property.default_getter),
             Type::Error | Type::Nullable(_) => true,

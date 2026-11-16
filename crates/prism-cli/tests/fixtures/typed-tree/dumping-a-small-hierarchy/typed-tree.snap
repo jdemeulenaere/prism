@@ -1,0 +1,30 @@
+module main
+interface main::Named @2:1
+  member id(): Int
+class main::Shape @6:1
+  property 0 val sides: Int
+public fun main::Shape(sides: Int): Shape @6:1
+  local %0 sides: Int (parameter)
+  local %1 this: Shape (val)
+  block: Shape @6:1
+    let %1 this @6:12
+      call builtin object: Shape @6:12
+    initialize @6:18
+      target: field 0 sides: Int @6:18
+        deref: Shape @6:18
+          local %1 this: Shape @6:18
+      value: copy: Int @6:18
+        local %0 sides: Int @6:18
+    tail: move: Shape @6:12
+      local %1 this: Shape @6:12
+class main::Circle : main::Shape, main::Named @8:1
+public fun main::Circle(): Circle @8:1
+  local %0 this: Circle (val)
+  block: Circle @8:1
+    let %0 this @8:7
+      call builtin object: Circle @8:7
+    tail: move: Circle @8:7
+      local %0 this: Circle @8:7
+public fun main::Circle.id(this: Circle): Int @9:5
+  local %0 this: Circle (receiver)
+  literal 1: Int @9:30

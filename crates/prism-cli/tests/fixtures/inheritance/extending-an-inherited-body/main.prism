@@ -1,0 +1,20 @@
+// expect: ok
+import /prism/core
+
+open class Logger {
+    open fun log(n: Int): Int = n
+}
+
+interface Tagged {
+    fun tag(): Int = 100
+}
+
+class Loud : Logger(), Tagged {
+    override fun log(n: Int): Int = super.log(n) * 2 + super<Tagged>.tag()
+    override fun tag(): Int = 1
+}
+
+fun main() {
+    val l: Logger = Loud()
+    println(l.log(4))
+}

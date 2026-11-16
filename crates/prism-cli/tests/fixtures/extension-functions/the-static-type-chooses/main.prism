@@ -1,0 +1,17 @@
+// expect: ok
+import /prism/core
+
+open class Shape
+
+class Circle : Shape()
+
+fun Shape.name(): Int = 1
+
+fun Circle.name(): Int = 2
+
+fun main() {
+    val c = Circle()
+    val s: Shape = c
+    println(c.name())
+    println(s.name())
+}

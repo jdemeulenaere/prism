@@ -766,7 +766,12 @@ impl TypeChecker {
                 Type::Struct { id, .. } => return self.visible_field_index(id, name).is_some(),
                 // A property of a class reads like a field, stored or computed (D11 of
                 // `classes`).
-                Type::Class { id, .. } => return self.class_property(id, name).is_some(),
+                Type::Class { id, .. } | Type::Interface { id, .. } => {
+                    return self.class_property(id, name).is_some()
+                        || self
+                            .inherited_owner(id, name)
+                            .is_some_and(|owner| self.class_property(&owner, name).is_some())
+                }
                 // Member properties read like fields: `length` of a `String`, `size` and
                 // `indices` of a list (D7 of `standard-library`, D3 of `core-library-in-prism`).
                 _ if is_built_in_type(ty) => return self.has_member_property(ty, name),
@@ -861,6 +866,20 @@ impl TypeChecker {
         if let Some((node, _)) = self.type_name_member(target, member, span) {
             return node;
         }
+        // `super.name` reads what the class inherits (D5 of `interfaces-and-inheritance`).
+        if let ExprKind::Super { qualifier } = &target.kind {
+            let Some(class) = self.super_class(target.span) else {
+                return self.error_node(Vec::new(), span);
+            };
+            let Some(owner) = self.super_target(&class, qualifier.as_ref(), member, span) else {
+                return self.error_node(Vec::new(), span);
+            };
+            let Some(receiver) = self.super_receiver(&owner, target.span) else {
+                return self.error_node(Vec::new(), span);
+            };
+            self.builder.super_receivers.insert(receiver);
+            return self.build_member_access(receiver, member, false, span).0;
+        }
         // The target of `?.` is tested against `null`: its place is read at its declared type,
         // as the operand of `== null` is (D15 and D29 of `smart-casts`).
         let target_id = if is_safe_nav {
@@ -903,6 +922,11 @@ impl TypeChecker {
         is_safe_nav: bool,
         span: Span,
     ) -> (ExpressionId, Option<bool>) {
+        // A property the type inherits is read through the supertype that declares it (D6 of
+        // `interfaces-and-inheritance`).
+        if let Some(upcast) = self.receiver_for_inherited(target, member) {
+            return self.build_member_access(upcast, member, is_safe_nav, span);
+        }
         // A property with a getter is a call of it, never a place (D6 of
         // `core-library-in-prism`).
         if let Some(read) = self.extension_property_read(target, member, is_safe_nav, span) {

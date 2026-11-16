@@ -1,0 +1,14 @@
+// expect: ok
+interface Named
+
+open class Shape : Named
+
+class Circle : Shape()
+
+class Square : Shape()
+
+fun a(c: Circle): Shape = c
+
+fun b(c: Circle?): Named? = c
+
+fun d(c: Circle): Any = c

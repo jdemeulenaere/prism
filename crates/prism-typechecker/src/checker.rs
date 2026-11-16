@@ -58,6 +58,7 @@ mod embedded;
 mod expressions;
 mod extensions;
 mod imports;
+mod inheritance;
 mod method_calls;
 mod names;
 mod numbers;
@@ -320,6 +321,12 @@ pub struct TypeChecker {
     /// The property whose accessor is being checked: in its body `field` names the backing
     /// field.
     accessor: Option<String>,
+    /// The supertype that declares the member a type inherits under a name, by type and name
+    /// (D6 of `interfaces-and-inheritance`): one walk of the hierarchy per pair.
+    member_owners: std::cell::RefCell<HashMap<(NominalId, String), Option<NominalId>>>,
+    /// Whether the call being built is a `super` call, which never dispatches (D9 of
+    /// `interfaces-and-inheritance`).
+    super_call: bool,
 }
 
 impl TypeChecker {
@@ -398,6 +405,8 @@ impl TypeChecker {
             constructing: None,
             accessor_of: None,
             accessor: None,
+            member_owners: Default::default(),
+            super_call: false,
         }
     }
 

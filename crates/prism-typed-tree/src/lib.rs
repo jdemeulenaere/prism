@@ -8,12 +8,14 @@
 pub mod arena;
 pub mod classes;
 pub mod dump;
+pub mod hierarchy;
 pub mod instantiation;
 pub mod tree;
 pub mod types;
 pub mod validate;
 
 pub use arena::{Arena, ArenaId, BodyId, ExpressionId, LocalId, StatementId};
+pub use hierarchy::{ClassHierarchy, InterfaceDef, Position, TableMember};
 pub use tree::*;
 pub use types::{
     ClassDef, NominalId, NominalMarker, ParameterKind, Type, TypeDef, TypeParameter, TypeTable,

@@ -1,0 +1,20 @@
+// expect: E4005
+interface Named
+
+open class Shape : Named
+
+class Circle : Shape()
+
+class Square : Shape()
+
+class Other
+
+fun g(flag: Boolean): Shape {
+    val s = if (flag) Circle() else Square()
+    return s
+}
+
+fun h(flag: Boolean): Shape {
+    val s = if (flag) Circle() else Other()
+    return s
+}

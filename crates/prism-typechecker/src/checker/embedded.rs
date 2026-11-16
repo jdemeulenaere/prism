@@ -50,7 +50,7 @@ impl TypeChecker {
             _ => return None,
         };
         let (_, _, field_ty) = self.embedded_field(structure)?;
-        (field_ty != Type::Error && field_ty.is_assignable_to(wanted))
+        (field_ty != Type::Error && field_ty.is_assignable_in(wanted, &self.types))
             .then_some(Adjustment::Embedded { borrowed })
     }
 

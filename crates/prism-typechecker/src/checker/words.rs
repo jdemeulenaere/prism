@@ -80,7 +80,7 @@ impl TypeChecker {
         let deferred_move = is_move_leaf(operand) || matches!(operand.kind, ExprKind::This);
         // `e as T` with `e` assignable to `T` is that conversion alone, and `e as? T` the
         // same value as a `T?`: a cast that cannot fail, as in Kotlin.
-        if found.is_assignable_to(&target) {
+        if found.is_assignable_in(&target, &self.types) {
             let converted = self.with_origin(Origin::Value, |c| {
                 c.fit(operand, value, &target, Site::Value, deferred_move)
             });

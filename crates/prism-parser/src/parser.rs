@@ -540,7 +540,6 @@ impl Parser {
                 Declaration::Var(v) => v.span = start.merge(v.span),
                 Declaration::ExtensionProperty(p) => p.span = start.merge(p.span),
                 Declaration::Class(c) => c.span = start.merge(c.span),
-                Declaration::Interface(i) => i.span = start.merge(i.span),
             }
         }
         *declaration.annotations_mut() = annotations;
@@ -766,7 +765,7 @@ impl Parser {
                 ));
             }
             let interface = self.parse_interface(visibility, visibility_written, start_span)?;
-            return Ok(Declaration::Interface(interface));
+            return Ok(Declaration::Class(interface));
         }
         if self.at_class_word() {
             let class =

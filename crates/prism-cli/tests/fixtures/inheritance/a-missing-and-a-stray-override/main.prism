@@ -1,0 +1,16 @@
+// expect: E4046
+open class A {
+    open fun f(): Int = 1
+}
+
+class B : A() {
+    fun f(): Int = 2
+}
+
+class C : A() {
+    override fun g(): Int = 2
+}
+
+class D {
+    fun toString(): String = "d"
+}

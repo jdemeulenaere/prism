@@ -43,6 +43,9 @@ pub enum Construct {
     /// A value of an opaque type, which names no declaration, or of a struct or enum whose
     /// definition the file does not know.
     UnknownType(String),
+    /// A class with a supertype, or an interface: their tables and calls are built by group 4
+    /// of `interfaces-and-inheritance`.
+    Hierarchy(String),
 }
 
 impl Construct {
@@ -56,6 +59,7 @@ impl Construct {
                 format!("conversions from '{}' to '{}'", from, to)
             }
             Construct::UnknownType(name) => format!("values of unknown type '{}'", name),
+            Construct::Hierarchy(name) => format!("the hierarchy of '{}'", name),
         }
     }
 
@@ -65,6 +69,7 @@ impl Construct {
             Construct::Conversion { .. }
             | Construct::UnknownType(_)
             | Construct::TypeParameter(_) => None,
+            Construct::Hierarchy(_) => Some("interfaces-and-inheritance"),
         }
     }
 
@@ -109,6 +114,20 @@ pub fn check_file(file: &MirFile) -> Result<(), Vec<CodegenError>> {
     // Every external the file declares meets the runtime's entry point (`E6005`, D5 of
     // `standard-library`).
     errors.extend(crate::externals::check_externals(file));
+    // Until classes dispatch, a file that declares a supertype or an interface is not compiled.
+    let hierarchy = file.types.interface_ids().next().cloned().or_else(|| {
+        file.types
+            .class_ids()
+            .find(|id| {
+                file.types.class_hierarchy(id).is_some_and(|hierarchy| {
+                    hierarchy.superclass.is_some() || !hierarchy.interfaces.is_empty()
+                })
+            })
+            .cloned()
+    });
+    if let Some(id) = hierarchy {
+        errors.push(Construct::Hierarchy(id.name).error(Span::dummy()));
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -178,7 +197,7 @@ fn classify_at(
         | Type::Any => None,
         // A class value is a reference to an object, whatever the object holds (D2 of
         // `classes`).
-        Type::Class { .. } => None,
+        Type::Class { .. } | Type::Interface { .. } => None,
         // A reference and a nullable are named by what they hold.
         Type::Reference { inner, .. } | Type::Nullable(inner) => {
             classify_at(inner, types, boxed, depth + 1)

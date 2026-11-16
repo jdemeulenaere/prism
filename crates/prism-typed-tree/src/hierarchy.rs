@@ -1,0 +1,408 @@
+//! Hierarchies of classes and interfaces (D2, D8 and D10 of `interfaces-and-inheritance`).
+//!
+//! A class's record ([`ClassHierarchy`]) holds its superclass, the interfaces it lists and the
+//! members it declares that a table can hold; an interface's ([`InterfaceDef`]) its
+//! super-interfaces and members. Both come from a declaration of the file or from an ABI entry,
+//! so every query here is a function of what any file that mentions the type already has.
+//!
+//! The subtype relation walks the records, and so do the tables: [`TypeTable::class_table`]
+//! is the one function that orders a class's table, which the type checker, the code of a
+//! dispatched call and the code that lays the table out all read, so that two units never
+//! disagree about a position (D10).
+
+use crate::types::{NominalId, TypeParameter, TypeTable};
+use std::collections::BTreeSet;
+
+/// The suffix of a member function's key: `area()`. A property's getter is keyed by its name,
+/// its setter by its name and `#set`.
+pub const FUNCTION_KEY_SUFFIX: &str = "()";
+
+/// The three members of `Any` every class table starts with (D15), at positions 0, 1 and 2.
+pub const ANY_MEMBERS: [&str; 3] = ["equals()", "hashCode()", "toString()"];
+
+/// A member a class or an interface declares, as its tables see it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TableMember {
+    /// `area()` for a function, `name` for a getter, `name#set` for a setter (D10).
+    pub key: String,
+    /// Whether the declaration gives it a body: it implements the member.
+    pub has_body: bool,
+    /// Whether a subclass may override it: `open`, `abstract`, an `override` not marked
+    /// `final` in an open or abstract class, or any member of an interface.
+    pub is_open: bool,
+    /// Whether it is marked `override`.
+    pub is_override: bool,
+}
+
+impl TableMember {
+    /// The member's name in symbols: its key without the function suffix (`area`, `name`,
+    /// `name#set`).
+    pub fn symbol(&self) -> &str {
+        member_symbol(&self.key)
+    }
+}
+
+/// The name in symbols of the member keyed `key`.
+pub fn member_symbol(key: &str) -> &str {
+    key.strip_suffix(FUNCTION_KEY_SUFFIX).unwrap_or(key)
+}
+
+/// Where a class sits in its hierarchy.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClassHierarchy {
+    /// The superclass, `None` for a class whose only supertype class is `Any`.
+    pub superclass: Option<NominalId>,
+    /// The interfaces the class lists, in written order.
+    pub interfaces: Vec<NominalId>,
+    pub is_open: bool,
+    pub is_abstract: bool,
+    /// The members the class declares that are not private, sorted by key.
+    pub members: Vec<TableMember>,
+}
+
+/// An interface's record.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InterfaceDef {
+    pub parameters: Vec<TypeParameter>,
+    /// The super-interfaces it lists, in written order.
+    pub supertypes: Vec<NominalId>,
+    /// Whether it is a `fun interface`.
+    pub is_fun: bool,
+    /// Whether another file declares it.
+    pub imported: bool,
+    /// The members it declares that are not private, sorted by key.
+    pub members: Vec<TableMember>,
+}
+
+/// One position of a class table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Position {
+    pub key: String,
+    /// The type whose declaration of the member gives its convention (D11): the class or
+    /// interface that introduced it, `None` for the members of `Any`.
+    pub introducer: Option<NominalId>,
+    /// The type whose declaration fills the position, `None` while it is abstract.
+    pub implementation: Implementation,
+}
+
+/// What implements a member in a class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Implementation {
+    /// The member declared by this class or interface.
+    Declared(NominalId),
+    /// The inherited body of a member of `Any` (D15).
+    Any,
+    /// No body: the member is abstract.
+    Abstract,
+    /// Bodies from several interfaces, none of which overrides the others (`E4047`).
+    Ambiguous(Vec<NominalId>),
+}
+
+impl Implementation {
+    /// The declaring type, when one declaration implements the member.
+    pub fn declared(&self) -> Option<&NominalId> {
+        match self {
+            Implementation::Declared(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// The subtype relation between classes and interfaces, as the type checker asks it.
+pub trait Hierarchy {
+    /// Whether the class or interface `sub` is `sup` or a subtype of it.
+    fn is_nominal_subtype(&self, sub: &NominalId, sup: &NominalId) -> bool;
+    /// The nearest class both `a` and `b` are subclasses of, itself included, if any.
+    fn common_superclass(&self, a: &NominalId, b: &NominalId) -> Option<NominalId>;
+}
+
+/// The relation of a context that knows no hierarchy: every class is only itself.
+pub struct NoHierarchy;
+
+impl Hierarchy for NoHierarchy {
+    fn is_nominal_subtype(&self, sub: &NominalId, sup: &NominalId) -> bool {
+        sub == sup
+    }
+    fn common_superclass(&self, a: &NominalId, b: &NominalId) -> Option<NominalId> {
+        (a == b).then(|| a.clone())
+    }
+}
+
+impl Hierarchy for TypeTable {
+    fn is_nominal_subtype(&self, sub: &NominalId, sup: &NominalId) -> bool {
+        if sub == sup {
+            return true;
+        }
+        if self.is_interface(sup) {
+            return self.implemented_interfaces(sub).contains(sup);
+        }
+        self.superclass_chain(sub)
+            .iter()
+            .any(|ancestor| ancestor == sup)
+    }
+
+    fn common_superclass(&self, a: &NominalId, b: &NominalId) -> Option<NominalId> {
+        let above_b = self.superclass_chain(b);
+        self.superclass_chain(a)
+            .into_iter()
+            .find(|ancestor| above_b.contains(ancestor))
+    }
+}
+
+impl TypeTable {
+    /// Records the interface `id`, unless the table records it already from its own file.
+    pub fn insert_interface(&mut self, id: NominalId, interface: InterfaceDef) {
+        match self.interfaces.get(&id) {
+            Some(existing) if !existing.imported || interface.imported => {}
+            _ => {
+                self.interfaces.insert(id, interface);
+            }
+        }
+    }
+
+    /// Replaces the record of the interface `id`.
+    pub fn replace_interface(&mut self, id: NominalId, interface: InterfaceDef) {
+        self.interfaces.insert(id, interface);
+    }
+
+    /// The record of the interface `id`.
+    pub fn interface(&self, id: &NominalId) -> Option<&InterfaceDef> {
+        self.interfaces.get(id)
+    }
+
+    /// Whether `id` is an interface.
+    pub fn is_interface(&self, id: &NominalId) -> bool {
+        self.interfaces.contains_key(id)
+    }
+
+    /// The interfaces the table records, in [`NominalId`] order.
+    pub fn interface_ids(&self) -> impl Iterator<Item = &NominalId> {
+        self.interfaces.keys()
+    }
+
+    /// Sets where the class `id` sits in its hierarchy.
+    pub fn set_class_hierarchy(&mut self, id: &NominalId, hierarchy: ClassHierarchy) {
+        if let Some(class) = self.classes.get_mut(id) {
+            class.hierarchy = hierarchy;
+        }
+    }
+
+    /// The hierarchy record of the class `id`.
+    pub fn class_hierarchy(&self, id: &NominalId) -> Option<&ClassHierarchy> {
+        self.class(id).map(|class| &class.hierarchy)
+    }
+
+    /// The superclass of the class `id`.
+    pub fn superclass(&self, id: &NominalId) -> Option<&NominalId> {
+        self.class_hierarchy(id)?.superclass.as_ref()
+    }
+
+    /// The class `id` and its superclasses, nearest first. A cycle, which the type checker
+    /// reports, ends the walk.
+    pub fn superclass_chain(&self, id: &NominalId) -> Vec<NominalId> {
+        let mut chain = vec![id.clone()];
+        let mut current = id;
+        while let Some(superclass) = self.superclass(current) {
+            if chain.contains(superclass) {
+                break;
+            }
+            chain.push(superclass.clone());
+            current = chain.last().expect("just pushed");
+        }
+        chain
+    }
+
+    /// The depth of the class `id`: 0 for a class without a superclass.
+    pub fn class_depth(&self, id: &NominalId) -> usize {
+        self.superclass_chain(id).len() - 1
+    }
+
+    /// Every interface the class or interface `id` implements or extends, inherited ones
+    /// included, `id` excluded. A cycle ends the walk.
+    pub fn implemented_interfaces(&self, id: &NominalId) -> BTreeSet<NominalId> {
+        let mut found = BTreeSet::new();
+        let mut pending: Vec<NominalId> = Vec::new();
+        if self.is_interface(id) {
+            pending.extend(self.interfaces[id].supertypes.iter().cloned());
+        } else {
+            for class in self.superclass_chain(id) {
+                if let Some(hierarchy) = self.class_hierarchy(&class) {
+                    pending.extend(hierarchy.interfaces.iter().cloned());
+                }
+            }
+        }
+        while let Some(interface) = pending.pop() {
+            if interface == *id || !found.insert(interface.clone()) {
+                continue;
+            }
+            if let Some(record) = self.interfaces.get(&interface) {
+                pending.extend(record.supertypes.iter().cloned());
+            }
+        }
+        found
+    }
+
+    /// The members of the interface `id` and of its super-interfaces, each key once, sorted
+    /// by key: the interface's table (D10). Each comes with the interfaces that declare it.
+    pub fn interface_table(&self, id: &NominalId) -> Vec<String> {
+        let mut keys = BTreeSet::new();
+        let mut interfaces = self.implemented_interfaces(id);
+        interfaces.insert(id.clone());
+        for interface in &interfaces {
+            if let Some(record) = self.interfaces.get(interface) {
+                keys.extend(record.members.iter().map(|member| member.key.clone()));
+            }
+        }
+        keys.into_iter().collect()
+    }
+
+    /// The member keyed `key` that the type `id` itself declares.
+    fn declared_member(&self, id: &NominalId, key: &str) -> Option<&TableMember> {
+        let members = match self.interfaces.get(id) {
+            Some(interface) => &interface.members,
+            None => &self.class_hierarchy(id)?.members,
+        };
+        members
+            .binary_search_by(|member| member.key.as_str().cmp(key))
+            .ok()
+            .map(|index| &members[index])
+    }
+
+    /// What implements the member keyed `key` in the class or interface `id`: the nearest
+    /// declaration with a body in its superclass chain, `id` first; else the one body the
+    /// interfaces it implements give, a body that overrides another counting alone; else the
+    /// inherited body of a member of `Any`.
+    pub fn implementation(&self, id: &NominalId, key: &str) -> Implementation {
+        let chain = if self.is_interface(id) {
+            vec![id.clone()]
+        } else {
+            self.superclass_chain(id)
+        };
+        for class in &chain {
+            if let Some(member) = self.declared_member(class, key) {
+                if member.has_body {
+                    return Implementation::Declared(class.clone());
+                }
+                // An abstract redeclaration in a class hides what lies above it.
+                if !self.is_interface(class) {
+                    return Implementation::Abstract;
+                }
+            }
+        }
+        let interfaces = self.implemented_interfaces(id);
+        let bodies: Vec<&NominalId> = interfaces
+            .iter()
+            .filter(|interface| {
+                self.declared_member(interface, key)
+                    .is_some_and(|member| member.has_body)
+            })
+            .collect();
+        // A body that a sub-interface overrides, with or without one of its own, no longer
+        // counts.
+        let declaring: Vec<&NominalId> = interfaces
+            .iter()
+            .chain(std::iter::once(id).filter(|id| self.is_interface(id)))
+            .filter(|interface| self.declared_member(interface, key).is_some())
+            .collect();
+        let most_specific: Vec<NominalId> = bodies
+            .into_iter()
+            .filter(|body| {
+                !declaring.iter().any(|other| {
+                    other != body && self.implemented_interfaces(other).contains(*body)
+                })
+            })
+            .cloned()
+            .collect();
+        match most_specific.len() {
+            0 if ANY_MEMBERS.contains(&key) => Implementation::Any,
+            0 => Implementation::Abstract,
+            1 => Implementation::Declared(most_specific[0].clone()),
+            _ => Implementation::Ambiguous(most_specific),
+        }
+    }
+
+    /// The table of the class `id` (D10): the members of `Any` at 0 to 2, then the positions
+    /// of its superclass's table, then the members the class introduces, sorted by key. A
+    /// class introduces the open and abstract members it declares that override nothing with
+    /// a position, and, when it is open or abstract, the members of its interfaces that have
+    /// none. Each position names what fills it in this class.
+    pub fn class_table(&self, id: &NominalId) -> Vec<Position> {
+        let mut keys: Vec<(String, Option<NominalId>)> = Vec::new();
+        for class in self.superclass_chain(id).iter().rev() {
+            let Some(hierarchy) = self.class_hierarchy(class) else {
+                continue;
+            };
+            if keys.is_empty() {
+                keys.extend(ANY_MEMBERS.iter().map(|key| (key.to_string(), None)));
+            }
+            let has_position = |keys: &[(String, Option<NominalId>)], key: &str| {
+                keys.iter().any(|(known, _)| known == key)
+            };
+            let mut introduced: Vec<(String, Option<NominalId>)> = Vec::new();
+            for member in &hierarchy.members {
+                if !member.is_open || has_position(&keys, &member.key) {
+                    continue;
+                }
+                // An override of an interface's member is introduced by that interface,
+                // whose declaration gives the convention.
+                let introducer = if member.is_override {
+                    hierarchy
+                        .interfaces
+                        .iter()
+                        .flat_map(|interface| {
+                            let mut all = self.implemented_interfaces(interface);
+                            all.insert(interface.clone());
+                            all
+                        })
+                        .find(|interface| self.declared_member(interface, &member.key).is_some())
+                        .unwrap_or_else(|| class.clone())
+                } else {
+                    class.clone()
+                };
+                introduced.push((member.key.clone(), Some(introducer)));
+            }
+            if hierarchy.is_open || hierarchy.is_abstract {
+                for interface in &hierarchy.interfaces {
+                    let mut all = self.implemented_interfaces(interface);
+                    all.insert(interface.clone());
+                    for key in self.interface_table(interface) {
+                        if has_position(&keys, &key) || has_position(&introduced, &key) {
+                            continue;
+                        }
+                        let introducer = all
+                            .iter()
+                            .find(|candidate| self.declared_member(candidate, &key).is_some())
+                            .cloned();
+                        introduced.push((key, introducer));
+                    }
+                }
+            }
+            introduced.sort_by(|a, b| a.0.cmp(&b.0));
+            keys.extend(introduced);
+        }
+        if keys.is_empty() {
+            keys.extend(ANY_MEMBERS.iter().map(|key| (key.to_string(), None)));
+        }
+        keys.into_iter()
+            .map(|(key, introducer)| Position {
+                implementation: self.implementation(id, &key),
+                key,
+                introducer,
+            })
+            .collect()
+    }
+
+    /// The position of the member keyed `key` in the table of the class `id`.
+    pub fn class_position(&self, id: &NominalId, key: &str) -> Option<usize> {
+        self.class_table(id)
+            .iter()
+            .position(|position| position.key == key)
+    }
+
+    /// The position of the member keyed `key` in the table of the interface `id`.
+    pub fn interface_position(&self, id: &NominalId, key: &str) -> Option<usize> {
+        self.interface_table(id)
+            .iter()
+            .position(|known| known == key)
+    }
+}

@@ -1037,10 +1037,7 @@ fn type_parameter_lists() {
             Declaration::Function(f) => type_parameter_shapes(&f.type_parameters),
             Declaration::Struct(s) => type_parameter_shapes(&s.type_parameters),
             Declaration::Enum(e) => type_parameter_shapes(&e.type_parameters),
-            Declaration::Var(_)
-            | Declaration::ExtensionProperty(_)
-            | Declaration::Class(_)
-            | Declaration::Interface(_) => {
+            Declaration::Var(_) | Declaration::ExtensionProperty(_) | Declaration::Class(_) => {
                 panic!("no top-level val in the source")
             }
         })

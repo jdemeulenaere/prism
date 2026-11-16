@@ -1074,8 +1074,8 @@ pub fn dump_layout(entry: &Path) -> Result<String, WorkspaceError> {
         .filter_map(|item| match item {
             Item::Struct(item) => Some(item.id.clone()),
             Item::Enum(item) => Some(item.id.clone()),
-            Item::Class(item) => Some(item.id.clone()),
-            Item::Function(_) | Item::Value(_) => None,
+            Item::Class(item) if !item.is_interface => Some(item.id.clone()),
+            Item::Class(_) | Item::Function(_) | Item::Value(_) => None,
         })
         .collect();
     let pointer = prism_codegen::isa::isa()

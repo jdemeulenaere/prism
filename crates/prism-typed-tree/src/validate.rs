@@ -723,8 +723,43 @@ impl Validator<'_> {
                             ));
                         }
                     }
+                    // Up a hierarchy (D2 of `interfaces-and-inheritance`).
+                    CoercionKind::Upcast => {
+                        if self.error_free {
+                            let payload = |ty: &Type| match ty {
+                                Type::Nullable(inner) => inner.as_ref().clone(),
+                                other => other.clone(),
+                            };
+                            let up = value_ty.as_ref().is_some_and(|found| {
+                                use crate::hierarchy::Hierarchy;
+                                matches!(found, Type::Nullable(_))
+                                    == matches!(ty, Type::Nullable(_))
+                                    && match (payload(found), payload(&ty)) {
+                                        (
+                                            Type::Class { id: from, .. }
+                                            | Type::Interface { id: from, .. },
+                                            Type::Class { id: to, .. }
+                                            | Type::Interface { id: to, .. },
+                                        ) => self.types.is_nominal_subtype(&from, &to),
+                                        (Type::Interface { .. }, Type::Any) => true,
+                                        _ => false,
+                                    }
+                            });
+                            if !up {
+                                let message = format!(
+                                    "coercion {} upcasts {} to {}, which is no supertype",
+                                    id.0,
+                                    value_ty.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                                    ty
+                                );
+                                self.report(message);
+                            }
+                        }
+                    }
                     // A box gives a word from a value that has a word form and is not one
-                    // already; `null` alone needs none (D6 of `uniform-words`).
+                    // already; `null` alone needs none (D6 of `uniform-words`). A class value
+                    // boxed to an interface is its reference (D2 of
+                    // `interfaces-and-inheritance`).
                     CoercionKind::Box => {
                         if self.error_free {
                             let boxes = value_ty.as_ref().is_some_and(|found| {
@@ -732,7 +767,12 @@ impl Validator<'_> {
                                     && self.types.has_word_form(found)
                                     && !(matches!(found, Type::Nullable(_)) && ty == Type::Any)
                             });
-                            if !ty.is_word() || !boxes {
+                            let target_word = ty.is_word()
+                                || match &ty {
+                                    Type::Nullable(inner) => inner.is_interface(),
+                                    other => other.is_interface(),
+                                };
+                            if !target_word || !boxes {
                                 let message = format!(
                                     "coercion {} boxes {} into {}",
                                     id.0,

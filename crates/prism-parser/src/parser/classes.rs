@@ -267,7 +267,7 @@ impl Parser {
         visibility: Visibility,
         visibility_written: bool,
         start_span: Span,
-    ) -> Result<InterfaceDecl, ParseError> {
+    ) -> Result<ClassDecl, ParseError> {
         let is_fun = self.peek_kind() == &TokenKind::Fun;
         if is_fun {
             self.bump();
@@ -307,14 +307,21 @@ impl Parser {
         } else {
             Vec::new()
         };
-        Ok(InterfaceDecl {
+        Ok(ClassDecl {
             annotations: Vec::new(),
+            kind: if is_fun {
+                ClassKind::FunInterface
+            } else {
+                ClassKind::Interface
+            },
+            modifiers: Modifiers::default(),
             visibility,
             visibility_written,
-            is_fun,
+            qualified_name: name.clone(),
             name,
             name_span,
             type_parameters,
+            constructor: None,
             supertypes,
             has_body,
             members,
@@ -460,12 +467,14 @@ impl Parser {
         }
         Ok(ClassDecl {
             annotations: Vec::new(),
+            kind: ClassKind::Class,
             modifiers,
             visibility,
             visibility_written,
             name,
             qualified_name,
             name_span,
+            type_parameters: Vec::new(),
             constructor,
             supertypes,
             has_body,

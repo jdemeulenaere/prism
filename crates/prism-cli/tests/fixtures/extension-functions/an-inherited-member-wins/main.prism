@@ -1,0 +1,21 @@
+// expect: E4010
+import /prism/core
+
+open class Base {
+    fun size(): Int = 1
+}
+
+interface Tagged {
+    fun tag(): Int = 2
+}
+
+class Item : Base(), Tagged
+
+fun Item.size(): Int = 10
+
+fun Item.tag(): Int = 20
+
+fun main() {
+    val i = Item()
+    println(i.size() + i.tag())
+}

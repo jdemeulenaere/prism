@@ -1,0 +1,17 @@
+// expect: E4046
+open class A {
+    fun f(): Int = 1
+    open fun g(): Int = 1
+}
+
+open class B : A() {
+    final override fun g(): Int = 2
+}
+
+class C : A() {
+    override fun f(): Int = 3
+}
+
+class D : B() {
+    override fun g(): Int = 4
+}

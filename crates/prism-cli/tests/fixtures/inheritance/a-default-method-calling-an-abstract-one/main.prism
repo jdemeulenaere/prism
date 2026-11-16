@@ -1,0 +1,26 @@
+// expect: ok
+import /prism/core
+
+interface Shape {
+    fun area(): Int
+    fun describe(): Int = area() * 10 + sides
+    val sides: Int get() = 4
+}
+
+class Square(val side: Int) : Shape {
+    override fun area(): Int = side * side
+}
+
+class Triangle : Shape {
+    override fun area(): Int = 6
+    override val sides: Int get() = 3
+    override fun describe(): Int = 1
+}
+
+fun main() {
+    val a: Shape = Square(2)
+    val b: Shape = Triangle()
+    println(a.describe())
+    println(b.describe())
+    println(b.sides)
+}

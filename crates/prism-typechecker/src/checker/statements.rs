@@ -278,7 +278,7 @@ impl TypeChecker {
                 };
                 (borrow, ForIteration::List { mutable }, variable_ty)
             }
-            ty if ty.is_assignable_to(&range) => (
+            ty if ty.is_assignable_in(&range, &self.types) => (
                 self.coerce_to(peeled, &range),
                 ForIteration::Range,
                 Type::Int,
@@ -709,7 +709,7 @@ impl TypeChecker {
                 let branch_ty = self.ty(body);
                 if value_position && branch_ty != Type::Nothing {
                     if let Some(current) = &unified_ty {
-                        if let Some(joined) = current.join(&branch_ty) {
+                        if let Some(joined) = current.join_in(&branch_ty, &self.types) {
                             unified_ty = Some(joined);
                         } else {
                             self.errors.push(TypeError::TypeMismatch {

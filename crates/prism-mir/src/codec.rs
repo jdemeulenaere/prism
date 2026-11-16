@@ -518,6 +518,11 @@ impl Codec for Type {
                 id.encode(encoder);
                 arguments.encode(encoder);
             }
+            Type::Interface { id, arguments } => {
+                encoder.u8(23);
+                id.encode(encoder);
+                arguments.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -570,6 +575,10 @@ impl Codec for Type {
             25 => Type::Long,
             26 => Type::Float,
             22 => Type::Class {
+                id: decoder.decode()?,
+                arguments: decoder.decode()?,
+            },
+            23 => Type::Interface {
                 id: decoder.decode()?,
                 arguments: decoder.decode()?,
             },
@@ -708,6 +717,16 @@ impl Codec for TypeTable {
             let class = self.class(id).expect("a recorded class");
             class.checked.encode(encoder);
             class.imported.encode(encoder);
+            class.hierarchy.encode(encoder);
+        }
+        // The interfaces (D2 of `interfaces-and-inheritance`), each with its record.
+        let interfaces: Vec<&NominalId> = self.interface_ids().collect();
+        encoder.length(interfaces.len());
+        for id in interfaces {
+            id.encode(encoder);
+            self.interface(id)
+                .expect("a recorded interface")
+                .encode(encoder);
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -759,10 +778,77 @@ impl Codec for TypeTable {
             let class = prism_typed_tree::ClassDef {
                 checked: decoder.decode()?,
                 imported: decoder.decode()?,
+                hierarchy: decoder.decode()?,
             };
             table.insert_class(id, class);
         }
+        let interfaces = decoder.sequence_length()?;
+        for _ in 0..interfaces {
+            let id: NominalId = decoder.decode()?;
+            let interface: prism_typed_tree::InterfaceDef = decoder.decode()?;
+            table.replace_interface(id, interface);
+        }
         Some(table)
+    }
+}
+
+impl Codec for prism_typed_tree::TableMember {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.key.encode(encoder);
+        encoder.u8(u8::from(self.has_body)
+            | u8::from(self.is_open) << 1
+            | u8::from(self.is_override) << 2);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        let key = decoder.decode()?;
+        let bits = decoder.u8()?;
+        if bits > 7 {
+            return None;
+        }
+        Some(prism_typed_tree::TableMember {
+            key,
+            has_body: bits & 1 != 0,
+            is_open: bits & 2 != 0,
+            is_override: bits & 4 != 0,
+        })
+    }
+}
+
+impl Codec for prism_typed_tree::ClassHierarchy {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.superclass.encode(encoder);
+        self.interfaces.encode(encoder);
+        self.is_open.encode(encoder);
+        self.is_abstract.encode(encoder);
+        self.members.encode(encoder);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(prism_typed_tree::ClassHierarchy {
+            superclass: decoder.decode()?,
+            interfaces: decoder.decode()?,
+            is_open: decoder.decode()?,
+            is_abstract: decoder.decode()?,
+            members: decoder.decode()?,
+        })
+    }
+}
+
+impl Codec for prism_typed_tree::InterfaceDef {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.parameters.encode(encoder);
+        self.supertypes.encode(encoder);
+        self.is_fun.encode(encoder);
+        self.imported.encode(encoder);
+        self.members.encode(encoder);
+    }
+    fn decode(decoder: &mut Decoder) -> Option<Self> {
+        Some(prism_typed_tree::InterfaceDef {
+            parameters: decoder.decode()?,
+            supertypes: decoder.decode()?,
+            is_fun: decoder.decode()?,
+            imported: decoder.decode()?,
+            members: decoder.decode()?,
+        })
     }
 }
 

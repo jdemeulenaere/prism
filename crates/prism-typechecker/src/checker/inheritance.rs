@@ -1,0 +1,1183 @@
+//! Inheritance (`interfaces-and-inheritance`): supertype lists, the records the tables are
+//! built from, overriding, abstract members, member lookup through a hierarchy, `protected`
+//! and `super`.
+//!
+//! A class's or an interface's record is its [`ClassInfo`] (members, constructors, kind) and,
+//! in the type table, its [`ClassHierarchy`] or [`InterfaceDef`]: the supertypes and the
+//! members a table may hold. Both are built here from the declaration, or from the ABI entry
+//! of a type another file declares, so that every unit computes the same tables (D10).
+//!
+//! A member is looked for on the receiver's type, then on its superclasses, nearest first,
+//! then on its interfaces (D6). The answer for a type and a name is memoized: a chain of depth
+//! `d` costs `d` probes once, then one.
+
+use super::classes::{function_key, rank, ClassInfo, Member};
+use super::TypeChecker;
+use crate::error::TypeError;
+use crate::types::{NominalId, Type, TypeRelations};
+use prism_ast::{ClassDecl, ClassMember, Declaration, SourceFile, Span, Visibility};
+use prism_typed_tree::hierarchy::{Hierarchy, Implementation, ANY_MEMBERS};
+use prism_typed_tree::{ClassHierarchy, InterfaceDef, TableMember};
+
+/// The members of `Any` every class has (D15): its name, its key, and its parameter count.
+const ANY_MEMBER_NAMES: [(&str, usize); 3] = [("equals", 1), ("hashCode", 0), ("toString", 0)];
+
+/// The classes and interfaces of `file`, each before the classes nested in it.
+fn declared_types(file: &SourceFile) -> Vec<&ClassDecl> {
+    file.declarations
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Declaration::Class(class) => Some(class),
+            _ => None,
+        })
+        .flat_map(|class| class.with_nested())
+        .collect()
+}
+
+/// The keys of the member `name` of `info`'s table, as a table holds it (D10): a function's,
+/// or a property's getter and, for a `var`, its setter.
+fn table_keys(name: &str, member: &Member) -> Vec<String> {
+    match member {
+        Member::Function(_) => vec![name.to_string()],
+        Member::Property(property) => {
+            let mut keys = vec![name.to_string()];
+            if property.is_var {
+                keys.push(format!("{}{}", name, prism_ast::decl::SETTER_SUFFIX));
+            }
+            keys
+        }
+    }
+}
+
+/// What a member is called in a diagnostic: `f` for `f()`, `name` for a property.
+fn member_name(key: &str) -> &str {
+    prism_typed_tree::hierarchy::member_symbol(key)
+}
+
+impl TypeChecker {
+    fn class_id_of(&self, class: &ClassDecl) -> NominalId {
+        NominalId::new(self.module_path.clone(), class.qualified_name.clone())
+    }
+
+    fn supertype_error(&mut self, message: String, help: Option<String>, span: Span) {
+        self.errors.push(TypeError::InvalidSupertype {
+            message,
+            help,
+            span,
+        });
+    }
+
+    fn override_error(&mut self, message: String, help: Option<String>, span: Span) {
+        self.errors.push(TypeError::InvalidOverride {
+            message,
+            help,
+            span,
+        });
+    }
+
+    // --- Supertype lists (D4).
+
+    /// Resolves the supertype lists of the file's classes and interfaces, reporting `E4045`,
+    /// and records them in the type table. A cycle is reported at each supertype on it and
+    /// cut, so that nothing after loops.
+    pub(super) fn register_supertypes(&mut self, file: &SourceFile) {
+        let mut written: Vec<(NominalId, Vec<(NominalId, Span)>)> = Vec::new();
+        for class in declared_types(file) {
+            let id = self.class_id_of(class);
+            if !self.classes.get(&id).is_some_and(|info| info.own) {
+                continue;
+            }
+            let chain = self.class_chain(&id);
+            let saved = std::mem::replace(&mut self.class_scope, chain);
+            let resolved = self.resolve_supertypes(class, &id);
+            self.class_scope = saved;
+            written.push((id, resolved));
+        }
+        // Cycles: a declaration reached again from its own supertypes.
+        let mut cut: Vec<(NominalId, NominalId)> = Vec::new();
+        for (id, supertypes) in &written {
+            for (supertype, span) in supertypes {
+                if self.reaches(supertype, id) {
+                    self.supertype_error(
+                        format!(
+                            "'{}' is its own supertype: its supertypes lead back to it",
+                            id.name
+                        ),
+                        Some("remove one supertype of the cycle".to_string()),
+                        *span,
+                    );
+                    cut.push((id.clone(), supertype.clone()));
+                }
+            }
+        }
+        for (id, supertype) in cut {
+            if let Some(info) = self.classes.get_mut(&id) {
+                if info.superclass.as_ref() == Some(&supertype) {
+                    info.superclass = None;
+                }
+                info.interfaces.retain(|interface| interface != &supertype);
+            }
+            self.store_supertypes(&id);
+        }
+    }
+
+    /// Whether `target` is reached from `start` through recorded supertypes, `start` included.
+    fn reaches(&self, start: &NominalId, target: &NominalId) -> bool {
+        let mut pending = vec![start.clone()];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if &id == target {
+                return true;
+            }
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(info) = self.classes.get(&id) {
+                pending.extend(info.superclass.iter().cloned());
+                pending.extend(info.interfaces.iter().cloned());
+            }
+        }
+        false
+    }
+
+    /// The supertypes of `class`, `id`, checked and recorded, with where each is written.
+    fn resolve_supertypes(&mut self, class: &ClassDecl, id: &NominalId) -> Vec<(NominalId, Span)> {
+        let is_interface = class.kind.is_interface();
+        let mut superclass: Option<NominalId> = None;
+        let mut interfaces: Vec<NominalId> = Vec::new();
+        let mut resolved = Vec::new();
+        for supertype in &class.supertypes {
+            self.check_annotation_names(&supertype.ty);
+            let ty = self.lower_type(&supertype.ty);
+            let span = supertype.span;
+            let (found, found_interface) = match &ty {
+                Type::Error => continue,
+                Type::Class { id: found, .. } => (found.clone(), false),
+                Type::Interface { id: found, .. } => (found.clone(), true),
+                other => {
+                    self.supertype_error(
+                        format!(
+                            "'{}' cannot be a supertype: only classes and interfaces are",
+                            other
+                        ),
+                        None,
+                        span,
+                    );
+                    continue;
+                }
+            };
+            if &found == id || superclass.as_ref() == Some(&found) || interfaces.contains(&found) {
+                let message = if &found == id {
+                    format!("'{}' is its own supertype", id.name)
+                } else {
+                    format!("'{}' is listed twice as a supertype", found.name)
+                };
+                self.supertype_error(message, None, span);
+                continue;
+            }
+            let Some(info) = self.classes.get(&found) else {
+                continue;
+            };
+            let (found_visibility, extensible) = (info.visibility, info.is_extensible());
+            if rank(found_visibility) < rank(class.visibility) {
+                let what = if is_interface { "interface" } else { "class" };
+                self.supertype_error(
+                    format!(
+                        "a {} {} cannot extend the {} {} '{}'",
+                        class.visibility,
+                        what,
+                        found_visibility,
+                        if found_interface {
+                            "interface"
+                        } else {
+                            "class"
+                        },
+                        found.name
+                    ),
+                    Some(format!(
+                        "make '{}' at least as visible as '{}'",
+                        found.name, class.name
+                    )),
+                    span,
+                );
+                continue;
+            }
+            if found_interface {
+                if supertype.arguments.is_some() {
+                    self.supertype_error(
+                        format!("'{}' is an interface, which has no constructor", found.name),
+                        Some(format!("write '{}' without parentheses", found.name)),
+                        span,
+                    );
+                }
+                interfaces.push(found.clone());
+                resolved.push((found, span));
+                continue;
+            }
+            if is_interface {
+                self.supertype_error(
+                    format!(
+                        "an interface extends interfaces only, and '{}' is a class",
+                        found.name
+                    ),
+                    None,
+                    span,
+                );
+                continue;
+            }
+            if superclass.is_some() {
+                self.supertype_error(
+                    format!(
+                        "a class has one superclass, and '{}' would be a second one",
+                        found.name
+                    ),
+                    Some("implement interfaces for the other supertypes".to_string()),
+                    span,
+                );
+                continue;
+            }
+            if !extensible {
+                self.supertype_error(
+                    format!("'{}' is final, so it cannot be extended", found.name),
+                    Some(format!("declare it 'open class {}'", found.name)),
+                    span,
+                );
+                continue;
+            }
+            if supertype.arguments.is_none() {
+                self.supertype_error(
+                    format!(
+                        "'{}' is a class: its constructor is called where it is extended",
+                        found.name
+                    ),
+                    Some(format!("write '{}()'", found.name)),
+                    span,
+                );
+            }
+            superclass = Some(found.clone());
+            resolved.push((found, span));
+        }
+        if let Some(info) = self.classes.get_mut(id) {
+            info.superclass = superclass;
+            info.interfaces = interfaces;
+        }
+        self.store_supertypes(id);
+        resolved
+    }
+
+    /// Writes the supertypes and openness of `id` into its type-table record.
+    fn store_supertypes(&mut self, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        if info.is_interface() {
+            let mut record = self.types.interface(id).cloned().unwrap_or_default();
+            record.supertypes = info.interfaces.clone();
+            self.types.replace_interface(id.clone(), record);
+        } else {
+            let mut record = self.types.class_hierarchy(id).cloned().unwrap_or_default();
+            record.superclass = info.superclass.clone();
+            record.interfaces = info.interfaces.clone();
+            record.is_open = info.is_open;
+            record.is_abstract = info.is_abstract;
+            self.types.set_class_hierarchy(id, record);
+        }
+        self.member_owners.borrow_mut().clear();
+    }
+
+    // --- The records the tables are built from (D10).
+
+    /// The members of the record of `id` that a table may hold: those that are not private,
+    /// by key, each with whether it has a body and whether a subclass may override it.
+    pub(super) fn table_members(info: &ClassInfo) -> Vec<TableMember> {
+        let mut members = Vec::new();
+        for (name, member) in &info.members {
+            if name.contains('#') || member.visibility() == Visibility::Private {
+                continue;
+            }
+            let modifiers = member.modifiers();
+            let is_open = info.is_interface()
+                || modifiers.is_open
+                || modifiers.is_abstract
+                || (modifiers.is_override && !modifiers.is_final && info.is_extensible());
+            for key in table_keys(name, member) {
+                members.push(TableMember {
+                    key,
+                    has_body: modifiers.has_body,
+                    is_open,
+                    is_override: modifiers.is_override,
+                });
+            }
+        }
+        members.sort_by(|a, b| a.key.cmp(&b.key));
+        members
+    }
+
+    /// Gives each override of the class or interface `class` that writes no visibility the
+    /// visibility of what it overrides, as Kotlin does: a `protected` member stays protected
+    /// below.
+    pub(super) fn inherit_override_visibilities(&mut self, class: &ClassDecl, id: &NominalId) {
+        let mut unwritten: Vec<String> = Vec::new();
+        for member in &class.members {
+            match member {
+                ClassMember::Function(function)
+                    if function.modifiers.is_override && !function.visibility_written =>
+                {
+                    unwritten.push(function_key(&function.function.name));
+                }
+                ClassMember::Property(property)
+                    if property.modifiers.is_override && property.visibility.is_none() =>
+                {
+                    unwritten.push(property.name.clone());
+                }
+                _ => {}
+            }
+        }
+        for parameter in class
+            .constructor
+            .iter()
+            .flat_map(|constructor| &constructor.params)
+        {
+            if let Some(modifier) = parameter.property {
+                if parameter.modifiers.is_override && modifier.visibility.is_none() {
+                    unwritten.push(parameter.param.name.clone());
+                }
+            }
+        }
+        for key in unwritten {
+            let Some((_, overridden)) = self.overridden(id, &key) else {
+                continue;
+            };
+            let visibility = overridden.visibility();
+            if let Some(member) = self
+                .classes
+                .get_mut(id)
+                .and_then(|info| info.members.get_mut(&key))
+            {
+                match member {
+                    Member::Function(function) => {
+                        function.visibility = visibility;
+                        function.extension.symbol.set_visibility(visibility);
+                    }
+                    Member::Property(property) => {
+                        property.visibility = visibility;
+                        property.setter_visibility = visibility;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records the members of the class or interface `id` in its type-table record.
+    pub(super) fn record_hierarchy(&mut self, id: &NominalId) {
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        let members = Self::table_members(info);
+        if info.is_interface() {
+            let mut record: InterfaceDef = self.types.interface(id).cloned().unwrap_or_default();
+            record.members = members;
+            record.supertypes = info.interfaces.clone();
+            self.types.replace_interface(id.clone(), record);
+        } else {
+            let mut record: ClassHierarchy =
+                self.types.class_hierarchy(id).cloned().unwrap_or_default();
+            record.members = members;
+            record.superclass = info.superclass.clone();
+            record.interfaces = info.interfaces.clone();
+            record.is_open = info.is_open;
+            record.is_abstract = info.is_abstract;
+            self.types.set_class_hierarchy(id, record);
+        }
+        self.member_owners.borrow_mut().clear();
+    }
+
+    // --- Abstract members (D5).
+
+    /// Reports `E4047` for each concrete class of the file that leaves a member it inherits
+    /// abstract, or inherits two bodies of one member and overrides neither.
+    pub(super) fn check_implementations(&mut self, file: &SourceFile) {
+        for class in declared_types(file) {
+            let id = self.class_id_of(class);
+            let Some(info) = self.classes.get(&id) else {
+                continue;
+            };
+            if !info.own || info.is_interface() || info.is_abstract {
+                continue;
+            }
+            self.check_implemented(&id, &class.name, class.name_span);
+        }
+    }
+
+    /// Reports `E4047` at `span` when the class `id`, named `name`, has a member without an
+    /// implementation or with two.
+    pub(super) fn check_implemented(&mut self, id: &NominalId, name: &str, span: Span) {
+        let mut keys: Vec<String> = self
+            .types
+            .class_table(id)
+            .into_iter()
+            .map(|position| position.key)
+            .collect();
+        for interface in self.types.implemented_interfaces(id) {
+            for key in self.types.interface_table(&interface) {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        let mut missing = Vec::new();
+        for key in keys {
+            match self.types.implementation(id, &key) {
+                Implementation::Abstract => {
+                    let declaring = self
+                        .declaring_types(id, &key)
+                        .first()
+                        .map_or_else(String::new, |owner| owner.name.clone());
+                    missing.push(format!("'{}' of '{}'", member_name(&key), declaring));
+                }
+                Implementation::Ambiguous(owners) => {
+                    let owners: Vec<String> = owners
+                        .iter()
+                        .map(|owner| format!("'{}' of '{}'", member_name(&key), owner.name))
+                        .collect();
+                    missing.push(format!("one of {}", owners.join(" and ")));
+                }
+                Implementation::Declared(_) | Implementation::Any => {}
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        self.errors.push(TypeError::AbstractMemberNotImplemented {
+            message: format!("'{}' does not implement {}", name, missing.join(", ")),
+            help: Some(
+                "override each of them in the class, or declare the class 'abstract'".to_string(),
+            ),
+            span,
+        });
+    }
+
+    /// The types in the hierarchy of `id` that declare the member keyed `key`: its superclass
+    /// chain, nearest first, then its interfaces.
+    fn declaring_types(&self, id: &NominalId, key: &str) -> Vec<NominalId> {
+        let declares = |owner: &NominalId| {
+            self.classes.get(owner).is_some_and(|info| {
+                info.members.iter().any(|(name, member)| {
+                    member.visibility() != Visibility::Private
+                        && table_keys(name, member).iter().any(|known| known == key)
+                })
+            })
+        };
+        let mut found: Vec<NominalId> = self
+            .types
+            .superclass_chain(id)
+            .into_iter()
+            .filter(|owner| declares(owner))
+            .collect();
+        found.extend(
+            self.types
+                .implemented_interfaces(id)
+                .into_iter()
+                .filter(|owner| declares(owner)),
+        );
+        found
+    }
+
+    // --- Lookup (D6).
+
+    /// The supertype of `id` that declares a member `name` visible here, nearest first: the
+    /// superclass chain, then the interfaces. `None` when `id` itself has one, or nothing has.
+    /// Memoized per type and name.
+    pub(super) fn inherited_owner(&self, id: &NominalId, name: &str) -> Option<NominalId> {
+        let key = (id.clone(), name.to_string());
+        if let Some(found) = self.member_owners.borrow().get(&key) {
+            return found.clone();
+        }
+        let found = self.find_inherited_owner(id, name);
+        self.member_owners.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    fn find_inherited_owner(&self, id: &NominalId, name: &str) -> Option<NominalId> {
+        if self.class_member(id, name).is_some() {
+            return None;
+        }
+        let has = |owner: &NominalId| self.class_member(owner, name).is_some();
+        let chain = self.types.superclass_chain(id);
+        if let Some(owner) = chain.iter().skip(1).find(|owner| has(owner)) {
+            return Some(owner.clone());
+        }
+        // The interfaces, those listed nearest first.
+        let mut pending: std::collections::VecDeque<NominalId> = chain
+            .iter()
+            .filter_map(|class| self.classes.get(class))
+            .flat_map(|info| info.interfaces.iter().cloned())
+            .collect();
+        if self.classes.get(id).is_some_and(ClassInfo::is_interface) {
+            pending.extend(self.classes[id].interfaces.iter().cloned());
+        }
+        let mut seen = std::collections::HashSet::new();
+        while let Some(interface) = pending.pop_front() {
+            if !seen.insert(interface.clone()) {
+                continue;
+            }
+            if has(&interface) {
+                return Some(interface);
+            }
+            if let Some(info) = self.classes.get(&interface) {
+                pending.extend(info.interfaces.iter().cloned());
+            }
+        }
+        None
+    }
+
+    /// Whether the class or interface `id` has a member `name` visible here, its own or
+    /// inherited.
+    pub(super) fn has_object_member(&self, id: &NominalId, name: &str) -> bool {
+        self.class_member(id, name).is_some() || self.inherited_owner(id, name).is_some()
+    }
+
+    /// Whether a `protected` member of `id` is visible where the checker is: in the body of
+    /// `id` or of one of its subclasses, lambdas and nested classes included (D5).
+    pub(super) fn protected_visible(&self, id: &NominalId) -> bool {
+        self.class_scope
+            .iter()
+            .any(|scope| self.types.is_nominal_subtype(scope, id))
+    }
+
+    /// When the member `name` of the object `receiver` (a class or interface value, its
+    /// nullable, or behind references) is one its type inherits, the receiver as a value of
+    /// the supertype that declares it (D6): consumed, and upcast. `None` for a member of the
+    /// type itself, and for any other receiver.
+    pub(super) fn receiver_for_inherited(
+        &mut self,
+        receiver: prism_typed_tree::ExpressionId,
+        name: &str,
+    ) -> Option<prism_typed_tree::ExpressionId> {
+        let ty = self.ty(receiver);
+        let (id, nullable) = match super::ownership::peel_indirection(&ty) {
+            Type::Class { id, .. } | Type::Interface { id, .. } => (id.clone(), false),
+            Type::Nullable(inner) => match inner.as_ref() {
+                Type::Class { id, .. } | Type::Interface { id, .. } => (id.clone(), true),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let owner = self.inherited_owner(&id, name)?;
+        let object = self.peel_indirection_nodes(receiver);
+        let object = self.consume(object);
+        let target = self.object_type(&owner);
+        let target = if nullable { target.nullable() } else { target };
+        Some(self.coerce_to(object, &target))
+    }
+
+    /// `this`, as a value of the supertype `target`, for a `super` call or read.
+    pub(super) fn super_receiver(
+        &mut self,
+        target: &NominalId,
+        span: Span,
+    ) -> Option<prism_typed_tree::ExpressionId> {
+        let symbol = self.env.lookup(super::THIS)?.clone();
+        let this = self.symbol_node(&symbol, super::THIS, span);
+        let object = self.peel_indirection_nodes(this);
+        let object = self.consume(object);
+        let target = self.object_type(target);
+        Some(self.coerce_to(object, &target))
+    }
+
+    /// `super` or `super<T>` before a property: `this` as the superclass, or as `T`, or as the
+    /// one interface the class lists when it has no superclass. A node of
+    /// [`TypeChecker::super_receivers`], whose members never dispatch.
+    pub(super) fn infer_super_value(
+        &mut self,
+        qualifier: Option<&(String, Span)>,
+        span: Span,
+    ) -> prism_typed_tree::ExpressionId {
+        let Some(class) = self.super_class(span) else {
+            return self.error_node(Vec::new(), span);
+        };
+        let info = self.classes.get(&class).cloned();
+        let direct: Vec<NominalId> = info
+            .iter()
+            .flat_map(|info| info.superclass.iter().chain(info.interfaces.iter()))
+            .cloned()
+            .collect();
+        let owner = match qualifier {
+            Some((written, written_span)) => {
+                match direct.iter().find(|owner| owner.name == *written) {
+                    Some(owner) => owner.clone(),
+                    None => {
+                        self.override_error(
+                            format!(
+                                "'super<{}>' names no supertype that '{}' lists",
+                                written, class.name
+                            ),
+                            None,
+                            *written_span,
+                        );
+                        return self.error_node(Vec::new(), span);
+                    }
+                }
+            }
+            None => match (
+                info.as_ref().and_then(|info| info.superclass.clone()),
+                direct.as_slice(),
+            ) {
+                (Some(superclass), _) => superclass,
+                (None, [only]) => only.clone(),
+                _ => {
+                    self.override_error(
+                        format!(
+                            "'super' in '{}' names no one supertype: write 'super<T>.name'",
+                            class.name
+                        ),
+                        None,
+                        span,
+                    );
+                    return self.error_node(Vec::new(), span);
+                }
+            },
+        };
+        match self.super_receiver(&owner, span) {
+            Some(receiver) => {
+                self.builder.super_receivers.insert(receiver);
+                receiver
+            }
+            None => self.error_node(Vec::new(), span),
+        }
+    }
+
+    /// The class whose body encloses the checker, for `super`: reports `E4046` outside one.
+    pub(super) fn super_class(&mut self, span: Span) -> Option<NominalId> {
+        let class = self.class_scope.last().cloned();
+        if class.is_none() {
+            self.override_error(
+                "'super' names what a class inherits: it is written in a class's body".to_string(),
+                None,
+                span,
+            );
+        }
+        class
+    }
+
+    // --- Overriding (D5).
+
+    /// The member keyed `key` that the class or interface `id` would override: the nearest
+    /// declaration in its supertypes, with its owner, or one of `Any`'s.
+    fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
+        let info = self.classes.get(id)?;
+        let mut candidates: Vec<NominalId> = Vec::new();
+        if let Some(superclass) = &info.superclass {
+            candidates.extend(self.types.superclass_chain(superclass));
+        }
+        let mut interfaces: Vec<NominalId> = info.interfaces.clone();
+        for class in &candidates {
+            if let Some(class_info) = self.classes.get(class) {
+                interfaces.extend(class_info.interfaces.iter().cloned());
+            }
+        }
+        let mut all = Vec::new();
+        for interface in interfaces {
+            if !all.contains(&interface) {
+                all.push(interface.clone());
+            }
+            for inherited in self.types.implemented_interfaces(&interface) {
+                if !all.contains(&inherited) {
+                    all.push(inherited);
+                }
+            }
+        }
+        candidates.extend(all);
+        candidates.into_iter().find_map(|owner| {
+            let owner_info = self.classes.get(&owner)?;
+            owner_info.members.iter().find_map(|(name, member)| {
+                (member.visibility() != Visibility::Private
+                    && table_keys(name, member).iter().any(|known| known == key))
+                .then(|| (owner.clone(), member.clone()))
+            })
+        })
+    }
+
+    /// Whether the member `member` of `owner` may be overridden: open, abstract, an open
+    /// override, or a member of an interface.
+    fn is_overridable(&self, owner: &NominalId, member: &Member) -> bool {
+        let Some(info) = self.classes.get(owner) else {
+            return false;
+        };
+        let modifiers = member.modifiers();
+        info.is_interface()
+            || modifiers.is_open
+            || modifiers.is_abstract
+            || (modifiers.is_override && !modifiers.is_final && info.is_extensible())
+    }
+
+    /// Checks every member the class or interface `class` declares against what it
+    /// overrides, reporting `E4046`.
+    pub(super) fn check_overrides(&mut self, class: &ClassDecl, id: &NominalId) {
+        let Some(info) = self.classes.get(id).cloned() else {
+            return;
+        };
+        let interface = info.is_interface();
+        let declared: Vec<(String, Span, prism_ast::Modifiers, bool)> = class
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                ClassMember::Function(function) => Some((
+                    function_key(&function.function.name),
+                    function.function.span,
+                    function.modifiers,
+                    function.function.body.is_some(),
+                )),
+                ClassMember::Property(property) => Some((
+                    property.name.clone(),
+                    property.name_span,
+                    property.modifiers,
+                    if interface {
+                        property.getter.is_some()
+                    } else {
+                        !property.modifiers.is_abstract
+                    },
+                )),
+                _ => None,
+            })
+            .chain(
+                class
+                    .constructor
+                    .iter()
+                    .flat_map(|constructor| &constructor.params)
+                    .filter(|parameter| parameter.property.is_some())
+                    .map(|parameter| {
+                        (
+                            parameter.param.name.clone(),
+                            parameter.span,
+                            parameter.modifiers,
+                            true,
+                        )
+                    }),
+            )
+            .collect();
+        for (key, span, modifiers, has_body) in declared {
+            // Only the declaration the class's table keeps: a duplicate was reported.
+            let Some(member) = info.members.get(&key).cloned() else {
+                continue;
+            };
+            let name = member_name(&key).to_string();
+            if modifiers.is_abstract && has_body {
+                self.override_error(
+                    format!("the abstract member '{}' has a body", name),
+                    Some("remove 'abstract', or the body".to_string()),
+                    span,
+                );
+            }
+            if !has_body
+                && !interface
+                && !modifiers.is_abstract
+                && matches!(member, Member::Function(_))
+            {
+                self.override_error(
+                    format!(
+                        "the member function '{}' has no body: only an abstract member has none",
+                        name
+                    ),
+                    Some(format!(
+                        "give it a body, or declare it 'abstract fun {}'",
+                        name
+                    )),
+                    span,
+                );
+            }
+            if modifiers.is_abstract && !interface && !info.is_abstract {
+                self.override_error(
+                    format!(
+                        "'{}' is abstract, and the class '{}' is not: only an abstract class or an interface has abstract members",
+                        name, class.name
+                    ),
+                    Some(format!("declare it 'abstract class {}'", class.name)),
+                    span,
+                );
+            }
+            if member.visibility() == Visibility::Private
+                && (modifiers.is_open || modifiers.is_abstract)
+            {
+                self.override_error(
+                    format!("the private member '{}' cannot be open or abstract: nothing outside the class sees it", name),
+                    None,
+                    span,
+                );
+            }
+            if interface && member.visibility() == Visibility::Protected {
+                self.invalid_interface_member(
+                    format!("the member '{}' of an interface cannot be protected", name),
+                    span,
+                );
+            }
+            if interface && member.visibility() == Visibility::Private && !has_body {
+                self.invalid_interface_member(
+                    format!("the private member '{}' of an interface needs a body", name),
+                    span,
+                );
+            }
+            let any_member = ANY_MEMBER_NAMES.iter().find(|(any, parameters)| {
+                key == function_key(any)
+                    && matches!(&member, Member::Function(function)
+                        if matches!(function.extension.symbol.ty(),
+                            Type::Fn { params, .. } if params.len() == *parameters))
+            });
+            let overridden = self.overridden(id, &key);
+            match (modifiers.is_override, overridden, any_member) {
+                (false, None, Some(_)) => self.override_error(
+                    format!("'{}' hides a member of 'Any'", name),
+                    Some(format!("mark it 'override fun {}'", name)),
+                    span,
+                ),
+                (false, Some((owner, _)), _) => self.override_error(
+                    format!("'{}' hides the member '{}' of '{}'", name, name, owner.name),
+                    Some(format!(
+                        "mark it 'override {} {}'",
+                        if matches!(member, Member::Function(_)) {
+                            "fun"
+                        } else {
+                            "val"
+                        },
+                        name
+                    )),
+                    span,
+                ),
+                (true, None, None) => self.override_error(
+                    format!(
+                        "'{}' overrides nothing: no supertype of '{}' declares it",
+                        name, class.name
+                    ),
+                    Some(
+                        "remove 'override', or check the member's name and parameters".to_string(),
+                    ),
+                    span,
+                ),
+                (true, None, Some(_)) => {
+                    self.check_any_override(&member, &key, span);
+                }
+                (true, Some((owner, overridden)), _) => {
+                    self.check_override_of(&member, &owner, &overridden, &name, span);
+                }
+                (false, None, None) => {}
+            }
+        }
+    }
+
+    fn invalid_interface_member(&mut self, message: String, span: Span) {
+        self.errors.push(TypeError::InvalidClassDeclaration {
+            message,
+            help: None,
+            span,
+        });
+    }
+
+    /// Checks an override of one of `Any`'s members: its signature is the member's.
+    fn check_any_override(&mut self, member: &Member, key: &str, span: Span) {
+        let Member::Function(function) = member else {
+            return;
+        };
+        let (expected_parameters, expected_result) = match key {
+            "equals()" => (vec![Type::Any.nullable()], Type::Bool),
+            "hashCode()" => (Vec::new(), Type::Int),
+            _ => (Vec::new(), Type::String),
+        };
+        let Type::Fn { params, ret, .. } = function.extension.symbol.ty() else {
+            return;
+        };
+        if params != expected_parameters
+            || !(*ret == Type::Error || ret.is_assignable_in(&expected_result, &self.types))
+        {
+            let shown: Vec<String> = expected_parameters
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            self.override_error(
+                format!(
+                    "'{}' overrides the member of 'Any' declared '{}({}): {}'",
+                    member_name(key),
+                    member_name(key),
+                    shown.join(", "),
+                    expected_result
+                ),
+                None,
+                span,
+            );
+        }
+    }
+
+    /// Checks the override `member` of the member `overridden` of `owner` (D5).
+    fn check_override_of(
+        &mut self,
+        member: &Member,
+        owner: &NominalId,
+        overridden: &Member,
+        name: &str,
+        span: Span,
+    ) {
+        if !self.is_overridable(owner, overridden) {
+            self.override_error(
+                format!(
+                    "'{}' of '{}' is final, so it cannot be overridden",
+                    name, owner.name
+                ),
+                Some(format!("declare it 'open' in '{}'", owner.name)),
+                span,
+            );
+            return;
+        }
+        if rank(member.visibility()) < rank(overridden.visibility()) {
+            self.override_error(
+                format!(
+                    "'{}' is {}, which is narrower than the {} member it overrides in '{}'",
+                    name,
+                    member.visibility(),
+                    overridden.visibility(),
+                    owner.name
+                ),
+                Some(format!("make it {}", overridden.visibility())),
+                span,
+            );
+        }
+        match (member, overridden) {
+            (Member::Function(function), Member::Function(base)) => {
+                let (
+                    Type::Fn { params, ret, .. },
+                    Type::Fn {
+                        params: base_params,
+                        ret: base_ret,
+                        ..
+                    },
+                ) = (function.extension.symbol.ty(), base.extension.symbol.ty())
+                else {
+                    return;
+                };
+                if params != base_params {
+                    let shown = |types: &[Type]| {
+                        types
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    self.override_error(
+                        format!(
+                            "'{}' takes ({}), and the member it overrides in '{}' takes ({})",
+                            name,
+                            shown(&params),
+                            owner.name,
+                            shown(&base_params)
+                        ),
+                        None,
+                        span,
+                    );
+                }
+                self.check_override_result(&ret, &base_ret, name, owner, span);
+            }
+            (Member::Property(property), Member::Property(base)) => {
+                if base.is_var && !property.is_var {
+                    self.override_error(
+                        format!(
+                            "a 'val' cannot override a 'var': '{}' of '{}' is assigned through it",
+                            name, owner.name
+                        ),
+                        Some(format!("declare it 'override var {}'", name)),
+                        span,
+                    );
+                }
+                if let (Some(ty), Some(base_ty)) = (&property.ty, &base.ty) {
+                    if base.is_var {
+                        if ty != base_ty {
+                            self.override_error(
+                                format!(
+                                    "the 'var' '{}' has the type '{}', and the one it overrides in '{}' has '{}'",
+                                    name, ty, owner.name, base_ty
+                                ),
+                                None,
+                                span,
+                            );
+                        }
+                    } else {
+                        let (ty, base_ty) = (ty.clone(), base_ty.clone());
+                        self.check_override_result(&ty, &base_ty, name, owner, span);
+                    }
+                }
+            }
+            _ => self.override_error(
+                format!(
+                    "'{}' overrides a {} with a {}",
+                    name,
+                    if matches!(overridden, Member::Function(_)) {
+                        "function"
+                    } else {
+                        "property"
+                    },
+                    if matches!(member, Member::Function(_)) {
+                        "function"
+                    } else {
+                        "property"
+                    }
+                ),
+                None,
+                span,
+            ),
+        }
+    }
+
+    /// Checks that an override's result `found` is the overridden member's `expected` or a
+    /// type with the same form that is assignable to it: a class or interface for a class or
+    /// interface. A covariant result of another form waits for conventions (D11).
+    fn check_override_result(
+        &mut self,
+        found: &Type,
+        expected: &Type,
+        name: &str,
+        owner: &NominalId,
+        span: Span,
+    ) {
+        if found == expected || *found == Type::Error || *expected == Type::Error {
+            return;
+        }
+        let payload = |ty: &Type| match ty {
+            Type::Nullable(inner) => inner.as_ref().clone(),
+            other => other.clone(),
+        };
+        let same_form = (payload(found).is_object_type()
+            && (payload(expected).is_object_type() || payload(expected) == Type::Any))
+            || matches!(found, Type::Nothing);
+        if !found.is_assignable_in(expected, &self.types) || !same_form {
+            self.override_error(
+                format!(
+                    "'{}' returns '{}', which is not a '{}' as the member it overrides in '{}' returns",
+                    name, found, expected, owner.name
+                ),
+                Some(format!("return a '{}'", expected)),
+                span,
+            );
+        }
+    }
+
+    // --- `super` (D5).
+
+    /// The supertype a `super` or `super<T>` in the body of the class `id` names for the
+    /// member `name`: the superclass or the one interface that implements it, or `T`. Reports
+    /// `E4046` for a `super<T>` that names no direct supertype, an ambiguous `super`, and a
+    /// member left abstract there.
+    pub(super) fn super_target(
+        &mut self,
+        id: &NominalId,
+        qualifier: Option<&(String, Span)>,
+        name: &str,
+        span: Span,
+    ) -> Option<NominalId> {
+        let info = self.classes.get(id)?.clone();
+        let direct: Vec<NominalId> = info
+            .superclass
+            .iter()
+            .cloned()
+            .chain(info.interfaces.iter().cloned())
+            .collect();
+        let implemented = |checker: &Self, owner: &NominalId| -> Option<bool> {
+            if !checker.has_object_member(owner, name)
+                && !ANY_MEMBERS.contains(&function_key(name).as_str())
+            {
+                return None;
+            }
+            // The key the member has: a function's, else a property's.
+            let function = function_key(name);
+            let declared = |key: &str| !checker.declaring_types(owner, key).is_empty();
+            let key = if declared(&function) || ANY_MEMBERS.contains(&function.as_str()) {
+                function
+            } else {
+                name.to_string()
+            };
+            Some(matches!(
+                checker.types.implementation(owner, &key),
+                Implementation::Declared(_) | Implementation::Any
+            ))
+        };
+        let target = match qualifier {
+            Some((written, written_span)) => {
+                let found = direct.iter().find(|owner| owner.name == *written).cloned();
+                match found {
+                    Some(owner) => owner,
+                    None => {
+                        self.override_error(
+                            format!(
+                                "'super<{}>' names no supertype that '{}' lists",
+                                written, id.name
+                            ),
+                            Some(format!(
+                                "name one of {}",
+                                direct
+                                    .iter()
+                                    .map(|owner| format!("'{}'", owner.name))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )),
+                            *written_span,
+                        );
+                        return None;
+                    }
+                }
+            }
+            None => {
+                let mut candidates: Vec<NominalId> = Vec::new();
+                for owner in &direct {
+                    let is_class = self
+                        .classes
+                        .get(owner)
+                        .is_some_and(|owner_info| !owner_info.is_interface());
+                    match implemented(self, owner) {
+                        Some(true) => candidates.push(owner.clone()),
+                        Some(false) if is_class => candidates.push(owner.clone()),
+                        _ => {}
+                    }
+                }
+                // `Any`'s members, through a class without a superclass.
+                if candidates.is_empty() && ANY_MEMBERS.contains(&function_key(name).as_str()) {
+                    return None;
+                }
+                match candidates.len() {
+                    0 => direct.first().cloned()?,
+                    1 => candidates.remove(0),
+                    _ => {
+                        self.override_error(
+                            format!(
+                                "'super.{}' is ambiguous: {} each implement it",
+                                name,
+                                candidates
+                                    .iter()
+                                    .map(|owner| format!("'{}'", owner.name))
+                                    .collect::<Vec<_>>()
+                                    .join(" and ")
+                            ),
+                            Some(format!(
+                                "name the one to call: {}",
+                                candidates
+                                    .iter()
+                                    .map(|owner| format!("'super<{}>.{}'", owner.name, name))
+                                    .collect::<Vec<_>>()
+                                    .join(" or ")
+                            )),
+                            span,
+                        );
+                        return None;
+                    }
+                }
+            }
+        };
+        if implemented(self, &target) == Some(false) {
+            self.override_error(
+                format!(
+                    "'super.{}' calls an abstract member: '{}' of '{}' has no body",
+                    name, name, target.name
+                ),
+                None,
+                span,
+            );
+            return None;
+        }
+        Some(target)
+    }
+}

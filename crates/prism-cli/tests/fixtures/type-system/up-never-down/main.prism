@@ -1,0 +1,18 @@
+// expect: E4005
+interface Named
+
+open class Shape : Named
+
+class Circle : Shape()
+
+class Square : Shape()
+
+fun a(c: Circle): Shape = c
+
+fun b(c: Circle?): Named? = c
+
+fun d(c: Circle): Any = c
+
+fun e(s: Shape): Circle = s
+
+fun f(n: Named): Shape = n

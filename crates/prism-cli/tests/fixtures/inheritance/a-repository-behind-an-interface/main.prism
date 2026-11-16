@@ -1,0 +1,25 @@
+// expect: ok
+import /prism/core
+
+interface PostsRepository {
+    fun loadPosts(): Int
+}
+
+class FakePostsRepository : PostsRepository {
+    private var requests: Int = 0
+
+    override fun loadPosts(): Int {
+        requests += 1
+        return requests * 30
+    }
+}
+
+class FeedViewModel(private val repository: PostsRepository) {
+    fun refresh(): Int = repository.loadPosts()
+}
+
+fun main() {
+    val vm = FeedViewModel(FakePostsRepository())
+    println(vm.refresh())
+    println(vm.refresh())
+}

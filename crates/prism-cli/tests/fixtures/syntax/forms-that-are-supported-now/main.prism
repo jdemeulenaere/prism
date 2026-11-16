@@ -1,4 +1,4 @@
-// expect: E4044
+// expect: ok
 open class ViewModel
 class Vm : ViewModel()
 open class A

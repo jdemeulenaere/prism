@@ -1,0 +1,27 @@
+// expect: ok
+import /prism/core
+
+interface Named {
+    val name: Int
+}
+
+open class Base {
+    open val level: Int = 1
+}
+
+class A(override val name: Int) : Named, Base()
+
+class B : Named, Base() {
+    override val name: Int get() = 20
+    override val level: Int = 5
+    fun below(): Int = super.level
+}
+
+fun show(n: Named, b: Base): Int = n.name + b.level
+
+fun main() {
+    val b = B()
+    println(show(A(7), A(7)))
+    println(show(b, b))
+    println(b.below())
+}

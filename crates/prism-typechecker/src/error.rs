@@ -123,6 +123,36 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// E4045: A supertype list that breaks a rule of D4 of `interfaces-and-inheritance`: a
+    /// final class extended, a second class, a class without its constructor's arguments or an
+    /// interface with some, a repeated supertype, a cycle, a supertype less visible than the
+    /// declaration, an argument of the superclass's constructor that reads the object.
+    InvalidSupertype {
+        message: String,
+        help: Option<String>,
+        span: Span,
+    },
+
+    /// E4046: An override or a modifier that breaks a rule of D5 of
+    /// `interfaces-and-inheritance`: a member that hides an inherited one without `override`,
+    /// an `override` of nothing or of a final member, a mismatched signature, a narrower
+    /// visibility, `abstract` with a body or outside an abstract class, a `super` call that
+    /// names no implementation.
+    InvalidOverride {
+        message: String,
+        help: Option<String>,
+        span: Span,
+    },
+
+    /// E4047: A concrete class or object without an implementation of a member it inherits, or
+    /// with two inherited ones; a construction of an abstract class or an interface (D5 of
+    /// `interfaces-and-inheritance`).
+    AbstractMemberNotImplemented {
+        message: String,
+        help: Option<String>,
+        span: Span,
+    },
+
     /// E4001: An annotation whose name is neither `Composable`, one the compiler ignores nor
     /// one of the library's (D8 of `kotlin-spellings`).
     UnresolvedAnnotation { name: String, span: Span },
@@ -838,6 +868,9 @@ impl TypeError {
             TypeError::InvalidTypeTest { .. } => "E4039",
             TypeError::SmartCastImpossible { .. } => "E4040",
             TypeError::InvalidClassDeclaration { .. } => "E4044",
+            TypeError::InvalidSupertype { .. } => "E4045",
+            TypeError::InvalidOverride { .. } => "E4046",
+            TypeError::AbstractMemberNotImplemented { .. } => "E4047",
             TypeError::PropertyNotInitialized { .. } => "E4042",
             TypeError::TypeNotWritten { .. } => "E4043",
             TypeError::IncrementMismatch { .. } => "E4002",
@@ -911,7 +944,10 @@ impl TypeError {
             TypeError::NotAConstant { span, .. } => *span,
             TypeError::InvalidTypeTest { span, .. } => *span,
             TypeError::SmartCastImpossible { span, .. } => *span,
-            TypeError::InvalidClassDeclaration { span, .. } => *span,
+            TypeError::InvalidClassDeclaration { span, .. }
+            | TypeError::InvalidSupertype { span, .. }
+            | TypeError::InvalidOverride { span, .. }
+            | TypeError::AbstractMemberNotImplemented { span, .. } => *span,
             TypeError::PropertyNotInitialized { span, .. } => *span,
             TypeError::HiddenMember { span, .. } => *span,
             TypeError::TypeNotWritten { span, .. } => *span,
@@ -988,7 +1024,10 @@ impl TypeError {
                 format!("unresolved annotation '@{}'", name)
             }
             TypeError::NotAConstant { message, .. } => message.clone(),
-            TypeError::InvalidClassDeclaration { message, .. } => message.clone(),
+            TypeError::InvalidClassDeclaration { message, .. }
+            | TypeError::InvalidSupertype { message, .. }
+            | TypeError::InvalidOverride { message, .. }
+            | TypeError::AbstractMemberNotImplemented { message, .. } => message.clone(),
             TypeError::PropertyNotInitialized {
                 property,
                 class,
@@ -1025,6 +1064,9 @@ impl TypeError {
                 };
                 let where_visible = match visibility {
                     Visibility::Private => "it is visible in the body of the class only",
+                    Visibility::Protected => {
+                        "it is visible in the bodies of the class and of its subclasses only"
+                    }
                     Visibility::Package => "it is visible in the class's package only",
                     _ => "it is visible in the class's own workspace or library only",
                 };

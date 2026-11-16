@@ -1,0 +1,27 @@
+// expect: ok
+import /prism/core
+import /prism/collections/list_of
+
+open class Animal {
+    open fun sound(): Int = 0
+    fun twice(): Int = sound() * 2
+}
+
+open class Dog : Animal() {
+    override fun sound(): Int = 5
+}
+
+class Puppy : Dog()
+
+class Cat : Animal() {
+    override fun sound(): Int = 7
+}
+
+fun main() {
+    val all = listOf<Animal>(Animal(), Dog(), Puppy(), Cat())
+    var sum = 0
+    for (a in all) {
+        sum = sum * 10 + a.twice() / 2
+    }
+    println(sum)
+}

@@ -1,0 +1,21 @@
+// expect: ok
+import /prism/core
+
+open class Base {
+    var count: Int = 0
+    fun bump() {
+        count += 1
+    }
+}
+
+class Sub : Base() {
+    fun twice(): Int {
+        bump()
+        bump()
+        return count
+    }
+}
+
+fun main() {
+    println(Sub().twice())
+}

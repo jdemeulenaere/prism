@@ -1,0 +1,22 @@
+// expect: ok
+import /prism/core
+import /prism/collections/list_of
+
+interface Listener {
+    fun fire(): Int
+}
+
+class Once(val n: Int) : Listener {
+    override fun fire(): Int = n
+}
+
+class Holder(val first: Listener, var current: Listener)
+
+fun call(l: Listener): Int = l.fire()
+
+fun main() {
+    val l: Listener = Once(4)
+    val h = Holder(l, l)
+    val xs = listOf(l, h.current)
+    println(call(l) + call(l) + h.first.fire() + xs[1].fire())
+}

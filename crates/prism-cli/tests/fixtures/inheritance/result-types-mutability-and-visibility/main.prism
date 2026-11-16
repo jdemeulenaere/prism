@@ -1,0 +1,26 @@
+// expect: E4046
+open class Shape
+
+class Circle : Shape()
+
+open class A {
+    open fun make(): Shape = Shape()
+    open var n: Int = 0
+    open fun f(): Int = 1
+}
+
+class B : A() {
+    override fun make(): Circle = Circle()
+}
+
+class C : A() {
+    override fun make(): Int = 1
+}
+
+class D : A() {
+    override val n: Int = 1
+}
+
+class E : A() {
+    private override fun f(): Int = 2
+}

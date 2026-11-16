@@ -1,0 +1,16 @@
+// expect: E4045
+open class A
+
+open class B
+
+interface I
+
+class C : A(), B()
+
+class D : A
+
+class E : I()
+
+interface J : K
+
+interface K : J

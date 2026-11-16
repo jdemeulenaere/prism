@@ -1,0 +1,18 @@
+// expect: E4007
+import /prism/core
+
+open class ViewModel {
+    protected open fun onCleared(): Int = 0
+    fun clear(): Int = onCleared()
+}
+
+class TodoViewModel : ViewModel() {
+    override fun onCleared(): Int = 9
+    fun other(vm: TodoViewModel): Int = vm.onCleared()
+}
+
+fun outside(vm: TodoViewModel): Int = vm.onCleared()
+
+fun main() {
+    println(TodoViewModel().clear())
+}

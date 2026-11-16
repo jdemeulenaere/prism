@@ -9,19 +9,75 @@
 //! A member whose declaration does not give its type (a property with an initializer that is
 //! no literal, a function with an expression body and no return type) is listed by name,
 //! without a type: it takes part in resolving names in other files, which may not use it (D14).
+//!
+//! An interface has the entry of a class (D19 of `interfaces-and-inheritance`), with its kind,
+//! no constructor, and members that say whether they have a body. Every entry records its
+//! supertypes as written and each member's inheritance modifiers, from which another file
+//! builds the class's tables (D10): no position is in an entry, and none is resolved at link.
 
 use crate::abi_type::{AbiType, NameBinder, NominalHeader, NominalKind, PrimKind};
 use crate::hasher::DeterministicHasher;
 use crate::signature::AbiParameter;
 use prism_ast::{
-    ClassDecl, ClassMember, Expr, ExprKind, FunctionBody, Literal, Param, PropertyDecl, Type,
-    Visibility,
+    ClassDecl, ClassKind, ClassMember, Expr, ExprKind, FunctionBody, Literal, Modifiers, Param,
+    PropertyDecl, Type, Visibility,
 };
+
+/// The inheritance modifiers of a member, and whether it has a body (D19 of
+/// `interfaces-and-inheritance`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AbiModifiers {
+    pub is_open: bool,
+    pub is_abstract: bool,
+    pub is_override: bool,
+    pub is_final: bool,
+    /// Whether the declaration gives a body: a function's, or a property's initializer or
+    /// getter. A member without one is abstract.
+    pub has_body: bool,
+}
+
+impl AbiModifiers {
+    fn of(modifiers: &Modifiers, has_body: bool) -> Self {
+        AbiModifiers {
+            is_open: modifiers.is_open,
+            is_abstract: modifiers.is_abstract,
+            is_override: modifiers.is_override,
+            is_final: modifiers.is_final,
+            has_body,
+        }
+    }
+
+    fn bits(&self) -> u8 {
+        u8::from(self.is_open)
+            | u8::from(self.is_abstract) << 1
+            | u8::from(self.is_override) << 2
+            | u8::from(self.is_final) << 3
+            | u8::from(self.has_body) << 4
+    }
+
+    /// The modifiers as written, each followed by a space, for `prism abi`.
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for (set, word) in [
+            (self.is_open, "open "),
+            (self.is_abstract, "abstract "),
+            (self.is_final, "final "),
+            (self.is_override, "override "),
+        ] {
+            if set {
+                text.push_str(word);
+            }
+        }
+        text
+    }
+}
 
 /// A constructor or a member function of a class's entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbiMember {
     pub visibility: Visibility,
+    /// Its inheritance modifiers, and whether it has a body.
+    pub modifiers: AbiModifiers,
     /// The function's name; the class's own name for a constructor.
     pub name: String,
     pub is_compose: bool,
@@ -39,6 +95,8 @@ pub struct AbiMember {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbiProperty {
     pub visibility: Visibility,
+    /// Its inheritance modifiers, and whether it has a value or a getter.
+    pub modifiers: AbiModifiers,
     pub name: String,
     pub is_var: bool,
     /// The type, when the declaration gives it: a written type, or the type of a literal
@@ -72,6 +130,15 @@ impl AbiProperty {
 /// The entry of a class: what other files may know of it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AbiClass {
+    /// A class, or an interface.
+    pub kind: ClassKind,
+    /// `open` or `abstract` before `class`.
+    pub is_open: bool,
+    pub is_abstract: bool,
+    /// The superclass: the supertype written with constructor arguments.
+    pub superclass: Option<AbiType>,
+    /// The other supertypes, in written order: the interfaces.
+    pub interfaces: Vec<AbiType>,
     /// The constructors that are not private, in declaration order.
     pub constructors: Vec<AbiMember>,
     /// The member functions that are not private, sorted by name.
@@ -80,6 +147,19 @@ pub struct AbiClass {
     pub properties: Vec<AbiProperty>,
     /// The qualified names of the nested classes that are not private, sorted.
     pub nested: Vec<String>,
+}
+
+/// The header every reference to the class or interface `class` carries.
+pub fn header_of(class: &ClassDecl) -> NominalHeader {
+    NominalHeader {
+        kind: if class.kind.is_interface() {
+            NominalKind::Interface
+        } else {
+            NominalKind::Class
+        },
+        marker: None,
+        marker_parameters: Vec::new(),
+    }
 }
 
 /// The header every reference to a class carries: a class has no marker.
@@ -196,7 +276,7 @@ fn parameters(params: &[&Param], bind: &NameBinder) -> Vec<AbiParameter> {
         .collect()
 }
 
-fn property(property: &PropertyDecl, bind: &NameBinder) -> AbiProperty {
+fn property(property: &PropertyDecl, interface: bool, bind: &NameBinder) -> AbiProperty {
     let visibility = property.visibility.unwrap_or(Visibility::Public);
     let ty = match (&property.ty, &property.initializer) {
         (Some(ty), _) => Some(AbiType::from_ast(ty, &[], bind)),
@@ -215,6 +295,15 @@ fn property(property: &PropertyDecl, bind: &NameBinder) -> AbiProperty {
             .getter
             .as_ref()
             .is_some_and(|getter| getter.is_compose),
+        // An interface's property without a getter, and an abstract one, has no body.
+        modifiers: AbiModifiers::of(
+            &property.modifiers,
+            if interface {
+                property.getter.is_some()
+            } else {
+                !property.modifiers.is_abstract
+            },
+        ),
     }
 }
 
@@ -244,13 +333,26 @@ impl AbiClass {
 
         let mut constructors = Vec::new();
         let mut properties = Vec::new();
+        let mut superclass = None;
+        let mut interfaces = Vec::new();
+        for supertype in &class.supertypes {
+            let ty = lower(&supertype.ty);
+            if supertype.arguments.is_some() && superclass.is_none() {
+                superclass = Some(ty);
+            } else {
+                interfaces.push(ty);
+            }
+        }
         match &class.constructor {
+            // An interface has no constructor.
+            _ if class.kind.is_interface() => {}
             Some(constructor) => {
                 let visibility = public(constructor.visibility);
                 if visibility != Visibility::Private {
                     let params: Vec<&Param> = constructor.params.iter().map(|p| &p.param).collect();
                     constructors.push(AbiMember {
                         visibility,
+                        modifiers: AbiModifiers::default(),
                         name: class.name.clone(),
                         is_compose: false,
                         is_operator: false,
@@ -268,6 +370,7 @@ impl AbiClass {
                     }
                     properties.push(AbiProperty {
                         visibility,
+                        modifiers: AbiModifiers::of(&parameter.modifiers, true),
                         name: parameter.param.name.clone(),
                         is_var: modifier.is_var,
                         ty: Some(lower(&parameter.param.ty)),
@@ -283,6 +386,7 @@ impl AbiClass {
             None if class.secondary_constructors().next().is_none() => {
                 constructors.push(AbiMember {
                     visibility: Visibility::Public,
+                    modifiers: AbiModifiers::default(),
                     name: class.name.clone(),
                     is_compose: false,
                     is_operator: false,
@@ -300,6 +404,7 @@ impl AbiClass {
             let params: Vec<&Param> = constructor.params.iter().collect();
             constructors.push(AbiMember {
                 visibility,
+                modifiers: AbiModifiers::default(),
                 name: class.name.clone(),
                 is_compose: false,
                 is_operator: false,
@@ -314,7 +419,7 @@ impl AbiClass {
             match member {
                 ClassMember::Property(declared) => {
                     if public(declared.visibility) != Visibility::Private {
-                        properties.push(property(declared, &scoped));
+                        properties.push(property(declared, class.kind.is_interface(), &scoped));
                     }
                 }
                 ClassMember::Function(member) => {
@@ -330,6 +435,7 @@ impl AbiClass {
                     };
                     functions.push(AbiMember {
                         visibility: function.visibility,
+                        modifiers: AbiModifiers::of(&member.modifiers, function.body.is_some()),
                         name: function.name.clone(),
                         is_compose: function.is_compose,
                         is_operator: function.is_operator,
@@ -349,6 +455,11 @@ impl AbiClass {
         properties.sort_by(|a, b| a.name.cmp(&b.name));
         nested.sort();
         AbiClass {
+            kind: class.kind,
+            is_open: class.modifiers.is_open,
+            is_abstract: class.modifiers.is_abstract,
+            superclass,
+            interfaces,
             constructors,
             functions,
             properties,
@@ -369,7 +480,16 @@ impl AbiClass {
                     .chain(member.return_type.iter())
             })
             .chain(self.properties.iter().filter_map(|p| p.ty.as_ref()))
+            // The supertypes, whose entries another file needs for the class's tables (D19
+            // of `interfaces-and-inheritance`).
+            .chain(self.superclass.iter())
+            .chain(self.interfaces.iter())
             .collect()
+    }
+
+    /// The supertypes, the superclass first.
+    pub fn supertypes(&self) -> impl Iterator<Item = &AbiType> {
+        self.superclass.iter().chain(self.interfaces.iter())
     }
 
     /// Feeds the entry into `hasher`: exactly what an importer may depend on.
@@ -378,6 +498,7 @@ impl AbiClass {
             hasher.write_str(member.visibility.as_str());
             hasher.write_str(&member.name);
             hasher.write_u8(u8::from(member.is_compose) | u8::from(member.is_operator) << 1);
+            hasher.write_u8(member.modifiers.bits());
             hasher.write_u64(member.params.len() as u64);
             for parameter in &member.params {
                 hasher.write_str(&parameter.name);
@@ -406,6 +527,33 @@ impl AbiClass {
             }
         };
         hasher.write_str("class entry");
+        // What a class without a supertype, a modifier or an interface wrote keeps the bytes
+        // it always had: an entry's hierarchy adds them.
+        if self.kind != ClassKind::Class
+            || self.is_open
+            || self.is_abstract
+            || self.superclass.is_some()
+            || !self.interfaces.is_empty()
+        {
+            hasher.write_str("hierarchy");
+            hasher.write_u8(match self.kind {
+                ClassKind::Class => 0,
+                ClassKind::Interface => 1,
+                ClassKind::FunInterface => 2,
+            });
+            hasher.write_u8(u8::from(self.is_open) | u8::from(self.is_abstract) << 1);
+            match &self.superclass {
+                Some(superclass) => {
+                    hasher.write_u8(1);
+                    superclass.hash_into(hasher);
+                }
+                None => hasher.write_u8(0),
+            }
+            hasher.write_u64(self.interfaces.len() as u64);
+            for interface in &self.interfaces {
+                interface.hash_into(hasher);
+            }
+        }
         hasher.write_u64(self.constructors.len() as u64);
         for constructor in &self.constructors {
             member(constructor, hasher);
@@ -424,6 +572,7 @@ impl AbiClass {
                     | u8::from(property.default_setter) << 2
                     | u8::from(property.compose_getter) << 3,
             );
+            hasher.write_u8(property.modifiers.bits());
             hasher.write_str(property.setter_visibility.as_str());
             match &property.ty {
                 Some(ty) => {
@@ -462,7 +611,31 @@ impl AbiClass {
             Visibility::Public => String::new(),
             other => format!("{} ", other),
         };
-        let mut lines = vec![format!("{} class {}", visibility, name)];
+        let word = match self.kind {
+            ClassKind::Class => "class",
+            ClassKind::Interface => "interface",
+            ClassKind::FunInterface => "fun interface",
+        };
+        let modifiers = match (self.is_open, self.is_abstract) {
+            (true, _) => "open ",
+            (_, true) => "abstract ",
+            _ => "",
+        };
+        let supertypes: Vec<String> = self
+            .superclass
+            .iter()
+            .map(|superclass| format!("{}()", superclass))
+            .chain(self.interfaces.iter().map(ToString::to_string))
+            .collect();
+        let supertypes = if supertypes.is_empty() {
+            String::new()
+        } else {
+            format!(" : {}", supertypes.join(", "))
+        };
+        let mut lines = vec![format!(
+            "{} {}{} {}{}",
+            visibility, modifiers, word, name, supertypes
+        )];
         for constructor in &self.constructors {
             lines.push(format!(
                 "  {}constructor{}",
@@ -492,8 +665,9 @@ impl AbiClass {
                 }
             }
             lines.push(format!(
-                "  {}{} {}: {}{}",
+                "  {}{}{} {}: {}{}",
                 shown(property.visibility),
+                property.modifiers.text(),
                 if property.is_var { "var" } else { "val" },
                 property.name,
                 inferred(&property.ty),
@@ -506,8 +680,9 @@ impl AbiClass {
         }
         for function in &self.functions {
             lines.push(format!(
-                "  {}{}{}fun {}{}: {}",
+                "  {}{}{}{}fun {}{}: {}{}",
                 shown(function.visibility),
+                function.modifiers.text(),
                 if function.is_compose {
                     "@Composable "
                 } else {
@@ -520,7 +695,13 @@ impl AbiClass {
                 },
                 function.name,
                 signature(function),
-                inferred(&function.return_type)
+                inferred(&function.return_type),
+                // An interface's member without a body, and an abstract one, is abstract.
+                if !function.modifiers.has_body && !function.modifiers.is_abstract {
+                    " (abstract)"
+                } else {
+                    ""
+                }
             ));
         }
         for nested in &self.nested {

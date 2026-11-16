@@ -1,0 +1,12 @@
+// expect: ok
+open class Shape
+
+class Circle : Shape()
+
+open class A {
+    open fun make(): Shape = Shape()
+}
+
+class B : A() {
+    override fun make(): Circle = Circle()
+}

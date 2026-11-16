@@ -82,7 +82,8 @@ pub(super) fn holds_no_borrow(ty: &Type) -> bool {
         }
         Type::Struct { arguments, .. }
         | Type::Enum { arguments, .. }
-        | Type::Class { arguments, .. } => arguments.iter().all(holds_no_borrow),
+        | Type::Class { arguments, .. }
+        | Type::Interface { arguments, .. } => arguments.iter().all(holds_no_borrow),
         Type::Reference { .. } | Type::Fn { .. } | Type::Parameter(_) | Type::Error => false,
     }
 }

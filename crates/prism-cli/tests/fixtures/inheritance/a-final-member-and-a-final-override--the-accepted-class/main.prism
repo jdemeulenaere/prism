@@ -1,0 +1,9 @@
+// expect: ok
+open class A {
+    fun f(): Int = 1
+    open fun g(): Int = 1
+}
+
+open class B : A() {
+    final override fun g(): Int = 2
+}

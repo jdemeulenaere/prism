@@ -107,6 +107,8 @@ pub struct ClassDef {
     /// properties its ABI entry gives, in the entry's order: their positions are not the
     /// object's, which no other file's code knows (D18 of `classes`).
     pub imported: bool,
+    /// Where the class sits in its hierarchy (D2 of `interfaces-and-inheritance`).
+    pub hierarchy: crate::hierarchy::ClassHierarchy,
 }
 
 /// The marker of a struct or enum and its marker parameters: the indices of the type parameters
@@ -149,7 +151,10 @@ pub struct TypeTable {
     embedded: BTreeMap<NominalId, usize>,
     /// The classes (D2 of `classes`): each has a struct definition under its id, its contents,
     /// and its record here.
-    classes: BTreeMap<NominalId, ClassDef>,
+    pub(crate) classes: BTreeMap<NominalId, ClassDef>,
+    /// The interfaces (D2 of `interfaces-and-inheritance`): a type without contents, whose
+    /// record is all the table knows of it.
+    pub(crate) interfaces: BTreeMap<NominalId, crate::hierarchy::InterfaceDef>,
 }
 
 /// The position of each member of `definition` by name, the first of a repeated name.
@@ -584,7 +589,14 @@ impl TypeTable {
                 restricted.keepers.insert(id.clone());
             }
             if let Some(class) = self.classes.get(&id) {
+                // A class's supertypes come with it: its tables are built from their records.
+                pending.extend(class.hierarchy.superclass.iter().cloned());
+                pending.extend(class.hierarchy.interfaces.iter().cloned());
                 restricted.classes.insert(id.clone(), class.clone());
+            }
+            if let Some(interface) = self.interfaces.get(&id) {
+                pending.extend(interface.supertypes.iter().cloned());
+                restricted.interfaces.insert(id.clone(), interface.clone());
             }
             if let Some(marker) = self.markers.get(&id) {
                 restricted.markers.insert(id, marker.clone());
@@ -774,6 +786,14 @@ impl TypeTable {
                 }
             }
         }
+        for (id, interface) in &other.interfaces {
+            match self.interfaces.get(id) {
+                Some(existing) if !existing.imported || interface.imported => {}
+                _ => {
+                    self.interfaces.insert(id.clone(), interface.clone());
+                }
+            }
+        }
         self.embedded.extend(
             other
                 .embedded
@@ -835,6 +855,7 @@ impl TypeTable {
             | Type::Rc(_)
             | Type::List(_)
             | Type::Class { .. }
+            | Type::Interface { .. }
             | Type::Any
             | Type::Opaque(_) => false,
         }
@@ -847,7 +868,11 @@ impl TypeTable {
             // A share is cloned by taking another share, whatever its contents (D1 of
             // `shared-references`), and a word by taking one when it holds an object (D4 of
             // `uniform-words`).
-            Type::String | Type::Rc(_) | Type::Class { .. } | Type::Any => true,
+            Type::String
+            | Type::Rc(_)
+            | Type::Class { .. }
+            | Type::Interface { .. }
+            | Type::Any => true,
             Type::Nullable(inner) | Type::Heap(inner) | Type::List(inner) => self.is_clone(inner),
             Type::Struct { id, arguments } | Type::Enum { id, arguments } => {
                 self.marker(id).is_some()
@@ -937,6 +962,11 @@ pub enum Type {
     /// the typed tree see this type; from MIR on it is the share of its contents
     /// ([`Type::lowered_classes`]).
     Class { id: NominalId, arguments: Vec<Type> },
+    /// An interface type (D2 of `interfaces-and-inheritance`): a word that refers to an object
+    /// of a class implementing the interface, or holds a value with a word form. The type
+    /// checker and the typed tree see it; from MIR on it is `Any`
+    /// ([`Type::lowered_classes`]).
+    Interface { id: NominalId, arguments: Vec<Type> },
     /// A type name with no struct or enum declaration in scope. Opaque types compare by name,
     /// and have no members.
     Opaque(String),
@@ -1041,8 +1071,19 @@ impl Type {
     /// The nominal identity of a struct, enum or class type.
     pub fn nominal_id(&self) -> Option<&NominalId> {
         match self {
-            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. } => Some(id),
+            Type::Struct { id, .. }
+            | Type::Enum { id, .. }
+            | Type::Class { id, .. }
+            | Type::Interface { id, .. } => Some(id),
             _ => None,
+        }
+    }
+
+    /// The non-generic interface `id`.
+    pub fn plain_interface(id: NominalId) -> Type {
+        Type::Interface {
+            id,
+            arguments: Vec::new(),
         }
     }
 
@@ -1105,13 +1146,24 @@ impl Type {
         matches!(self, Type::Class { .. })
     }
 
+    /// Whether the type is a class or an interface type: a value of it refers to an object
+    /// (D2 and D3 of `interfaces-and-inheritance`).
+    pub fn is_object_type(&self) -> bool {
+        matches!(self, Type::Class { .. } | Type::Interface { .. })
+    }
+
+    /// Whether the type is an interface type.
+    pub fn is_interface(&self) -> bool {
+        matches!(self, Type::Interface { .. })
+    }
+
     /// Whether a value of the type is a reference to an object of a class, or `null`: a class
-    /// type or its nullable. A place of such a type is shared where another would move (D3 of
-    /// `classes`).
+    /// or interface type or its nullable. A place of such a type is shared where another would
+    /// move (D3 of `classes`, D3 of `interfaces-and-inheritance`).
     pub fn is_class_value(&self) -> bool {
         match self {
-            Type::Class { .. } => true,
-            Type::Nullable(inner) => inner.is_class(),
+            Type::Class { .. } | Type::Interface { .. } => true,
+            Type::Nullable(inner) => inner.is_object_type(),
             _ => false,
         }
     }
@@ -1119,7 +1171,7 @@ impl Type {
     /// Whether the type mentions a class type anywhere.
     pub fn mentions_class(&self) -> bool {
         match self {
-            Type::Class { .. } => true,
+            Type::Class { .. } | Type::Interface { .. } => true,
             Type::Reference { inner, .. }
             | Type::Nullable(inner)
             | Type::Heap(inner)
@@ -1148,6 +1200,8 @@ impl Type {
                 id: id.clone(),
                 arguments: lower(arguments),
             })),
+            // An interface value is a word (D2 of `interfaces-and-inheritance`).
+            Type::Interface { .. } => Type::Any,
             Type::Reference { mutable, inner } => Type::Reference {
                 mutable: *mutable,
                 inner: Box::new(inner.lowered_classes()),
@@ -1213,6 +1267,10 @@ impl Type {
                 id: id.clone(),
                 arguments: own.iter().map(|ty| ty.substitute(arguments)).collect(),
             },
+            Type::Interface { id, arguments: own } => Type::Interface {
+                id: id.clone(),
+                arguments: own.iter().map(|ty| ty.substitute(arguments)).collect(),
+            },
             Type::Fn {
                 is_compose,
                 receiver,
@@ -1235,7 +1293,8 @@ impl Type {
         match self {
             Type::Struct { id, arguments }
             | Type::Enum { id, arguments }
-            | Type::Class { id, arguments } => {
+            | Type::Class { id, arguments }
+            | Type::Interface { id, arguments } => {
                 out.push(id.clone());
                 for argument in arguments {
                     argument.collect_nominal_ids(out);
@@ -1267,7 +1326,8 @@ impl Type {
             | Type::List(inner) => inner.mentions_parameter(),
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
-            | Type::Class { arguments, .. } => arguments.iter().any(Type::mentions_parameter),
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => arguments.iter().any(Type::mentions_parameter),
             Type::Fn { params, ret, .. } => {
                 params.iter().any(Type::mentions_parameter) || ret.mentions_parameter()
             }
@@ -1287,7 +1347,8 @@ impl Type {
             | Type::List(inner) => inner.mentions_parameter_outside_functions(),
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
-            | Type::Class { arguments, .. } => arguments
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => arguments
                 .iter()
                 .any(Type::mentions_parameter_outside_functions),
             _ => false,
@@ -1304,7 +1365,8 @@ impl Type {
             }
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
-            | Type::Class { arguments, .. } => {
+            | Type::Class { arguments, .. }
+            | Type::Interface { arguments, .. } => {
                 arguments.iter().find_map(Type::reference_outside_functions)
             }
             _ => None,
@@ -1378,6 +1440,13 @@ impl Type {
             | (
                 Type::Class { id, arguments },
                 Type::Class {
+                    id: target,
+                    arguments: target_arguments,
+                },
+            )
+            | (
+                Type::Interface { id, arguments },
+                Type::Interface {
                     id: target,
                     arguments: target_arguments,
                 },
@@ -1458,6 +1527,7 @@ impl Type {
             | Type::Char
             | Type::Rc(_)
             | Type::Class { .. }
+            | Type::Interface { .. }
             | Type::Any
             | Type::Error => true,
             Type::Nullable(inner) => inner.has_word_form(),
@@ -1517,9 +1587,10 @@ impl Type {
             {
                 "Range".to_string()
             }
-            Type::Struct { id, .. } | Type::Enum { id, .. } | Type::Class { id, .. } => {
-                format!("{}.{}", id.module, id.name)
-            }
+            Type::Struct { id, .. }
+            | Type::Enum { id, .. }
+            | Type::Class { id, .. }
+            | Type::Interface { id, .. } => format!("{}.{}", id.module, id.name),
             Type::Opaque(name) => name.clone(),
             Type::Unit => "Unit".to_string(),
             Type::List(_) => "List".to_string(),
@@ -1532,7 +1603,8 @@ impl Type {
         match self {
             Type::Struct { id, arguments }
             | Type::Enum { id, arguments }
-            | Type::Class { id, arguments } => format!(
+            | Type::Class { id, arguments }
+            | Type::Interface { id, arguments } => format!(
                 "{}::{}{}",
                 id.module,
                 id.name,
@@ -1592,7 +1664,8 @@ impl fmt::Display for Type {
             Type::List(inner) => write!(f, "List<{}>", inner),
             Type::Struct { id, arguments }
             | Type::Enum { id, arguments }
-            | Type::Class { id, arguments } => write!(
+            | Type::Class { id, arguments }
+            | Type::Interface { id, arguments } => write!(
                 f,
                 "{}{}",
                 id.name,

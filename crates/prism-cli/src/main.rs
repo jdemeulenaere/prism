@@ -800,6 +800,7 @@ fn run_abi(path: &str) {
             prism_abi::NominalKind::Struct => "struct",
             prism_abi::NominalKind::Enum => "enum",
             prism_abi::NominalKind::Class => "class",
+            prism_abi::NominalKind::Interface => "interface",
         };
         println!(
             "  {}{} {}::{}{}{} {{ {} }}{}",

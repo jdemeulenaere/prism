@@ -1054,7 +1054,8 @@ impl Validator<'_> {
                 self.expect(Some(Type::Int), ty, &what);
             }
             // A share is taken of a share or of a nullable of one, and gives its type (D3 of
-            // `classes`).
+            // `classes`); and of a word, which an interface value is (D3 of
+            // `interfaces-and-inheritance`).
             Rvalue::Share(place) => {
                 let found = self.place_type(place, at);
                 if let Some(found) = &found {
@@ -1062,7 +1063,7 @@ impl Validator<'_> {
                         Type::Nullable(inner) => inner.as_ref(),
                         other => other,
                     };
-                    if !matches!(shared, Type::Rc(_)) {
+                    if !matches!(shared, Type::Rc(_) | Type::Any) {
                         self.report(format!("{} shares a {}, which is no share", at, found));
                     }
                 }

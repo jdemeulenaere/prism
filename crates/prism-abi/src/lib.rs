@@ -17,7 +17,8 @@ pub use abi_type::{
     NominalKind, PrimKind,
 };
 pub use class::{
-    class_header, declared_classes, literal_type_name, AbiClass, AbiMember, AbiProperty,
+    class_header, declared_classes, header_of, literal_type_name, AbiClass, AbiMember,
+    AbiModifiers, AbiProperty,
 };
 pub use error::AbiError;
 pub use hasher::{ContentHash, DeterministicHasher};

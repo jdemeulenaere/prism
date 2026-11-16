@@ -6,17 +6,30 @@
 use prism_abi::{
     AbiType, AbiTypeDefinition, AbiTypeMembers, AbiTypeParameter, NominalKind, PrimKind,
 };
+use prism_typed_tree::hierarchy::{Hierarchy, NoHierarchy};
 use prism_typed_tree::types::NominalMarker;
 pub use prism_typed_tree::types::{NominalId, Type, TypeDef, TypeParameter, BUILTIN_MODULE};
 
-/// The assignability rules over semantic types: subtyping, and the join of two branches.
+/// The assignability rules over semantic types: subtyping, and the join of two branches. The
+/// `_in` forms take the subtype relation between classes and interfaces (D2 of
+/// `interfaces-and-inheritance`); the others know no hierarchy, every class being only itself.
 pub trait TypeRelations {
-    /// Checks whether `self` is assignable to `expected`; see the implementation for `Type`.
-    fn is_assignable_to(&self, expected: &Type) -> bool;
+    /// Checks whether `self` is assignable to `expected`, where no class has a supertype.
+    fn is_assignable_to(&self, expected: &Type) -> bool {
+        self.is_assignable_in(expected, &NoHierarchy)
+    }
+    /// Checks whether `self` is assignable to `expected` under `hierarchy`; see the
+    /// implementation for `Type`.
+    fn is_assignable_in(&self, expected: &Type, hierarchy: &dyn Hierarchy) -> bool;
     /// Whether a shared borrow of `self` can be read as a shared borrow of `target`.
     fn is_shared_view_of(&self, target: &Type) -> bool;
-    /// Joins the types of two branches into the least type both are assignable to.
-    fn join(&self, other: &Type) -> Option<Type>;
+    /// Joins the types of two branches into the least type both are assignable to, where no
+    /// class has a supertype.
+    fn join(&self, other: &Type) -> Option<Type> {
+        self.join_in(other, &NoHierarchy)
+    }
+    /// Joins the types of two branches under `hierarchy`.
+    fn join_in(&self, other: &Type, hierarchy: &dyn Hierarchy) -> Option<Type>;
 }
 
 impl TypeRelations for Type {
@@ -34,8 +47,10 @@ impl TypeRelations for Type {
     ///   contents may carry loans, is checked where the conversion is made
     ///   (`TypeChecker::coerce_to`).
     /// - Structs and Enums are nominal (matched by [`NominalId`])
+    /// - A class or interface type is assignable to each of its supertypes, by `hierarchy`
+    ///   (D2 of `interfaces-and-inheritance`); type arguments stay invariant
     /// - All other types are strictly invariant (e.g. `Int` does NOT widen to `Double`)
-    fn is_assignable_to(&self, expected: &Type) -> bool {
+    fn is_assignable_in(&self, expected: &Type, hierarchy: &dyn Hierarchy) -> bool {
         if self == &Type::Error || expected == &Type::Error {
             return true;
         }
@@ -76,6 +91,27 @@ impl TypeRelations for Type {
             }
         }
 
+        // A class or interface is each of its supertypes (D2 of `interfaces-and-inheritance`).
+        if let (
+            Type::Class {
+                id: self_id,
+                arguments: self_arguments,
+            }
+            | Type::Interface {
+                id: self_id,
+                arguments: self_arguments,
+            },
+            Type::Class { id, arguments } | Type::Interface { id, arguments },
+        ) = (self, expected)
+        {
+            if self_arguments.is_empty()
+                && arguments.is_empty()
+                && hierarchy.is_nominal_subtype(self_id, id)
+            {
+                return true;
+            }
+        }
+
         // A value with a word form is an `Any`; a nullable one is only an `Any?`, by the two
         // rules below.
         if expected == &Type::Any {
@@ -84,14 +120,14 @@ impl TypeRelations for Type {
 
         // T <= T?
         if let Type::Nullable(inner) = expected {
-            if self.is_assignable_to(inner) {
+            if self.is_assignable_in(inner, hierarchy) {
                 return true;
             }
         }
 
         // T? <= U? if T <= U
         if let (Type::Nullable(self_inner), Type::Nullable(exp_inner)) = (self, expected) {
-            if self_inner.is_assignable_to(exp_inner) {
+            if self_inner.is_assignable_in(exp_inner, hierarchy) {
                 return true;
             }
         }
@@ -164,8 +200,8 @@ impl TypeRelations for Type {
                 && exp_params
                     .iter()
                     .zip(self_params.iter())
-                    .all(|(exp_p, self_p)| exp_p.is_assignable_to(self_p))
-                && self_ret.is_assignable_to(exp_ret)
+                    .all(|(exp_p, self_p)| exp_p.is_assignable_in(self_p, hierarchy))
+                && self_ret.is_assignable_in(exp_ret, hierarchy)
             {
                 return true;
             }
@@ -197,19 +233,30 @@ impl TypeRelations for Type {
     ///
     /// `Nothing` joins to the other side, and a nullable side makes the join nullable, so
     /// `Int` joined with `null` (`Nothing?`) is `Int?`.
-    fn join(&self, other: &Type) -> Option<Type> {
+    ///
+    /// Two classes join to their nearest common superclass, and two class or interface types
+    /// neither of which is assignable to the other to `Any`: no join invents an interface (D2
+    /// of `interfaces-and-inheritance`).
+    fn join_in(&self, other: &Type, hierarchy: &dyn Hierarchy) -> Option<Type> {
         if self == &Type::Error || other == &Type::Error {
             return Some(Type::Error);
         }
-        if other.is_assignable_to(self) {
+        if other.is_assignable_in(self, hierarchy) {
             return Some(self.clone());
         }
-        if self.is_assignable_to(other) {
+        if self.is_assignable_in(other, hierarchy) {
             return Some(other.clone());
         }
         match (self, other) {
-            (Type::Nullable(inner), _) => inner.join(other).map(Type::nullable),
-            (_, Type::Nullable(inner)) => self.join(inner).map(Type::nullable),
+            (Type::Nullable(inner), _) => inner.join_in(other, hierarchy).map(Type::nullable),
+            (_, Type::Nullable(inner)) => self.join_in(inner, hierarchy).map(Type::nullable),
+            (Type::Class { id: a, .. }, Type::Class { id: b, .. }) => {
+                Some(match hierarchy.common_superclass(a, b) {
+                    Some(common) => Type::plain_class(common),
+                    None => Type::Any,
+                })
+            }
+            (a, b) if a.is_object_type() && b.is_object_type() => Some(Type::Any),
             _ => None,
         }
     }
@@ -248,6 +295,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
                 NominalKind::Struct => Type::Struct { id, arguments },
                 NominalKind::Enum => Type::Enum { id, arguments },
                 NominalKind::Class => Type::Class { id, arguments },
+                NominalKind::Interface => Type::Interface { id, arguments },
             }
         }
         AbiType::Range => Type::plain_struct(NominalId::builtin_range()),
@@ -399,8 +447,87 @@ pub fn class_contents_from_abi(
     let class = prism_typed_tree::ClassDef {
         checked,
         imported: true,
+        hierarchy: class_hierarchy_from_abi(class),
     };
     (fields, class)
+}
+
+/// The id of a supertype an entry records, when it is a class or an interface.
+fn supertype_id(ty: &AbiType) -> Option<NominalId> {
+    match ty {
+        AbiType::Nominal {
+            kind: NominalKind::Class | NominalKind::Interface,
+            module,
+            name,
+            ..
+        } => Some(NominalId::new(module.clone(), name.clone())),
+        _ => None,
+    }
+}
+
+/// The members of a class's or an interface's entry as its tables see them (D10 of
+/// `interfaces-and-inheritance`), sorted by key.
+fn table_members_from_abi(class: &prism_abi::AbiClass) -> Vec<prism_typed_tree::TableMember> {
+    let interface = class.kind.is_interface();
+    let open = |modifiers: &prism_abi::AbiModifiers| {
+        interface
+            || modifiers.is_open
+            || modifiers.is_abstract
+            || (modifiers.is_override
+                && !modifiers.is_final
+                && (class.is_open || class.is_abstract))
+    };
+    let mut members = Vec::new();
+    for function in &class.functions {
+        members.push(prism_typed_tree::TableMember {
+            key: format!("{}()", function.name),
+            has_body: function.modifiers.has_body,
+            is_open: open(&function.modifiers),
+            is_override: function.modifiers.is_override,
+        });
+    }
+    for property in &class.properties {
+        let mut keys = vec![property.name.clone()];
+        if property.is_var {
+            keys.push(format!(
+                "{}{}",
+                property.name,
+                prism_ast::decl::SETTER_SUFFIX
+            ));
+        }
+        for key in keys {
+            members.push(prism_typed_tree::TableMember {
+                key,
+                has_body: property.modifiers.has_body,
+                is_open: open(&property.modifiers),
+                is_override: property.modifiers.is_override,
+            });
+        }
+    }
+    members.sort_by(|a, b| a.key.cmp(&b.key));
+    members
+}
+
+/// Where the class of the entry `class` sits in its hierarchy.
+pub fn class_hierarchy_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::ClassHierarchy {
+    prism_typed_tree::ClassHierarchy {
+        superclass: class.superclass.as_ref().and_then(supertype_id),
+        interfaces: class.interfaces.iter().filter_map(supertype_id).collect(),
+        is_open: class.is_open,
+        is_abstract: class.is_abstract,
+        members: table_members_from_abi(class),
+    }
+}
+
+/// The record of the interface of the entry `class`.
+pub fn interface_from_abi(class: &prism_abi::AbiClass) -> prism_typed_tree::InterfaceDef {
+    prism_typed_tree::InterfaceDef {
+        parameters: Vec::new(),
+        supertypes: class.interfaces.iter().filter_map(supertype_id).collect(),
+        is_fun: class.kind == prism_ast::ClassKind::FunInterface,
+        imported: true,
+        members: table_members_from_abi(class),
+    }
 }
 
 /// The class record of a definition an ABI records, when it is a class's.
@@ -538,6 +665,67 @@ mod tests {
         assert_eq!(
             type_from_abi(&AbiType::Nullable(Box::new(any)), &[]),
             Type::Nullable(Box::new(Type::Any))
+        );
+    }
+
+    /// `interfaces-and-inheritance` D2: a class is each of its supertypes, an interface each
+    /// of its super-interfaces, both are `Any`, and nothing converts down. Two classes join to
+    /// their nearest common superclass, else to `Any`.
+    #[test]
+    fn classes_and_interfaces_are_subtypes_of_their_supertypes() {
+        use prism_typed_tree::{ClassDef, ClassHierarchy, InterfaceDef, TypeTable};
+        let id = |name: &str| NominalId::new("main", name);
+        let mut table = TypeTable::new();
+        table.insert_interface(id("Named"), InterfaceDef::default());
+        table.insert_interface(
+            id("Titled"),
+            InterfaceDef {
+                supertypes: vec![id("Named")],
+                ..Default::default()
+            },
+        );
+        let class = |superclass: Option<&str>, interfaces: &[&str]| ClassDef {
+            hierarchy: ClassHierarchy {
+                superclass: superclass.map(id),
+                interfaces: interfaces.iter().map(|name| id(name)).collect(),
+                is_open: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        table.insert_class(id("Shape"), class(None, &["Titled"]));
+        table.insert_class(id("Circle"), class(Some("Shape"), &[]));
+        table.insert_class(id("Square"), class(Some("Shape"), &[]));
+        table.insert_class(id("Other"), class(None, &[]));
+        let class_type = |name: &str| Type::plain_class(id(name));
+        let interface_type = |name: &str| Type::plain_interface(id(name));
+        let up = |from: &Type, to: &Type| from.is_assignable_in(to, &table);
+        assert!(up(&class_type("Circle"), &class_type("Shape")));
+        assert!(up(&class_type("Circle"), &interface_type("Named")));
+        assert!(up(&interface_type("Titled"), &interface_type("Named")));
+        assert!(up(&interface_type("Named"), &Type::Any));
+        assert!(up(&class_type("Circle"), &Type::Any));
+        assert!(up(
+            &class_type("Circle").nullable(),
+            &interface_type("Named").nullable()
+        ));
+        assert!(!up(&class_type("Shape"), &class_type("Circle")));
+        assert!(!up(&interface_type("Named"), &class_type("Shape")));
+        assert!(!up(&class_type("Other"), &interface_type("Named")));
+        assert!(!up(&class_type("Circle").nullable(), &class_type("Shape")));
+        // Without the hierarchy a class is only itself.
+        assert!(!class_type("Circle").is_assignable_to(&class_type("Shape")));
+        assert_eq!(
+            class_type("Circle").join_in(&class_type("Square"), &table),
+            Some(class_type("Shape"))
+        );
+        assert_eq!(
+            class_type("Circle").join_in(&class_type("Other"), &table),
+            Some(Type::Any)
+        );
+        assert_eq!(
+            class_type("Circle").join_in(&class_type("Shape").nullable(), &table),
+            Some(class_type("Shape").nullable())
         );
     }
 

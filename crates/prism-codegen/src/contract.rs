@@ -172,6 +172,8 @@ impl<'t> TypeFingerprints<'t> {
             Type::Any => tag(hasher, 19),
             // A class is named, never described (D19 of `classes`).
             Type::Class { id, arguments } => self.hash_class(id, arguments, stack, cycles, hasher),
+            // An interface value is a word (D2 of `interfaces-and-inheritance`).
+            Type::Interface { .. } => tag(hasher, 19),
         }
     }
 

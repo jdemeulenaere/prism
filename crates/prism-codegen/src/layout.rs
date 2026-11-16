@@ -228,6 +228,7 @@ impl<'t> LayoutTable<'t> {
             | Type::Heap(_)
             | Type::Rc(_)
             | Type::Class { .. }
+            | Type::Interface { .. }
             | Type::Any => Layout::scalar(pointer),
             Type::Unit => Layout {
                 size: 0,
@@ -244,6 +245,7 @@ impl<'t> LayoutTable<'t> {
                 | Type::Heap(_)
                 | Type::Rc(_)
                 | Type::Class { .. }
+                | Type::Interface { .. }
                 | Type::Any => Layout {
                     size: pointer.bytes(),
                     align: pointer.bytes(),

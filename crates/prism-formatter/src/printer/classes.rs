@@ -39,12 +39,20 @@ fn written_modifiers(visibility: Option<Visibility>, modifiers: &Modifiers) -> D
 impl<'a> Printer<'a> {
     /// A class: its header, then its body when one is written.
     pub(crate) fn class(&mut self, class: &ClassDecl) -> Document {
+        // An interface (the `formatting` spec, "Interfaces Are Printed") has the header of a
+        // class with `interface` for `class`, type parameters and no constructor.
+        let word = match class.kind {
+            ClassKind::Class => "class",
+            ClassKind::Interface => "interface",
+            ClassKind::FunInterface => "fun interface",
+        };
         let mut parts = vec![
             written_modifiers(
                 class.visibility_written.then_some(class.visibility),
                 &class.modifiers,
             ),
-            text(format!("class {}", class.name)),
+            text(format!("{} {}", word, class.name)),
+            self.type_parameters(&class.type_parameters),
         ];
         if let Some(constructor) = &class.constructor {
             if constructor.has_keyword {
@@ -127,26 +135,6 @@ impl<'a> Printer<'a> {
             supertype.span,
         );
         concat(vec![ty, self.call_suffix(&call)])
-    }
-
-    /// An interface (the `formatting` spec, "Interfaces Are Printed").
-    pub(crate) fn interface(&mut self, interface: &InterfaceDecl) -> Document {
-        let mut parts = vec![
-            written_visibility(interface.visibility_written.then_some(interface.visibility)),
-            text(if interface.is_fun {
-                "fun interface "
-            } else {
-                "interface "
-            }),
-            text(interface.name.clone()),
-            self.type_parameters(&interface.type_parameters),
-            self.supertype_list(&interface.supertypes),
-        ];
-        if interface.has_body {
-            parts.push(text(" "));
-            parts.push(self.class_member_body(&interface.members, interface.span.end - 1));
-        }
-        concat(parts)
     }
 
     /// An object expression: `object`, its supertypes and its body.

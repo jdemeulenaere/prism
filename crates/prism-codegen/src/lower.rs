@@ -1659,8 +1659,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             // Another reference to the object at the place (D3 of `classes`): the word is
             // loaded and its object's count grows by one, in place, unless the word is `null`.
             Rvalue::Share(place) => {
-                let nullable = matches!(place.ty(self.body, self.types()), Type::Nullable(_));
+                let place_type = place.ty(self.body, self.types());
+                let nullable = matches!(place_type, Type::Nullable(_));
                 let shared = self.read_place(place)?.scalar()?;
+                // A word, which an interface value is: retained when it holds an object (D3
+                // of `interfaces-and-inheritance`).
+                if place_type.is_word() {
+                    self.retain_word(shared);
+                    return Ok(Lowered::Scalar(shared));
+                }
                 if nullable {
                     let retain = self.builder.create_block();
                     let done = self.builder.create_block();

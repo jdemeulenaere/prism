@@ -803,7 +803,7 @@ pub fn declared_types(file: &SourceFile, exported_only: bool) -> HashMap<&str, N
     for class in crate::class::declared_classes(file, exported_only) {
         types
             .entry(class.qualified_name.as_str())
-            .or_insert_with(crate::class::class_header);
+            .or_insert_with(|| crate::class::header_of(class));
     }
     types
 }
@@ -847,7 +847,7 @@ pub enum AbiTypeMembers {
     Variants(Vec<(String, Vec<AbiType>)>),
     /// A class's entry (D17 of `classes`): its constructors, member functions and properties
     /// that are not private. Nothing of it lays a value out.
-    Class(crate::class::AbiClass),
+    Class(Box<crate::class::AbiClass>),
 }
 
 /// The definition of a struct or enum that a value reached through a file's exports can hold
@@ -881,9 +881,10 @@ pub struct AbiTypeDefinition {
 impl AbiTypeDefinition {
     /// Whether the definition is a struct's or an enum's.
     pub fn kind(&self) -> NominalKind {
-        match self.members {
+        match &self.members {
             AbiTypeMembers::Fields(_) => NominalKind::Struct,
             AbiTypeMembers::Variants(_) => NominalKind::Enum,
+            AbiTypeMembers::Class(class) if class.kind.is_interface() => NominalKind::Interface,
             AbiTypeMembers::Class(_) => NominalKind::Class,
         }
     }
@@ -1016,11 +1017,13 @@ pub fn type_definitions(
             type_parameters: Vec::new(),
             marker: None,
             marker_parameters: Vec::new(),
-            members: AbiTypeMembers::Class(if exported.contains(class.qualified_name.as_str()) {
-                crate::class::AbiClass::of(class, &bind)
-            } else {
-                crate::class::AbiClass::default()
-            }),
+            members: AbiTypeMembers::Class(Box::new(
+                if exported.contains(class.qualified_name.as_str()) {
+                    crate::class::AbiClass::of(class, &bind)
+                } else {
+                    crate::class::AbiClass::default()
+                },
+            )),
             equality: false,
             drop_hook: false,
             clone_hook: false,
@@ -1384,8 +1387,8 @@ impl FileAbi {
                 Declaration::Struct(s) => &s.type_parameters[..],
                 Declaration::Enum(e) => &e.type_parameters[..],
                 Declaration::ExtensionProperty(p) => &p.type_parameters[..],
-                Declaration::Interface(i) => &i.type_parameters[..],
-                Declaration::Var(_) | Declaration::Class(_) => &[],
+                Declaration::Class(c) => &c.type_parameters[..],
+                Declaration::Var(_) => &[],
             }
             .iter()
             .map(|p| p.name.as_str())
@@ -1537,7 +1540,7 @@ impl FileAbi {
                 }
 
                 // Classes are recorded below, with the classes nested in them.
-                Declaration::Class(_) | Declaration::Interface(_) => {}
+                Declaration::Class(_) => {}
                 Declaration::Var(v) => {
                     let ty = match &v.ty {
                         Some(t) => lower(t),

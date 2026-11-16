@@ -1,0 +1,4 @@
+// expect: ok
+class Done(val id: Int) {
+    override fun toString(): String = "done"
+}

@@ -1,0 +1,4 @@
+// expect: E4045
+class Point(val x: Int)
+
+class Point3(x: Int) : Point(x)

@@ -1,0 +1,8 @@
+// expect: E4016
+interface Listener {
+    fun fire(): Int
+}
+
+struct Row : Copy {
+    val listener: Listener
+}

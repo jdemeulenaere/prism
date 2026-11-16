@@ -96,42 +96,22 @@ pub struct Supertype {
     pub span: Span,
 }
 
-/// An interface declaration: `[fun] interface Name<T> : Supertypes { members }`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct InterfaceDecl {
-    /// The annotations written before the declaration, in order.
-    pub annotations: Vec<Annotation>,
-    pub visibility: Visibility,
-    /// Whether a visibility modifier is written before `interface`.
-    pub visibility_written: bool,
-    /// Whether it is a `fun interface`, which a lambda converts to.
-    pub is_fun: bool,
-    pub name: String,
-    pub name_span: Span,
-    pub type_parameters: Vec<crate::decl::TypeParameter>,
-    pub supertypes: Vec<Supertype>,
-    /// Whether a body in braces is written, empty or not.
-    pub has_body: bool,
-    /// Its functions and properties; the parser admits no other member.
-    pub members: Vec<ClassMember>,
-    pub span: Span,
+/// What a class declaration declares (D1 of `interfaces-and-inheritance`): a class, or an
+/// interface, written `interface` or `fun interface`. An interface is parsed into the shape of
+/// a class without a constructor, whose members are functions and properties only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ClassKind {
+    #[default]
+    Class,
+    Interface,
+    /// A `fun interface`, which a lambda converts to.
+    FunInterface,
 }
 
-impl InterfaceDecl {
-    /// The member functions of the interface body, in declaration order.
-    pub fn functions(&self) -> impl Iterator<Item = &MemberFunction> {
-        self.members.iter().filter_map(|member| match member {
-            ClassMember::Function(function) => Some(function),
-            _ => None,
-        })
-    }
-
-    /// The member properties of the interface body, in declaration order.
-    pub fn properties(&self) -> impl Iterator<Item = &PropertyDecl> {
-        self.members.iter().filter_map(|member| match member {
-            ClassMember::Property(property) => Some(property),
-            _ => None,
-        })
+impl ClassKind {
+    /// Whether the declaration is an interface, `fun` or not.
+    pub fn is_interface(self) -> bool {
+        !matches!(self, ClassKind::Class)
     }
 }
 
@@ -152,6 +132,8 @@ pub struct ObjectExpr {
 pub struct ClassDecl {
     /// The annotations written before the declaration, in order.
     pub annotations: Vec<Annotation>,
+    /// A class or an interface.
+    pub kind: ClassKind,
     /// `open` or `abstract` before `class`.
     pub modifiers: Modifiers,
     /// The visibility the class has: the one written, or the default of the place it is
@@ -166,6 +148,9 @@ pub struct ClassDecl {
     pub qualified_name: String,
     /// The span of the name, where diagnostics about the declaration as a whole point.
     pub name_span: Span,
+    /// The type parameters, written only on an interface (D12 of
+    /// `interfaces-and-inheritance`).
+    pub type_parameters: Vec<crate::decl::TypeParameter>,
     /// The primary constructor, when a parameter list is written. A class without one and
     /// without a secondary constructor has a constructor without parameters.
     pub constructor: Option<PrimaryConstructor>,
@@ -405,6 +390,59 @@ impl ClassDecl {
             library: None,
             span: setter.span,
         })
+    }
+
+    /// The getter of the abstract property `property` (D5 of `interfaces-and-inheritance`), or
+    /// with `setter` its setter, of type `ty`: a function without a body, which the object's
+    /// class implements.
+    pub fn abstract_accessor(
+        &self,
+        property: &PropertyDecl,
+        ty: &Type,
+        setter: bool,
+    ) -> FunctionDecl {
+        let visibility = if setter {
+            property.setter_visibility()
+        } else {
+            property.visibility
+        };
+        let mut parameter_type = ty.clone();
+        parameter_type.span = property.name_span;
+        FunctionDecl {
+            annotations: Vec::new(),
+            context: None,
+            visibility: visibility.unwrap_or(Visibility::Public),
+            is_compose: false,
+            is_operator: false,
+            receiver: self.receiver(self.name_span),
+            name: if setter {
+                format!("{}{}", property.name, SETTER_SUFFIX)
+            } else {
+                property.name.clone()
+            },
+            type_parameters: Vec::new(),
+            params: if setter {
+                vec![Param {
+                    annotations: Vec::new(),
+                    name: "value".to_string(),
+                    ty: parameter_type,
+                    kind: ParameterKind::Plain,
+                    default_value: None,
+                    is_vararg: false,
+                    span: property.name_span,
+                }]
+            } else {
+                Vec::new()
+            },
+            return_type: Some(if setter {
+                Type::unit(property.name_span)
+            } else {
+                ty.clone()
+            }),
+            body: None,
+            library: None,
+            span: property.span,
+        }
     }
 
     /// The class and the classes nested in it, at any depth, outermost first.

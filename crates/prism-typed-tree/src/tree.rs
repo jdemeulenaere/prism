@@ -64,6 +64,12 @@ pub struct ClassItem {
     pub id: NominalId,
     pub visibility: Visibility,
     pub properties: Vec<ClassProperty>,
+    /// Whether it is an interface, which has no contents (D2 of `interfaces-and-inheritance`).
+    pub is_interface: bool,
+    /// The supertypes, the superclass first, then the interfaces as written.
+    pub supertypes: Vec<NominalId>,
+    /// An interface's members, each as its signature (`id(): Int`, `val name: Int`), sorted.
+    pub members: Vec<String>,
     pub span: Span,
 }
 
@@ -1271,8 +1277,14 @@ pub enum CoercionKind {
     /// one `Heap` type to another.
     Subtype,
     /// A value with a word form to `Any`, or a nullable of one to `Any?` (D6 of
-    /// `uniform-words`): the value is consumed, and becomes the word that holds it.
+    /// `uniform-words`): the value is consumed, and becomes the word that holds it. Also a
+    /// class value to one of its interfaces, the reference being its own word (D2 of
+    /// `interfaces-and-inheritance`).
     Box,
+    /// A class value to one of its superclasses, or an interface value to a super-interface
+    /// or `Any`, or the nullables (D2 of `interfaces-and-inheritance`): the same reference or
+    /// word, of another type.
+    Upcast,
     /// `value as T`, where `value` is an `Any` or an `Any?` that is not assignable to `T`
     /// (D7 of `uniform-words`): the value of type `T` the word holds, checked when the
     /// program runs. The word is read in place when `T` is `Copy`, and consumed otherwise.

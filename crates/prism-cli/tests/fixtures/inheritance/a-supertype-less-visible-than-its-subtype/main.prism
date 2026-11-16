@@ -1,0 +1,4 @@
+// expect: E4045
+open class Hidden
+
+public class Shown : Hidden()

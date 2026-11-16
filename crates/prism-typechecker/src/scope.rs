@@ -69,6 +69,8 @@ pub enum SymbolKind {
         id: NominalId,
         visibility: Visibility,
         defining_package: Option<String>,
+        /// Whether it is an interface (D2 of `interfaces-and-inheritance`).
+        interface: bool,
     },
 }
 
@@ -216,9 +218,18 @@ impl Symbol {
                 id,
                 visibility,
                 defining_package,
+                interface: false,
             },
             span,
         }
+    }
+
+    /// The symbol, naming an interface rather than a class.
+    pub fn as_interface(mut self) -> Self {
+        if let SymbolKind::Class { interface, .. } = &mut self.kind {
+            *interface = true;
+        }
+        self
     }
 
     /// The symbol, bound to the binding `local` of the body being checked.
@@ -397,6 +408,13 @@ impl Symbol {
         self
     }
 
+    /// Sets the visibility of a function symbol.
+    pub fn set_visibility(&mut self, to: Visibility) {
+        if let SymbolKind::Function { visibility, .. } = &mut self.kind {
+            *visibility = to;
+        }
+    }
+
     pub fn visibility(&self) -> Visibility {
         match &self.kind {
             SymbolKind::Variable { visibility, .. } => *visibility,
@@ -433,6 +451,11 @@ impl Symbol {
             SymbolKind::Function { fn_type, .. } => fn_type.clone(),
             SymbolKind::Struct { id, .. } => Type::plain_struct(id.clone()),
             SymbolKind::Enum { id, .. } => Type::plain_enum(id.clone()),
+            SymbolKind::Class {
+                id,
+                interface: true,
+                ..
+            } => Type::plain_interface(id.clone()),
             SymbolKind::Class { id, .. } => Type::plain_class(id.clone()),
         }
     }

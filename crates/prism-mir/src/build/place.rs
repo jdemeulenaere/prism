@@ -787,6 +787,20 @@ impl Builder<'_> {
                     self.assign(destination, Rvalue::Subtype(operand), span);
                 }
             }
+            // The same reference or word, of the supertype (D2 of
+            // `interfaces-and-inheritance`): a plain use where the two types lower alike, as
+            // an interface and `Any` do.
+            CoercionKind::Upcast => {
+                let same = self.expression(value).ty == *ty;
+                let operand = self.operand(value);
+                let destination = self.destination_or_temporary(destination, ty, span);
+                let rvalue = if same {
+                    Rvalue::Use(operand)
+                } else {
+                    Rvalue::Subtype(operand)
+                };
+                self.assign(destination, rvalue, span);
+            }
             // The converted value is consumed: copied or moved into the word (D6 of
             // `uniform-words`).
             CoercionKind::Box => {

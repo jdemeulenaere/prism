@@ -66,6 +66,8 @@ pub enum NominalKind {
     /// A class (D17 of `classes`): recorded by its module and its name, a nested one's
     /// qualified (`Outer.Inner`), and nothing of its properties.
     Class,
+    /// An interface (D19 of `interfaces-and-inheritance`), recorded as a class is.
+    Interface,
 }
 
 /// What a struct or enum's declaration says about it, read from the AST alone: its kind, its
@@ -298,6 +300,7 @@ impl AbiType {
                     NominalKind::Struct => 0,
                     NominalKind::Enum => 1,
                     NominalKind::Class => 2,
+                    NominalKind::Interface => 3,
                 });
                 hash_marker(*marker, hasher);
                 hash_marker_parameters(marker_parameters, hasher);

@@ -219,7 +219,7 @@ impl TypeChecker {
     pub(super) fn check_operand(&mut self, expr: &Expr, expected: &Type) -> ExpressionId {
         let id = self.infer_operand(expr);
         let ty = self.ty(id);
-        if ty.is_assignable_to(expected) {
+        if ty.is_assignable_in(expected, &self.types) {
             return self.coerce_to(id, expected);
         }
         if ty != Type::Error {
@@ -498,9 +498,13 @@ impl TypeChecker {
     // Also ownership: blocks, branches and returned values take the consuming mode.
     fn infer_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ExpressionId {
         match &expr.kind {
-            ExprKind::Super { .. } | ExprKind::Object(_) => {
+            // The parser reads `super` only before `.name`: a read or a write of a member the
+            // class inherits, through `this` as its supertype (D5 of
+            // `interfaces-and-inheritance`).
+            ExprKind::Super { qualifier } => self.infer_super_value(qualifier.as_ref(), expr.span),
+            ExprKind::Object(_) => {
                 self.errors.push(TypeError::InvalidClassDeclaration {
-                    message: "interfaces and supertypes are not checked yet".to_string(),
+                    message: "object expressions are not supported yet".to_string(),
                     help: None,
                     span: expr.span,
                 });
@@ -534,7 +538,10 @@ impl TypeChecker {
                     .expect("a name, 'this' or a member access");
                 match expected {
                     Some(expected @ Type::Nullable(_))
-                        if self.builder.type_of(id).is_assignable_to(expected) =>
+                        if self
+                            .builder
+                            .type_of(id)
+                            .is_assignable_in(expected, &self.types) =>
                     {
                         id
                     }
@@ -590,20 +597,21 @@ impl TypeChecker {
                     return self.add(kind, Type::Unit, expr.span);
                 };
                 let (then_ty, else_ty) = (self.ty(then_id), self.ty(else_id));
-                let (then_id, else_id, ty) = if let Some(joined) = then_ty.join(&else_ty) {
-                    // Each branch is coerced to the join (D6 of `typed-tree`).
-                    let then_id = self.coerce_to(then_id, &joined);
-                    let else_id = self.coerce_to(else_id, &joined);
-                    (then_id, else_id, joined)
-                } else {
-                    self.errors.push(TypeError::TypeMismatch {
-                        expected: then_ty,
-                        found: else_ty,
-                        span: expr.span,
-                        help: None,
-                    });
-                    (then_id, else_id, Type::Error)
-                };
+                let (then_id, else_id, ty) =
+                    if let Some(joined) = then_ty.join_in(&else_ty, &self.types) {
+                        // Each branch is coerced to the join (D6 of `typed-tree`).
+                        let then_id = self.coerce_to(then_id, &joined);
+                        let else_id = self.coerce_to(else_id, &joined);
+                        (then_id, else_id, joined)
+                    } else {
+                        self.errors.push(TypeError::TypeMismatch {
+                            expected: then_ty,
+                            found: else_ty,
+                            span: expr.span,
+                            help: None,
+                        });
+                        (then_id, else_id, Type::Error)
+                    };
                 let kind = ExpressionKind::If {
                     condition,
                     then_branch: then_id,
@@ -951,12 +959,12 @@ impl TypeChecker {
                         id
                     }
                 };
-                if right_ty.is_assignable_to(&left_ty) {
+                if right_ty.is_assignable_in(&left_ty, &self.types) {
                     // Both operands are compared at one type (D6 of `typed-tree`).
                     let right_id = as_word(self, right_id, &right_ty, &left_ty);
                     let right_id = self.coerce_to(right_id, &left_ty);
                     binary(self, left_id, right_id, Type::Bool)
-                } else if left_ty.is_assignable_to(&right_ty) {
+                } else if left_ty.is_assignable_in(&right_ty, &self.types) {
                     let left_id = as_word(self, left_id, &left_ty, &right_ty);
                     let left_id = self.coerce_to(left_id, &right_ty);
                     binary(self, left_id, right_id, Type::Bool)
@@ -1093,9 +1101,9 @@ impl TypeChecker {
                     inner
                 } else if inner == Type::Nothing {
                     right_ty
-                } else if right_ty.is_assignable_to(&inner) {
+                } else if right_ty.is_assignable_in(&inner, &self.types) {
                     inner
-                } else if inner.is_assignable_to(&right_ty) {
+                } else if inner.is_assignable_in(&right_ty, &self.types) {
                     right_ty
                 } else {
                     self.errors.push(TypeError::TypeMismatch {
@@ -1238,7 +1246,7 @@ impl TypeChecker {
     ) -> ExpressionId {
         let ty = self.ty(operand);
         if op == UnaryOp::Not {
-            let operand = if ty.is_assignable_to(&Type::Bool) {
+            let operand = if ty.is_assignable_in(&Type::Bool, &self.types) {
                 self.coerce_to(operand, &Type::Bool)
             } else {
                 if ty != Type::Error {
