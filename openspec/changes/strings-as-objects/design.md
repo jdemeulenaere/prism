@@ -16,6 +16,8 @@ Constraints: [D-004](../../../docs/decision-log.md) (strings are immutable share
 
 The measurements are scratch models in Rust, kept in [`measurements/`](measurements): `index_model.rs`, `object_model.rs` and `create_model.rs`, each a standalone `rustc --edition 2021 -O` file, with their output in `results.txt`. Machine: the reference Mac mini (M4 Pro, macOS 27.0.1, rustc 1.99.0), on 2026-11-15. The machine was shared with other agents: load averages between 2.1 and 6.6 for the figures quoted, each the best of 7 or 9 runs; the second run of the index model met a build (load 18.8) in its last third and agrees with the first within 10% on every breadcrumb figure. Nothing was measured on Prism itself: no code of this change exists.
 
+**Baseline update (numeric-tower, archived 2026-11-16).** `Int` is 32 bits and `Long` exists: the MODIFIED blocks of this packet that keep main's older text must be re-based on it at reconciliation. In `code-generation`, "Scalar Values Are Represented Natively" lists the six number types (`Int` 32 bits, `Char` still a 32-bit scalar value) and "Aggregates Are Passed by Address" passes `n: Int` as a 32-bit value; in `standard-library`, "Values Crossing an External Call" passes an `Int` as 32 bits and a `Long` as 64; in `type-system`, "Compound Assignment Typing" accepts `t op= v` whenever `t op v` has `t`'s type across the number types. A string's lengths are `Int`s capped at 2,147,483,647 bytes (`MAXIMUM_LENGTH` in `prism-runtime`'s `list.rs`), which D2's two 32-bit lengths match.
+
 ## Goals / Non-Goals
 
 **Goals:**
