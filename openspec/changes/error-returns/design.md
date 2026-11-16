@@ -378,7 +378,22 @@ Release build, Apple M-series (aarch64), at `2027c10e` on `main` 9698905a, switc
 
 **The cold first frame**, +5.8 ms against +2.0 ms. Code generation is 12% slower, 3.5 ms of the 5.2 ms to `main`: one more block and branch per call, and the cold blocks of the error paths, which Cranelift compiles like any other (the todo app's code grows 6.6%, its blocks more). The front end's 0.8 ms is drop elaboration's error paths, with the fourth initialization analysis. The bound assumed the spike's cost (49.5 to 51.1 ms); this packet does not meet it. What would: compiling the error paths' cold blocks lazily, or the library precompiled, which takes most of code generation off a cold start.
 
-Still to measure: the `compile_timing` stages of the named shapes, switch off against on, and the suite's growth assertions with the switch on, after `2027c10e`. A run before it showed the two pathologies that commit fixes: `clif` growing ×12 to ×20 per ×4 on `moves-and-drops`, `error-edges`, `live-borrows` and `struct-fields`, and the borrow-checking stage growing ×9.4 per ×4 on `ui-calls`. A probe of the fix: a body of 16,384 strings, each made by a call, ran in 3,616 ms before it and runs in 356 ms after it (×4.7 from 4,096). The borrow-checking stage gains its fourth analysis in every body with an error edge, so the bound of "within 3%" is not expected to hold.
+**The pipeline of the named shapes**, after the rebase over `numeric-tower` (`94b6d0fc`), the fastest of 4 interleaved `prism run --timings --no-cache` of each, load average 30 to 37:
+
+| Shape at 4,096 | Front end | Code generation | To `main` | Bound | |
+|---|---|---|---|---|---|
+| `kept-callbacks` | 698.5 → 799.7 ms (+14.5%) | 2,484.0 → 2,757.0 ms (+11.0%) | 3,395.2 → 3,845.7 ms (+13.3%) | at most +6% | **missed** |
+| `many-functions` | 41.2 → 47.5 ms (+15.4%) | 95.6 → 118.4 ms (+23.9%) | 144.0 → 173.7 ms (+20.6%) | at most +10% | **missed** |
+| `ui-calls` | 438.5 → 502.5 ms (+14.6%) | 679.9 → 884.6 ms (+30.1%) | 1,154.6 → 1,461.1 ms (+26.5%) | at most +18% | **missed** |
+| `moves-and-drops` | 57.2 → 76.6 ms (+34.0%) | 38.5 → 77.1 ms (+100%) | 98.4 → 157.4 ms (+59.9%) | at most +20% | **missed** |
+
+The front end's share is the borrow-checking stage, which the `compile_timing` columns put at +20% to +60% on these shapes (for example `live-borrows-4096` 66.3 → 80.9 ms, `error-edges-4096` 68.1 → 132.1 ms): the bound of "within 3%" is missed on every shape with error edges. Its causes are the fourth initialization analysis, the chains' sites, the error blocks elaboration appends and the flags they need; the spike had none of them, since it built no chains. Code generation pays a block and a branch per call, the cold error paths and, in bodies over the threshold, the error slot's store.
+
+**Growth.** The suite with the switch on under `PRISM_ASSERT_TIMING=1` ran at a load average of 15 to 34, and its failures include `lex` and `parse` steps and shapes this packet does not touch (`overload-sets`' type check ×12), so the run decides nothing; the switch-off run of the same shapes under the same load shows the same kind of steps (`ui-calls-1024`'s `mir` ×81). Before `2027c10e`, a run showed the two pathologies that commit fixes: `clif` growing ×12 to ×20 per ×4 on `moves-and-drops`, `error-edges`, `live-borrows` and `struct-fields`, and the borrow-checking stage ×9.4 per ×4 on `ui-calls`. After it, those shapes grow as their switch-off runs do within the noise, and a probe confirms the first: a body of 16,384 strings, each made by a call, ran in 3,616 ms before and runs in 356 ms after (×4.7 from 4,096). The growth assertions want a quiet machine to be decided.
+
+**Injection.** `PRISM_INJECT=all` over the corpus and the example sessions at `94b6d0fc` (`PRISM_INJECT_LOG` counts it): 866 cases and sessions with entries to inject at (1,662,187 entries in all, 15 cases capped at 2,000), 57,292 injected runs, every one balanced under the allocation check and none ending on a signal. Among them the 38 `classes` cases (3,100 runs) and the 14 example sessions (23,642 runs).
+
+**What this means for the flip.** Four bounds are missed: `ui-calls`' code, the cold first frame, the pipeline of the four named shapes, and the borrow-checking stage. Task 8.3 says a missed bound stops the group, so the mechanism stays behind its switch and group 9 is not applied. The run-time bounds (calls, function values, the raise, frame instructions and allocations) all hold. The compile-time cost is the decision left: accept it with new bounds, or reduce it first. Elaboration builds every body's error paths eagerly, and code generation compiles every cold block with the rest, so both could be cut by building and compiling error paths only where a body can raise past a value that needs a drop.
 
 ## Risks / Trade-offs
 
@@ -403,6 +418,8 @@ Still to measure: the `compile_timing` stages of the named shapes, switch off ag
 8. **D5.** A raising entry called without a test; an entry that raises after taking ownership of an argument.
 9. **D10.** A body just under and just over the budget: same output, and `error_timing` unchanged.
 10. **D19.** A cache directory filled with the switch off and read with it on.
+11. **The error slot (Implementation notes).** A body just over `ERROR_SLOT_EDGES` whose error path raises again before its entry has loaded the slot (a drop that raises is fatal, so none should); a closure body and a composable body over the threshold; a raise inside the compose transform's prologue of such a body.
+12. **The sparse error paths.** A site whose held locals lie in a chunk the analysis keeps `Ones`; a stack whose span crosses a word with no local on it; a local of index 63 or 64.
 
 ## The decisions I am least sure of
 

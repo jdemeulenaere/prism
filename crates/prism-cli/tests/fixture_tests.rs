@@ -659,6 +659,14 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
             });
         entries.extend([1, count, 1 + hash % count, 1 + (hash >> 32) % count]);
     }
+    // `PRISM_INJECT_LOG=<file>` appends each case's count of entries and of injected runs, for
+    // the sweep's report.
+    if let Some(log) = std::env::var_os("PRISM_INJECT_LOG") {
+        use std::io::Write;
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
+            let _ = writeln!(file, "{} {} {}", case.name, count, entries.len());
+        }
+    }
     let mut problems = Vec::new();
     for at in entries {
         let output = case_command(case, entry, &cache, true, Some(&at.to_string()))
@@ -1711,6 +1719,12 @@ fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
             entries.extend(1..=count.min(2000));
         } else if count > 0 {
             entries.extend([1, count, 1 + count / 3, 1 + 2 * count / 3]);
+        }
+        if let Some(log) = std::env::var_os("PRISM_INJECT_LOG") {
+            use std::io::Write;
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
+                let _ = writeln!(file, "{} {} {}", relative.display(), count, entries.len());
+            }
         }
         for at in entries {
             let output = session(Some(at.to_string()));
