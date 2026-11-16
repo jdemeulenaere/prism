@@ -52,7 +52,7 @@ fn table_keys(name: &str, member: &Member) -> Vec<String> {
 /// The member of `info` that has the key `key`, with its name in the record, when it is not
 /// private: one probe, by the function's key or the property's name (`name#set` is the setter
 /// of the property `name`).
-fn member_with_key<'a>(info: &'a ClassInfo, key: &str) -> Option<&'a Member> {
+pub(super) fn member_with_key<'a>(info: &'a ClassInfo, key: &str) -> Option<&'a Member> {
     let name = key
         .strip_suffix(prism_ast::decl::SETTER_SUFFIX)
         .unwrap_or(key);
@@ -717,9 +717,19 @@ impl TypeChecker {
     ) -> Option<prism_typed_tree::ExpressionId> {
         let symbol = self.env.lookup(super::THIS)?.clone();
         let this = self.symbol_node(&symbol, super::THIS, span);
+        let this_type = self.ty(this);
         let object = self.peel_indirection_nodes(this);
         let object = self.consume(object);
-        let target = self.object_type(target);
+        // With the arguments the class gives the supertype (D6 of `generic-classes`): a
+        // `super.pick(x)` in `class C : G<Double>` takes and gives a `Double`.
+        let target = match (
+            self.object_type(target),
+            self.arguments_toward(&this_type, target),
+        ) {
+            (Type::Class { id, .. }, Some(arguments)) => Type::Class { id, arguments },
+            (Type::Interface { id, .. }, Some(arguments)) => Type::Interface { id, arguments },
+            (target, _) => target,
+        };
         Some(self.coerce_to(object, &target))
     }
 
@@ -934,7 +944,19 @@ impl TypeChecker {
     /// The member keyed `key` that the class or interface `id` would override: the nearest
     /// declaration in its supertypes, with its owner, or one of `Any`'s.
     pub(super) fn overridden(&self, id: &NominalId, key: &str) -> Option<(NominalId, Member)> {
-        let info = self.classes.get(id)?;
+        self.override_candidates(id).into_iter().find_map(|owner| {
+            let owner_info = self.classes.get(&owner)?;
+            member_with_key(owner_info, key).map(|member| (owner.clone(), member.clone()))
+        })
+    }
+
+    /// The supertypes of the class or interface `id` in the order an override looks for the
+    /// member it overrides: the superclass chain, nearest first, then the interfaces of the
+    /// class and of each superclass, each followed by those it extends.
+    pub(super) fn override_candidates(&self, id: &NominalId) -> Vec<NominalId> {
+        let Some(info) = self.classes.get(id) else {
+            return Vec::new();
+        };
         let mut candidates: Vec<NominalId> = Vec::new();
         if let Some(superclass) = &info.superclass {
             candidates.extend(self.types.superclass_chain(superclass));
@@ -957,10 +979,7 @@ impl TypeChecker {
             }
         }
         candidates.extend(all);
-        candidates.into_iter().find_map(|owner| {
-            let owner_info = self.classes.get(&owner)?;
-            member_with_key(owner_info, key).map(|member| (owner.clone(), member.clone()))
-        })
+        candidates
     }
 
     /// Whether the member `member` of `owner` may be overridden: open, abstract, an open

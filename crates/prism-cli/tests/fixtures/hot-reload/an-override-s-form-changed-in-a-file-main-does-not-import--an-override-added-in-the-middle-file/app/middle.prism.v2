@@ -1,0 +1,7 @@
+package app
+
+import /lib/base
+
+public open class M : G<Double>(1.5) {
+    override fun pick(x: Double, flag: Boolean): Double = if (flag) x * 2.0 else seed
+}

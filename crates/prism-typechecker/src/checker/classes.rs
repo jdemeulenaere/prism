@@ -400,29 +400,35 @@ impl TypeChecker {
             .any(|(class, _, _)| !class.type_parameters.is_empty());
         if any_generic && !self.imported_conventions_applied {
             self.imported_conventions_applied = true;
-            // Another file's classes first, bases first: an override there takes the form of
-            // the member it overrides as the class's own file gave it, which a call from this
-            // file must pass (task 10.1).
-            let mut imported: Vec<(NominalId, usize)> = self
+            // Another file's classes too, each after its supertypes: an override there takes
+            // the form of the member it overrides as the class's own file gave it, which a
+            // call from this file must pass (task 10.1).
+            let mut imported: Vec<NominalId> = self
                 .classes
                 .iter()
-                .filter(|(_, info)| {
+                .filter(|(id, info)| {
                     !info.own
-                        && info
+                        && (info
                             .members
                             .values()
                             .any(|member| member.modifiers().is_override)
+                            || self
+                                .hidden_member_signatures
+                                .get(*id)
+                                .is_some_and(|members| {
+                                    members.values().any(|(_, is_override)| *is_override)
+                                }))
                 })
-                .map(|(id, _)| (id.clone(), self.types.superclass_chain(id).len()))
+                .map(|(id, _)| id.clone())
                 .collect();
-            imported.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-            for (id, _) in &imported {
-                self.apply_override_conventions(id);
+            imported.sort();
+            for id in &imported {
+                self.give_override_forms(id);
             }
         }
         for (_, id, _) in &ordered {
             if any_generic && self.classes.get(id).is_some_and(|info| info.own) {
-                self.apply_override_conventions(id);
+                self.give_override_forms(id);
             }
         }
         for (_, id, _) in &ordered {
@@ -1141,6 +1147,7 @@ impl TypeChecker {
             self.unimported_member_names.remove(id);
         }
         if visible {
+            self.hidden_member_signatures.remove(id);
             self.exported_nominals.insert(id.clone());
             let package = Some(package.to_string()).filter(|package| !package.is_empty());
             let function = |member: &prism_abi::AbiMember, name: String| {
@@ -1294,10 +1301,11 @@ impl TypeChecker {
                 info.nested
                     .insert(own, NominalId::new(id.module.clone(), nested.clone()));
             }
-        } else if !class_parameters.is_empty() {
-            // A generic class or interface known for its contents alone: the declared types
-            // of its member functions, from which an override in another file takes its form
-            // (D9 and task 10.1 of `generic-classes`).
+        } else {
+            // A class or interface known for its contents alone: the declared types of its
+            // member functions, from which an override in another file takes its form (D9
+            // and task 10.1 of `generic-classes`). A class that is not generic counts too: a
+            // member it introduces gives its overrides its own form.
             let signatures = class
                 .functions
                 .iter()
@@ -1313,7 +1321,10 @@ impl TypeChecker {
                         .map_or(Type::Error, |ty| type_from_abi(ty, &class_parameters));
                     (
                         function_key(&member.name),
-                        Type::function(false, params, ret),
+                        (
+                            Type::function(false, params, ret),
+                            member.modifiers.is_override,
+                        ),
                     )
                 })
                 .collect();

@@ -1,0 +1,5 @@
+import /prism/core
+
+public interface Src<T> {
+    public fun pick(x: T, flag: Boolean): Int
+}

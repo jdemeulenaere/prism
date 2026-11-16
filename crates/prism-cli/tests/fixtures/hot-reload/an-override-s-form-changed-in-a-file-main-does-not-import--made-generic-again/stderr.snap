@@ -1,0 +1,4 @@
+reload: the supertypes or overridable members of app/middle::M changed; running main again
+reload: the supertypes or overridable members of app/model::C changed; running main again
+reload: the supertypes or overridable members of lib/base::G changed; running main again
+watch: main returned with status 0; waiting for changes

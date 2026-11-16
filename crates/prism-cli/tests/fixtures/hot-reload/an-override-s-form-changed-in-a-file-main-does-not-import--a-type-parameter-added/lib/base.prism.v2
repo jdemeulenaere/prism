@@ -1,0 +1,11 @@
+package lib
+
+import /prism/core
+
+public open class G<T, U>(val seed: T) {
+    public open fun pick(x: T, flag: Boolean): T = if (flag) x else seed
+}
+
+public interface Src<T> {
+    public fun produce(): T
+}

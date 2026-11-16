@@ -7,6 +7,13 @@ A use of a generic class or interface of another file at any type arguments MUST
 - **WHEN** `lib/box.prism` declares `public class Box<T>(public val value: T) { public fun get(): T = value }`, `app/a.prism` and `app/b.prism` import it and use `Box<Int>` and `Box<Long>`, `app/main.prism` imports both, the program runs with `prism run --explain-cache app/main.prism`, the body of `get` is changed to `return value`, and the program runs again
 - **THEN** the second run lists `lib/box.prism` as `checked` and `app/a.prism`, `app/b.prism` and `app/main.prism` as `reused`, and lists no instance entry for `Box`
 
+### Requirement: An Override's Form Is Covered by Its Importers' Keys
+Each file MUST give every override it knows the form (a word or a typed value at each parameter and the result) its own file gives it, whatever order it meets the classes in. An edit of a supertype that changes an override's form MUST change the check key of every file that calls the override, imported or not.
+
+#### Scenario: An override's form follows its supertypes' edits
+- **WHEN** `lib/base.prism` declares `public open class G<T>(val seed: T)` with `public open fun pick(x: T, flag: Boolean): T` and `public interface Src<T>`, `app/middle.prism` declares `public open class M : G<Double>(1.5)`, `app/model.prism` declares `public class C : M()` overriding `pick` at `Double` and `public class LongSrc(val n: Long) : Src<Long>`, `app/main.prism` imports `model` alone and calls both, and the program runs with `prism run --explain-cache --check-allocations` after each of these edits in turn: `pick` made `Double` in `G`; made `T` again; a second type parameter added to `G` (and `M`'s supertype given it); `G`'s bound made `Any`; `Src`'s parameter made `out`; an override of `pick` added to `M`; `pick` removed from `G` and introduced by `M`
+- **THEN** each run lists `app/main.prism` as `checked`, except the run after `T` is restored, which lists it as `reused` (the cache holds the first run's entry for that content), and each prints what a run without the cache prints
+
 ## MODIFIED Requirements
 
 ### Requirement: Generic Signatures in the ABI

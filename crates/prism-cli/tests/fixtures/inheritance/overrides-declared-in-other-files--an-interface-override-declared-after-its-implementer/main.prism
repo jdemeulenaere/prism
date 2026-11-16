@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+import m1
+
+fun main() {
+    val a = A()
+    println(a.pick(11.5, true))
+    println(throughJ(a))
+    println(throughSrc(a))
+    println(direct())
+}

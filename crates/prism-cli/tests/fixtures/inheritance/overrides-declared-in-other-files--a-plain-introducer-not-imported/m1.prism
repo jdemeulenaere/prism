@@ -1,0 +1,5 @@
+import /prism/core
+
+public open class Base {
+    public open fun pick(x: Double, flag: Boolean): Int = 1
+}

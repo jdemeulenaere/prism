@@ -1,0 +1,20 @@
+import /prism/core
+
+open class Entity(val id: Int)
+
+class Repository<T : Any>(var last: T)
+
+val kept: Repository<Entity> = Repository(Entity(7))
+
+fun show() {
+    println((kept.last as Entity).id)
+    kept.last = Entity((kept.last as Entity).id + 1)
+}
+
+fun main() {
+    var i = 0
+    while (i < 4) {
+        show()
+        i += 1
+    }
+}

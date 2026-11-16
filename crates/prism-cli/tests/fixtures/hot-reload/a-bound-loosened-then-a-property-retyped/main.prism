@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+open class Entity(val id: Int)
+
+class Repository<T : Entity>(var last: T)
+
+val kept: Repository<Entity> = Repository(Entity(7))
+
+fun show() {
+    println(kept.last.id)
+    kept.last = Entity(kept.last.id + 1)
+}
+
+fun main() {
+    var i = 0
+    while (i < 4) {
+        show()
+        i += 1
+    }
+}

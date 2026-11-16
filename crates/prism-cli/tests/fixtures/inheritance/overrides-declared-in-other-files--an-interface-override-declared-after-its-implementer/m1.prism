@@ -1,0 +1,16 @@
+import /prism/core
+import m0
+
+public class A : J {
+    override fun pick(x: Double, flag: Boolean): Int = if (flag) x.toInt() else 0
+}
+
+public interface J : Src<Double> {
+    override fun pick(x: Double, flag: Boolean): Int
+}
+
+public fun throughJ(j: J): Int = j.pick(2.5, true)
+
+public fun throughSrc(s: Src<Double>): Int = s.pick(3.5, true)
+
+public fun direct(): Int = A().pick(4.5, true)

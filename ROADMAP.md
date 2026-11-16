@@ -882,7 +882,6 @@ Agreed with the user in the post–Milestone 2 review ([`docs/milestone-2-review
 - [ ] collections: `get`, `set` and `iterator` members of generic classes, and lists of a class's type parameter in members (`generic-classes` D5).
 - [ ] stage 6: lift the `<T : Any?>` a generic function's body asks for when it gives an unbounded `T` to a class (`generic-classes` D4).
 - [ ] `generics-surface`: type parameters on member functions, `where` clauses, use-site projections.
-- [ ] `generic-classes` follow-up: an override's form in its file's ABI hash or tables fingerprint, so that an edit of a supertype's file re-checks callers that import only the overriding file (design, group 10).
 - [ ] `generic-classes` follow-up: a word unboxed to an immediate needs no release at its drop, and a word parameter read only by such an unbox needs no shadow root: the +0.6 ns of a direct call in the generic form over its target (design, "Measurements of the apply").
 
 ## Phase 5: Tier 2 Release Backend (LLVM AOT), LSP & Self-Hosting (Milestone 3) (Current)

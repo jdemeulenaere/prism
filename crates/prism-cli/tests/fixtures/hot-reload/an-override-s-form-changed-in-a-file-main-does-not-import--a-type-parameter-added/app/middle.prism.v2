@@ -1,0 +1,5 @@
+package app
+
+import /lib/base
+
+public open class M : G<Double, Int>(1.5)

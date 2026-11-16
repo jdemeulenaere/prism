@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Box<T>(val value: T) {
+    open fun pick(x: T, flag: Boolean): T = if (flag) x else value
+}
+
+open class Middle : Box<Double>(1.5)
+
+class Through : Middle() {
+    override fun pick(x: Double, flag: Boolean): Double = if (flag) super.pick(x, flag) + 1.0 else super.value
+}
+
+class Direct : Box<Long>(3000000000L) {
+    override fun pick(x: Long, flag: Boolean): Long = super.pick(x, flag) + 1L
+}
+
+fun main() {
+    println(Through().pick(2.5, true))
+    println(Through().pick(2.5, false))
+    val d: Box<Long> = Direct()
+    println(d.pick(4L, true))
+    println(d.pick(4L, false))
+}

@@ -1,0 +1,12 @@
+import /prism/core
+import m0
+import m1
+
+public class C : Base(), Src<Double> {
+    override fun pick(x: Double, flag: Boolean): Int = if (flag) x.toInt() else 0
+}
+
+public fun throughSrc(c: C): Int {
+    val s: Src<Double> = c
+    return s.pick(7.5, true)
+}

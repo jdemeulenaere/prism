@@ -327,45 +327,70 @@ pub(super) fn crosses_word(conventional: &Type, written: &Type) -> bool {
 }
 
 impl TypeChecker {
+    /// The type of the member function keyed `key` that the class or interface `owner`
+    /// declares, as its overrides see it: its form once [`TypeChecker::give_override_forms`]
+    /// has run for `owner`. Read from the members this file registered, or from the entry of
+    /// a class it knows for its contents alone. `Some(None)` for a member that is not a
+    /// function; `None` when `owner` declares nothing under `key`.
+    fn declared_member_type(&self, owner: &NominalId, key: &str) -> Option<Option<Type>> {
+        if let Some(member) = self
+            .classes
+            .get(owner)
+            .and_then(|info| super::inheritance::member_with_key(info, key))
+        {
+            return Some(match member {
+                super::classes::Member::Function(function) => Some(function.extension.symbol.ty()),
+                _ => None,
+            });
+        }
+        let (ty, _) = self.hidden_member_signatures.get(owner)?.get(key)?;
+        Some(Some(ty.clone()))
+    }
+
+    /// The type of the member keyed `key` that an override in `id` overrides: the nearest
+    /// declaration in its supertypes (in the order of [`TypeChecker::override_candidates`]),
+    /// whether this file registered its members or knows it for its contents alone. `None`
+    /// when no supertype declares it or the nearest declaration is not a function.
+    fn overridden_type(&self, id: &NominalId, key: &str) -> Option<Type> {
+        self.override_candidates(id)
+            .into_iter()
+            .find_map(|owner| self.declared_member_type(&owner, key))
+            .flatten()
+    }
+
+    /// Gives the overrides of the class or interface `id` their forms (D9), after those of
+    /// its supertypes, each class once: an override takes the form of the member it
+    /// overrides, which a chain of overrides carries down. Every file gives every class it
+    /// knows the same forms, from the same declarations (the entries of its imports and of
+    /// the types they reach), so a caller and the class's own file agree on each function's
+    /// form whatever order they meet the classes in (task 10.1).
+    pub(super) fn give_override_forms(&mut self, id: &NominalId) {
+        if !self.override_forms_given.insert(id.clone()) {
+            return;
+        }
+        let Some(info) = self.classes.get(id) else {
+            return;
+        };
+        let supertypes: Vec<NominalId> = info
+            .superclass
+            .iter()
+            .chain(info.interfaces.iter())
+            .cloned()
+            .collect();
+        for supertype in &supertypes {
+            self.give_override_forms(supertype);
+        }
+        self.apply_override_conventions(id);
+    }
+
     /// Gives each override of the class or interface `id` whose overridden member declares a
     /// type parameter at a parameter or its result the form of that member (D9): its function
     /// takes and gives words there, whatever its declaration writes, so that a call through any
     /// supertype and through its own class pass the same values. Its written signature is kept
-    /// in [`TypeChecker::written_views`] for its callers and its body.
-    /// The declared type of the member `key` of a supertype of `id` that this file knows for
-    /// its contents alone (its file is not imported), the nearest first: the member an
-    /// override in another file overrides, whose form the override takes (task 10.1).
-    fn hidden_overridden(&self, id: &NominalId, key: &str) -> Option<Type> {
-        if self.hidden_member_signatures.is_empty() {
-            return None;
-        }
-        let info = self.classes.get(id)?;
-        let mut candidates: Vec<NominalId> = Vec::new();
-        if let Some(superclass) = &info.superclass {
-            candidates.extend(self.types.superclass_chain(superclass));
-        }
-        let mut interfaces = info.interfaces.clone();
-        for class in &candidates {
-            if let Some(class_info) = self.classes.get(class) {
-                interfaces.extend(class_info.interfaces.iter().cloned());
-            }
-        }
-        for interface in interfaces {
-            if !candidates.contains(&interface) {
-                candidates.push(interface.clone());
-            }
-            for inherited in self.types.implemented_interfaces(&interface) {
-                if !candidates.contains(&inherited) {
-                    candidates.push(inherited);
-                }
-            }
-        }
-        candidates
-            .into_iter()
-            .find_map(|owner| self.hidden_member_signatures.get(&owner)?.get(key).cloned())
-    }
-
-    pub(super) fn apply_override_conventions(&mut self, id: &NominalId) {
+    /// in [`TypeChecker::written_views`] for its callers and its body. An override of a class
+    /// this file knows for its contents alone has its form recorded among
+    /// [`TypeChecker::hidden_member_signatures`], for the overrides below it.
+    fn apply_override_conventions(&mut self, id: &NominalId) {
         let Some(info) = self.classes.get(id) else {
             return;
         };
@@ -379,14 +404,41 @@ impl TypeChecker {
             })
             .map(|(name, _)| name.clone())
             .collect();
+        let hidden_overrides: Vec<String> = self
+            .hidden_member_signatures
+            .get(id)
+            .map(|members| {
+                members
+                    .iter()
+                    .filter(|(_, (_, is_override))| *is_override)
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in hidden_overrides {
+            let Some(base_ty) = self.overridden_type(id, &name) else {
+                continue;
+            };
+            let Some((written, _)) = self
+                .hidden_member_signatures
+                .get(id)
+                .and_then(|members| members.get(&name))
+            else {
+                continue;
+            };
+            if let Some(convention) = convention_of(&base_ty, written) {
+                if let Some((form, _)) = self
+                    .hidden_member_signatures
+                    .get_mut(id)
+                    .and_then(|members| members.get_mut(&name))
+                {
+                    *form = convention;
+                }
+            }
+        }
         for name in overrides {
-            let base_ty = match self.overridden(id, &name) {
-                Some((_, super::classes::Member::Function(base))) => base.extension.symbol.ty(),
-                Some(_) => continue,
-                None => match self.hidden_overridden(id, &name) {
-                    Some(ty) => ty,
-                    None => continue,
-                },
+            let Some(base_ty) = self.overridden_type(id, &name) else {
+                continue;
             };
             let Some(super::classes::Member::Function(function)) = self
                 .classes
@@ -396,40 +448,9 @@ impl TypeChecker {
                 continue;
             };
             let written = function.extension.symbol.ty();
-            let (
-                Type::Fn {
-                    params: base_params,
-                    ret: base_ret,
-                    ..
-                },
-                Type::Fn {
-                    is_compose,
-                    receiver,
-                    params,
-                    kinds,
-                    ret,
-                },
-            ) = (base_ty, written.clone())
-            else {
+            let Some(convention) = convention_of(&base_ty, &written) else {
                 continue;
             };
-            if base_params.len() != params.len() {
-                continue;
-            }
-            let convention = Type::Fn {
-                is_compose,
-                receiver,
-                params: base_params
-                    .iter()
-                    .zip(&params)
-                    .map(|(base, written)| conventional(base, written))
-                    .collect(),
-                kinds,
-                ret: Box::new(conventional(&base_ret, &ret)),
-            };
-            if convention == written {
-                continue;
-            }
             let member = name.trim_end_matches("()").to_string();
             let path = function.extension.path(&member);
             self.written_views.insert(path, written);
@@ -446,6 +467,43 @@ impl TypeChecker {
             }
         }
     }
+}
+
+/// The form of an override written `written` whose overridden member's form is `base` (D9),
+/// when it differs from what is written: the word at each position where the base takes one.
+fn convention_of(base: &Type, written: &Type) -> Option<Type> {
+    let (
+        Type::Fn {
+            params: base_params,
+            ret: base_ret,
+            ..
+        },
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            kinds,
+            ret,
+        },
+    ) = (base, written)
+    else {
+        return None;
+    };
+    if base_params.len() != params.len() {
+        return None;
+    }
+    let convention = Type::Fn {
+        is_compose: *is_compose,
+        receiver: *receiver,
+        params: base_params
+            .iter()
+            .zip(params)
+            .map(|(base, written)| conventional(base, written))
+            .collect(),
+        kinds: kinds.clone(),
+        ret: Box::new(conventional(base_ret, ret)),
+    };
+    (convention != *written).then_some(convention)
 }
 
 /// Where the positions of the thunks the checker writes start: past any source text.

@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+interface Sink<T> {
+    fun put(x: T): Int
+}
+
+class Counted : Sink<Int> {
+    var total: Int = 0
+
+    override fun put(x: Int): Int {
+        total += x
+        return total
+    }
+}
+
+val kept: Counted = Counted()
+
+fun feed(s: Sink<Int>): Int = s.put(2)
+
+fun main() {
+    println(feed(kept))
+    println(feed(kept))
+}

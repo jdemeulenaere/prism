@@ -1,0 +1,12 @@
+package app
+
+import /lib/base
+import middle
+
+public class C : M() {
+    override fun pick(x: Double, flag: Boolean): Double = if (flag) super.pick(x, flag) + 1.0 else seed
+}
+
+public class LongSrc(val n: Long) : Src<Long> {
+    override fun produce(): Long = n
+}

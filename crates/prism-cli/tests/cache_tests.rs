@@ -3057,3 +3057,252 @@ fn a_private_property_added_to_another_unit_s_superclass() {
         run_explanation(&output)
     );
 }
+
+// --- Generic classes (task 10.2 of `generic-classes`)
+
+/// compilation-and-abi: "A body edit under two users". A body edit of a generic class checks
+/// its own file alone, and no run lists an instance of it.
+#[test]
+fn a_body_edit_under_two_users() {
+    const BOX: &str = "package lib\npublic class Box<T>(public val value: T) {\n    public fun get(): T = value\n}\n";
+    let workspace = Workspace::new(
+        "generic-class-body",
+        &[
+            ("lib/box.prism", BOX),
+            (
+                "app/a.prism",
+                "package app\nimport /lib/box\npublic fun a(): Int = Box(2).get() + 1\n",
+            ),
+            (
+                "app/b.prism",
+                "package app\nimport /lib/box\npublic fun b(): Long = Box(3000000000L).get() + 1L\n",
+            ),
+            (
+                "app/main.prism",
+                "package app\nimport /prism/core\nimport a\nimport b\nfun main() {\n    println(a())\n    println(b())\n}\n",
+            ),
+        ],
+    );
+    let (stdout, cold) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "3\n3000000001\n");
+    assert!(
+        !cold.iter().any(|line| line.contains("instance")),
+        "{:?}",
+        cold
+    );
+    workspace.write(
+        "lib/box.prism",
+        &BOX.replace("T = value", "T {\n        return value\n    }"),
+    );
+    let (stdout, warm) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "3\n3000000001\n");
+    let checks: Vec<&String> = warm
+        .iter()
+        .filter(|line| line.starts_with("checked ") || line.starts_with("reused "))
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            "checked lib/box.prism",
+            "reused app/a.prism",
+            "reused app/b.prism",
+            "reused app/main.prism",
+        ],
+        "{:?}",
+        warm
+    );
+    assert!(
+        !warm.iter().any(|line| line.contains("instance")),
+        "{:?}",
+        warm
+    );
+}
+
+/// compilation-and-abi: "The type parameters of a class", through `prism abi`: the printed
+/// entry, the same hash after a renaming, another after each other edit.
+#[test]
+fn the_printed_type_parameters_of_a_class() {
+    const SOURCE: &str = "package lib\npublic interface Source<out T> {\n    public fun next(): T\n}\npublic class Cell<T : Any>(public val value: T) : Source<T> {\n    override fun next(): T = value\n}\n";
+    let workspace = Workspace::new("class-type-parameters", &[("lib/source.prism", SOURCE)]);
+    let printed = abi_lines(&workspace, "lib/source.prism").join("\n");
+    assert!(printed.contains("Source<out T>"), "{}", printed);
+    assert!(printed.contains("Cell<T : Any>"), "{}", printed);
+    let original = abi_hash(&workspace, "lib/source.prism");
+    workspace.write(
+        "lib/source.prism",
+        &SOURCE
+            .replace(
+                "Cell<T : Any>(public val value: T) : Source<T>",
+                "Cell<E : Any>(public val value: E) : Source<E>",
+            )
+            .replace("override fun next(): T", "override fun next(): E"),
+    );
+    assert_eq!(
+        abi_hash(&workspace, "lib/source.prism"),
+        original,
+        "renamed"
+    );
+    for (edit, what) in [
+        (
+            SOURCE.replace("Source<out T>", "Source<T>"),
+            "'out' removed",
+        ),
+        (
+            SOURCE.replace("T : Any>", "T : Any?>"),
+            "the bound made nullable",
+        ),
+    ] {
+        workspace.write("lib/source.prism", &edit);
+        assert_ne!(
+            abi_hash(&workspace, "lib/source.prism"),
+            original,
+            "{}",
+            what
+        );
+    }
+}
+
+// --- The forms of overrides across files (task 10.2 of `generic-classes`)
+
+/// The files of "An override's form follows its supertypes' edits" (`compilation-and-abi`):
+/// `main` imports `model` alone, whose `C` overrides through `middle`'s `M` a member that
+/// `base`'s `G` introduces. Whether `C.pick` takes words or raw numbers is decided by `G`
+/// and `M`, files `main` does not import.
+const FORM_BASE: &str = "package lib\nimport /prism/core\npublic open class G<T>(val seed: T) {\n    public open fun pick(x: T, flag: Boolean): T = if (flag) x else seed\n}\npublic interface Src<T> {\n    public fun produce(): T\n}\n";
+const FORM_MIDDLE: &str = "package app\nimport /lib/base\npublic open class M : G<Double>(1.5)\n";
+const FORM_MODEL: &str = "package app\nimport /lib/base\nimport middle\npublic class C : M() {\n    override fun pick(x: Double, flag: Boolean): Double = if (flag) super.pick(x, flag) + 1.0 else seed\n}\npublic class LongSrc(val n: Long) : Src<Long> {\n    override fun produce(): Long = n\n}\n";
+const FORM_MAIN: &str = "package app\nimport /prism/core\nimport model\nfun main() {\n    val c = C()\n    println(c.pick(11.5, true))\n    println(c.pick(11.5, false))\n    println(LongSrc(5L).produce() + 1L)\n}\n";
+
+const CHECKED_MAIN: &str = "checked app/main.prism";
+
+/// A run of `app/main.prism` under `--check-allocations` with the cache, which must print
+/// `expected`, explain `main` with the line `main_line` (`checked app/main.prism` for a new
+/// key, `reused ...` for a state the cache has seen), and print what a run without the cache
+/// prints.
+fn run_checking_main(workspace: &Workspace, expected: &str, main_line: &str, step: &str) {
+    let output = workspace.run(&[
+        "run",
+        "--explain-cache",
+        "--check-allocations",
+        "app/main.prism",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}: {}\n{}",
+        step,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        expected,
+        "{}",
+        step
+    );
+    assert!(
+        run_explanation(&output).contains(&main_line.to_string()),
+        "{}: {:?}",
+        step,
+        run_explanation(&output)
+    );
+    let fresh = workspace.run(&["run", "--no-cache", "--check-allocations", "app/main.prism"]);
+    assert_success(&fresh);
+    assert_eq!(String::from_utf8_lossy(&fresh.stdout), expected, "{}", step);
+}
+
+/// compilation-and-abi: "An override's form follows its supertypes' edits". Each edit of a
+/// file `main` does not import, with `main` cached from the step before, checks `main` again
+/// (the importer's ABI hash covers the entries of the supertypes its classes reach), and the
+/// cached program prints what an uncached one does: a call never passes a raw number where
+/// the override reads a word, or the reverse.
+#[test]
+fn an_override_s_form_follows_its_supertypes_edits() {
+    let workspace = Workspace::new(
+        "override-forms",
+        &[
+            ("lib/base.prism", FORM_BASE),
+            ("app/middle.prism", FORM_MIDDLE),
+            ("app/model.prism", FORM_MODEL),
+            ("app/main.prism", FORM_MAIN),
+        ],
+    );
+    let (stdout, _) = workspace.run_explain("app/main.prism");
+    assert_eq!(stdout, "12.5\n1.5\n6\n");
+    // The introducer's parameter made concrete: `C.pick` takes raw numbers.
+    let concrete = FORM_BASE.replace(
+        "public open fun pick(x: T, flag: Boolean): T = if (flag) x else seed",
+        "public open fun pick(x: Double, flag: Boolean): Double = if (flag) x else 0.0",
+    );
+    workspace.write("lib/base.prism", &concrete);
+    run_checking_main(&workspace, "12.5\n1.5\n6\n", CHECKED_MAIN, "made concrete");
+    // And back: words again, which the cache has seen (the key of every file is the one of
+    // the first run).
+    workspace.write("lib/base.prism", FORM_BASE);
+    run_checking_main(
+        &workspace,
+        "12.5\n1.5\n6\n",
+        "reused app/main.prism",
+        "made generic again",
+    );
+    // A type parameter added.
+    let two = FORM_BASE.replace("G<T>(val seed: T)", "G<T, U>(val seed: T)");
+    workspace.write("lib/base.prism", &two);
+    workspace.write(
+        "app/middle.prism",
+        &FORM_MIDDLE.replace("G<Double>", "G<Double, Int>"),
+    );
+    run_checking_main(
+        &workspace,
+        "12.5\n1.5\n6\n",
+        CHECKED_MAIN,
+        "a type parameter added",
+    );
+    // A bound changed.
+    let bounded = two.replace("G<T, U>", "G<T : Any, U>");
+    workspace.write("lib/base.prism", &bounded);
+    run_checking_main(
+        &workspace,
+        "12.5\n1.5\n6\n",
+        CHECKED_MAIN,
+        "a bound changed",
+    );
+    // Variance changed.
+    let variant = bounded.replace("Src<T>", "Src<out T>");
+    workspace.write("lib/base.prism", &variant);
+    run_checking_main(
+        &workspace,
+        "12.5\n1.5\n6\n",
+        CHECKED_MAIN,
+        "variance changed",
+    );
+    // An override added in the middle file.
+    workspace.write(
+        "app/middle.prism",
+        "package app\nimport /lib/base\npublic open class M : G<Double, Int>(1.5) {\n    override fun pick(x: Double, flag: Boolean): Double = if (flag) x * 2.0 else seed\n}\n",
+    );
+    run_checking_main(
+        &workspace,
+        "24.0\n1.5\n6\n",
+        CHECKED_MAIN,
+        "an override added in the middle",
+    );
+    // The middle file introduces the member instead: raw numbers again, the base's member
+    // gone.
+    workspace.write(
+        "lib/base.prism",
+        &variant.replace(
+            "    public open fun pick(x: T, flag: Boolean): T = if (flag) x else seed\n",
+            "",
+        ),
+    );
+    workspace.write(
+        "app/middle.prism",
+        "package app\nimport /lib/base\npublic open class M : G<Double, Int>(1.5) {\n    public open fun pick(x: Double, flag: Boolean): Double = if (flag) x * 3.0 else seed\n}\n",
+    );
+    run_checking_main(
+        &workspace,
+        "35.5\n1.5\n6\n",
+        CHECKED_MAIN,
+        "introduced in the middle",
+    );
+}
