@@ -1,0 +1,8 @@
+// expect: E4006
+// run: 1
+import /prism/core
+open class Shape
+class Circle(val r: Int) : Shape()
+open class Holder(val fixed: Shape) { open val loose: Shape = fixed }
+fun f(h: Holder): Int { if (h.fixed is Circle) { return h.fixed.r }; if (h.loose is Circle) { return h.loose.r }; return 0 }
+fun main() { println(f(Holder(Circle(1)))) }

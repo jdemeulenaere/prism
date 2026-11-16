@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'r' on type 'Shape'
+  --> main.prism:7:102
+    7 | fun f(h: Holder): Int { if (h.fixed is Circle) { return h.fixed.r }; if (h.loose is Circle) { return h.loose.r }; return 0 }
+      |                                                                                                      ^
+   = help: a test of 'h.loose' does not narrow it: 'loose' is open, and a subclass may give it a getter that returns another value; read it into a 'val' first, as in 'val loose = h.loose'

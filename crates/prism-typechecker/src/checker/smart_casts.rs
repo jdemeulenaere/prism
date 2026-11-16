@@ -962,9 +962,6 @@ impl TypeChecker {
         member: &str,
         call: bool,
     ) -> Option<String> {
-        if self.narrowed_alternatives.is_empty() {
-            return None;
-        }
         let mut current = receiver;
         loop {
             match self.builder.kind(current) {
@@ -972,6 +969,7 @@ impl TypeChecker {
                     kind: CoercionKind::Unbox,
                     ..
                 } => break,
+                ExpressionKind::Call(_) => return self.open_property_help(current),
                 ExpressionKind::Move { place: next }
                 | ExpressionKind::Copy { place: next }
                 | ExpressionKind::Borrow { place: next, .. }
@@ -979,6 +977,9 @@ impl TypeChecker {
                 | ExpressionKind::Coerce { value: next, .. } => current = *next,
                 _ => return None,
             }
+        }
+        if self.narrowed_alternatives.is_empty() {
+            return None;
         }
         let (text, lost) = self.narrowed_alternatives.get(&self.builder.span_of(current))?;
         let narrowed = self.builder.type_of(current);
@@ -995,6 +996,52 @@ impl TypeChecker {
             owner,
             member,
             if call { "()" } else { "" }
+        ))
+    }
+
+    /// When `call` reads a property that a subclass may give a getter (open, an open override,
+    /// an interface's), which no test narrows (the requirement "Open Properties Are Not
+    /// Narrowed"): why, and the `val` to test instead.
+    fn open_property_help(&self, call: ExpressionId) -> Option<String> {
+        let ExpressionKind::Call(call) = self.builder.kind(call) else {
+            return None;
+        };
+        let path = match &call.callee {
+            prism_typed_tree::Callee::Function(path) => path,
+            prism_typed_tree::Callee::Dispatched(dispatch) => &dispatch.member,
+            _ => return None,
+        };
+        let receiver = match call.arguments.as_slice() {
+            [Argument::Written(receiver)] if call.has_receiver => *receiver,
+            _ => return None,
+        };
+        let property = path.name.rsplit('.').next()?;
+        let owner = match crate::checker::peel_indirection(self.builder.type_of(receiver)) {
+            Type::Class { id, .. } | Type::Interface { id, .. } => id.clone(),
+            _ => return None,
+        };
+        let declared = self.class_property(&owner, property)?;
+        let open = self.types.is_interface(&owner)
+            || declared.modifiers.is_open
+            || declared.modifiers.is_abstract
+            || (declared.modifiers.is_override && !declared.modifiers.is_final);
+        if !open {
+            return None;
+        }
+        let mut target = receiver;
+        loop {
+            match self.builder.kind(target) {
+                ExpressionKind::Move { place }
+                | ExpressionKind::Copy { place }
+                | ExpressionKind::Share { place }
+                | ExpressionKind::Borrow { place, .. } => target = *place,
+                _ => break,
+            }
+        }
+        let text = format!("{}.{}", self.place_text(target)?, property);
+        Some(format!(
+            "a test of '{}' does not narrow it: '{}' is open, and a subclass may give it a getter that returns another value; read it into a 'val' first, as in 'val {} = {}'",
+            text, property, property, text
         ))
     }
 
