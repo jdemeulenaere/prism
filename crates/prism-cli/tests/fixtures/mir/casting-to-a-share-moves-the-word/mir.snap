@@ -2,8 +2,12 @@ module main
 fun main::f(_1: Any): Rc<Todo>? @4:1
   local _0: Rc<Todo>? (return)
   local _1 x: Any (argument)
+  local _2: Any (temporary)
   bb0:
-    _0 = unbox or null move _1 @4:28
+    storage_live _2 @4:28
+    _2 = share _1 @4:28
+    _0 = unbox or null move _2 @4:28
+    storage_dead _2 @4:28
     drop _1 -> bb1 @4:1
   bb1:
     return @4:1

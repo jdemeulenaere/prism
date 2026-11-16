@@ -15,7 +15,7 @@ use crate::error::TypeError;
 use crate::scope::Mutability;
 use crate::types::Type;
 use prism_ast::decl::{ExtensionPropertyDecl, SETTER_SUFFIX};
-use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind};
+use prism_ast::expr::{BinaryOp, CallArg, Expr, ExprKind, Literal};
 use prism_ast::Span;
 use prism_typed_tree::{
     BorrowOrigin, ExpressionId, ExpressionKind, LocalKind, SpelledOperator, StatementId,
@@ -121,6 +121,130 @@ impl TypeChecker {
                 close_brace: span,
             },
             ty,
+            span,
+        );
+        let kind = TreeStatementKind::Expression { value: block };
+        Some(self.builder.add_statement(kind, span))
+    }
+
+    /// `base.member op= value` where `member` is a class's property of a type parameter that
+    /// `base`'s arguments give a type (`b.value += 1` for a `Box<Int>`, D3 of
+    /// `generic-classes`): a block binding a borrow of the receiver, then the assignment of the
+    /// property with its read combined with the value, each crossing of the word converted once
+    /// as in any read and write. Returns `None`, leaving `base` inferred for the assignment's
+    /// own checks, for any other target.
+    pub(super) fn check_compound_word_property(
+        &mut self,
+        base: &Expr,
+        member: &str,
+        operator: BinaryOp,
+        value: &Expr,
+        span: Span,
+    ) -> Option<StatementId> {
+        if self.type_name_symbol(base).is_some() {
+            return None;
+        }
+        let key = base as *const Expr as usize;
+        let (base_id, writable) = match self.preinferred_places.remove(&key) {
+            Some((base_id, _, writable)) => (base_id, writable),
+            None => self.infer_place(base),
+        };
+        // A property the class inherits, through the supertype that declares it.
+        let owner = match peel_indirection(&self.ty(base_id)) {
+            Type::Class { id, .. } => self.inherited_owner(id, member),
+            _ => None,
+        };
+        let reached = match &owner {
+            Some(owner) => match self.arguments_toward(&self.ty(base_id), owner) {
+                Some(arguments) => Type::Class {
+                    id: owner.clone(),
+                    arguments,
+                },
+                None => self.object_type(owner),
+            },
+            None => peel_indirection(&self.ty(base_id)).clone(),
+        };
+        let substituted = match &reached {
+            Type::Class { id, .. } => {
+                self.ensure_property_inferred(id, member, span);
+                let declared = self
+                    .class_property(id, member)
+                    .filter(|property| property.field.is_some())
+                    .and_then(|property| property.ty.clone())
+                    .filter(super::generic_members::is_word_position);
+                declared.zip(self.member_arguments(&reached, id))
+                    .map(|(ty, arguments)| ty.substitute(&arguments))
+            }
+            _ => None,
+        };
+        // `++` and `--` add the number one of the property's type.
+        let value = match &substituted {
+            Some(ty) if super::assignments::is_increment_unit(value) => {
+                let literal = match ty {
+                    Type::Int => Some(Literal::Int(1)),
+                    Type::Long => Some(Literal::Long(1)),
+                    Type::Float => Some(Literal::Float(1.0)),
+                    Type::Double => Some(Literal::Double(1.0)),
+                    _ => None,
+                };
+                literal.map(|literal| Expr::new(ExprKind::Literal(literal), value.span))
+            }
+            Some(_) => Some(value.clone()),
+            None => None,
+        };
+        let Some(value) = value else {
+            self.preinferred_places
+                .insert(key, (base_id, true, writable));
+            return None;
+        };
+        // The receiver is evaluated once, into a local the read and the write both use.
+        self.env.enter_scope();
+        let base_place = self.peel_indirection_nodes(base_id);
+        let borrow = self.borrow(false, BorrowOrigin::Written, base_place);
+        self.synthesized_names += 1;
+        let name = format!("receiver#{}", self.synthesized_names);
+        let base_span = base.span;
+        let symbol = self.bind_local(
+            &name,
+            self.ty(borrow),
+            Mutability::Val,
+            LocalKind::Let,
+            base_span,
+        );
+        let local = Self::local_of(&symbol).expect("a bound local");
+        self.define_local(symbol);
+        let binding = self.builder.add_statement(
+            TreeStatementKind::Let {
+                local,
+                initializer: borrow,
+            },
+            base_span,
+        );
+        let target = Expr::new(
+            ExprKind::MemberAccess {
+                target: Box::new(Expr::new(ExprKind::Ident(name), base_span)),
+                member: member.to_string(),
+                is_safe_nav: false,
+            },
+            span,
+        );
+        let combined = Expr::new(
+            ExprKind::Binary {
+                op: operator,
+                left: Box::new(target.clone()),
+                right: Box::new(value),
+            },
+            span,
+        );
+        let assignment = self.check_assignment(&target, &combined, span);
+        self.env.exit_scope();
+        let block = self.add(
+            ExpressionKind::Block {
+                statements: vec![binding, assignment],
+                tail: None,
+                close_brace: span,
+            },
+            Type::Unit,
             span,
         );
         let kind = TreeStatementKind::Expression { value: block };

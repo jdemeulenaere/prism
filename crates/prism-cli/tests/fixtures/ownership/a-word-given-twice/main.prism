@@ -1,9 +1,13 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
+
 class Box<T>(val value: T)
 
 fun f(a: Any) {
     val b = Box(a)
     val c = Box(a)
+    println("${b.value} ${c.value}")
 }
 
 fun g(n: Int, o: Box<Int>) {
@@ -11,4 +15,10 @@ fun g(n: Int, o: Box<Int>) {
     val c = Box(n)
     val m = o.value
     val k = o.value
+    println(b.value + c.value + m + k)
+}
+
+fun main() {
+    f("a")
+    g(1, Box(2))
 }

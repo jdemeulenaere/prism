@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+class Holder(var item: Any) {
+    fun swap(next: Any): Any {
+        val old = item
+        item = next
+        return old
+    }
+}
+
+fun main() {
+    val h = Holder("a")
+    println("${h.swap("b")} ${h.item}")
+    val p = Holder(Pet(1))
+    val old = p.swap(Pet(2))
+    val again = p.item.clone()
+    println((old as Pet).id + (p.item as Pet).id + (again as Pet).id)
+}

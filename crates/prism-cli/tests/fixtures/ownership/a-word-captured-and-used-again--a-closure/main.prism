@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+class Cell<T>(var item: T) {
+    fun again(): T {
+        val held = item
+        val f = { held }
+        item = f()
+        return held
+    }
+}
+
+fun main() {
+    val a: Any = Pet(3)
+    val f = { a }
+    val g = f()
+    println((g as Pet).id + (a as Pet).id)
+    val c = Cell(Pet(4))
+    println(c.again().id + c.item.id)
+}

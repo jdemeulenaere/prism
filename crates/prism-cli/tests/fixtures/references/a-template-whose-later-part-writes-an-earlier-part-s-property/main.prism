@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+class Box<T>(var value: T)
+
+fun bump(b: Box<Int>): Int {
+    b.value = b.value + 1
+    return 0
+}
+
+fun swapPet(b: Box<Pet>): String {
+    b.value = Pet(9)
+    return "!"
+}
+
+fun swapWord(b: Box<Any?>): String {
+    b.value = null
+    return " "
+}
+
+fun main() {
+    val b = Box(1)
+    println("${b.value} ${bump(b)} ${b.value}")
+    val p = Box(Pet(1))
+    println("${p.value.id} ${swapPet(p)} ${p.value.id}")
+    val w = Box<Any?>("old")
+    println("${w.value ?: "null"}${swapWord(w)}${w.value ?: "null"}")
+}

@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+class Box<T>(var value: T)
+
+fun main() {
+    val b = Box(0)
+    for (i in 0..4) {
+        b.value = b.value + i
+    }
+    println(b.value)
+    val h = Box<Pet?>(null)
+    var n = 0
+    while (n < 3) {
+        val previous = h.value
+        h.value = Pet(n)
+        println(previous?.id ?: -1)
+        n = n + 1
+    }
+    val slot = Box<Any>(Pet(7))
+    for (i in 0..2) {
+        val held = slot.value
+        slot.value = i
+        println(held is Pet)
+    }
+}

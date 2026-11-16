@@ -513,19 +513,24 @@ impl TypeTable {
     ///
     /// A `var` field of string type, `String` or `String?`, is not guarded (D11 of
     /// `strings-as-objects`): a string is an immutable object that every holder counts, so a
-    /// write replaces a reference and frees nothing a borrow reaches.
+    /// write replaces a reference and frees nothing a borrow reaches. Nor is a `var` field of
+    /// word type, `Any`, `Any?` or a type parameter of the class (D10 of `generic-classes`):
+    /// a word's object is reached only through a share.
     pub fn is_guarded_field(&self, id: &NominalId, index: usize) -> bool {
         self.struct_fields(id)
             .and_then(|fields| fields.get(index))
-            .is_some_and(|(_, is_var, ty)| *is_var && !self.is_copy(ty) && !ty.is_string_value())
+            .is_some_and(|(_, is_var, ty)| {
+                *is_var && !self.is_copy(ty) && !ty.is_counted_reference()
+            })
     }
 
-    /// Whether field `index` of struct `id` is a `var` field of string type, whose shared
-    /// borrows lend a share taken where they are made (D11 of `strings-as-objects`).
-    pub fn is_var_string_field(&self, id: &NominalId, index: usize) -> bool {
+    /// Whether field `index` of struct `id` is a `var` field of string or word type, whose
+    /// shared borrows lend a share taken where they are made (D11 of `strings-as-objects`, D10
+    /// of `generic-classes`).
+    pub fn is_var_counted_field(&self, id: &NominalId, index: usize) -> bool {
         self.struct_fields(id)
             .and_then(|fields| fields.get(index))
-            .is_some_and(|(_, is_var, ty)| *is_var && ty.is_string_value())
+            .is_some_and(|(_, is_var, ty)| *is_var && ty.is_counted_reference())
     }
 
     /// The variants of enum `id`, if its definition is known.
@@ -1288,7 +1293,23 @@ impl Type {
     /// string, or the nullable of either (D10 of `strings-as-objects`). A consuming use of such
     /// a place takes another reference and leaves the place usable.
     pub fn is_shared_value(&self) -> bool {
-        self.is_class_value() || self.is_string_value() || self.is_shared_word()
+        self.is_class_value() || self.is_string_value() || self.is_word_value()
+    }
+
+    /// Whether a value of the type is a word: `Any`, `Any?`, or a value of a word type
+    /// parameter or its nullable (D10 of `generic-classes`). A place of such a type is read by
+    /// sharing the word, and written by storing the new word and releasing the old one.
+    pub fn is_word_value(&self) -> bool {
+        self.is_word() || self.is_shared_word()
+    }
+
+    /// Whether a place of the type holds a counted reference that no borrow reaches into: a
+    /// string (D11 of `strings-as-objects`) or a word (D10 of `generic-classes`), whose object
+    /// is reached only through a share or an unbox that takes one. Replacing such a place frees
+    /// nothing a borrow reaches, so a `var` field of the type is not guarded, and a shared
+    /// borrow of one lends a share taken where it is made.
+    pub fn is_counted_reference(&self) -> bool {
+        self.is_string_value() || self.is_word_value()
     }
 
     /// Whether a value of the type is a word shared as an interface value is (D10 of

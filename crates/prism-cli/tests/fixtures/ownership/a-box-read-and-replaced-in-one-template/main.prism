@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(var value: T) {
+    fun get(): T = value
+    fun replace(next: T): T {
+        val old = value
+        value = next
+        return old
+    }
+}
+
+fun main() {
+    val ints = Box(41)
+    ints.value = ints.get() + 1
+    println("${ints.value} ${ints.replace(7)} ${ints.get()}")
+}

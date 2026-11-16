@@ -1,0 +1,46 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(var value: T)
+
+open class Counter<T>(var count: T)
+
+class Clicks : Counter<Int>(0) {
+    fun click() {
+        count += 1
+    }
+
+    fun reset() {
+        count = 0
+    }
+}
+
+fun make(counter: Box<Int>): Box<Int> {
+    counter.value += 1
+    return Box(10)
+}
+
+fun main() {
+    val box = Box(1)
+    box.value += 1
+    box.value *= 5
+    box.value++
+    println(box.value)
+    val text = Box("a")
+    text.value += "b"
+    println(text.value)
+    val long = Box(2L)
+    long.value -= 3L
+    println(long.value)
+    val made = Box(0)
+    make(made).value += 4
+    println(made.value)
+    val c = Clicks()
+    c.click()
+    c.click()
+    println(c.count)
+    c.reset()
+    c.count = c.count + 10
+    println(c.count)
+}

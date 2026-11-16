@@ -123,7 +123,7 @@ impl Builder<'_> {
             // and a shared borrow of a `var` string field lends a share (D11 of
             // `strings-as-objects`), so it is treated as a `Copy` value here and below.
             Use::Borrow { mutable: true } => {
-                if last_run || !(self.is_copy(&ty) || ty.is_string_value()) {
+                if last_run || !(self.is_copy(&ty) || ty.is_counted_reference()) {
                     if let Some(last) = accesses.last_mut() {
                         last.1 = true;
                     }
@@ -138,7 +138,7 @@ impl Builder<'_> {
             // field, needs its place to be held by no borrow; past an indirection after the
             // field, the field itself, for the same reason.
             Use::Write => {
-                if self.is_copy(&ty) || ty.is_string_value() {
+                if self.is_copy(&ty) || ty.is_counted_reference() {
                     Vec::new()
                 } else if last_run {
                     vec![(place.clone(), true)]
@@ -210,7 +210,7 @@ impl Builder<'_> {
     /// guarded field would have lived in, and the borrow is of the temporary. So a later write
     /// of the field changes nothing the borrow reads, and no access is taken. A `&mut` borrow
     /// is the field's own address.
-    pub(super) fn lend_string_field(
+    pub(super) fn lend_counted_field(
         &mut self,
         destination: &Place,
         rvalue: Rvalue,
@@ -243,7 +243,7 @@ impl Builder<'_> {
         let Type::Struct { id, .. } = self.place_type(&owner) else {
             return rvalue;
         };
-        if !self.types.is_var_string_field(&id, index) {
+        if !self.types.is_var_counted_field(&id, index) {
             return rvalue;
         }
         let field = prefix(place, field_end);

@@ -9,7 +9,7 @@ fun main::f(x: Any, y: Any): Double? @4:1
   block: Double? @4:32
     let %2 t @5:5
       coerce unbox: Rc<Todo> @5:13
-        move: Any @5:13
+        share: Any @5:13
           local %1 y: Any @5:13
     let %3 up @6:5
       coerce box: Any @6:14

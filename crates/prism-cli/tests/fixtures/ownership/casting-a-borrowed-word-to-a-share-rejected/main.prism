@@ -1,9 +1,0 @@
-// expect: E4017
-struct Todo { val id: Int }
-
-struct Slot { val value: Any }
-
-fun f(r: &Any, s: &Slot) {
-    val a = r as Rc<Todo>
-    val b = s.value as? Rc<Todo>
-}

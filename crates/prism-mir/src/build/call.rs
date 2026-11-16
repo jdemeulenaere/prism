@@ -523,7 +523,7 @@ impl Builder<'_> {
                 let temporary = self.new_temporary(held_ty.clone(), held_span);
                 // A place that holds an object keeps it: the composition is given another
                 // reference to the object (D22 of `classes`).
-                if is_place && (self.is_object_reference(&held_ty) || held_ty.is_string_value()) {
+                if is_place && (self.is_object_reference(&held_ty) || held_ty.is_counted_reference()) {
                     let place = self.place(held);
                     self.share_into(Place::local(temporary), place, held_span);
                 } else {
@@ -538,7 +538,7 @@ impl Builder<'_> {
             // keeps another reference to the object read through it (D22 of `classes`).
             _ => match &ty {
                 Type::Reference { inner, .. }
-                    if self.is_object_reference(inner) || inner.is_string_value() =>
+                    if self.is_object_reference(inner) || inner.is_counted_reference() =>
                 {
                     let inner = inner.as_ref().clone();
                     let reference = self.operand(value);

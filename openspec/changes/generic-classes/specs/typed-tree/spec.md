@@ -1,3 +1,12 @@
+## MODIFIED Requirements
+
+### Requirement: Casts Are Unbox Coercions
+`e as T` that is not a plain conversion MUST be a coercion node of kind unbox, printed `coerce unbox`, of type `T`, and `e as? T` one of kind unbox-or-null, printed `coerce unbox or null`, of type `T?`. Its operand MUST be read in place when the node's type is `Copy`, and consumed otherwise, a word place by a share. An `as` whose operand is assignable to `T` MUST be the node of that conversion alone.
+
+#### Scenario: Casts in the dump
+- **WHEN** `struct Todo { val id: Int }` is declared and `prism dump-typed-tree` runs on `fun f(x: Any, y: Any): Double? { val t = y as Rc<Todo>; val up = 1.5 as Any; return x as? Double }`
+- **THEN** the initializer of `t` is a `coerce unbox` of type `Rc<main::Todo>` around a share of the binding `y`, the initializer of `up` is a `coerce box` around the literal, and the returned value is a `coerce unbox or null` of type `Double?` around the binding `x`, read in place
+
 ## ADDED Requirements
 
 ### Requirement: Type-Parameter Positions Are Crossed by Coercions

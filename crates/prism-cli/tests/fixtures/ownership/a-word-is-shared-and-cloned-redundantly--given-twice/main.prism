@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Pet(val id: Int)
+
+fun take(x: Any) {
+    println((x as Pet).id)
+}
+
+fun g(x: Any) {
+    take(x)
+    take(x)
+}
+
+fun main() {
+    g(Pet(3))
+}

@@ -1,3 +1,23 @@
+## MODIFIED Requirements
+
+### Requirement: Shares Are Tested by Their Descriptor
+A test or cast to `Rc<T>` MUST pass exactly when the word is a reference whose header's descriptor is the testing unit's own descriptor of `T`, or matches it by fingerprint, size and alignment, which the runtime's `prism_rt_word_is` decides. A box MUST never pass as a share, nor a share as a number. A passing cast MUST give the word itself as the share and change no count.
+
+#### Scenario: Casting to a share in the IR dump
+- **WHEN** `struct Todo { val id: Int }`, `fun make(): Any = Rc(Todo(1))` and `fun f(): Rc<Todo> = make() as Rc<Todo>` are declared and `prism dump-clif main.prism` runs
+- **THEN** `f` compares the 8 bytes before the address in the word with the address of the data `main#type(main::Todo)`, calls `prism_rt_word_is` with the word and that address only on the path where they differ, and returns the call's result; it adds to no count word (a word place would be shared before the cast: `ownership`, "A Place of Word Type Is Read by Sharing")
+
+#### Scenario: A share made by another file
+- **WHEN** `lib/user.prism` declares `public struct User { val name: String }` and `public fun make(): Any = Rc(User("a" + "b"))`, and `app/main.prism` imports `/lib/user` and declares `fun main() { val u = make() as Rc<User>; println(u.name) }`
+- **THEN** `prism run --check-allocations app/main.prism` prints `ab` and exits with status 0: the object's descriptor is `lib/user`'s, which matches `app/main`'s
+
+### Requirement: Failed Casts Are Raised From Cold Blocks
+A cast whose check fails MUST call `prism_rt_raise_class_cast`, which never returns, from a cold block of its own, with the word, the descriptor tested for or null, the name of the cast's type and the cast's location. A failed safe cast MUST NOT call it: it gives `null`, after releasing its operand, as a dropped word is released, when the cast consumed it.
+
+#### Scenario: A safe cast in the IR dump
+- **WHEN** `struct Todo { val id: Int }`, `fun make(): Any = Rc(Todo(1))` and `fun f(): Rc<Todo>? = make() as? Rc<Todo>` are declared and `prism dump-clif main.prism` runs
+- **THEN** `f` calls `prism_rt_object_release` with the call's result and returns 0 on the path where the test fails, returns the result on the other, and never calls `prism_rt_raise_class_cast`
+
 ## ADDED Requirements
 
 ### Requirement: A Generic Class Has One Layout and One Descriptor

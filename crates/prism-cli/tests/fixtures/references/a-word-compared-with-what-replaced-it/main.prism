@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box<T>(var value: T)
+
+fun replace(b: Box<Int>): Int {
+    val old = b.value
+    b.value = old + 10
+    return old
+}
+
+fun rename(b: Box<String>): String {
+    b.value = "new"
+    return "old"
+}
+
+fun main() {
+    val a = Box(5)
+    println(a.value == replace(a))
+    println(a.value)
+    val s = Box("old")
+    println(s.value == rename(s))
+    println(s.value)
+}

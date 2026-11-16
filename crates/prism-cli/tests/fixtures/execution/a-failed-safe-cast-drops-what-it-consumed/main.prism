@@ -10,10 +10,13 @@ operator mut fun Todo.drop() {
 
 struct Other { val n: Int }
 
+fun make(): Any = Rc(Todo("a"))
+
 fun main() {
-    val x: Any = Rc(Todo("a"))
+    val x: Any = Rc(Todo("b"))
     val o = x as? Rc<Other>
-    println(o == null)
+    val p = make() as? Rc<Other>
+    println(o == null && p == null)
     val y: Any = 1.5
     println((y as? Char) == null)
     println(y as? Double ?: 0.0)

@@ -86,6 +86,12 @@ impl TypeChecker {
                                 None => self.infer_place(base).0,
                             };
                             let base_ty = self.ty(base_id);
+                            // A property the class inherits is written through the supertype
+                            // that declares it, with the arguments the receiver gives it (D6
+                            // of `generic-classes`).
+                            let base_id = self
+                                .receiver_for_inherited(base_id, member)
+                                .unwrap_or(base_id);
                             // A property of an object is written where it is stored (D11 and
                             // D13 of `classes`).
                             if let Some(written) = self.class_assignment_target(
@@ -441,6 +447,11 @@ impl TypeChecker {
         {
             if let Some(statement) =
                 self.check_property_write(base, member, Some(operator), value, span)
+            {
+                return statement;
+            }
+            if let Some(statement) =
+                self.check_compound_word_property(base, member, operator, value, span)
             {
                 return statement;
             }

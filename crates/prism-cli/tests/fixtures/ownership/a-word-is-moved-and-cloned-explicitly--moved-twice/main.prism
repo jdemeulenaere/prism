@@ -1,7 +1,0 @@
-// expect: E5001
-fun take(x: Any) {}
-
-fun g(x: Any) {
-    take(x)
-    take(x)
-}

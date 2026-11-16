@@ -1,8 +1,15 @@
-// expect: E5001
+// expect: ok
+// run: 0
+import /prism/core
+
 struct Todo { val id: Int }
 
 fun f(x: Any): Int {
     val t = x as Rc<Todo>
     val u = x as Rc<Todo>
     return t.id + u.id
+}
+
+fun main() {
+    println(f(Rc(Todo(2))))
 }

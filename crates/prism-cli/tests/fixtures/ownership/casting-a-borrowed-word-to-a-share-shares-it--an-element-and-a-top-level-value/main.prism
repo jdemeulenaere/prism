@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/collections/list_of
+
+struct Todo { val id: Int }
+
+val KEPT: Any = Rc(Todo(1))
+
+fun f(xs: &List<Any>): Int {
+    val a = xs[0] as Rc<Todo>
+    val b = KEPT as? Rc<Todo>
+    val c = KEPT as Any?
+    return a.id + (b?.id ?: 0) + (if (c == null) 0 else 1)
+}
+
+fun main() {
+    val xs: List<Any> = listOf(Rc(Todo(5)))
+    println(f(xs))
+    println(f(xs))
+}

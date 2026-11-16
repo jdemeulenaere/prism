@@ -2870,14 +2870,17 @@ impl TypeChecker {
         // and stored as the word at a word position (D3 of `generic-classes`).
         let ty = match self.member_arguments(&self.ty(object), &id) {
             Some(arguments) => {
+                // A compound assignment to a word position is written out before
+                // (`check_compound_word_property`), except `++` and `--` of a number that
+                // has no literal of its own.
                 if compound && super::generic_members::is_word_position(&ty) {
                     self.errors.push(TypeError::InvalidClassDeclaration {
                         message: format!(
-                            "a compound assignment to the property '{}' of a type parameter is not supported yet",
+                            "'++' and '--' of the property '{}' of a type parameter are not supported for this type yet",
                             member
                         ),
                         help: Some(format!(
-                            "write the assignment out, as in 'x.{0} = x.{0} + 1'",
+                            "write the assignment out, as in 'x.{0} = (x.{0} + 1).toByte()'",
                             member
                         )),
                         span,

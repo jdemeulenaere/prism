@@ -1,3 +1,12 @@
+## MODIFIED Requirements
+
+### Requirement: A Safe Cast Gives Null Instead of an Error
+`e as? T` MUST give the value `e as T` gives when the word holds a `T`, and `null` otherwise, raising no error. A failed safe cast MUST drop at once what it consumed: a temporary it held alone is destroyed there, and the share it took of a word place is released, the place keeping its value.
+
+#### Scenario: A failed safe cast drops what it consumed
+- **WHEN** `struct Todo { val title: String }` with `operator mut fun Todo.drop() { println("drop $title") }`, `struct Other { val n: Int }` and `fun make(): Any = Rc(Todo("a"))` are declared and `fun main() { val x: Any = Rc(Todo("b")); val o = x as? Rc<Other>; val p = make() as? Rc<Other>; println(o == null && p == null); val y: Any = 1.5; println((y as? Char) == null); println(y as? Double ?: 0.0) }` runs with `--check-allocations`
+- **THEN** stdout is `drop a`, `true`, `true`, `1.5` and `drop b`, one per line, and the exit status is 0
+
 ## ADDED Requirements
 
 ### Requirement: Values Read Through a Type-Parameter Position Are Checked

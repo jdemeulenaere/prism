@@ -3742,13 +3742,15 @@ fn unboxing_in_the_ir_dump() {
 
 /// code-generation: "Casting to a share in the IR dump" (D7 of `uniform-words`): the header's
 /// descriptor word is compared with the unit's own descriptor of the contents, the runtime is
-/// asked only where they differ, and the word itself is the share: no count changes.
+/// asked only where they differ, and the word itself is the share: no count changes. The
+/// operand is a call's result, since a word place is shared before it is cast (D10 of
+/// `generic-classes`).
 #[test]
 fn casting_to_a_share_in_the_ir_dump() {
     let dump = clif_of(
         "word_share_cast",
         &[],
-        "struct Todo { val id: Int }\nfun f(x: Any): Rc<Todo> = x as Rc<Todo>\n",
+        "struct Todo { val id: Int }\nfun make(): Any = Rc(Todo(1))\nfun f(): Rc<Todo> = make() as Rc<Todo>\n",
     );
     let f_ir = function_ir(&dump, "main::f");
     assert!(
@@ -3792,7 +3794,7 @@ fn a_safe_cast_in_the_ir_dump() {
     let dump = clif_of(
         "word_safe_cast",
         &[],
-        "struct Todo { val id: Int }\nfun f(x: Any): Rc<Todo>? = x as? Rc<Todo>\n",
+        "struct Todo { val id: Int }\nfun make(): Any = Rc(Todo(1))\nfun f(): Rc<Todo>? = make() as? Rc<Todo>\n",
     );
     let f_ir = function_ir(&dump, "main::f");
     assert!(calls_directly(f_ir, "prism_rt_object_release"), "{}", f_ir);

@@ -168,13 +168,16 @@ const HIERARCHY_DEPTHS: &[usize] = &[8, 16, 32, 64];
 /// fields; and since `strings-as-objects` made a string one counted word, many string locals
 /// live to the end of a body over many branches (`moves-and-drops`) and many string arguments
 /// released at a body's end and moved by one call (`arguments-clone`), each of which grew
-/// quadratically in the `lower` stage. Their `lower` and `clif` times may each grow at most
-/// `BACKEND_GROWTH` per x4 on average from the smallest size to the largest.
-const LINEAR_BACKEND: [&str; 4] = [
+/// quadratically in the `lower` stage; and since `generic-classes` shared a word where it is
+/// read, many word locals read from properties live over many branches (`word-locals`). Their
+/// `lower` and `clif` times may each grow at most `BACKEND_GROWTH` per x4 on average from the
+/// smallest size to the largest.
+const LINEAR_BACKEND: [&str; 5] = [
     "object-descriptors",
     "traced-fields",
     "moves-and-drops",
     "arguments-clone",
+    "word-locals",
 ];
 const BACKEND_GROWTH: f64 = 4.6;
 /// The shapes whose front-end stages too are held to near-linear growth (`uniform-words`):
@@ -1445,6 +1448,28 @@ fn moves_and_drops(n: usize) -> String {
     )
 }
 
+/// `n` word locals, each a share of a word read from a property (an `Any` property, and a
+/// type-parameter property of a `Box<Any>`), live to the end of a body over many branches
+/// (`generic-classes`: a word is shared where it is read), as `moves-and-drops` is for strings.
+fn word_locals(n: usize) -> String {
+    let mut body = String::new();
+    for i in 0..n {
+        if i % 2 == 0 {
+            writeln!(body, "    val w{i} = h.item").unwrap();
+        } else {
+            writeln!(body, "    val w{i} = b.value").unwrap();
+        }
+        if i % 3 == 0 {
+            writeln!(body, "    if (c) take(w{i})").unwrap();
+        }
+    }
+    format!(
+        "class Box<T>(var value: T)\nclass Holder(var item: Any)\nfun take(x: Any) {{}}\n\
+         fun f(c: Bool, b: Box<Any>, h: Holder) {{\n{body}}}\n\
+         fun main() {{ val h = Holder(1); val b = Box<Any>(\"x\"); f(true, b, h); f(false, b, h) }}\n"
+    )
+}
+
 /// One template of `n` parts, alternating `Int`, `String` and `Bool` parts with text between
 /// them (`string-templates`).
 fn template_parts(n: usize) -> String {
@@ -2384,6 +2409,7 @@ fn shapes() -> Vec<Shape> {
         shape("object-descriptors", true, SIZES, object_descriptors),
         shape("traced-fields", true, SIZES, traced_fields),
         shape("word-coercions", true, SIZES, word_coercions),
+        shape("word-locals", true, SIZES, word_locals),
         shape("kotlin-spellings", true, SIZES, kotlin_spellings),
         shape("overload-sets", true, SIZES, overload_sets),
         shape("overload-lambdas", true, SIZES, overload_lambdas),
