@@ -1045,6 +1045,16 @@ pub(crate) fn print_load_timings(timings: Timings, options: &RunOptions) {
         "timing: total to main {:.3} ms",
         milliseconds(options.started.elapsed())
     );
+    // With `PRISM_INSTRUCTION_STATS`, the instructions this thread, which resolved and compiled
+    // the program, ran since it started, where the platform counts them: the cold start's
+    // measure in instructions (D19 of `kotlin-collections`), which a loaded machine does not
+    // move.
+    let clock = prism_ui::thread_clock::ThreadClock::new();
+    if std::env::var_os("PRISM_INSTRUCTION_STATS").is_some() && clock.capabilities().instructions {
+        if let Some(usage) = clock.now() {
+            eprintln!("timing: instructions to main {}", usage.instructions);
+        }
+    }
 }
 
 /// The Cranelift IR of the entry file `entry`, compiled alone against the ABIs of its direct

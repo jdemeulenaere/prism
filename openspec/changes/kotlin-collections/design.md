@@ -17,6 +17,42 @@ See `proposal.md`. This is the second half of stage 3 of [`memory-model.md`](../
 
 **At the proposal (2026-11-16, `2ffd592c`).** `error-unwinding` is archived; its requirements are in the main specs and nothing here modifies them. `generic-classes` is merged but not archived: its deltas add requirements this packet builds on ("A Type Argument of a Class or Interface Has a Word Form", "Type Parameters in Members' Declared Types Are Words", "Comparable and Comparator" with its scenario "Numbers are not comparable yet", "Ordering and Membership Operators May Be Members"), which do not exist in the main specs yet, so this packet cannot MODIFY them and ADDs requirements that state what changes instead. When `generic-classes` archives, the first task of the apply turns those ADDED requirements into MODIFIED blocks of its requirements where they contradict one (the scenario "Numbers are not comparable yet" above all), copying the main text of that day. Every MODIFIED block here is copied from the main specs of `2ffd592c`. The diagnostics catalog is a table outside the requirements: its rows are edited in place by the tasks, as `generic-classes` does.
 
+**At the apply (2026-11-16, `main` at `8c94d17f`, task 1.1).** `generic-classes` is archived (`f9b960d0`). What moved:
+
+- `generics` "Collections Are Type Arguments" contradicted the main requirement "A Type Argument of a Class or Interface Has a Word Form" (a `List` is `E4048`): it is now a MODIFIED block of that requirement, copied from the main text of `8c94d17f`, with "the collection interfaces among them" in the list of word forms, `a List` removed from the rejected kinds, `g` (`Box<List<Int>>`) moved from "Types that are not objects yet" to a new scenario "A collection is a type argument"; the ADDED requirement keeps its scenario "A list in a generic class and in Any" and stays ADDED (it states more than the word form).
+- `standard-library` "Numbers, Characters, Booleans and Strings Are Comparable" contradicted the main "Comparable and Comparator"'s scenario "Numbers are not comparable yet". A MODIFIED block may not drop a scenario (the validator refuses it, since archive would keep it), so the main requirement is REMOVED and replaced by two ADDED ones: "Comparable and Comparator Are Library Interfaces" (its statement and its scenario "Ordering money two ways", copied unchanged) and "Numbers, Characters, Booleans and Strings Are Comparable" (unchanged from the proposal).
+- Every other MODIFIED block (`loops` "For Loops Over Ranges", `standard-library` "The Core Module", "Member Files", "Built-In Types and Their Members Need No Import", "The Library's Files", `ui` "The Layout Primitive"): the main text of these requirements did not move between `2ffd592c` and `8c94d17f` (the specs changed by appending `generic-classes`' requirements only), so nothing was re-copied. `operators` gained "Ordering and Membership Operators May Be Members" (`compareTo`, `contains`), which this packet's "Indexing and Iteration Operators May Be Members" extends without contradicting.
+- `openspec validate kotlin-collections --strict` passes.
+
+**D1 and D5 at the apply (task 1.2).** `class-constructors-and-overloads` has not landed on `main` (`8c94d17f`: no overloaded members, no secondary constructors); `data-enum-sealed` is a proposal in another worktree. So, by the owner's answers: groups 1 to 3 are applied; group 4 waits for overloaded members (D1's recommended branch, the owner's answer 3: no `addAt` workaround); the flag day waits for `data-enum-sealed` (D5 (b)). Every file and function the tasks of groups 1 to 4 name exists at `8c94d17f` except `crates/prism-runtime/src/array.rs`, which group 2 creates.
+
+**Baselines (task 1.4), at `8c94d17f` with task 1.3's fix** (release build, the reference machine at load averages 6 to 11, `PRISM_FRAME_RUNS=1`):
+
+| Measure | Figure |
+|---|---|
+| `app_frame_timing`, frame instructions of the median frame (allocations) | counter click 67,003 (3); todo toggle back to back 3,885,955 (3), paced 3,914,067 (3); todo typing back to back 6,794,309 (3), paced 6,799,790 (3); counter empty click 9,840 (0); todo empty click 1,492,693 (0); todo resize 17,816,283 (0); every record met; first frame cold 47.3 ms, warm 6.3 ms |
+| Todo app's cold start to `main`, the compiling thread's instructions (`PRISM_INSTRUCTION_STATS=1 PRISM_CACHE=off prism run --timings --headless examples/apps/todo/main.prism`, least of five) | **617,680,309** (617.7 to 640.9 M; 47 to 67 ms) |
+| `list_timing` (`list_adds.prism`, 20 runs) | median 15.9 ms, p90 18.6 ms (under load; the design's 8.1 ms was a quieter run) |
+| `compile_timing` `many-instances-4096`, millions of instructions per stage | lex 33.5, parse 69.6, abi 23.6, type 654.0, mir 177.3, borrow 287.1, inst 441.0, lower 800.6, clif 1,226.2 |
+| `moves-and-drops-4096` | lex 19.7, parse 35.5, type 178.1, mir 140.7, borrow 610.4, inst 16.5, lower 341.6, clif 375.3 |
+| `word-coercions-4096` | lex 277.0, parse 566.8, type 1,290.6, mir 1,366.0, borrow 10,091.7, inst 221.1, lower 4,068.7, clif 9,899.3 |
+
+`PRISM_INSTRUCTION_STATS` is new (task 1.4): `--timings` prints the compiling thread's instructions to `main` with it, so that D19's bound is read in instructions on any load; without it the `--timings` lines are the specified ones.
+
+**The count again (task 1.5)**, by `count_fixtures.py` (beside this design) over `crates/prism-cli/tests/fixtures` at `8c94d17f`: **542 cases** name `List`, `listOf`, a state list or `vararg` (510 without the vararg-only ones; D13: 541 and 509), **205** expect errors (D13: 204); the one more case in each is `generics/a-list-and-a-callback-of-the-element-type--a-vararg`, added by the `generic-classes` review after `2ffd592c`. The codes match D13's to the unit (`E4017` 45, `E5001` 37, `E4004` 18, `E4003` 10, `E2001` 10, ...), and the dumps too (52: 24 `mir.snap`, 18 `typed-tree.snap`, 8 `elaborated-mir.snap`, 1 `layout.snap`, 1 `instances-mir.snap`). By the conversion each needs, a case counted once, in this order of precedence:
+
+| Conversion | Cases |
+|---|---|
+| struct to data class (D5 (b); or `E4048` where the struct is the point), by a written `List<S>` of a struct the case declares | 64 |
+| enum element (`E4048` until enum classes) | 1 |
+| function element (`E4048`), by a written `List<(...) -> ...>` | 1 |
+| accepted program (an ownership error the case expects: `E4017`, `E5001`, `E5003` to `E5007`, `E4018`, `E4028`, `E4037`) | 106 |
+| rewritten in Kotlin's form (`&mut` iterables, `&xs[i]`, `insert`, `removeLast`, `reverse`, `consuming fun`, `(&T) ->` callbacks, `.clone()`) | 71 |
+| vararg only (D12) | 32 |
+| unchanged source (the list's type and dumps change, the program does not) | 267 |
+
+Differences from D13 and D5: struct elements are 64 written (D5: 69 written, about 90 with the inferred ones; the script reads written element types only, and a case whose struct elements are inferred from `listOf(Point(...))` is counted under another row); function elements are 1 written (D5: 5, the other four built by `listOf` of lambdas, inferred). The "accepted program" row is an upper bound: a case expecting `E5001` about a struct beside a list is counted there. The implementer of group 5 reruns it (`LIST=1 python3 count_fixtures.py crates/prism-cli/tests/fixtures`) for the lists of cases.
+
 ## Goals / Non-Goals
 
 **Goals:**

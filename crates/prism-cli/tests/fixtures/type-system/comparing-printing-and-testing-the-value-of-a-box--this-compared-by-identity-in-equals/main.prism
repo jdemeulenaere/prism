@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+// `other === this` in a generic class's `equals`, the first line of every collection's
+// `equals`, panicked the type checker ("only arithmetic, equality and ordering operators are
+// reported by their text"): `this` of `Box<E>` was held back as a value of a type parameter.
+import /prism/core
+
+class Box<E>(val value: E) {
+    override fun equals(other: Any?): Boolean {
+        if (other === this) return true
+        if (this !== other) return false
+        return false
+    }
+    override fun hashCode(): Int = 7
+    fun same(other: Box<E>): Boolean = this === other || other == this
+}
+
+fun main() {
+    val box = Box(1)
+    println(box == box)
+    println(box == Box(1))
+    println(box.same(box))
+    println(box.same(Box(2)))
+    println(Box("a") === Box("a"))
+}

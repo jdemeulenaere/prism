@@ -58,6 +58,13 @@ The bundled library MUST be the files `core`, `system` and `composer` of `librar
 
 ## ADDED Requirements
 
+### Requirement: Comparable and Comparator Are Library Interfaces
+`/prism/core/comparable` MUST declare `public interface Comparable<in T> { public operator fun compareTo(other: T): Int }` and `/prism/core/comparator` `public fun interface Comparator<in T> { public fun compare(a: T, b: T): Int }`, each in a file of its own. A class MUST be able to implement either, a lambda to convert to a `Comparator`, and a `Comparable` class to be ordered with `<`.
+
+#### Scenario: Ordering money two ways
+- **WHEN** `class Money(val cents: Int) : Comparable<Money> { override fun compareTo(other: Money): Int = cents - other.cents }` is declared and `fun main() { val a = Money(3); val b = Money(5); val byDescending = Comparator<Money> { x, y -> y.cents - x.cents }; val anything = Comparator<Any> { x, y -> 0 }; val loose: Comparator<Money> = anything; println(a < b); println(byDescending.compare(a, b)); println(loose.compare(a, b)) }` runs with `--check-allocations`
+- **THEN** stdout is `true`, `2` and `0`, one per line, and the exit status is 0: a `Comparator<Any>` is a `Comparator<Money>`
+
 ### Requirement: Numbers, Characters, Booleans and Strings Are Comparable
 `Int`, `Long`, `Short`, `Byte`, `Char`, `Float`, `Double`, `Boolean` and `String` MUST implement `Comparable<Self>`, so that they satisfy a bound `T : Comparable<T>` and a call of `compareTo` through `Comparable` gives Kotlin's order: `Double`'s total order (`-0.0 < 0.0`, NaN above every number), `false < true`, strings by UTF-16 units.
 
@@ -74,3 +81,7 @@ The bundled library MUST be the files `core`, `system` and `composer` of `librar
 ### Requirement: Intrinsic Operators
 **Reason**: The one intrinsic operator was the built-in list's `contains`; the interfaces' `contains` is an ordinary operator member.
 **Migration**: None.
+
+### Requirement: Comparable and Comparator
+**Reason**: Replaced by "Comparable and Comparator Are Library Interfaces", which keeps its statement and first scenario, and "Numbers, Characters, Booleans and Strings Are Comparable", which replaces the scenario "Numbers are not comparable yet" (D17).
+**Migration**: None: `larger(1, 2)` is accepted.

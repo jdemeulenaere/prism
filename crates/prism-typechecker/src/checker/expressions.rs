@@ -999,9 +999,15 @@ impl TypeChecker {
 
                 // A type parameter has no equality until traits exist (D5 of `generics`); only
                 // a comparison with `null` reads a `T?`.
+                // An object of a generic class (`this` in `Box<E>`) has an identity and an
+                // `equals` whatever its arguments: only a value of the parameter itself is held
+                // back.
                 let null = Type::Nothing.nullable();
-                let compares_parameters = left_ty.mentions_parameter_outside_functions()
-                    || right_ty.mentions_parameter_outside_functions();
+                let parameter_value = |ty: &Type| {
+                    let peeled = super::ownership::peel_indirection(ty);
+                    !peeled.is_class_value() && peeled.mentions_parameter_outside_functions()
+                };
+                let compares_parameters = parameter_value(&left_ty) || parameter_value(&right_ty);
                 if compares_parameters && left_ty != null && right_ty != null {
                     let help = type_parameter_operator_help(op, &left_ty, &right_ty);
                     self.errors.push(TypeError::OperatorMismatch {
@@ -1677,8 +1683,10 @@ fn operator_text(op: BinaryOp) -> &'static str {
         BinaryOp::Mod => "%",
         BinaryOp::In => "in",
         BinaryOp::NotIn => "!in",
+        BinaryOp::Identical => "===",
+        BinaryOp::NotIdentical => "!==",
         _ => unreachable!(
-            "only arithmetic, equality and ordering operators are reported by their text"
+            "only arithmetic, equality, identity and ordering operators are reported by their text"
         ),
     }
 }
