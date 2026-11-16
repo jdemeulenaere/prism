@@ -1209,53 +1209,28 @@ fn no_text_form(src: &str) -> (String, Vec<String>) {
     }
 }
 
+/// "A nullable part prints null" (owner's decision 7 of `kotlin-collections`): a nullable part
+/// of a type with a text form has one, `null` itself included; a nullable of a type without
+/// one is `E4026` with that type's reason.
 #[test]
-fn nullable_help_gives_a_fallback() {
-    let (message, help) = no_text_form("fun f(n: Int?): String = \"n = $n\"");
-    assert_eq!(
-        message,
-        "a nullable 'Int?' has no text form in a string template"
-    );
-    // The fallback first, then how to narrow the part (D12 of `smart-casts`).
-    assert_eq!(
-        help,
-        [
-            "give a fallback for null: '${n ?: ...}'",
-            "'n' may be null here: test it ('if (n != null)') or use '?.'"
-        ]
-    );
-    // The fallback is written with the part's own text, and `null` itself is nullable.
-    let (message, help) = no_text_form("fun f(u: String?): String = \"${u}\"");
-    assert_eq!(
-        message,
-        "a nullable 'String?' has no text form in a string template"
-    );
-    assert_eq!(
-        help,
-        [
-            "give a fallback for null: '${u ?: ...}'",
-            "'u' may be null here: test it ('if (u != null)') or use '?.'"
-        ]
-    );
-    let (message, _) = no_text_form("fun f(): String = \"${null}\"");
-    assert_eq!(
-        message,
-        "a nullable 'Nothing?' has no text form in a string template"
-    );
+fn a_nullable_part_prints_null() {
+    for source in [
+        "fun f(n: Int?): String = \"n = $n\"",
+        "fun f(u: String?): String = \"${u}\"",
+        "fun f(): String = \"${null}\"",
+        "fun f(a: Int?, b: Int): String = \"${if (b > 0) a else null}\"",
+    ] {
+        let errors = check(source);
+        assert!(errors.is_empty(), "{}: {:?}", source, errors);
+    }
+    let (message, _) = no_text_form("fun f(g: (() -> Int)?): String = \"$g\"");
+    assert_eq!(message, "'() -> Int' has no text form in a string template");
 }
 
-/// "Nullable help gives a fallback": a part that binds less tightly than `?:` and `.` is
-/// parenthesized in the help, so that the suggested code keeps the part whole.
+/// A part that binds less tightly than `.` is parenthesized in the help, so that the suggested
+/// code keeps the part whole.
 #[test]
-fn nullable_help_parenthesizes_a_loose_part() {
-    let (_, help) = no_text_form("fun f(a: Int?, b: Int): String = \"${if (b > 0) a else null}\"");
-    assert_eq!(
-        help,
-        [
-            "give a fallback for null: '${(if (b > 0) a else null) ?: ...}'",
-            "bind the value to a 'val' and test it"
-        ]
-    );
+fn help_parenthesizes_a_loose_part() {
     let source = "struct User { val name: String }\nfun f(u: User, v: User, c: Bool): String = \"${if (c) u else v}.name\"";
     let (_, help) = no_text_form(source);
     assert_eq!(

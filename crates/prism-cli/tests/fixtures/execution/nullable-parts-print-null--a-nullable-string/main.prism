@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun maybe(present: Boolean): String? = if (present) "text" + "!" else null
+
+fun main() {
+    println("[${maybe(true)}] [${maybe(false)}]")
+    var s: String? = null
+    println("s=$s")
+    s = "x"
+    println("s=$s ${s.length}")
+}

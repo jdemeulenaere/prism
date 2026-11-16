@@ -1,3 +1,4 @@
 // expect: E4026 E4002
-fun f(n: Int?): String = "a" + n
+fun log() {}
+fun f(): String = "a" + log()
 fun g(): String = 1 + "a"

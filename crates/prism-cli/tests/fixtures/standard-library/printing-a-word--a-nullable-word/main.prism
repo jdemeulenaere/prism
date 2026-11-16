@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun g(z: Any?): String = "$z"
+
+fun main() {
+    println(g(null) + " " + g(1) + " " + g("a"))
+    val w: Any? = null
+    println(w)
+}

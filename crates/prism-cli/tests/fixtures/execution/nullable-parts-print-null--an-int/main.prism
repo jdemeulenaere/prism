@@ -1,0 +1,14 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun maybeInt(present: Boolean): Int? = if (present) 42 else null
+fun maybeDouble(present: Boolean): Double? = if (present) -0.0 else null
+fun maybeChar(present: Boolean): Char? = if (present) 'x' else null
+fun maybeLong(present: Boolean): Long? = if (present) 5000000000L else null
+fun maybeBool(present: Boolean): Boolean? = if (present) true else null
+
+fun main() {
+    println("${maybeInt(true)} ${maybeInt(false)}")
+    println("${maybeDouble(true)} ${maybeDouble(false)} ${maybeChar(true)} ${maybeLong(true)} ${maybeBool(true)} ${maybeBool(false)}")
+}

@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Plain(val n: Int)
+
+class Named(val n: Int) {
+    override fun toString(): String = "Named($n)"
+}
+
+class Box(val inner: Box?, val label: String?)
+
+fun maybeNamed(present: Boolean): Named? = if (present) Named(7) else null
+
+fun maybePlain(present: Boolean): Plain? = if (present) Plain(1) else null
+
+fun main() {
+    println("${maybeNamed(true)} ${maybeNamed(false)}")
+    println("${maybePlain(false)}")
+    val plain = maybePlain(true)
+    if (plain != null) println("$plain" == plain.toString())
+    val text: Plain? = plain
+    println("$text" == "$plain")
+    val b = Box(Box(null, "in"), null)
+    println("${b.label} ${b.inner?.label} ${b.inner?.inner} ${b.inner?.inner?.label}")
+}

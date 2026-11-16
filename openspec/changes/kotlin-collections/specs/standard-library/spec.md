@@ -1,5 +1,12 @@
 ## MODIFIED Requirements
 
+### Requirement: An Any Has a Text Form
+An `Any` MUST be accepted wherever a value with a text form is: as an argument of `print` and `println`, and as a part of a string template, each giving the text its `toString()` returns. An `Any?` has the text `null` for null, like any nullable of a type with a text form (`type-system`, "A Nullable Template Part Prints Null"), as a printed argument and as a template part.
+
+#### Scenario: Printing a word
+- **WHEN** `fun f(x: Any, y: &Any): String { println(x); print(y); return "x = $x" }` is checked, and then `fun g(z: Any?): String = "$z"`
+- **THEN** both typecheck, and `g(null)`, `g(1)` and `g("a")` give `null`, `1` and `a`; `println(w)` of an `Any?` holding null prints `null`, as Kotlin 2.1 does
+
 ### Requirement: The Core Module
 `/prism/core` MUST declare `print` and `println` as public intrinsics, and nothing else. The member files MUST declare the built-in types' members and the collection interfaces: `/prism/core/primitives` the `toString()` of `Int`, `Double`, `Bool` and `Char`, in Prism, and the intrinsic `val String.length: Int`; `/prism/collections/iterator`, `iterable`, `collection`, `list`, `set` and `maps` the interfaces of collections (collections).
 

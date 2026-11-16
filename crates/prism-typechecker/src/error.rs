@@ -882,8 +882,6 @@ pub fn closure_parameter_count_help(expected: usize, has_header: bool) -> String
 /// Why a string template part has no text form (D8 of `string-templates`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoTextFormReason {
-    /// The part is nullable.
-    Nullable,
     /// The part's type has no `toString()`: `Unit`, a function, a type parameter, or a struct or
     /// enum without a visible `toString()` member.
     NoToString,
@@ -1430,9 +1428,6 @@ impl TypeError {
                     "in a string template"
                 };
                 match reason {
-                    NoTextFormReason::Nullable => {
-                        format!("a nullable '{}' has no text form {}", ty, place)
-                    }
                     NoTextFormReason::NoToString => {
                         format!("'{}' has no text form {}", ty, place)
                     }

@@ -10,7 +10,7 @@ use crate::error::{NoTextFormReason, TypeError};
 use crate::scope::SymbolKind;
 use crate::types::Type;
 use prism_ast::decl::ReceiverMode;
-use prism_ast::expr::{Expr, ExprKind, TemplatePart};
+use prism_ast::expr::{Expr, ExprKind, Literal, TemplatePart};
 use prism_ast::Span;
 use prism_typed_tree::{ExpressionId, ExpressionKind, TemplatePart as TreeTemplatePart};
 
@@ -86,7 +86,13 @@ impl TypeChecker {
                 let value = self.coerce_to(id, &Type::String);
                 return self.as_place(value);
             }
-            Type::Nullable(_) => Some(NoTextFormReason::Nullable),
+            // A nullable has `null` for null and its value's text otherwise, as Kotlin's
+            // `String.valueOf` gives (owner's decision 7 of `kotlin-collections`): the part is
+            // `part?.toString() ?: "null"`, when the type it holds has a text form.
+            Type::Nullable(inner) => {
+                let inner = peel_indirection(inner).clone();
+                return self.nullable_text_form(part, id, is_place, &inner, context);
+            }
             Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
                 Some(NoTextFormReason::NoToString)
             }
@@ -97,11 +103,7 @@ impl TypeChecker {
         };
         if let Some(reason) = reason {
             let referent = peel_indirection(&ty).clone();
-            let mut help = template_part_help(part, &referent, &reason, context);
-            // A part that may be `null` says how to narrow it (D12 of `smart-casts`).
-            if matches!(reason, NoTextFormReason::Nullable) {
-                help.push(self.unnarrowed_help(id));
-            }
+            let help = template_part_help(part, &referent, &reason, context);
             self.errors.push(TypeError::NoTextForm {
                 ty: referent,
                 reason,
@@ -131,6 +133,103 @@ impl TypeChecker {
         };
         let text = self.method_call_on(call, id, is_place, false, part.span);
         self.as_place(text)
+    }
+
+    /// The text form of `part`, the node `id` of a nullable type holding `inner`: `"null"`
+    /// when it is null, else the text form of its value, as `part?.toString() ?: "null"` (owner's
+    /// decision 7 of `kotlin-collections`). A type `inner` without a text form is `E4026`, as it
+    /// is without the `?`.
+    fn nullable_text_form(
+        &mut self,
+        part: &Expr,
+        id: ExpressionId,
+        is_place: bool,
+        inner: &Type,
+        context: TextFormUse,
+    ) -> ExpressionId {
+        let span = part.span;
+        if *inner == Type::Error {
+            return id;
+        }
+        // `null` itself.
+        if *inner == Type::Nothing {
+            let text = self.null_text(span);
+            let text = self.discard_then(id, text);
+            return self.as_place(text);
+        }
+        let reason = match inner {
+            Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
+                Some(NoTextFormReason::NoToString)
+            }
+            ty if ty.is_scalar() || *ty == Type::String => None,
+            Type::Class { .. } | Type::Interface { .. } | Type::Any => None,
+            _ => self.template_to_string_problem(inner, span),
+        };
+        if let Some(reason) = reason {
+            let help = template_part_help(part, inner, &reason, context);
+            self.errors.push(TypeError::NoTextForm {
+                ty: inner.clone(),
+                reason,
+                help,
+                printed: matches!(context, TextFormUse::Printed),
+                span,
+            });
+            return self.wrap_error(id);
+        }
+        // An object, or a word, is read as the word it is: `Any`'s `toString()` gives `null` for
+        // the null word and calls the object's own otherwise, as a word type parameter's does.
+        if matches!(
+            inner,
+            Type::Class { .. } | Type::Interface { .. } | Type::Any
+        ) {
+            let object = self.peel_indirection_nodes(id);
+            let object = self.consume(object);
+            let word = self.coerce_to(object, &Type::Any.nullable());
+            let kind = ExpressionKind::Coerce {
+                value: word,
+                kind: prism_typed_tree::CoercionKind::Upcast,
+            };
+            let word = self.add(kind, Type::Any, span);
+            return self.check_text_form(part, word, false, context);
+        }
+        let callee = Expr::new(
+            ExprKind::MemberAccess {
+                target: Box::new(part.clone()),
+                member: TO_STRING.to_string(),
+                is_safe_nav: true,
+            },
+            span,
+        );
+        let call = MethodCall {
+            callee: &callee,
+            target: part,
+            member: TO_STRING,
+            is_safe_nav: true,
+            type_arguments: &[],
+            args: &[],
+            expected: None,
+        };
+        let text = self.method_call_on(call, id, is_place, false, span);
+        if self.ty(text) == Type::Error {
+            return text;
+        }
+        let text = self.coerce_to(text, &Type::String.nullable());
+        let fallback = self.null_text(span);
+        let kind = ExpressionKind::Elvis {
+            nullable: text,
+            fallback,
+        };
+        let elvis = self.add(kind, Type::String, span);
+        self.as_place(elvis)
+    }
+
+    /// The literal text `null`.
+    fn null_text(&mut self, span: Span) -> ExpressionId {
+        self.add(
+            ExpressionKind::Literal(Literal::String("null".to_string())),
+            Type::String,
+            span,
+        )
     }
 
     // Also ownership: the receiver mode of the `toString()` found.
@@ -225,12 +324,6 @@ fn template_part_help(
         TextFormUse::Printed => text,
     };
     match reason {
-        NoTextFormReason::Nullable => {
-            help.push(format!(
-                "give a fallback for null: '{}'",
-                written(format!("{} ?: ...", operand))
-            ));
-        }
         NoTextFormReason::NoToString => {
             if matches!(ty, Type::Struct { .. } | Type::Enum { .. }) {
                 help.push(format!(

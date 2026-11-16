@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/core
+import /prism/core/pair
+
+fun main() {
+    val ages = mutableMapOf("a" to 1)
+    println("a=${ages["a"]} b=${ages["b"]}")
+    println("a" + ages["a"] + ages["b"])
+}

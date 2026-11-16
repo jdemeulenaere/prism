@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(name: String?, n: Int?): String = "Hello $name, ${n}"
+
+fun g(name: String?): String = "Hello ${name ?: "guest"}"
+
+fun main() {
+    println(f(null, null))
+    println(f("Ada", 3))
+    println(g(null))
+}

@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun f(n: Int?): String = "n = $n"
+
+fun g(a: Int?, b: Int): String = "${if (b > 0) a else null}"
+
+fun main() {
+    println(f(null) + " " + f(1))
+    println(g(2, 1) + " " + g(2, 0) + " " + g(null, 1))
+}

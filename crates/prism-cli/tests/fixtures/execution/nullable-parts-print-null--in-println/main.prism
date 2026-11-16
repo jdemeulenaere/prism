@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/collections/map_of
+import /prism/collections/maps
+import /prism/core
+import /prism/core/pair
+
+class Named(val n: Int) {
+    override fun toString(): String = "Named($n)"
+}
+
+fun maybeInt(present: Boolean): Int? = if (present) 42 else null
+
+fun maybeNamed(present: Boolean): Named? = if (present) Named(7) else null
+
+fun main() {
+    val ages = mutableMapOf("a" to 1)
+    println(maybeInt(false))
+    println(maybeInt(true))
+    println(maybeNamed(true))
+    print(maybeInt(false))
+    print(" ")
+    println(ages["b"])
+    println(null)
+}

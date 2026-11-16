@@ -1,2 +1,0 @@
-// expect: E4026
-fun g(z: Any?): String = "$z"

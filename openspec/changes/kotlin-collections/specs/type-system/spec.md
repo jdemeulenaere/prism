@@ -1,3 +1,16 @@
+## MODIFIED Requirements
+
+### Requirement: String Concatenation Accepts Any Text Form
+`a + b` with a `String` left operand MUST accept a right operand of any type that has a text form as a template part does ("Built-In Text Forms of Template Parts", "Other Template Parts Call toString"), and MUST have type `String`: the text of `a` followed by the text form of `b`. A right operand without a text form MUST be `E4026`, with a template part's help. A `String` right operand of a left operand of another type MUST stay `E4002`.
+
+#### Scenario: A string plus a number, a character and a value with toString
+- **WHEN** `struct P { val x: Int }` and `fun P.toString(): String = "P($x)"` are declared and `fun main() { val p = P(2); println("n = " + 3 + '!' + 1.5 + true + p) }` runs with `--check-allocations`
+- **THEN** it prints `n = 3!1.5trueP(2)`, and the exit status is 0
+
+#### Scenario: Operands that do not concatenate
+- **WHEN** `fun log() {}`, `fun f(): String = "a" + log()` and `fun g(): String = 1 + "a"` are checked
+- **THEN** the type checker emits `E4026` for `log()` in `f`, and `E4002` in `g`; `"a" + n` with `n: Int?` is accepted and gives `anull` for null, as a template part does
+
 ## ADDED Requirements
 
 ### Requirement: Members of a Type Come With Its Module's Import
@@ -38,8 +51,41 @@ A member a class or interface inherits MUST be usable wherever the type's own me
 - **WHEN** a file imports `/prism/collections/map_of`, `/prism/collections/maps`, `/prism/core` and `/prism/core/pair` only, and runs `val ages = mutableMapOf("a" to 1); println(ages.size); println(ages["a"] ?: 0); for (k in ages.keys) println(k)`, then `println(ages.keys.size)`
 - **THEN** the loop runs (a `for` loop's protocol needs no import) and the last line emits `E4014` naming `MutableSet` and `prism/collections/set`, whose own file gives `size` to a value of that type
 
+### Requirement: A Nullable Template Part Prints Null
+A template part of a nullable type `T?` (`null` included) whose `T` has a text form MUST be accepted and give `null` when it is null and the text form of its value otherwise, as Kotlin's templates do: `part?.toString() ?: "null"`, an object read as its word, whose `toString()` gives `null` for the null word. A `T?` whose `T` has no text form MUST be `E4026` as `T` is.
+
+#### Scenario: A nullable part prints null
+- **WHEN** `fun f(name: String?, n: Int?): String = "Hello $name, ${n}"`, `fun g(name: String?): String = "Hello ${name ?: "guest"}"` and `fun main() { println(f(null, null)); println(f("Ada", 3)); println(g(null)) }` run, and with `fun f(n: Int?): String = "n = $n"` and `fun g(a: Int?, b: Int): String = "${if (b > 0) a else null}"`
+- **THEN** they print `Hello null, null`, `Hello Ada, 3` and `Hello guest`, then `n = null`, `n = 1`, `2`, `null` and `null` for `f(null)`, `f(1)`, `g(2, 1)`, `g(2, 0)` and `g(null, 1)`, as Kotlin 2.1 does
+
+### Requirement: Parts Without a Text Form Are E4026
+A template part MUST be rejected with `E4026` at the part (the name of a name part, the expression of an expression part) when it is `Unit`, a function value or a type parameter that is not a word, or a nullable of one, or when it has no `toString()` member usable by "Other Template Parts Call toString". The diagnostic MUST name the type and the reason.
+
+#### Scenario: Unit and function parts rejected
+- **WHEN** `fun log() {}`, `fun f(): String = "${log()}"`, `fun g(h: () -> Int): String = "$h"` and `fun <T> k(t: T): String = "$t"` are checked
+- **THEN** the type checker emits `E4026` in each of `f`, `g` and `k`
+
+### Requirement: E4026 Names the Fix
+An `E4026` diagnostic MUST carry help naming a fix: for a struct or enum without `toString()`, the extension to declare (`fun User.toString(): String`) and, when a name part is followed by text that starts with `.` and an identifier, the braced member (`${u.name}`); for a `mut fun` or `consuming fun` `toString()`, the explicit call (`${c.toString()}`).
+
+#### Scenario: A struct without toString rejected
+- **WHEN** `struct User { val name: String }` and `fun f(u: User): String = "user $u.name"` are checked
+- **THEN** the type checker emits `E4026` at `u`, saying that `User` has no text form, with help suggesting `fun User.toString(): String` and `${u.name}`
+
+#### Scenario: An unusable toString rejected
+- **WHEN** `struct Point : Copy { val x: Int }`, `struct Counter { var n: Int }`, `fun Point.toString(): Int = x`, `mut fun Counter.toString(): String { n += 1; return "c" }`, `fun f(p: Point): String = "$p"` and `fun g(c: Counter): String = "$c"` are checked
+- **THEN** the type checker emits `E4026` in `f`, saying that `toString()` of `Point` returns `Int`, and `E4026` in `g`, with help suggesting `${c.toString()}`
+
 ## REMOVED Requirements
 
 ### Requirement: Members of a Type Require Importing Its Module
 **Reason**: Replaced by "Members of a Type Come With Its Module's Import" (owner's decision 6 of `kotlin-collections`): the members a type inherits come with the import of the type's file, so the scenario "An inherited member needs its supertype's import" is replaced by "An inherited member comes with its type's import"; the other scenarios are kept unchanged.
 **Migration**: Delete the import lines of supertypes' files that a file needed only for inherited members.
+
+### Requirement: Parts Without a Text Form Are Rejected
+**Reason**: Replaced by "A Nullable Template Part Prints Null" and "Parts Without a Text Form Are E4026" (owner's decision 7 of `kotlin-collections`): a nullable part prints `null`, as in Kotlin; the scenario "A nullable part rejected" becomes "A nullable part prints null", "Unit and function parts rejected" is kept.
+**Migration**: None: a `?:` fallback written for the old rule still gives its text.
+
+### Requirement: Text Form Diagnostics Name the Fix
+**Reason**: Replaced by "E4026 Names the Fix", without the help for a nullable part, which is no longer an error; its scenario "Nullable help gives a fallback" becomes a form of "A nullable part prints null".
+**Migration**: None.
