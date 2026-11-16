@@ -1,0 +1,5 @@
+import /prism/core
+
+public open class Cmp {
+    public open fun compare(a: Long, b: Long): Int = if (a < b) -1 else 1
+}

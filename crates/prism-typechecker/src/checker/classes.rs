@@ -425,6 +425,19 @@ impl TypeChecker {
             for id in &imported {
                 self.give_override_forms(id);
             }
+            // Another file's classes join members in two forms by the same rule as in their
+            // own file, whose units define the thunks: a subclass declared here fills those
+            // positions with them (D9 of `generic-classes`).
+            let mut joining: Vec<NominalId> = self
+                .classes
+                .iter()
+                .filter(|(_, info)| !info.own && !info.is_interface())
+                .map(|(id, _)| id.clone())
+                .collect();
+            joining.sort();
+            for id in &joining {
+                self.record_imported_thunks(id);
+            }
         }
         for (_, id, _) in &ordered {
             if any_generic && self.classes.get(id).is_some_and(|info| info.own) {

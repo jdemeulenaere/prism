@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+// Subclasses of another file's class that joins two forms (`Mid`, in `m1`), declared in a file
+// that does not import the superclass's file `m0`: their `Comparator` tables are filled with
+// `Mid`'s thunk, as `Mid`'s own file fills them (review R4 of `generic-classes`: they were
+// filled with the raw member, which read the words' bits as numbers and leaked the boxes).
+import /prism/core
+import /prism/core/comparator
+import m1
+
+class Low : Mid("low") {
+    override fun compare(a: Long, b: Long): Int = (a - b).toInt()
+}
+
+class Same : Mid("same")
+
+fun main() {
+    val low = Low()
+    val byLow: Comparator<Long> = low
+    val asMid: Mid = low
+    println("${low.compare(10L, 2L)} ${byLow.compare(10L, 2L)} ${asMid.compare(10L, 2L)}")
+    println(throughComparator(low))
+    val same: Comparator<Long> = Same()
+    println("${same.compare(5000000000L, 2L)} ${same.compare(2L, 5000000000L)}")
+    println(throughComparator(Same()))
+}

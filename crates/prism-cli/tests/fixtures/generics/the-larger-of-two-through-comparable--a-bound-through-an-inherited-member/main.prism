@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+// A subclass's bounded parameter given to its superclass's parameter of the same name: what
+// an inherited member gives is a value of the subclass's parameter, whose bound's members
+// are called on it (review R2 of `generic-classes`: the two parameters compared equal, the
+// superclass's unbounded one was kept, and the call was `E4006`).
+import /prism/core
+import /prism/core/comparable
+
+class Money(val cents: Int) : Comparable<Money> {
+    override fun compareTo(other: Money): Int = cents - other.cents
+}
+
+open class Holder<T>(var held: T) {
+    fun get(): T = held
+}
+
+class Best<T : Comparable<T>>(first: T) : Holder<T>(first) {
+    fun offer(x: T) {
+        if (x > get()) held = x
+    }
+    fun isAbove(x: T): Boolean = held.compareTo(x) > 0
+}
+
+fun main() {
+    val best = Best(Money(1))
+    best.offer(Money(4))
+    best.offer(Money(2))
+    println(best.get().cents)
+    println(best.isAbove(Money(3)))
+}

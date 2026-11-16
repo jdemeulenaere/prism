@@ -76,10 +76,16 @@ impl TypeChecker {
     pub(super) fn member_arguments(&self, reached: &Type, owner: &NominalId) -> Option<Vec<Type>> {
         let given = self.arguments_toward(reached, owner)?;
         let parameters = self.types.nominal_parameters(owner);
+        // Two classes' parameters of one name and index compare equal, so the arguments are
+        // the owner's own parameters only when they also bound and vary alike: a subclass's
+        // `T : Named` given to its superclass's `T` is substituted, its bound with it.
         let own = given.len() == parameters.len()
-            && given.iter().zip(parameters).all(
-                |(argument, parameter)| matches!(argument, Type::Parameter(p) if p == parameter),
-            );
+            && given.iter().zip(parameters).all(|(argument, parameter)| {
+                matches!(argument, Type::Parameter(p) if p == parameter
+                    && p.upper_bound == parameter.upper_bound
+                    && p.variance == parameter.variance
+                    && p.is_word == parameter.is_word)
+            });
         (!own).then_some(given)
     }
 
@@ -631,19 +637,27 @@ impl TypeChecker {
             return false;
         }
         match (
-            self.member_form(&owner, name),
-            self.member_form(introducer, name),
+            self.known_member_form(&owner, key, name),
+            self.known_member_form(introducer, key, name),
         ) {
             (Some(implemented), Some(introduced)) => implemented != introduced,
             _ => false,
         }
     }
 
-    /// Records the members the class `id` joins in two forms and writes their thunks (D9): a
-    /// member of an interface the class implements, filled by a class's member whose form is
-    /// not the interface's, unless its superclass joined them already. Each thunk takes the
-    /// interface's form, converts, and calls the member through the class's table.
-    pub(super) fn record_thunks(&mut self, id: &NominalId) {
+    /// The machine form of the member function keyed `key` (named `name`) of `owner`, whether
+    /// this file registered its members or knows it for its contents alone.
+    fn known_member_form(&self, owner: &NominalId, key: &str, name: &str) -> Option<Type> {
+        self.member_form(owner, name).or_else(|| {
+            let (ty, _) = self.hidden_member_signatures.get(owner)?.get(key)?;
+            Some(machine_form(ty))
+        })
+    }
+
+    /// The members the class `id` joins in two forms (D9): a member of an interface the class
+    /// implements, filled by a class's member whose form is not the interface's, unless its
+    /// superclass joined them already.
+    fn joined_members(&self, id: &NominalId) -> Vec<(String, NominalId)> {
         // A class that lists no interface joins nothing its superclass did not: the forms of
         // its members are its superclass's (one probe, so a chain of classes stays linear).
         if self
@@ -651,7 +665,7 @@ impl TypeChecker {
             .class_hierarchy(id)
             .is_none_or(|hierarchy| hierarchy.interfaces.is_empty())
         {
-            return;
+            return Vec::new();
         }
         let superclass = self.types.superclass(id).cloned();
         let mut thunks: Vec<(String, NominalId)> = Vec::new();
@@ -679,6 +693,28 @@ impl TypeChecker {
                 }
             }
         }
+        thunks
+    }
+
+    /// Records the thunks of another file's class `id` (D9): the members it joins in two
+    /// forms, found by the rule its own file used, so that the tables this file lays out for
+    /// a subclass of it fill those positions with its thunks, which its own unit defines.
+    pub(super) fn record_imported_thunks(&mut self, id: &NominalId) {
+        let thunks = self.joined_members(id);
+        if thunks.is_empty() {
+            return;
+        }
+        if let Some(mut hierarchy) = self.types.class_hierarchy(id).cloned() {
+            hierarchy.thunks = thunks;
+            self.types.set_class_hierarchy(id, hierarchy);
+        }
+    }
+
+    /// Records the members the class `id` joins in two forms and writes their thunks (D9),
+    /// [`Self::joined_members`]. Each thunk takes the interface's form, converts, and calls the
+    /// member through the class's table.
+    pub(super) fn record_thunks(&mut self, id: &NominalId) {
+        let thunks = self.joined_members(id);
         if thunks.is_empty() {
             return;
         }
@@ -788,10 +824,20 @@ impl TypeChecker {
         } else {
             given_ret
         };
+        // A generic class's thunk takes its receiver as `C<*, ...>`: the forms it joins do
+        // not mention the class's parameters (above), so the star reads nothing it needs.
         let receiver_ty = match self.own_object_type(id) {
             Type::Class { arguments, .. } if arguments.is_empty() => {
                 prism_ast::types::Type::named(id.name.clone(), span)
             }
+            Type::Class { arguments, .. } => prism_ast::types::Type::generic(
+                id.name.clone(),
+                arguments
+                    .iter()
+                    .map(|_| prism_ast::types::Type::new(prism_ast::types::TypeKind::Star, span))
+                    .collect(),
+                span,
+            ),
             _ => return None,
         };
         let call = Expr::new(

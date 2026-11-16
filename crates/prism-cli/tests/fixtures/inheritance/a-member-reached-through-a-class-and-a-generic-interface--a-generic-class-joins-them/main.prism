@@ -1,0 +1,36 @@
+// expect: ok
+// run: 0
+// A generic class that joins a superclass's member and a generic interface's in two forms
+// defines the thunk itself, over a receiver of any arguments (review R1 of `generic-classes`:
+// it was recorded and never written, `called a function that is not linked`).
+import /prism/core
+import /prism/core/comparator
+
+open class Cmp {
+    open fun compare(a: Long, b: Long): Int = if (a < b) -1 else 1
+}
+
+class Plain<T>(val t: T) : Cmp(), Comparator<Long>
+
+open class Reversed<T>(val t: T) : Cmp(), Comparator<Long> {
+    override fun compare(a: Long, b: Long): Int = if (a < b) 1 else -1
+}
+
+class Fixed : Reversed<String>("s") {
+    override fun compare(a: Long, b: Long): Int = 1000
+}
+
+fun main() {
+    val plain = Plain<String>("a")
+    val byPlain: Comparator<Long> = plain
+    println("${plain.compare(1L, 5000000000L)} ${byPlain.compare(1L, 5000000000L)}")
+    val reversed = Reversed<Int>(1)
+    val byReversed: Comparator<Long> = reversed
+    val asBase: Cmp = reversed
+    println("${reversed.compare(1L, 3L)} ${byReversed.compare(1L, 3L)} ${asBase.compare(1L, 3L)}")
+    val fixed = Fixed()
+    val byFixed: Comparator<Long> = fixed
+    val fixedBase: Cmp = fixed
+    val fixedReversed: Reversed<String> = fixed
+    println("${byFixed.compare(1L, 3L)} ${fixedBase.compare(1L, 3L)} ${fixedReversed.compare(1L, 3L)}")
+}

@@ -1,0 +1,8 @@
+import /prism/core
+import /prism/core/comparator
+import m0
+
+// Joins `Cmp.compare` and `Comparator<Long>.compare` in two forms: its unit defines the thunk.
+public open class Mid(public val t: String) : Cmp(), Comparator<Long>
+
+public fun throughComparator(c: Comparator<Long>): Int = c.compare(10L, 2L)
