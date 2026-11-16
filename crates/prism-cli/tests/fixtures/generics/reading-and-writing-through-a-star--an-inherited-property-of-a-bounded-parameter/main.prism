@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+// Through `Pen<*>`, a property `Pen` inherits from `Holder<T>` reads as `Pen`'s bound, as in
+// Kotlin (review R7 of `generic-classes`: it read as `Any?`, and `.id` was `E4006`).
+import /prism/core
+
+open class Animal(val id: Int)
+
+open class Holder<T>(var held: T)
+
+class Pen<T : Animal>(first: T) : Holder<T>(first)
+
+fun idOf(pen: Pen<*>): Int = pen.held.id
+
+fun main() {
+    println(idOf(Pen(Animal(4))))
+}

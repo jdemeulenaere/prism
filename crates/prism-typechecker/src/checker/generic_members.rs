@@ -151,7 +151,24 @@ impl TypeChecker {
         } else {
             let map = self.types.supertype_arguments(id, owner)?;
             map.iter()
-                .map(|argument| argument.substitute(arguments))
+                .map(|argument| match argument {
+                    // A star given for a bounded parameter of the receiver's class stands for a
+                    // value of that bound (Kotlin's `Pen<*>` is a `Holder<out Animal>`).
+                    Type::Parameter(parameter)
+                        if parameter.upper_bound.as_deref().is_some_and(|bound| {
+                            !bound.mentions_parameter()
+                        }) && arguments
+                            .get(parameter.index as usize)
+                            .is_some_and(|given| {
+                                matches!(given, Type::Parameter(star) if star.is_star() && star.upper_bound.is_none())
+                            }) =>
+                    {
+                        let mut star = prism_typed_tree::TypeParameter::star();
+                        star.upper_bound = parameter.upper_bound.clone();
+                        Type::Parameter(star)
+                    }
+                    _ => argument.substitute(arguments),
+                })
                 .collect()
         })
     }

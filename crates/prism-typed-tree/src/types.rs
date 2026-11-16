@@ -1452,7 +1452,14 @@ impl Type {
             Type::Parameter(parameter) => match arguments.get(parameter.index as usize) {
                 Some(argument) if argument.is_star() => {
                     if out {
-                        parameter.bound_type().substitute(arguments)
+                        // A star that stands for a subclass's bounded parameter carries that
+                        // bound (`Pen<*>` read through its superclass `Holder<T>`).
+                        match argument {
+                            Type::Parameter(star) if star.upper_bound.is_some() => {
+                                star.bound_type()
+                            }
+                            _ => parameter.bound_type().substitute(arguments),
+                        }
                     } else {
                         Type::Nothing
                     }
