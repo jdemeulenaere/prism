@@ -74,3 +74,22 @@ A closure that owns its captures MUST copy each captured path that has projectio
 #### Scenario: A string field is shared and leaves its binding usable
 - **WHEN** `struct User { val id: Int, val name: String }`, `struct Button { val onClick: () -> Int }` and `fun take(u: User): Int = u.id` are declared and `fun f(u: User): Button { val b = Button({ u.name.length + u.id }); println(take(u)); return b }` is called by `fun main() { println(f(User(7, "abc")).onClick()) }` under `--check-allocations`
 - **THEN** stdout is `7` and `10`, one per line, and the exit status is 0: the closure shares `u.name` and copies `u.id`, and `u` is moved only by `take(u)`
+
+### Requirement: Consuming a Class Value Takes a Share
+A consuming position ("Consuming Positions") whose value is a place of class type MUST take another reference to the object and leave the place initialized and usable: a local, a parameter, `this`, a property, a list element, a top-level value, the referent of a reference and a capture alike. A value of class type that is not a place MUST be moved, as any temporary. `E5001` and `E4017` MUST NOT be reported for a value of class type.
+
+#### Scenario: Every consuming use leaves the binding usable
+- **WHEN** `class Todo(val id: Int)`, `struct Row { val todo: Todo }`, `fun take(t: Todo): Int = t.id` and `fun main() { val t = Todo(1); val u = t; var v = t; v = t; val r = Row(t); val xs = listOf(t, t); println(take(t) + take(t) + u.id + v.id + r.todo.id + xs[1].id) }` run with `--check-allocations`
+- **THEN** stdout is `6`, and the exit status is 0
+
+#### Scenario: A class value taken from a field, an element, a reference and a top-level value
+- **WHEN** `class Todo(val id: Int)`, `struct Row { val todo: Todo }`, `val First: Todo = Todo(1)` and `fun main() { val r = Row(Todo(2)); val xs = listOf(Todo(3)); val a = r.todo; val b = xs[0]; val ref: &Todo = &a; val c: Todo = ref; val d = First; println(a.id + b.id + c.id + d.id) }` run with `--check-allocations`
+- **THEN** stdout is `8`, and the exit status is 0: none of the four is a move out of where the value lives
+
+#### Scenario: A list of objects is still moved, and named as written
+- **WHEN** `class Todo(val id: Int)`, `fun eat(todos: List<Todo>): Int = todos.size` and `fun main() { val todos = listOf(Todo(1)); println(eat(todos)); println(eat(todos)) }` are checked
+- **THEN** the borrow checker emits `E5001` for `todos`, with the note `'todos' has type 'List<Todo>', which is not 'Copy'`: a diagnostic of any stage names a class as the program wrote it, never as the share it is lowered to
+
+#### Scenario: The same uses of a string are still moves
+- **WHEN** `struct Row { val name: String }` and `fun f(r: &Row): String = r.name` and `fun g(s: String): Int { val a = s; return s.length }` are checked
+- **THEN** the file passes `prism check`: `r.name` and `s` are shared like class values (`Consuming a String Takes a Share`), and `s` stays usable after `val a = s`

@@ -26,18 +26,22 @@ A descriptor flagged as variable-size MUST describe objects whose allocation the
 ## MODIFIED Requirements
 
 ### Requirement: Scalar Values Are Represented Natively
-An `Int` MUST be a 64-bit integer, a `Double` a 64-bit IEEE 754 float, a `Bool` a byte holding 0 or 1, a `Char` a 32-bit integer holding one UTF-16 unit, zero-extended, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
+A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit integer holding one UTF-16 unit, zero-extended, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
 
 #### Scenario: Signatures of scalar functions
 - **WHEN** `fun f(n: Int, b: Bool, c: Char, d: Double, r: &Int): Double = d` and `fun g(n: Int) {}` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` takes a 64-bit integer, an 8-bit integer, a 32-bit integer, a 64-bit float and a pointer and returns a 64-bit float, and `g` takes a 64-bit integer and returns nothing
+- **THEN** `f` takes a 32-bit integer, an 8-bit integer, a 32-bit integer, a 64-bit float and a pointer and returns a 64-bit float, and `g` takes a 32-bit integer and returns nothing
+
+#### Scenario: Signatures over every number type
+- **WHEN** `fun h(b: Byte, s: Short, l: Long, x: Float): Long = l` is declared and `prism dump-clif main.prism` runs
+- **THEN** `h` takes an 8-bit, a 16-bit and a 64-bit integer and a 32-bit float, and returns a 64-bit integer
 
 ### Requirement: Aggregates Are Passed by Address
 A parameter whose type is a struct, an enum or a nullable laid out with a tag MUST be passed as the address of memory the caller owns for the duration of the call, and such a result MUST be written to memory whose address the caller passes before the other arguments. A `String` and a `String?` MUST be passed and returned as one pointer. A function's machine signature MUST NOT depend on the layout of any type.
 
 #### Scenario: Signature of a function over structs
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point, n: Int): Point = p` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 64-bit `n`, and returns nothing
+- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 32-bit `n`, and returns nothing
 
 #### Scenario: A field added keeps the signature
 - **WHEN** `Point` of that file gains a field `val z: Int`
@@ -45,7 +49,7 @@ A parameter whose type is a struct, an enum or a nullable laid out with a tag MU
 
 #### Scenario: Signature of a function over strings
 - **WHEN** `fun greet(name: String, n: Int): String = name` is declared and `prism dump-clif main.prism` runs
-- **THEN** `greet` takes two machine values, the reference `name` and the 64-bit `n`, and returns a pointer
+- **THEN** `greet` takes two machine values, the reference `name` and the 32-bit `n`, and returns a pointer
 
 ### Requirement: A String Is One Word
 A `String` value MUST be one pointer, never null: the address of the contents of a string object, which hold the text's byte length as 32 bits at offset 0, with bit 31 set when the text holds a lone surrogate, its length in UTF-16 units as 32 bits at offset 4, and its bytes from offset 8. A `String?` MUST be the same pointer, 0 for `null`. Structs, enums and nullables MUST lay out a `String` as a pointer.

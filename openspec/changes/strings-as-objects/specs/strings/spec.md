@@ -87,7 +87,7 @@ Where an operation puts a high surrogate directly before a low surrogate (a conc
 - **THEN** it reports the nanoseconds of a sequential and of a random `s[i]` over ASCII, Latin, CJK and emoji texts of 2,000 and of 200,000 units, against 3 ns for sequential ASCII, 20 ns for the other sequential figures and 45 ns for every random one, and the cost of a share of a string against a share of an object
 
 ### Requirement: A String Holds at Most 2,147,483,647 Bytes
-A string whose text would be longer than 2,147,483,647 bytes MUST NOT be made: the operation that would make it MUST raise the runtime error `out of memory`, before it allocates.
+A string whose text would be longer than 2,147,483,647 bytes MUST NOT be made, whatever its length in units (execution, "Lists and Strings Hold at Most the Largest Int"): the operation that would make it, a `repeat`, a `replace` or a case mapping as well as a concatenation or a template, MUST raise the runtime error `out of memory`, before it allocates. Every unit takes at least one byte, so `length` is then an exact `Int`.
 
 #### Scenario: A repeat past the limit
 - **WHEN** `fun main() { val s = "ab".repeat(1073741824); println(s.length) }` runs

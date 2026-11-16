@@ -4,10 +4,10 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 1. Reconcile
 
-- [ ] 1.1 Re-read the main specs and the landed code; re-base each MODIFIED block of `specs/` on the current main text, keeping every scenario; turn into MODIFIED any ADDED requirement that now exists; verify with `openspec validate strings-as-objects --strict` clean and no INFO line; record what moved in `design.md` under "Reconciliation"
-- [ ] 1.2 Settle D22: whether `numeric-tower`, `error-returns`, and the archives of `classes` and `explicit-file-imports` have landed; write in `design.md` which column of each table applies and what this change re-bases (the width of `crate::Int`, `Char.code`, the library's member file path); verify every file and function these tasks name still exists (`grep`)
-- [ ] 1.3 Restate the string scenarios of `classes` (D12): "The same uses of a string are still moves" of its ownership delta and "Taking a string out of an object" of its `classes` spec, as MODIFIED blocks if `classes` is archived and as a note to its archiver otherwise; verify the two fixtures are in the list of 1.4
-- [ ] 1.4 Count again (D23): run `prism check` on every case that expects `E5001`, `E4017`, `E5005`, `E5007`, `E4028` or `E4037`, or snapshots `field accessed while borrowed`, and list in `design.md` those whose every such diagnostic is about a `String`; verify the list against the 97 of D23 and explain each difference
+- [x] 1.1 Re-read the main specs and the landed code; re-base each MODIFIED block of `specs/` on the current main text, keeping every scenario; turn into MODIFIED any ADDED requirement that now exists; verify with `openspec validate strings-as-objects --strict` clean and no INFO line; record what moved in `design.md` under "Reconciliation"
+- [x] 1.2 Settle D22: whether `numeric-tower`, `error-returns`, and the archives of `classes` and `explicit-file-imports` have landed; write in `design.md` which column of each table applies and what this change re-bases (the width of `crate::Int`, `Char.code`, the library's member file path); verify every file and function these tasks name still exists (`grep`)
+- [x] 1.3 Restate the string scenarios of `classes` (D12): "The same uses of a string are still moves" of its ownership delta and "Taking a string out of an object" of its `classes` spec, as MODIFIED blocks if `classes` is archived and as a note to its archiver otherwise; verify the two fixtures are in the list of 1.4
+- [x] 1.4 Count again (D23): run `prism check` on every case that expects `E5001`, `E4017`, `E5005`, `E5007`, `E4028` or `E4037`, or snapshots `field accessed while borrowed`, and list in `design.md` those whose every such diagnostic is about a `String`; verify the list against the 97 of D23 and explain each difference
 
 ## 2. The string object and the runtime's string module, beside the old one
 

@@ -61,7 +61,7 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 - **THEN** it prints `3`, `other`, `true` and `abc`, and the exit status is 0
 
 ### Requirement: Compound Assignment Typing
-`t op= v` MUST typecheck as `t = t op v` with `t` written once. The target MUST be writable under the rules for `=` (`E4003` otherwise). The operator MUST apply to the target's type and the value's type: built in for `Int` with `Int` and `Double` with `Double` for every compound operator and, for `+=` only, a `String` with any text form, else through an operator function (`operators`). Otherwise the type checker MUST report `E4002`, with help naming the operand types the operator accepts.
+`t op= v` MUST typecheck as `t = t op v` with `t` written once. The target MUST be writable under the rules for `=` (`E4003` otherwise). The operator MUST apply to the target's type and the value's type: built in for two numbers whose operator's result has the target's type, and for a `String` with any text form for `+=` only, else through an operator function (`operators`). Otherwise the type checker MUST report `E4002`, with help naming the operand types the operator accepts.
 
 #### Scenario: Compound assignment of numbers and strings
 - **WHEN** a body runs `var n = 1; n += 2; n -= 1; n *= 3; n /= 2; n %= 2`, `var d = 1.5; d += 0.5; d %= 1.0` and `var s = "a"; s += "b"`
@@ -82,6 +82,10 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 #### Scenario: Compound assignment does not consume its value
 - **WHEN** `fun take(s: String) {}` is declared and `fun f(t: String) { var s = "a"; s += t; take(t) }` is checked
 - **THEN** the file passes `prism check`, because `+=` reads `t` in place
+
+#### Scenario: Compound assignment across number types
+- **WHEN** a body runs `var l = 0L; l += 1; var d = 0.5; d *= 2; var x = 1f; x -= l`, and another runs `var b: Byte = 1; b += 1` or `var i = 0; i += 1L`
+- **THEN** the first typechecks, and the type checker emits `E4002` for `b += 1`, whose sum is an `Int`, and for `i += 1L`, whose sum is a `Long`
 
 #### Scenario: A string takes any text form
 - **WHEN** `fun main() { var s = "n="; s += 1; s += 'c'; s += 2.5; println(s) }` runs with `--check-allocations`

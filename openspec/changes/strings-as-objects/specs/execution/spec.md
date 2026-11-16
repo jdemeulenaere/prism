@@ -36,3 +36,10 @@ A string made at run time MUST be freed when the last reference to it is release
 #### Scenario: Struct clone clones each field
 - **WHEN** `struct User : Clone { var name: String, val nick: String? }` is declared and `fun main() { var a = User(1.toString(), 2.toString()); val b = a.clone(); a.name = 3.toString(); println(a.name); println(b.name); println(b.nick == a.nick) }` runs with `--check-allocations`
 - **THEN** it prints `3`, `1` and `true`, writes nothing to stderr and exits with status 0
+
+### Requirement: Character Codes
+`c.code` MUST be the UTF-16 unit that the `Char` `c` holds (`strings`, "A Char Is One UTF-16 Unit"). `n.toChar()` MUST be the `Char` whose code is the low 16 bits of `n`; `c + n` and `c - n` the `Char` whose code is the low 16 bits of the sum or difference; and `c - d` the difference of the codes. A `Char` whose code is a surrogate (`0xD800` to `0xDFFF`) MUST be a value like any other, written as U+FFFD wherever it becomes text.
+
+#### Scenario: Codes of characters
+- **WHEN** `fun main() { println('a'.code); println(97.toChar()); println('a' + 1); println('z' - 'a'); println('7' - '0'); println(65601.toChar()); println(0xD800.toChar().code); println(0xD800.toChar()) }` runs with `--check-allocations`
+- **THEN** stdout is `97`, `a`, `b`, `25`, `7`, `A`, `55296` and the replacement character U+FFFD, one per line, and the exit status is 0
