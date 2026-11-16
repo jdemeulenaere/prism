@@ -88,7 +88,7 @@ None open. Answered on 2026-11-17 (D-021, D-022):
 
 1. Collection names in scope without an import: "All, as Kotlin".
 2. A grouped import form (`import /prism/compose/material3/{button, text}`): "Yes, let's do that."
-3. x86-64: "You can install this and other things as long as it's reasonable." The Rust target `x86_64-apple-darwin` is installed; running x86-64 code here also needs Rosetta, which is a system install with a licence to accept and is asked separately. Pushing stays the user's.
+3. x86-64: "You can install this and other things as long as it's reasonable." The Rust target `x86_64-apple-darwin` is installed; running x86-64 code here would also need Rosetta, which the user chose not to install for now ("Build-only for now"): the x86-64 port of the trampoline (`error-unwinding-targets`) can be written, assembled and compiled on this machine, but not run until CI runs it or Rosetta is there, and the documents must say "compiled, never run" until then. Pushing stays the user's.
 4. The isolated-input bound of gate 3 stays 8 ms, "as long as it doesn't make the agents think that there is a lot of leeway; we should still make sure that our code is still optimized properly": a gate is a ceiling, never a budget.
 5. Hot reload: "Up to you. I'm even fine with losing hot reload support if you personally think we don't need it, if build times are good enough and hot reload is a pain to maintain." The owner decides after measuring what it costs and what a fast restart gives (a study, not yet run); nothing is built for `class-layout-reloads` meanwhile.
 
