@@ -1,0 +1,15 @@
+import /prism/core
+
+interface Shape {
+    fun area(): Int
+}
+
+fun make(side: Int, scale: Int): Shape = object : Shape {
+    override fun area(): Int = side * side * scale
+}
+
+fun main() {
+    val s = make(2, 3)
+    println(s.area())
+    println(s.area())
+}

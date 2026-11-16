@@ -1,0 +1,6 @@
+// expect: ok
+// run: 102
+import /prism/core
+interface Listener { fun fire(): Int }
+class Button { var listener: Listener? = null }
+fun main() { val b = Button(); b.listener = object : Listener { override fun fire(): Int { b.listener = null; return 1 } } }

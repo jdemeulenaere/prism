@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface Transform {
+    fun apply(n: Int): Int
+
+    fun twice(n: Int): Int = apply(apply(n))
+}
+
+fun run(t: Transform, n: Int): Int = t.twice(n)
+
+fun main() {
+    val k = 3
+    val a = Transform { it + k }
+    val f: (Int) -> Int = { n -> n * 2 }
+    println(run(a, 1))
+    println(run({ n -> n - 1 }, 1))
+    println(run(Transform(f), 1))
+}

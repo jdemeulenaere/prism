@@ -1,0 +1,16 @@
+// expect: E4044 E4004
+import /prism/core
+
+interface Plain {
+    fun apply(n: Int): Int
+}
+
+fun interface Two {
+    fun a(): Int
+
+    fun b(): Int
+}
+
+fun f(p: Plain): Int = 0
+
+fun g(): Int = f({ n -> n })

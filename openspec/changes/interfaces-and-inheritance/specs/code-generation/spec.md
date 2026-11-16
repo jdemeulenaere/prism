@@ -120,7 +120,7 @@ An object expression MUST compile to a class of its file's unit named `<enclosin
 
 #### Scenario: The symbols of an object expression
 - **WHEN** `interface Listener { fun fire(): Int }` and `fun make(k: Int): Listener = object : Listener { override fun fire(): Int = k }` are declared in a unit `main` and compiled
-- **THEN** the unit defines the functions `main::make#object0` and `main::make#object0.fire` and the data `main#type(main::make#object0)`, and `make` calls the first with `k`
+- **THEN** the unit defines the functions `main::make#object0` and `main::main.make#object0.fire` (a member's symbol, its class named with its module) and the data `main#type(main::make#object0)`, and `make` calls the first with `k`
 
 ### Requirement: Layout Dump Prints Tables
 `prism dump-layout` MUST print, for each class the dumped file declares that is not abstract, its depth and display by class names, its class table as one line per position with the member's key and the symbol that fills it, and its directory as one block per interface with the same lines, in id order.

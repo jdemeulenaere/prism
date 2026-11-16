@@ -578,9 +578,27 @@ impl TypeChecker {
         if matches!(super::ownership::peel_references(ty), Type::Parameter(_)) {
             return None;
         }
+        // A lambda converts to a `fun interface` by the shape of its one abstract function
+        // (D18 of `interfaces-and-inheritance`).
+        let interface = match ty {
+            Type::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let sam = match interface {
+            Type::Interface { id, .. } => Some(
+                self.sam_function_type(id)
+                    .ok_or_else(|| format!("takes a '{}', which is no 'fun interface'", ty)),
+            ),
+            _ => None,
+        };
+        let sam = match sam {
+            Some(Ok(sam)) => Some(sam),
+            Some(Err(refusal)) => return Some(refusal),
+            None => None,
+        };
         let Some(Type::Fn {
             receiver, params, ..
-        }) = function_type_of(ty)
+        }) = sam.as_ref().or_else(|| function_type_of(ty))
         else {
             return Some(format!("takes a '{}', which is no function type", ty));
         };

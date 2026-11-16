@@ -1313,6 +1313,30 @@ fn unit_artifact(file: &MirFile) -> crate::UnitArtifact {
         .unwrap_or_else(|error| panic!("{}", error))
 }
 
+/// code-generation: "The symbols of an object expression" (D18 of
+/// `interfaces-and-inheritance`): the object's class has the descriptor and tables of a class
+/// of its unit.
+#[test]
+fn the_descriptor_of_an_object_expression() {
+    let file = lower_source(
+        "interface Listener { fun fire(): Int }\n\
+         fun make(k: Int): Listener = object : Listener { override fun fire(): Int = k }\n",
+    );
+    let artifact = unit_artifact(&file);
+    assert!(
+        artifact
+            .data
+            .iter()
+            .any(|object| object.name == "main#type(main::make#object0)"),
+        "{:?}",
+        artifact
+            .data
+            .iter()
+            .map(|object| &object.name)
+            .collect::<Vec<_>>()
+    );
+}
+
 /// code-generation: "A unit that only tests for a share" (D7 and D12 of `uniform-words`): a
 /// unit that tests a word for `Rc<T>` and constructs none defines the descriptor of `T` with
 /// no entry. No object points at it; the descriptors of objects are matched against it.

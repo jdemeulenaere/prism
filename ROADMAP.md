@@ -624,7 +624,7 @@ Follow-ups of `classes` (packet 8 of [`docs/design/surface.md`](docs/design/surf
 - [ ] Operator members whose convention lends its receiver (`get`, `set`, `contains`, `compareTo`, `iterator`) and `override` of `toString`, `hashCode` and `equals`, with `interfaces-and-inheritance`.
 
 Follow-ups of `interfaces-and-inheritance` (packet 9 of [`docs/design/surface.md`](docs/design/surface.md) §8; its design names what each needs):
-- [ ] Object expressions and SAM conversion (its task group 8, not applied): `object : Listener { ... }` as an anonymous final class capturing as an owning closure, captures written before the superclass's initializer, `fun interface` from a lambda; `dispatch_timing`'s object figure with it.
+- [ ] An object expression capturing a reference or a value of a type parameter's type (`E4044` today, D18), and a captured non-`Copy` value shared rather than moved (a string after `strings-as-objects`, a struct after stage 3): a later use of a moved capture is `E5001`, whose help names a `.clone()` the user cannot write at the expression.
 - [ ] Generic interfaces, conventions and thunks (its task group 9, not applied): type parameters of interfaces compiled once over words, an override taking its introducer's convention, `<class>.<member>#as(<interface>)` thunks; with or after `generic-classes`.
 - [ ] `member-extensions`: extension members of classes and interfaces (`RowScope`'s `Modifier.weight`) and `@DslMarker`, before `toolkit-as-compose`.
 - [ ] Tables rewritten on reload instead of running `main` again (D20), with `class-layout-reloads`: an added override is the common edit that restarts today.

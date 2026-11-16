@@ -1,0 +1,17 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+abstract class Base {
+    val seen: Int = value()
+
+    abstract fun value(): Int
+}
+
+fun main() {
+    val k = 7
+    val b = object : Base() {
+        override fun value(): Int = k
+    }
+    println(b.seen)
+}

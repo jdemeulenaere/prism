@@ -280,6 +280,45 @@ impl TypeChecker {
             }
         }
 
+        // A lambda where a `fun interface` is expected is an object of it (D18 of
+        // `interfaces-and-inheritance`); where another interface is, it is no value of it.
+        if let ExprKind::Closure {
+            params,
+            arrow,
+            body,
+        } = &expr.kind
+        {
+            let interface = match expected {
+                Type::Nullable(inner) => inner.as_ref(),
+                other => other,
+            };
+            if let Type::Interface { id, .. } = interface {
+                if self.is_fun_interface(id) {
+                    let object = self.infer_sam_conversion(
+                        id,
+                        super::object_expressions::SamSource::Lambda {
+                            params,
+                            has_header: arrow.is_some(),
+                            body,
+                        },
+                        expr.span,
+                    );
+                    return self.coerce_to(object, expected);
+                }
+                let help = format!(
+                    "'{}' is not a 'fun interface', so a lambda does not convert to it: declare it 'fun interface', or pass an object of a class that implements it",
+                    id.name
+                );
+                self.report_mismatch_with_help(
+                    expected,
+                    Type::Opaque("a lambda".to_string()),
+                    expr.span,
+                    Some(help),
+                );
+                return self.error_node(Vec::new(), expr.span);
+            }
+        }
+
         // Special handling for closures checked against expected function type, also inside a
         // nullable one (`val f: ((Int) -> Int)? = { it + 1 }`), where the closure is checked
         // against the function type and then made nullable.
@@ -502,14 +541,9 @@ impl TypeChecker {
             // class inherits, through `this` as its supertype (D5 of
             // `interfaces-and-inheritance`).
             ExprKind::Super { qualifier } => self.infer_super_value(qualifier.as_ref(), expr.span),
-            ExprKind::Object(_) => {
-                self.errors.push(TypeError::InvalidClassDeclaration {
-                    message: "object expressions are not supported yet".to_string(),
-                    help: None,
-                    span: expr.span,
-                });
-                self.error_node(Vec::new(), expr.span)
-            }
+            // An anonymous final class, declared here and constructed (D18 of
+            // `interfaces-and-inheritance`).
+            ExprKind::Object(object) => self.infer_object_expression(object, None, expr.span),
             // An integer literal takes its type from its value and what is expected (D3 of
             // `numeric-tower`).
             ExprKind::Literal(Literal::Int(value)) => {

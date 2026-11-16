@@ -82,6 +82,20 @@ pub struct ClassProperty {
     pub ty: Type,
     /// Whether the property is stored in checked form (D13 of `classes`).
     pub checked: bool,
+    /// What it holds when it is a capture of an object expression (D18 of
+    /// `interfaces-and-inheritance`).
+    pub capture: Option<PropertyCapture>,
+}
+
+/// A property of an object expression's class that holds one of its captures.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropertyCapture {
+    /// Its position among the captures.
+    pub index: usize,
+    /// The local or receiver captured.
+    pub source: String,
+    /// How the object holds it: shared, copied or moved.
+    pub mode: CaptureMode,
 }
 
 /// A function or extension function.
@@ -1721,6 +1735,9 @@ pub enum OwnershipReasonKind {
     StoredOutsideBlock { name: String },
     /// The value assigned to a state's `value` (D18 of `state-handles`), which the cell keeps.
     StoredInState,
+    /// A capture of an object expression, which owns what it captures (D18 of
+    /// `interfaces-and-inheritance`).
+    ObjectExpression,
 }
 
 impl OwnershipReason {
@@ -1733,6 +1750,9 @@ impl OwnershipReason {
                     "the closure is stored here, in a variable that outlives '{}'",
                     name
                 )
+            }
+            OwnershipReasonKind::ObjectExpression => {
+                return "an object expression owns what it captures: it is made here".to_string()
             }
             OwnershipReasonKind::Returned => "returned here",
             OwnershipReasonKind::TopLevelValue => "stored in a top-level value here",

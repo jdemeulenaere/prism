@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Counter {
+    var count: Int = 0
+}
+
+interface Listener {
+    fun onEvent(): Int
+}
+
+fun make(c: Counter, step: Int): Listener = object : Listener {
+    override fun onEvent(): Int {
+        c.count += step
+        return c.count
+    }
+}
+
+fun main() {
+    val c = Counter()
+    val l = make(c, 5)
+    l.onEvent()
+    println(l.onEvent() + c.count)
+}

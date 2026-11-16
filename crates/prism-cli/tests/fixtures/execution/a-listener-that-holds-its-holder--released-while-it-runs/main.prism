@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Listener {
+    fun fire(): Int
+}
+
+class Button {
+    var listener: Listener? = null
+}
+
+// The listener drops the button's reference to itself while it runs, which breaks the
+// cycle: the call keeps the object alive until it returns, and everything is freed once.
+fun main() {
+    val b = Button()
+    b.listener = object : Listener {
+        override fun fire(): Int {
+            b.listener = null
+            return 1
+        }
+    }
+    println(b.listener?.fire() ?: 0)
+    println(b.listener == null)
+}

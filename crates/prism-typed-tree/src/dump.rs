@@ -90,6 +90,24 @@ impl TypedFile {
                         writeln!(out, "  member {}", member).unwrap();
                     }
                     for (index, property) in c.properties.iter().enumerate() {
+                        // A capture of an object expression (D18 of
+                        // `interfaces-and-inheritance`).
+                        if let Some(capture) = &property.capture {
+                            writeln!(
+                                out,
+                                "  capture {} {}: {} {}",
+                                capture.index,
+                                capture.source,
+                                property.ty,
+                                match capture.mode {
+                                    crate::CaptureMode::Share => "shared",
+                                    crate::CaptureMode::Copied => "copied",
+                                    _ => "moved",
+                                }
+                            )
+                            .unwrap();
+                            continue;
+                        }
                         writeln!(
                             out,
                             "  property {} {} {}: {}{}",

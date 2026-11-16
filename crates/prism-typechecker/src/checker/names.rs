@@ -118,6 +118,11 @@ impl TypeChecker {
         use prism_ast::types::TypeKind;
         match &ast_ty.kind {
             TypeKind::Named { name, type_args } => {
+                // A name a class the checker writes declares a parameter with (D18 of
+                // `interfaces-and-inheritance`).
+                if let Some(ty) = self.synthesized_type(name) {
+                    return ty;
+                }
                 if let Some(parameter) = self.scoped_type_parameter(name) {
                     return if type_args.is_empty() {
                         parameter.as_type()
@@ -508,6 +513,7 @@ impl TypeChecker {
     pub(super) fn check_annotation_names(&mut self, ast_ty: &prism_ast::types::Type) {
         use prism_ast::types::TypeKind;
         match &ast_ty.kind {
+            TypeKind::Named { name, .. } if self.synthesized_type(name).is_some() => {}
             TypeKind::Named { name, type_args } => {
                 let expected_arguments = if self.scoped_type_parameter(name).is_some() {
                     Some((format!("type parameter '{}'", name), 0))
@@ -827,6 +833,9 @@ impl TypeChecker {
                 (self.has_field(receiver, name) || self.names_extension_property(receiver, name))
                     .then(|| receiver_member(position, name, expr.span))
             })
+            // In an object expression's body, a member of a receiver it captured (D18 of
+            // `interfaces-and-inheritance`).
+            .or_else(|| self.outer_receiver_member(name, expr.span))
     }
 
     /// The `E4007` for a bare name `name` at `span` that nothing resolves, when a class among
@@ -843,7 +852,7 @@ impl TypeChecker {
     }
 
     /// The types of the receivers in scope, innermost first, references peeled.
-    fn receiver_types(&self) -> impl Iterator<Item = &Type> + '_ {
+    pub(super) fn receiver_types(&self) -> impl Iterator<Item = &Type> + '_ {
         self.env
             .receivers()
             .filter_map(|symbol| match &symbol.kind {
@@ -883,6 +892,7 @@ impl TypeChecker {
                     || !matches!(self.find_extension(receiver, name), ExtensionLookup::None);
                 found.then(|| receiver_member(position, name, callee.span))
             })
+            .or_else(|| self.outer_receiver_member(name, callee.span))
     }
 
     /// The receiver type `T` of the extension whose body is being checked, where `this` is a

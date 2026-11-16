@@ -62,6 +62,7 @@ mod inheritance;
 mod method_calls;
 mod names;
 mod numbers;
+mod object_expressions;
 mod operator_declarations;
 mod operators;
 mod overloads;
@@ -335,6 +336,29 @@ pub struct TypeChecker {
     /// class's allocating constructor, checked next, allocates (D14 of
     /// `interfaces-and-inheritance`).
     initializer_zeroed: bool,
+    /// The classes object expressions and SAM conversions declared, in order (D18 of
+    /// `interfaces-and-inheritance`), and how many of them have had their bodies checked.
+    object_classes: Vec<object_expressions::ObjectClass>,
+    objects_checked: usize,
+    /// The ids of those classes.
+    object_ids: HashSet<NominalId>,
+    /// The index among them of the class each object expression declared, by its span.
+    object_spans: HashMap<Span, usize>,
+    /// How many object expressions each enclosing declaration has declared, by its name.
+    object_names: HashMap<String, usize>,
+    /// The enclosing receivers each object class captured, innermost first: its properties
+    /// holding them, with their types.
+    object_outer: HashMap<NominalId, Vec<(String, Type)>>,
+    /// What each object class captured, for the dump.
+    object_captures: HashMap<NominalId, Vec<object_expressions::CaptureRecord>>,
+    /// The types the names a class the checker writes declares its parameters with stand for
+    /// (`@type0`), which no source can spell.
+    synthesized_types: HashMap<String, Type>,
+    /// The classes an object expression of the file extends, and their superclasses, whose
+    /// members D9's rule 4 does not call directly; all of the file's classes when one such
+    /// superclass is not found.
+    extended_by_objects: HashSet<NominalId>,
+    objects_extend_unknown: bool,
 }
 
 impl TypeChecker {
@@ -417,6 +441,16 @@ impl TypeChecker {
             table_positions: Default::default(),
             overridden_below: HashSet::new(),
             initializer_zeroed: true,
+            object_classes: Vec::new(),
+            objects_checked: 0,
+            object_ids: HashSet::new(),
+            object_spans: HashMap::new(),
+            object_names: HashMap::new(),
+            object_outer: HashMap::new(),
+            object_captures: HashMap::new(),
+            synthesized_types: HashMap::new(),
+            extended_by_objects: HashSet::new(),
+            objects_extend_unknown: false,
         }
     }
 

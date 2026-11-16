@@ -1063,6 +1063,7 @@ impl Codec for OwnershipReason {
                 name.encode(encoder);
             }
             OwnershipReasonKind::StoredInState => encoder.u8(11),
+            OwnershipReasonKind::ObjectExpression => encoder.u8(15),
             OwnershipReasonKind::KeptByComposition => encoder.u8(12),
             OwnershipReasonKind::ContentOfComposition => encoder.u8(14),
             OwnershipReasonKind::StoredInShare => encoder.u8(13),
@@ -1085,6 +1086,7 @@ impl Codec for OwnershipReason {
                 name: decoder.decode()?,
             },
             11 => OwnershipReasonKind::StoredInState,
+            15 => OwnershipReasonKind::ObjectExpression,
             12 => OwnershipReasonKind::KeptByComposition,
             14 => OwnershipReasonKind::ContentOfComposition,
             13 => OwnershipReasonKind::StoredInShare,

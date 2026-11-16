@@ -305,6 +305,47 @@ mod tests {
     }
 
     #[test]
+    fn the_symbols_of_an_object_expression() {
+        // The scenario "The symbols of an object expression" of the `code-generation` spec:
+        // the object's class is a class of its unit named after the enclosing declaration,
+        // and evaluating the expression is one call of its constructor with the captures (D18
+        // of `interfaces-and-inheritance`).
+        let file = lower_source(
+            "interface Listener { fun fire(): Int }\n\
+             fun make(k: Int): Listener = object : Listener { override fun fire(): Int = k }\n",
+        );
+        let symbols = symbols(&file);
+        for defined in ["main::make#object0", "main::main.make#object0.fire"] {
+            assert!(
+                symbols.iter().any(|symbol| symbol == defined),
+                "{:?}",
+                symbols
+            );
+        }
+        let make = file
+            .bodies
+            .iter()
+            .find(|(_, body)| symbol_of(body, &file) == "main::make")
+            .map(|(_, body)| body)
+            .expect("make");
+        // The constructor is given `k`, and the caller's location for the leak report.
+        let calls: Vec<(Option<String>, usize)> = make
+            .blocks
+            .iter()
+            .filter_map(|(_, block)| match &block.terminator.kind {
+                TerminatorKind::Call {
+                    callee,
+                    type_arguments,
+                    arguments,
+                    ..
+                } => Some((callee_symbol(callee, type_arguments), arguments.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [(Some("main::make#object0".to_string()), 2)]);
+    }
+
+    #[test]
     fn an_extension_on_a_struct_of_another_module() {
         let files = lower_files(&[
             (

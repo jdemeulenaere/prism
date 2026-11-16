@@ -1,0 +1,28 @@
+// expect: ok
+// run: 101
+import /prism/core
+
+class Box(val value: Int)
+
+interface Reader {
+    fun read(): Int
+}
+
+// The object reads a property of an object type before the constructor writes it: the
+// checked early read, a runtime error rather than a value the type denies.
+class Holder {
+    val early: Int
+
+    init {
+        val reader = object : Reader {
+            override fun read(): Int = box.value
+        }
+        early = reader.read()
+    }
+
+    val box: Box = Box(7)
+}
+
+fun main() {
+    println(Holder().early)
+}

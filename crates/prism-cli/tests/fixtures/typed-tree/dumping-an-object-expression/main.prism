@@ -1,0 +1,15 @@
+// expect: ok
+interface Listener {
+    fun fire(): Int
+}
+
+class Counter {
+    var n: Int = 0
+}
+
+fun make(c: Counter, step: Int): Listener = object : Listener {
+    override fun fire(): Int {
+        c.n += step
+        return c.n
+    }
+}

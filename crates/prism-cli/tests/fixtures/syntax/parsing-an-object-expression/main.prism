@@ -1,4 +1,4 @@
-// expect: E4044
+// expect: ok
 interface Listener { fun onEvent(id: Int): Int }
 open class Base(val n: Int)
 fun main() {

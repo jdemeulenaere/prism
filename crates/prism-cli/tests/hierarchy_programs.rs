@@ -840,6 +840,8 @@ struct Main {
     translated: Vec<String>,
     /// `via`, test and equality functions of the class form, each once.
     helpers: BTreeMap<String, String>,
+    /// The translation's own declarations: the classes object expressions become.
+    translated_helpers: BTreeMap<String, String>,
 }
 
 impl Main {
@@ -850,6 +852,530 @@ impl Main {
 
     fn helper(&mut self, name: String, text: String) {
         self.helpers.entry(name).or_insert(text);
+    }
+
+    fn translated_helper(&mut self, name: String, text: String) {
+        self.translated_helpers.entry(name).or_insert(text);
+    }
+}
+
+/// An `Int` expression of a member of an object expression or of a SAM lambda (D18): what
+/// it may read of what it captures.
+#[derive(Debug, Clone)]
+enum ObjectBody {
+    /// The parameter: `x`, or `it` in a lambda that names none.
+    Parameter,
+    Constant(i64),
+    /// The captured `Int` local `a<j>`.
+    Captured,
+    /// `o<c>.m<k>(argument)` on the captured object of the program's class `C<c>`.
+    ObjectCall(usize, Box<ObjectBody>),
+    /// `obj<p>.m<k>(argument)` on an earlier object expression's object, captured.
+    PreviousCall(usize, Box<ObjectBody>),
+    /// `hv`, a property of the receiver the object expression is written in.
+    OuterProperty,
+    /// `hm(argument)`, a member of the receiver the object expression is written in.
+    OuterCall(Box<ObjectBody>),
+    /// `m<k>(argument)`, another member of the object itself, of a lower key.
+    OwnCall(usize, Box<ObjectBody>),
+    Add(Box<ObjectBody>, Box<ObjectBody>),
+    Twice(Box<ObjectBody>),
+}
+
+/// What an object expression's or a lambda's body may use.
+struct ObjectContext {
+    /// The name of the captured `Int`.
+    captured: String,
+    /// The name of the parameter, `None` in a property's initializer.
+    parameter: Option<String>,
+    /// The captured object of a program class, by its name, with the keys it may call.
+    object: Option<(String, Vec<usize>)>,
+    /// The captured earlier object expression's object, by its name, with its keys.
+    previous: Option<(String, Vec<usize>)>,
+    /// Whether the object expression is written in a member of `H<j>`.
+    outer: bool,
+    /// The object's own keys below the member's.
+    own: Vec<usize>,
+}
+
+impl ObjectBody {
+    fn generate(rng: &mut Rng, context: &ObjectContext, depth: usize) -> ObjectBody {
+        let leaf = depth >= 3 || rng.chance(25);
+        let argument = |rng: &mut Rng| Box::new(ObjectBody::generate(rng, context, depth + 1));
+        if !leaf {
+            match rng.below(7) {
+                0 => return ObjectBody::Add(argument(rng), argument(rng)),
+                1 => return ObjectBody::Twice(argument(rng)),
+                2 if context.object.is_some() => {
+                    let keys = &context.object.as_ref().expect("an object").1;
+                    if !keys.is_empty() {
+                        return ObjectBody::ObjectCall(rng.pick(keys), argument(rng));
+                    }
+                }
+                3 if context.previous.is_some() => {
+                    let keys = &context.previous.as_ref().expect("an object").1;
+                    if !keys.is_empty() {
+                        return ObjectBody::PreviousCall(rng.pick(keys), argument(rng));
+                    }
+                }
+                4 if context.outer => return ObjectBody::OuterCall(argument(rng)),
+                5 if !context.own.is_empty() => {
+                    return ObjectBody::OwnCall(rng.pick(&context.own), argument(rng));
+                }
+                _ => {}
+            }
+        }
+        match rng.below(5) {
+            0 if context.parameter.is_some() => ObjectBody::Parameter,
+            1 => ObjectBody::Captured,
+            2 if context.outer => ObjectBody::OuterProperty,
+            _ => ObjectBody::Constant(rng.below(9) as i64),
+        }
+    }
+
+    /// The expression in the class form, where the object expression captures.
+    fn class_form(&self, context: &ObjectContext) -> String {
+        match self {
+            ObjectBody::Parameter => context.parameter.clone().unwrap_or_default(),
+            ObjectBody::Constant(value) => value.to_string(),
+            ObjectBody::Captured => context.captured.clone(),
+            ObjectBody::ObjectCall(key, argument) => format!(
+                "{}.m{}{}",
+                context.object.as_ref().expect("an object").0,
+                key,
+                call_suffix(*key, &argument.class_form(context))
+            ),
+            ObjectBody::PreviousCall(key, argument) => format!(
+                "{}.m{}{}",
+                context.previous.as_ref().expect("an object").0,
+                key,
+                call_suffix(*key, &argument.class_form(context))
+            ),
+            ObjectBody::OuterProperty => "hv".to_string(),
+            ObjectBody::OuterCall(argument) => format!("hm({})", argument.class_form(context)),
+            ObjectBody::OwnCall(key, argument) => {
+                format!(
+                    "m{}{}",
+                    key,
+                    call_suffix(*key, &argument.class_form(context))
+                )
+            }
+            ObjectBody::Add(a, b) => {
+                format!("{} + {}", a.class_form(context), b.class_form(context))
+            }
+            ObjectBody::Twice(a) => format!("({}) * 2", a.class_form(context)),
+        }
+    }
+
+    /// The expression in the translation, where the object is a named final class `T<j>`
+    /// whose properties are the captures, and a lambda is a function value.
+    fn translated(&self, context: &ObjectContext) -> String {
+        match self {
+            ObjectBody::Parameter => context.parameter.clone().unwrap_or_default(),
+            ObjectBody::Constant(value) => value.to_string(),
+            ObjectBody::Captured => context.captured.clone(),
+            ObjectBody::ObjectCall(key, argument) => format!(
+                "d_m{}({}, {})",
+                key,
+                context.object.as_ref().expect("an object").0,
+                argument.translated(context)
+            ),
+            ObjectBody::PreviousCall(key, argument) => format!(
+                "{}.m{}{}",
+                context.previous.as_ref().expect("an object").0,
+                key,
+                call_suffix(*key, &argument.translated(context))
+            ),
+            ObjectBody::OuterProperty => "h.hv".to_string(),
+            ObjectBody::OuterCall(argument) => format!("h.hm({})", argument.translated(context)),
+            ObjectBody::OwnCall(key, argument) => {
+                format!(
+                    "m{}{}",
+                    key,
+                    call_suffix(*key, &argument.translated(context))
+                )
+            }
+            ObjectBody::Add(a, b) => {
+                format!("{} + {}", a.translated(context), b.translated(context))
+            }
+            ObjectBody::Twice(a) => format!("({}) * 2", a.translated(context)),
+        }
+    }
+}
+
+/// Where an object expression is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObjectSite {
+    /// In `main`, capturing its locals.
+    Main,
+    /// In `make<j>(...)`, which returns it: it captures the function's parameters.
+    Factory,
+    /// In a member of the final class `H<j>`, capturing its parameters and the receiver.
+    Member,
+    /// In the body of a loop of `main`, one object per iteration, capturing the loop's
+    /// variable.
+    Loop,
+}
+
+/// Object expressions and SAM conversions in `main` (D18), each with its translation: an
+/// object expression is a named final class `T<j>` given its captures, a lambda converted to
+/// the `fun interface` `F` is a function value. Objects capture `Int` locals, objects of the
+/// program's classes, each other's objects and the receiver of the member they are written in.
+fn object_statements(
+    rng: &mut Rng,
+    program: &Program,
+    main: &mut Main,
+    objects: &[(String, usize)],
+) {
+    if program.interfaces.is_empty() || objects.is_empty() {
+        return;
+    }
+    // The objects made so far that a later one may capture: name, interface.
+    let mut made: Vec<(String, usize)> = Vec::new();
+    for index in 0..rng.below(5) {
+        let interface = rng.below(program.interfaces.len());
+        let keys: Vec<usize> = program
+            .visible(Owner::Interface(interface))
+            .into_iter()
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        let site = match rng.below(4) {
+            0 => ObjectSite::Main,
+            1 => ObjectSite::Factory,
+            2 => ObjectSite::Member,
+            _ => ObjectSite::Loop,
+        };
+        let name = format!("obj{}", index);
+        let captured = format!("a{}", index);
+        let object = rng.chance(70).then(|| rng.pick(objects));
+        let previous = (site != ObjectSite::Loop && rng.chance(60) && !made.is_empty())
+            .then(|| rng.pick(&made));
+        let base = ObjectContext {
+            captured: captured.clone(),
+            parameter: None,
+            object: object
+                .as_ref()
+                .map(|(object, class)| (object.clone(), program.callable(Owner::Class(*class)))),
+            previous: previous.as_ref().map(|(previous, interface)| {
+                (
+                    previous.clone(),
+                    program
+                        .visible(Owner::Interface(*interface))
+                        .into_iter()
+                        .collect(),
+                )
+            }),
+            outer: site == ObjectSite::Member,
+            own: Vec::new(),
+        };
+        // Every member is overridden, so that no default body of the program runs on it.
+        let mut class_members = String::new();
+        let mut translated_members = String::new();
+        let mut own = Vec::new();
+        for key in &keys {
+            let context = ObjectContext {
+                captured: base.captured.clone(),
+                parameter: (!is_property(*key)).then(|| "x".to_string()),
+                object: base.object.clone(),
+                previous: base.previous.clone(),
+                outer: base.outer,
+                own: own.clone(),
+            };
+            let body = ObjectBody::generate(rng, &context, 0);
+            if is_property(*key) {
+                let _ = writeln!(
+                    class_members,
+                    "        override val m{}: Int = {}",
+                    key,
+                    body.class_form(&context)
+                );
+                let _ = writeln!(
+                    translated_members,
+                    "    val m{}: Int = {}",
+                    key,
+                    body.translated(&context)
+                );
+            } else {
+                let _ = writeln!(
+                    class_members,
+                    "        override fun m{}(x: Int): Int = {}",
+                    key,
+                    body.class_form(&context)
+                );
+                let _ = writeln!(
+                    translated_members,
+                    "    fun m{}(x: Int): Int = {}",
+                    key,
+                    body.translated(&context)
+                );
+            }
+            own.push(*key);
+        }
+        let expression = format!("object : I{} {{\n{}    }}", interface, class_members);
+        // The translation's class, given what the object captures.
+        let mut fields = vec![format!("val {}: Int", captured)];
+        let mut arguments = vec![captured.clone()];
+        let mut parameters = vec![format!("{}: Int", captured)];
+        if let Some((object, class)) = &object {
+            fields.push(format!("val {}: Obj", object));
+            arguments.push(object.clone());
+            parameters.push(format!("{}: C{}", object, class));
+        }
+        if let Some((previous, previous_interface)) = &previous {
+            let previous_index = previous.trim_start_matches("obj");
+            fields.push(format!("val {}: T{}", previous, previous_index));
+            arguments.push(previous.clone());
+            parameters.push(format!("{}: I{}", previous, previous_interface));
+        }
+        if site == ObjectSite::Member {
+            fields.push(format!("val h: H{}", index));
+        }
+        main.translated_helper(
+            format!("T{}", index),
+            format!(
+                "class T{}({}) {{\n{}}}\n",
+                index,
+                fields.join(", "),
+                translated_members
+            ),
+        );
+        let value = 1 + rng.below(5);
+        let mut translated_arguments = arguments.clone();
+        match site {
+            ObjectSite::Main => {
+                main.line(
+                    format!("val {} = {}", captured, value),
+                    format!("val {} = {}", captured, value),
+                );
+                main.line(
+                    format!("val {} = {}", name, expression.replace("\n", "\n    ")),
+                    format!("val {} = T{}({})", name, index, arguments.join(", ")),
+                );
+            }
+            ObjectSite::Factory => {
+                main.helper(
+                    format!("make_object{}", index),
+                    format!(
+                        "fun make_object{}({}): I{} = {}\n",
+                        index,
+                        parameters.join(", "),
+                        interface,
+                        expression.replace("\n    ", "\n")
+                    ),
+                );
+                main.line(
+                    format!("val {} = {}", captured, value),
+                    format!("val {} = {}", captured, value),
+                );
+                main.line(
+                    format!(
+                        "val {} = make_object{}({})",
+                        name,
+                        index,
+                        arguments.join(", ")
+                    ),
+                    format!("val {} = T{}({})", name, index, arguments.join(", ")),
+                );
+            }
+            ObjectSite::Member => {
+                let outer = 1 + rng.below(5);
+                main.helper(
+                    format!("H{}", index),
+                    format!(
+                        "class H{}(val hv: Int) {{\n    fun hm(x: Int): Int = x * 3 + hv\n\n    fun make({}): I{} = {}\n}}\n",
+                        index,
+                        parameters.join(", "),
+                        interface,
+                        expression
+                    ),
+                );
+                main.translated_helper(
+                    format!("H{}", index),
+                    format!(
+                        "class H{}(val hv: Int) {{\n    fun hm(x: Int): Int = x * 3 + hv\n}}\n",
+                        index
+                    ),
+                );
+                main.line(
+                    format!("val {} = {}", captured, value),
+                    format!("val {} = {}", captured, value),
+                );
+                main.line(
+                    format!("val h{} = H{}({})", index, index, outer),
+                    format!("val h{} = H{}({})", index, index, outer),
+                );
+                translated_arguments.push(format!("h{}", index));
+                main.line(
+                    format!("val {} = h{}.make({})", name, index, arguments.join(", ")),
+                    format!(
+                        "val {} = T{}({})",
+                        name,
+                        index,
+                        translated_arguments.join(", ")
+                    ),
+                );
+            }
+            ObjectSite::Loop => {
+                let key = rng.pick(&keys);
+                let argument = rng.below(7);
+                main.line(
+                    format!(
+                        "for ({} in 1..2) {{\n        val {} = {}\n        println({}.m{}{})\n    }}",
+                        captured,
+                        name,
+                        expression.replace("\n", "\n        "),
+                        name,
+                        key,
+                        call_suffix(key, &argument.to_string())
+                    ),
+                    format!(
+                        "for ({} in 1..2) {{\n        val {} = T{}({})\n        println({}.m{}{})\n    }}",
+                        captured,
+                        name,
+                        index,
+                        arguments.join(", "),
+                        name,
+                        key,
+                        call_suffix(key, &argument.to_string())
+                    ),
+                );
+                continue;
+            }
+        }
+        // Calls through the object's own type and through its interface, and tests.
+        for _ in 0..1 + rng.below(3) {
+            let key = rng.pick(&keys);
+            let argument = rng.below(7);
+            if rng.chance(50) {
+                main.line(
+                    format!(
+                        "println({}.m{}{})",
+                        name,
+                        key,
+                        call_suffix(key, &argument.to_string())
+                    ),
+                    format!(
+                        "println({}.m{}{})",
+                        name,
+                        key,
+                        call_suffix(key, &argument.to_string())
+                    ),
+                );
+            } else {
+                let helper = format!("via_I{}_m{}", interface, key);
+                main.helper(
+                    helper.clone(),
+                    format!(
+                        "fun {}(o: I{}, x: Int): Int = o.m{}{}",
+                        helper,
+                        interface,
+                        key,
+                        call_suffix(key, "x")
+                    ),
+                );
+                main.line(
+                    format!("println({}({}, {}))", helper, name, argument),
+                    format!(
+                        "println({}.m{}{})",
+                        name,
+                        key,
+                        call_suffix(key, &argument.to_string())
+                    ),
+                );
+            }
+        }
+        let tested = rng.below(program.interfaces.len());
+        let passes = tested == interface || program.extends(interface, tested);
+        main.line(
+            format!("println(({} as Any) is I{})", name, tested),
+            format!("println({})", passes),
+        );
+        made.push((name, interface));
+    }
+    sam_statements(rng, program, main, objects);
+}
+
+/// Lambdas converted to the `fun interface` `F` (D18): `F { ... }`, a lambda where an `F` is
+/// expected, `F(f)` of a function value; the translation keeps the lambdas as function values.
+fn sam_statements(rng: &mut Rng, program: &Program, main: &mut Main, objects: &[(String, usize)]) {
+    if !rng.chance(60) {
+        return;
+    }
+    main.helper(
+        "F".to_string(),
+        "fun interface F {\n    fun apply(x: Int): Int\n\n    fun twice(x: Int): Int = apply(apply(x))\n}\n".to_string(),
+    );
+    main.helper(
+        "useF".to_string(),
+        "fun useF(f: F, x: Int): Int = f.twice(x) + f.apply(1)\n".to_string(),
+    );
+    main.translated_helper(
+        "F".to_string(),
+        "fun F_twice(f: &(Int) -> Int, x: Int): Int = f(f(x))\n\nfun useF(f: &(Int) -> Int, x: Int): Int = F_twice(f, x) + f(1)\n".to_string(),
+    );
+    for index in 0..1 + rng.below(3) {
+        let captured = format!("b{}", index);
+        let object = rng.chance(60).then(|| rng.pick(objects));
+        let implicit = rng.chance(40);
+        let context = ObjectContext {
+            captured: captured.clone(),
+            parameter: Some(if implicit { "it" } else { "x" }.to_string()),
+            object: object
+                .as_ref()
+                .map(|(object, class)| (object.clone(), program.callable(Owner::Class(*class)))),
+            previous: None,
+            outer: false,
+            own: Vec::new(),
+        };
+        let body = ObjectBody::generate(rng, &context, 0);
+        let header = if implicit { "" } else { "x -> " };
+        let lambda = format!("{{ {}{} }}", header, body.class_form(&context));
+        let translated = format!("{{ {}{} }}", header, body.translated(&context));
+        let value = 1 + rng.below(5);
+        main.line(
+            format!("val {} = {}", captured, value),
+            format!("val {} = {}", captured, value),
+        );
+        let name = format!("f{}", index);
+        let argument = rng.below(7);
+        match rng.below(4) {
+            0 => main.line(
+                format!("val {} = F {}", name, lambda),
+                format!("val {}: (Int) -> Int = {}", name, translated),
+            ),
+            1 => main.line(
+                format!("val {}: F = {}", name, lambda),
+                format!("val {}: (Int) -> Int = {}", name, translated),
+            ),
+            2 => {
+                main.line(
+                    format!("val fn{}: (Int) -> Int = {}", index, lambda),
+                    format!("val {}: (Int) -> Int = {}", name, translated),
+                );
+                main.line(format!("val {} = F(fn{})", name, index), String::new());
+            }
+            _ => {
+                main.line(
+                    format!("println(useF({}, {}))", lambda, argument),
+                    format!("println(useF({}, {}))", translated, argument),
+                );
+                continue;
+            }
+        }
+        main.line(
+            format!("println({}.apply({}))", name, argument),
+            format!("println({}({}))", name, argument),
+        );
+        main.line(
+            format!("println({}.twice({}))", name, argument),
+            format!("println(F_twice({}, {}))", name, argument),
+        );
+        main.line(
+            format!("println(useF({}, {}))", name, argument),
+            format!("println(useF({}, {}))", name, argument),
+        );
     }
 }
 
@@ -870,6 +1396,7 @@ fn main_statements(rng: &mut Rng, program: &Program) -> Main {
         classes: Vec::new(),
         translated: Vec::new(),
         helpers: BTreeMap::new(),
+        translated_helpers: BTreeMap::new(),
     };
     let concrete = program.concrete();
     let mut objects: Vec<(String, usize)> = Vec::new();
@@ -1104,6 +1631,8 @@ fn main_statements(rng: &mut Rng, program: &Program) -> Main {
             }
         }
     }
+    // Object expressions and lambdas converted to a `fun interface` (D18).
+    object_statements(rng, program, &mut main, &objects);
     // A loop over a list of a supertype every object has.
     let mut common: Option<BTreeSet<Owner>> = None;
     for (_, class) in &objects {
@@ -1498,6 +2027,10 @@ fn translation(program: &Program, main: &Main) -> String {
             }
         }
         text.push_str("    return o\n}\n");
+    }
+    for helper in main.translated_helpers.values() {
+        text.push('\n');
+        text.push_str(helper);
     }
     text.push_str("\nfun main() {\n");
     for line in &main.translated {

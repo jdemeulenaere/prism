@@ -897,6 +897,16 @@ impl ScopeStack {
         Ok(())
     }
 
+    /// Defines `symbol` in the module scope whatever scopes are open: the class an object
+    /// expression declares, which no source names (D18 of `interfaces-and-inheritance`).
+    pub fn define_in_module(&mut self, symbol: Symbol) {
+        self.levels[0].push(symbol.name.clone());
+        self.bindings
+            .entry(symbol.name.clone())
+            .or_default()
+            .insert(0, (0, symbol));
+    }
+
     /// Defines the top-level value `symbol` as the companion value of the struct of its name
     /// that the module scope already declares (D4 of `ui-toolkit`): the name then means the
     /// value in value positions, the struct in type positions, and its constructor as a callee.

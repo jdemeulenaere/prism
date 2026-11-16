@@ -1,0 +1,1293 @@
+//! Object expressions and SAM conversion (D18 of `interfaces-and-inheritance`).
+//!
+//! An object expression declares a final class of its file and constructs one object of it.
+//! The class is a [`ClassDecl`] the checker writes where the expression is checked, named
+//! `<enclosing declaration>#object<index>` and nested in the class whose body encloses the
+//! expression, whose private members its bodies then see, as in Kotlin. It has the
+//! expression's supertypes and members, and a primary constructor whose parameters are the
+//! expression's captures. Its members are registered at once, so that the expression's type
+//! has them, and its bodies are checked after the file's, in the module's scope, as any
+//! class's.
+//!
+//! What the members capture is found by one walk of them over the names they bind:
+//!
+//! - a name the enclosing scope binds to a local is that local, since Kotlin resolves a local
+//!   before any member of an implicit receiver: it is captured into a private `val` named
+//!   `<name>@capture`, and its uses in the members are renamed to that property, which no other
+//!   receiver can have;
+//! - a name that is no local and no member of the object, and that an enclosing receiver has,
+//!   captures that receiver into `this@outer<position>`. In the object's bodies such a name is
+//!   resolved on the captured receivers after every receiver in scope
+//!   ([`TypeChecker::outer_receiver_member`]).
+//!
+//! Each capture is an argument of the constructor, taken as a closure that owns its captures
+//! takes it: a class or interface value shared, a `Copy` value copied, anything else moved;
+//! a captured `var` is `E4028`. The constructor stores the captures before it runs the
+//! superclass's initializer, so that an override the superclass calls sees them.
+//!
+//! SAM conversion writes an object expression: `Name { lambda }`, `Name(lambda)` and a lambda
+//! where a `fun interface` is expected implement its one abstract function with the lambda's
+//! body; `Name(function value)` captures the value and calls it.
+//!
+//! The walk is linear in the expression's members; an object expression nested in another is
+//! walked once per enclosing one.
+
+use super::{TypeChecker, THIS};
+use crate::error::{CaptureRefusal, TypeError};
+use crate::scope::{Mutability, SymbolKind};
+use crate::types::{NominalId, Type};
+use prism_ast::{
+    Block, CallArg, ClassDecl, ClassKind, ClassMember, ClosureParameter, ConstructorParam,
+    Declaration, Expr, ExprKind, FunctionBody, FunctionDecl, MemberFunction, Modifiers, ObjectExpr,
+    Param, ParameterKind, PatternKind, PrimaryConstructor, PropertyModifier, SourceFile, Span,
+    Statement, StatementKind, Supertype, TemplatePart, Visibility, WhenPattern,
+};
+use prism_typed_tree::{CaptureMode, ExpressionId, OwnershipReason, OwnershipReasonKind};
+
+/// The suffix of the property that holds a captured local.
+const CAPTURE_SUFFIX: &str = "@capture";
+
+/// The prefix of the property that holds a captured enclosing receiver.
+const OUTER_PREFIX: &str = "this@outer";
+
+/// The property that holds the function value of `Name(f)`.
+const FUNCTION_CAPTURE: &str = "function@capture";
+
+/// A class an object expression or a SAM conversion declared.
+#[derive(Debug, Clone)]
+pub(super) struct ObjectClass {
+    pub(super) id: NominalId,
+    /// The declaration, accessors given, checked after the file's bodies.
+    pub(super) declaration: ClassDecl,
+    /// What each constructor parameter is given, in order: the name of a local or a receiver
+    /// of the enclosing scope, or `None` for the function value of `Name(f)`.
+    sources: Vec<Option<String>>,
+}
+
+/// A capture, as the walk finds it.
+struct Capture {
+    /// The local's name, or the receiver's binding (`this`, `this#1`).
+    source: String,
+    property: String,
+    ty: Type,
+    is_var: bool,
+    /// The receiver's position among those in scope, for a captured receiver.
+    receiver: Option<usize>,
+    /// Whether a member or an initializer reads it, which makes it a property; otherwise only
+    /// the supertype's arguments do.
+    stored: bool,
+    span: Span,
+}
+
+/// What a dump says of a property that holds a capture.
+#[derive(Debug, Clone)]
+pub(super) struct CaptureRecord {
+    pub(super) property: String,
+    pub(super) source: String,
+    pub(super) mode: CaptureMode,
+}
+
+/// The walk over an object expression's members: every name they use and do not bind, given to
+/// `visit` with whether it is read in the supertype's arguments, which may rename it.
+struct FreeNames<'v> {
+    scopes: Vec<Vec<String>>,
+    in_supertype_arguments: bool,
+    visit: &'v mut dyn FnMut(&mut String, Span, bool),
+    /// The superclass of each object expression walked, as written.
+    superclasses: Vec<prism_ast::Type>,
+}
+
+impl FreeNames<'_> {
+    fn is_bound(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope.iter().any(|bound| bound == name))
+    }
+
+    fn bind(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(name.to_string());
+        }
+    }
+
+    fn scoped(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.scopes.push(Vec::new());
+        walk(self);
+        self.scopes.pop();
+    }
+
+    fn object(&mut self, object: &mut ObjectExpr) {
+        self.superclasses.extend(
+            object
+                .supertypes
+                .iter()
+                .filter(|supertype| supertype.arguments.is_some())
+                .map(|supertype| supertype.ty.clone()),
+        );
+        let saved = std::mem::replace(&mut self.in_supertype_arguments, true);
+        for supertype in &mut object.supertypes {
+            for argument in supertype.arguments.iter_mut().flatten() {
+                self.expression(&mut argument.value);
+            }
+        }
+        self.in_supertype_arguments = false;
+        self.members(&mut object.members);
+        self.in_supertype_arguments = saved;
+    }
+
+    /// Every declaration of a file.
+    fn declarations(&mut self, declarations: &mut [Declaration]) {
+        for declaration in declarations {
+            match declaration {
+                Declaration::Function(function) => self.function(function),
+                Declaration::Var(value) => self.expression(&mut value.initializer),
+                Declaration::Class(class) => {
+                    for supertype in &mut class.supertypes {
+                        for argument in supertype.arguments.iter_mut().flatten() {
+                            self.expression(&mut argument.value);
+                        }
+                    }
+                    for parameter in class
+                        .constructor
+                        .iter_mut()
+                        .flat_map(|constructor| constructor.params.iter_mut())
+                    {
+                        if let Some(default) = &mut parameter.param.default_value {
+                            self.expression(default);
+                        }
+                    }
+                    self.members(&mut class.members);
+                }
+                Declaration::ExtensionProperty(property) => {
+                    if let Some(getter) = &mut property.getter {
+                        self.function_body(&mut getter.body);
+                    }
+                    if let Some(setter) = &mut property.setter {
+                        self.function_body(&mut setter.body);
+                    }
+                }
+                Declaration::Struct(declaration) => {
+                    for field in &mut declaration.fields {
+                        if let Some(default) = &mut field.default {
+                            self.expression(default);
+                        }
+                    }
+                }
+                Declaration::Enum(_) => {}
+            }
+        }
+    }
+
+    fn members(&mut self, members: &mut [ClassMember]) {
+        for member in members {
+            match member {
+                ClassMember::Property(property) => {
+                    if let Some(initializer) = &mut property.initializer {
+                        self.expression(initializer);
+                    }
+                    if let Some(getter) = &mut property.getter {
+                        self.scoped(|walk| {
+                            walk.bind("field");
+                            walk.function_body(&mut getter.body);
+                        });
+                    }
+                    if let Some(setter) = property
+                        .setter
+                        .as_mut()
+                        .and_then(|setter| setter.setter.as_mut())
+                    {
+                        self.scoped(|walk| {
+                            walk.bind("field");
+                            walk.bind(&setter.parameter);
+                            walk.function_body(&mut setter.body);
+                        });
+                    }
+                }
+                ClassMember::Init(init) => self.scoped(|walk| walk.block(&mut init.block)),
+                ClassMember::Function(function) => self.function(&mut function.function),
+                ClassMember::Constructor(constructor) => self.scoped(|walk| {
+                    for param in &mut constructor.params {
+                        if let Some(default) = &mut param.default_value {
+                            walk.expression(default);
+                        }
+                        walk.bind(&param.name);
+                    }
+                    if let Some(body) = &mut constructor.body {
+                        walk.block(body);
+                    }
+                }),
+                // Rejected in an object's body; walked for the object expressions of a file.
+                ClassMember::Class(class) => self.members(&mut class.members),
+            }
+        }
+    }
+
+    fn function(&mut self, function: &mut FunctionDecl) {
+        self.scoped(|walk| {
+            for param in &mut function.params {
+                if let Some(default) = &mut param.default_value {
+                    walk.expression(default);
+                }
+                walk.bind(&param.name);
+            }
+            if let Some(body) = &mut function.body {
+                walk.function_body(body);
+            }
+        });
+    }
+
+    fn function_body(&mut self, body: &mut FunctionBody) {
+        match body {
+            FunctionBody::Block(block) => self.block(block),
+            FunctionBody::Expr(expression) => self.expression(expression),
+        }
+    }
+
+    /// A block's statements and tail, in a scope of their own.
+    fn block(&mut self, block: &mut Block) {
+        self.scoped(|walk| {
+            for statement in &mut block.statements {
+                walk.statement(statement);
+            }
+            if let Some(tail) = &mut block.tail {
+                walk.expression(tail);
+            }
+        });
+    }
+
+    fn statement(&mut self, statement: &mut Statement) {
+        match &mut statement.kind {
+            StatementKind::Local {
+                name, initializer, ..
+            } => {
+                self.expression(initializer);
+                let name = name.clone();
+                self.bind(&name);
+            }
+            StatementKind::Destructure {
+                entries,
+                initializer,
+                ..
+            } => {
+                self.expression(initializer);
+                let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
+                for name in names {
+                    self.bind(&name);
+                }
+            }
+            StatementKind::Assign { target, value }
+            | StatementKind::CompoundAssign { target, value, .. } => {
+                self.expression(target);
+                self.expression(value);
+            }
+            StatementKind::Expression(expression) => self.expression(expression),
+            StatementKind::While { condition, body } => {
+                self.expression(condition);
+                self.block(body);
+            }
+            StatementKind::DoWhile { body, condition } => {
+                // The condition sees the body's top-level locals.
+                self.scoped(|walk| {
+                    for statement in &mut body.statements {
+                        walk.statement(statement);
+                    }
+                    if let Some(tail) = &mut body.tail {
+                        walk.expression(tail);
+                    }
+                    walk.expression(condition);
+                });
+            }
+            StatementKind::For {
+                variable,
+                iterable,
+                body,
+                ..
+            } => {
+                self.expression(iterable);
+                let variable = variable.clone();
+                self.scoped(|walk| {
+                    walk.bind(&variable);
+                    walk.block(body);
+                });
+            }
+        }
+    }
+
+    fn pattern(&mut self, pattern: &mut prism_ast::Pattern) {
+        match &mut pattern.kind {
+            PatternKind::Wildcard => {}
+            PatternKind::Binding { name, .. } => {
+                let name = name.clone();
+                self.bind(&name);
+            }
+            // The callee names a variant or a struct, never a local.
+            PatternKind::Constructor { arguments, .. } => {
+                for argument in arguments {
+                    self.pattern(&mut argument.pattern);
+                }
+            }
+            PatternKind::Value(value) => self.expression(value),
+            PatternKind::InRange { start, end, .. } => {
+                self.expression(start);
+                self.expression(end);
+            }
+        }
+    }
+
+    fn expression(&mut self, expression: &mut Expr) {
+        let span = expression.span;
+        match &mut expression.kind {
+            ExprKind::Literal(_)
+            | ExprKind::This
+            | ExprKind::Super { .. }
+            | ExprKind::Break
+            | ExprKind::Continue => {}
+            ExprKind::Ident(name) => {
+                if !self.is_bound(name) {
+                    let in_supertype_arguments = self.in_supertype_arguments;
+                    (self.visit)(name, span, in_supertype_arguments);
+                }
+            }
+            ExprKind::Object(object) => self.object(object),
+            ExprKind::Binary { left, right, .. } => {
+                self.expression(left);
+                self.expression(right);
+            }
+            ExprKind::Unary { expr, .. }
+            | ExprKind::TypeTest { expr, .. }
+            | ExprKind::Cast { expr, .. } => self.expression(expr),
+            ExprKind::Call { callee, args, .. } => {
+                self.expression(callee);
+                for argument in args {
+                    self.expression(&mut argument.value);
+                }
+            }
+            ExprKind::MemberAccess { target, .. } => self.expression(target),
+            ExprKind::Block(block) => self.block(block),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.expression(cond);
+                self.expression(then_branch);
+                if let Some(branch) = else_branch {
+                    self.expression(branch);
+                }
+            }
+            ExprKind::When {
+                subject,
+                target,
+                branches,
+            } => {
+                if let Some(target) = target {
+                    self.expression(target);
+                }
+                let subject = subject.as_ref().map(|subject| subject.name.clone());
+                self.scoped(|walk| {
+                    if let Some(subject) = &subject {
+                        walk.bind(subject);
+                    }
+                    for branch in branches {
+                        walk.scoped(|walk| {
+                            for pattern in &mut branch.patterns {
+                                if let WhenPattern::Pattern(pattern) = pattern {
+                                    walk.pattern(pattern);
+                                }
+                            }
+                            if let Some(guard) = &mut branch.guard {
+                                walk.expression(guard);
+                            }
+                            walk.expression(&mut branch.body);
+                        });
+                    }
+                });
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expression(value);
+                }
+            }
+            ExprKind::Closure {
+                params,
+                arrow,
+                body,
+            } => {
+                let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
+                // A lambda without a header may have the implicit `it`.
+                let implicit = arrow.is_none() && params.is_empty();
+                self.scoped(|walk| {
+                    for name in &names {
+                        walk.bind(name);
+                    }
+                    if implicit {
+                        walk.bind("it");
+                    }
+                    walk.block(body);
+                });
+            }
+            ExprKind::Index { target, indices } => {
+                self.expression(target);
+                for index in indices {
+                    self.expression(index);
+                }
+            }
+            ExprKind::Template(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expression(part) = part {
+                        self.expression(part);
+                    }
+                }
+            }
+            ExprKind::Increment { target, .. } => self.expression(target),
+        }
+    }
+}
+
+/// The one abstract function of a `fun interface`, which a lambda converted to it implements.
+struct SamFunction {
+    name: String,
+    parameter_names: Vec<String>,
+    parameter_types: Vec<Type>,
+    result: Type,
+    is_compose: bool,
+}
+
+/// What a lambda converted to a `fun interface` is: its header and body, or a function value.
+pub(super) enum SamSource<'e> {
+    Lambda {
+        params: &'e [ClosureParameter],
+        has_header: bool,
+        body: &'e Block,
+    },
+    Function(&'e Expr),
+}
+
+impl TypeChecker {
+    /// The name a written type stands for that is `ty` itself: what a class the checker writes
+    /// declares its parameters with, whatever the file can name.
+    fn type_syntax(&mut self, ty: Type, span: Span) -> prism_ast::Type {
+        let name = format!("@type{}", self.synthesized_types.len());
+        self.synthesized_types.insert(name.clone(), ty);
+        prism_ast::Type::named(name, span)
+    }
+
+    /// The type a name [`Self::type_syntax`] made stands for.
+    pub(super) fn synthesized_type(&self, name: &str) -> Option<Type> {
+        if !name.starts_with('@') {
+            return None;
+        }
+        self.synthesized_types.get(name).cloned()
+    }
+
+    /// Whether the class `id` is one an object expression declared.
+    pub(super) fn is_object_class(&self, id: &NominalId) -> bool {
+        self.object_ids.contains(id)
+    }
+
+    /// The qualified name of the next object expression of the body being checked:
+    /// `<declaration>#object<index>`, nested in the class whose member, accessor or
+    /// constructor the body is.
+    fn object_class_name(&mut self) -> String {
+        let owner = &self.builder.body().owner;
+        let own_class = |checker: &Self, name: &str| {
+            let id = NominalId::new(checker.module_path.clone(), name.to_string());
+            checker.classes.get(&id).is_some_and(|info| info.own)
+        };
+        let base = match &owner.receiver {
+            Some(Type::Class { id, .. }) | Some(Type::Interface { id, .. })
+                if own_class(self, &id.name) =>
+            {
+                format!("{}.{}", id.name, owner.name)
+            }
+            Some(_) => owner.name.clone(),
+            None => {
+                let constructed = owner.name.strip_suffix("#init").unwrap_or(&owner.name);
+                if own_class(self, constructed) {
+                    format!("{}.init", constructed)
+                } else {
+                    owner.name.replace('.', "_")
+                }
+            }
+        };
+        let count = self.object_names.entry(base.clone()).or_insert(0);
+        let name = format!("{}#object{}", base, count);
+        *count += 1;
+        name
+    }
+
+    /// Records the classes that an object expression of `file` extends, and their
+    /// superclasses: their members may be overridden below them by a class declared only once
+    /// the expression is checked, so D9's rule 4 calls none of them directly. One walk of the
+    /// file, only when it declares a private class that is open or abstract.
+    pub(super) fn record_object_superclasses(&mut self, file: &SourceFile) {
+        let any_private_extensible = self
+            .classes
+            .values()
+            .any(|info| info.own && info.visibility == Visibility::Private && info.is_extensible());
+        if !any_private_extensible {
+            return;
+        }
+        let mut declarations = file.declarations.clone();
+        let mut ignore = |_: &mut String, _: Span, _: bool| {};
+        let mut walk = FreeNames {
+            scopes: vec![Vec::new()],
+            in_supertype_arguments: false,
+            visit: &mut ignore,
+            superclasses: Vec::new(),
+        };
+        walk.declarations(&mut declarations);
+        for written in walk.superclasses {
+            match self.lower_type(&written) {
+                Type::Class { id, .. } => {
+                    for class in self.types.superclass_chain(&id) {
+                        self.extended_by_objects.insert(class);
+                    }
+                }
+                // A superclass named by a name of a class's scope: no class is called
+                // directly by rule 4.
+                _ => self.objects_extend_unknown = true,
+            }
+        }
+    }
+
+    /// Infers the object expression `object`, written at `span`: declares its class on first
+    /// sight and constructs one object. `function` is the value of `Name(f)`, which the
+    /// object captures first, with its type.
+    pub(super) fn infer_object_expression(
+        &mut self,
+        object: &ObjectExpr,
+        function: Option<(&Expr, Type)>,
+        span: Span,
+    ) -> ExpressionId {
+        // A second check of the same expression (an initializer inferred before its
+        // constructor is checked, an argument checked again) constructs the class it declared.
+        if let Some(index) = self.object_spans.get(&span).copied() {
+            let class = self.object_classes[index].clone();
+            return self.construct_object(&class, function.map(|(value, _)| value), span);
+        }
+        let mut members = object.members.clone();
+        let mut supertypes = object.supertypes.clone();
+        // What the object's own type has: what it declares and what its supertypes give.
+        let declared: std::collections::HashSet<String> = members
+            .iter()
+            .filter_map(|member| match member {
+                ClassMember::Property(property) => Some(property.name.clone()),
+                ClassMember::Function(function) => Some(function.function.name.clone()),
+                _ => None,
+            })
+            .collect();
+        let supertype_ids: Vec<NominalId> = supertypes
+            .iter()
+            .filter_map(|supertype| match self.lower_type(&supertype.ty) {
+                Type::Class { id, .. } | Type::Interface { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        let mut captures: Vec<Capture> = Vec::new();
+        {
+            let checker: &TypeChecker = self;
+            let mut visit =
+                |name: &mut String, span: Span, in_supertype_arguments: bool| {
+                    if let Some(capture) = captures
+                        .iter_mut()
+                        .find(|capture| capture.receiver.is_none() && capture.source == *name)
+                    {
+                        capture.stored |= !in_supertype_arguments;
+                        *name = capture.property.clone();
+                        return;
+                    }
+                    // A local, which Kotlin resolves before any member of a receiver.
+                    if checker.env.resolves_to_local(name) && name != THIS {
+                        let Some(SymbolKind::Variable { ty, mutability, .. }) =
+                            checker.env.lookup(name).map(|symbol| &symbol.kind)
+                        else {
+                            return;
+                        };
+                        let property = format!("{}{}", name, CAPTURE_SUFFIX);
+                        captures.push(Capture {
+                            source: name.clone(),
+                            property: property.clone(),
+                            ty: ty.clone(),
+                            is_var: *mutability == Mutability::Var,
+                            receiver: None,
+                            stored: !in_supertype_arguments,
+                            span,
+                        });
+                        *name = property;
+                        return;
+                    }
+                    // A member of the object itself.
+                    if declared.contains(name.as_str())
+                        || supertype_ids
+                            .iter()
+                            .any(|id| checker.has_object_member(id, name))
+                        || checker.member(&Type::Any, name).is_some()
+                    {
+                        return;
+                    }
+                    // A member of an enclosing receiver: the receiver is captured.
+                    let Some(position) = checker.enclosing_receiver_with(name) else {
+                        return;
+                    };
+                    if let Some(capture) = captures
+                        .iter_mut()
+                        .find(|capture| capture.receiver == Some(position))
+                    {
+                        capture.stored |= !in_supertype_arguments;
+                        return;
+                    }
+                    let Some(ty) = checker.env.receivers().nth(position).and_then(|symbol| {
+                        match &symbol.kind {
+                            SymbolKind::Variable { ty, .. } => Some(ty.clone()),
+                            _ => None,
+                        }
+                    }) else {
+                        return;
+                    };
+                    // A lambda's receiver borrows its object, which the object expression
+                    // shares.
+                    let ty = match ty {
+                        Type::Reference { inner, .. } if inner.is_object_type() => *inner,
+                        other => other,
+                    };
+                    captures.push(Capture {
+                        source: if position == 0 {
+                            THIS.to_string()
+                        } else {
+                            crate::scope::receiver_name(position)
+                        },
+                        property: format!("{}{}", OUTER_PREFIX, position),
+                        ty,
+                        is_var: false,
+                        receiver: Some(position),
+                        stored: !in_supertype_arguments,
+                        span,
+                    });
+                };
+            let mut walk = FreeNames {
+                scopes: vec![Vec::new()],
+                in_supertype_arguments: true,
+                visit: &mut visit,
+                superclasses: Vec::new(),
+            };
+            for supertype in &mut supertypes {
+                for argument in supertype.arguments.iter_mut().flatten() {
+                    walk.expression(&mut argument.value);
+                }
+            }
+            walk.in_supertype_arguments = false;
+            walk.members(&mut members);
+        }
+        // The receivers are resolved innermost first, after every receiver in scope.
+        captures.sort_by_key(|capture| capture.receiver.map_or(0, |position| position + 1));
+
+        for capture in &captures {
+            self.check_capture(capture, span);
+        }
+        for member in &members {
+            if let ClassMember::Class(class) = member {
+                self.invalid_object_member(
+                    "an object expression cannot declare a class",
+                    class.name_span,
+                );
+            }
+            if let ClassMember::Constructor(constructor) = member {
+                self.invalid_object_member(
+                    "an object expression has no constructor",
+                    constructor.span,
+                );
+            }
+        }
+
+        let qualified_name = self.object_class_name();
+        let name = qualified_name
+            .rsplit_once('.')
+            .map_or(qualified_name.clone(), |(_, name)| name.to_string());
+        let mut params = Vec::new();
+        let mut sources = Vec::new();
+        if let Some((value, ty)) = &function {
+            let ty = self.type_syntax(ty.clone(), value.span);
+            params.push(capture_parameter(
+                FUNCTION_CAPTURE,
+                ty,
+                true,
+                false,
+                true,
+                value.span,
+            ));
+            sources.push(None);
+        }
+        let mut records = Vec::new();
+        for capture in &captures {
+            let ty = self.type_syntax(capture.ty.clone(), capture.span);
+            // A captured `var` is `E4028`; its property is a `var` so that its writes report
+            // nothing more.
+            params.push(capture_parameter(
+                &capture.property,
+                ty,
+                capture.stored,
+                capture.is_var,
+                capture.ty.is_function_value(),
+                capture.span,
+            ));
+            sources.push(Some(capture.source.clone()));
+            if capture.stored {
+                records.push(CaptureRecord {
+                    property: capture.property.clone(),
+                    source: capture.source.clone(),
+                    mode: if capture.ty.is_object_type() {
+                        CaptureMode::Share
+                    } else if self.types.is_copy(&capture.ty) {
+                        CaptureMode::Copied
+                    } else {
+                        CaptureMode::Moved
+                    },
+                });
+            }
+        }
+        let declaration = ClassDecl {
+            annotations: Vec::new(),
+            kind: ClassKind::Class,
+            modifiers: Modifiers::default(),
+            visibility: Visibility::Private,
+            visibility_written: true,
+            name,
+            qualified_name,
+            name_span: object.object_span,
+            type_parameters: Vec::new(),
+            constructor: Some(PrimaryConstructor {
+                visibility: None,
+                has_keyword: false,
+                params,
+                span: object.object_span,
+            }),
+            supertypes,
+            has_body: true,
+            members,
+            span,
+        };
+        let file = SourceFile {
+            annotations: Vec::new(),
+            annotation_uses: Vec::new(),
+            package: None,
+            imports: Vec::new(),
+            declarations: vec![Declaration::Class(declaration)],
+            span,
+        };
+        // An overridable stored property is read through accessors (D10).
+        let file = super::overridable_properties::with_accessors(&file).into_owned();
+        let Some(Declaration::Class(declaration)) = file.declarations.first().cloned() else {
+            unreachable!("the file holds the one class")
+        };
+        let id = NominalId::new(self.module_path.clone(), declaration.qualified_name.clone());
+        self.object_ids.insert(id.clone());
+        let outer: Vec<(String, Type)> = captures
+            .iter()
+            .filter(|capture| capture.receiver.is_some())
+            .map(|capture| (capture.property.clone(), capture.ty.clone()))
+            .collect();
+        if !outer.is_empty() {
+            self.object_outer.insert(id.clone(), outer);
+        }
+        self.object_captures.insert(id.clone(), records);
+
+        // Registered as the classes of a file are, outside the body's type parameters and
+        // classes.
+        let type_parameters = std::mem::take(&mut self.type_parameter_scope);
+        let class_scope = std::mem::take(&mut self.class_scope);
+        self.register_class_names(&file);
+        self.register_class_members(&file);
+        self.class_scope = class_scope;
+        self.type_parameter_scope = type_parameters;
+
+        let class = ObjectClass {
+            id,
+            declaration,
+            sources,
+        };
+        self.object_spans.insert(span, self.object_classes.len());
+        self.object_classes.push(class.clone());
+        self.construct_object(&class, function.map(|(value, _)| value), span)
+    }
+
+    /// The construction of the object class `class`, given each capture by the name the
+    /// enclosing scope reads it by, and `function` for `Name(f)`.
+    fn construct_object(
+        &mut self,
+        class: &ObjectClass,
+        function: Option<&Expr>,
+        span: Span,
+    ) -> ExpressionId {
+        let at = Span::new(span.start, span.start, span.line, span.column);
+        let arguments: Vec<CallArg> = class
+            .sources
+            .iter()
+            .map(|source| {
+                let value = match source {
+                    Some(source) if source == THIS => Expr::new(ExprKind::This, at),
+                    Some(source) => Expr::new(ExprKind::Ident(source.clone()), at),
+                    None => function.cloned().unwrap_or_else(|| {
+                        Expr::new(ExprKind::Literal(prism_ast::Literal::Null), at)
+                    }),
+                };
+                CallArg {
+                    name: None,
+                    value,
+                    span: at,
+                    is_trailing_lambda: false,
+                    is_spread: false,
+                }
+            })
+            .collect();
+        let callee = Expr::new(ExprKind::Ident(class.declaration.name.clone()), at);
+        self.infer_construction(&class.id, &callee, &[], &arguments, span)
+    }
+
+    /// Reports what an object expression may not capture (D18): a `var` (`E4028`), a
+    /// reference, or a value whose type has a type parameter of the enclosing declaration.
+    fn check_capture(&mut self, capture: &Capture, object_span: Span) {
+        if capture.is_var {
+            self.errors.push(TypeError::CannotCaptureByValue {
+                name: capture.source.clone(),
+                refusal: CaptureRefusal::Variable,
+                reason: OwnershipReason {
+                    span: object_span,
+                    kind: OwnershipReasonKind::ObjectExpression,
+                },
+                help: format!(
+                    "an object expression keeps a copy of what it captures, so it would not see a later write of '{}': hold the value in an object, as in 'class Counter {{ var {}: Int = 0 }}', and capture that object",
+                    capture.source, capture.source
+                ),
+                span: capture.span,
+            });
+            return;
+        }
+        let refusal = if matches!(capture.ty, Type::Reference { .. }) {
+            Some("a reference")
+        } else if capture.ty.mentions_parameter() {
+            Some("a value of a type parameter's type")
+        } else {
+            None
+        };
+        if let Some(what) = refusal {
+            let name = if capture.receiver.is_some() {
+                "the enclosing receiver 'this'".to_string()
+            } else {
+                format!("'{}'", capture.source)
+            };
+            self.invalid_object_member(
+                &format!(
+                    "an object expression cannot capture {}, {} of type '{}', yet: give the object what it needs as a value of an object or a number",
+                    name, what, capture.ty
+                ),
+                capture.span,
+            );
+        }
+    }
+
+    fn invalid_object_member(&mut self, message: &str, span: Span) {
+        self.errors.push(TypeError::InvalidClassDeclaration {
+            message: message.to_string(),
+            help: None,
+            span,
+        });
+    }
+
+    /// Checks the bodies of the classes object expressions declared, those their own bodies
+    /// declare included.
+    pub(super) fn check_object_classes(&mut self) {
+        while self.objects_checked < self.object_classes.len() {
+            let declaration = self.object_classes[self.objects_checked]
+                .declaration
+                .clone();
+            self.objects_checked += 1;
+            self.check_class(&declaration);
+        }
+    }
+
+    /// The declarations of the classes object expressions declared, in order.
+    pub(super) fn object_declarations(&self) -> Vec<ClassDecl> {
+        self.object_classes
+            .iter()
+            .map(|class| class.declaration.clone())
+            .collect()
+    }
+
+    /// What the dump says of the capture `property` of the object class `id`.
+    pub(super) fn capture_record(
+        &self,
+        id: &NominalId,
+        property: &str,
+    ) -> Option<(usize, &CaptureRecord)> {
+        self.object_captures
+            .get(id)?
+            .iter()
+            .enumerate()
+            .find(|(_, record)| record.property == property)
+    }
+
+    // --- Receivers.
+
+    /// Whether `receiver` has a field, member, extension property or extension `name`: what
+    /// makes a bare name a member of that implicit receiver.
+    fn receiver_has(&self, receiver: &Type, name: &str) -> bool {
+        self.has_field(receiver, name)
+            || self.names_extension_property(receiver, name)
+            || self.member(receiver, name).is_some()
+            || (receiver.is_object_type() && self.member(&Type::Any, name).is_some())
+            || !matches!(
+                self.find_extension(receiver, name),
+                super::extensions::ExtensionLookup::None
+            )
+    }
+
+    /// The captured receivers through which a value of type `receiver`, an object class's,
+    /// reaches a receiver that has `name`: the properties to read, outermost last.
+    fn outer_path(&self, receiver: &Type, name: &str) -> Option<Vec<String>> {
+        let Type::Class { id, .. } = receiver else {
+            return None;
+        };
+        for (property, ty) in self.object_outer.get(id)? {
+            let ty = super::ownership::peel_indirection(ty);
+            if self.receiver_has(ty, name) {
+                return Some(vec![property.clone()]);
+            }
+            if let Some(mut rest) = self.outer_path(ty, name) {
+                rest.insert(0, property.clone());
+                return Some(rest);
+            }
+        }
+        None
+    }
+
+    /// The position of the receiver in scope that has `name`, itself or through the receivers
+    /// it captured: what an object expression written here captures for that name.
+    fn enclosing_receiver_with(&self, name: &str) -> Option<usize> {
+        if !self.is_receiver_name(name) {
+            return None;
+        }
+        let receivers: Vec<&Type> = self.receiver_types().collect();
+        receivers
+            .iter()
+            .position(|receiver| self.receiver_has(receiver, name))
+            .or_else(|| {
+                receivers
+                    .iter()
+                    .position(|receiver| self.outer_path(receiver, name).is_some())
+            })
+    }
+
+    /// In the body of an object expression, `name` as a member of a receiver the object
+    /// captured, which every receiver in scope lacks: `this@outer0.name`, through as many
+    /// captured receivers as the object expressions it is nested in.
+    pub(super) fn outer_receiver_member(&self, name: &str, span: Span) -> Option<Expr> {
+        if self.object_outer.is_empty() {
+            return None;
+        }
+        self.receiver_types()
+            .enumerate()
+            .find_map(|(position, receiver)| {
+                let path = self.outer_path(receiver, name)?;
+                let mut target = if position == 0 {
+                    Expr::new(ExprKind::This, span)
+                } else {
+                    Expr::new(ExprKind::Ident(crate::scope::receiver_name(position)), span)
+                };
+                for property in path {
+                    target = member_access(target, &property, span);
+                }
+                Some(member_access(target, name, span))
+            })
+    }
+
+    // --- SAM conversion.
+
+    /// The one abstract function of the `fun interface` `id`: its name, parameter names and
+    /// types, result type and whether it is composable; `None` when it has none or several.
+    fn sam_function(&self, id: &NominalId) -> Option<SamFunction> {
+        let mut abstract_functions = self.types.interface_table(id).into_iter().filter(|key| {
+            matches!(
+                self.types.implementation(id, key),
+                prism_typed_tree::hierarchy::Implementation::Abstract
+            )
+        });
+        let key = abstract_functions.next()?;
+        if abstract_functions.next().is_some() {
+            return None;
+        }
+        let name = key.strip_suffix("()")?.to_string();
+        let extension = self.member(&Type::plain_interface(id.clone()), &name)?;
+        let SymbolKind::Function {
+            fn_type:
+                Type::Fn {
+                    params,
+                    ret,
+                    is_compose,
+                    ..
+                },
+            param_names,
+            ..
+        } = &extension.symbol.kind
+        else {
+            return None;
+        };
+        Some(SamFunction {
+            name,
+            parameter_names: param_names.clone(),
+            parameter_types: params.clone(),
+            result: (**ret).clone(),
+            is_compose: *is_compose,
+        })
+    }
+
+    /// Reports `E4044` for the `fun interface` `class` unless it has exactly one abstract
+    /// member, a function (D18).
+    pub(super) fn check_fun_interface(&mut self, class: &ClassDecl) {
+        let id = NominalId::new(self.module_path.clone(), class.qualified_name.clone());
+        let abstract_members: Vec<String> = self
+            .types
+            .interface_table(&id)
+            .into_iter()
+            .filter(|key| {
+                matches!(
+                    self.types.implementation(&id, key),
+                    prism_typed_tree::hierarchy::Implementation::Abstract
+                )
+            })
+            .collect();
+        let functions = abstract_members
+            .iter()
+            .filter(|key| key.ends_with("()"))
+            .count();
+        if functions == 1 && abstract_members.len() == 1 {
+            return;
+        }
+        let found = if abstract_members.len() > functions {
+            "an abstract property".to_string()
+        } else {
+            format!("{} abstract functions", functions)
+        };
+        self.errors.push(TypeError::InvalidClassDeclaration {
+            message: format!(
+                "the 'fun interface' '{}' must have exactly one abstract function, and has {}",
+                class.name, found
+            ),
+            help: Some("give the other members bodies, or declare a plain 'interface'".to_string()),
+            span: class.name_span,
+        });
+    }
+
+    /// The function type of the one abstract function of the `fun interface` `id`, which a
+    /// lambda converted to it has; `None` for any other interface.
+    pub(super) fn sam_function_type(&self, id: &NominalId) -> Option<Type> {
+        if !self.is_fun_interface(id) {
+            return None;
+        }
+        let sam = self.sam_function(id)?;
+        Some(Type::function(
+            sam.is_compose,
+            sam.parameter_types,
+            sam.result,
+        ))
+    }
+
+    /// Whether `id` is a `fun interface`.
+    pub(super) fn is_fun_interface(&self, id: &NominalId) -> bool {
+        self.types
+            .interface(id)
+            .is_some_and(|interface| interface.is_fun)
+    }
+
+    /// The object of the `fun interface` `id` whose one abstract function runs `source`
+    /// (D18): an object expression the checker writes, at `span`.
+    pub(super) fn infer_sam_conversion(
+        &mut self,
+        id: &NominalId,
+        source: SamSource,
+        span: Span,
+    ) -> ExpressionId {
+        let Some(SamFunction {
+            name,
+            parameter_names: param_names,
+            parameter_types: param_types,
+            result: ret,
+            is_compose,
+        }) = self.sam_function(id)
+        else {
+            self.errors.push(TypeError::InvalidClassDeclaration {
+                message: format!(
+                    "'{}' has no single abstract function, so a lambda cannot implement it",
+                    id.name
+                ),
+                help: None,
+                span,
+            });
+            return self.error_node(Vec::new(), span);
+        };
+        let brace = Span::new(span.start, span.start + 1, span.line, span.column);
+        let (names, body, function) = match source {
+            SamSource::Lambda {
+                params,
+                has_header,
+                body,
+            } => {
+                let names: Vec<String> = if !has_header && param_types.len() == 1 {
+                    vec![super::IMPLICIT_PARAMETER.to_string()]
+                } else if params.len() == param_types.len() {
+                    params.iter().map(|param| param.name.clone()).collect()
+                } else {
+                    self.errors.push(TypeError::ClosureParameterCount {
+                        expected: param_types.clone(),
+                        declared: params.len(),
+                        has_header,
+                        span,
+                    });
+                    return self.error_node(Vec::new(), span);
+                };
+                (names, body.clone(), None)
+            }
+            SamSource::Function(value) => {
+                let function_type = Type::function(is_compose, param_types.clone(), ret.clone());
+                let names: Vec<String> = (0..param_types.len())
+                    .map(|index| {
+                        param_names
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_else(|| format!("p{}", index))
+                    })
+                    .collect();
+                let call = Expr::new(
+                    ExprKind::Call {
+                        callee: Box::new(Expr::new(
+                            ExprKind::Ident(FUNCTION_CAPTURE.to_string()),
+                            value.span,
+                        )),
+                        type_arguments: Vec::new(),
+                        args: names
+                            .iter()
+                            .map(|name| CallArg {
+                                name: None,
+                                value: Expr::new(ExprKind::Ident(name.clone()), value.span),
+                                span: value.span,
+                                is_trailing_lambda: false,
+                                is_spread: false,
+                            })
+                            .collect(),
+                    },
+                    value.span,
+                );
+                let body = Block {
+                    statements: Vec::new(),
+                    tail: Some(Box::new(call)),
+                    span: value.span,
+                    close_brace: value.span,
+                };
+                (names, body, Some((value, function_type)))
+            }
+        };
+        let params: Vec<Param> = names
+            .iter()
+            .zip(&param_types)
+            .map(|(name, ty)| Param {
+                annotations: Vec::new(),
+                name: name.clone(),
+                ty: self.type_syntax(ty.clone(), brace),
+                kind: ParameterKind::Plain,
+                default_value: None,
+                is_vararg: false,
+                span: brace,
+            })
+            .collect();
+        // A function returning `Unit` ignores the lambda's last value, as Kotlin's does.
+        let function_body = if ret == Type::Unit {
+            let mut body = body;
+            if let Some(tail) = body.tail.take() {
+                let tail_span = tail.span;
+                body.statements
+                    .push(Statement::new(StatementKind::Expression(*tail), tail_span));
+            }
+            FunctionBody::Block(body)
+        } else {
+            let block_span = body.span;
+            FunctionBody::Expr(Expr::new(ExprKind::Block(body), block_span))
+        };
+        let return_type = self.type_syntax(ret, brace);
+        let mut modifiers = Modifiers::default();
+        modifiers.add("override");
+        let member = MemberFunction {
+            visibility_written: false,
+            modifiers,
+            function: FunctionDecl {
+                annotations: Vec::new(),
+                context: None,
+                visibility: Visibility::Public,
+                is_compose,
+                is_operator: false,
+                receiver: None,
+                name,
+                type_parameters: Vec::new(),
+                params,
+                return_type: Some(return_type),
+                body: Some(function_body),
+                library: None,
+                span,
+            },
+        };
+        let interface = self.type_syntax(Type::plain_interface(id.clone()), brace);
+        let object = ObjectExpr {
+            supertypes: vec![Supertype {
+                ty: interface,
+                arguments: None,
+                span: brace,
+            }],
+            members: vec![ClassMember::Function(member)],
+            object_span: brace,
+        };
+        self.infer_object_expression(&object, function, span)
+    }
+}
+
+/// A constructor parameter for a capture: a private `val` when a member reads it.
+/// A function value is kept by the object, so its parameter is `escaping`.
+fn capture_parameter(
+    name: &str,
+    ty: prism_ast::Type,
+    stored: bool,
+    is_var: bool,
+    function: bool,
+    span: Span,
+) -> ConstructorParam {
+    ConstructorParam {
+        property: stored.then_some(PropertyModifier {
+            is_var,
+            visibility: Some(Visibility::Private),
+        }),
+        modifiers: Modifiers::default(),
+        param: Param {
+            annotations: Vec::new(),
+            name: name.to_string(),
+            ty,
+            kind: if function {
+                ParameterKind::Escaping
+            } else {
+                ParameterKind::Plain
+            },
+            default_value: None,
+            is_vararg: false,
+            span,
+        },
+        span,
+    }
+}
+
+fn member_access(target: Expr, member: &str, span: Span) -> Expr {
+    Expr::new(
+        ExprKind::MemberAccess {
+            target: Box::new(target),
+            member: member.to_string(),
+            is_safe_nav: false,
+        },
+        span,
+    )
+}

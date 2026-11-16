@@ -751,6 +751,8 @@ impl TypeChecker {
         if info.own
             && info.visibility == Visibility::Private
             && !self.overridden_below.contains(&(id.clone(), key.clone()))
+            && !self.objects_extend_unknown
+            && !self.extended_by_objects.contains(&id)
         {
             return direct;
         }

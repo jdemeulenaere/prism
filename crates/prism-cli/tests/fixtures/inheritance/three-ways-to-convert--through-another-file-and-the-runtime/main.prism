@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+import transform
+
+class Named(val name: Int) {
+    override fun toString(): String = "Named($name)"
+}
+
+fun main() {
+    val k = 10
+    // A SAM lambda called through its interface by another file's code.
+    println(applyTwice({ it + k }, 1))
+    println(applyTwice(Transform { n -> n * 3 }, 2))
+    // Another file's SAM conversion, called here.
+    val add = adder(5)
+    println(add.apply(1))
+    // An object expression whose members of Any the runtime calls through its entries.
+    val shown: Any = object : Transform {
+        override fun apply(n: Int): Int = n
+
+        override fun toString(): String = "shown"
+
+        override fun hashCode(): Int = 7
+    }
+    println(shown)
+    println("$shown and ${Named(4)}")
+    println(shown.hashCode())
+    println(shown == shown)
+}

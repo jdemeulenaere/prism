@@ -3099,9 +3099,20 @@ impl Parser {
 
     /// Whether the `{` at the cursor opens a lambda with a header: the names after it,
     /// separated by commas, are followed by `->`, or by the `:` of a parameter's type (D11 of
-    /// `overloads`), which no statement begins with after a name.
+    /// `overloads`), which no statement begins with after a name. `{ object : Listener { ... } }`
+    /// is a lambda whose body is an object expression, as in Kotlin, where `object` names no
+    /// parameter (D1 of `interfaces-and-inheritance`).
     fn is_closure_with_arrow_ahead(&self) -> bool {
         let mut idx = self.cursor + 1;
+        if matches!(
+            (
+                self.tokens.get(idx).map(|token| &token.kind),
+                self.tokens.get(idx + 1).map(|token| &token.kind)
+            ),
+            (Some(TokenKind::Ident(name)), Some(TokenKind::Colon)) if name == "object"
+        ) {
+            return false;
+        }
         let mut has_arrow = false;
         while idx < self.tokens.len() {
             match &self.tokens[idx].kind {

@@ -1,0 +1,23 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Listener {
+    fun onEvent(id: Int): Int
+}
+
+fun fire(l: Listener): Int = l.onEvent(2)
+
+fun main() {
+    val l = object : Listener {
+        val base: Int = 40
+
+        override fun onEvent(id: Int): Int = base + id
+    }
+    val o = object {
+        val x: Int = 1
+
+        fun twice(): Int = x * 2
+    }
+    println(fire(l) + l.base + o.twice())
+}

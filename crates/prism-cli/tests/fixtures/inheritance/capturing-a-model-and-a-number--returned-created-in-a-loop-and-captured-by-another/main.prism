@@ -1,0 +1,57 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Box(var value: Int)
+
+interface Source {
+    fun next(): Int
+}
+
+// Returned from the function whose locals it captured.
+fun counterFrom(start: Int, box: Box): Source {
+    val step = 2
+    return object : Source {
+        var current: Int = start
+
+        override fun next(): Int {
+            current += step
+            box.value += 1
+            return current
+        }
+    }
+}
+
+fun main() {
+    val box = Box(0)
+    var total = 0
+    // Created in a loop, one object per iteration, capturing the loop's variable.
+    for (i in 0..<3) {
+        val c = counterFrom(i * 10, box)
+        total += c.next() + c.next()
+        val o = object : Source {
+            override fun next(): Int = i * 100
+        }
+        total += o.next()
+    }
+    println(total)
+    println(box.value)
+    // Captured by other object expressions, and an object expression in an object's member.
+    val k = 5
+    val a = object : Source {
+        override fun next(): Int = k
+    }
+    val b = object : Source {
+        override fun next(): Int = a.next() * 2
+    }
+    val c: Source = object : Source {
+        override fun next(): Int {
+            val inner = object : Source {
+                override fun next(): Int = b.next() + k
+            }
+            return inner.next() + a.next()
+        }
+    }
+    println(c.next())
+    println(a.next() + b.next())
+}

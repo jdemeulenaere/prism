@@ -1,0 +1,73 @@
+module main
+interface main::Listener @2:1
+  member fire(): Int
+class main::Counter @6:1
+  property 0 var n: Int
+public fun main::Counter(): Counter @6:1
+  local %0 this: Counter (val)
+  block: Counter @6:1
+    let %0 this @6:7
+      call builtin object: Counter @6:7
+    initialize @7:5
+      target: field 0 n: Int @7:5
+        deref: Counter @7:5
+          local %0 this: Counter @7:5
+      value: literal 0: Int @7:18
+    tail: move: Counter @6:7
+      local %0 this: Counter @6:7
+fun main::make(c: Counter, step: Int): Listener @10:1
+  local %0 c: Counter (parameter)
+  local %1 step: Int (parameter)
+  coerce box: Listener @10:45
+    call main::make#object0: make#object0 @10:45
+      argument c@capture: share: Counter @10:45
+        local %0 c: Counter @10:45
+      argument step@capture: copy: Int @10:45
+        local %1 step: Int @10:45
+class main::make#object0 : main::Listener @10:45
+  capture 0 c: Counter shared
+  capture 1 step: Int copied
+public fun main::make#object0(c@capture: Counter, step@capture: Int): make#object0 @10:45
+  local %0 c@capture: Counter (parameter)
+  local %1 step@capture: Int (parameter)
+  local %2 this: make#object0 (val)
+  block: make#object0 @10:45
+    let %2 this @10:45
+      call builtin object: make#object0 @10:45
+    initialize @12:9
+      target: field 0 c@capture: Counter? @12:9
+        deref: make#object0 @12:9
+          local %2 this: make#object0 @12:9
+      value: coerce wrap nullable: Counter? @12:9
+        share: Counter @12:9
+          local %0 c@capture: Counter @12:9
+    initialize @12:16
+      target: field 1 step@capture: Int @12:16
+        deref: make#object0 @12:16
+          local %2 this: make#object0 @12:16
+      value: copy: Int @12:16
+        local %1 step@capture: Int @12:16
+    tail: move: make#object0 @10:45
+      local %2 this: make#object0 @10:45
+public fun main::make#object0.fire(this: make#object0): Int @11:5
+  local %0 this: make#object0 (receiver)
+  block: Int @11:30
+    compound-assign + @12:9
+      target: field 0 n: Int @12:9
+        deref: Counter @12:9
+          checked property: Counter @12:9
+            field 0 c@capture: Counter? @12:9
+              deref: make#object0 @12:9
+                local %0 this: make#object0 @12:9
+      value: field 1 step@capture: Int @12:16
+        deref: make#object0 @12:16
+          local %0 this: make#object0 @12:16
+    tail: coerce diverge: Int @13:9
+      return: Nothing @13:9
+        copy: Int @13:16
+          field 0 n: Int @13:16
+            deref: Counter @13:16
+              checked property: Counter @13:16
+                field 0 c@capture: Counter? @13:16
+                  deref: make#object0 @13:16
+                    local %0 this: make#object0 @13:16

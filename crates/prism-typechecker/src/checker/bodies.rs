@@ -86,6 +86,9 @@ impl TypeChecker {
         let source_file = super::overridable_properties::with_accessors(source_file);
         let source_file: &SourceFile = &source_file;
         self.register_module_declarations(source_file);
+        // What D9's rule 4 must leave dispatched for the object expressions to come (D18 of
+        // `interfaces-and-inheritance`).
+        self.record_object_superclasses(source_file);
         self.check_marker_declarations(source_file);
         self.check_finite_sizes(source_file);
 
@@ -162,6 +165,9 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        // The bodies of the classes object expressions declared, in the module's scope (D18
+        // of `interfaces-and-inheritance`).
+        self.check_object_classes();
         // Nothing of an overloaded call or an operator use outlives it in the tables keyed
         // by the addresses of expressions, on any path, an erroneous call's included: a
         // stale entry would hand an old node to the next expression at that address.
@@ -235,6 +241,9 @@ impl TypeChecker {
                     }
                 }
             }
+        }
+        for class in self.object_declarations() {
+            self.class_items(&class, &mut file.items, &mut items);
         }
         let externals = self.externals.clone();
         let tracked = self.track_caller.clone();

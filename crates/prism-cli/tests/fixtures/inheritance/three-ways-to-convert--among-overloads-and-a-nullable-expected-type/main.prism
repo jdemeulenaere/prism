@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+fun interface Transform {
+    fun apply(n: Int): Int
+}
+
+fun interface Check {
+    fun test(n: Int): Boolean
+}
+
+fun use(t: Transform, n: Int): Int = t.apply(n)
+
+fun use(c: Check, n: Int): Int = if (c.test(n)) 1 else 0
+
+fun twice(t: Transform, n: Int): Int = t.apply(t.apply(n))
+
+fun twice(n: Int): Int = n * 2
+
+fun main() {
+    val k = 2
+    println(use(Transform { it + k }, 1))
+    println(use(Check { it > k }, 3))
+    println(twice({ it * k }, 3))
+    println(twice(5))
+    val t: Transform? = { it - 1 }
+    println(t?.apply(10) ?: 0)
+}

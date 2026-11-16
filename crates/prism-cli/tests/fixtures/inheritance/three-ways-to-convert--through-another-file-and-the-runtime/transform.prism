@@ -1,0 +1,9 @@
+import /prism/core
+
+public fun interface Transform {
+    fun apply(n: Int): Int
+}
+
+public fun applyTwice(t: Transform, n: Int): Int = t.apply(t.apply(n))
+
+public fun adder(k: Int): Transform = Transform { it + k }

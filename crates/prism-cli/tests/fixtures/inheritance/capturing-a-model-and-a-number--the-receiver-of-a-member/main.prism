@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Listener {
+    fun onClick(): Int
+}
+
+class Screen {
+    private var clicks: Int = 0
+
+    private fun bump(by: Int) {
+        clicks += by
+    }
+
+    // The object captures the screen, whose private members its body uses.
+    fun listener(step: Int): Listener = object : Listener {
+        override fun onClick(): Int {
+            bump(step)
+            return clicks
+        }
+    }
+
+    fun count(): Int = clicks
+}
+
+fun main() {
+    val s = Screen()
+    val l = s.listener(3)
+    l.onClick()
+    println(l.onClick())
+    println(s.count())
+}

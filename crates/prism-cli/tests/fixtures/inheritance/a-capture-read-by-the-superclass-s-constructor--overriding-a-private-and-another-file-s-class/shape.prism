@@ -1,0 +1,7 @@
+import /prism/core
+
+public open class Shape(public val side: Int) {
+    public open fun area(): Int = side * side
+}
+
+public fun describe(shape: Shape): Int = shape.area() * 100

@@ -1,0 +1,16 @@
+// expect: E4028
+import /prism/core
+
+interface Listener {
+    fun onEvent(): Int
+}
+
+fun make(): Listener {
+    var n = 0
+    return object : Listener {
+        override fun onEvent(): Int {
+            n += 1
+            return n
+        }
+    }
+}

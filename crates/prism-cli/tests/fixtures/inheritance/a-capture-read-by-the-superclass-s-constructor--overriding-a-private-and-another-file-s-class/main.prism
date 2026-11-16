@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+import /prism/core
+import shape
+
+// `Base` is private to the file and open: its body calls `f()` before any class of the file
+// overrides it, and the object expression below does, so the call stays dispatched (D9's
+// rule 4).
+open class Base(val n: Int) {
+    open fun f(): Int = n
+
+    fun g(): Int = f() * 10
+}
+
+fun main() {
+    val k = 3
+    val b = object : Base(k + 1) {
+        override fun f(): Int = n + k
+    }
+    println(b.g())
+    println(Base(2).g())
+    // Another file's open class, its constructor given a capture, its body extended.
+    val s = object : Shape(k) {
+        override fun area(): Int = super.area() + k
+    }
+    println(s.area())
+    println(describe(s))
+}

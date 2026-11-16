@@ -1,0 +1,42 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface L {
+    fun f(): Int
+}
+
+class Rx(val x: Int)
+
+fun Rx.with(block: Rx.() -> Int): Int = block()
+
+class Screen(val base: Int) {
+    private var clicks: Int = 0
+
+    fun nested(): L = object : L {
+        override fun f(): Int {
+            clicks += 1
+            val inner = object : L {
+                override fun f(): Int = clicks * 100 + base
+            }
+            return inner.f()
+        }
+    }
+
+    fun inLambda(): Int = Rx(7).with {
+        val o = object : L {
+            override fun f(): Int = x + base
+        }
+        o.f()
+    }
+}
+
+fun main() {
+    val s = Screen(5)
+    val l = s.nested()
+    println(l.f())
+    println(l.f())
+    println(s.inLambda())
+    val x = 1
+    println(Rx(3).with { object : L { override fun f(): Int = x }.f() })
+}

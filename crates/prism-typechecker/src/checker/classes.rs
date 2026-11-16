@@ -294,6 +294,7 @@ impl TypeChecker {
                 info.is_abstract = class.modifiers.is_abstract;
                 self.classes.insert(id.clone(), info);
                 if class.qualified_name == class.name {
+                    let is_object = self.is_object_class(&id);
                     let symbol = Symbol::class_decl(
                         id,
                         class.visibility,
@@ -305,7 +306,12 @@ impl TypeChecker {
                     } else {
                         symbol
                     };
-                    if let Err(error) = self.env.define(symbol) {
+                    // An object expression's class is declared where its expression is
+                    // checked, inside the scopes of a body (D18 of
+                    // `interfaces-and-inheritance`).
+                    if is_object {
+                        self.env.define_in_module(symbol);
+                    } else if let Err(error) = self.env.define(symbol) {
                         self.errors.push(error);
                     }
                 }
@@ -357,6 +363,13 @@ impl TypeChecker {
             }
         }
         self.check_implementations(file);
+        // A `fun interface` has one abstract function, which a lambda implements (D18 of
+        // `interfaces-and-inheritance`).
+        for class in classes_of(file) {
+            if class.kind == ClassKind::FunInterface {
+                self.check_fun_interface(class);
+            }
+        }
     }
 
     /// The type of a value of the class or interface `id`: [`Type::Class`] or
@@ -1739,6 +1752,12 @@ impl TypeChecker {
             let statement = self.initializer_call(id, &declared, arguments, this, span);
             statements.push(statement);
         }
+        // An object expression's captures are stored before the superclass's construction,
+        // which may call an override that reads them (D18 of `interfaces-and-inheritance`).
+        let captures_first = self.is_object_class(id);
+        if captures_first && body != ConstructorBody::Allocating {
+            self.store_parameter_properties(id, &parameters, &bound, this, &mut statements);
+        }
         // The superclass's construction, with every parameter in scope and no `this` (D4
         // and D14 of `interfaces-and-inheritance`).
         if body != ConstructorBody::Allocating {
@@ -1790,19 +1809,8 @@ impl TypeChecker {
             .replace((id.clone(), self.builder.closure_depth()));
 
         // Each `val` or `var` parameter is stored in its property, in parameter order.
-        for (parameter, (_, local, is_property)) in parameters.iter().zip(&bound) {
-            if !is_property {
-                continue;
-            }
-            let name = &parameter.param.name;
-            let Some(index) = self.backing_field(id, name, parameter.span) else {
-                continue;
-            };
-            let ty = self.builder.body().locals[*local].ty.clone();
-            self.builder.use_local(*local, parameter.span);
-            let read = self.add(ExpressionKind::Local(*local), ty, parameter.span);
-            let value = self.consume(read);
-            statements.push(self.store_property(this, id, index, name, value, parameter.span));
+        if !captures_first {
+            self.store_parameter_properties(id, &parameters, &bound, this, &mut statements);
         }
 
         // The property initializers and the `init` blocks, in the order they are written.
@@ -1977,6 +1985,32 @@ impl TypeChecker {
             self.finish_constructor(class, &parameters, declared, path, previous, Type::Unit);
         } else {
             self.finish_constructor(class, &parameters, declared, path, previous, class_ty);
+        }
+    }
+
+    /// Appends to `statements` the stores of each `val` or `var` parameter of `parameters`,
+    /// bound as `bound`, in its property of `this`, in parameter order.
+    fn store_parameter_properties(
+        &mut self,
+        id: &NominalId,
+        parameters: &[&prism_ast::ConstructorParam],
+        bound: &[(Symbol, prism_typed_tree::LocalId, bool)],
+        this: prism_typed_tree::LocalId,
+        statements: &mut Vec<StatementId>,
+    ) {
+        for (parameter, (_, local, is_property)) in parameters.iter().zip(bound) {
+            if !is_property {
+                continue;
+            }
+            let name = &parameter.param.name;
+            let Some(index) = self.backing_field(id, name, parameter.span) else {
+                continue;
+            };
+            let ty = self.builder.body().locals[*local].ty.clone();
+            self.builder.use_local(*local, parameter.span);
+            let read = self.add(ExpressionKind::Local(*local), ty, parameter.span);
+            let value = self.consume(read);
+            statements.push(self.store_property(this, id, index, name, value, parameter.span));
         }
     }
 
@@ -2369,6 +2403,13 @@ impl TypeChecker {
                         .property_type(&id, &[], index)
                         .unwrap_or(Type::Error),
                     checked: self.types.is_checked_property(&id, index),
+                    capture: self.capture_record(&id, name).map(|(index, record)| {
+                        prism_typed_tree::PropertyCapture {
+                            index,
+                            source: record.source.clone(),
+                            mode: record.mode,
+                        }
+                    }),
                 })
                 .collect();
             items.push(Item::Class(ClassItem {
@@ -2649,6 +2690,27 @@ impl TypeChecker {
         span: Span,
     ) -> ExpressionId {
         self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        // `Name { lambda }` and `Name(f)` of a `fun interface` (D18 of
+        // `interfaces-and-inheritance`).
+        if self.is_fun_interface(id) {
+            if let [argument] = args {
+                if argument.name.is_none() && !argument.is_spread {
+                    let source = match &argument.value.kind {
+                        prism_ast::ExprKind::Closure {
+                            params,
+                            arrow,
+                            body,
+                        } => super::object_expressions::SamSource::Lambda {
+                            params,
+                            has_header: arrow.is_some(),
+                            body,
+                        },
+                        _ => super::object_expressions::SamSource::Function(&argument.value),
+                    };
+                    return self.infer_sam_conversion(id, source, span);
+                }
+            }
+        }
         // An abstract class and an interface have no object of their own (D5 of
         // `interfaces-and-inheritance`).
         let abstract_kind = self.classes.get(id).and_then(|info| {

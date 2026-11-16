@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Reader {
+    fun read(): Int
+}
+
+// The object captures the object under construction and is called before the property it
+// reads is written: the read is the early read of a number, zero.
+class Holder {
+    val early: Int
+
+    init {
+        val reader = object : Reader {
+            override fun read(): Int = count + 1
+        }
+        early = reader.read()
+    }
+
+    val count: Int = 41
+
+    fun later(): Int {
+        val reader = object : Reader {
+            override fun read(): Int = count + 1
+        }
+        return reader.read()
+    }
+}
+
+fun main() {
+    val h = Holder()
+    println(h.early)
+    println(h.later())
+}
