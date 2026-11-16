@@ -1,0 +1,2 @@
+panic: uninitialized property: 'pet' of main::Derived was read before it was initialized
+  at main.prism:13:18

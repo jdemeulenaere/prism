@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base {
+    open var n: Int = 1
+    open val m: Int = 2
+    init { println("base sees ${n} ${m}") }
+}
+
+class Derived : Base() {
+    override var n: Int = 3
+        set(value) { field = value + 1 }
+    override var m: Int = 5
+        get() = field * 10
+}
+
+fun main() {
+    val d = Derived()
+    d.n = 10
+    println(d.n)
+    val b: Base = d
+    b.n = 20
+    println(b.n)
+    d.m = 6
+    println(b.m)
+}

@@ -18,10 +18,13 @@ use prism_ast::{
 use std::borrow::Cow;
 
 /// Whether the stored property `property` of `class` has a table position its default
-/// accessors must fill: it is `open` or an `override`.
+/// accessors must fill: it is `open` or an `override`, and one of its accessors is not written
+/// (a written setter beside the default getter leaves the getter's position to fill).
 fn needs_accessors(class: &ClassDecl, property: &PropertyDecl) -> bool {
+    let default_accessor =
+        property.getter.is_none() || (property.is_var && property.written_setter().is_none());
     class.kind == ClassKind::Class
-        && property.has_default_accessors()
+        && default_accessor
         && property.is_stored()
         && !property.modifiers.is_abstract
         && (property.modifiers.is_open || property.modifiers.is_override)
@@ -48,16 +51,20 @@ fn identifier(name: &str, at: prism_ast::Span) -> Expr {
     Expr::new(ExprKind::Ident(name.to_string()), at)
 }
 
-/// Gives the default accessors of `property` as written ones that read and write `field`.
+/// Gives the default accessors of `property` as written ones that read and write `field`,
+/// keeping an accessor that is written.
 fn write_accessors(property: &mut PropertyDecl) {
     let at = property.name_span;
-    property.getter = Some(Getter {
-        annotations: Vec::new(),
-        is_compose: false,
-        body: FunctionBody::Expr(identifier("field", at)),
-        span: at,
-    });
-    if property.is_var {
+    if property.getter.is_none() {
+        property.getter = Some(Getter {
+            annotations: Vec::new(),
+            is_compose: false,
+            body: FunctionBody::Expr(identifier("field", at)),
+            span: at,
+        });
+        property.getter_first = true;
+    }
+    if property.is_var && property.written_setter().is_none() {
         let visibility = property
             .setter
             .as_ref()
@@ -88,7 +95,6 @@ fn write_accessors(property: &mut PropertyDecl) {
             span: at,
         });
     }
-    property.getter_first = true;
     property.uses_field = true;
 }
 
