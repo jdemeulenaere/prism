@@ -69,7 +69,7 @@ Every call of a top-level function, extension, default value generator or top-le
 - **THEN** `prism dump-clif app/main.prism` shows each of the two calls in `main` as a load from the callee's slot followed by an indirect call, and `prism run app/main.prism` prints `2`
 
 #### Scenario: Recursive calls
-- **WHEN** `fun fact(n: Int): Int = if (n <= 1) 1 else n * fact(n - 1)` and `fun main() { println(fact(20)) }` run
+- **WHEN** `fun fact(n: Long): Long = if (n <= 1) 1 else n * fact(n - 1)` and `fun main() { println(fact(20)) }` run
 - **THEN** the program prints `2432902008176640000`
 
 ### Requirement: Slot References Are Resolved When Code Is Finalized
@@ -80,11 +80,15 @@ Code MUST name a slot only by its symbol, and the linker MUST resolve each slot 
 - **THEN** the table maps `main::value` to the same slot address, and the slot holds the reload's code
 
 ### Requirement: Scalar Values Are Represented Natively
-An `Int` MUST be a 64-bit integer, a `Double` a 64-bit IEEE 754 float, a `Bool` a byte holding 0 or 1, a `Char` a 32-bit Unicode scalar value, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
+A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit Unicode scalar value, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
 
 #### Scenario: Signatures of scalar functions
 - **WHEN** `fun f(n: Int, b: Bool, c: Char, d: Double, r: &Int): Double = d` and `fun g(n: Int) {}` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` takes a 64-bit integer, an 8-bit integer, a 32-bit integer, a 64-bit float and a pointer and returns a 64-bit float, and `g` takes a 64-bit integer and returns nothing
+- **THEN** `f` takes a 32-bit integer, an 8-bit integer, a 32-bit integer, a 64-bit float and a pointer and returns a 64-bit float, and `g` takes a 32-bit integer and returns nothing
+
+#### Scenario: Signatures over every number type
+- **WHEN** `fun h(b: Byte, s: Short, l: Long, x: Float): Long = l` is declared and `prism dump-clif main.prism` runs
+- **THEN** `h` takes an 8-bit, a 16-bit and a 64-bit integer and a 32-bit float, and returns a 64-bit integer
 
 ### Requirement: References to Scalars
 A shared or mutable reference whose referent the backend supports MUST point at the borrowed place itself: borrowing a local MUST keep that local in memory for as long as its storage lives and give its address, and reading or writing through a reference MUST read or write the referent.
@@ -125,7 +129,11 @@ A struct value MUST be stored inline, its fields in its own storage without heap
 
 #### Scenario: Fields ordered by alignment
 - **WHEN** `struct S { val a: Bool, val n: Int, val b: Bool }` is declared
-- **THEN** `prism dump-layout` shows `S` with size 16, `n` at offset 0, `a` at 8 and `b` at 9
+- **THEN** `prism dump-layout` shows `S` with size 8, `n` at offset 0, `a` at 4 and `b` at 5
+
+#### Scenario: Fields of every width
+- **WHEN** `struct T { val a: Int, val l: Long, val b: Byte, val s: Short, val x: Float }` is declared
+- **THEN** `prism dump-layout` shows `T` with size 24 and alignment 8, `l` at offset 0, `a` at 8, `x` at 12, `s` at 16 and `b` at 18
 
 ### Requirement: Enums Are Laid Out as a Tag and Payloads
 An enum value MUST store its variant's index, in declaration order, in the smallest unsigned integer of 8, 16 or 32 bits that numbers every variant, at offset 0, followed by the variant's payload, laid out as a struct's fields are, starting after the tag. All variants MUST share the storage after the tag; the enum's size MUST be its largest variant's end rounded up to its alignment.
@@ -136,7 +144,7 @@ An enum value MUST store its variant's index, in declaration order, in the small
 
 #### Scenario: Recursive enum with Heap indirection
 - **WHEN** `enum Expr { Literal(Int), Add(Heap<Expr>, Heap<Expr>) }` is declared
-- **THEN** `prism dump-layout` shows a finite layout for `Expr`: size 24, an 8-bit tag at offset 0, the payload of `Literal` at 8, and the payloads of `Add` at 8 and 16
+- **THEN** `prism dump-layout` shows a finite layout for `Expr`: size 24, an 8-bit tag at offset 0, the payload of `Literal` at 4, and the payloads of `Add` at 8 and 16
 
 #### Scenario: A small payload follows the tag
 - **WHEN** `enum Flag { On(Bool), Off }` is declared
@@ -147,7 +155,7 @@ A `T?` MUST be laid out as an 8-bit tag at offset 0, 0 for `null` and 1 otherwis
 
 #### Scenario: A nullable integer
 - **WHEN** a body holds a value of type `Int?`
-- **THEN** `prism dump-layout` shows `Int?` with size 16, its tag at offset 0 and its payload at 8
+- **THEN** `prism dump-layout` shows `Int?` with size 8, its tag at offset 0 and its payload at 4
 
 #### Scenario: An optional borrow is one pointer
 - **WHEN** `struct Point : Copy { val x: Int }` is declared and a function takes `a: (&Point)?` and `b: (&mut Point)?`
@@ -158,14 +166,14 @@ A generic struct or enum used at concrete type arguments outside a generic body 
 
 #### Scenario: A generic struct at concrete types
 - **WHEN** `struct Pair<A, B>(val a: A, val b: B)` is declared and `fun main() { val p = Pair(1, true); println(p.b) }` runs
-- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Boolean>` with size 16, `a` at 0 and `b` at 8, and the program prints `true`
+- **THEN** `prism dump-layout main.prism` shows `Pair<Int, Boolean>` with size 8, `a` at 0 and `b` at 4, and the program prints `true`
 
 ### Requirement: Layouts of Types From Modules Not Imported
 A file MUST lay out every value it can hold, including values of private types and of types defined in modules it does not import, from its own declarations and the ABIs of its direct imports alone.
 
 #### Scenario: A type reached through an imported struct
 - **WHEN** `geo/core.prism` declares `public struct Vec : Copy { val x: Int }`, `geo/shapes.prism` imports `/geo/core` and declares `public struct Circle : Copy { val center: Vec, val r: Int }`, `public fun unit(): Circle = Circle(Vec(3), 1)` and `public fun norm(v: Vec): Int = v.x`, and `app/main.prism` imports only `/geo/shapes` and declares `fun main() { val c = unit(); val d = c; println(d.r); println(norm(c.center)) }`
-- **THEN** `prism run app/main.prism` prints `1` and then `3`, and `prism dump-layout app/main.prism` shows `geo/shapes::Circle` with size 16
+- **THEN** `prism run app/main.prism` prints `1` and then `3`, and `prism dump-layout app/main.prism` shows `geo/shapes::Circle` with size 8
 
 #### Scenario: A private field type
 - **WHEN** `lib/a.prism` declares `struct Secret : Copy { val k: Int }`, `public struct Outer : Copy { val s: Secret, val n: Int }` and `public fun make(): Outer = Outer(Secret(1), 2)`, and `app/main.prism` imports `/lib/a` and declares `fun main() { val o = make(); println(o.n) }`
@@ -176,7 +184,7 @@ A parameter whose type is a `String`, a struct, an enum or a nullable laid out w
 
 #### Scenario: Signature of a function over structs
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point, n: Int): Point = p` are declared and `prism dump-clif main.prism` runs
-- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 64-bit `n`, and returns nothing
+- **THEN** `f` takes three machine values, the result's address, the address of `p` and the 32-bit `n`, and returns nothing
 
 #### Scenario: A field added keeps the signature
 - **WHEN** `Point` of that file gains a field `val z: Int`
@@ -184,7 +192,7 @@ A parameter whose type is a `String`, a struct, an enum or a nullable laid out w
 
 #### Scenario: Signature of a function over strings
 - **WHEN** `fun greet(name: String, n: Int): String = name` is declared and `prism dump-clif main.prism` runs
-- **THEN** `greet` takes three machine values, the result's address, the address of `name` and the 64-bit `n`, and returns nothing
+- **THEN** `greet` takes three machine values, the result's address, the address of `name` and the 32-bit `n`, and returns nothing
 
 ### Requirement: Top-Level Values Have Storage and an Accessor
 Each top-level `val` MUST have storage and an initialization state that belong to the program ("Top-Level Storage Belongs to the Program"), and an accessor, compiled in its file's code unit, that initializes the storage on its first call, as the `execution` spec defines, and returns its address. A read of a top-level `val`, in its own file or another, MUST call the accessor through the function table.
@@ -330,7 +338,7 @@ A `Heap<T>` value MUST be a non-null pointer to its contents, held in an allocat
 
 #### Scenario: Constructing a box allocates its contents' size
 - **WHEN** `struct Point : Copy { val x: Int, val y: Int }` and `fun f(p: Point): Heap<Point> = Heap(p)` are declared and `prism dump-clif main.prism` runs
-- **THEN** the body of `f` calls the runtime's allocation function with size 16 and alignment 8 and writes `p` into the allocation
+- **THEN** the body of `f` calls the runtime's allocation function with size 8 and alignment 4 and writes `p` into the allocation
 
 #### Scenario: A box of a zero-sized value allocates nothing
 - **WHEN** `struct Marker : Copy {}` is declared and `fun main() { val h = Heap(Marker()); val g = h.clone(); println(1) }` runs
@@ -481,11 +489,11 @@ A value of a function type, composable or not, MUST be 16 bytes with the alignme
 
 #### Scenario: Signature of a function taking a function value
 - **WHEN** `fun call(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** `call` takes one machine value, the address of `f`, and returns a 64-bit integer
+- **THEN** `call` takes one machine value, the address of `f`, and returns a 32-bit integer
 
 #### Scenario: An escaping parameter is represented alike
 - **WHEN** `fun call(f: escaping () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** `call` takes one machine value, the address of `f`, and returns a 64-bit integer
+- **THEN** `call` takes one machine value, the address of `f`, and returns a 32-bit integer
 
 ### Requirement: Each Closure Has a Descriptor
 Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`, of four words: the address of the slot of the closure's code; the environment's drop entry, `#drop-environment` or null (null for a borrowing closure); and the equality and duplicate entries of keepable closures, or null. Every value the closure builds MUST point at that descriptor.
@@ -499,7 +507,7 @@ Each closure body outside a generic body MUST be compiled as a function of its f
 
 #### Scenario: Closure functions in the IR dump
 - **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { val a = 1; println(run { a + 1 }) }`
-- **THEN** it prints the functions `main::run`, `main::main` and `main::main#closure0`, the last taking one pointer and returning a 64-bit integer, and `prism run main.prism` prints `2`
+- **THEN** it prints the functions `main::run`, `main::main` and `main::main#closure0`, the last taking one pointer and returning a 32-bit integer, and `prism run main.prism` prints `2`
 
 #### Scenario: Symbols of nested and default closures
 - **WHEN** `fun run(f: () -> Int): Int = f()` and `fun pick(n: Int, f: () -> Int = { 3 }): Int = n + f()` are declared and `prism dump-clif main.prism` runs on a file holding `fun main() { println(run { run { 1 } }); println(pick(1)) }`
@@ -592,11 +600,11 @@ A list whose capacity is 0, or whose element type is zero-sized, MUST own no mem
 A vararg's list of `n` elements (`listOf`'s among them) MUST have capacity exactly `n`, and no buffer for `n = 0`. A full list's `add` or `insert` MUST first grow it to twice its capacity, or to 4 from 0, moving elements bitwise through the runtime, so `add` takes amortized constant time; otherwise `add` MUST write in place without calling the runtime. `removeAt`, `removeLast` and `clear` MUST keep the capacity. A buffer size beyond a machine word MUST be the runtime error "out of memory".
 
 #### Scenario: Growing during a million adds
-- **WHEN** `fun main() { var xs = listOf<Int>(); for (i in 0..<1000000) xs.add(i); var sum = 0; for (x in xs) sum += x; println(sum) }` runs with `--check-allocations`
+- **WHEN** `fun main() { var xs = listOf<Int>(); for (i in 0..<1000000) xs.add(i); var sum = 0L; for (x in xs) sum += x; println(sum) }` runs with `--check-allocations`
 - **THEN** it prints `499999500000`, reports no live allocation and exits with status 0
 
 ### Requirement: Element Accesses Are Bounds Checked
-Computing the address of an element place MUST compare its index, as an unsigned word, with the list's size, and call the runtime's list-index error when it is not smaller, located at the source of the access. `insert` MUST accept an index from 0 to the size inclusive, and `removeLast` MUST call the runtime's empty-list error on an empty list.
+Computing the address of an element place MUST compare its index, sign-extended to a word and read as unsigned, with the list's size, and call the runtime's list-index error when it is not smaller, located at the source of the access. `insert` MUST accept an index from 0 to the size inclusive, and `removeLast` MUST call the runtime's empty-list error on an empty list.
 
 #### Scenario: The bounds check in the IR dump
 - **WHEN** `fun get(xs: &List<Int>, i: Int): Int = xs[i]` is declared and `prism dump-clif main.prism` runs
@@ -632,7 +640,7 @@ A call of an `external fun` MUST be a direct call of the imported symbol named l
 
 #### Scenario: A direct call of an external
 - **WHEN** the unit of `/prism/system` is compiled for a program that calls `exitProcess(1)`
-- **THEN** `exitProcess`'s code calls `prism_rt_exit` directly, passing `status` as a 64-bit integer, and the program's function table has no slot named `prism/system::prism_rt_exit`
+- **THEN** `exitProcess`'s code calls `prism_rt_exit` directly, passing `status` as a 32-bit integer, and the program's function table has no slot named `prism/system::prism_rt_exit`
 
 ### Requirement: Externals Match the Runtime
 The backend MUST find each external it calls among the runtime's entry points by symbol, and MUST compare the machine signature it derives with the one that entry records: the parameter types, the result type, and whether the function never returns. A missing symbol or any difference MUST be reported as `E6005` (`ExternalMismatch`) at the external's declaration, naming the symbol and both signatures. `prism check` never reports it.
@@ -645,12 +653,16 @@ The backend MUST find each external it calls among the runtime's entry points by
 - **WHEN** a library test module declares `external fun prism_rt_missing(): Int` and a program calls it
 - **THEN** compiling the program reports `E6005`, saying that the runtime has no entry point `prism_rt_missing`
 
+#### Scenario: An Int where the runtime takes 64 bits
+- **WHEN** a library test module declares `external fun prism_rt_print_int(value: Int)` and a program calls it
+- **THEN** compiling the program reports `E6005`, saying that the runtime's `prism_rt_print_int` takes `i64` where the declaration passes `i32`
+
 ### Requirement: Composables Take the Composer and Change Words
 The machine signature of a composable function, and the signature of the code of a composable closure, MUST be that of its declared parameters followed by the composer and its change words, each a 64-bit integer. A call of a composable function value MUST pass the environment, the arguments, the composer and the change words, in that order.
 
 #### Scenario: Signature of a composable
 - **WHEN** `compose fun Label(n: Int) {}` is declared and `prism dump-clif main.prism` runs
-- **THEN** `main::Label` takes three 64-bit integers: `n`, the composer and one change word
+- **THEN** `main::Label` takes the 32-bit `n` and two 64-bit integers, the composer and one change word
 
 #### Scenario: A call of a composable function value
 - **WHEN** `compose fun Column(content: compose () -> Unit) { content() }` is declared and `prism dump-clif main.prism` runs
@@ -658,7 +670,7 @@ The machine signature of a composable function, and the signature of the code of
 
 #### Scenario: Signature of a composable taking a borrow
 - **WHEN** `compose fun Show(s: &String, n: Int) {}` is declared and `prism dump-clif main.prism` runs
-- **THEN** `main::Show` takes four 64-bit integers: the address of `s`, `n`, the composer and one change word, and no version word
+- **THEN** `main::Show` takes the address of `s`, the 32-bit `n` and two 64-bit integers, the composer and one change word, and no version word
 
 ### Requirement: Composer Operations Call the Compose Runtime
 Each composer operation of composed MIR MUST be a direct call of the compose runtime entry point that implements it, by symbol, with the machine signature that the runtime's table lists. A value given to a slot MUST be passed by address and moved into the runtime.
@@ -679,7 +691,7 @@ Each code unit MUST define one type descriptor per type that its composed MIR ke
 - **THEN** it defines the data `main#type(&String)` with the size 16, a null drop entry and an equality entry comparing the two words of its values
 
 ### Requirement: Compositions and Scopes Are Library Structs
-`Composition` and `RecomposeScope` MUST be laid out as the structs `/prism/compose/runtime` declares, one `Int` field each. Dropping a `Composition` MUST run its drop hook, which disposes the composition, through drop glue like any hooked type, with no special case in the backend.
+`Composition` and `RecomposeScope` MUST be laid out as the structs `/prism/compose/runtime` declares, one `Long` field each. Dropping a `Composition` MUST run its drop hook, which disposes the composition, through drop glue like any hooked type, with no special case in the backend.
 
 #### Scenario: Layout of a composition
 - **WHEN** `prism dump-layout main.prism` runs on a file declaring `struct Screen { val c: Composition, val s: RecomposeScope }` and `fun f(s: Screen) {}`
@@ -693,7 +705,7 @@ Each code unit MUST define one type descriptor per type that its composed MIR ke
 A closure that captures nothing or owns only `Copy` captures MUST have an environment equality entry, comparing two environments' captures with `==` in capture order. When such a closure's environment is allocated, it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
 
 #### Scenario: Entries of closures
-- **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1; val b = 2; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
+- **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
 - **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and neither for `main::main#closure1`
 
 ### Requirement: Top-Level Initializers Run as Program Code
@@ -886,7 +898,7 @@ The allocation of a share MUST be an object: its contents preceded by a 16-byte 
 
 #### Scenario: The header of a new object
 - **WHEN** a Rust test compiles `fun make(): Rc<Int> = Rc(7)`, calls it and reads the 16 bytes before the address it returns
-- **THEN** the address is a multiple of 16, the count word is 65536, and the other word points at a descriptor with the name `Int`, the size 8 and the alignment 8
+- **THEN** the address is a multiple of 16, the count word is 65536, and the other word points at a descriptor with the name `Int`, the size 4 and the alignment 4
 
 ### Requirement: The Count Word Holds a Count and Flags
 An object's count word MUST hold the number of references to it in bits 16 to 62, so that one reference is 65536, and flags in bits 0 to 7. Taking a reference MUST add 65536 and giving one up MUST subtract it, and neither MUST change a flag; the object is destroyed when the count reaches zero. While an object's drop entry runs, its count word MUST hold a count of one and bit 3.
@@ -1029,8 +1041,12 @@ Converting a scalar to a word MUST depend on its type alone. A `Boolean`, a `Cha
 - **THEN** `b` and `c` call nothing and combine their parameter, shifted left by 32, with the constants 5 and 17; `d` calls `prism_rt_box_double` once, with its parameter and the address of a location record; `s` returns its parameter; and `n` gives 0 on the path where the tag byte of its parameter is 0
 
 #### Scenario: A 64-bit integer is a box
-- **WHEN** a Rust test compiles `fun box(n: Int): Any = n`, calls it with 7, and reads the word and the 16 bytes before the address it holds
-- **THEN** the word is a non-zero multiple of 16, the count word is 65536, the other word is the address of the runtime's descriptor of 64-bit integers, whose name is `Int`, and the 8 bytes at the address hold 7
+- **WHEN** a Rust test compiles `fun box(n: Long): Any = n`, calls it with 7, and reads the word and the 16 bytes before the address it holds
+- **THEN** the word is a non-zero multiple of 16, the count word is 65536, the other word is the address of the runtime's descriptor of 64-bit integers, whose name is `Long`, and the 8 bytes at the address hold 7
+
+#### Scenario: An Int is an immediate
+- **WHEN** a Rust test compiles `fun word(n: Int): Any = n` and calls it with 7 under the allocation check
+- **THEN** it returns the word `0x0000000700000015`, and no allocation is made
 
 ### Requirement: Boxes Are Objects of the Runtime's Descriptors
 A box MUST be an object whose contents are the number's 8 bytes and whose header names one of two descriptors that the runtime defines once per process, for 64-bit integers and for `Double`s: size 8, alignment 8, no drop and no trace entry, flags bits 0 and 1, and equality, hash and text entries. Boxes MUST be allocated only by the runtime's `prism_rt_box_long` and `prism_rt_box_double`, counted once.
@@ -1047,7 +1063,7 @@ An unbox or a type test MUST decide from the word alone, and MUST load nothing t
 - **THEN** `c` compares the low 32 bits of the word with 17 and returns the word shifted right by 32; `d` tests the word for 0 and for bit 0 before it loads the 8 bytes before the address, compares them with the address of `prism_rt_double_descriptor`, and returns the 8 bytes at the address; and each calls `prism_rt_class_cast_failed` only from a block of its own
 
 #### Scenario: Every kind of word against every kind of type
-- **WHEN** a Rust test compiles `fun isBoolean(x: &Any?): Boolean = x is Boolean` and its likes for `Char`, `Double`, `Int`, `Rc<Int>`, `Any` and `Double?`, and calls each with 0, the words of `true` and of `'a'`, a boxed 1.5, a boxed 7 and a share of 7, under the allocation check
+- **WHEN** a Rust test compiles `fun isBoolean(x: &Any?): Boolean = x is Boolean` and its likes for `Char`, `Double`, `Int`, `Long`, `Rc<Int>`, `Any` and `Double?`, and calls each with 0, the words of `true` and of `'a'`, a boxed 1.5, the immediate 7, a boxed `7L` and a share of 7, under the allocation check
 - **THEN** each test of a type passes for the one word of that type and no other, the test for `Any` passes for every word but 0, the test for `Double?` passes for 0 and the boxed 1.5, no count word changes, and no free is invalid
 
 ### Requirement: Shares Are Tested by Their Descriptor
@@ -1229,3 +1245,21 @@ A value of class type MUST be one machine word, a reference that is never zero, 
 #### Scenario: Dumping the layout of a class
 - **WHEN** `prism dump-layout` runs on a file declaring `class Todo(val id: Int, var title: String)` and a function taking a `Todo?`
 - **THEN** it prints `Todo` and `Todo?` as 8 bytes, and `contents of main::Todo` with `id: Int` and `title: String?`, 48 bytes in all
+
+### Requirement: Externals Pass Numbers at Their Width
+An `external fun` MUST pass a `Byte` as an 8-bit integer, a `Short` as 16 bits, an `Int` as 32, a `Long` as 64, a `Float` as a 32-bit float and a `Double` as a 64-bit one, and the runtime's entry MUST record the same. An entry point the backend calls on its own with an integer of fewer bits than the entry takes MUST receive it sign-extended.
+
+#### Scenario: The widths of the library's externals
+- **WHEN** `library_tests.rs` compiles every bundled module
+- **THEN** no `E6005` is reported: `prism_rt_exit` takes a 32-bit status, and `prism_compose_start_node_group` takes two 64-bit integers and a 32-bit kind and returns a 64-bit node
+
+#### Scenario: A Byte printed through the 64-bit entry
+- **WHEN** `fun main() { val b: Byte = -3; println(b) }` is declared, and `prism dump-clif main.prism` and `prism run main.prism` run
+- **THEN** the body of `main` sign-extends `b` to 64 bits and calls `prism_rt_print_int`, and the program prints `-3`
+
+### Requirement: Integer Arithmetic Has No Overflow Check
+`+`, `-`, `*` and unary `-` of an integer type MUST compile to the machine operation alone, with no branch. `/` and `%` MUST branch to a cold block for a zero divisor, and MUST give the wrapped result for the smallest value and `-1` without trapping.
+
+#### Scenario: An addition in the IR dump
+- **WHEN** `fun add(a: Int, b: Int): Int = a + b` is declared and `prism dump-clif main.prism` runs
+- **THEN** the body of `main::add` adds two 32-bit integers and returns the sum, with no cold block besides its stack check's

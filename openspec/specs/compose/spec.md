@@ -285,35 +285,35 @@ A composition's dump MUST end with its applier's own dump. The node tree applier
 - **THEN** the dump ends with the lines `nodes`, `  #1 kind 1`, `    #2 kind 2` and `    #3 kind 3`
 
 ### Requirement: The Composer Protocol Module
-The bundled library module `/prism/composer` MUST declare the composer protocol for code written by hand in the form composables are lowered to. Composers, compositions and scopes MUST be `Int` words there. Each public function MUST behave as the requirement it names describes, through a private external of the compose runtime.
+The bundled library module `/prism/composer` MUST declare the composer protocol for code written by hand in the form composables are lowered to. Composers, compositions, scopes and group keys MUST be `Long` words there. Each public function MUST behave as the requirement it names describes, through a private external of the compose runtime.
 
 #### Scenario: The protocol module is imported
 - **WHEN** a file without imports declares `fun main() { val c = startComposition { k -> } }`
 - **THEN** the type checker emits `E4001` for `startComposition`, and the file runs once it declares `import /prism/composer` and disposes `c`
 
 ### Requirement: Composition Functions of the Protocol
-`/prism/composer` MUST declare `startComposition(content: escaping (Int) -> Unit): Int`, `setCompositionContent(composition: Int, content: escaping (Int) -> Unit)`, `recomposeComposition(composition: Int): Bool`, `disposeComposition(composition: Int)`, `rootScope(composition: Int): Int` and `dumpComposition(composition: Int): String`.
+`/prism/composer` MUST declare `startComposition(content: escaping (Long) -> Unit): Long`, `setCompositionContent(composition: Long, content: escaping (Long) -> Unit)`, `recomposeComposition(composition: Long): Bool`, `disposeComposition(composition: Long)`, `rootScope(composition: Long): Long` and `dumpComposition(composition: Long): String`.
 
 #### Scenario: The root scope of a composition
 - **WHEN** a program prints `rootScope(c) == rootScope(c)` for a started composition `c`, invalidates it and recomposes
 - **THEN** it prints `true`, and the recomposition runs the root content again and returns `true`
 
 ### Requirement: Group Functions of the Protocol
-`/prism/composer` MUST declare `startGroup(composer: Int, key: Int)`, `startMovableGroup(composer: Int, key: Int, dataKey: Int)`, `startRestartGroup(composer: Int, key: Int)`, `startNodeGroup(composer: Int, key: Int, kind: Int): Int`, which returns the group's node, `endGroup(composer: Int)`, which ends replaceable, movable and node groups, and `endRestartGroup(composer: Int, restart: escaping (Int) -> Unit)`.
+`/prism/composer` MUST declare `startGroup(composer: Long, key: Long)`, `startMovableGroup(composer: Long, key: Long, dataKey: Long)`, `startRestartGroup(composer: Long, key: Long)`, `startNodeGroup(composer: Long, key: Long, kind: Int): Long`, which returns the group's node, `endGroup(composer: Long)`, which ends replaceable, movable and node groups, and `endRestartGroup(composer: Long, restart: escaping (Long) -> Unit)`.
 
 #### Scenario: A node group returns its node
 - **WHEN** a content prints the result of `startNodeGroup(k, 1, 7)` on two passes
 - **THEN** it prints the same number twice
 
 ### Requirement: Scope Functions of the Protocol
-`/prism/composer` MUST declare `skipping(composer: Int): Bool`, `skipToGroupEnd(composer: Int)`, `currentScope(composer: Int): Int` and `invalidate(scope: Int)`.
+`/prism/composer` MUST declare `skipping(composer: Long): Bool`, `skipToGroupEnd(composer: Long)`, `currentScope(composer: Long): Long` and `invalidate(scope: Long)`.
 
 #### Scenario: Skipping is false on the first pass
 - **WHEN** a content starts a restart group and prints `skipping(k)` in it, and is recomposed through its root scope
 - **THEN** it prints `false` and then `true`
 
 ### Requirement: Slot Functions of the Protocol
-`/prism/composer` MUST declare `rememberInt(composer: Int, typeTag: Int, calc: () -> Int): Int`, which remembers a word slot of tag `typeTag`, and `changedInt(composer: Int, typeTag: Int, value: Int): Bool`, which compares `value` with a word slot of tag `typeTag`.
+`/prism/composer` MUST declare `rememberInt(composer: Long, typeTag: Int, calc: () -> Int): Int`, which remembers a word slot of tag `typeTag`, and `changedInt(composer: Long, typeTag: Int, value: Int): Bool`, which compares `value` with a word slot of tag `typeTag`.
 
 #### Scenario: Two tags at two positions
 - **WHEN** a group remembers `rememberInt(k, 1) { 10 }` and then `rememberInt(k, 2) { 20 }`, and is recomposed
@@ -1044,3 +1044,10 @@ The compose runtime MUST take the shares it keeps, and give them up, only throug
 #### Scenario: A kept share is released through its descriptor
 - **WHEN** a Rust test of `prism-compose` allocates an object with a recording drop entry through `prism_rt_object_allocate`, keeps a share of it for a group in a pass, with a slot type whose drop entry is `prism_rt_object_release_at`, releases its own reference and disposes the composition
 - **THEN** the drop entry has not run before the disposal and has run exactly once after it
+
+### Requirement: Scenarios Written Before the Words Were Long
+A requirement or scenario of these specifications written before `numeric-tower` that gives the type `Int` to a composer, a composition, a scope, a group or data key, a change word, a node or handler id, an observation record or a caller location MUST be read with `Long` for that type, and a dump it quotes with `Long` for such a word. A value given to the protocol that is a program's own number, such as `startMovableGroup`'s data key, is converted with `toLong()`.
+
+#### Scenario: A scenario annotating a composer as Int
+- **WHEN** a scenario written before `numeric-tower` declares `fun Child(k: Int)` that calls `changedInt(k, 0, 1)`, or `compose fun C(): Int = currentComposer()`
+- **THEN** its fixture declares `fun Child(k: Long)`, or `compose fun C(): Long = currentComposer()`, and its snapshots show the composer as a `Long`

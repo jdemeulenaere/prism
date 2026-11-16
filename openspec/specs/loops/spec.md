@@ -115,7 +115,7 @@ A `break` or `continue` that has no enclosing loop in the same function or closu
 - **THEN** the program typechecks without errors
 
 ### Requirement: Loop and Range Evaluation Semantics
-A `while` loop MUST evaluate its condition before each iteration and a `do`/`while` loop after each iteration. A `for` loop MUST evaluate its range once and bind the loop variable to each `Int` in it in ascending order, without overflowing at the end of the `Int` range. `break` MUST leave the innermost enclosing loop and `continue` MUST go to its next condition check or element. `a..b` MUST include `b`, and `a..<b` MUST exclude it.
+A `while` loop MUST evaluate its condition before each iteration and a `do`/`while` loop after each iteration. A `for` loop MUST evaluate its range once and bind the loop variable to each `Int` in it in ascending order, ending after the largest `Int` rather than wrapping past it. `break` MUST leave the innermost enclosing loop and `continue` MUST go to its next condition check or element. `a..b` MUST include `b`, and `a..<b` MUST exclude it.
 
 #### Scenario: Half-open range iteration
 - **WHEN** `for (i in 0..<3)` runs, and `for (i in 3..<3)` runs
@@ -126,8 +126,8 @@ A `while` loop MUST evaluate its condition before each iteration and a `do`/`whi
 - **THEN** its body runs with `i` equal to 1, 2 and 3
 
 #### Scenario: Range ending at the largest Int
-- **WHEN** `for (i in 9223372036854775806..9223372036854775807)` runs
-- **THEN** its body runs twice, and no integer overflow is raised
+- **WHEN** `for (i in 2147483646..2147483647)` runs
+- **THEN** its body runs twice, with `i` equal to 2147483646 and 2147483647, and the loop ends
 
 #### Scenario: Do-while body runs once
 - **WHEN** `do { n = n + 1 } while (false)` runs with `n` equal to 0

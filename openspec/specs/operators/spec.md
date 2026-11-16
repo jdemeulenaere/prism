@@ -39,7 +39,7 @@ An operator MUST use its built-in meaning whenever the built-in operator accepts
 - **THEN** the file typechecks: `2 * d` calls `times`, and `2 * 3` is the built-in multiplication
 
 #### Scenario: Mismatched scalars stay mismatches
-- **WHEN** `fun f(): Double = 1 + 2.0` is checked in a file declaring no operator functions
+- **WHEN** `fun f(): Double = 1 + true` is checked in a file declaring no operator functions
 - **THEN** the type checker emits `E4002`, as before
 
 ### Requirement: Operator Functions a Built-In Operator Covers Are Rejected

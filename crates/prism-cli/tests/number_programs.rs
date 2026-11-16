@@ -1255,7 +1255,7 @@ fn int_text(rng: &mut Rng, value: i64, suffix: bool) -> String {
             let digits = value.to_string();
             let mut grouped = String::new();
             for (position, digit) in digits.chars().enumerate() {
-                if position > 0 && (digits.len() - position) % 3 == 0 {
+                if position > 0 && (digits.len() - position).is_multiple_of(3) {
                     grouped.push('_');
                 }
                 grouped.push(digit);
@@ -1440,7 +1440,7 @@ fn statement_text(statement: &Statement, names: &Names, indent: usize, out: &mut
             let _ = writeln!(out, "{}}}", pad);
         }
         Statement::DeclareList(list, elements) => {
-            let elements: Vec<String> = elements.iter().map(|e| text(e)).collect();
+            let elements: Vec<String> = elements.iter().map(text).collect();
             let _ = writeln!(
                 out,
                 "{}var {} = listOf<{}>({})",

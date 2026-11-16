@@ -134,7 +134,7 @@ fn even_of_a_tie(
         return shortest;
     };
     let text = |digits: &str| format!("{}.{}e{}", &digits[..1], &digits[1..], exponent);
-    let even = |digits: &str| (digits.as_bytes()[length - 1] - b'0') % 2 == 0;
+    let even = |digits: &str| (digits.as_bytes()[length - 1] - b'0').is_multiple_of(2);
     let candidates: Vec<&String> = [&lower, &upper]
         .into_iter()
         .filter(|candidate| reads_back(&text(candidate)))
@@ -209,6 +209,8 @@ mod tests {
     use super::{format_double, format_float};
 
     #[test]
+    // The midpoints below are exact: their digits are the test.
+    #[allow(clippy::excessive_precision)]
     fn printing_floats() {
         let cases: [(f32, &str); 14] = [
             (1.0, "1.0"),
@@ -247,6 +249,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::excessive_precision)]
     fn printing_doubles() {
         // The scenario "Printing doubles" of the `execution` spec.
         let cases = [
