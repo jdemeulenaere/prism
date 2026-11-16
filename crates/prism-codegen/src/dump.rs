@@ -178,12 +178,8 @@ mod tests {
             "%\"main::twice#slot\"",
             "%\"main::LIMIT#get#slot\"",
             "%\"prism_rt_print_int\"",
-            // Checks raise with the error word on (D5 of `error-returns`).
-            if crate::errors::enabled() {
-                "%\"prism_rt_raise\""
-            } else {
-                "%\"prism_rt_panic\""
-            },
+            // Checks raise (D9 of `error-unwinding`).
+            "%\"prism_rt_raise\"",
             "call_indirect",
         ] {
             assert!(first.contains(expected), "no {:?} in\n{}", expected, first);

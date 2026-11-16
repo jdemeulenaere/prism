@@ -597,15 +597,9 @@ pub fn compiler_identity_in(directory: &Path) -> Option<ContentHash> {
     })
 }
 
-/// The compiler's version as its identity takes it: the package's, with the switch that raises
-/// errors while it exists, so that check entries and records made with and without it never mix
-/// (D16 of `error-unwinding`).
+/// The compiler's version as its identity takes it: the package's.
 fn compiler_version() -> String {
-    let mut version = env!("CARGO_PKG_VERSION").to_string();
-    if prism_runtime::errors::enabled() {
-        version.push_str("+errors-raised");
-    }
-    version
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 /// How long after its last change an executable's hash is first recorded: a file changed this

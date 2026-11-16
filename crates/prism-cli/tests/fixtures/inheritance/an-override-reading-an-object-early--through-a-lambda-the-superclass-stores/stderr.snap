@@ -1,2 +1,5 @@
 panic: uninitialized property: 'own' of main::Derived was read before it was initialized
-  at main.prism:18:31
+  at main.prism:17:31
+allocation check: allocations still live at exit: 1 (56 bytes)
+allocation check: objects still live at exit: 1
+  main::Derived, created at main.prism:21:13: 1

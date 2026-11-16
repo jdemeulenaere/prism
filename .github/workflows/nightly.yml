@@ -98,12 +98,14 @@ jobs:
         run: PRISM_FUZZ_SECONDS=300 cargo test --release -p prism-cli --test hierarchy_programs hierarchy_programs_behave -- --nocapture
 
       # Every executable fixture and app session with an error injected at each function
-      # entry, up to 2,000 per case, under the allocation check (D19 of `error-returns`).
+      # entry, up to 2,000 per case, under the allocation check, with the frame check of
+      # checked runs (D19 of `error-returns`, D11 and D20 of `error-unwinding`).
       - name: Errors injected at every entry
         if: always()
-        run: PRISM_ERROR_RETURNS=1 PRISM_INJECT=all cargo test -p prism-cli --test fixture_tests
+        run: PRISM_INJECT=all cargo test -p prism-cli --test fixture_tests
 
-      # What the error word costs, and what a raised error costs (D20 of `error-returns`).
-      - name: Error returns
+      # What raised errors cost a program that never raises, against figures recorded with
+      # errors fatal, and what a raised error costs (D17 of `error-unwinding`).
+      - name: Raised errors
         if: always()
         run: PRISM_ASSERT_TIMING=1 cargo test --release -p prism-cli --test error_timing -- --ignored --nocapture

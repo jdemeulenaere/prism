@@ -1,3 +1,3 @@
 panic: division by zero
-  at main.prism:15:21
+  at main.prism:14:21
   uncaught in a composable

@@ -21,9 +21,6 @@ enum Kind {
     Protected,
     /// A glue entry of generated code, called directly: it cannot raise (D10).
     Glue,
-    /// A direct call of generated code on the path where errors are fatal (the switch off,
-    /// until the flip of D16): a raise cannot happen there.
-    FatalErrors,
     /// Not generated code: a function of the system or of Rust.
     NotGenerated,
 }
@@ -97,55 +94,6 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
         "protected_call2",
         1,
         Kind::Protected,
-    ),
-    // The same calls on the path where errors are fatal (the switch off, until the flip).
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_with_word",
-        1,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_composable",
-        1,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call",
-        1,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_with_bool",
-        1,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_with_string",
-        1,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_with_addresses",
-        2,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-runtime/src/function_value.rs",
-        "call_with_four_addresses",
-        2,
-        Kind::FatalErrors,
-    ),
-    (
-        "prism-codegen/src/program.rs",
-        "start",
-        1,
-        Kind::FatalErrors,
     ),
     // The descriptors' glue entries (`prism-object`): drop, trace, equality, hash, text.
     ("prism-object/src/lib.rs", "DropEntry", 1, Kind::Glue),

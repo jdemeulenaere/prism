@@ -10,7 +10,7 @@ fun main::Label(_1: String, _2: Long): Rc<Label> @2:1
   local _7: &String (temporary)
   bb0:
     storage_live _3 @2:7
-    _3 = call builtin object(Label) -> bb1 @2:7
+    _3 = call builtin object(Label, zeroed) -> bb1 @2:7
   bb1:
     storage_live _4 @2:13
     storage_live _5 @2:13

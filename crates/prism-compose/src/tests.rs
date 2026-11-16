@@ -2158,7 +2158,7 @@ fn composable_content_through_the_entry_points() {
     assert_eq!(crate::live_compositions_report(), None);
 }
 
-// Passes that raise (D13 of `error-returns`), with the error word on.
+// Passes that raise (D13 of `error-returns`).
 
 /// The words of the replaceable children of the restart group of `key` under the root, in
 /// order: each child's first word slot.
@@ -2190,9 +2190,6 @@ fn nothing_live() -> bool {
 /// compose: "A recomposed scope that raises keeps what it had".
 #[test]
 fn a_recomposed_scope_that_raises_keeps_what_it_had() {
-    if !prism_runtime::errors::enabled() {
-        return;
-    }
     let raise = Rc::new(Cell::new(false));
     let generation = Rc::new(Cell::new(1));
     let (r, g) = (raise.clone(), generation.clone());
@@ -2256,9 +2253,6 @@ fn a_recomposed_scope_that_raises_keeps_what_it_had() {
 /// compose: "A first composition that raises keeps what it composed".
 #[test]
 fn a_first_composition_that_raises_keeps_what_it_composed() {
-    if !prism_runtime::errors::enabled() {
-        return;
-    }
     let c = Composition::start(
         tree(),
         raising_content(|k| {
@@ -2288,9 +2282,6 @@ fn a_first_composition_that_raises_keeps_what_it_composed() {
 /// missing, and a later pass that runs the calculation to its end stores the value.
 #[test]
 fn an_error_inside_a_remember_calculation() {
-    if !prism_runtime::errors::enabled() {
-        return;
-    }
     let raise = Rc::new(Cell::new(true));
     let r = raise.clone();
     let c = Composition::start(
@@ -2332,9 +2323,6 @@ fn an_error_inside_a_remember_calculation() {
 /// compose: "The scopes after the one that raised wait for the next pass".
 #[test]
 fn the_scopes_after_the_one_that_raised_wait_for_the_next_pass() {
-    if !prism_runtime::errors::enabled() {
-        return;
-    }
     let calls: Log = log();
     let raises = Rc::new(Cell::new(true));
     fn scope(

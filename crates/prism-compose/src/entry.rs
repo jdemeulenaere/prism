@@ -17,7 +17,7 @@ use crate::slot::SlotType;
 use prism_runtime::errors::ErrorWord;
 use prism_runtime::unwind::raise_on_error;
 use prism_runtime::{
-    panic_at_caller, panic_without_location, CallerLocation, FunctionValue, PanicKind, SharedString,
+    panic_without_location, CallerLocation, FunctionValue, PanicKind, SharedString,
 };
 
 /// The value of `result`, or the runtime error of its misuse.
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn prism_compose_keep_for_readers(
     or_misuse(Observations::keep_for_readers(record, slot_type, value))
 }
 
-/// Ends the program with `state written during composition` at the caller's `location` while
+/// Raises `state written during composition` at the caller's `location` while
 /// a pass runs on the thread (D6 of `library-state`).
 ///
 /// # Safety
@@ -418,8 +418,8 @@ pub unsafe extern "C" fn prism_compose_check_write(location: *const CallerLocati
     ))
 }
 
-/// The state check that `passed`, or the error `kind` at the caller's `location`: raised with
-/// errors raised, fatal otherwise.
+/// The state check that `passed`, or the error `kind` at the caller's `location`, which the
+/// entry raises as its last action (D9 of `error-unwinding`).
 ///
 /// # Safety
 ///
@@ -432,13 +432,10 @@ unsafe fn check(
     if passed {
         return Ok(());
     }
-    if !prism_runtime::errors::enabled() {
-        panic_at_caller(kind, "", location)
-    }
     Err(prism_runtime::errors::error(kind, "", location))
 }
 
-/// Ends the program with `state created during composition outside remember` at the caller's
+/// Raises `state created during composition outside remember` at the caller's
 /// `location` while a pass runs on the thread, outside a `remember` calculation and a
 /// top-level initializer (D6 of `library-state`).
 ///

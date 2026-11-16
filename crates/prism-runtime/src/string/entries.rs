@@ -6,7 +6,6 @@
 //! word generated code sign-extends it to.
 
 use super::object::StringView;
-use crate::panic::PanicKind;
 
 /// One part of a string template, as generated code lays out the table it passes to
 /// [`prism_rt_string_template`]: a kind word and three payload words, 32 bytes.
@@ -98,8 +97,7 @@ pub unsafe extern "C" fn prism_rt_string_hash(text: *const *const u8) -> i32 {
 /// `string[index]`: the UTF-16 unit at `index`, read in O(1) from ASCII text and through the
 /// index otherwise (D4). An index outside `0..<length` is the runtime error "string index <i>
 /// out of range for length <n>" at the location record `location`, the indexing expression's:
-/// raised as the entry's last action with errors raised (D9 of `error-unwinding`), fatal
-/// otherwise.
+/// raised as the entry's last action (D9 of `error-unwinding`).
 ///
 /// # Safety
 ///
@@ -129,16 +127,11 @@ unsafe fn string_character(
     let length = view.length();
     match usize::try_from(index).ok().filter(|index| *index < length) {
         Some(index) => Ok(u32::from(super::index::unit_at(view, index))),
-        None if crate::errors::enabled() => Err(crate::errors::raise_string_index(
+        None => Err(crate::errors::raise_string_index(
             index,
             length as i64,
             location,
         )),
-        None => crate::panic::panic_at_caller(
-            PanicKind::StringIndexOutOfRange,
-            &format!("{} out of range for length {}", index, length),
-            location,
-        ),
     }
 }
 

@@ -1,2 +1,2 @@
 panic: string range 1..5 out of range for length 3
-  at main.prism:13:12
+  at main.prism:12:12

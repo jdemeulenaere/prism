@@ -195,17 +195,11 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
     framed: HashSet<LocalId>,
-    /// Whether errors are raised (`PRISM_ERROR_RETURNS=1`, D16 of `error-unwinding`): checks
-    /// call the raise entries, which unwind, rather than the fatal ones.
-    error_returns: bool,
     /// The MIR blocks no path from `bb0` reaches: never lowered.
     unreached: Vec<bool>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
     /// their code and data come after the normal path's.
     deferred_raises: Vec<DeferredRaise>,
-    /// Whether the body keeps a shadow frame for what it holds: with errors raised (D2 of
-    /// `error-unwinding`).
-    recording: bool,
     /// Each local's record in the shadow frame, if it has one ([`crate::shadow`]).
     records: Vec<Option<usize>>,
     /// The body's shadow frame, once planned.
@@ -242,13 +236,9 @@ struct ShadowSlot {
 /// A cold block that raises an inline check's error, filled after the body.
 struct DeferredRaise {
     block: Block,
-    /// The error's kind, or `None` for the stack check's, which its block receives as the
-    /// runtime's answer.
-    kind: Option<PanicKind>,
+    kind: PanicKind,
     detail: String,
     span: Span,
-    /// The record of the declaration rather than of the location in effect.
-    at_declaration: bool,
 }
 
 /// How many words [`BodyLowering::fail_if`] carries to a cold block.
@@ -285,10 +275,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             failure_words: None,
             replaced: HashMap::new(),
             framed: HashSet::new(),
-            error_returns: crate::errors::enabled(),
             unreached: unreached_blocks(body),
             deferred_raises: Vec::new(),
-            recording: crate::errors::enabled(),
             records: Vec::new(),
             shadow: None,
             epilogue: None,
@@ -436,17 +424,15 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         }
         // The shadow frame is linked, with the owned arguments recorded, before the entry
         // check, which may raise (D6 of `error-unwinding`).
-        if self.recording {
-            self.plan_shadow()?;
-            if matches!(
-                self.shadow,
-                Some(ShadowSlot {
-                    cold_only: false,
-                    ..
-                })
-            ) {
-                self.link_shadow()?;
-            }
+        self.plan_shadow()?;
+        if matches!(
+            self.shadow,
+            Some(ShadowSlot {
+                cold_only: false,
+                ..
+            })
+        ) {
+            self.link_shadow()?;
         }
         self.check_stack()?;
         // The body's blocks are numbered after the entry's: Cranelift's SSA construction keeps,
@@ -2392,47 +2378,24 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         detail: &str,
         span: Span,
     ) -> Result<(), BackendError> {
-        if self.error_returns {
-            let failure = self.defer_raise(Some(kind), detail, span, false);
-            let success = self.builder.create_block();
-            self.builder
-                .ins()
-                .brif(condition, failure, &[], success, &[]);
-            self.builder.switch_to_block(success);
-            return Ok(());
-        }
-        let failure = self.builder.create_block();
+        let failure = self.defer_raise(kind, detail, span);
         let success = self.builder.create_block();
-        self.builder.set_cold_block(failure);
         self.builder
             .ins()
             .brif(condition, failure, &[], success, &[]);
-        self.builder.switch_to_block(failure);
-        self.panic(kind, detail, span)?;
         self.builder.switch_to_block(success);
         Ok(())
     }
 
-    /// A cold block that raises `kind` (the stack check's answer, its parameter, when `None`)
-    /// at `span`, filled once the body is lowered.
-    fn defer_raise(
-        &mut self,
-        kind: Option<PanicKind>,
-        detail: &str,
-        span: Span,
-        at_declaration: bool,
-    ) -> Block {
+    /// A cold block that raises `kind` at `span`, filled once the body is lowered.
+    fn defer_raise(&mut self, kind: PanicKind, detail: &str, span: Span) -> Block {
         let block = self.builder.create_block();
         self.builder.set_cold_block(block);
-        if kind.is_none() {
-            self.builder.append_block_param(block, types::I8);
-        }
         self.deferred_raises.push(DeferredRaise {
             block,
             kind,
             detail: detail.to_string(),
             span,
-            at_declaration,
         });
         block
     }
@@ -2544,99 +2507,53 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         // time proportional to the parameters behind it: quadratic in the arguments.
         self.builder.seal_block(cold);
         self.builder.switch_to_block(cold);
-        if self.error_returns {
-            // One cold block and one call: the runtime answers and, on a stack overflow or
-            // the injected error, raises it at the declaration from the unit's one record of
-            // its file and the declaration's position (D17 and D19 of `error-returns`, D24 of
-            // `error-unwinding`), with the owned arguments recorded. A frame of argument
-            // records only is linked on this path alone, and unlinked when the body goes on
-            // (D6).
-            let cold_only = matches!(
-                self.shadow,
-                Some(ShadowSlot {
-                    cold_only: true,
-                    ..
-                })
-            );
-            if cold_only {
-                self.link_shadow()?;
-            }
-            let file = self.context.error_location(0, 0)?;
-            let file = self.data(file);
-            let span = self.body.span;
-            let position = self.builder.ins().iconst(
-                types::I64,
-                ((u64::from(span.line) << 32) | u64::from(span.column)) as i64,
-            );
-            self.call_runtime(
-                "prism_rt_stack_check_raise",
-                &[stack_pointer, file, position],
-            )?;
-            if cold_only {
-                self.unlink_shadow()?;
-            }
-            self.builder.ins().jump(resume, &[]);
-            self.builder.switch_to_block(resume);
-            self.builder.seal_block(resume);
-            return Ok(());
+        // One cold block and one call: the runtime answers and, on a stack overflow or
+        // the injected error, raises it at the declaration from the unit's one record of
+        // its file and the declaration's position (D17 and D19 of `error-returns`, D24 of
+        // `error-unwinding`), with the owned arguments recorded. A frame of argument
+        // records only is linked on this path alone, and unlinked when the body goes on
+        // (D6).
+        let cold_only = matches!(
+            self.shadow,
+            Some(ShadowSlot {
+                cold_only: true,
+                ..
+            })
+        );
+        if cold_only {
+            self.link_shadow()?;
         }
-        let failed = self.runtime_function("prism_rt_stack_check_failed")?;
-        let glue = self.builder.ins().iconst(types::I8, 0);
-        let call = self.builder.ins().call(failed, &[stack_pointer, glue]);
-        let overflow = self.builder.inst_results(call)[0];
-        let overflowed = self.builder.create_block();
-        self.builder.set_cold_block(overflowed);
-        self.builder
-            .ins()
-            .brif(overflow, overflowed, &[], resume, &[]);
-        self.builder.seal_block(overflowed);
-        self.builder.switch_to_block(overflowed);
-        self.panic(PanicKind::StackOverflow, "", self.body.span)?;
+        let file = self.context.error_location(0, 0)?;
+        let file = self.data(file);
+        let span = self.body.span;
+        let position = self.builder.ins().iconst(
+            types::I64,
+            ((u64::from(span.line) << 32) | u64::from(span.column)) as i64,
+        );
+        self.call_runtime(
+            "prism_rt_stack_check_raise",
+            &[stack_pointer, file, position],
+        )?;
+        if cold_only {
+            self.unlink_shadow()?;
+        }
+        self.builder.ins().jump(resume, &[]);
         self.builder.switch_to_block(resume);
         self.builder.seal_block(resume);
         Ok(())
     }
 
     /// Fills the cold blocks of the deferred raises: each calls `prism_rt_raise`, which never
-    /// returns, with its kind, its text and its location record (D9 of `error-unwinding`); the
-    /// stack check's kind is the runtime's answer, the injected error or a stack overflow.
+    /// returns, with its kind, its text and its location record (D9 of `error-unwinding`).
     fn finish_deferred_raises(&mut self) -> Result<(), BackendError> {
         for raise in std::mem::take(&mut self.deferred_raises) {
             self.builder.switch_to_block(raise.block);
-            let kind = match raise.kind {
-                Some(kind) => self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, i64::from(kind as u32)),
-                None => {
-                    let answer = self.builder.block_params(raise.block)[0];
-                    let injected = self.builder.ins().icmp_imm_s(
-                        IntCC::Equal,
-                        answer,
-                        i64::from(prism_runtime::stack::INJECT),
-                    );
-                    let injected_kind = self
-                        .builder
-                        .ins()
-                        .iconst(types::I32, i64::from(PanicKind::Injected as u32));
-                    let overflow_kind = self
-                        .builder
-                        .ins()
-                        .iconst(types::I32, i64::from(PanicKind::StackOverflow as u32));
-                    self.builder
-                        .ins()
-                        .select(injected, injected_kind, overflow_kind)
-                }
-            };
+            let kind = self
+                .builder
+                .ins()
+                .iconst(types::I32, i64::from(raise.kind as u32));
             let (text, length) = self.raise_text(&raise.detail)?;
-            let record = if raise.at_declaration {
-                let record = self
-                    .context
-                    .error_location(raise.span.line, raise.span.column)?;
-                self.data(record)
-            } else {
-                self.location_record(raise.span)?
-            };
+            let record = self.location_record(raise.span)?;
             self.call_runtime("prism_rt_raise", &[kind, text, length, record])?;
             self.builder.ins().trap(UNREACHABLE);
         }
@@ -2680,18 +2597,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .builder
             .ins()
             .icmp_imm_s(IntCC::UnsignedLessThan, address, 2);
-        self.fail_if(unavailable, &[address], span, |lowering, carried, _| {
+        self.fail_if(unavailable, &[address], |lowering, carried| {
             let dropped = lowering
                 .builder
                 .ins()
                 .icmp_imm_s(IntCC::Equal, carried[0], 1);
             lowering.check(dropped, PanicKind::TopLevelValueDropped, &path.name, span)?;
-            if lowering.error_returns {
-                lowering.raise(PanicKind::ValueReadDuringInitialization, &path.name, span)?;
-                return Ok(true);
-            }
-            lowering.call_panic(PanicKind::ValueReadDuringInitialization, &path.name, span)?;
-            Ok(false)
+            lowering.raise(PanicKind::ValueReadDuringInitialization, &path.name, span)?;
+            Ok(true)
         })?;
         Ok(address)
     }
@@ -2929,7 +2842,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let index = self.operand(index, span)?.scalar()?;
                 let index = self.int_to_word(index);
                 // The entry raises an index out of range at the location record (D9 of
-                // `error-unwinding`), or ends the program with errors fatal.
+                // `error-unwinding`).
                 let record = self.location_record(span)?;
                 let function = self.runtime_function("prism_rt_string_character")?;
                 let call = self.builder.ins().call(function, &[string, index, record]);
@@ -3058,9 +2971,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 // `null` and skipped. A tagged nullable once hid this by testing for tag 1,
                 // which fresh bytes never are; a string is a nullable pointer since
                 // `strings-as-objects`, whose fresh bytes are not 0.
-                let zeroed = &(*zeroed
-                    || (self.error_returns
-                        && crate::glue::owns_storage(contents, &self.context.file.types)));
+                let zeroed =
+                    &(*zeroed || crate::glue::owns_storage(contents, &self.context.file.types));
                 let allocate = if *zeroed && !in_place {
                     crate::glue::ALLOCATE_OBJECT_ZEROED
                 } else {
@@ -3409,25 +3321,14 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             .builder
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, index, size);
-        self.fail_if(
-            outside,
-            &[index, size],
-            span,
-            |lowering, carried, location| {
-                if lowering.error_returns {
-                    let record = lowering.location_record(span)?;
-                    lowering.call_runtime(
-                        "prism_rt_raise_list_index",
-                        &[carried[0], carried[1], record],
-                    )?;
-                    return Ok(false);
-                }
-                let mut arguments = carried.to_vec();
-                arguments.extend(location);
-                lowering.call_runtime("prism_rt_list_index_out_of_range", &arguments)?;
-                Ok(false)
-            },
-        )?;
+        self.fail_if(outside, &[index, size], |lowering, carried| {
+            let record = lowering.location_record(span)?;
+            lowering.call_runtime(
+                "prism_rt_raise_list_index",
+                &[carried[0], carried[1], record],
+            )?;
+            Ok(false)
+        })?;
         let layout = self.element_layout(element)?;
         let base = self.builder.ins().load(
             pointer,
@@ -3440,9 +3341,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     }
 
     /// Continues in a new block when `condition` is false; when it is true, runs `failure` in a
-    /// cold block, with the words `carried` and the file, its length, the line and the column
-    /// of `span` as values, and ends that block, `failure` having called a runtime function that
-    /// never returns, or ended it itself by raising, which it says by giving `true`.
+    /// cold block, with the words `carried` as values, and ends that block, `failure` having
+    /// called a runtime function that never returns, or ended it itself by raising, which it
+    /// says by giving `true`.
     ///
     /// The carried words reach the cold block through the frame, stored before the branch, never
     /// as values of the branching block: the single-pass register allocator keeps a value used
@@ -3452,8 +3353,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         &mut self,
         condition: Value,
         carried: &[Value],
-        span: Span,
-        failure: impl FnOnce(&mut Self, &[Value], [Value; 4]) -> Result<bool, BackendError>,
+        failure: impl FnOnce(&mut Self, &[Value]) -> Result<bool, BackendError>,
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let slot = match self.failure_words {
@@ -3495,8 +3395,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 self.builder.ins().stack_load(pointer, ty, slot, offset)
             })
             .collect();
-        let location = self.location_values(span)?;
-        if !failure(self, &received, location)? {
+        if !failure(self, &received)? {
             self.builder.ins().trap(UNREACHABLE);
         }
         self.builder.switch_to_block(success);
@@ -3665,27 +3564,23 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let index = self.int_to_word(index);
                 // The index is checked before the list changes or the element moves, so its
                 // error raises with the element still the caller's (D5 of `error-returns`).
-                if self.error_returns {
-                    let size = self.list_word(list, ListField::Size);
-                    let outside = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::UnsignedGreaterThan, index, size);
-                    self.fail_if(outside, &[index, size], span, |lowering, carried, _| {
-                        let record = lowering.location_record(span)?;
-                        lowering.call_runtime(
-                            "prism_rt_raise_list_index",
-                            &[carried[0], carried[1], record],
-                        )?;
-                        Ok(false)
-                    })?;
-                }
+                let size = self.list_word(list, ListField::Size);
+                let outside = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThan, index, size);
+                self.fail_if(outside, &[index, size], |lowering, carried| {
+                    let record = lowering.location_record(span)?;
+                    lowering.call_runtime(
+                        "prism_rt_raise_list_index",
+                        &[carried[0], carried[1], record],
+                    )?;
+                    Ok(false)
+                })?;
                 let value = self.argument_value(arguments, 2, span)?;
                 let (stride, align) = self.element_words(&layout);
-                let location = self.location_values(span)?;
-                let mut call = vec![list, index, stride, align];
-                call.extend(location);
-                let gap = self.call_runtime("prism_rt_list_open_gap", &call)?[0];
+                let gap =
+                    self.call_runtime("prism_rt_list_open_gap", &[list, index, stride, align])?[0];
                 self.write_location(Location::Memory(gap), &element, value, false)?;
             }
             // The element moves to the destination before the gap closes over it.
@@ -3701,13 +3596,9 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             BuiltinFunction::ListRemoveLast => {
                 let size = self.list_word(list, ListField::Size);
                 let empty = self.builder.ins().icmp_imm_s(IntCC::Equal, size, 0);
-                self.fail_if(empty, &[], span, |lowering, _, location| {
-                    if lowering.error_returns {
-                        let record = lowering.location_record(span)?;
-                        lowering.call_runtime("prism_rt_raise_list_empty", &[record])?;
-                        return Ok(false);
-                    }
-                    lowering.call_runtime("prism_rt_list_empty", &location)?;
+                self.fail_if(empty, &[], |lowering, _| {
+                    let record = lowering.location_record(span)?;
+                    lowering.call_runtime("prism_rt_raise_list_empty", &[record])?;
                     Ok(false)
                 })?;
                 let last = self.builder.ins().iadd_imm_s(size, -1);

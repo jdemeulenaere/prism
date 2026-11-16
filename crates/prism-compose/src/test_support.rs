@@ -84,7 +84,7 @@ unsafe extern "C" fn drop_raising(environment: *mut u8) {
 
 /// A `(Int) -> Unit` function value that calls `body` with the composer it is called with and
 /// returns an error, a division by zero, when `body` gives `true`: content or a restart
-/// function that raises (D13 of `error-returns`). It raises only with the error word on.
+/// function that raises (D13 of `error-returns`).
 pub fn raising_content(body: impl Fn(Composer) -> bool + 'static) -> FunctionValue {
     RAISING_SLOT.store(call_raising as *const () as usize, Ordering::Release);
     let closure: RaisingClosure = Box::new(body);

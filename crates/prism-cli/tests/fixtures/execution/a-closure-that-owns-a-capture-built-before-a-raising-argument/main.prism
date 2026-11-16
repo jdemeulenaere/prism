@@ -1,6 +1,5 @@
 // expect: ok
 // run: 101
-// error-returns: only
 import /prism/core
 
 fun run(f: () -> Int, x: Int): Int = f() + x

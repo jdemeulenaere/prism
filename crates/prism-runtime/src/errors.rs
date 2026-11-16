@@ -10,43 +10,13 @@
 //! creation site is the location that raised it. Its contents are the error's kind, its
 //! location record and its detail; the message is formatted only when the error is reported
 //! ([`report_uncaught`], [`prism_rt_fatal`]).
-//!
-//! Until the convention is unconditional the mechanism is behind the environment variable
-//! `PRISM_ERROR_RETURNS` ([`enabled`], D19), read once per process.
 
 use crate::panic::{panic_message, text, PanicKind};
 use prism_object::{Location, ObjectHeader, TypeDescriptor, BOX_FLAG, NO_CYCLE_FLAG};
 use std::cell::Cell;
 
-/// Whether errors propagate: 0 before the variable is read, then 1 when they do not and 2 when
-/// they do.
-static ENABLED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Whether errors are raised (`PRISM_ERROR_RETURNS=1`), read once per process: by unwinding to
-/// the nearest protected call (D16 of `error-unwinding`; the switch keeps the name it had when
-/// it selected the error word). Inlined into the runtimes' calls of program
-/// code, where it is one load and a compare: the switch off must cost those paths nothing.
-#[inline]
-pub fn enabled() -> bool {
-    match ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => false,
-        2 => true,
-        _ => read_enabled(),
-    }
-}
-
-#[cold]
-fn read_enabled() -> bool {
-    let enabled = std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1");
-    ENABLED.store(
-        if enabled { 2 } else { 1 },
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    enabled
-}
-
-/// The error word a function returns after its result: zero for a normal return, otherwise the
-/// reference of an error object, owned by whoever handles it (D2 and D4 of `error-returns`).
+/// The error a protected call gives: zero when the call returned, otherwise the reference of an
+/// error object, owned by whoever handles it (D4 of `error-returns`, D7 of `error-unwinding`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "an error word that is not null must be handled"]
@@ -374,7 +344,7 @@ pub unsafe extern "C" fn prism_rt_raise_class_cast(
 /// # Safety
 ///
 /// As for [`prism_rt_raise_class_cast`].
-unsafe fn class_cast_error(
+pub(crate) unsafe fn class_cast_error(
     word: u64,
     descriptor: *const TypeDescriptor,
     name: *const u8,

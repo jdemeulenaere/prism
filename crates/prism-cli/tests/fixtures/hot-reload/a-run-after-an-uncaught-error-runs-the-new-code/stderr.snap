@@ -1,5 +1,5 @@
 panic: division by zero
-  at main.prism:10:19
+  at main.prism:9:19
 watch: the program stopped with a runtime error; waiting for changes
 watch: running main again
 watch: main returned with status 0; waiting for changes

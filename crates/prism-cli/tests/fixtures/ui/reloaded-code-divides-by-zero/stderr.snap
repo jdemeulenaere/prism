@@ -1,4 +1,5 @@
 reload: applied prism/core.prism, main.prism
 panic: division by zero
   at main.prism:15:13
-watch: the program stopped with a runtime error; waiting for changes
+  uncaught in a composable
+watch: main returned with status 101; waiting for changes

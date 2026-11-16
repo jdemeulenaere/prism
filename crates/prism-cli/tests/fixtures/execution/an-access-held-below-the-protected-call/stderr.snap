@@ -1,6 +1,6 @@
 panic: division by zero
-  at main.prism:16:18
+  at main.prism:15:18
   uncaught in an event handler
 panic: division by zero
-  at main.prism:16:18
+  at main.prism:15:18
   uncaught in an event handler

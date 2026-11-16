@@ -1872,9 +1872,6 @@ fn shadow_slot(ir: &str) -> Option<String> {
 /// clears it before `t`'s drop, and unlinks before it returns.
 #[test]
 fn a_frame_and_its_records_in_the_ir_dump() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file =
         lower_source("fun g() {}\nfun f(s: String) { val t = s + \"!\"; g(); println(t) }\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
@@ -1928,9 +1925,6 @@ fn a_frame_and_its_records_in_the_ir_dump() {
 /// code-generation: "No frame without a value to release".
 #[test]
 fn no_frame_without_a_value_to_release() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file =
         lower_source("fun half(n: Int): Int = n / 2\nfun first(xs: &List<Int>): Int = xs[0]\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
@@ -1945,9 +1939,6 @@ fn no_frame_without_a_value_to_release() {
 /// the concatenation, which `take` owns from the call on, so it links no frame.
 #[test]
 fn a_temporary_moved_before_anything_can_raise() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file =
         lower_source("fun take(s: String): Int = s.length\nfun f(): Int = take(\"a\" + \"b\")\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
@@ -1991,9 +1982,6 @@ fn a_temporary_moved_before_anything_can_raise() {
 /// it.
 #[test]
 fn an_argument_released_by_an_error_at_the_entry() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file = lower_source("fun name(s: String): String = s\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let ir = function_ir(&dump, "main::name");
@@ -2016,9 +2004,6 @@ fn an_argument_released_by_an_error_at_the_entry() {
 /// on its error to a cold block that calls the runtime's fatal entry.
 #[test]
 fn drop_glue_around_a_hook() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file = lower_source(
         "struct Session { val id: Int, val name: String }\n\
          operator mut fun Session.drop() {}\n\
@@ -2080,9 +2065,6 @@ fn drop_glue_around_a_hook() {
 /// and raises the error again.
 #[test]
 fn the_accessor_of_a_value_whose_initializer_raises() {
-    if !crate::errors::enabled() {
-        return;
-    }
     let file = lower_source("fun zero(): Int = 0\nval LIMIT: Int = 10 / zero()\n");
     let dump = crate::dump::dump_file(&file).expect("it lowers");
     let accessor = function_ir(&dump, "main::LIMIT#get");

@@ -1,7 +1,7 @@
 //! Raises through compiled code, from Rust (D7, D11 and D12 of `error-unwinding`): the scenarios
 //! "A runtime frame between two Prism frames", "A handler's error comes back as a value" and "A
-//! call from another thread". Each runs in a child process of this test binary with errors
-//! raised, since the switch is read once per process and two of them end the program.
+//! call from another thread". Each runs in a child process of this test binary, since two of
+//! them end the program.
 
 use crate::test_support::lower_source;
 use crate::{check_file, Program};
@@ -11,7 +11,7 @@ use prism_runtime::FunctionValue;
 /// The variable that makes this test binary a child running one scenario.
 const CHILD: &str = "PRISM_UNWIND_TESTS_CHILD";
 
-/// Runs the test `name` in a child process with errors raised: its status and stderr.
+/// Runs the test `name` in a child process: its status and stderr.
 fn run_child(name: &str) -> (Option<i32>, String) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -21,7 +21,6 @@ fn run_child(name: &str) -> (Option<i32>, String) {
             "--test-threads=1",
         ])
         .env(CHILD, name)
-        .env("PRISM_ERROR_RETURNS", "1")
         .output()
         .unwrap();
     (

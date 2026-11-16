@@ -1463,28 +1463,12 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
             .builder
             .ins()
             .load(pointer, MemFlagsData::trusted(), slot_address, 0);
-        // With errors raised, a hook is called through the protected call, so that an error
-        // escaping it never unwinds over glue or the runtime frames that called glue: it ends
-        // the program (D10 of `error-unwinding`, D15 of `error-returns`).
-        if crate::errors::enabled() {
-            let (word, _) = crate::errors::protected_call(
-                &mut self.builder,
-                self.context,
-                target,
-                call_arguments,
-            )?;
-            crate::errors::fatal_if_error(&mut self.builder, self.context, word)?;
-            return Ok(());
-        }
-        let mut signature = ir::Signature::new(self.context.call_conv);
-        for _ in call_arguments {
-            signature.params.push(AbiParam::new(pointer));
-        }
-        let signature = self.builder.import_signature(signature);
-        self.builder
-            .ins()
-            .call_indirect(signature, target, call_arguments);
-        Ok(())
+        // A hook is called through the protected call, so that an error escaping it never
+        // unwinds over glue or the runtime frames that called glue: it ends the program (D10 of
+        // `error-unwinding`, D15 of `error-returns`).
+        let (word, _) =
+            crate::errors::protected_call(&mut self.builder, self.context, target, call_arguments)?;
+        crate::errors::fatal_if_error(&mut self.builder, self.context, word)
     }
 
     /// The members whose glue a value of `ty` with `layout` runs, by case: for a struct, its
@@ -1760,12 +1744,11 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     ) -> Result<(), BackendError> {
         self.superclass_glue(GlueKind::Drop, ty, &[address])?;
         let own = self.own_part(ty, address)?;
-        // With errors raised, an object whose construction raised may be destroyed with
-        // properties never written, which a zeroed object holds as zero: a share, a word or a
-        // function value that is zero releases nothing (D13 of `error-unwinding`). Strings,
-        // lists and nullables already release nothing at zero.
-        let unwritten = crate::errors::enabled()
-            && matches!(ty, Type::Struct { id, .. } if self.context.file.types.is_class_contents(ty) || self.context.file.types.superclass(id).is_some());
+        // An object whose construction raised may be destroyed with properties never written,
+        // which a zeroed object holds as zero: a share, a word or a function value that is zero
+        // releases nothing (D13 of `error-unwinding`). Strings, lists and nullables already
+        // release nothing at zero.
+        let unwritten = matches!(ty, Type::Struct { id, .. } if self.context.file.types.is_class_contents(ty) || self.context.file.types.superclass(id).is_some());
         self.for_owning_parts(GlueKind::Drop, ty, layout, address, |lowering, member| {
             let part = lowering.add(member_base(member, address, own), member.offset);
             let tested = unwritten

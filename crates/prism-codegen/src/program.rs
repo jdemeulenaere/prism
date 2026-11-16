@@ -146,19 +146,13 @@ impl Program {
                 let top = 0u8;
                 let top = std::hint::black_box(std::ptr::addr_of!(top)) as usize;
                 prism_runtime::set_stack_limit(top, PROGRAM_STACK_SIZE);
-                // `main` is called through the protected call when errors are raised, which gives
-                // the error that unwound to it (D7 of `error-unwinding`), and directly otherwise.
-                let error = if prism_runtime::errors::enabled() {
-                    let mut arguments = [0u64; 8];
-                    // SAFETY: `address` is the compiled `main`, whose signature `find_main`
-                    // checked: no parameters, no result, the host's C calling convention.
-                    unsafe { prism_runtime::unwind::protected_call(address, &mut arguments) }
-                } else {
-                    // SAFETY: as above.
-                    let main: extern "C" fn() = unsafe { std::mem::transmute(address) };
-                    main();
-                    prism_runtime::errors::ErrorWord::NONE
-                };
+                // `main` is called through the protected call, which gives the error that unwound
+                // to it (D7 of `error-unwinding`).
+                let mut arguments = [0u64; 8];
+                // SAFETY: `address` is the compiled `main`, whose signature `find_main` checked:
+                // no parameters, no result, the host's C calling convention.
+                let error =
+                    unsafe { prism_runtime::unwind::protected_call(address, &mut arguments) };
                 // The program's entry is a boundary: an error that reached it is reported as
                 // the run's end, its frames having released what they held, and the run ends
                 // as one whose `main` returned, with status 101 unless the allocation check

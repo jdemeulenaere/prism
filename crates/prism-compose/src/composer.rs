@@ -572,11 +572,7 @@ pub fn invalidate(scope: Handle) {
 pub(crate) fn invalidate_in(state: &mut State, mut scope: Handle) {
     // A restart group without a restart function raised before it first ended: its nearest
     // enclosing scope that has one recomposes it (D13 of `error-returns`).
-    while let Some(group) = state
-        .groups
-        .get(scope)
-        .filter(|_| prism_runtime::errors::enabled())
-    {
+    while let Some(group) = state.groups.get(scope) {
         if group.kind != GroupKind::Restart || !group.never_ended || group.restart.is_some() {
             break;
         }
@@ -657,11 +653,9 @@ unsafe fn store(state: &mut State, slot_type: *const SlotType, value: *mut u8) -
             } else {
                 let old = std::mem::replace(slot, Slot::typed(slot_type, value));
                 let stored = slot.typed_match(slot_type).expect("the slot just stored");
-                if prism_runtime::errors::enabled() {
-                    state
-                        .replaced_slots
-                        .push((frame.group, state.releases.len()));
-                }
+                state
+                    .replaced_slots
+                    .push((frame.group, state.releases.len()));
                 state.releases.push_back(Release::Slot(old));
                 stored
             }
@@ -692,11 +686,9 @@ unsafe fn store_new(state: &mut State, slot_type: *const SlotType, value: *mut u
     match slots.get_mut(cursor) {
         Some(old) => {
             let old = std::mem::replace(old, slot);
-            if prism_runtime::errors::enabled() {
-                state
-                    .replaced_slots
-                    .push((frame.group, state.releases.len()));
-            }
+            state
+                .replaced_slots
+                .push((frame.group, state.releases.len()));
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(slot),
@@ -714,11 +706,9 @@ fn store_word(state: &mut State, tag: i64, value: i64) {
         Some(slot @ Slot::Word { .. }) => *slot = Slot::Word { tag, value },
         Some(slot) => {
             let old = std::mem::replace(slot, Slot::Word { tag, value });
-            if prism_runtime::errors::enabled() {
-                state
-                    .replaced_slots
-                    .push((frame.group, state.releases.len()));
-            }
+            state
+                .replaced_slots
+                .push((frame.group, state.releases.len()));
             state.releases.push_back(Release::Slot(old));
         }
         None => slots.push(Slot::Word { tag, value }),

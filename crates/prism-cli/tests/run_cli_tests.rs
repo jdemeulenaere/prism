@@ -570,14 +570,10 @@ fn calls_directly(ir: &str, symbol: &str) -> bool {
         .is_some_and(|name| ir.contains(&format!("call {}(", name)))
 }
 
-/// `ir` without its cold blocks when errors are raised, which hold the error paths: the raise
-/// blocks and the drops of what a frame holds when an error leaves it (D9 of
-/// `error-returns`). What a test counts on the path that does not fail.
+/// `ir` without its cold blocks, which hold the error paths: the raise blocks (D9 of
+/// `error-unwinding`). What a test counts on the path that does not fail.
 fn hot(ir: &str) -> &'static str {
     let ir = &without_shadow_frame(ir);
-    if !error_returns() {
-        return Box::leak(ir.to_string().into_boxed_str());
-    }
     let mut kept = String::new();
     for (index, block) in ir.split("\n\n").enumerate() {
         let header = block.lines().next().unwrap_or("");
@@ -727,16 +723,10 @@ fn signature_of_a_function_over_strings() {
     let dump = stdout(&dump);
     let signature = function_ir(&dump, "main::greet").lines().next().unwrap();
     // The reference `name` and the 32-bit `n`; a reference is returned (D1 of
-    // `strings-as-objects`), in both modes of errors (D2 of `error-unwinding`).
+    // `strings-as-objects`), with no error word (D2 of `error-unwinding`).
     let expected = "function %\"main::greet\"(i64, i32) -> i64 ";
     assert!(signature.starts_with(expected), "{}", signature);
     fs::remove_dir_all(&directory).ok();
-}
-
-/// Whether the tests' `prism` runs with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
-/// `error-returns`), which the child inherits.
-fn error_returns() -> bool {
-    std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1")
 }
 
 /// Asserts that the signature line returns nothing: calls carry no error (D2 of
@@ -745,8 +735,8 @@ fn assert_returns_only_the_error_word(signature: &str) {
     assert!(!signature.contains("->"), "{}", signature);
 }
 
-/// Whether `ir` calls user code: through a slot, or with errors raised, through the register
-/// forms of the protected call, as glue does (D10 of `error-unwinding`).
+/// Whether `ir` calls user code: through a slot, or through the register forms of the
+/// protected call, as glue does (D10 of `error-unwinding`).
 fn calls_user_code(ir: &str) -> bool {
     ir.contains("call_indirect") || ir.contains("%\"prism_rt_protected_call")
 }
@@ -1193,12 +1183,8 @@ fn the_bounds_check_in_the_ir_dump() {
         "{}",
         get
     );
-    // The failure raises with the error word on (D5 of `error-returns`).
-    let failure = match error_returns() {
-        true => "prism_rt_raise_list_index",
-        false => "prism_rt_list_index_out_of_range",
-    };
-    assert!(calls_directly(get, failure), "{}", get);
+    // The failure raises (D9 of `error-unwinding`).
+    assert!(calls_directly(get, "prism_rt_raise_list_index"), "{}", get);
     fs::remove_dir_all(&directory).ok();
 }
 
@@ -3735,12 +3721,9 @@ fn unboxing_in_the_ir_dump() {
     assert!(d.find("rotr").unwrap() < d.find("-8\n").unwrap());
     assert!(d.find("-8\n").unwrap() < d.find("load.f64").unwrap());
 
-    // Each calls the cast error only from a cold block of its own, which ends in a trap, or
-    // raises it with the error word on (D5 of `error-returns`).
-    let entry = match error_returns() {
-        true => "prism_rt_raise_class_cast",
-        false => "prism_rt_class_cast_failed",
-    };
+    // Each raises the cast error only from a cold block of its own, which ends in a trap (D9
+    // of `error-unwinding`).
+    let entry = "prism_rt_raise_class_cast";
     for symbol in ["main::c", "main::d"] {
         let ir = function_ir(&dump, symbol);
         assert!(calls_directly(ir, entry), "{}", ir);
@@ -3813,7 +3796,7 @@ fn a_safe_cast_in_the_ir_dump() {
     );
     let f_ir = function_ir(&dump, "main::f");
     assert!(calls_directly(f_ir, "prism_rt_object_release"), "{}", f_ir);
-    assert!(!f_ir.contains("prism_rt_class_cast_failed"), "{}", f_ir);
+    assert!(!f_ir.contains("prism_rt_raise_class_cast"), "{}", f_ir);
     let f = function_blocks(&dump, "main::f");
     // The path where the test fails: the release of the parameter, when it is a reference,
     // then 0 to the join.
@@ -3969,8 +3952,7 @@ fn equality_in_the_ir_dump() {
         "one load of position 0 in\n{}",
         f
     );
-    // With errors raised, the override is called through the protected call (D10 of
-    // `error-unwinding`).
+    // The override is called through the protected call (D10 of `error-unwinding`).
     let protected = f
         .lines()
         .find(|line| line.contains("= %\"prism_rt_protected_call2\""))
@@ -4000,7 +3982,7 @@ fn an_interface_call_in_the_ir_dump() {
         .lines()
         .map(str::trim)
         .filter(|line| {
-            line.contains("prism_rt_word_descriptor") || line.contains("prism_rt_class_cast_failed")
+            line.contains("prism_rt_word_descriptor") || line.contains("prism_rt_raise_class_cast")
         })
         .filter_map(|line| line.split(' ').next().map(|name| format!("call {}(", name)))
         .collect();

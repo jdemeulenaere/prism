@@ -114,25 +114,20 @@
 //! `runtime-strings-and-drops`), each one also asserts that no allocation outlives its owner and
 //! none is freed twice: a leak or an invalid free changes its status to `102`.
 //!
-//! ## Error returns
+//! ## Injected errors
 //!
-//! Until the error-return convention is unconditional (D19 of `error-returns`), every
-//! executable case and app session runs twice, with `PRISM_ERROR_RETURNS` set to `0` and to
-//! `1` on the child, against the same snapshots and status, except where the header says
-//! otherwise:
+//! Every executable case and app session also runs with an error injected at function entries
+//! (D19 of `error-returns`, D20 of `error-unwinding`), and fails when an injected run reports a
+//! leak, an invalid free or an internal error, or ends on a signal. A case whose header says
 //!
 //! ```text
-//! // run-returns: <status>     the exit status with the error word on, when it differs
-//! // error-returns: only       the case runs, and its dumps are checked, only with it on
-//! // injection: leaves a cycle  an injected error may skip the code that breaks a reference
-//! //                            cycle: an injected run may leak that cycle and nothing else
+//! // injection: leaves a cycle
 //! ```
 //!
-//! and a case whose output differs by design holds `stdout.returns.snap` or
-//! `stderr.returns.snap` beside its snapshots, which `PRISM_BLESS=1` writes only when the
-//! output with the error word on differs from the plain one. In-process dumps (`mir.snap` and
-//! the others) follow this process's own `PRISM_ERROR_RETURNS`: a case's are checked only in
-//! the mode it records, so the suite is run both ways.
+//! may leak, in an injected run, a reference cycle that the code the error skips would have
+//! broken, and nothing else. The headers `// run-returns:` and `// error-returns: only`, and
+//! the `.returns.snap` snapshots, of the time errors could be fatal or raised (D16 of
+//! `error-unwinding`) are rejected.
 //!
 //! ## Library cases
 //!
@@ -235,24 +230,12 @@ struct Case {
     events: Option<String>,
     /// The window size of a headless case, `<width>x<height>`.
     headless: Option<String>,
-    /// The exit status with the error word on, when it differs (`// run-returns:`).
-    run_returns: Option<i32>,
-    /// Whether the case runs, and its dumps are checked, only with the error word on
-    /// (`// error-returns: only`).
-    returns_only: bool,
     /// `--inject-error=<value>` for its runs (`// inject: <n>` or `// inject: count`).
     inject: Option<String>,
     /// Whether an injected error may leave a reference cycle that the code it skips breaks
     /// (`// injection: leaves a cycle`): the cycle is the program's, and no cleanup can free
     /// it until the collector does.
     injection_leaves_cycle: bool,
-}
-
-/// Whether this process compiles with the error word (`PRISM_ERROR_RETURNS=1`, D19 of
-/// `error-returns`): in-process dumps of cases are checked only in the mode their snapshots
-/// record.
-fn error_returns() -> bool {
-    std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1")
 }
 
 /// The scenarios of the `hot-reload` spec whose WHEN is a Rust test or a save on disk, tested in
@@ -361,8 +344,6 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
     let mut library = None;
     let mut events = None;
     let mut headless = None;
-    let mut run_returns = None;
-    let mut returns_only = false;
     let mut inject = None;
     let mut injection_leaves_cycle = false;
     for line in text.lines() {
@@ -372,15 +353,13 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
         if let Some(rest) = line.strip_prefix("// inject:") {
             inject = Some(rest.trim().to_string());
         }
-        if let Some(rest) = line.strip_prefix("// run-returns:") {
-            let status = rest
-                .trim()
-                .parse::<i32>()
-                .map_err(|_| format!("{}: bad run-returns status '{}'", name, rest.trim()))?;
-            run_returns = Some(status);
-        }
-        if line.trim() == "// error-returns: only" {
-            returns_only = true;
+        // The headers of the time errors could be fatal or raised (D16 of `error-unwinding`).
+        if line.starts_with("// run-returns:") || line.starts_with("// error-returns:") {
+            return Err(format!(
+                "{}: `{}` is gone: errors are always raised",
+                name,
+                line.trim()
+            ));
         }
         if let Some(rest) = line.strip_prefix("// events:") {
             events = Some(rest.trim().to_string());
@@ -455,8 +434,6 @@ fn load_case(name: &str, dir: PathBuf) -> Result<Case, String> {
         library,
         events,
         headless,
-        run_returns,
-        returns_only,
         inject,
         injection_leaves_cycle,
     })
@@ -563,17 +540,9 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
     if case.run_status.is_none() {
         return Ok(());
     }
-    // Each case runs with the error word off and on, whatever this process's mode, until the
-    // convention is unconditional (D19 of `error-returns`); a case marked
-    // `// error-returns: only` runs only with it on.
     let mut problems = Vec::new();
-    for returns in [false, true] {
-        if case.returns_only && !returns {
-            continue;
-        }
-        if let Err(problem) = check_run_in(case, entry, returns) {
-            problems.push(problem);
-        }
+    if let Err(problem) = check_output(case, entry) {
+        problems.push(problem);
     }
     // Every executable case balances under injection (D19 of `error-returns`).
     if let Err(problem) = check_injection(case, entry) {
@@ -587,12 +556,11 @@ fn check_run(case: &Case, entry: &Path) -> Result<(), String> {
 }
 
 /// The command that runs `case`'s entry under the allocation check with its options, from the
-/// case's directory, on the build cache `cache`, with the error word `returns`.
+/// case's directory, on the build cache `cache`.
 fn case_command(
     case: &Case,
     entry: &Path,
     cache: &Path,
-    returns: bool,
     inject: Option<&str>,
 ) -> std::process::Command {
     let relative = entry.strip_prefix(&case.dir).unwrap_or(entry);
@@ -615,14 +583,13 @@ fn case_command(
     command
         .arg(relative)
         .current_dir(&case.dir)
-        .env("PRISM_CACHE", cache)
-        .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" });
+        .env("PRISM_CACHE", cache);
     command
 }
 
 /// Runs `case` with an error injected at its first function entry, at its last and at two
 /// chosen from its name, or at every entry up to 2,000 with `PRISM_INJECT=all`, under the
-/// allocation check with the error word on: a run that reports a leak or an invalid free, or
+/// allocation check: a run that reports a leak, an invalid free or an internal error, or
 /// ends on a signal, fails the case, whatever its status and output (the `execution`
 /// scenario "Every executable fixture balances under injection").
 fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
@@ -633,7 +600,6 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
     if case.watch_script.is_some()
         || case.inject.is_some()
         || matches!(case.run_status, Some(1) | Some(102))
-        || case.run_returns == Some(102)
         || source.contains("import /prism/composer\n")
     {
         return Ok(());
@@ -644,7 +610,7 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
         case.name.replace('/', "_")
     ));
     let _ = fs::remove_dir_all(&cache);
-    let counted = case_command(case, entry, &cache, true, Some("count"))
+    let counted = case_command(case, entry, &cache, Some("count"))
         .output()
         .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))?;
     let stderr = String::from_utf8_lossy(&counted.stderr);
@@ -680,7 +646,7 @@ fn check_injection(case: &Case, entry: &Path) -> Result<(), String> {
     }
     let mut problems = Vec::new();
     for at in entries {
-        let output = case_command(case, entry, &cache, true, Some(&at.to_string()))
+        let output = case_command(case, entry, &cache, Some(&at.to_string()))
             .output()
             .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))?;
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -768,27 +734,19 @@ fn leaks_only_cycles(stderr: &str) -> bool {
     objects > 0
 }
 
-/// [`check_run`] in one mode of the error word: with it on, the status is `// run-returns:`'s
-/// when there is one and the outputs are compared with `stdout.returns.snap` and
-/// `stderr.returns.snap` when the case holds them.
-fn check_run_in(case: &Case, entry: &Path, returns: bool) -> Result<(), String> {
-    let Some(mut expected_status) = case.run_status else {
+/// The cold and warm runs of [`check_run`], against the case's status and snapshots.
+fn check_output(case: &Case, entry: &Path) -> Result<(), String> {
+    let Some(expected_status) = case.run_status else {
         return Ok(());
     };
-    if returns {
-        expected_status = case.run_returns.unwrap_or(expected_status);
-    }
-    let relative = entry.strip_prefix(&case.dir).unwrap_or(entry);
     let cache = std::env::temp_dir().join(format!(
-        "prism_fixture_cache_{}_{}{}",
+        "prism_fixture_cache_{}_{}",
         std::process::id(),
         case.name.replace('/', "_"),
-        if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
-    let _ = relative;
     let run = || {
-        case_command(case, entry, &cache, returns, case.inject.as_deref())
+        case_command(case, entry, &cache, case.inject.as_deref())
             .output()
             .map_err(|error| format!("{}: cannot run prism: {}", case.name, error))
     };
@@ -826,32 +784,26 @@ fn check_run_in(case: &Case, entry: &Path, returns: bool) -> Result<(), String> 
         ));
     }
     for (file, actual) in [("stdout.snap", &stdout), ("stderr.snap", &stderr)] {
-        let plain = case.dir.join(file);
-        // With the error word on, a case whose output differs by design holds its own
-        // snapshot; blessing writes it only when the output differs from the plain one.
-        let path = match returns && !case.returns_only {
-            true => case.dir.join(file.replace(".snap", ".returns.snap")),
-            false => plain.clone(),
-        };
+        let path = case.dir.join(file);
+        if case
+            .dir
+            .join(file.replace(".snap", ".returns.snap"))
+            .exists()
+        {
+            problems.push(format!(
+                "{} is gone: errors are always raised",
+                file.replace(".snap", ".returns.snap")
+            ));
+        }
         if bless {
-            if returns && !case.returns_only {
-                let plain = fs::read_to_string(&plain).unwrap_or_default();
-                if plain == *actual {
-                    let _ = fs::remove_file(&path);
-                } else {
-                    fs::write(&path, actual).unwrap();
-                }
-            } else if actual.is_empty() {
+            if actual.is_empty() {
                 let _ = fs::remove_file(&path);
             } else {
                 fs::write(&path, actual).unwrap();
             }
             continue;
         }
-        let expected = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(_) => fs::read_to_string(&plain).unwrap_or_default(),
-        };
+        let expected = fs::read_to_string(&path).unwrap_or_default();
         if expected != *actual {
             problems.push(format!(
                 "stale {} (re-bless with PRISM_BLESS=1):\n--- expected\n{}--- actual\n{}",
@@ -864,8 +816,7 @@ fn check_run_in(case: &Case, entry: &Path, returns: bool) -> Result<(), String> 
     if problems.is_empty() {
         Ok(())
     } else {
-        let mode = if returns { " (error returns)" } else { "" };
-        Err(format!("{}{}: {}", case.name, mode, problems.join("\n")))
+        Err(format!("{}: {}", case.name, problems.join("\n")))
     }
 }
 
@@ -1048,12 +999,8 @@ fn needs_snapshot(case: &Case, snapshot: &Snapshot) -> bool {
     (snapshot.required_for)(spec, dir)
 }
 
-/// Compares each dump of `entry` with the case's snapshot, or writes it with `PRISM_BLESS`: in
-/// the mode of the error word the case's snapshots record, and not in the other.
+/// Compares each dump of `entry` with the case's snapshot, or writes it with `PRISM_BLESS`.
 fn check_snapshot(case: &Case, entry: &Path) -> Result<(), String> {
-    if case.returns_only != error_returns() {
-        return Ok(());
-    }
     for snapshot in SNAPSHOTS {
         check_one_snapshot(case, entry, snapshot)?;
     }
@@ -1711,13 +1658,6 @@ fn session_name(script: &Path) -> String {
 /// A session may be named after a scenario of the main spec or of an active change's delta (so
 /// a change's sessions can land before it is archived).
 fn run_session(script: &Path) -> Result<(), String> {
-    // Each session runs with the error word off and on, against the same snapshots, until the
-    // convention is unconditional (D19 of `error-returns`).
-    run_session_in(script, false)?;
-    run_session_in(script, true)
-}
-
-fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
     let examples = examples_root();
     let texts = spec_texts("example-apps");
     assert!(!texts.is_empty(), "no example-apps spec");
@@ -1740,10 +1680,9 @@ fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
         .lines()
         .any(|line| line.trim_start().starts_with("edit "));
     let cache = std::env::temp_dir().join(format!(
-        "prism_session_cache_{}_{}{}",
+        "prism_session_cache_{}_{}",
         std::process::id(),
         name,
-        if returns { "_returns" } else { "" }
     ));
     let _ = fs::remove_dir_all(&cache);
     let session = |inject: Option<String>| {
@@ -1768,16 +1707,14 @@ fn run_session_in(script: &Path, returns: bool) -> Result<(), String> {
             .arg(&entry)
             .current_dir(&examples)
             .env("PRISM_CACHE", &cache)
-            .env("PRISM_ERROR_RETURNS", if returns { "1" } else { "0" })
             .output()
             .expect("prism runs")
     };
     let output = session(None);
-    // With the error word on, a session also balances with an error injected at its first
-    // entry, its last and two between, or at every one up to 2,000 with `PRISM_INJECT=all`
-    // (D19 of `error-returns`).
+    // A session also balances with an error injected at its first entry, its last and two
+    // between, or at every one up to 2,000 with `PRISM_INJECT=all` (D19 of `error-returns`).
     let mut injected = Vec::new();
-    if returns && !watching {
+    if !watching {
         let counted = session(Some("count".to_string()));
         let count = String::from_utf8_lossy(&counted.stderr)
             .lines()

@@ -14,7 +14,7 @@
 //! as its capacity, so it never grows.
 
 use crate::allocation::{prism_rt_allocate, prism_rt_free, prism_rt_reallocate};
-use crate::panic::{panic_at, panic_without_location, text, PanicKind};
+use crate::panic::{panic_without_location, PanicKind};
 
 /// The runtime's view of a `List<T>`, laid out as generated code lays it out.
 #[repr(C)]
@@ -135,28 +135,24 @@ pub unsafe extern "C" fn prism_rt_list_grow(
 
 /// Opens a gap for one element at `index` of `list`, growing it when it is full and moving the
 /// elements from `index` on one place up, and returns the gap's address, which the caller
-/// fills: `insert(index, element)`. An index outside `0..=size` raises "list index <i> out of
-/// range for size <n>" at `file:line:column`, before the list changes.
+/// fills: `insert(index, element)`. The caller raises "list index <i> out of range for size
+/// <n>" for an index outside `0..=size` before it calls this, with the element still its own
+/// (D5 of `error-returns`); such an index here is an internal error.
 ///
 /// # Safety
 ///
 /// `list` must point at a list of elements of `element_size` bytes aligned to
-/// `element_alignment`, and `file` at `file_length` readable bytes.
+/// `element_alignment`.
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn prism_rt_list_open_gap(
     list: *mut PrismList,
     index: i64,
     element_size: usize,
     element_alignment: usize,
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
 ) -> *mut u8 {
     let size = (*list).size;
     let Some(position) = usize::try_from(index).ok().filter(|index| *index <= size) else {
-        prism_rt_list_index_out_of_range(index, size as i64, file, file_length, line, column)
+        panic_without_location(PanicKind::Unreachable, "")
     };
     if size == (*list).capacity {
         prism_rt_list_grow(list, element_size, element_alignment);
@@ -231,51 +227,6 @@ pub unsafe extern "C" fn prism_rt_list_free(
             element_alignment,
         );
     }
-}
-
-/// Raises "list index <i> out of range for size <n>" at `file:line:column`: an element access,
-/// `insert` or `removeAt` whose index is out of range (D8 of `collections`).
-///
-/// # Safety
-///
-/// `file` must point at `file_length` readable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_list_index_out_of_range(
-    index: i64,
-    size: i64,
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
-) -> ! {
-    panic_at(
-        PanicKind::ListIndexOutOfRange,
-        &format!("{} out of range for size {}", index, size),
-        &text(file, file_length),
-        line,
-        column,
-    )
-}
-
-/// Raises "removeLast() on an empty list" at `file:line:column`.
-///
-/// # Safety
-///
-/// `file` must point at `file_length` readable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_list_empty(
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
-) -> ! {
-    panic_at(
-        PanicKind::EmptyList,
-        "",
-        &text(file, file_length),
-        line,
-        column,
-    )
 }
 
 #[cfg(test)]
@@ -359,10 +310,9 @@ mod tests {
         start_tracking(true);
         unsafe {
             let mut list = list_of(&[1, 2, 3]);
-            let file = "main.prism";
-            let gap = prism_rt_list_open_gap(&mut list, 0, 8, 8, file.as_ptr(), file.len(), 1, 1);
+            let gap = prism_rt_list_open_gap(&mut list, 0, 8, 8);
             (gap as *mut i64).write(0);
-            let gap = prism_rt_list_open_gap(&mut list, 4, 8, 8, file.as_ptr(), file.len(), 1, 1);
+            let gap = prism_rt_list_open_gap(&mut list, 4, 8, 8);
             (gap as *mut i64).write(4);
             assert_eq!(values(&list), [0, 1, 2, 3, 4]);
             assert_eq!(list.capacity, 6);
@@ -388,8 +338,7 @@ mod tests {
                 (list.pointer as usize, list.capacity),
                 (1, ZERO_SIZED_CAPACITY)
             );
-            let file = "main.prism";
-            prism_rt_list_open_gap(&mut list, 0, 0, 1, file.as_ptr(), file.len(), 1, 1);
+            prism_rt_list_open_gap(&mut list, 0, 0, 1);
             prism_rt_list_reverse(&mut list, 0);
             assert_eq!(list.size, 1);
             prism_rt_list_free(&mut list, 0, 1);

@@ -12,11 +12,6 @@ use cranelift_codegen::ir::{self, InstBuilder, Value};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 
-/// Whether errors are raised (`PRISM_ERROR_RETURNS=1`, D16 of `error-unwinding`).
-pub(crate) fn enabled() -> bool {
-    prism_runtime::errors::enabled()
-}
-
 /// The runtime's fatal entry, which reports an error and ends the program.
 pub(crate) const FATAL: &str = "prism_rt_fatal";
 

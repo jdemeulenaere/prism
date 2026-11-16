@@ -15,7 +15,7 @@ fun main::Shape(_1: Long): Rc<Shape> @2:1
   local _4: Unit (temporary)
   bb0:
     storage_live _2 @2:12
-    _2 = call builtin object(Shape) -> bb1 @2:12
+    _2 = call builtin object(Shape, zeroed) -> bb1 @2:12
   bb1:
     storage_live _3 @2:12
     _3 = share _2 @2:12

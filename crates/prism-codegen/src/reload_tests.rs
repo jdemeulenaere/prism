@@ -33,13 +33,8 @@ fn the_cold_path_of_a_stack_check() {
             .unwrap_or_else(|| panic!("{} is not imported:\n{}", symbol, main))
     };
     let limit = named("prism_rt_stack_limit");
-    // With errors raised, one entry answers and raises (D24 of `error-unwinding`).
-    let raised = crate::errors::enabled();
-    let failed = named(if raised {
-        "prism_rt_stack_check_raise"
-    } else {
-        "prism_rt_stack_check_failed"
-    });
+    // One entry answers and raises (D24 of `error-unwinding`).
+    let failed = named("prism_rt_stack_check_raise");
     let blocks: Vec<&str> = main.split("\n\n").collect();
     let entry = blocks
         .iter()
@@ -54,26 +49,14 @@ fn the_cold_path_of_a_stack_check() {
     assert!(entry.contains("get_stack_pointer"), "{}", main);
     assert!(entry.contains("icmp ult"), "{}", main);
     assert!(entry.contains("brif"), "{}", main);
-    // The cold block asks the runtime and raises "stack overflow" only when it answers 1.
+    // The cold block asks the runtime, which raises the overflow itself; the cold block goes
+    // back to the body.
     let cold = blocks
         .iter()
         .find(|block| block.contains(&format!("call {}(", failed)))
         .unwrap_or_else(|| panic!("no block calls the runtime:\n{}", main));
     assert!(cold.lines().next().unwrap().ends_with("cold:"), "{}", cold);
-    if raised {
-        // The entry raises the overflow itself; the cold block goes back to the body.
-        assert!(cold.contains("jump"), "{}", cold);
-        return;
-    }
-    assert!(cold.contains("brif"), "{}", cold);
-    let panic = named("prism_rt_panic");
-    assert!(
-        blocks
-            .iter()
-            .any(|block| block.contains(" cold:") && block.contains(&format!("call {}(", panic))),
-        "{}",
-        main
-    );
+    assert!(cold.contains("jump"), "{}", cold);
 }
 
 /// code-generation: "Storage is imported by the unit": the accessor addresses the value's

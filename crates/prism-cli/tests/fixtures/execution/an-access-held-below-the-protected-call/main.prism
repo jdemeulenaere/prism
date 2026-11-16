@@ -1,6 +1,5 @@
 // expect: ok
 // run: 101
-// error-returns: only
 // events: events.txt
 import /prism/collections/list_of
 import /prism/compose/layout/column

@@ -14,9 +14,8 @@ use crate::errors::{
 };
 use crate::function_value::prism_rt_empty_environments_equal;
 use crate::list::{
-    prism_rt_list_close_gap, prism_rt_list_empty, prism_rt_list_free, prism_rt_list_grow,
-    prism_rt_list_index_out_of_range, prism_rt_list_open_gap, prism_rt_list_reverse,
-    prism_rt_list_with_capacity,
+    prism_rt_list_close_gap, prism_rt_list_free, prism_rt_list_grow, prism_rt_list_open_gap,
+    prism_rt_list_reverse, prism_rt_list_with_capacity,
 };
 use crate::object::{
     prism_rt_object_allocate, prism_rt_object_allocate_zeroed, prism_rt_object_release,
@@ -42,9 +41,9 @@ use crate::unwind::{
     prism_rt_protected_call, prism_rt_protected_call1, prism_rt_protected_call2, prism_rt_unwind,
 };
 use crate::word::{
-    prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed, prism_rt_class_is,
-    prism_rt_word_clone_at, prism_rt_word_default_text, prism_rt_word_descriptor,
-    prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
+    prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_word_clone_at,
+    prism_rt_word_default_text, prism_rt_word_descriptor, prism_rt_word_equals,
+    prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
     prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
     prism_rt_word_retain, prism_rt_word_to_string,
 };
@@ -244,7 +243,7 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
     RuntimeFunction {
         name: "prism_rt_list_open_gap",
         address: RuntimeAddress(prism_rt_list_open_gap as *const u8),
-        parameters: &[Pointer, I64, Pointer, Pointer, Pointer, Pointer, I32, I32],
+        parameters: &[Pointer, I64, Pointer, Pointer],
         result: Some(Pointer),
         never_returns: false,
         raises: false,
@@ -271,22 +270,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[Pointer, Pointer, Pointer],
         result: None,
         never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_index_out_of_range",
-        address: RuntimeAddress(prism_rt_list_index_out_of_range as *const u8),
-        parameters: &[I64, I64, Pointer, Pointer, I32, I32],
-        result: None,
-        never_returns: true,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_list_empty",
-        address: RuntimeAddress(prism_rt_list_empty as *const u8),
-        parameters: &[Pointer, Pointer, I32, I32],
-        result: None,
-        never_returns: true,
         raises: false,
     },
     RuntimeFunction {
@@ -833,14 +816,6 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         parameters: &[I64, I64, I32],
         result: Some(I8),
         never_returns: false,
-        raises: false,
-    },
-    RuntimeFunction {
-        name: "prism_rt_class_cast_failed",
-        address: RuntimeAddress(prism_rt_class_cast_failed as *const u8),
-        parameters: &[I64, Pointer, Pointer, Pointer, Pointer, Pointer, I32, I32],
-        result: None,
-        never_returns: true,
         raises: false,
     },
     RuntimeFunction {

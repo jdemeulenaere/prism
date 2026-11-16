@@ -170,8 +170,8 @@ pub(crate) fn take_interrupt() -> bool {
 /// [`OVERFLOW`] when the stack pointer is below the real limit, so that the function raises
 /// "stack overflow", and [`INJECT`] at the entry injection raises at (D19 of `error-returns`).
 ///
-/// With errors raised, an overflow lowers the limit while it propagates, and one below the
-/// lowered limit, which only cleanup can reach, is fatal (D17 of `error-returns`).
+/// An overflow in a body lowers the limit while it propagates, and one below the lowered limit,
+/// which only cleanup can reach, is fatal (D17 of `error-returns`).
 #[no_mangle]
 pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) -> u8 {
     if INJECTING.load(Ordering::SeqCst) {
@@ -194,7 +194,7 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
     if stack_pointer >= limit {
         return CONTINUE;
     }
-    if crate::errors::enabled() && glue == 0 {
+    if glue == 0 {
         if LOWERED.swap(true, Ordering::SeqCst) {
             // Below the lowered limit: an overflow in the cleanup of an overflow.
             crate::panic::panic_without_location(crate::PanicKind::StackOverflow, "");
@@ -206,7 +206,7 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
     OVERFLOW
 }
 
-/// The failing path of a body's stack check with errors raised (D24 of `error-unwinding`): what
+/// The failing path of a body's stack check (D24 of `error-unwinding`): what
 /// [`prism_rt_stack_check_failed`] answers, and on an overflow or the injected error, the error
 /// raised at the body's declaration, at `position` (the line above 32 bits of column) of the
 /// file of `file`, the unit's one location record of its file. Returns only when the body may
@@ -352,14 +352,10 @@ mod tests {
         clear_stack_limit();
     }
 
-    /// With errors raised, an overflow lowers the limit while it propagates, so that the
-    /// cleanup of the deepest frames runs, and the boundary that takes it restores the limit
-    /// (D17 of `error-returns`).
+    /// An overflow lowers the limit while it propagates, so that the cleanup of the deepest
+    /// frames runs, and the boundary that takes it restores the limit (D17 of `error-returns`).
     #[test]
     fn an_overflow_lowers_the_limit_until_a_boundary_takes_it() {
-        if !crate::errors::enabled() {
-            return;
-        }
         let _lock = crate::test_lock();
         set_stack_limit(0x1000_0000, 8 * 1024 * 1024);
         let real = STACK_LIMIT.load(Ordering::SeqCst);

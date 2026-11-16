@@ -507,12 +507,6 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
         );
         let has_entry = self.builder.ins().icmp_imm_s(IntCC::NotEqual, entry, 0);
         let unequal = self.builder.ins().iconst(types::I8, 0);
-        let signature = crate::representation::signature(
-            &[Type::Any, Type::Any.nullable()],
-            &Type::Bool,
-            self.context.call_conv,
-            pointer,
-        );
         self.if_both_present(has_entry, unequal, |comparison| {
             comparison.flush();
             crate::glue::retain_share(comparison.builder, left);
@@ -533,29 +527,19 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
                 prism_object::CLASS_TABLE_OFFSET as i32,
             );
             let code = comparison.builder.ins().load(pointer, flags, slot, 0);
-            // With errors raised, the override is called through the protected call, and an
-            // error escaping it ends the program, as for an `equals` operator (D10 of
-            // `error-unwinding`): `==` is no raise site, so nothing records the operands
-            // around it, and equality glue that runs it may have been called by the runtime.
-            if crate::errors::enabled() {
-                let (word, result) = crate::errors::protected_call(
-                    comparison.builder,
-                    comparison.context,
-                    code,
-                    &[left, right],
-                )?;
-                crate::errors::fatal_if_error(comparison.builder, comparison.context, word)?;
-                let equal = comparison.builder.ins().ireduce(types::I8, result);
-                comparison.join(equal);
-                return Ok(());
-            }
-            let signature = comparison.builder.import_signature(signature);
-            let call = comparison
-                .builder
-                .ins()
-                .call_indirect(signature, code, &[left, right]);
-            let results = comparison.builder.inst_results(call).to_vec();
-            comparison.join(results[0]);
+            // The override is called through the protected call, and an error escaping it ends
+            // the program, as for an `equals` operator (D10 of `error-unwinding`): `==` is no
+            // raise site, so nothing records the operands around it, and equality glue that
+            // runs it may have been called by the runtime.
+            let (word, result) = crate::errors::protected_call(
+                comparison.builder,
+                comparison.context,
+                code,
+                &[left, right],
+            )?;
+            crate::errors::fatal_if_error(comparison.builder, comparison.context, word)?;
+            let equal = comparison.builder.ins().ireduce(types::I8, result);
+            comparison.join(equal);
             Ok(())
         })
     }
@@ -597,33 +581,13 @@ impl<'r, 'b, 'm, M: Module> Comparison<'r, 'b, 'm, M> {
             .builder
             .ins()
             .load(pointer, MemFlagsData::trusted(), address, 0);
-        let borrowed = Type::Reference {
-            mutable: false,
-            inner: Box::new(ty.clone()),
-        };
-        // With errors raised, the operator is called through the protected call, and an error
-        // escaping it ends the program (D10 of `error-unwinding`, D15 of `error-returns`).
-        if crate::errors::enabled() {
-            let (word, result) =
-                crate::errors::protected_call(self.builder, self.context, target, &[left, right])?;
-            crate::errors::fatal_if_error(self.builder, self.context, word)?;
-            let equal = self.builder.ins().ireduce(ir::types::I8, result);
-            self.join(equal);
-            return Ok(());
-        }
-        let signature = crate::representation::signature(
-            &[borrowed.clone(), borrowed],
-            &Type::Bool,
-            self.context.call_conv,
-            pointer,
-        );
-        let signature = self.builder.import_signature(signature);
-        let call = self
-            .builder
-            .ins()
-            .call_indirect(signature, target, &[left, right]);
-        let results = self.builder.inst_results(call).to_vec();
-        self.join(results[0]);
+        // The operator is called through the protected call, and an error escaping it ends the
+        // program (D10 of `error-unwinding`, D15 of `error-returns`).
+        let (word, result) =
+            crate::errors::protected_call(self.builder, self.context, target, &[left, right])?;
+        crate::errors::fatal_if_error(self.builder, self.context, word)?;
+        let equal = self.builder.ins().ireduce(ir::types::I8, result);
+        self.join(equal);
         Ok(())
     }
 

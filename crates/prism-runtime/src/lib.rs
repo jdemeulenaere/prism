@@ -70,9 +70,9 @@ pub use functions::{
     runtime_function, RuntimeAddress, RuntimeFunction, RuntimeType, RUNTIME_FUNCTIONS,
 };
 pub use list::{
-    prism_rt_list_close_gap, prism_rt_list_empty, prism_rt_list_free, prism_rt_list_grow,
-    prism_rt_list_index_out_of_range, prism_rt_list_open_gap, prism_rt_list_reverse,
-    prism_rt_list_with_capacity, PrismList, FIRST_CAPACITY, ZERO_SIZED_CAPACITY,
+    prism_rt_list_close_gap, prism_rt_list_free, prism_rt_list_grow, prism_rt_list_open_gap,
+    prism_rt_list_reverse, prism_rt_list_with_capacity, PrismList, FIRST_CAPACITY,
+    ZERO_SIZED_CAPACITY,
 };
 pub use object::{
     object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
@@ -85,10 +85,10 @@ pub use output::{
     prism_rt_print_newline, set_line_hook, start, write_output, LineHook, OUTPUT_BUFFER_SIZE,
 };
 pub use panic::{
-    panic_at_caller, panic_at_location, panic_message, panic_without_location,
-    prism_rt_double_remainder, prism_rt_float_remainder, prism_rt_panic,
-    prism_rt_panic_without_location, prism_rt_unlinked_function, set_watch_mode, CallerLocation,
-    PanicKind, StopHandler, PANIC_EXIT_STATUS,
+    panic_at_location, panic_message, panic_without_location, prism_rt_double_remainder,
+    prism_rt_float_remainder, prism_rt_panic, prism_rt_panic_without_location,
+    prism_rt_unlinked_function, set_watch_mode, CallerLocation, PanicKind, StopHandler,
+    PANIC_EXIT_STATUS,
 };
 /// The uniform word's encoding: `prism-object`'s constants (D1 and D2 of `uniform-words`).
 pub use prism_object::word as word_layout;
@@ -113,11 +113,10 @@ pub use string::{
     TEMPLATE_TEXT,
 };
 pub use word::{
-    box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_cast_failed,
-    prism_rt_class_is, prism_rt_word_clone_at, prism_rt_word_default_text,
-    prism_rt_word_descriptor, prism_rt_word_equals, prism_rt_word_equals_at, prism_rt_word_hash,
-    prism_rt_word_identical, prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release,
-    prism_rt_word_release_at, prism_rt_word_retain, prism_rt_word_to_string, reset_box_counts,
-    DOUBLE_DESCRIPTOR, DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR, LONG_DESCRIPTOR_SYMBOL,
-    OTHER_BOXES,
+    box_counts, prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_word_clone_at,
+    prism_rt_word_default_text, prism_rt_word_descriptor, prism_rt_word_equals,
+    prism_rt_word_equals_at, prism_rt_word_hash, prism_rt_word_identical,
+    prism_rt_word_identity_hash, prism_rt_word_is, prism_rt_word_release, prism_rt_word_release_at,
+    prism_rt_word_retain, prism_rt_word_to_string, reset_box_counts, DOUBLE_DESCRIPTOR,
+    DOUBLE_DESCRIPTOR_SYMBOL, LONG_DESCRIPTOR, LONG_DESCRIPTOR_SYMBOL, OTHER_BOXES,
 };

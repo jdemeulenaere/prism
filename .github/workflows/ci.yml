@@ -56,11 +56,6 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      # The suite again with the error word on, until the convention is unconditional
-      # (D19 of `error-returns`).
-      - name: Test with error returns
-        run: PRISM_ERROR_RETURNS=1 cargo test --workspace
-
       # `cargo test` built target/debug/prism with its default features.
       - name: Examples
         run: bash .github/scripts/check-examples.sh target/debug/prism
@@ -101,11 +96,6 @@ jobs:
 
       - name: Test without the window crate
         run: cargo test --workspace --exclude prism-desktop --no-default-features
-
-      # The suite again with the error word on, until the convention is unconditional
-      # (D19 of `error-returns`).
-      - name: Test with error returns
-        run: PRISM_ERROR_RETURNS=1 cargo test --workspace --exclude prism-desktop --no-default-features
 
       - name: Examples
         run: bash .github/scripts/check-examples.sh target/debug/prism

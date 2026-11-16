@@ -1,2 +1,3 @@
 panic: field accessed while borrowed
-  at main.prism:18:22
+  at main.prism:17:22
+allocation check: internal error: field accesses still held at exit: 1

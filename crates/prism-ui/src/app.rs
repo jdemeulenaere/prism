@@ -611,9 +611,6 @@ impl App {
     /// Reports the error the last pass of the app's composition ended with, if any, and goes
     /// on (D13 of `error-returns`).
     fn report_pass_error() {
-        if !prism_runtime::errors::enabled() {
-            return;
-        }
         let (error, in_effect) = Composition::take_error_and_source();
         if error.is_error() {
             let boundary = match in_effect {

@@ -31,15 +31,6 @@ use prism_typed_tree::{
 };
 use std::collections::HashMap;
 
-/// Whether errors are raised (`PRISM_ERROR_RETURNS=1`), read once per process: until the switch
-/// goes, an object is zeroed for an error only with it on, so that nothing changes with it off
-/// (D13 and D16 of `error-unwinding`).
-pub(crate) fn errors_raised() -> bool {
-    static RAISED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *RAISED
-        .get_or_init(|| std::env::var_os("PRISM_ERROR_RETURNS").is_some_and(|value| value == "1"))
-}
-
 /// A stored property of the class, by the index of its field.
 pub(crate) struct StoredProperty {
     pub name: String,
@@ -579,7 +570,7 @@ impl<'a> Pass<'a> {
 
     /// A point that can raise: the object must be zeroed unless every property is written.
     fn raise_site(&mut self) {
-        if errors_raised() && self.state.reachable && !self.all_definite() {
+        if self.state.reachable && !self.all_definite() {
             self.result.zeroed = true;
         }
     }

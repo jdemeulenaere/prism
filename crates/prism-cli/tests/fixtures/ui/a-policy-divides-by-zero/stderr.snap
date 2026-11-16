@@ -1,2 +1,3 @@
 panic: division by zero
   at main.prism:14:20
+  uncaught in a measurement

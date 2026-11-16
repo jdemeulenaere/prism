@@ -21,9 +21,7 @@ use crate::error::BackendError;
 use crate::glue::{GlueKind, GlueTable};
 use crate::layout::{EnvironmentKind, LayoutTable, Shape};
 use crate::lower::BodyLowering;
-use crate::representation::{
-    body_signature, closure_signature, representation, signature, Representation,
-};
+use crate::representation::{body_signature, closure_signature, representation, Representation};
 use crate::supported::is_compiled;
 use crate::symbols::{
     accessor_symbol, descriptor_symbol, function_symbol, initializer_symbol, slot_symbol,
@@ -1317,13 +1315,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
         let symbol = accessor_symbol(path);
         let mut accessor_signature = ir::Signature::new(self.call_conv);
         accessor_signature.returns.push(AbiParam::new(self.pointer));
-        // With errors raised, the initializer is called through the protected call (D10 of
-        // `error-unwinding`).
-        let error_returns = crate::errors::enabled();
         let id = self.declare_function(&symbol, &accessor_signature)?;
         let mut function =
             Function::with_name_signature(UserFuncName::user(0, id.as_u32()), accessor_signature);
-        let initializer_signature = signature(&[], ty, self.call_conv, self.pointer);
         let value_representation = representation(ty, self.pointer);
         let drop_glue = self.glue(GlueKind::Drop, ty)?;
         let register = match drop_glue {
@@ -1388,12 +1382,7 @@ impl<'m, M: Module> UnitContext<'m, M> {
             let pushed = builder.inst_results(begin_call)[0];
             let slot_address = data_address(&mut builder, initializer, pointer);
             let target = builder.ins().load(pointer, flags, slot_address, 0);
-            let signature_ref = builder.import_signature(initializer_signature);
-            let arguments: &[ir::Value] = match value_representation {
-                Some(Representation::Memory) => &[storage_address],
-                _ => &[],
-            };
-            let results = if error_returns {
+            let results = {
                 // The initializer is called through the protected call, the shape a `try`
                 // takes (D10 and D22 of `error-unwinding`): when it raised, the program-code
                 // window ends, the value stays uninitialized, so that the next read runs the
@@ -1443,11 +1432,6 @@ impl<'m, M: Module> UnitContext<'m, M> {
                     }
                     _ => Vec::new(),
                 }
-            } else {
-                let call = builder
-                    .ins()
-                    .call_indirect(signature_ref, target, arguments);
-                builder.inst_results(call).to_vec()
             };
             if let (Some(Representation::Scalar(_)), Some(value)) =
                 (value_representation, results.first())

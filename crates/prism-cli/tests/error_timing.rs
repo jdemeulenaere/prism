@@ -1,10 +1,12 @@
 //! The error benchmark (D17 of `error-unwinding`): what raised errors cost a program that never
 //! raises, and what a raised error costs.
 //!
-//! - **Programs that never raise**: the wall time of `prism run` on naive `fib(40)`, a loop of
-//!   500 million small calls, a loop of 20 million iterations that allocate and call, and a loop
-//!   of 300 million calls of a function value, each the fastest of 16 runs interleaved with
-//!   errors fatal and raised (`PRISM_ERROR_RETURNS`), against targets of 2%, 2%, 6% and 2%.
+//! - **Programs that never raise**: the instructions of `prism run` on naive `fib(40)`, a loop
+//!   of 500 million small calls, a loop of 20 million iterations that allocate and call, and a
+//!   loop of 300 million calls of a function value, the fewest of 16 runs (`/usr/bin/time -l`),
+//!   against the figures [`PROGRAMS`] recorded with errors fatal, before they were raised
+//!   (D16 of `error-unwinding`): targets of 2%, 2%, 6% and 2%. The fastest time is printed
+//!   beside them. Where the system does not count a process's instructions, nothing is judged.
 //! - **The protected call**: the instructions of a call of a compiled function of one word
 //!   through the protected call's register form, over a direct call of it, from the thread's
 //!   counters over ten million calls. Target: 50.
@@ -27,20 +29,25 @@ use std::time::Instant;
 
 const RUNS: usize = 16;
 
-/// The programs whose run time the test after each call may change, with their output and
-/// their target growth.
-const PROGRAMS: [(&str, &str, &str, f64); 4] = [
+/// The programs whose run time raised errors may change, with their output, their target growth
+/// and the instructions of their `prism run` with errors fatal: the fewest of five runs of the
+/// release binary of `0ae4db99` with `PRISM_ERROR_RETURNS=0`, before the switch went (D16 of
+/// `error-unwinding`), on an Apple M-series machine (the figures count the compilation of the
+/// program too).
+const PROGRAMS: [(&str, &str, &str, f64, u64); 4] = [
     (
         "fib",
         "import /prism/core\nfun fib(n: Int): Int = if (n < 2) n else fib(n - 1) + fib(n - 2)\nfun main() { println(fib(40)) }\n",
         "102334155\n",
         0.02,
+        8_505_315_451,
     ),
     (
         "calls",
         "import /prism/core\nfun step(x: Int, i: Int): Int = if (i < x) x - i else x + i\nfun main() {\n    var x = 0\n    for (i in 0..<500000000) x = step(x, i)\n    println(x)\n}\n",
         "",
         0.02,
+        14_813_201_728,
     ),
     (
         "allocating-calls",
@@ -49,12 +56,14 @@ const PROGRAMS: [(&str, &str, &str, f64); 4] = [
         // A droppable value kept across calls is set and cleared each iteration: D17 and D19
         // of `error-unwinding` bound it at 6%.
         0.06,
+        6_504_816_124,
     ),
     (
         "function-values",
         "import /prism/core\nfun apply(f: &(Int) -> Int, n: Int): Int {\n    var x = 0\n    for (i in 0..<n) x = f(x)\n    return x\n}\nfun main() {\n    val base = 3\n    println(apply({ x -> if (x > 1000000) x - 999983 else x + base }, 300000000))\n}\n",
         "",
         0.02,
+        10_562_762_561,
     ),
 ];
 
@@ -65,12 +74,21 @@ fn directory() -> PathBuf {
     root
 }
 
-/// The wall time of one `prism run` of `file`, in milliseconds, with the error word `on`.
-fn run_once(root: &Path, file: &str, on: bool, expected: &str) -> f64 {
+/// The wall time of one `prism run` of `file`, in milliseconds, and the instructions the process
+/// ran, where `/usr/bin/time -l` counts them.
+fn run_once(root: &Path, file: &str, expected: &str) -> (f64, Option<u64>) {
+    let counted = Path::new("/usr/bin/time").exists() && cfg!(target_os = "macos");
+    let mut command = match counted {
+        true => {
+            let mut command = Command::new("/usr/bin/time");
+            command.arg("-l").arg(env!("CARGO_BIN_EXE_prism"));
+            command
+        }
+        false => Command::new(env!("CARGO_BIN_EXE_prism")),
+    };
     let start = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+    let output = command
         .env("PRISM_CACHE", "off")
-        .env("PRISM_ERROR_RETURNS", if on { "1" } else { "0" })
         .args(["run", file])
         .current_dir(root)
         .output()
@@ -85,10 +103,19 @@ fn run_once(root: &Path, file: &str, on: bool, expected: &str) -> f64 {
             file
         );
     }
-    elapsed
+    let instructions = String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_suffix("instructions retired")?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        });
+    (elapsed, instructions)
 }
 
-/// The raise rows run in a child with the error word on, which calls generated code itself.
+/// The raise rows run in a child, which calls generated code itself.
 const CHILD: &str = "PRISM_ERROR_TIMING_CHILD";
 
 /// The program whose `once` the boundary calls: `down` recurses `depth` frames, each holding a
@@ -191,32 +218,43 @@ fn error_timing() {
     let assert = std::env::var_os("PRISM_ASSERT_TIMING").is_some();
     let root = directory();
     let mut failures = Vec::new();
-    for (name, source, expected, target) in PROGRAMS {
+    for (name, source, expected, target, recorded) in PROGRAMS {
         let file = format!("{}.prism", name.replace('-', "_"));
         std::fs::write(root.join(&file), source).unwrap();
-        let (mut off, mut on) = (f64::MAX, f64::MAX);
+        let (mut fastest, mut fewest) = (f64::MAX, None::<u64>);
         for _ in 0..RUNS {
-            off = off.min(run_once(&root, &file, false, expected));
-            on = on.min(run_once(&root, &file, true, expected));
+            let (time, instructions) = run_once(&root, &file, expected);
+            fastest = fastest.min(time);
+            if let Some(instructions) = instructions {
+                fewest = Some(fewest.map_or(instructions, |fewest| fewest.min(instructions)));
+            }
         }
-        let growth = on / off - 1.0;
-        println!(
-            "{:<18} off {:>8.1} ms  on {:>8.1} ms  {:+6.2}%  (target {:+.0}%)",
-            name,
-            off,
-            on,
-            growth * 100.0,
-            target * 100.0
-        );
-        if growth > target {
-            failures.push(format!("{}: {:+.2}%", name, growth * 100.0));
+        match fewest {
+            Some(fewest) => {
+                let growth = fewest as f64 / recorded as f64 - 1.0;
+                println!(
+                    "{:<18} {:>8.1} ms  {:>14} instructions, {:+6.2}% of the recorded {} (target {:+.0}%)",
+                    name,
+                    fastest,
+                    fewest,
+                    growth * 100.0,
+                    recorded,
+                    target * 100.0
+                );
+                if growth > target {
+                    failures.push(format!("{}: {:+.2}%", name, growth * 100.0));
+                }
+            }
+            None => println!(
+                "{:<18} {:>8.1} ms  (no instruction count: not judged)",
+                name, fastest
+            ),
         }
     }
     std::fs::write(root.join("raising.prism"), RAISING).unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "error_timing", "--ignored", "--nocapture"])
         .env(CHILD, &root)
-        .env("PRISM_ERROR_RETURNS", "1")
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout).to_string();

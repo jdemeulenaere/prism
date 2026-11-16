@@ -132,7 +132,7 @@ On a release build, a timing benchmark (`error_timing`) MUST report, against fig
 
 #### Scenario: Running the error benchmark
 - **WHEN** `cargo test --release -p prism-cli --test error_timing -- --ignored --nocapture` runs on a developer machine
-- **THEN** it prints each figure as the fastest of 16 interleaved runs beside its target, the protected call's in instructions, and fails on a figure only when `PRISM_ASSERT_TIMING=1` is set
+- **THEN** it prints each program's instructions, the fewest of 16 runs, beside the figure recorded with errors fatal and its target, with its fastest time; the protected call's cost in instructions; the raise's figures as the fastest of 16 rounds; and fails on a figure only when `PRISM_ASSERT_TIMING=1` is set
 
 ## RENAMED Requirements
 

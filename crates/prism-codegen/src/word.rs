@@ -62,8 +62,8 @@ pub(crate) const EQUALS: &str = "prism_rt_word_equals";
 pub(crate) const EQUALS_AT: &str = "prism_rt_word_equals_at";
 /// The out-of-line test of a word for an object of a descriptor.
 pub(crate) const IS: &str = "prism_rt_word_is";
-/// The error of a failed cast.
-pub(crate) const CLASS_CAST_FAILED: &str = "prism_rt_class_cast_failed";
+/// The raise of a failed cast.
+pub(crate) const RAISE_CLASS_CAST: &str = "prism_rt_raise_class_cast";
 
 /// The runtime function that is the glue of `kind` for the types `Any` and `Any?` (D10 and D11):
 /// no unit generates drop, clone or equality glue for a word. Trace glue is generated, and a
@@ -331,7 +331,7 @@ mod tests {
             EQUALS,
             EQUALS_AT,
             IS,
-            CLASS_CAST_FAILED,
+            RAISE_CLASS_CAST,
         ] {
             assert!(crate::externals::entry_point(name).is_some(), "{}", name);
         }

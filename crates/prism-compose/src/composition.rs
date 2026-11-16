@@ -256,11 +256,8 @@ fn run_pass(composition: Handle) -> ComposeResult<bool> {
         let Some((function, composable)) = with_state(|state| open_scope(state, index)) else {
             continue;
         };
-        // What `abort_scope` restores, read only when a pass can raise.
-        let windows = match prism_runtime::errors::enabled() {
-            true => with_state(|state| (state.creation_windows, state.remember_windows.len())),
-            false => (0, 0),
-        };
+        // What `abort_scope` restores if the scope raises.
+        let windows = with_state(|state| (state.creation_windows, state.remember_windows.len()));
         // SAFETY: the runtime keeps the function value alive until the end of the pass at
         // least, since a replaced one is released only then.
         error = unsafe {

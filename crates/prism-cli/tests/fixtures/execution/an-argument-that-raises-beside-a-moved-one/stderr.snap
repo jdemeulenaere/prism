@@ -1,2 +1,2 @@
 panic: list index 3 out of range for size 1
-  at main.prism:13:21
+  at main.prism:12:21

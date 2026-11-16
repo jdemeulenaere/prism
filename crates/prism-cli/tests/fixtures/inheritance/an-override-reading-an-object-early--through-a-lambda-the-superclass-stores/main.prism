@@ -1,6 +1,5 @@
 // expect: ok
-// run: 101
-// run-returns: 102
+// run: 102
 import /prism/core
 
 class Pet(val id: Int)

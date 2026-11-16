@@ -1,6 +1,5 @@
 // expect: ok
 // run: 101
-// error-returns: only
 // watch: edits
 import /prism/core
 

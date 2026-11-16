@@ -1,7 +1,6 @@
 // expect: ok
-// run: 101
-// run-returns: 102
-// With errors raised the run is checked, and `main` holds the access `build` hands over with
+// run: 102
+// The run is checked after the error, and `main` holds the access `build` hands over with
 // the composition without having bracketed the call, so it is still held at exit: a defect
 // of the field guard that a normal return shows too, left to the memory model's migration.
 import /prism/collections/list_of

@@ -12,7 +12,7 @@ use super::convert::{change_case, repeat, replace, replace_unit, to_double, to_i
 use super::index::substring;
 use super::object::StringView;
 use crate::errors::ErrorWord;
-use crate::panic::{panic_at_caller, CallerLocation, PanicKind};
+use crate::panic::{CallerLocation, PanicKind};
 use crate::unwind::raise_on_error;
 
 /// The string the place `text` holds.
@@ -22,24 +22,6 @@ use crate::unwind::raise_on_error;
 /// `text` must hold a reference to a live string, which outlives the view.
 unsafe fn held<'a>(text: *const *const u8) -> StringView<'a> {
     StringView::of(*text)
-}
-
-/// The error `kind` with `detail`, at `location`: made by `raised` with errors raised, and
-/// fatal otherwise.
-///
-/// # Safety
-///
-/// `location` must point at a caller location record of generated code.
-unsafe fn fail<T>(
-    kind: PanicKind,
-    detail: impl FnOnce() -> String,
-    raised: impl FnOnce() -> ErrorWord,
-    location: *const CallerLocation,
-) -> Result<T, ErrorWord> {
-    if crate::errors::enabled() {
-        return Err(raised());
-    }
-    panic_at_caller(kind, &detail(), location)
 }
 
 /// `text.substring(start, end)`: the units from `start` to `end`, or the error `string range
@@ -67,12 +49,12 @@ unsafe fn string_substring(
 ) -> Result<*mut u8, ErrorWord> {
     let length = view.length();
     if start < 0 || end < start || end as usize > length {
-        return fail(
-            PanicKind::StringRangeOutOfRange,
-            || format!("{}..{} out of range for length {}", start, end, length),
-            || crate::errors::raise_string_range(start, end, length as i32, location),
+        return Err(crate::errors::raise_string_range(
+            start,
+            end,
+            length as i32,
             location,
-        );
+        ));
     }
     Ok(substring(view, start as usize, end as usize))
 }
@@ -233,12 +215,11 @@ unsafe fn string_repeat(
     location: *const CallerLocation,
 ) -> Result<*mut u8, ErrorWord> {
     if n < 0 {
-        return fail(
-            PanicKind::IllegalArgument,
-            || negative_count_text(i64::from(n), NegativeCount::Repeat),
-            || crate::errors::raise_negative_count(n, NegativeCount::Repeat as u64, location),
+        return Err(crate::errors::raise_negative_count(
+            n,
+            NegativeCount::Repeat as u64,
             location,
-        );
+        ));
     }
     Ok(repeat(view, n as usize))
 }
@@ -289,15 +270,10 @@ pub unsafe extern "C" fn prism_rt_number_format(
     location: *const CallerLocation,
 ) -> ! {
     let view = held(text);
-    match fail::<()>(
-        PanicKind::NumberFormat,
-        || view.to_text().into_owned(),
-        || crate::errors::raise_number_format(view.reference(), location),
+    crate::unwind::raise(crate::errors::raise_number_format(
+        view.reference(),
         location,
-    ) {
-        Err(word) => crate::unwind::raise(word),
-        Ok(()) => unreachable!("a failure"),
-    }
+    ))
 }
 
 /// What a count less than zero was for, which its error's text names.
@@ -339,15 +315,11 @@ pub unsafe extern "C" fn prism_rt_string_negative_count(
     } else {
         NegativeCount::Requested
     };
-    match fail::<()>(
-        PanicKind::IllegalArgument,
-        || negative_count_text(i64::from(n), what),
-        || crate::errors::raise_negative_count(n, what as u64, location),
+    crate::unwind::raise(crate::errors::raise_negative_count(
+        n,
+        what as u64,
         location,
-    ) {
-        Err(word) => crate::unwind::raise(word),
-        Ok(()) => unreachable!("a failure"),
-    }
+    ))
 }
 
 /// The error `Char sequence is empty.` of `first()` and `last()` on an empty string; never
@@ -359,15 +331,11 @@ pub unsafe extern "C" fn prism_rt_string_negative_count(
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_string_empty(location: *const CallerLocation) -> ! {
     const TEXT: &str = "Char sequence is empty.";
-    match fail::<()>(
+    crate::unwind::raise(crate::errors::error(
         PanicKind::NoSuchElement,
-        || TEXT.to_string(),
-        || crate::errors::error(PanicKind::NoSuchElement, TEXT, location),
+        TEXT,
         location,
-    ) {
-        Err(word) => crate::unwind::raise(word),
-        Ok(()) => unreachable!("a failure"),
-    }
+    ))
 }
 
 #[cfg(test)]

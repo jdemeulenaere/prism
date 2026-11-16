@@ -5,7 +5,7 @@
 //!   instructions for an immediate kind, one runtime call for a 64-bit number, nothing for a
 //!   share. A nullable with a tag byte gives 0 on the path where its tag is 0.
 //! - An **unbox** ([`BodyLowering::lower_unbox`], D7) tests the word and reads the value out
-//!   of it. A test that fails calls `prism_rt_class_cast_failed` from a cold block of its own
+//!   of it. A test that fails calls `prism_rt_raise_class_cast` from a cold block of its own
 //!   (`as`), or gives `null`, after releasing the word when the cast consumed it (`as?`).
 //! - A **type test** ([`BodyLowering::lower_is_type`], D8) is the same test, as a `Bool`.
 //!
@@ -422,9 +422,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(())
     }
 
-    /// Calls `prism_rt_class_cast_failed` for `word`, which holds no object of the type named
-    /// `name` that an interface call needed (D9 of `interfaces-and-inheritance`), at `span`, and
-    /// ends the block.
+    /// Raises the error of a failed cast of `word`, which holds no object of the type named
+    /// `name` that an interface call needed (D9 of `interfaces-and-inheritance`), at `span`,
+    /// and ends the block.
     pub(super) fn class_cast_failed_named(
         &mut self,
         word: Value,
@@ -433,30 +433,11 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     ) -> Result<(), BackendError> {
         let pointer = self.pointer();
         let descriptor = self.builder.ins().iconst(pointer, 0);
-        let name_data = self.context.text(name)?;
-        let name_address = self.data(name_data);
-        let name_length = self.builder.ins().iconst(pointer, name.len() as i64);
-        let [file, file_length, line, column] = self.location_values(span)?;
-        let function = self.runtime_function(word::CLASS_CAST_FAILED)?;
-        self.builder.ins().call(
-            function,
-            &[
-                word,
-                descriptor,
-                name_address,
-                name_length,
-                file,
-                file_length,
-                line,
-                column,
-            ],
-        );
-        self.builder.ins().trap(UNREACHABLE);
-        Ok(())
+        self.raise_class_cast(word, descriptor, name, span)
     }
 
-    /// Calls `prism_rt_class_cast_failed` for `word`, cast to the type `ty` and tested for its
-    /// payload type `target`, at `span`, and ends the block: the call never returns.
+    /// Raises the error of a failed cast of `word` to the type `ty`, tested for its payload type
+    /// `target`, at `span`, and ends the block.
     fn class_cast_failed(
         &mut self,
         word: Value,
@@ -464,7 +445,6 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         ty: &Type,
         span: Span,
     ) -> Result<(), BackendError> {
-        let pointer = self.pointer();
         let descriptor = self.tested_descriptor(target)?;
         // The cast's type as written, its nominal names qualified: a class by its name, not
         // as the share of its contents it is from MIR on (D2 of `classes`).
@@ -480,34 +460,28 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             },
             _ => ty.qualified(),
         };
-        let name_data = self.context.text(&name)?;
+        self.raise_class_cast(word, descriptor, &name, span)
+    }
+
+    /// Calls `prism_rt_raise_class_cast` for `word`, tested against `descriptor` (0 for none),
+    /// with the cast's type `name`, at `span`: the entry makes the error and unwinds (D9 of
+    /// `error-unwinding`), so the block ends.
+    fn raise_class_cast(
+        &mut self,
+        word: Value,
+        descriptor: Value,
+        name: &str,
+        span: Span,
+    ) -> Result<(), BackendError> {
+        let pointer = self.pointer();
+        let name_data = self.context.text(name)?;
         let name_address = self.data(name_data);
         let name_length = self.builder.ins().iconst(pointer, name.len() as i64);
-        // Raised: the entry makes the error and unwinds (D9 of `error-unwinding`).
-        if self.error_returns {
-            let record = self.location_record(span)?;
-            self.call_runtime(
-                "prism_rt_raise_class_cast",
-                &[word, descriptor, name_address, name_length, record],
-            )?;
-            self.builder.ins().trap(UNREACHABLE);
-            return Ok(());
-        }
-        let [file, file_length, line, column] = self.location_values(span)?;
-        let function = self.runtime_function(word::CLASS_CAST_FAILED)?;
-        self.builder.ins().call(
-            function,
-            &[
-                word,
-                descriptor,
-                name_address,
-                name_length,
-                file,
-                file_length,
-                line,
-                column,
-            ],
-        );
+        let record = self.location_record(span)?;
+        self.call_runtime(
+            crate::word::RAISE_CLASS_CAST,
+            &[word, descriptor, name_address, name_length, record],
+        )?;
         self.builder.ins().trap(UNREACHABLE);
         Ok(())
     }

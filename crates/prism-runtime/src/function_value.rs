@@ -12,10 +12,8 @@
 //! a keepable closure whose environment is allocated, or null. Closure code takes
 //! `(result?, environment, parameters...)` with the host's C calling convention.
 //!
-//! With errors raised, every call is a protected call ([`crate::unwind`], D7 of
-//! `error-unwinding`): an error the code raised unwinds to it, and the call gives it as an
-//! [`ErrorWord`]; otherwise the code is called directly and every call gives
-//! [`ErrorWord::NONE`], an error having ended the program.
+//! Every call is a protected call ([`crate::unwind`], D7 of `error-unwinding`): an error the
+//! code raised unwinds to it, and the call gives it as an [`ErrorWord`].
 //!
 //! Calls load the code from the slot each time, so a slot repointed by a hot reload is followed
 //! by every value built before it. Nothing here keeps a code address.
@@ -98,12 +96,7 @@ impl FunctionValue {
     /// The value must be a live function value of type `(Int) -> Unit`.
     pub unsafe fn call_with_word(&self, word: u64) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            return crate::unwind::protected_call2(code, self.environment as u64, word).0;
-        }
-        let code: unsafe extern "C" fn(*mut u8, u64) = std::mem::transmute(code);
-        code(self.environment, word);
-        ErrorWord::NONE
+        crate::unwind::protected_call2(code, self.environment as u64, word).0
     }
 
     /// Calls the value as a composable `compose () -> Unit` function, with the composer word
@@ -116,13 +109,8 @@ impl FunctionValue {
     /// The value must be a live function value of type `compose () -> Unit`.
     pub unsafe fn call_composable(&self, composer: u64, changed: u64) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            let mut arguments = [self.environment as u64, composer, changed, 0, 0, 0, 0, 0];
-            return crate::unwind::protected_call(code, &mut arguments);
-        }
-        let code: unsafe extern "C" fn(*mut u8, u64, u64) = std::mem::transmute(code);
-        code(self.environment, composer, changed);
-        ErrorWord::NONE
+        let mut arguments = [self.environment as u64, composer, changed, 0, 0, 0, 0, 0];
+        crate::unwind::protected_call(code, &mut arguments)
     }
 
     /// Calls the value as a `() -> Unit` function.
@@ -132,12 +120,7 @@ impl FunctionValue {
     /// The value must be a live function value of type `() -> Unit`.
     pub unsafe fn call(&self) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            return crate::unwind::protected_call1(code, self.environment as u64).0;
-        }
-        let code: unsafe extern "C" fn(*mut u8) = std::mem::transmute(code);
-        code(self.environment);
-        ErrorWord::NONE
+        crate::unwind::protected_call1(code, self.environment as u64).0
     }
 
     /// Calls the value as a `(Bool) -> Unit` function with `value`, passed as one byte, 0 or 1,
@@ -148,13 +131,7 @@ impl FunctionValue {
     /// The value must be a live function value of type `(Bool) -> Unit`.
     pub unsafe fn call_with_bool(&self, value: bool) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            return crate::unwind::protected_call2(code, self.environment as u64, u64::from(value))
-                .0;
-        }
-        let code: unsafe extern "C" fn(*mut u8, u8) = std::mem::transmute(code);
-        code(self.environment, value as u8);
-        ErrorWord::NONE
+        crate::unwind::protected_call2(code, self.environment as u64, u64::from(value)).0
     }
 
     /// Calls the value as a `(String) -> Unit` function with `value`, whose reference the
@@ -166,13 +143,7 @@ impl FunctionValue {
     pub unsafe fn call_with_string(&self, value: SharedString) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
         let reference = value.into_owned();
-        if crate::errors::enabled() {
-            return crate::unwind::protected_call2(code, self.environment as u64, reference as u64)
-                .0;
-        }
-        let code: unsafe extern "C" fn(*mut u8, *mut u8) = std::mem::transmute(code);
-        code(self.environment, reference);
-        ErrorWord::NONE
+        crate::unwind::protected_call2(code, self.environment as u64, reference as u64).0
     }
 
     /// Calls the value as a function of three parameters held in memory whose result is held
@@ -194,23 +165,17 @@ impl FunctionValue {
         third: *const u8,
     ) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            let mut arguments = [
-                result as u64,
-                self.environment as u64,
-                first as u64,
-                second as u64,
-                third as u64,
-                0,
-                0,
-                0,
-            ];
-            return crate::unwind::protected_call(code, &mut arguments);
-        }
-        let code: unsafe extern "C" fn(*mut u8, *mut u8, *const u8, *const u8, *const u8) =
-            std::mem::transmute(code);
-        code(result, self.environment, first, second, third);
-        ErrorWord::NONE
+        let mut arguments = [
+            result as u64,
+            self.environment as u64,
+            first as u64,
+            second as u64,
+            third as u64,
+            0,
+            0,
+            0,
+        ];
+        crate::unwind::protected_call(code, &mut arguments)
     }
 
     /// [`FunctionValue::call_with_addresses`] with four parameters, as the element measurer
@@ -229,29 +194,17 @@ impl FunctionValue {
         fourth: *const u8,
     ) -> ErrorWord {
         let code = (*(*self.descriptor).slot).load(Ordering::Acquire);
-        if crate::errors::enabled() {
-            let mut arguments = [
-                result as u64,
-                self.environment as u64,
-                first as u64,
-                second as u64,
-                third as u64,
-                fourth as u64,
-                0,
-                0,
-            ];
-            return crate::unwind::protected_call(code, &mut arguments);
-        }
-        let code: unsafe extern "C" fn(
-            *mut u8,
-            *mut u8,
-            *const u8,
-            *const u8,
-            *const u8,
-            *const u8,
-        ) = std::mem::transmute(code);
-        code(result, self.environment, first, second, third, fourth);
-        ErrorWord::NONE
+        let mut arguments = [
+            result as u64,
+            self.environment as u64,
+            first as u64,
+            second as u64,
+            third as u64,
+            fourth as u64,
+            0,
+            0,
+        ];
+        crate::unwind::protected_call(code, &mut arguments)
     }
 
     /// Calls the value as a `() -> Unit` function: [`FunctionValue::call`].

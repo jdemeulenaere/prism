@@ -18,15 +18,14 @@
 //!   through the registry's descriptor ([`crate::type_registry`]) for an immediate of an
 //!   assigned id.
 //! - **Type tests** that generated code cannot decide by comparing two addresses
-//!   ([`prism_rt_word_is`]), and the error of a failed cast
-//!   ([`prism_rt_class_cast_failed`]).
+//!   ([`prism_rt_word_is`]); the error of a failed cast is raised by
+//!   [`crate::errors::prism_rt_raise_class_cast`].
 //! - **Box counts** (D16): while allocations are instrumented, how many boxes of each
 //!   descriptor the calling thread made ([`box_counts`]).
 //!
 //! No function here trusts a word: each tests for 0 and for bit 0 before it reads a header.
 
 use crate::object;
-use crate::panic::{panic_at, text, PanicKind};
 use crate::type_registry;
 use prism_object::word::{
     id_of, is_narrow, is_reference, payload, tag, tag_of, BOOLEAN, BYTE, CHAR, FIRST_ASSIGNED_ID,
@@ -737,57 +736,6 @@ pub(crate) unsafe fn held_name(word: u64) -> String {
     }
 }
 
-/// The detail of the error of a cast of `word` to the type named `target`, which was tested
-/// against `descriptor` (null for a type tested without one): `<found> cannot be cast to
-/// <type>`. An object whose descriptor has the name of the one tested for, and did not match
-/// it, is of another definition of the type: one a hot reload replaced.
-unsafe fn class_cast_detail(word: u64, descriptor: *const TypeDescriptor, target: &str) -> String {
-    let mut found = held_name(word);
-    if is_reference(word) && !descriptor.is_null() {
-        let held = &*(*ObjectHeader::of(word as *mut u8)).descriptor;
-        let tested = &*descriptor;
-        // A box is no definition of the type it has the name of (`Int` against `Rc<Int>`).
-        if held.flags & BOX_FLAG == 0
-            && tested.flags & BOX_FLAG == 0
-            && held.name() == tested.name()
-        {
-            found.push_str(" of another definition");
-        }
-    }
-    format!("{} cannot be cast to {}", found, target)
-}
-
-/// Ends the program with the error of a failed cast (D7): `class cast: <found> cannot be cast
-/// to <type>`, at `file:line:column`, the cast's location. `word` is the word that was cast,
-/// `descriptor` the descriptor it was tested against or null, and `name` the cast's type as
-/// written. Called by generated code from a cold block.
-///
-/// # Safety
-///
-/// `word` must be a word whose reference, if it is one, is to a live object; `descriptor` must
-/// point at a type descriptor or be null; `name` and `file` must point at `name_length` and
-/// `file_length` readable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn prism_rt_class_cast_failed(
-    word: u64,
-    descriptor: *const TypeDescriptor,
-    name: *const u8,
-    name_length: usize,
-    file: *const u8,
-    file_length: usize,
-    line: u32,
-    column: u32,
-) -> ! {
-    let detail = class_cast_detail(word, descriptor, &text(name, name_length));
-    panic_at(
-        PanicKind::ClassCast,
-        &detail,
-        &text(file, file_length),
-        line,
-        column,
-    )
-}
-
 // Box counts (D16).
 
 /// How many box descriptors a thread counts apart; the boxes of any other go to one row.
@@ -901,6 +849,33 @@ mod tests {
         }
         assert_eq!(hash_of_boolean(true), 1231);
         assert_eq!(hash_of_boolean(false), 1237);
+    }
+
+    /// The detail of the error of a cast of `word` to the type named `target`, tested against
+    /// `descriptor`, as its report gives it.
+    ///
+    /// # Safety
+    ///
+    /// As for [`crate::errors::prism_rt_raise_class_cast`].
+    unsafe fn class_cast_detail(
+        word: u64,
+        descriptor: *const TypeDescriptor,
+        target: &'static str,
+    ) -> String {
+        let error = crate::errors::class_cast_error(
+            word,
+            descriptor,
+            target.as_ptr(),
+            target.len(),
+            std::ptr::null(),
+        );
+        let report = crate::errors::report_text(error);
+        crate::object::prism_rt_object_release(error.0 as *mut u8);
+        report
+            .strip_prefix("panic: class cast: ")
+            .and_then(|detail| detail.strip_suffix('\n'))
+            .expect("a class cast's report")
+            .to_string()
     }
 
     /// The detail of the cast error (D7), for each kind of word.

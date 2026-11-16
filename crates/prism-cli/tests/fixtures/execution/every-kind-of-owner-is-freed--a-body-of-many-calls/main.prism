@@ -1,11 +1,10 @@
 // expect: ok
 // run: 101
-// error-returns: only
 import /prism/core
 
-// A body of more than 256 calls that can raise passes their error words to its error blocks
-// through a frame slot (D10 of `error-returns`): the error of the 200th call still frees the
-// strings made before it, and the run passes the allocation check.
+// A body of more than 256 calls that can raise holds a record for each string it made: the
+// error of the 200th call still frees the strings made before it, and the run passes the
+// allocation check (D3 of `error-unwinding`).
 fun make(i: Int, d: Int): String = (i / d).toString()
 fun f(d: Int) {
     val s0 = make(0, 1)

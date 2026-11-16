@@ -1787,9 +1787,6 @@ impl TypeChecker {
             ),
             _ => DeclarationPath::new(self.module_path.clone(), &class.qualified_name),
         };
-        if body == ConstructorBody::Initializer {
-            self.initializer_zeroed = true;
-        }
         let previous = self.start_body(path.clone());
         let errors_before = self.errors.len();
         let previous_in_function = std::mem::replace(&mut self.in_function, true);
@@ -1864,12 +1861,9 @@ impl TypeChecker {
             // The allocating constructor of an open class calls its initializer, whose entry
             // can raise before any property is written: the object is zeroed, so that the error
             // releases nothing it holds (D13 of `error-unwinding`).
-            let zeroed = body == ConstructorBody::Whole
-                || self.initializer_zeroed
-                || crate::class_initialization::errors_raised();
             let allocation = self.add(
                 ExpressionKind::Call(Call {
-                    callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed }),
+                    callee: Callee::Builtin(BuiltinFunction::ObjectAllocate { zeroed: true }),
                     arguments: Vec::new(),
                     parameters: Vec::new(),
                     parameter_kinds: Vec::new(),
@@ -2120,9 +2114,6 @@ impl TypeChecker {
                     .is_some_and(|info| info.superclass.is_some())
                 {
                     found.zeroed = true;
-                }
-                if body == ConstructorBody::Initializer {
-                    self.initializer_zeroed = found.zeroed;
                 }
                 found.apply(self.builder.body_mut(), this);
                 self.errors.extend(found.errors);
