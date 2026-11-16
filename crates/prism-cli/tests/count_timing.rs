@@ -31,6 +31,11 @@ fn instructions(root: &Path, program: &str, mode: &str, expected: u64) -> u64 {
                 .env("PRISM_CACHE", "off")
                 .env("PRISM_INSTRUCTION_STATS", "1")
                 .env("PRISM_COUNTS", mode)
+                // The naive mode's library compiled naive too, not the precompiled one.
+                .env(
+                    "PRISM_COUNTS_LIBRARY",
+                    if mode == "naive" { "1" } else { "" },
+                )
                 .args(["run", "--timings", program])
                 .current_dir(root)
                 .output()

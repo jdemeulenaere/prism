@@ -198,6 +198,11 @@ pub(crate) struct BodyLowering<'a, 'm, M: Module> {
     /// environment is built in this frame and copied only when it is kept (D10 of
     /// `composable-arguments-outlive`).
     framed: HashSet<LocalId>,
+    /// The body's lent locals, by local index, as the count pass decided them
+    /// (`prism_mir::counts::lent_locals`, D2 of `count-optimizer`): a share into one is an
+    /// uncounted copy and a drop of one does nothing, which is what the counted MIR the pass
+    /// would write says, without the copy of the body that writing it costs.
+    lent: Vec<bool>,
     /// The MIR blocks no path from `bb0` reaches: never lowered.
     unreached: Vec<bool>,
     /// The cold blocks of inline checks that raise, filled once the body is lowered so that
@@ -252,6 +257,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     pub fn lower(
         context: &'a mut UnitContext<'m, M>,
         body: &'a Body,
+        lent: Vec<bool>,
+        continued: Vec<bool>,
         function: &'a mut Function,
         builder_context: &'a mut FunctionBuilderContext,
     ) -> Result<(), BackendError> {
@@ -261,7 +268,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             body,
             builder,
             blocks: Vec::new(),
-            continued: continued_blocks(body),
+            continued,
             continuation: None,
             locals: Vec::new(),
             values: vec![None; body.locals.len()],
@@ -279,6 +286,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             failure_words: None,
             replaced: HashMap::new(),
             framed: HashSet::new(),
+            lent,
             unreached: unreached_blocks(body),
             deferred_raises: Vec::new(),
             records: Vec::new(),
@@ -608,6 +616,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         for statement in &block.statements[skipped..] {
             self.span = statement.span;
             match &statement.kind {
+                // A share into a lent local is an uncounted copy (D2 of `count-optimizer`).
+                StatementKind::Assign(place, rvalue)
+                    if matches!(**rvalue, Rvalue::Share(_))
+                        && place.as_local().is_some_and(|local| self.is_lent(local)) =>
+                {
+                    let Rvalue::Share(shared) = &**rvalue else {
+                        unreachable!("matched above")
+                    };
+                    let copy = Rvalue::Use(Operand::Copy(shared.clone(), statement.span));
+                    self.assign_recorded(place, &copy, statement.span)?
+                }
                 StatementKind::Assign(place, rvalue) => {
                     self.assign_recorded(place, rvalue, statement.span)?
                 }
@@ -845,6 +864,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
     /// a raise site, unless the composition keeps it in place (a framed closure) or it is a
     /// capture; an access record in a body with a raise site. The table lists them by
     /// descending scope rank, the order a `return` drops them (D5).
+    /// Whether `local` is lent: by the count pass's decision, or by the body's own set when it
+    /// was counted already (a file of counted MIR).
+    fn is_lent(&self, local: LocalId) -> bool {
+        self.lent.get(local.0 as usize).copied().unwrap_or(false) || self.body.is_lent(local)
+    }
+
     fn plan_shadow(&mut self) -> Result<(), BackendError> {
         let file = self.context.file;
         let external_raises = |path: &DeclarationPath| {
@@ -879,7 +904,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             }
             // A lent local holds no count to release (D7 of `count-optimizer`).
             let wanted = match declaration.kind {
-                _ if self.body.is_lent(local) => false,
+                _ if self.is_lent(local) => false,
                 LocalKind::Argument => true,
                 LocalKind::Return | LocalKind::User | LocalKind::Temporary => {
                     crossing[local.0 as usize]
@@ -1695,6 +1720,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         builtin: BuiltinFunction,
         arguments: &[Operand],
         result_type: &Type,
+        lent: bool,
         span: Span,
     ) -> Result<Option<Value>, BackendError> {
         let argument = |index: usize| {
@@ -1721,7 +1747,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             self.operand_type(argument(0)?),
             Some(Type::Reference { .. })
         );
-        let result = self.array_operation(builtin, arguments, array, words, span)?;
+        let result = self.array_operation(builtin, arguments, array, words, lent, span)?;
         if consumed {
             self.call_runtime(crate::glue::RELEASE, &[array])?;
         }
@@ -1736,6 +1762,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         arguments: &[Operand],
         array: Value,
         words: bool,
+        lent: bool,
         span: Span,
     ) -> Result<Option<Value>, BackendError> {
         let argument = |index: usize| {
@@ -1755,7 +1782,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let address = self.array_element(array, index, words, span)?;
                 if words {
                     let word = self.builder.ins().load(types::I64, aligned(), address, 0);
-                    self.retain_word(word);
+                    // A lent result takes no count (lent results, D6 of `count-optimizer`).
+                    if !lent {
+                        self.retain_word(word);
+                    }
                     Ok(Some(word))
                 } else {
                     Ok(Some(self.builder.ins().load(INT, aligned(), address, 0)))
@@ -3220,7 +3250,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 | BuiltinFunction::ArrayCopyInto
                 | BuiltinFunction::ArrayFill),
             ) => {
-                let value = self.array_builtin(*builtin, arguments, &result_type, span)?;
+                let lent = destination
+                    .as_local()
+                    .is_some_and(|local| self.is_lent(local));
+                let value = self.array_builtin(*builtin, arguments, &result_type, lent, span)?;
                 if let Some(value) = value {
                     self.write_place(destination, Lowered::Scalar(value), false)?;
                 }
@@ -3231,7 +3264,10 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 | BuiltinFunction::ArrayListLength
                 | BuiltinFunction::ArrayListNext),
             ) => {
-                let value = self.array_list_builtin(*builtin, arguments, span)?;
+                let lent = destination
+                    .as_local()
+                    .is_some_and(|local| self.is_lent(local));
+                let value = self.array_list_builtin(*builtin, arguments, lent, span)?;
                 self.write_place(destination, Lowered::Scalar(value), false)?;
             }
             Callee::Builtin(builtin @ (BuiltinFunction::Print | BuiltinFunction::PrintLine)) => {
@@ -4236,6 +4272,12 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
             } => self.remembered(composer, slot_type, destination, *found, *missing, span)?,
             // A value that owns storage runs its drop glue; any other drop does nothing (D14 of
             // `codegen-aggregates`). Drop flags are tested before the drop, in the MIR.
+            // A lent local holds no count: its drop does nothing (D2 of `count-optimizer`).
+            TerminatorKind::Drop { place, target }
+                if place.as_local().is_some_and(|local| self.is_lent(local)) =>
+            {
+                self.go_to(*target);
+            }
             TerminatorKind::Drop { place, target } => {
                 if self.shadow.is_some() {
                     match crate::shadow::owned_local(place) {
@@ -4369,10 +4411,6 @@ fn unreached_blocks(body: &Body) -> Vec<bool> {
     }
     reached.into_iter().map(|reached| !reached).collect()
 }
-
-// A run of blocks is the count pass's and the shadow frame's unit as well as the lowering's
-// (task 1.2 of `count-optimizer`): one definition, in `prism-mir`.
-pub(crate) use prism_mir::counts::continued_blocks;
 
 /// The temporaries of `body` that are wholly assigned once, by a statement, and mentioned
 /// otherwise only after that assignment and in its block: their value never crosses a block, so

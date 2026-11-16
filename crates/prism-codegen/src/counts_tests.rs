@@ -206,3 +206,44 @@ fn a_release_is_printed_as_the_dump_prints_it() {
         format!("drop _{} -> bb1", temporary.0)
     );
 }
+
+const BORROWED: &str = "class Holder(var name: String)\n\
+fun show(s: &String, n: Int): Int = s.length * 10 + n\n\
+fun change(h: Holder): Int { h.name = \"x\" + \"y\"; return 1 }\n\
+fun read(h: Holder): Int = h.name.length\n\
+fun main() { val h = Holder(\"ab\" + \"c\"); println(show(h.name, change(h)) + read(h)) }\n";
+
+/// The fusion rule fuses `h.name.length` and keeps the count of `h.name` lent to `show`
+/// across the call of `change`; a debug build whose fusion ignores calls fuses that one too,
+/// and the checker's second implementation reports it (task 3.4 of `count-optimizer`).
+#[test]
+fn a_fusion_across_a_call_is_reported_by_the_checker() {
+    let composed = lower_source(BORROWED);
+    let decisions = Decisions::default();
+    let sound = count_file(&composed, &Mode::all(), &decisions);
+    let read = body_id(&sound, "read");
+    assert!(
+        sound.bodies[read].lent_locals.contains(&true),
+        "{}",
+        sound.dump()
+    );
+    assert!(!sound.bodies[body_id(&sound, "main")]
+        .lent_locals
+        .contains(&true));
+    for name in ["read", "main"] {
+        assert_eq!(check(&sound, name), "", "{}", sound.dump());
+    }
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let faulty_mode = Mode::parse(None, None, Some("fusion-ignores-calls")).unwrap();
+    let faulty = count_file(&composed, &faulty_mode, &decisions);
+    let report = check(&faulty, "main");
+    assert!(
+        report.contains("main::main: ")
+            && report.contains("runs code (")
+            && report.contains("call main::change("),
+        "{}",
+        report
+    );
+}

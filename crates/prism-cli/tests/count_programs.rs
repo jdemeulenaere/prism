@@ -61,6 +61,8 @@ class Chain(var holder: Holder, val stable: Holder)
 
 class Hook(val id: Int, val holder: Holder)
 
+class Named(var name: String)
+
 fun two(a: Child, b: Int): Int = a.id * 100 + b
 
 fun callThen(f: () -> Unit, c: Child): Int {
@@ -88,7 +90,7 @@ fn hazards(seed: u64, program: &mut Program) {
         let declarations = &mut program.declarations;
         let main = &mut program.main;
         let expected = &mut program.expected;
-        match rng.below(9) {
+        match rng.below(11) {
             // A callee assigns the property its argument was read from.
             0 => {
                 writeln!(
@@ -187,6 +189,33 @@ fn hazards(seed: u64, program: &mut Program) {
                 )
                 .unwrap();
                 expected.push(a * 100 + c);
+            }
+            // A string property lent to a callee beside an argument whose call replaces it: the
+            // share must outlive that call (a fusion across it would free the string first).
+            9 => {
+                let (old, new) = (1 + rng.below(6) as i64, 1 + rng.below(6) as i64);
+                writeln!(
+                    declarations,
+                    "fun show{n}(s: &String, k: Int): Int = s.length * 10 + k\nfun change{n}(h: Named): Int {{\n    h.name = \"x\" + \"{}\"\n    return 1\n}}",
+                    "y".repeat(new as usize)
+                )
+                .unwrap();
+                writeln!(
+                    main,
+                    "    val nm{n} = Named(\"a\" + \"{}\")\n    println(show{n}(nm{n}.name, change{n}(nm{n})))\n    println(nm{n}.name.length)",
+                    "b".repeat(old as usize)
+                )
+                .unwrap();
+                expected.extend([(1 + old) * 10 + 1, 1 + new]);
+            }
+            // Elements read at once after a write of the list, and by a loop.
+            10 => {
+                writeln!(
+                    main,
+                    "    val ys{n} = mutableListOf(Child({a}), Child({b}))\n    ys{n}[0] = Child({c})\n    var sum{n} = 0\n    for (y in ys{n}) {{\n        sum{n} += y.id\n    }}\n    println(sum{n} + ys{n}[1].id + ys{n}[0].id)"
+                )
+                .unwrap();
+                expected.push(c + b + b + c);
             }
             // A release that frees an object holding the next read's holder.
             _ => {

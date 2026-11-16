@@ -84,6 +84,11 @@
 //! Keep, Compare and Skip", "Root Content Adapters" and "Composed MIR Dump"
 //! (`COMPOSED_SCENARIOS`) must hold one (D19 of `compose-transform`).
 //!
+//! A case may also hold `counted-mir.snap`: the expected output of `prism dump-mir --counted`
+//! on its entry in the default counting mode (`prism_cli::dump_counted_mir`), its composed MIR
+//! through the count pass. Every `mir` case of the scenarios whose THEN describes counted MIR
+//! (`COUNTED_SCENARIOS`) must hold one (`count-optimizer`).
+//!
 //! A case may also hold `instances-mir.snap`: the expected output of `prism dump-mir
 //! --instances` on its entry (`prism_cli::dump_instance_mir`), the elaborated MIR of every
 //! instance of a generic the program from that entry needs, which needs a program without type
@@ -595,11 +600,13 @@ fn run_counted(
     counts: &str,
     limit: Option<u64>,
     log: Option<&Path>,
+    environment: &[(&str, &str)],
 ) -> Result<std::process::Output, String> {
     let mut command = case_command(case, entry, Path::new("off"), case.inject.as_deref());
     command
         .env("PRISM_CACHE", "off")
         .env("PRISM_COUNTS", counts);
+    command.envs(environment.iter().copied());
     if let Some(limit) = limit {
         command.env("PRISM_COUNTS_LIMIT", limit.to_string());
     }
@@ -621,7 +628,7 @@ fn behaves_as_expected(case: &Case, output: &std::process::Output) -> bool {
 
 /// The naive run of a case of the sample, against its expected output.
 fn check_naive(case: &Case, entry: &Path) -> Result<(), String> {
-    let output = run_counted(case, entry, "naive", None, None)?;
+    let output = run_counted(case, entry, "naive", None, None, &[])?;
     if behaves_as_expected(case, &output) {
         return Ok(());
     }
@@ -656,10 +663,19 @@ fn first_failing_decision(decisions: u64, mut passes: impl FnMut(u64) -> bool) -
 /// removal whose application makes the difference, as `counts: removal <k> (<rule>) in <body>
 /// at <file>:<line>:<column>: <statement>`, found by bisection over `PRISM_COUNTS_LIMIT`.
 fn name_the_removal(case: &Case, entry: &Path) -> Option<String> {
+    name_the_removal_with(case, entry, &[])
+}
+
+/// [`name_the_removal`], every run with `environment` (a planted fault).
+fn name_the_removal_with(
+    case: &Case,
+    entry: &Path,
+    environment: &[(&str, &str)],
+) -> Option<String> {
     if case.watch_script.is_some() {
         return None;
     }
-    let naive = run_counted(case, entry, "naive", None, None).ok()?;
+    let naive = run_counted(case, entry, "naive", None, None, environment).ok()?;
     if !behaves_as_expected(case, &naive) {
         return Some(format!(
             "{}: the naive run fails too, so no removal is to blame",
@@ -672,7 +688,7 @@ fn name_the_removal(case: &Case, entry: &Path) -> Option<String> {
         case.name.replace('/', "_")
     ));
     let _ = fs::remove_file(&log);
-    let all = run_counted(case, entry, "all", None, Some(&log)).ok()?;
+    let all = run_counted(case, entry, "all", None, Some(&log), environment).ok()?;
     let lines: Vec<String> = fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()
@@ -686,7 +702,7 @@ fn name_the_removal(case: &Case, entry: &Path) -> Option<String> {
         ));
     }
     let (first, runs) = first_failing_decision(lines.len() as u64, |limit| {
-        run_counted(case, entry, "all", Some(limit), None)
+        run_counted(case, entry, "all", Some(limit), None, environment)
             .is_ok_and(|output| behaves_as_expected(case, &output))
     });
     Some(format!(
@@ -696,6 +712,55 @@ fn name_the_removal(case: &Case, entry: &Path) -> Option<String> {
         lines[first as usize - 1],
         first - 1
     ))
+}
+
+/// execution: "A wrong removal is named" (task 3.4 of `count-optimizer`). A debug build whose
+/// fusion rule ignores calls in its window (`PRISM_COUNTS_FAULT=fusion-ignores-calls`) fuses
+/// the share of a `var` string property lent to a callee across a call that replaces it; the
+/// harness finds the naive run passing and names the removal, its rule, body and location.
+/// (Before the lent convention, `replace(h, h.child)` moves its share into the call, which no
+/// rule removes, so a borrowed string is the program the fault shows on.)
+fn a_wrong_removal_is_named(_: &[Case]) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("prism_wrong_removal_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("main.prism"),
+        "// expect: ok\n// run: 0\nimport /prism/core\n\nclass Holder(var name: String)\n\nfun show(s: &String, n: Int): Int = s.length * 10 + n\n\nfun change(h: Holder): Int {\n    h.name = \"x\" + \"yz\" + \"w\"\n    return 1\n}\n\nfun main() {\n    val h = Holder(\"ab\" + \"c\")\n    println(show(h.name, change(h)))\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("stdout.snap"), "31\n").unwrap();
+    let case = load_case("execution/a-wrong-removal-is-named", dir.clone()).unwrap();
+    let entry = entry_of(&case);
+    let fault = [("PRISM_COUNTS_FAULT", "fusion-ignores-calls")];
+    // Without the fault, the default mode keeps the count across the call.
+    let sound = run_counted(&case, &entry, "all", None, None, &[]).unwrap();
+    assert!(
+        behaves_as_expected(&case, &sound),
+        "{}",
+        String::from_utf8_lossy(&sound.stderr)
+    );
+    let faulty = run_counted(&case, &entry, "all", None, None, &fault).unwrap();
+    assert!(
+        !behaves_as_expected(&case, &faulty),
+        "the planted fault changed nothing: {}{}",
+        String::from_utf8_lossy(&faulty.stdout),
+        String::from_utf8_lossy(&faulty.stderr)
+    );
+    let named = name_the_removal_with(&case, &entry, &fault).expect("a removal named");
+    println!("{}", named);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        named.contains("counts: removal ")
+            && named.contains(" (fusion) in main::main at main.prism:16:")
+            && named.contains("share (*_")
+            && named.contains("; PRISM_COUNTS_LIMIT="),
+        "{}",
+        named
+    );
 }
 
 /// The bisection finds the first failing decision of 100,000 in at most 17 runs (task 1.6 of
@@ -1052,6 +1117,13 @@ const INSTANCE_SCENARIOS: &[&str] = &[
     "instances-of-a-generic-composable",
 ];
 
+/// The scenarios of the `mir` spec whose cases must hold a `counted-mir.snap`, the counted MIR
+/// in the default counting mode (`count-optimizer`): those whose THEN describes counted MIR.
+const COUNTED_SCENARIOS: &[&str] = &[
+    "a-var-property-read-and-used-at-once",
+    "a-call-between-the-read-and-the-use-keeps-the-count",
+];
+
 /// The scenarios of the `mir` spec whose cases must hold a `composed-mir.snap`: those of
 /// "Composed MIR", "Skippable Bodies Keep, Compare and Skip", "Root Content Adapters" and
 /// "Composed MIR Dump" (D19 of `compose-transform`).
@@ -1139,6 +1211,20 @@ const SNAPSHOTS: &[Snapshot] = &[
         },
         dump: |entry| {
             prism_cli::dump_composed_mir(entry)
+                .map(|dump| dump.text)
+                .map_err(|err| err.render())
+        },
+    },
+    Snapshot {
+        file: "counted-mir.snap",
+        required_for: |spec, dir| {
+            spec == "mir"
+                && COUNTED_SCENARIOS
+                    .iter()
+                    .any(|scenario| dir.split("--").next() == Some(scenario))
+        },
+        dump: |entry| {
+            prism_cli::dump_counted_mir(entry)
                 .map(|dump| dump.text)
                 .map_err(|err| err.render())
         },
@@ -1625,12 +1711,20 @@ fn example_elaborated_mir_is_well_formed() {
 /// every rule (task 1.5 of `count-optimizer`): `MirFile::validate` over the counted file, and
 /// `prism_mir::counts::verify_counted` over each body the backend lowers, its holdings at raise
 /// sites checked against the records the shadow frame may hold.
-fn counted_violations(label: &str, units: &[prism_mir::MirFile], violations: &mut Vec<String>) {
+fn counted_violations(
+    label: &str,
+    units: &[prism_mir::MirFile],
+    violations: &mut Vec<String>,
+) -> CountTally {
     use prism_mir::counts::{count_file, verify_counted, Decisions, Mode};
+    let mut tally = CountTally::default();
     for mode in [Mode::naive(), Mode::all()] {
         let decisions = Decisions::default();
         for unit in units {
             let counted = count_file(unit, &mode, &decisions);
+            if mode == Mode::all() {
+                tally.add(unit, &counted);
+            }
             // What the validator says of the counted file and not of the composed one: the
             // library's files, which no other test validates, have violations of their own
             // (boxes of `Any?` into `Any` in `ArrayList`), which the pass does not cause.
@@ -1656,6 +1750,65 @@ fn counted_violations(label: &str, units: &[prism_mir::MirFile], violations: &mu
             }
         }
     }
+    tally
+}
+
+/// What the count pass removed from a set of units in the default mode (`count-optimizer`):
+/// the shares and counted drops of the composed MIR, and the shares fused, the immediates and
+/// the elements made lent.
+#[derive(Default)]
+struct CountTally {
+    shares: usize,
+    counted_drops: usize,
+    fused_shares: usize,
+    lent: usize,
+}
+
+impl CountTally {
+    fn add(&mut self, composed: &prism_mir::MirFile, counted: &prism_mir::MirFile) {
+        use prism_mir::{Rvalue, StatementKind, TerminatorKind};
+        let shares = |file: &prism_mir::MirFile| {
+            file.bodies
+                .iter()
+                .filter(|(_, body)| body.type_parameters.is_empty())
+                .flat_map(|(_, body)| body.blocks.iter())
+                .flat_map(|(_, block)| block.statements.iter())
+                .filter(|statement| {
+                    matches!(&statement.kind, StatementKind::Assign(_, rvalue)
+                        if matches!(**rvalue, Rvalue::Share(_)))
+                })
+                .count()
+        };
+        let before = shares(composed);
+        self.shares += before;
+        self.fused_shares += before - shares(counted);
+        for (_, body) in composed.bodies.iter() {
+            if !body.type_parameters.is_empty() {
+                continue;
+            }
+            for (_, block) in body.blocks.iter() {
+                if let TerminatorKind::Drop { place, .. } = &block.terminator.kind {
+                    if place.projections.is_empty()
+                        && prism_mir::counts::is_counted(&body.locals[place.local].ty)
+                    {
+                        self.counted_drops += 1;
+                    }
+                }
+            }
+        }
+        self.lent += counted
+            .bodies
+            .iter()
+            .map(|(_, body)| body.lent_locals.iter().filter(|lent| **lent).count())
+            .sum::<usize>();
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "{} shares and {} counted drops; {} shares fused, {} locals lent (fused shares, immediates and elements), so {} releases removed",
+            self.shares, self.counted_drops, self.fused_shares, self.lent, self.lent
+        )
+    }
 }
 
 /// mir: "Counted MIR". The counted MIR of the entry file of every case that passes `prism
@@ -1664,6 +1817,7 @@ fn counted_violations(label: &str, units: &[prism_mir::MirFile], violations: &mu
 /// site, and every lent local meets its rule (`prism_mir::counts::verify_counted`).
 fn fixture_counted_mir_is_balanced(cases: &[Case]) {
     let mut violations = Vec::new();
+    let mut tally = CountTally::default();
     let mut verified = 0;
     for case in cases {
         // A library case's program needs its injected modules, which the dumps do not take.
@@ -1681,11 +1835,17 @@ fn fixture_counted_mir_is_balanced(cases: &[Case]) {
         verified += 1;
         let check = || {
             let mut found = Vec::new();
-            counted_violations(&case.name, std::slice::from_ref(&composed), &mut found);
-            found
+            let tally = counted_violations(&case.name, std::slice::from_ref(&composed), &mut found);
+            (found, tally)
         };
         match std::panic::catch_unwind(check) {
-            Ok(found) => violations.extend(found),
+            Ok((found, found_tally)) => {
+                violations.extend(found);
+                tally.shares += found_tally.shares;
+                tally.counted_drops += found_tally.counted_drops;
+                tally.fused_shares += found_tally.fused_shares;
+                tally.lent += found_tally.lent;
+            }
             Err(panic) => violations.push(format!(
                 "{}: the count pass or its checker panicked: {}",
                 case.name,
@@ -1694,6 +1854,10 @@ fn fixture_counted_mir_is_balanced(cases: &[Case]) {
         }
     }
     assert!(verified > 200, "only {} files counted", verified);
+    println!(
+        "counted MIR of the fixtures' entry files: {}",
+        tally.describe()
+    );
     assert!(
         violations.is_empty(),
         "{} counted MIR violations:\n{}",
@@ -1721,7 +1885,8 @@ fn example_counted_mir_is_balanced() {
             Err(err) => panic!("{}: no composed MIR:\n{}", file.display(), err.render()),
         };
         programs += 1;
-        counted_violations(&file.display().to_string(), &units, &mut violations);
+        let tally = counted_violations(&file.display().to_string(), &units, &mut violations);
+        println!("counted MIR of {}: {}", file.display(), tally.describe());
     }
     assert!(programs >= 4, "only {} example programs counted", programs);
     assert!(
@@ -2376,6 +2541,7 @@ const CORPUS_CHECKS: &[CorpusCheck] = &[
         "the_bisection_finds_the_first_failing_decision",
         the_bisection_finds_the_first_failing_decision,
     ),
+    ("a_wrong_removal_is_named", a_wrong_removal_is_named),
     ("example_counted_mir_is_balanced", |_| {
         example_counted_mir_is_balanced()
     }),

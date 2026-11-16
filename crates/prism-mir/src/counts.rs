@@ -403,34 +403,36 @@ pub fn is_code_point(terminator: &TerminatorKind) -> bool {
 /// that is not continued, since a cycle of them would be unreachable.
 pub fn continued_blocks(body: &Body) -> Vec<bool> {
     let count = body.blocks.len();
-    // Every block's predecessors, reached or not, once per edge (D9 of `error-returns`).
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); count];
+    // Each block's number of predecessors, once per edge (D9 of `error-returns`), and the last
+    // one seen: the only one when there is one. No list per block: this runs for every body the
+    // backend lowers, before the pass and the lowering both read it.
+    let mut predecessors = vec![0u32; count];
+    let mut predecessor = vec![0u32; count];
     for (block, data) in body.blocks.iter() {
-        for successor in data.terminator.kind.successors() {
-            predecessors[successor.0 as usize].push(block.0 as usize);
-        }
+        for_each_successor(&data.terminator.kind, |successor| {
+            predecessors[successor.0 as usize] += 1;
+            predecessor[successor.0 as usize] = block.0;
+        });
     }
     let mut reached = vec![false; count];
-    let mut stack = if count == 0 { Vec::new() } else { vec![0usize] };
+    let mut stack: Vec<u32> = if count == 0 { Vec::new() } else { vec![0] };
     while let Some(block) = stack.pop() {
-        if reached[block] {
+        if std::mem::replace(&mut reached[block as usize], true) {
             continue;
         }
-        reached[block] = true;
-        for successor in body.blocks[BlockId(block as u32)]
-            .terminator
-            .kind
-            .successors()
-        {
-            stack.push(successor.0 as usize);
-        }
+        for_each_successor(&body.blocks[BlockId(block)].terminator.kind, |successor| {
+            if !reached[successor.0 as usize] {
+                stack.push(successor.0);
+            }
+        });
     }
     (0..count)
         .map(|block| {
-            let [predecessor] = predecessors[block][..] else {
+            if predecessors[block] != 1 {
                 return false;
-            };
-            let only_exit = match &body.blocks[BlockId(predecessor as u32)].terminator.kind {
+            }
+            let predecessor = predecessor[block];
+            let only_exit = match &body.blocks[BlockId(predecessor)].terminator.kind {
                 TerminatorKind::Goto(target)
                 | TerminatorKind::Drop { target, .. }
                 | TerminatorKind::Call {
@@ -439,9 +441,35 @@ pub fn continued_blocks(body: &Body) -> Vec<bool> {
                 } => target.0 as usize == block,
                 _ => false,
             };
-            block != 0 && predecessor != block && reached[block] && only_exit
+            block != 0 && predecessor as usize != block && reached[block] && only_exit
         })
         .collect()
+}
+
+/// Calls `visit` with each block `terminator` may jump to, in the order of
+/// [`TerminatorKind::successors`], without a list.
+fn for_each_successor(terminator: &TerminatorKind, mut visit: impl FnMut(BlockId)) {
+    match terminator {
+        TerminatorKind::Goto(target) | TerminatorKind::Drop { target, .. } => visit(*target),
+        TerminatorKind::SwitchInt {
+            targets, otherwise, ..
+        } => {
+            for (_, target) in targets {
+                visit(*target);
+            }
+            visit(*otherwise);
+        }
+        TerminatorKind::Call { target, .. } => {
+            if let Some(target) = target {
+                visit(*target);
+            }
+        }
+        TerminatorKind::Remembered { found, missing, .. } => {
+            visit(*found);
+            visit(*missing);
+        }
+        TerminatorKind::Return | TerminatorKind::Unreachable => {}
+    }
 }
 
 /// The runs of `body`: each a block that is not continued, then the blocks continued into it,
@@ -469,6 +497,39 @@ pub fn runs(body: &Body) -> Vec<Vec<BlockId>> {
 
 /// Body `id` of `file` through the count pass in `mode`, its removal decisions numbered by
 /// `decisions` (D1): the body itself when the pass changes nothing.
+/// The lent locals the pass makes of body `id` of `file`, by local index, empty when it makes
+/// none: what the backend lowers a composed body with, reading a share into a lent local as an
+/// uncounted copy and a drop of one as nothing, which is the counted body [`count_body`] writes
+/// out without copying it.
+pub fn lent_locals(file: &MirFile, id: BodyId, mode: &Mode, decisions: &Decisions) -> Vec<bool> {
+    let continued = continued_blocks(&file.bodies[id]);
+    lent_locals_in(file, id, &continued, mode, decisions)
+}
+
+/// [`lent_locals`] with the body's runs given (`continued_blocks`), which the backend computes
+/// once for the pass and the lowering.
+pub fn lent_locals_in(
+    file: &MirFile,
+    id: BodyId,
+    continued: &[bool],
+    mode: &Mode,
+    decisions: &Decisions,
+) -> Vec<bool> {
+    let body = &file.bodies[id];
+    if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
+        return Vec::new();
+    }
+    let fused = fuse(file, id, body, continued, mode, decisions);
+    if fused.is_empty() {
+        return Vec::new();
+    }
+    let mut lent = vec![false; body.locals.len()];
+    for fusion in fused {
+        lent[fusion.local.0 as usize] = true;
+    }
+    lent
+}
+
 pub fn count_body<'a>(
     file: &'a MirFile,
     id: BodyId,
@@ -476,11 +537,495 @@ pub fn count_body<'a>(
     decisions: &Decisions,
 ) -> Cow<'a, Body> {
     let body = &file.bodies[id];
-    if mode.is_naive() {
+    if mode.is_naive() || !(mode.enables(Rule::Fusion) || mode.enables(Rule::Immediates)) {
         return Cow::Borrowed(body);
     }
-    let _ = decisions;
-    Cow::Borrowed(body)
+    let continued = continued_blocks(body);
+    let fused = fuse(file, id, body, &continued, mode, decisions);
+    if fused.is_empty() {
+        return Cow::Borrowed(body);
+    }
+    let mut counted = body.clone();
+    counted.lent_locals = vec![false; counted.locals.len()];
+    for fusion in fused {
+        counted.lent_locals[fusion.local.0 as usize] = true;
+        if let Some((block, index)) = fusion.share {
+            let statement = &mut counted.blocks[block].statements[index];
+            let span = statement.span;
+            if let StatementKind::Assign(_, rvalue) = &mut statement.kind {
+                if let Rvalue::Share(place) = &**rvalue {
+                    **rvalue = Rvalue::Use(Operand::Copy(place.clone(), span));
+                }
+            }
+        }
+        let terminator = &mut counted.blocks[fusion.drop].terminator;
+        if let TerminatorKind::Drop { target, .. } = terminator.kind {
+            terminator.kind = TerminatorKind::Goto(target);
+        }
+    }
+    Cow::Owned(counted)
+}
+
+/// What makes a temporary a candidate of R2 (D6): a share of a place, a word made from a
+/// known immediate, or the element a built-in shares out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Share,
+    Immediate,
+    Element,
+}
+
+/// A decided fusion: the temporary made lent, its share statement turned into an uncounted
+/// copy (none for an immediate or an element), and the block whose drop of it goes.
+struct Fusion {
+    local: LocalId,
+    share: Option<(BlockId, usize)>,
+    drop: BlockId,
+}
+
+/// A temporary whose window is open in the current run.
+struct Candidate {
+    origin: Origin,
+    /// Where it was written: a statement, or the terminator of a block (`None`).
+    written: (BlockId, Option<usize>),
+    /// Its mentions in the run so far, its write included.
+    seen: usize,
+    /// Its last use was the operand of a built-in that reads first, then releases: only its
+    /// drop may follow.
+    finished: bool,
+}
+
+/// Whether `ty` is a scalar a word holds as an immediate: at most 32 bits (D6 of
+/// `uniform-words`).
+fn is_immediate_scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Byte | Type::Short | Type::Int | Type::Float | Type::Bool | Type::Char
+    )
+}
+
+/// Whether `rvalue` makes a word that owns nothing: a box of a scalar of at most 32 bits, or of
+/// `null` (D6, known immediates).
+pub fn is_known_immediate(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
+    match rvalue {
+        Rvalue::Box(Operand::Constant(Constant::Null(_))) => true,
+        Rvalue::Box(Operand::Constant(constant)) => {
+            constant.ty().is_some_and(|ty| is_immediate_scalar(&ty))
+        }
+        Rvalue::Box(Operand::Copy(place, _) | Operand::Move(place, _)) => place
+            .try_ty(body, types)
+            .is_some_and(|ty| is_immediate_scalar(&ty)),
+        _ => false,
+    }
+}
+
+/// Whether the built-in `builtin` gives an element it shares out, which it can give without a
+/// count to a lent result (D6, lent results).
+pub fn shares_out_an_element(builtin: BuiltinFunction) -> bool {
+    matches!(
+        builtin,
+        BuiltinFunction::ArrayGet | BuiltinFunction::ArrayListNext
+    )
+}
+
+/// R2 over `body`: the forward walk over each run, keeping each open window by local (D6).
+fn fuse(
+    file: &MirFile,
+    id: BodyId,
+    body: &Body,
+    continued: &[bool],
+    mode: &Mode,
+    decisions: &Decisions,
+) -> Vec<Fusion> {
+    let types = &file.types;
+    let count = body.locals.len();
+    // Most bodies hold no counted local the rules could make lent: nothing to walk.
+    if !body.locals.iter().any(|(_, declaration)| {
+        matches!(declaration.kind, LocalKind::Temporary | LocalKind::User)
+            && is_counted(&declaration.ty)
+    }) {
+        return Vec::new();
+    }
+    let mut buffer: Vec<(LocalId, Touch)> = Vec::new();
+    // The pre-scan: each local's mentions and whole writes over the body.
+    let mut total = vec![0usize; count];
+    let mut writes = vec![0usize; count];
+    let mut tally = |touches: &[(LocalId, Touch)], total: &mut [usize]| {
+        for (local, touch) in touches {
+            total[local.0 as usize] += 1;
+            if matches!(touch, Touch::Write | Touch::WriteNull) {
+                writes[local.0 as usize] += 1;
+            }
+        }
+    };
+    // Whether some statement or call could open a window: a share, a box or an element.
+    let mut opens = false;
+    for (_, data) in body.blocks.iter() {
+        for statement in &data.statements {
+            statement_touches_into(statement, &mut buffer);
+            tally(&buffer, &mut total);
+            opens |= matches!(&statement.kind, StatementKind::Assign(_, rvalue)
+                if matches!(**rvalue, Rvalue::Share(_) | Rvalue::Box(_)));
+        }
+        all_terminator_touches_into(&data.terminator.kind, &mut buffer);
+        tally(&buffer, &mut total);
+        opens |= matches!(&data.terminator.kind,
+            TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
+                if shares_out_an_element(*builtin));
+    }
+    if !opens {
+        return Vec::new();
+    }
+    let ignores_calls = mode.fault() == Some(Fault::FusionIgnoresCalls);
+    let eligible = |local: LocalId, rule: Rule| {
+        let declaration = &body.locals[local];
+        // A temporary, or a binding the compiler introduced (`element#3`, a loop's element),
+        // written once: with no code point before its drop, it holds its object to its scope's
+        // end all the same. A `val` the program writes is R1(b)'s, under its own conditions.
+        mode.enables(rule)
+            && match declaration.kind {
+                LocalKind::Temporary => true,
+                LocalKind::User => declaration
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.contains('#')),
+                _ => false,
+            }
+            && writes[local.0 as usize] == 1
+            && is_counted(&declaration.ty)
+    };
+    let mut fused = Vec::new();
+    let mut table = Windows::new(count);
+    let mut operands: Vec<LocalId> = Vec::new();
+    // Each run: a block that is not continued, then the blocks continued into it, followed
+    // in place as `crossing_locals` follows them, with no list of runs built.
+    for first in 0..body.blocks.len() {
+        if continued[first] {
+            continue;
+        }
+        table.end_run();
+        let mut next = Some(BlockId(first as u32));
+        while let Some(block) = next {
+            let data = &body.blocks[block];
+            // A continued block is its predecessor's only successor.
+            next = match &data.terminator.kind {
+                TerminatorKind::Goto(successor)
+                | TerminatorKind::Drop {
+                    target: successor, ..
+                }
+                | TerminatorKind::Call {
+                    target: Some(successor),
+                    ..
+                } if continued[successor.0 as usize] => Some(*successor),
+                _ => None,
+            };
+            for (index, statement) in data.statements.iter().enumerate() {
+                statement_touches_into(statement, &mut buffer);
+                let closure = matches!(&statement.kind,
+                    StatementKind::Assign(_, rvalue) if matches!(**rvalue, Rvalue::Closure { .. }));
+                // An alias may be read or lent, never kept: a statement that copies or moves
+                // it whole into a place keeps it.
+                let keeps_whole = |local: LocalId| match &statement.kind {
+                    StatementKind::Assign(_, rvalue) => match &**rvalue {
+                        Rvalue::Use(operand)
+                        | Rvalue::WrapNullable(operand)
+                        | Rvalue::Subtype(operand)
+                        | Rvalue::Keep(operand)
+                        | Rvalue::Box(operand) => operand_is_whole(operand, local),
+                        Rvalue::Aggregate(_, parts) => {
+                            parts.iter().any(|part| operand_is_whole(part, local))
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                table.uses(&buffer, |local| closure || keeps_whole(local));
+                if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                    if let Some(destination) = place.as_local() {
+                        match &**rvalue {
+                            Rvalue::Share(_) if eligible(destination, Rule::Fusion) => {
+                                table.open(destination, Origin::Share, (block, Some(index)));
+                            }
+                            rvalue
+                                if eligible(destination, Rule::Immediates)
+                                    && is_known_immediate(body, types, rvalue) =>
+                            {
+                                table.open(destination, Origin::Immediate, (block, Some(index)));
+                            }
+                            Rvalue::Borrow {
+                                place: borrowed, ..
+                            } if body.locals[destination].kind == LocalKind::Temporary
+                                && writes[destination.0 as usize] == 1 =>
+                            {
+                                table.borrow(destination, borrowed.local);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if rvalue_releases(rvalue) {
+                        table.close_all();
+                    }
+                }
+            }
+            let terminator = &data.terminator.kind;
+            match terminator {
+                TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
+                    let local = place.local;
+                    match table.take(local) {
+                        Some(mut candidate) => {
+                            candidate.seen += 1;
+                            let whole = candidate.seen == total[local.0 as usize]
+                                && table.aliases_seen(local, &total);
+                            let rule = match candidate.origin {
+                                Origin::Immediate => Rule::Immediates,
+                                Origin::Share | Origin::Element => Rule::Fusion,
+                            };
+                            let decided = whole
+                                && decisions.decide(mode, rule, || {
+                                    describe(file, id, body, candidate.written)
+                                });
+                            if decided {
+                                fused.push(Fusion {
+                                    local,
+                                    share: match (candidate.origin, candidate.written) {
+                                        (Origin::Share, (block, Some(index))) => {
+                                            Some((block, index))
+                                        }
+                                        _ => None,
+                                    },
+                                    drop: block,
+                                });
+                            } else {
+                                table.close_all();
+                            }
+                        }
+                        None => {
+                            table.uses(&[(local, Touch::Move)], |_| false);
+                            table.close_all();
+                        }
+                    }
+                }
+                TerminatorKind::Call {
+                    callee,
+                    destination,
+                    ..
+                } => {
+                    terminator_touches_into(terminator, &mut buffer);
+                    let written_from = buffer
+                        .iter()
+                        .position(|(_, touch)| matches!(touch, Touch::Write | Touch::WriteNull))
+                        .unwrap_or(buffer.len());
+                    operands.clear();
+                    operands.extend(
+                        buffer[..written_from]
+                            .iter()
+                            .map(|(local, _)| table.root(*local)),
+                    );
+                    table.uses(&buffer[..written_from], |_| false);
+                    let effect = match callee {
+                        Callee::Builtin(_) => callee_effect(callee),
+                        _ if ignores_calls => BuiltinEffect::RunsNoCode,
+                        callee => callee_effect(callee),
+                    };
+                    match effect {
+                        BuiltinEffect::RunsNoCode => {}
+                        BuiltinEffect::ReadsThenReleases => table.finish_all_but(&operands),
+                        BuiltinEffect::RunsCode => table.close_all(),
+                    }
+                    table.uses(&buffer[written_from..], |_| false);
+                    if let (Callee::Builtin(builtin), Some(result)) =
+                        (callee, destination.as_local())
+                    {
+                        if shares_out_an_element(*builtin) && eligible(result, Rule::Fusion) {
+                            table.open(result, Origin::Element, (block, None));
+                        }
+                    }
+                }
+                TerminatorKind::Remembered { .. } | TerminatorKind::Drop { .. } => {
+                    all_terminator_touches_into(terminator, &mut buffer);
+                    table.uses(&buffer, |_| false);
+                    table.close_all();
+                }
+                TerminatorKind::Goto(_)
+                | TerminatorKind::SwitchInt { .. }
+                | TerminatorKind::Return
+                | TerminatorKind::Unreachable => {
+                    all_terminator_touches_into(terminator, &mut buffer);
+                    table.uses(&buffer, |_| false);
+                }
+            }
+        }
+    }
+    fused
+}
+
+/// Whether `operand` is the whole local `local`, copied or moved.
+fn operand_is_whole(operand: &Operand, local: LocalId) -> bool {
+    matches!(operand, Operand::Copy(place, _) | Operand::Move(place, _)
+        if place.local == local && place.projections.is_empty())
+}
+
+/// The touches of `terminator`, its drop's place included, into `touches`.
+fn all_terminator_touches_into(terminator: &TerminatorKind, touches: &mut Vec<(LocalId, Touch)>) {
+    terminator_touches_into(terminator, touches);
+    if let TerminatorKind::Drop { place, .. } = terminator {
+        if place.projections.is_empty() {
+            touches.push((place.local, Touch::Move));
+        }
+    }
+}
+
+/// The open windows of the walk, by local: tables indexed by local with lists of what they
+/// hold, so that every step is constant time and closing every window visits each one once
+/// (a table of closed windows visited at every code point made the probe of the proposal, and
+/// this walk's first version, quadratic on one long run: `counted-calls`).
+struct Windows {
+    candidates: Vec<Option<Candidate>>,
+    /// The locals of `candidates` that may be open.
+    open: Vec<LocalId>,
+    /// The candidate each borrow held by a temporary is of: its uses are the candidate's.
+    alias_of: Vec<Option<LocalId>>,
+    /// Each borrow's mentions in the run.
+    seen_alias: Vec<usize>,
+    /// The borrows of `alias_of`, to reset at a run's end, with their candidate.
+    aliases: Vec<(LocalId, LocalId)>,
+    /// The borrows of each candidate, by candidate.
+    borrows_of: Vec<Vec<LocalId>>,
+}
+
+impl Windows {
+    fn new(count: usize) -> Self {
+        Windows {
+            candidates: (0..count).map(|_| None).collect(),
+            open: Vec::new(),
+            alias_of: vec![None; count],
+            seen_alias: vec![0; count],
+            aliases: Vec::new(),
+            borrows_of: (0..count).map(|_| Vec::new()).collect(),
+        }
+    }
+
+    /// Ends the run: no window stays open across runs, and the borrows are forgotten.
+    fn end_run(&mut self) {
+        self.close_all();
+        for (alias, root) in self.aliases.drain(..) {
+            self.alias_of[alias.0 as usize] = None;
+            self.seen_alias[alias.0 as usize] = 0;
+            self.borrows_of[root.0 as usize].clear();
+        }
+    }
+
+    fn open(&mut self, local: LocalId, origin: Origin, written: (BlockId, Option<usize>)) {
+        self.candidates[local.0 as usize] = Some(Candidate {
+            origin,
+            written,
+            seen: 1,
+            finished: false,
+        });
+        self.open.push(local);
+    }
+
+    /// A code point: every window closes, its candidate no longer fusible.
+    fn close_all(&mut self) {
+        for local in self.open.drain(..) {
+            self.candidates[local.0 as usize] = None;
+        }
+    }
+
+    /// A built-in that reads `operands` first, then releases: the candidates among its
+    /// operands may only be dropped from now on, every other window closes.
+    fn finish_all_but(&mut self, operands: &[LocalId]) {
+        let open = std::mem::take(&mut self.open);
+        for local in open {
+            let slot = &mut self.candidates[local.0 as usize];
+            match slot {
+                Some(candidate) if operands.contains(&local) => {
+                    candidate.finished = true;
+                    self.open.push(local);
+                }
+                _ => *slot = None,
+            }
+        }
+    }
+
+    /// The candidate `local` stands for: itself, or the candidate it borrows.
+    fn root(&self, local: LocalId) -> LocalId {
+        self.alias_of[local.0 as usize].unwrap_or(local)
+    }
+
+    fn borrow(&mut self, alias: LocalId, borrowed: LocalId) {
+        let root = self.root(borrowed);
+        if self.candidates[root.0 as usize].is_some() {
+            self.alias_of[alias.0 as usize] = Some(root);
+            self.seen_alias[alias.0 as usize] = 1;
+            self.aliases.push((alias, root));
+            self.borrows_of[root.0 as usize].push(alias);
+        }
+    }
+
+    /// Removes the candidate `local` from the table, at its drop.
+    fn take(&mut self, local: LocalId) -> Option<Candidate> {
+        self.candidates[local.0 as usize].take()
+    }
+
+    /// Whether every borrow of `local` was mentioned in the run as often as in the body.
+    fn aliases_seen(&self, local: LocalId, total: &[usize]) -> bool {
+        self.borrows_of[local.0 as usize]
+            .iter()
+            .all(|alias| self.seen_alias[alias.0 as usize] == total[alias.0 as usize])
+    }
+
+    /// Applies uses to the open windows: a candidate used after the last use a built-in that
+    /// reads first allowed, moved whole, written again, or kept through a borrow (`keeps` says
+    /// which borrows a statement keeps) leaves the table; each mention is counted.
+    fn uses(&mut self, touches: &[(LocalId, Touch)], keeps: impl Fn(LocalId) -> bool) {
+        for (local, touch) in touches {
+            let (root, through_alias) = match self.alias_of[local.0 as usize] {
+                Some(root) => {
+                    self.seen_alias[local.0 as usize] += 1;
+                    (root, true)
+                }
+                None => (*local, false),
+            };
+            let slot = &mut self.candidates[root.0 as usize];
+            let Some(candidate) = slot else {
+                continue;
+            };
+            if !through_alias {
+                candidate.seen += 1;
+            }
+            let consumed = !through_alias && *touch != Touch::Use;
+            if candidate.finished || consumed || (through_alias && keeps(*local)) {
+                *slot = None;
+            }
+        }
+    }
+}
+
+/// How the log names a decision: `in <body> at <file>:<line>:<column>: <statement>`.
+fn describe(file: &MirFile, id: BodyId, body: &Body, written: (BlockId, Option<usize>)) -> String {
+    let (block, index) = written;
+    let (span, text) = match index {
+        Some(index) => {
+            let statement = &body.blocks[block].statements[index];
+            (statement.span, file.render_statement(body, statement))
+        }
+        None => {
+            let terminator = &body.blocks[block].terminator;
+            (
+                terminator.span,
+                file.render_terminator(body, &terminator.kind),
+            )
+        }
+    };
+    format!(
+        "in {} at {}.prism:{}:{}: {}",
+        file.body_name(id),
+        file.module,
+        span.line,
+        span.column,
+        text
+    )
 }
 
 /// Every compiled body of `file` (those without type parameters) through the count pass, as a
@@ -664,22 +1209,29 @@ fn touch_destination(place: &Place, touches: &mut Vec<(LocalId, Touch)>) {
 /// How `statement` touches locals, in order: what it reads and moves, then what it writes.
 fn statement_touches(statement: &Statement) -> Vec<(LocalId, Touch)> {
     let mut touches = Vec::new();
+    statement_touches_into(statement, &mut touches);
+    touches
+}
+
+/// [`statement_touches`] into `touches`, which it empties first: the walk reuses one buffer.
+fn statement_touches_into(statement: &Statement, touches: &mut Vec<(LocalId, Touch)>) {
+    touches.clear();
     match &statement.kind {
         StatementKind::Assign(place, rvalue) => {
-            touch_rvalue(rvalue, &mut touches);
+            touch_rvalue(rvalue, touches);
             match &**rvalue {
                 Rvalue::Use(Operand::Constant(Constant::Null(_)))
                     if place.projections.is_empty() =>
                 {
                     touches.push((place.local, Touch::WriteNull))
                 }
-                _ => touch_destination(place, &mut touches),
+                _ => touch_destination(place, touches),
             }
         }
         StatementKind::Read(place)
         | StatementKind::KeepShare(place)
         | StatementKind::CheckInitialized { place, .. }
-        | StatementKind::BeginAccess { place, .. } => touch_place(place, &mut touches),
+        | StatementKind::BeginAccess { place, .. } => touch_place(place, touches),
         StatementKind::Destructure { source, parts, .. } => {
             touches.push((*source, Touch::Move));
             for (_, part) in parts {
@@ -693,14 +1245,20 @@ fn statement_touches(statement: &Statement) -> Vec<(LocalId, Touch)> {
         | StatementKind::AccessDepth { .. }
         | StatementKind::EndAccesses { .. } => {}
     }
-    touches
 }
 
 /// How `terminator` touches locals before it transfers control (a drop's release is apart).
 fn terminator_touches(terminator: &TerminatorKind) -> Vec<(LocalId, Touch)> {
     let mut touches = Vec::new();
+    terminator_touches_into(terminator, &mut touches);
+    touches
+}
+
+/// [`terminator_touches`] into `touches`, which it empties first.
+fn terminator_touches_into(terminator: &TerminatorKind, touches: &mut Vec<(LocalId, Touch)>) {
+    touches.clear();
     match terminator {
-        TerminatorKind::SwitchInt { value, .. } => touch_operand(value, &mut touches),
+        TerminatorKind::SwitchInt { value, .. } => touch_operand(value, touches),
         TerminatorKind::Call {
             callee,
             arguments,
@@ -708,30 +1266,29 @@ fn terminator_touches(terminator: &TerminatorKind) -> Vec<(LocalId, Touch)> {
             ..
         } => {
             if let Callee::Value(place, _) = callee {
-                touch_place(place, &mut touches);
+                touch_place(place, touches);
             }
             for argument in arguments {
-                touch_operand(argument, &mut touches);
+                touch_operand(argument, touches);
             }
-            touch_destination(destination, &mut touches);
+            touch_destination(destination, touches);
         }
         TerminatorKind::Remembered {
             composer,
             destination,
             ..
         } => {
-            touch_operand(composer, &mut touches);
-            touch_destination(destination, &mut touches);
+            touch_operand(composer, touches);
+            touch_destination(destination, touches);
         }
         TerminatorKind::Drop { place, .. } if !place.projections.is_empty() => {
-            touch_place(place, &mut touches)
+            touch_place(place, touches)
         }
         TerminatorKind::Drop { .. }
         | TerminatorKind::Goto(_)
         | TerminatorKind::Return
         | TerminatorKind::Unreachable => {}
     }
-    touches
 }
 
 impl Checker<'_> {
@@ -1213,7 +1770,31 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
                 }
             }
         }
-        let found = mentions(body, local);
+        let mut found = mentions(body, local);
+        // A borrow of the lent local held by a temporary is used for it: the borrow's uses are
+        // the lent local's (an argument `&(_t as payload)` read by a built-in).
+        let aliases: Vec<LocalId> = body
+            .blocks
+            .iter()
+            .flat_map(|(_, data)| data.statements.iter())
+            .filter_map(|statement| match &statement.kind {
+                StatementKind::Assign(place, rvalue) => match &**rvalue {
+                    Rvalue::Borrow {
+                        place: borrowed, ..
+                    } if borrowed.local == local => place.as_local(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        for alias in &aliases {
+            found.extend(
+                mentions(body, *alias)
+                    .into_iter()
+                    .filter(|(_, _, touch)| *touch != Touch::Write)
+                    .map(|(block, index, _)| (block, index, Touch::Use)),
+            );
+        }
         let writes: Vec<_> = found
             .iter()
             .filter(|(_, _, t)| *t == Touch::Write)
@@ -1239,12 +1820,19 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
             ));
             continue;
         };
-        let write = &body.blocks[*write_block].statements[*write_index];
-        if !matches!(&write.kind, StatementKind::Assign(_, rvalue)
-            if matches!(**rvalue, Rvalue::Use(Operand::Copy(..))))
-        {
+        // An uncounted copy (a fused share), a known immediate, or the element of a built-in
+        // that gives it without a count.
+        let written = match body.blocks[*write_block].statements.get(*write_index) {
+            Some(write) => matches!(&write.kind, StatementKind::Assign(_, rvalue)
+                if matches!(**rvalue, Rvalue::Use(Operand::Copy(..)))
+                    || is_known_immediate(body, &file.types, rvalue)),
+            None => matches!(&body.blocks[*write_block].terminator.kind,
+                TerminatorKind::Call { callee: Callee::Builtin(builtin), .. }
+                    if shares_out_an_element(*builtin)),
+        };
+        if !written {
             violations.push(format!(
-                "bb{}[{}] writes the lent {} other than by an uncounted copy",
+                "bb{}[{}] writes the lent {} other than by an uncounted copy, an immediate or a lent element",
                 write_block.0, write_index, name
             ));
             continue;

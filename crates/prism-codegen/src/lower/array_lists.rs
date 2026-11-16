@@ -253,13 +253,14 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(())
     }
 
-    /// The element at `index` of the `ArrayList` `list`, shared: its storage's word at `index`,
-    /// read with the array's own bounds check, which the list's length (at most the storage's)
-    /// makes unreachable.
+    /// The element at `index` of the `ArrayList` `list`, shared unless `lent` (a lent result,
+    /// D6 of `count-optimizer`): its storage's word at `index`, read with the array's own
+    /// bounds check, which the list's length (at most the storage's) makes unreachable.
     fn array_list_element(
         &mut self,
         list: Value,
         index: Value,
+        lent: bool,
         span: Span,
     ) -> Result<Value, BackendError> {
         let pointer = self.pointer();
@@ -269,7 +270,9 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 .load(pointer, aligned(), list, ARRAY_LIST_STORAGE_OFFSET as i32);
         let address = self.array_element(storage, index, true, span)?;
         let word = self.builder.ins().load(types::I64, aligned(), address, 0);
-        self.retain_word(word);
+        if !lent {
+            self.retain_word(word);
+        }
         Ok(word)
     }
 
@@ -279,6 +282,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         &mut self,
         builtin: BuiltinFunction,
         arguments: &[Operand],
+        lent: bool,
         span: Span,
     ) -> Result<Value, BackendError> {
         let argument = |index: usize| {
@@ -326,7 +330,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                         .ins()
                         .icmp(IntCC::UnsignedGreaterThanOrEqual, cursor, length);
                 self.raise_concurrent_modification_if(past, span)?;
-                self.array_list_element(list, cursor, span)
+                self.array_list_element(list, cursor, lent, span)
             }
             other => Err(BackendError::new(format!(
                 "{:?} is not an ArrayList built-in",
@@ -373,7 +377,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 )?;
                 self.builder.ins().trap(UNREACHABLE);
                 self.builder.switch_to_block(inside);
-                self.array_list_element(list, index, span)?
+                self.array_list_element(list, index, false, span)?
             }
         };
         if consumed {

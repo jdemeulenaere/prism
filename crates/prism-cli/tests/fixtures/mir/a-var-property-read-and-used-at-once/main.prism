@@ -1,0 +1,9 @@
+// expect: ok
+
+// The read of `child` is a lent temporary, read through and never released: no code runs
+// between the read and its use (`count-optimizer`, R2).
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+fun f(h: Holder): Int = h.child.id

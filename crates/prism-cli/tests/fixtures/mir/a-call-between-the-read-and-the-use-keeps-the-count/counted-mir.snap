@@ -1,0 +1,63 @@
+module main
+phase counted
+fun main::Child(_1: Int, _2: Long): Rc<Child> @4:1
+  local _0: Rc<Child> (return)
+  local _1 id: Int (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Child> (user)
+  bb0:
+    storage_live _3 @4:7
+    _3 = call builtin object(Child) -> bb1 @4:7
+  bb1:
+    (*_3).id = copy _1 @4:13
+    _0 = move _3 @4:7
+    storage_dead _3 @4:1
+    return @4:1
+fun main::Holder(_1: Rc<Child>, _2: Long): Rc<Holder> @6:1
+  local _0: Rc<Holder> (return)
+  local _1 child: Rc<Child> (argument)
+  local _2 #location: Long (argument)
+  local _3 this: Rc<Holder> (user)
+  local _4: Rc<Child>? (temporary)
+  local _5: Rc<Child> (temporary)
+  bb0:
+    storage_live _3 @6:7
+    _3 = call builtin object(Holder) -> bb1 @6:7
+  bb1:
+    storage_live _4 @6:14
+    storage_live _5 @6:14
+    _5 = share _1 @6:14
+    _4 = wrap move _5 @6:14
+    (*_3).child = move _4 @6:14
+    storage_dead _5 @6:14
+    storage_dead _4 @6:14
+    _0 = move _3 @6:7
+    storage_dead _3 @6:1
+    drop _1 -> bb2 @6:1
+  bb2:
+    return @6:1
+fun main::g(): Unit @8:1
+  local _0: Unit (return)
+  bb0:
+    _0 = const () @8:9
+    return @8:1
+fun main::f(_1: Rc<Holder>): Int @10:1
+  local _0: Int (return)
+  local _1 h: Rc<Holder> (argument)
+  local _2 c: Rc<Child> (user)
+  local _3: Unit (temporary)
+  bb0:
+    storage_live _2 @11:5
+    check initialized (*_1).child /* child of main::Holder */ @11:13
+    _2 = share ((*_1).child as payload) @11:13
+    storage_live _3 @12:5
+    _3 = call main::g() -> bb1 @12:5
+  bb1:
+    storage_dead _3 @12:5
+    _0 = copy (*_2).id @13:12
+    drop _2 -> bb2 @13:5
+  bb2:
+    storage_dead _2 @13:5
+    drop _1 -> bb3 @10:1
+  bb3:
+    return @10:1

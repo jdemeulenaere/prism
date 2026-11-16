@@ -492,6 +492,13 @@ impl Validator<'_> {
                         && place.projections.is_empty()
                         && self.body.is_lent(place.local) =>
                 {
+                    // Or a word that owns nothing, a box of a known immediate.
+                    if crate::counts::is_known_immediate(self.body, self.types, rvalue) {
+                        if let Some(ty) = self.place_type(place, &at) {
+                            self.rvalue(rvalue, &ty, &at);
+                        }
+                        continue;
+                    }
                     let Rvalue::Use(Operand::Copy(source, _)) = &**rvalue else {
                         self.report(format!(
                             "{} writes the lent _{} other than by a copy",

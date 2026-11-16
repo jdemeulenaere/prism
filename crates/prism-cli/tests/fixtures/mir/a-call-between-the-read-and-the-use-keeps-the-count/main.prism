@@ -1,0 +1,14 @@
+// expect: ok
+
+// A call between the read and the use keeps the share and its drop (`count-optimizer`, R2).
+class Child(val id: Int)
+
+class Holder(var child: Child)
+
+fun g() {}
+
+fun f(h: Holder): Int {
+    val c = h.child
+    g()
+    return c.id
+}

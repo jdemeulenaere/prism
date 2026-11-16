@@ -3328,17 +3328,30 @@ fn compile(program: &Generated, compiled: bool) -> [Option<Cost>; 11] {
     let large = isa(&[("regalloc_algorithm", "single_pass")]);
     // The count pass over every body the backend lowers, the file's and the instances', in the
     // default mode: timed apart, though the backend runs it again inside `lower`, before it
-    // lowers each body, so that its share of `lower` shows (D12 of `count-optimizer`).
+    // lowers each body, so that its share of `lower` shows (D12 of `count-optimizer`). The runs
+    // of each body, which the backend computes once for the pass and the lowering, are not the
+    // pass's own cost.
+    let runs: Vec<Vec<(prism_mir::BodyId, Vec<bool>)>> = std::iter::once(&files[0])
+        .chain(instances.iter().map(|unit| &unit.file))
+        .map(|file| {
+            file.bodies
+                .iter()
+                .filter(|(_, body)| body.type_parameters.is_empty())
+                .map(|(id, body)| (id, prism_mir::counts::continued_blocks(body)))
+                .collect()
+        })
+        .collect();
     let ((), cost) = timed(|| {
         let decisions = prism_mir::counts::Decisions::default();
         let mode = prism_mir::counts::Mode::all();
-        for file in std::iter::once(&files[0]).chain(instances.iter().map(|unit| &unit.file)) {
-            for (id, body) in file.bodies.iter() {
-                if body.type_parameters.is_empty() {
-                    std::hint::black_box(prism_mir::counts::count_body(
-                        file, id, &mode, &decisions,
-                    ));
-                }
+        for (file, bodies) in std::iter::once(&files[0])
+            .chain(instances.iter().map(|unit| &unit.file))
+            .zip(&runs)
+        {
+            for (id, continued) in bodies {
+                std::hint::black_box(prism_mir::counts::lent_locals_in(
+                    file, *id, continued, &mode, &decisions,
+                ));
             }
         }
     });
