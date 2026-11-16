@@ -87,11 +87,16 @@ fn without_shadow_frame(ir: &str) -> String {
     let frame = ir.lines().find_map(|line| {
         let rest = line.trim().strip_prefix("store notrap aligned ")?;
         let (stored, address) = rest.split_once(", ")?;
-        heads.iter().any(|head| head == address).then(|| stored.to_string())
+        heads
+            .iter()
+            .any(|head| head == address)
+            .then(|| stored.to_string())
     });
     let slot = frame.and_then(|frame| {
         ir.lines().find_map(|line| {
-            let rest = line.trim().strip_prefix(&format!("{} = stack_addr.i64 ", frame))?;
+            let rest = line
+                .trim()
+                .strip_prefix(&format!("{} = stack_addr.i64 ", frame))?;
             Some(rest.split('+').next().unwrap_or(rest).to_string())
         })
     });
