@@ -1565,10 +1565,11 @@ impl Type {
             | Type::Class { .. }
             | Type::Interface { .. }
             | Type::Any
+            // A string is an object (D14 of `strings-as-objects`): its word is the reference.
+            | Type::String
             | Type::Error => true,
             Type::Nullable(inner) => inner.has_word_form(),
-            Type::String
-            | Type::Unit
+            Type::Unit
             | Type::Nothing
             | Type::Reference { .. }
             | Type::Heap(_)
@@ -1832,18 +1833,18 @@ mod tests {
             Type::Any,
             nullable(Type::Double),
             nullable(share(Type::Int)),
+            Type::String,
+            nullable(Type::String),
         ] {
             assert!(types.has_word_form(&ty), "{}", ty);
         }
         for ty in [
-            Type::String,
             Type::Unit,
             Type::Nothing,
             Type::Heap(Box::new(Type::Int)),
             Type::List(Box::new(Type::Int)),
             reference(false, Type::Double),
             function(Vec::new(), Type::Unit),
-            nullable(Type::String),
             Type::Parameter(TypeParameter {
                 index: 0,
                 name: "T".to_string(),

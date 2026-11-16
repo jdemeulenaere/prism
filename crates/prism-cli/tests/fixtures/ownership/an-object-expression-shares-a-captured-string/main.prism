@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+interface Greeter {
+    fun greet(): String
+}
+fun make(name: String): Greeter {
+    val g = object : Greeter {
+        override fun greet(): String = "hi " + name
+    }
+    println(name)
+    return g
+}
+fun main() {
+    val n = 7.toString()
+    val g = make(n)
+    println(g.greet())
+    println(n)
+}

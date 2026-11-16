@@ -1,4 +1,4 @@
-// expect: E4002 E4004
+// expect: E4004
 struct P { val x: Int }
 
 fun show(x: Any) {}

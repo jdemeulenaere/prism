@@ -91,6 +91,9 @@ pub(crate) enum WordForm {
     },
     /// A share: the word is the reference.
     Share,
+    /// A string: the word is the reference, tested by the runtime's one `String` descriptor
+    /// (D14 of `strings-as-objects`).
+    String,
     /// An `Any`: the word itself.
     Word,
 }
@@ -116,6 +119,7 @@ pub(crate) fn word_form(ty: &Type, machine: Option<MachineType>) -> Option<WordF
             number_form(machine?)
         }
         Type::Rc(_) => Some(WordForm::Share),
+        Type::String => Some(WordForm::String),
         // An interface value is a word (D2 of `interfaces-and-inheritance`); a test for an
         // interface is the directory's (D16).
         Type::Any | Type::Interface { .. } => Some(WordForm::Word),
@@ -288,9 +292,12 @@ mod tests {
             word_form(&Type::Any, Some(types::I64)),
             Some(WordForm::Word)
         );
+        assert_eq!(
+            word_form(&Type::String, Some(types::I64)),
+            Some(WordForm::String)
+        );
         // What has no word form yet.
         for ty in [
-            Type::String,
             Type::Unit,
             Type::Heap(Box::new(Type::Int)),
             Type::List(Box::new(Type::Any)),

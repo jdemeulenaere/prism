@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun text(x: &Any): String = if (x is String) x as String else "other"
+fun main() {
+    val a: Any = "abc"
+    val n: Any = 7
+    println(text(a).length)
+    println(text(n))
+    println((n as? String) == null)
+    println(a as String)
+}

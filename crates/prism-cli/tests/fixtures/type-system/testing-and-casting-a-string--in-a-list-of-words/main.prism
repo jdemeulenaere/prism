@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/core
+fun main() {
+    val mixed = listOf<Any>("a", 1, 2.5)
+    println(mixed[0] == "a")
+    println(mixed[1] is String)
+    val s = mixed[0] as? String
+    println(s ?: "none")
+    println("${mixed[0]}${mixed[1]}")
+}

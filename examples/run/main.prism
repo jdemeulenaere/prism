@@ -111,7 +111,7 @@ fun main() {
     var total = 0
     for (s in kept) total += s
     println("$removed removed, ${kept.size} left, total $total, ${squares.isEmpty()}")
-    val labels = listOf(ok.label.clone(), describeLimit(1))
+    val labels = listOf(ok.label, describeLimit(1))
     println(labels.contains("ok") && labels.indexOf("limit = 1") == 1)
     println(p)
     println(kept.map { it * 2 }.joinToString { it.toString() })

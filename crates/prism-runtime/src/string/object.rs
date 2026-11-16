@@ -36,16 +36,25 @@ pub const STRING_DESCRIPTOR_SYMBOL: &str = "prism_rt_string_descriptor";
 /// The one descriptor of every string, literals of every unit included (D19): no drop entry
 /// and no trace entry, so a string is freed by the release of its last reference and never
 /// visited by the collector; variable-size, its allocation computed from its contents; a value
-/// without identity. Its equality and hash entries are the string's `==` and `hashCode()`.
+/// without identity. Its equality, hash and text entries are the string's `==`, `hashCode()`
+/// and `toString()`, the last another reference to the string itself.
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static prism_rt_string_descriptor: TypeDescriptor = TypeDescriptor {
     flags: NO_CYCLE_FLAG | VARIABLE_SIZE_FLAG | VALUE_FLAG,
     equals: Some(super::compare::equals_entry),
     hash: Some(super::compare::hash_entry),
+    text: Some(text_entry),
     variable_kind: VARIABLE_KIND_STRING,
     ..TypeDescriptor::new("String", 0, 8, STRING_FINGERPRINT)
 };
+
+/// The descriptor's text entry: the string `reference` refers to, another reference to it for
+/// the caller to own.
+unsafe extern "C" fn text_entry(reference: *const u8) -> *mut u8 {
+    retain(reference.cast_mut());
+    reference.cast_mut()
+}
 
 /// A string reference that the holder of the view keeps alive: the contents of a live string
 /// object, read for as long as `'a`.

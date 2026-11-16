@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun main() {
+    val s = "ab" + 1.toString()
+    val a: Any = s
+    val b: Any = "ab1"
+    println(a == b)
+    println(a.hashCode() == s.hashCode())
+    println(a.toString())
+    println(a is String)
+}

@@ -1,0 +1,11 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun show(x: Any): String = x.toString()
+fun main() {
+    val s = 12.toString()
+    val a: Any = s
+    val b: Any? = "lit"
+    println(show(s) + a.toString() + s)
+    println(a == b)
+}

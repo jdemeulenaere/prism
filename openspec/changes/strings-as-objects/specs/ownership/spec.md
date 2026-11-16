@@ -35,6 +35,10 @@ A closure that owns its captures (`references`) MUST take a captured string as i
 - **WHEN** `struct Button { val onClick: () -> Int }`, `struct User { val name: String }` and `fun make(u: &User, r: &String, s: String): Button { val b = Button({ u.name.length + r.length + s.length }); println(s); return b }` are declared and `fun main() { val u = User(10.toString()); val b = make(u, 200.toString(), 3000.toString()); println(b.onClick()) }` runs with `--check-allocations`
 - **THEN** stdout is `3000` and `9`, one per line, and the exit status is 0: the closure holds a reference to each of the three strings, and `s` stays usable after it is built
 
+#### Scenario: An object expression shares a captured string
+- **WHEN** `interface Greeter { fun greet(): String }` and `fun make(name: String): Greeter { val g = object : Greeter { override fun greet(): String = "hi " + name }; println(name); return g }` are declared and `fun main() { val n = 7.toString(); val g = make(n); println(g.greet()); println(n) }` runs with `--check-allocations`
+- **THEN** stdout is `7`, `hi 7` and `7`, one per line, and the exit status is 0: the object holds a share of `name`, which stays usable, as an owning closure's capture does
+
 #### Scenario: A var string is still not captured by value
 - **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun f(): Button { var s = "a"; val b = Button({ s.length }); s = "bb"; return b }` is checked
 - **THEN** the type checker emits `E4028` for `s`, saying that the variable `s` cannot be captured by value, with help suggesting a `val`

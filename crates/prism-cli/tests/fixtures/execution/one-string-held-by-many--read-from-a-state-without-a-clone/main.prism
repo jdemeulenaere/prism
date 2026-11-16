@@ -1,0 +1,13 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/snapshot_state_list
+import /prism/compose/runtime/state
+import /prism/core
+fun main() {
+    val draft = mutableStateOf("draft " + 1.toString())
+    val list = mutableStateListOf<String>()
+    list.add(draft.value)
+    draft.value = "next"
+    println(list[0])
+    println(draft.value)
+}

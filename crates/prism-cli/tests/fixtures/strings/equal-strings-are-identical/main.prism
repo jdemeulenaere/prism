@@ -1,0 +1,12 @@
+// expect: ok
+// run: 0
+import /prism/core
+fun main() {
+    val a = "ab"
+    val b = "a" + "b"
+    println(a === b)
+    val x: Any = a
+    val y: Any = b
+    println(x === y)
+    println(a !== "ac")
+}

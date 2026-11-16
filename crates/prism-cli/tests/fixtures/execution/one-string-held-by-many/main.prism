@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/core
+struct Tag { val text: String }
+fun make(): List<Tag> {
+    val s = 77.toString()
+    val xs = listOf(Tag(s), Tag(s))
+    return xs
+}
+fun main() {
+    val xs = make()
+    val a: Any = xs[0].text
+    println(xs[1].text + a.toString())
+}

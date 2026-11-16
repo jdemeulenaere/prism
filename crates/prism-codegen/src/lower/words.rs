@@ -73,7 +73,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                         let site = self.word_site(span)?;
                         self.call_runtime(allocate, &[value.scalar()?, site])?[0]
                     }
-                    WordForm::Share | WordForm::Word => value.scalar()?,
+                    WordForm::Share | WordForm::Word | WordForm::String => value.scalar()?,
                 })
             }
         };
@@ -134,9 +134,13 @@ impl<M: Module> BodyLowering<'_, '_, M> {
             WordForm::Word => {
                 self.builder.ins().brif(word, pass, &[], fail, &[]);
             }
-            // A reference whose header names the runtime's descriptor of the number type:
-            // there is one per process, and only the runtime allocates with it.
-            WordForm::Box { descriptor, .. } => {
+            // A reference whose header names the runtime's descriptor of the number type, or
+            // of every string: there is one per process, and literals name it too.
+            WordForm::Box { .. } | WordForm::String => {
+                let descriptor = match self.word_form(ty)? {
+                    WordForm::Box { descriptor, .. } => descriptor,
+                    _ => prism_runtime::STRING_DESCRIPTOR_SYMBOL,
+                };
                 let load = self.builder.create_block();
                 let reference = word::is_reference(&mut self.builder, word);
                 self.builder.ins().brif(reference, load, &[], fail, &[]);
@@ -248,6 +252,12 @@ impl<M: Module> BodyLowering<'_, '_, M> {
                 let expected = self.context.runtime_data(descriptor)?;
                 Ok(self.data(expected))
             }
+            (WordForm::String, _) => {
+                let expected = self
+                    .context
+                    .runtime_data(prism_runtime::STRING_DESCRIPTOR_SYMBOL)?;
+                Ok(self.data(expected))
+            }
             _ => Ok(self.builder.ins().iconst(pointer, 0)),
         }
     }
@@ -259,7 +269,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         Ok(match self.word_form(ty)? {
             WordForm::Immediate { machine, .. } => word::untag(&mut self.builder, word, machine),
             WordForm::Box { machine, .. } => self.builder.ins().load(machine, aligned(), word, 0),
-            WordForm::Share | WordForm::Word => word,
+            WordForm::Share | WordForm::Word | WordForm::String => word,
         })
     }
 

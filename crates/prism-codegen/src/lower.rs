@@ -1926,7 +1926,17 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                     // One object, whatever `equals` says: the references of class values, and
                     // the runtime's identity of words (D15 of `interfaces-and-inheritance`).
                     BinaryOperator::Identical | BinaryOperator::NotIdentical => {
-                        let identical = self.identity(&ty, left, right)?;
+                        // Strings have no identity apart from their value: `===` is `==` on
+                        // them (D14 of `strings-as-objects`), as on words that hold them.
+                        let mut peeled = &ty;
+                        while let Type::Reference { inner, .. } = peeled {
+                            peeled = inner;
+                        }
+                        let identical = if peeled.is_string_value() {
+                            self.equality(&ty, left, right)?
+                        } else {
+                            self.identity(&ty, left, right)?
+                        };
                         Ok(Lowered::Scalar(if *operator == BinaryOperator::Identical {
                             identical
                         } else {

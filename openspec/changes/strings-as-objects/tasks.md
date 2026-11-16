@@ -58,9 +58,9 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 7. Strings in Any, lists and states
 
-- [ ] 7.1 `Type::has_word_form` and `TypeTable::has_word_form` accept `String`; `infer_type_test` and `infer_cast` (`checker/words.rs`) accept it as a target, the cast of a place sharing; the backend's `word_form` (`crates/prism-codegen/src/word.rs`), the type test by the runtime's descriptor and the checked unbox (`lower_is_type`, `crates/prism-codegen/src/lower/words.rs`)
-- [ ] 7.2 `===` and `!==` on strings and on words holding strings are `==` (`infer_binary_op`, the runtime's identity test through `VALUE_FLAG`); the scenario "Equal strings are identical"
-- [ ] 7.3 The scenarios of `type-system`, `execution` and `code-generation` about words, and cases for a string taken from a list element, given to `listOf` twice and read from a state without `.clone()`; remove `.clone()` on strings from `examples/` and `library/` where it is now redundant and verify the sessions' snapshots are unchanged
+- [x] 7.1 `Type::has_word_form` and `TypeTable::has_word_form` accept `String`; `infer_type_test` and `infer_cast` (`checker/words.rs`) accept it as a target, the cast of a place sharing; the backend's `word_form` (`crates/prism-codegen/src/word.rs`), the type test by the runtime's descriptor and the checked unbox (`lower_is_type`, `crates/prism-codegen/src/lower/words.rs`)
+- [x] 7.2 `===` and `!==` on strings and on words holding strings are `==` (`infer_binary_op`, the runtime's identity test through `VALUE_FLAG`); the scenario "Equal strings are identical"
+- [x] 7.3 The scenarios of `type-system`, `execution` and `code-generation` about words, and cases for a string taken from a list element, given to `listOf` twice and read from a state without `.clone()`; remove `.clone()` on strings from `examples/` and `library/` where it is now redundant and verify the sessions' snapshots are unchanged
 
 ## 8. Composables and the toolkit
 

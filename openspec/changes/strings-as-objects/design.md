@@ -91,6 +91,12 @@ Applied on `main` at `f1983cf7`, where `numeric-tower`, `classes` and `explicit-
 - **A string loop** holds a share of a place (or the temporary) in a hidden local of the `for` statement's scope, and reads `builtin length` once and `builtin get` per unit, so a body that assigns the variable goes on over the string it started with.
 - **Scenarios restated**: `operators`, "Operand types the built-in operator rejects", declares `Bool.compareTo` where it declared `String.compareTo`, which is `E4010` now (the case `strings/an-extension-named-as-a-member`); `type-system`, "Ordering comparison needs Int, Double or Char", no longer lists two `String`s among the rejected operands, and its `--string` case is accepted.
 
+**What the apply changed (group 7).**
+
+- **A string's word is its reference, tested by the runtime's one descriptor.** `WordForm::String` in the backend; `is String` compares the header's descriptor with `prism_rt_string_descriptor`, which every literal names too. The descriptor's text entry returns another reference to the string, so `a.toString()` of a word holding one allocates nothing.
+- **`===` on two strings is lowered as `==`** in the backend, the typed tree and MIR keeping the `Identical` operator; on words the runtime's identity test already treated an object without `CLASS_FLAG` by its equality entry, so a word holding a string needed no change there.
+- **`.clone()` removed** from `examples/run/main.prism` (`ok.label`), `examples/apps/todo/screen.prism` (`draft.value`) and `examples/demo/models/models.prism` (`name = newName`, a `&String` assigned to a field shares it); the two in `/prism/compose/runtime/state` clone a `T` and stay.
+
 ## Goals / Non-Goals
 
 **Goals:**

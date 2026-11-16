@@ -603,6 +603,7 @@ mod tests {
             Type::Double,
             Type::Bool,
             Type::Char,
+            Type::String,
             share.clone(),
             Type::Any,
         ] {
@@ -629,7 +630,6 @@ mod tests {
             inner: Box::new(Type::Double),
         };
         for ty in [
-            Type::String,
             Type::Unit,
             Type::Heap(Box::new(Type::Int)),
             Type::List(Box::new(Type::Any)),

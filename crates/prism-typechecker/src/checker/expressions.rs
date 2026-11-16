@@ -938,12 +938,18 @@ impl TypeChecker {
                 }
 
                 // Only objects have an identity: class values and what an `Any` holds, where
-                // two boxes of one number are one value. The other types get theirs with the
-                // stage that makes them objects.
+                // two boxes of one number are one value, and strings, whose identity is their
+                // value (D14 of `strings-as-objects`). The other types get theirs with the stage
+                // that makes them objects.
                 if identity {
                     let null = Type::Nothing.nullable();
                     let has_identity = |ty: &Type| {
-                        ty.is_class_value()
+                        let mut peeled = ty;
+                        while let Type::Reference { inner, .. } = peeled {
+                            peeled = inner;
+                        }
+                        peeled.is_string_value()
+                            || ty.is_class_value()
                             || ty.is_word()
                             || matches!(ty, Type::Nullable(inner) if inner.is_word())
                             || *ty == null

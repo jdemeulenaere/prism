@@ -16,7 +16,7 @@ public struct User {
 // Methods are extension functions. A `mut fun` borrows its receiver mutably, with nothing
 // written at the call site, and names in its body resolve to fields of `this`
 public mut fun User.rename(newName: &String) {
-    name = newName.clone()
+    name = newName
 }
 
 // A plain `fun` borrows its receiver shared
