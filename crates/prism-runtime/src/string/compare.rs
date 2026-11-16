@@ -125,10 +125,86 @@ pub(crate) fn region_matches(
     if a.is_ascii() && b.is_ascii() && !ignore_case {
         return a.bytes()[a_offset..a_offset + length] == b.bytes()[b_offset..b_offset + length];
     }
-    Units::from(a, a_offset)
-        .zip(Units::from(b, b_offset))
-        .take(length)
-        .all(|(x, y)| units_match(x, y, ignore_case))
+    if !ignore_case {
+        return Units::from(a, a_offset)
+            .zip(Units::from(b, b_offset))
+            .take(length)
+            .all(|(x, y)| x == y);
+    }
+    regions_match_ignoring_case(
+        Units::from(a, a_offset).take(length),
+        Units::from(b, b_offset).take(length),
+    )
+}
+
+/// The JVM's `regionMatches(true, ...)` over two regions of equal length (`StringUTF16`'s
+/// `compareToCIImpl`): units that match ignoring case match; two units that do not are compared
+/// again as the scalars they belong to, a surrogate joined with the unit before it or after it
+/// inside its region, so that `"𐐨"` matches `"𐐀"` although their high halves are equal and
+/// their low halves are no letters.
+fn regions_match_ignoring_case(
+    a: impl Iterator<Item = u16>,
+    b: impl Iterator<Item = u16>,
+) -> bool {
+    let (mut a, mut b) = (a.peekable(), b.peekable());
+    let (mut before_a, mut before_b) = (None, None);
+    while let (Some(x), Some(y)) = (a.next(), b.next()) {
+        if units_match(x, y, true) {
+            before_a = Some(x);
+            before_b = Some(y);
+            continue;
+        }
+        let (scalar_x, pair_x) = scalar_including(x, before_a, a.peek().copied());
+        let (scalar_y, pair_y) = scalar_including(y, before_b, b.peek().copied());
+        if !scalars_match_ignoring_case(scalar_x, scalar_y) {
+            return false;
+        }
+        before_a = if pair_x { a.next() } else { Some(x) };
+        before_b = if pair_y { b.next() } else { Some(y) };
+    }
+    true
+}
+
+/// The JVM's `codePointIncluding`: the scalar `unit` belongs to, joined with `before` when it
+/// is a low surrogate after a high one, or with `after` when it is a high surrogate before a
+/// low one (then also `true`, the unit after it taken); else the unit itself.
+fn scalar_including(unit: u16, before: Option<u16>, after: Option<u16>) -> (u32, bool) {
+    let join = |high: u16, low: u16| 0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+    match unit {
+        0xDC00..=0xDFFF => match before {
+            Some(high @ 0xD800..=0xDBFF) => (join(high, unit), false),
+            _ => (u32::from(unit), false),
+        },
+        0xD800..=0xDBFF => match after {
+            Some(low @ 0xDC00..=0xDFFF) => (join(unit, low), true),
+            _ => (u32::from(unit), false),
+        },
+        _ => (u32::from(unit), false),
+    }
+}
+
+/// The JVM's `compareCodePointCI(a, b) == 0`: equal upper cases, or equal lower cases of the
+/// upper cases, each mapping kept only when it is one scalar.
+fn scalars_match_ignoring_case(a: u32, b: u32) -> bool {
+    fn one_scalar<I: Iterator<Item = char>>(code: u32, map: fn(char) -> I) -> u32 {
+        let Some(c) = char::from_u32(code) else {
+            return code;
+        };
+        let mut mapped = map(c);
+        match (mapped.next(), mapped.next()) {
+            (Some(m), None) => m as u32,
+            _ => code,
+        }
+    }
+    if a == b {
+        return true;
+    }
+    let (upper_a, upper_b) = (
+        one_scalar(a, char::to_uppercase),
+        one_scalar(b, char::to_uppercase),
+    );
+    upper_a == upper_b
+        || one_scalar(upper_a, char::to_lowercase) == one_scalar(upper_b, char::to_lowercase)
 }
 
 /// The unit offset of the scalar starting at byte `byte` of `view`, through its index.
@@ -468,5 +544,26 @@ mod tests {
             index_of(a.view(), SharedString::new("").view(), 99, false),
             15
         );
+        // Scalars outside the basic plane, as the JVM compares them (the high halves of DESERET
+        // SMALL LETTER LONG I and its capital are equal; the low halves are no letters).
+        let small = SharedString::new("x\u{10428}y");
+        let capital = SharedString::new("X\u{10400}Y");
+        assert!(region_matches(small.view(), 0, capital.view(), 0, 4, true));
+        assert!(region_matches(small.view(), 1, capital.view(), 1, 2, true));
+        // A region that holds only the low halves, or only the high ones, compares units.
+        assert!(!region_matches(small.view(), 2, capital.view(), 2, 1, true));
+        assert!(region_matches(small.view(), 1, capital.view(), 1, 1, true));
+        assert_eq!(index_of(small.view(), capital.view(), 0, true), 0);
+        assert_eq!(
+            index_of(small.view(), SharedString::new("\u{10400}").view(), 0, true),
+            1
+        );
+        assert_eq!(
+            last_index_of(small.view(), SharedString::new("\u{10400}y").view(), 9, true),
+            1
+        );
+        // A pair against a lone high half followed by another unit does not match.
+        let lone = SharedString::from_utf16(&[0x58, 0xD801, 0x59, 0x59]);
+        assert!(!region_matches(small.view(), 0, lone.view(), 0, 4, true));
     }
 }

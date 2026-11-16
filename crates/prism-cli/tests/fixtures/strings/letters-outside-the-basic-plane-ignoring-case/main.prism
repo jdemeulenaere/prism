@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/text/index_of
+import /prism/text/replace
+import /prism/text/starts_with
+fun main() {
+    val small = "x\uD801\uDC28y"
+    val capital = "X\uD801\uDC00Y"
+    println(small.equals(capital, ignoreCase = true))
+    println(small.contains("\uD801\uDC00", ignoreCase = true))
+    println(small.regionMatches(2, capital, 2, 1, ignoreCase = true))
+    println(small.replace("\uD801\uDC00", "-", ignoreCase = true))
+    println(small.indexOf("\uD801\uDC00Y", 0, ignoreCase = true))
+    println(small.lastIndexOf("\uD801\uDC00", 9, ignoreCase = true))
+    println(small.startsWith("X\uD801\uDC00", ignoreCase = true))
+    println(small.endsWith("\uD801\uDC00Y", ignoreCase = true))
+}
