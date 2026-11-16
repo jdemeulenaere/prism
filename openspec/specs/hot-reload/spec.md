@@ -195,7 +195,7 @@ When `main` returns, the session MUST run the end-of-run steps as `prism run` do
 - **THEN** stdout holds `0`, `1`, `0` and `2`, and stderr holds, in order, `watch: main returned with status 0; waiting for changes`, `watch: running main again` and the same `main returned` line
 
 ### Requirement: A Runtime Error Stops the Program, Not the Session
-Under `--watch`, a runtime error MUST be reported as the `execution` spec requires, and MUST stop the program: no further code of it runs and no drop runs. The session MUST print `watch: the program stopped with a runtime error; waiting for changes` and keep watching. The next change that compiles MUST run `main` again in a fresh program.
+Under `--watch`, a runtime error that ends the run MUST be reported as the `execution` spec requires, and MUST end the run and not the session: no further code of the program runs. The session MUST print `watch: the program stopped with a runtime error; waiting for changes` and keep watching. The next change that compiles MUST run `main` again in a fresh program.
 
 #### Scenario: Fixing a division by zero
 - **WHEN** `fun main() { val zero = 0; println(1 / zero) }` runs under `after exit: edit main.prism main.prism.v2`, where `main.prism.v2` prints `1 / 1`
@@ -428,3 +428,14 @@ A test or cast to a class or an interface MUST give the same answer for an objec
 #### Scenario: An old object tested by new code
 - **WHEN** `interface Named`, `open class Shape`, `class Circle : Shape(), Named`, `fun check(x: Any): Boolean = x is Shape` and `fun main() { val c: Any = Circle(); println(check(c)); println(check(c)) }` run under `after line 1: edit main.prism main.prism.v2`, where the body of `check` becomes `x is Circle && x is Named && x !is Int`
 - **THEN** stdout holds `true` and `true`, and stderr is exactly `reload: applied main.prism` and `watch: main returned with status 0; waiting for changes`
+
+### Requirement: A Reload Applied While an Error Propagates
+A reload applied while an error unwinds (at the entry of a hook that releasing a frame's values runs) MUST leave the frames being left in the code they entered: each MUST release what it holds as the code that made it recorded, and the error MUST reach its boundary unchanged. A reload MUST register, retire or look up nothing for errors.
+
+#### Scenario: An edit applied inside a hook on an error path
+- **WHEN** with the `Noisy` of `execution`'s "Locals run their hooks in reverse order", `fun zero(): Int = 0`, `fun fail(): Int = 1 / zero()`, `fun work(): Int { val a = Noisy("a"); return fail() }` and `fun main() { println(work()) }` run with `--check-allocations` under `after line 1: edit main.prism main.prism.v2`, where `work` returns `7` without calling `fail`
+- **THEN** stdout is `drop a`, stderr holds `reload: applied main.prism` and `panic: division by zero` with the location of the division in the first version, then `watch: the program stopped with a runtime error; waiting for changes`, and no leak is reported
+
+#### Scenario: A run after an uncaught error runs the new code
+- **WHEN** the same program runs under `after exit: edit main.prism main.prism.v2`
+- **THEN** stderr holds the runtime error, `watch: the program stopped with a runtime error; waiting for changes` and `watch: running main again`, and stdout is `drop a`, then `drop a` and `7`

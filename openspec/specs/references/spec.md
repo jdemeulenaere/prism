@@ -876,7 +876,7 @@ A `var` field whose type is neither `Copy` (a type parameter unless bounded by `
 - **THEN** stdout is `1` and `2`, one per line, and the exit status is 0
 
 ### Requirement: Writes of Guarded Fields Are Exclusive Accesses
-A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST hold its access to the last guarded field it crosses exclusive. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST end the program with the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
+A write of a guarded field MUST be an exclusive access for the write alone, and a mutable borrow taken through a shared reference of a place reached through a guarded field MUST hold its access to the last guarded field it crosses exclusive. An access that conflicts with a held one, their memory overlapping and one of them exclusive, MUST raise the run-time error `field accessed while borrowed` at the new access. A `var` field of a `Copy` type MUST take no access.
 
 #### Scenario: Writing an element's field while the list is read
 - **WHEN** `struct Todo { var title: String }` and `struct Bag { var items: List<Todo> }` are declared and `fun f(a: &Bag, b: &Bag) { for (t in a.items) { b.items[0].title = "y" } }` and `fun main() { val bag = Bag(listOf(Todo("x"))); f(bag, bag); println(bag.items[0].title) }` run with `--check-allocations`
