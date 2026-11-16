@@ -10,8 +10,8 @@ compose fun C(label: String) {
     Leaf()
     println(s.length)
 }
-fun screen(): compose () -> Unit = { C("x") }
+fun screen(label: String): compose () -> Unit = { C(label) }
 fun main() {
-    val c = composition(screen())
-    c.setContent(screen())
+    val c = composition(screen("x"))
+    c.setContent(screen("y"))
 }

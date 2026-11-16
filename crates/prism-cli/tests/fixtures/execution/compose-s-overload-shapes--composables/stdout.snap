@@ -11,5 +11,4 @@ false
 screen 5
 label int 5
 label content 5
-label string inner
 true

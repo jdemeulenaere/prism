@@ -1,10 +1,18 @@
-// expect: E4037
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
 import /prism/compose/runtime/state
+import /prism/core
 
 struct Box { var title: String }
 fun Box.name(): &String = &title
-compose fun Label(s: &String) { }
+compose fun Label(s: &String) { println(s) }
 compose fun A(b: &Box, s: &MutableState<String>) {
     Label(s.value)
     Label(b.name())
+}
+fun main() {
+    val b = Box("t")
+    val s = mutableStateOf("v")
+    val c = composition { A(b, s) }
 }

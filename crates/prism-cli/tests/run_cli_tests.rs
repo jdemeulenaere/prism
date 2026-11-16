@@ -2516,7 +2516,8 @@ fn restart_groups_and_slot_type_records_in_the_ir_dump() {
 
 /// code-generation: "Entries of closures" (`compose-transform`): a closure owning only `Copy`
 /// captures in an allocated environment has an environment equality and duplicate function,
-/// and one owning a `String` has neither.
+/// and one owning a `String` has an equality, comparing it by `==`, and no duplicate, since its
+/// environment needs a drop (D13 of `strings-as-objects`).
 #[test]
 fn entries_of_closures() {
     let directory = single_file(
@@ -2529,7 +2530,7 @@ fn entries_of_closures() {
     let dump = stdout(&output);
     assert!(dump.contains("function main::main#closure0#equals-environment\n"));
     assert!(dump.contains("function main::main#closure0#duplicate-environment\n"));
-    assert!(!dump.contains("main::main#closure1#equals-environment"));
+    assert!(dump.contains("function main::main#closure1#equals-environment\n"));
     assert!(!dump.contains("main::main#closure1#duplicate-environment"));
 }
 

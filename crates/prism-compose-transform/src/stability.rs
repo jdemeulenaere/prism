@@ -14,10 +14,11 @@
 use prism_mir::{Body, BodyOwner, LocalId};
 use prism_typed_tree::{Type, TypeTable};
 
-/// Whether a parameter of type `ty` can be kept: a `Copy` value without borrows, or a shared
+/// Whether a parameter of type `ty` can be kept: a `Copy` value without borrows, a string,
+/// kept as a reference to it and compared by `==` (D13 of `strings-as-objects`), or a shared
 /// reference, kept as its address (D8 of `composable-arguments-outlive`).
 pub fn is_keepable(ty: &Type, types: &TypeTable) -> bool {
-    if is_shared_reference(ty) {
+    if is_shared_reference(ty) || ty.is_string_value() {
         return true;
     }
     types.is_copy(ty) && ty.reference_outside_functions().is_none() && !is_reference(ty)
@@ -109,6 +110,8 @@ mod tests {
             Type::plain_struct(NominalId::new("main", "Point")),
             parameter(Some(TypeMarker::Copy)),
             shared(Type::Int),
+            Type::String,
+            Type::String.nullable(),
             shared(Type::String).nullable(),
             shared(function(false)),
             shared(function(false)).nullable(),
@@ -117,7 +120,6 @@ mod tests {
             assert!(is_keepable(ty, &types), "{} can be kept", ty);
         }
         let unkeepable = [
-            Type::String,
             Type::plain_struct(NominalId::new("main", "User")),
             Type::Reference {
                 mutable: true,

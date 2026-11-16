@@ -589,7 +589,7 @@ impl Walk<'_> {
     /// `classes`), a share moved into it.
     fn place(&self, id: ExpressionId, whole: bool) -> Outlives {
         let outlives = self.place_of(id, whole);
-        if whole && self.ty(id).is_class_value() && !matches!(outlives, Outlives::Durable) {
+        if whole && self.ty(id).is_shared_value() && !matches!(outlives, Outlives::Durable) {
             return Outlives::Moved;
         }
         outlives
@@ -948,7 +948,7 @@ impl Walk<'_> {
                     Outlives::Rejected(_)
                         if matches!(
                             self.ty(value),
-                            Type::Reference { inner, .. } if inner.is_class_value()
+                            Type::Reference { inner, .. } if inner.is_shared_value()
                         ) =>
                     {
                         Outlives::Moved
@@ -981,7 +981,7 @@ impl Walk<'_> {
                         // given another reference (D22 of `classes`).
                         let shared = matches!(
                             self.ty(value),
-                            Type::Reference { inner, .. } if inner.is_class_value()
+                            Type::Reference { inner, .. } if inner.is_shared_value()
                         );
                         if !shared {
                             self.record_moved_local(value);

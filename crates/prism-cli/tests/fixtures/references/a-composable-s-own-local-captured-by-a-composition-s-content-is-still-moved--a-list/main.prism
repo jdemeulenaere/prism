@@ -1,0 +1,13 @@
+// expect: E5001
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/compose/runtime/composition
+import /prism/core
+
+compose fun Show(s: &List<Int>) { }
+compose fun Hook(onCall: &() -> Unit) { }
+compose fun A(n: Int) {
+    val s = listOf(n)
+    Show(s)
+    Hook(onCall = { val c = composition { println(s.size) } })
+}

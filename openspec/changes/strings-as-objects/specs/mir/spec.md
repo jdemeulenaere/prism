@@ -25,6 +25,13 @@ A `for` loop over a string MUST lower to a share of the string into a temporary,
 
 ## MODIFIED Requirements
 
+### Requirement: Composable Calls Keep What They Pass
+In composed MIR, a call of a composable MUST be preceded, for each argument moved into the composition, by an operation keeping the value in the group open at the call and giving its kept address, and, for each argument passed through a share, by an operation keeping the share and giving the contents' address; the call MUST pass those addresses, with the caller's bits saying different for a moved value the operation did not keep. A closure given to a composable MUST be kept the same way.
+
+#### Scenario: A template and a closure kept for a call
+- **WHEN** `compose fun Button(label: &String, onClick: &() -> Unit) { }` is declared and `prism dump-mir --composed` runs on `compose fun Screen(n: Int) { Button("count $n") { println(n) } }`
+- **THEN** `main::Screen` builds the template into a temporary and keeps it with `composer keep_value<String>`, builds the closure and keeps it with `composer keep_value<() -> Unit>`, and calls `main::Button` with the two kept addresses and the bits of both uncertain: a kept `String` that equals the new one keeps its address, as a closure with equal captures does
+
 ### Requirement: Statements Assign Rvalues to Places
 Every place MUST be a local followed by projections: dereferences, fields by index, nullable payloads, payloads of a variant by index, and indices. A consumed place MUST be a move or copy operand, and every borrow MUST be an rvalue over a place recording whether it is shared or mutable and why it exists.
 

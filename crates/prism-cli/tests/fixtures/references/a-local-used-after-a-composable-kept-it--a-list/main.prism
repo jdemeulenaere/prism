@@ -1,0 +1,10 @@
+// expect: E5001
+import /prism/collections/list
+import /prism/collections/list_of
+
+compose fun Label(s: &List<Int>) { }
+compose fun Two() {
+    val label = listOf(1, 2)
+    Label(label)
+    Label(label)
+}

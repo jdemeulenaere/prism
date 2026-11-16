@@ -3134,6 +3134,22 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                 let address =
                     self.call_runtime("prism_compose_kept_slot", &[composer, index, record])?[0];
                 let value = self.read_location(Location::Memory(address), ty)?;
+                // A kept string is read as another reference to it, which the restarted body
+                // owns as its argument (D13 of `strings-as-objects`).
+                if ty.is_string_value() {
+                    let shared = value.scalar()?;
+                    if matches!(ty, Type::Nullable(_)) {
+                        let retain = self.builder.create_block();
+                        let done = self.builder.create_block();
+                        self.builder.ins().brif(shared, retain, &[], done, &[]);
+                        self.builder.switch_to_block(retain);
+                        crate::glue::retain_share(&mut self.builder, shared);
+                        self.builder.ins().jump(done, &[]);
+                        self.builder.switch_to_block(done);
+                    } else {
+                        crate::glue::retain_share(&mut self.builder, shared);
+                    }
+                }
                 self.write_place(destination, value, false)?;
             }
             // A value the composition keeps for a call, moved into the slot at the cursor, or

@@ -5,6 +5,7 @@ import /prism/compose/runtime/recompose_scope
 import /prism/compose/runtime/remember
 import /prism/core
 
-compose fun Label(t: String) { val s = currentRecomposeScope(); val first = remember { s.invalidate(); 0 }; println(t) }
-compose fun Screen() { println("screen"); Label("a") }
+struct Title { val text: String }
+compose fun Label(t: Title) { val s = currentRecomposeScope(); val first = remember { s.invalidate(); 0 }; println(t.text) }
+compose fun Screen() { println("screen"); Label(Title("a")) }
 fun main() { val c = composition { Screen() }; println(c.recompose()) }

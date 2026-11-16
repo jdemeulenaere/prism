@@ -64,11 +64,11 @@ Each group ends with `cargo fmt --all -- --check`, `cargo clippy --workspace --a
 
 ## 8. Composables and the toolkit
 
-- [ ] 8.1 `is_keepable` (`crates/prism-compose-transform/src/stability.rs`) accepts `String` and `String?`; the body gives the composer a share of the parameter (`rewrite.rs`), a restart reads it as a share (`restart.rs`, `Operation::KeptParameter` in `lower.rs`); the scenario "A string parameter is kept and compared with =="
-- [ ] 8.2 `Walk::place` and the two sites of `call` in `crates/prism-typechecker/src/durability.rs` use `is_shared_value()`; the `Rvalue::Keep` arm of `rewrite.rs` no longer marks a string `Source::Different`; the scenarios of "Strings Given to Composables Are Never Rejected" and "An equal string temporary skips its callee"; convert the `E4037` cases of 1.4
-- [ ] 8.3 Kept closures: `prepare_kept` (`captures.rs`) captures a string by pointer or by share, and environment equality compares string captures with `prism_rt_string_equals` (`glue.rs`); the restated scenario "A handler owning a String kept by its handle" and "A handler that captures a local string"
-- [ ] 8.4 Bless and read the cases and app sessions whose output counts recompositions; a count that rises is a finding to fix, not to bless; a main-spec scenario that states the old count is added to this delta as a MODIFIED block, with every scenario of its requirement, and `openspec validate strings-as-objects --strict` stays clean
-- [ ] 8.5 Run the frame benchmark as in 3.8, with ten runs this time; write the figures in `design.md` beside D18's prediction, and the records in `app_frame_timing.rs` if they moved, with the reason
+- [x] 8.1 `is_keepable` (`crates/prism-compose-transform/src/stability.rs`) accepts `String` and `String?`; the body gives the composer a share of the parameter (`rewrite.rs`), a restart reads it as a share (`restart.rs`, `Operation::KeptParameter` in `lower.rs`); the scenario "A string parameter is kept and compared with =="
+- [x] 8.2 `Walk::place` and the two sites of `call` in `crates/prism-typechecker/src/durability.rs` use `is_shared_value()`; the `Rvalue::Keep` arm of `rewrite.rs` no longer marks a string `Source::Different`; the scenarios of "Strings Given to Composables Are Never Rejected" and "An equal string temporary skips its callee"; convert the `E4037` cases of 1.4
+- [x] 8.3 Kept closures: `prepare_kept` (`captures.rs`) captures a string by pointer or by share, and environment equality compares string captures with `prism_rt_string_equals` (`glue.rs`); the restated scenario "A handler owning a String kept by its handle" and "A handler that captures a local string"
+- [x] 8.4 Bless and read the cases and app sessions whose output counts recompositions; a count that rises is a finding to fix, not to bless; a main-spec scenario that states the old count is added to this delta as a MODIFIED block, with every scenario of its requirement, and `openspec validate strings-as-objects --strict` stays clean
+- [x] 8.5 Run the frame benchmark as in 3.8, with ten runs this time; write the figures in `design.md` beside D18's prediction, and the records in `app_frame_timing.rs` if they moved, with the reason
 
 ## 9. The string library
 

@@ -485,9 +485,11 @@ impl<'a> Rewriter<'a> {
                     // A value that never compares equal is always new. A kept reference to
                     // an object compares as one word, by identity: the same object keeps
                     // its slot, so the callee sees the same address (D22 of `classes`).
+                    // A string compares by `==` (D13 of `strings-as-objects`).
                     if self.types.is_copy(&value_type)
                         || value_type.is_function_value()
                         || self.types.is_object_reference(&value_type)
+                        || value_type.is_string_value()
                     {
                         self.sources.remove(&local);
                     } else {
@@ -1298,6 +1300,14 @@ impl<'a> Rewriter<'a> {
             unit,
             span,
         );
+        // A skipped body still releases the parameters it owns, strings, which its own drops
+        // at the end of the body would have (D13 of `strings-as-objects`).
+        for index in 0..self.declared {
+            let parameter = Place::local(LocalId((index + 1) as u32));
+            let next = self.new_block();
+            self.drop_then(parameter, next, span);
+            self.current = next;
+        }
         let end = self.end.expect("an end");
         self.goto(end, span);
         self.current = body;
@@ -1328,14 +1338,20 @@ impl<'a> Rewriter<'a> {
             span,
         );
         let result = self.temporary(Type::Long);
+        // A string is kept as another reference to it, which the slot owns: the body keeps
+        // its own (D13 of `strings-as-objects`).
+        let parameter = Place::local(LocalId((index + 1) as u32));
+        let kept = if ty.is_string_value() {
+            let share = self.temporary(ty.clone());
+            self.assign(share, Rvalue::Share(parameter), span);
+            Operand::Move(Place::local(share), span)
+        } else {
+            Operand::Copy(parameter, span)
+        };
         let composer = self.composer();
         self.operation(
             ComposerOperation::Keep(ty.clone()),
-            vec![
-                composer,
-                self.copy(LocalId((index + 1) as u32)),
-                self.copy(passed),
-            ],
+            vec![composer, kept, self.copy(passed)],
             vec![Type::Long, ty, Type::Long],
             Place::local(result),
             span,

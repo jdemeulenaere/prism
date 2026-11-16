@@ -1,8 +1,16 @@
-// expect: E4037
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/core
+
 struct Box { var title: String, val name: String }
-compose fun Label(s: &String) { }
+compose fun Label(s: &String) { println(s) }
 compose fun A(b: &Box) { Label(b.title) }
 compose fun B() {
     val b = Box("a", "b")
     Label(b.name)
+}
+fun main() {
+    val box = Box("a", "b")
+    val c = composition { A(box); B() }
 }

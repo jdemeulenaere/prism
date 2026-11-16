@@ -122,7 +122,7 @@ compose composed skippable fun main::Screen(_1: Int, _2: Long, _3: Long): Unit @
     _7 = call composer keep_value<() -> Unit>(copy _2, move _6) -> bb4 @4:49
   bb4:
     storage_live _8 @4:30
-    _8 = call compose main::Button(move _5, move _7, copy _2, const 4L) -> bb1 @4:30
+    _8 = call compose main::Button(move _5, move _7, copy _2, const 0L) -> bb1 @4:30
   bb5:
     _11 = const 0L @4:1
     _12 = bits copy _3 >>> const 1 @4:1

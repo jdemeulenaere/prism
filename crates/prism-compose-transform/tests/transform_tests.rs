@@ -221,7 +221,7 @@ fn which_composables_are_skippable() {
         let skippable = header.contains("skippable");
         assert_eq!(
             skippable,
-            matches!(name, "A" | "C" | "F" | "I" | "J" | "L"),
+            matches!(name, "A" | "B" | "C" | "F" | "I" | "J" | "L"),
             "{}: {}",
             name,
             header

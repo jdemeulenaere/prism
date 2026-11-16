@@ -1,0 +1,12 @@
+// expect: E4037
+import /prism/collections/list
+import /prism/collections/list_of
+import /prism/compose/runtime/state
+
+struct Box { var title: List<Int> }
+fun Box.name(): &List<Int> = &title
+compose fun Label(s: &List<Int>) { }
+compose fun A(b: &Box, s: &MutableState<List<Int>>) {
+    Label(s.value)
+    Label(b.name())
+}

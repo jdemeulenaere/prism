@@ -1,5 +1,0 @@
-error[E4037]: the argument for 'text' may not outlive the composable 'Text'
-  --> main.prism:12:10
-   12 |     Text(profile.name)
-      |          ^^^^^^^^^^^^ 'name' is a 'var' field, which any reference may replace
-   = help: make 'name' a 'val' field holding a 'MutableState', whose writes redraw what reads it, or pass a clone ('profile.name.clone()'), which the composition keeps, or 'remember' the value

@@ -1,11 +1,13 @@
-// expect: E5001
+// expect: ok
+// run: 0
 import /prism/compose/runtime/composition
 import /prism/core
 
-compose fun Show(s: &String) { }
+compose fun Show(s: &String) { println(s) }
 compose fun Hook(onCall: &() -> Unit) { }
 compose fun A(n: Int) {
     val s = "number $n"
     Show(s)
     Hook(onCall = { val c = composition { println(s) } })
 }
+fun main() { val c = composition { A(3) } }

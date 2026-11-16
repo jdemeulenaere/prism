@@ -1240,9 +1240,10 @@ impl<'a> Graph<'a> {
             entry.variable_field = false;
             return;
         }
-        // A whole `val` binding of an `Rc` is shared, as an owning closure shares it.
+        // A whole `val` binding of an `Rc`, a class value or a string is shared, as an owning
+        // closure shares it (D13 of `strings-as-objects`).
         if entry.projections.is_empty()
-            && (matches!(local.ty, Type::Rc(_)) || local.ty.is_class_value())
+            && (matches!(local.ty, Type::Rc(_)) || local.ty.is_shared_value())
         {
             entry.mode = CaptureMode::Share;
             return;
@@ -1934,8 +1935,8 @@ mod tests {
     }
 
     /// D7 of `composable-arguments-outlive`: a closure the composition keeps takes the address
-    /// of a durable place, copies a `Copy` path of `val` fields and moves an owned `val` local
-    /// of its composable, kept by the composition.
+    /// of a durable place, copies a `Copy` path of `val` fields and shares an owned `val` string
+    /// local of its composable (D13 of `strings-as-objects`), kept by the composition.
     #[test]
     fn kept_closures_take_pointers_copies_and_moves() {
         let file = checked(
@@ -1951,7 +1952,7 @@ mod tests {
         for (name, captured, mode) in [
             ("a", "todo", CaptureMode::Pointer),
             ("b", "todo", CaptureMode::Copied),
-            ("c", "s", CaptureMode::Moved),
+            ("c", "s", CaptureMode::Share),
             // A durable reference is copied whole: its copy is the address.
             ("d", "todo", CaptureMode::Copied),
         ] {

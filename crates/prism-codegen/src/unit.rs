@@ -222,16 +222,19 @@ impl CodeUnit {
 }
 
 /// Whether a closure of environment `environment` is comparable: each capture is a pointer, a
-/// share or an owned `Copy` value (D9 of `compose-transform`, D7 of
-/// `composable-arguments-outlive`). A comparable closure's descriptor has an environment
-/// equality entry.
+/// share, an owned `Copy` value or a string, compared by `==` (D9 of `compose-transform`, D7 of
+/// `composable-arguments-outlive`, D13 of `strings-as-objects`). A comparable closure's
+/// descriptor has an environment equality entry.
 pub(crate) fn is_comparable_environment(
     environment: &crate::layout::EnvironmentLayout,
     types: &prism_typed_tree::TypeTable,
 ) -> bool {
     environment.kind != EnvironmentKind::Frame
         && environment.captures.iter().all(|field| {
-            !field.owned || matches!(field.ty, Type::Rc(_)) || types.is_copy(&field.ty)
+            !field.owned
+                || matches!(field.ty, Type::Rc(_))
+                || field.ty.is_string_value()
+                || types.is_copy(&field.ty)
         })
 }
 

@@ -110,7 +110,19 @@ pub(crate) fn restart_body(
         let (word, shift) = bit_position(index);
         constants[word] |= SAME << shift;
     }
-    let mut arguments: Vec<Operand> = kept.iter().map(|local| copy(*local)).collect();
+    // A kept string is read as another reference to it, which the call is given (D13 of
+    // `strings-as-objects`).
+    let mut arguments: Vec<Operand> = kept
+        .iter()
+        .zip(&parameter_types)
+        .map(|(local, ty)| {
+            if ty.is_string_value() {
+                Operand::Move(Place::local(*local), span)
+            } else {
+                copy(*local)
+            }
+        })
+        .collect();
     arguments.push(copy(composer));
     arguments.extend(
         constants

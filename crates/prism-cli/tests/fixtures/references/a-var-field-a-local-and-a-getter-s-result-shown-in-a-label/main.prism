@@ -1,0 +1,18 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+struct Box { var title: String, val name: String }
+fun Box.label(): &String = &name
+compose fun Label(s: &String) { println(s) }
+compose fun Screen(b: &Box, local: String) {
+    Label(b.title)
+    Label(local)
+    Label(b.label())
+    println(local.length)
+}
+fun main() {
+    val b = Box("t", "n")
+    val c = composition { Screen(b, "loc") }
+}

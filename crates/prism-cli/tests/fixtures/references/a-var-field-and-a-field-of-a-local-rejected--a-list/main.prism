@@ -1,0 +1,11 @@
+// expect: E4037
+import /prism/collections/list
+import /prism/collections/list_of
+
+struct Box { var title: List<Int>, val name: List<Int> }
+compose fun Label(s: &List<Int>) { }
+compose fun A(b: &Box) { Label(b.title) }
+compose fun B() {
+    val b = Box(listOf(1), listOf(2))
+    Label(b.name)
+}

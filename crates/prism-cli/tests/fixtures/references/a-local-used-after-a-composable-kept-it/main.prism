@@ -1,7 +1,12 @@
-// expect: E5001
-compose fun Label(s: &String) { }
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/core
+
+compose fun Label(s: &String) { println(s) }
 compose fun Two() {
     val label = "x" + "y"
     Label(label)
     Label(label)
 }
+fun main() { val c = composition { Two() } }

@@ -25,6 +25,13 @@ A descriptor flagged as variable-size MUST describe objects whose allocation the
 
 ## MODIFIED Requirements
 
+### Requirement: Keepable Closures Compare and Duplicate Their Environments
+A closure that captures nothing, or whose captures are pointers, shares, owned `Copy` values and owned strings, MUST have an environment equality entry, comparing two environments' captures in capture order: a pointer by its address, a share by its allocation, and a `Copy` value or a string with `==`. When such a closure's environment is allocated and needs no drop (it owns no share and no string), it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
+
+#### Scenario: Entries of closures
+- **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
+- **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and for `main::main#closure1`, which owns a string, `main::main#closure1#equals-environment` and no duplicate entry
+
 ### Requirement: Scalar Values Are Represented Natively
 A `Byte`, a `Short`, an `Int` and a `Long` MUST be integers of 8, 16, 32 and 64 bits, a `Float` and a `Double` IEEE 754 floats of 32 and 64 bits, a `Boolean` a byte holding 0 or 1, a `Char` a 32-bit integer holding one UTF-16 unit, zero-extended, and a reference a pointer. `Unit` and `Nothing` MUST have no representation: a `Unit` parameter or result is left out of a function's signature, and a function returning `Nothing` has no result. Functions MUST use the host platform's C calling convention.
 

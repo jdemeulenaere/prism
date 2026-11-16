@@ -11,15 +11,16 @@ compose fun Label(n: Int) {
     val b = remember { 2 }
     println("label $n $a $b")
 }
-compose fun Wrapper(s: String) {
-    println("wrapper 1 $s")
+struct Name { val text: String }
+compose fun Wrapper(s: Name) {
+    println("wrapper 1 ${s.text}")
     Label(5)
 }
 fun main() {
     val state = mutableStateOf(0)
     val c = composition {
         println("root ${state.value}")
-        Wrapper("w")
+        Wrapper(Name("w"))
     }
     state.value = 1
     println(c.recompose())

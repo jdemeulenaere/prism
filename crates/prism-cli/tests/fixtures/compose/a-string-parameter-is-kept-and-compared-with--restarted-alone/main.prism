@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+compose fun Label(text: String, t: String?, s: &State<Int>) { println("$text ${t ?: "-"} ${s.value}") }
+compose fun Screen(n: &MutableState<Int>, s: &State<Int>) {
+    println("screen")
+    Label("n " + n.value.toString(), if (n.value > 1) "x" + n.value.toString() else null, s)
+}
+fun main() {
+    val n = mutableStateOf(1)
+    val s = mutableStateOf(0)
+    val c = composition { Screen(n, s) }
+    s.value = 1
+    println(c.recompose())
+    s.value = 2
+    println(c.recompose())
+    n.value = 2
+    println(c.recompose())
+    s.value = 3
+    println(c.recompose())
+    n.value = 3
+    s.value = 4
+    println(c.recompose())
+}
