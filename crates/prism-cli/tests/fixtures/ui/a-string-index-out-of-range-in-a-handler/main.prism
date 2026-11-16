@@ -1,0 +1,28 @@
+// expect: ok
+// run: 101
+// error-returns: only
+// events: events.txt
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+// The string's character entry raises in D9's shape while the handler's function holds two
+// strings: both are released, and the app goes on.
+fun letter(word: String, at: Int): Int {
+    val label = word + "!"
+    val c = word[at]
+    return label.length + c.code * 0
+}
+compose fun Screen() {
+    val count = remember { mutableStateOf(0) }
+    Column {
+        Text("Count: ${count.value}")
+        Button(onClick = { count.value = count.value + letter("ab" + "c", 3) }) { Text("boom") }
+        Button(onClick = { count.value = count.value + letter("ab" + "c", 1) }) { Text("+") }
+    }
+}
+fun main() { runApp(width = 400, height = 300) { Screen() } }

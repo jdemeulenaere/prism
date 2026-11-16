@@ -68,6 +68,10 @@ Each function a raised error leaves MUST drop every value it holds there, exactl
 - **WHEN** a headless app's handler holds an access to a remembered struct's list while it reads a top-level value whose initializer divides by zero, and the script clicks it, then a button that assigns the list, then the first again, under `--check-allocations`
 - **THEN** each click of the first reports the error with `  uncaught in an event handler`, the assignment is not a conflicting access, and the exit status is 101: the raise ended the accesses of the frames it left, and only those
 
+#### Scenario: A substring out of range is raised
+- **WHEN** with that `Noisy`, `fun cut(s: String, end: Int): String { val n = Noisy("cut"); return s.substring(1, end) }` and `fun main() { val m = Noisy("main"); val s = "ab" + "c"; println(cut(s, 3)); println(cut(s, 5)) }` run with `--check-allocations`
+- **THEN** stdout is `drop cut`, `bc`, `drop cut` and `drop main`, stderr holds only `panic: string range 1..5 out of range for length 3` and the location of the call, and the exit status is 101: the entry raised after freeing what it made, and the error object, released at `main`, is not reported
+
 #### Scenario: A superclass initializer that raises
 - **WHEN** `open class Base(d: Int)` initializes a `Part` property, then `val n: Int = 10 / d`, then another `Part`, `class Derived(d: Int) : Base(d)` adds a `Part` of its own, and `main` makes a thousand `Derived(1)` and then a `Derived(0)` under `--check-allocations`
 - **THEN** stderr holds only the division's error and the exit status is 101: the half-built object is released with the part written before the error, and nothing is released for the rest

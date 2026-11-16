@@ -1,0 +1,3 @@
+panic: string index 3 out of range for length 3
+  at main.prism:17:13
+  uncaught in an event handler

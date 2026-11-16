@@ -187,7 +187,7 @@ const CONVERSIONS: &[(&str, &str, usize, Kind)] = &[
     (
         "prism-object/src/lib.rs",
         "RuntimeTable",
-        5,
+        9,
         Kind::NotGenerated,
     ),
     // The text measurer of a layout pass: a trait object, not a function.

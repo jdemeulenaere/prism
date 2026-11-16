@@ -21,6 +21,10 @@ When an event handler returns an error, `runApp` MUST report it as an uncaught e
 - **WHEN** a headless app's handler calls a function that holds a string and calls the open member `size()` of a `Step`, whose override in a subclass divides by zero, and the script clicks it between two clicks of a handler whose step does not raise, under `--check-allocations`
 - **THEN** stderr holds the error once with `  uncaught in an event handler`, the count shows both other clicks, and nothing is reported as leaked
 
+#### Scenario: A string index out of range in a handler
+- **WHEN** a headless app's handler calls a function that holds two strings and reads a character at an index out of range, between two clicks of a handler whose index is in range, under `--check-allocations`
+- **THEN** stderr holds the string's index error once with `  uncaught in an event handler`, the count shows both other clicks, and nothing is reported as leaked
+
 #### Scenario: A failed cast to a class in a handler
 - **WHEN** a headless app's handler casts a `Circle` held as a `Shape` to `Square` with `as`, while its function holds a string, between two clicks of a handler whose cast succeeds, under `--check-allocations`
 - **THEN** stderr holds the class-cast error once with `  uncaught in an event handler`, the count shows both other clicks, and nothing is reported as leaked

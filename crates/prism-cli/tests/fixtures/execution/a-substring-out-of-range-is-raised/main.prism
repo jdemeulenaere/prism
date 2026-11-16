@@ -1,0 +1,20 @@
+// expect: ok
+// run: 101
+// error-returns: only
+import /prism/core
+import /prism/text/substring
+
+struct Noisy { val name: String }
+operator mut fun Noisy.drop() { println("drop " + name) }
+// The range error is raised after the entry freed what it made: the frames' values are
+// released, the error object with its range too.
+fun cut(s: String, end: Int): String {
+    val n = Noisy("cut")
+    return s.substring(1, end)
+}
+fun main() {
+    val m = Noisy("main")
+    val s = "ab" + "c"
+    println(cut(s, 3))
+    println(cut(s, 5))
+}
