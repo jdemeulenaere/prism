@@ -1,10 +1,7 @@
 // An empty layout that takes space, after Compose's `Spacer`.
 package prism.compose.layout
 
-import /prism/compose/ui/constraints
-import /prism/compose/ui/measure_scope
-import /prism/compose/ui/modifier
-import /prism/compose/ui/node
+import /prism/compose/ui/{constraints, measure_scope, modifier, node}
 
 // An empty node whose size comes from its modifier and its constraints.
 public compose fun Spacer(modifier: Modifier) {

@@ -5,16 +5,12 @@
 // reload under `prism run --watch examples/apps/counter/main.prism`.
 package apps.counter
 
-import /prism/compose/layout/arrangement
-import /prism/compose/layout/column
-import /prism/compose/layout/padding
+import /prism/compose/layout/{arrangement, column, padding}
 import /prism/compose/material3/button
 import /prism/compose/material3/text
 import /prism/compose/runtime/remember
 import /prism/compose/runtime/state
-import /prism/compose/ui/dp
-import /prism/compose/ui/modifier
-import /prism/compose/ui/run_app
+import /prism/compose/ui/{dp, modifier, run_app}
 
 // The counter's model: its count, a state that the button's label reads, and the methods
 // that change it.

@@ -1,9 +1,7 @@
 // The theme, after Material 3's `MaterialTheme`.
 package prism.compose.material3
 
-import /prism/compose/ui/color
-import /prism/compose/ui/text_style
-import /prism/compose/ui/text_unit
+import /prism/compose/ui/{color, text_style, text_unit}
 import color_scheme
 import typography
 

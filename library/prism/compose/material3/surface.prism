@@ -3,11 +3,7 @@ package prism.compose.material3
 
 import /prism/compose/foundation/background
 import /prism/compose/layout/box
-import /prism/compose/ui/alignment
-import /prism/compose/ui/color
-import /prism/compose/ui/modifier
-import /prism/compose/ui/node
-import /prism/compose/ui/shape
+import /prism/compose/ui/{alignment, color, modifier, node, shape}
 import color_scheme
 import material_theme
 

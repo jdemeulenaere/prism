@@ -1,11 +1,7 @@
 // Running an app: its window and its frame loop.
 package prism.compose.ui
 
-import constraints
-import layout_modifier
-import measurable
-import measure_scope
-import modifier
+import {constraints, layout_modifier, measurable, measure_scope, modifier}
 
 // Runs an app composing `content` in a window titled `title` of `width` × `height` logical
 // pixels, until the window closes or a headless run's event script ends; then frees everything

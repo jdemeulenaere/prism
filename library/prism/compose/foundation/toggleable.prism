@@ -1,9 +1,7 @@
 // The toggle modifier, after Compose's `Modifier.toggleable`.
 package prism.compose.foundation
 
-import /prism/compose/ui/handler_id
-import /prism/compose/ui/modifier
-import /prism/compose/ui/role
+import /prism/compose/ui/{handler_id, modifier, role}
 
 // This chain followed by a toggle target over the bounds of the rest of the chain, calling
 // `onValueChange` with the opposite of `value` when it is enabled. Only while an app runs.

@@ -2,10 +2,7 @@
 package prism.compose.material3
 
 import /prism/compose/foundation/basic_text
-import /prism/compose/ui/color
-import /prism/compose/ui/modifier
-import /prism/compose/ui/text_style
-import /prism/compose/ui/text_unit
+import /prism/compose/ui/{color, modifier, text_style, text_unit}
 import material_theme
 import typography
 

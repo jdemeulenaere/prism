@@ -4,12 +4,7 @@ package prism.compose.ui
 
 import /prism/core/conversions
 import /prism/core/primitives
-import constraints
-import handler_id
-import measurable
-import measure_scope
-import modifier
-import placeable
+import {constraints, handler_id, measurable, measure_scope, modifier, placeable}
 
 // This chain followed by a layout modifier whose step is `measure`: it measures the rest of the
 // chain, the elements after it then the node's content, once with `measurable.measure`, and

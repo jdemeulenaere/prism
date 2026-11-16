@@ -3,10 +3,7 @@
 package prism.compose.ui
 
 import /prism/compose/runtime/current_composer
-import constraints
-import measurable
-import measure_scope
-import modifier
+import {constraints, measurable, measure_scope, modifier}
 
 // A node of the UI tree: one word naming a node of the UI runtime, `Copy`.
 internal struct NodeId : Copy { internal val word: Long }

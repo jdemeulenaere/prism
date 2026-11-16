@@ -1,11 +1,7 @@
 // An editable text without a theme, after Compose's `BasicTextField`.
 package prism.compose.foundation
 
-import /prism/compose/ui/color
-import /prism/compose/ui/modifier
-import /prism/compose/ui/node
-import /prism/compose/ui/text_style
-import /prism/compose/ui/text_unit
+import /prism/compose/ui/{color, modifier, node, text_style, text_unit}
 
 // A one-line field showing `value`: clicking it takes the focus, and each edit calls
 // `onValueChange` with the new text, which the field shows once the program passes it back.

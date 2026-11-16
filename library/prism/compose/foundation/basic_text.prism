@@ -1,11 +1,7 @@
 // Text without a theme, after Compose's `BasicText`.
 package prism.compose.foundation
 
-import /prism/compose/ui/color
-import /prism/compose/ui/modifier
-import /prism/compose/ui/node
-import /prism/compose/ui/text_style
-import /prism/compose/ui/text_unit
+import /prism/compose/ui/{color, modifier, node, text_style, text_unit}
 
 // Shows `text` in `style`, an unspecified colour taking the content colour around it and an
 // unspecified size 16.

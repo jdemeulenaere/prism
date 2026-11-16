@@ -4,9 +4,7 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import hash_set
-import list
-import set
+import {hash_set, list, set}
 
 // A read-only set of the elements.
 public fun <T> setOf(vararg elements: T): Set<T> = linkedSetOf(*elements)

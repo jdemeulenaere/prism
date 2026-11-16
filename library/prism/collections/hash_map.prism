@@ -7,13 +7,7 @@ package prism.collections
 import /prism/core
 import /prism/core/bits
 import /prism/core/primitives
-import array
-import collection
-import hash_index
-import hash_map_views
-import map_text
-import maps
-import set
+import {array, collection, hash_index, hash_map_views, map_text, maps, set}
 
 // Keys and their values, in the order the keys were first put.
 public open class HashMap<K, V>(initialCapacity: Int) : MutableMap<K, V> {

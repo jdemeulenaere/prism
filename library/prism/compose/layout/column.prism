@@ -1,9 +1,7 @@
 // A layout that places its children one below the other, after Compose's `Column`.
 package prism.compose.layout
 
-import /prism/compose/ui/alignment
-import /prism/compose/ui/modifier
-import /prism/compose/ui/node
+import /prism/compose/ui/{alignment, modifier, node}
 import arrangement
 import row_column
 

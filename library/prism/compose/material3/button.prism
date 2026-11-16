@@ -1,22 +1,10 @@
 // Buttons, after Material 3's `Button`, `ButtonDefaults` and `ButtonColors`.
 package prism.compose.material3
 
-import /prism/compose/foundation/background
-import /prism/compose/foundation/clickable
-import /prism/compose/foundation/shapes
-import /prism/compose/layout/arrangement
-import /prism/compose/layout/padding
-import /prism/compose/layout/row
-import /prism/compose/layout/size
-import /prism/compose/ui/alignment
-import /prism/compose/ui/color
-import /prism/compose/ui/dp
-import /prism/compose/ui/modifier
-import /prism/compose/ui/role
-import /prism/compose/ui/shape
-import color_scheme
-import material_theme
-import surface
+import /prism/compose/foundation/{background, clickable, shapes}
+import /prism/compose/layout/{arrangement, padding, row, size}
+import /prism/compose/ui/{alignment, color, dp, modifier, role, shape}
+import {color_scheme, material_theme, surface}
 
 // The colours of a button, enabled and disabled.
 public struct ButtonColors : Copy {

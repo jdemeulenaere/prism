@@ -5,15 +5,7 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import array
-import collection
-import collection_text
-import hash_map
-import iterator
-import map_text
-import maps
-import set
-import set_text
+import {array, collection, collection_text, hash_map, iterator, map_text, maps, set, set_text}
 
 // Walks the entries that are not holes; gives keys (`kind` 0), values (1) or entries (2).
 internal class HashMapIterator<K, V, T>(

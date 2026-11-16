@@ -4,13 +4,8 @@ package prism.compose.material3
 import /prism/compose/foundation/basic_text_field
 import /prism/compose/layout/padding
 import /prism/compose/layout/size
-import /prism/compose/ui/color
-import /prism/compose/ui/dp
-import /prism/compose/ui/modifier
-import /prism/compose/ui/text_style
-import color_scheme
-import material_theme
-import typography
+import /prism/compose/ui/{color, dp, modifier, text_style}
+import {color_scheme, material_theme, typography}
 
 // A text field showing `value` in an outlined frame, at least 200 pixels wide, its text 8
 // pixels inside the frame.

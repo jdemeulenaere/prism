@@ -1,9 +1,7 @@
 // The click modifier, after Compose's `Modifier.clickable`.
 package prism.compose.foundation
 
-import /prism/compose/ui/handler_id
-import /prism/compose/ui/modifier
-import /prism/compose/ui/role
+import /prism/compose/ui/{handler_id, modifier, role}
 
 // This chain followed by a click target over the bounds of the rest of the chain, calling
 // `onClick` when it is enabled; a disabled one absorbs clicks. Only while an app runs.

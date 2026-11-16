@@ -4,13 +4,7 @@ package prism.collections
 
 import /prism/core
 import /prism/core/primitives
-import collection
-import collection_text
-import hash_map
-import hash_map_views
-import iterator
-import set
-import set_text
+import {collection, collection_text, hash_map, hash_map_views, iterator, set, set_text}
 
 // Elements without two equal ones, in the order they were first added.
 public open class HashSet<E>(initialCapacity: Int) : MutableSet<E> {

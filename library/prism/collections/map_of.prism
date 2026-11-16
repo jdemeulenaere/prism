@@ -5,10 +5,7 @@ package prism.collections
 import /prism/core
 import /prism/core/pair
 import /prism/core/primitives
-import hash_map
-import linked_hash_map
-import list
-import maps
+import {hash_map, linked_hash_map, list, maps}
 
 // A read-only map of the pairs.
 public fun <K, V> mapOf(vararg pairs: Pair<K, V>): Map<K, V> = linkedMapOf(*pairs)

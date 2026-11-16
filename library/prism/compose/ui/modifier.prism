@@ -2,10 +2,7 @@
 // applies. No modifier composes.
 package prism.compose.ui
 
-import alignment
-import color
-import handler_id
-import shape
+import {alignment, color, handler_id, shape}
 
 // One element of a modifier chain, with whole-pixel payloads and codes.
 public enum ModifierElement : Copy {

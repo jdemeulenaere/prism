@@ -2,11 +2,7 @@
 package prism.compose.layout
 
 import /prism/collections/list
-import /prism/compose/ui/alignment
-import /prism/compose/ui/constraints
-import /prism/compose/ui/measurable
-import /prism/compose/ui/measure_scope
-import /prism/compose/ui/placeable
+import /prism/compose/ui/{alignment, constraints, measurable, measure_scope, placeable}
 import /prism/core/conversions
 import /prism/core/primitives
 import arrangement

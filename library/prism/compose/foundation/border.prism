@@ -1,10 +1,7 @@
 // The border modifier, after Compose's `Modifier.border`.
 package prism.compose.foundation
 
-import /prism/compose/ui/color
-import /prism/compose/ui/dp
-import /prism/compose/ui/modifier
-import /prism/compose/ui/shape
+import /prism/compose/ui/{color, dp, modifier, shape}
 
 // This chain followed by a border `width` pixels wide of `color` in `shape`, drawn over the
 // bounds of the rest of the chain.
