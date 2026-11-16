@@ -28,6 +28,9 @@ pub enum TypeKind {
         parameter_kinds: Vec<ParameterKind>,
         return_type: Box<Type>,
     },
+    /// A star projection `*`, written only as a type argument (`Box<*>`, D8 of
+    /// `generic-classes`).
+    Star,
 }
 
 /// The name the compiler prints and keys a built-in type by, for a name the source may write
@@ -250,6 +253,7 @@ impl fmt::Display for Type {
                 }
                 write!(f, ") -> {}", return_type)
             }
+            TypeKind::Star => write!(f, "*"),
         }
     }
 }

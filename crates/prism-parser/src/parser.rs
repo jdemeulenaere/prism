@@ -86,6 +86,18 @@ enum AnnotationPlace {
     Accessor,
 }
 
+/// The declaration a type parameter list belongs to, which decides what its parameters may
+/// write (D1 of `generic-classes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TypeParameterPlace {
+    /// A function's: a bound that is `Copy`, `Clone` or a type; no variance.
+    Function,
+    /// A struct's or an enum's: no bound, no variance.
+    StructOrEnum,
+    /// A class's or an interface's: a bound that is a type, and `out` or `in`.
+    ClassOrInterface,
+}
+
 /// The error for a prefix `*` anywhere but at the start of an assignment target.
 const DEREF_OUTSIDE_TARGET: &str = "A prefix '*' writes through a reference and is only allowed on the left of '=', as in '*r = v'; reads through references are implicit";
 
@@ -965,7 +977,7 @@ impl Parser {
         self.expect(TokenKind::Fun)?;
         // Generic type parameters go between `fun` and the name or receiver: `fun <T> id()`.
         let type_parameters = if self.peek_kind() == &TokenKind::Lt {
-            self.parse_type_parameter_list(true)?
+            self.parse_type_parameter_list(TypeParameterPlace::Function)?
         } else {
             Vec::new()
         };
@@ -1214,7 +1226,7 @@ impl Parser {
             TypeKind::Reference { .. } => Some(
                 "A context parameter's type cannot be a reference: the context is always passed as a shared borrow",
             ),
-            TypeKind::Unit | TypeKind::Function { .. } => Some(
+            TypeKind::Unit | TypeKind::Function { .. } | TypeKind::Star => Some(
                 "A context parameter's type must be a single type name, not a parenthesized or function type",
             ),
         };
@@ -1252,7 +1264,7 @@ impl Parser {
                 TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => {
                     mentions(inner, type_parameters)
                 }
-                TypeKind::Unit => None,
+                TypeKind::Unit | TypeKind::Star => None,
                 TypeKind::Function {
                     receiver,
                     params,
@@ -1354,7 +1366,7 @@ impl Parser {
             "an extension property"
         };
         let type_parameters = if self.peek_kind() == &TokenKind::Lt {
-            self.parse_type_parameter_list(true)?
+            self.parse_type_parameter_list(TypeParameterPlace::Function)?
         } else {
             Vec::new()
         };
@@ -2332,7 +2344,7 @@ impl Parser {
         if self.peek_kind() == &TokenKind::Lt {
             self.bump(); // '<'
             while !self.at_closing_angle() && !self.is_eof() {
-                type_args.push(self.parse_type()?);
+                type_args.push(self.parse_type_argument()?);
                 if self.peek_kind() == &TokenKind::Comma {
                     self.bump();
                 } else {
@@ -2516,49 +2528,93 @@ impl Parser {
     /// The type parameters of a struct or enum, after its name, if any.
     fn parse_optional_type_parameters(&mut self) -> Result<Vec<TypeParameter>, ParseError> {
         if self.peek_kind() == &TokenKind::Lt {
-            self.parse_type_parameter_list(false)
+            self.parse_type_parameter_list(TypeParameterPlace::StructOrEnum)
         } else {
             Ok(Vec::new())
         }
     }
 
     /// A type parameter list `<T, U : Copy,>` from its `<`: one or more names, each with an
-    /// optional bound `: Copy` or `: Clone` when `allow_bounds` (function type parameters), and
-    /// an optional trailing comma.
-    fn parse_type_parameter_list(
+    /// optional bound and an optional trailing comma. A function's parameter takes `Copy`,
+    /// `Clone` or a type as its bound; a class's or an interface's a type, and `out` or `in`
+    /// before its name; a struct's or an enum's neither (D1 of `generic-classes`).
+    pub(crate) fn parse_type_parameter_list(
         &mut self,
-        allow_bounds: bool,
+        place: TypeParameterPlace,
     ) -> Result<Vec<TypeParameter>, ParseError> {
-        const ONE_BOUND: &str = "Only 'Copy' or 'Clone' can bound a type parameter until traits exist, and a type parameter has exactly one bound, as in '<T : Copy>' ('Copy' already implies 'Clone')";
+        const ONE_BOUND: &str = "A type parameter has exactly one bound, 'Copy', 'Clone' or a type, as in '<T : Copy>' or '<T : Comparable<T>>' ('Copy' already implies 'Clone'); several bounds and 'where' are not supported yet";
         let lt_span = self.expect(TokenKind::Lt)?.span;
         let mut parameters = Vec::new();
         while !self.at_closing_angle() && !self.is_eof() {
+            // `out` and `in` are words where a type parameter starts (Kotlin's soft keywords):
+            // a parameter named `out` stays legal.
+            let mut variance = prism_ast::Variance::Invariant;
+            let variance_span = self.peek().span;
+            if let Some(written) = self.variance_word() {
+                if matches!(self.peek_ahead(1), TokenKind::Ident(_)) {
+                    if place != TypeParameterPlace::ClassOrInterface {
+                        return Err(ParseError::new(
+                            format!(
+                                "Variance ('{}') is declared on a class's or an interface's type parameters, as in 'interface Source<out T>'; a function's, a struct's or an enum's type parameters are invariant",
+                                written.keyword().unwrap_or_default()
+                            ),
+                            variance_span,
+                        ));
+                    }
+                    variance = written;
+                    self.bump();
+                }
+            }
             let (name, span) = self.expect_ident()?;
             if name == "Copy" || name == "Clone" {
                 return Err(ParseError::new(ONE_BOUND, span));
             }
             let mut bound = None;
+            let mut upper_bound = None;
             let mut end = span;
             if self.peek_kind() == &TokenKind::Colon {
                 let colon = self.bump().span;
-                if !allow_bounds {
+                if place == TypeParameterPlace::StructOrEnum {
                     return Err(ParseError::new(
-                        "Type parameters of a struct or enum cannot be bounded yet; only a function's type parameters take a bound, as in 'fun <T : Copy> f()'",
+                        "Type parameters of a struct or enum cannot be bounded yet; a function's, a class's or an interface's type parameters take a bound, as in 'fun <T : Copy> f()'",
                         colon,
                     ));
                 }
                 let tok = self.peek().clone();
-                bound = Some(match &tok.kind {
-                    TokenKind::Ident(marker) if marker == "Copy" => TypeMarker::Copy,
-                    TokenKind::Ident(marker) if marker == "Clone" => TypeMarker::Clone,
-                    _ => return Err(ParseError::new(ONE_BOUND, tok.span)),
-                });
-                end = self.bump().span;
+                match &tok.kind {
+                    TokenKind::Ident(marker) if marker == "Copy" || marker == "Clone" => {
+                        if place != TypeParameterPlace::Function {
+                            return Err(ParseError::new(
+                                format!(
+                                    "'{}' bounds only a function's type parameter; a class's or an interface's type parameter is bounded by a type, as in 'class Box<T : Any>'",
+                                    marker
+                                ),
+                                tok.span,
+                            ));
+                        }
+                        bound = Some(if marker == "Copy" {
+                            TypeMarker::Copy
+                        } else {
+                            TypeMarker::Clone
+                        });
+                        end = self.bump().span;
+                    }
+                    _ => {
+                        let ty = self.parse_type()?;
+                        end = ty.span;
+                        upper_bound = Some(ty);
+                    }
+                }
+                if self.peek_kind() == &TokenKind::Colon {
+                    return Err(ParseError::new(ONE_BOUND, self.peek().span));
+                }
             }
             parameters.push(TypeParameter {
                 name,
+                variance,
                 bound,
-                span: span.merge(end),
+                upper_bound,
+                span: variance_span.merge(end),
             });
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
@@ -2580,13 +2636,47 @@ impl Parser {
     /// commas.
     fn parse_type_argument_list(&mut self) -> Result<Vec<Type>, ParseError> {
         self.expect(TokenKind::Lt)?;
-        let mut arguments = vec![self.parse_type()?];
+        let mut arguments = vec![self.parse_type_argument()?];
         while self.peek_kind() == &TokenKind::Comma {
             self.bump();
-            arguments.push(self.parse_type()?);
+            arguments.push(self.parse_type_argument()?);
         }
         self.expect_closing_angle()?;
         Ok(arguments)
+    }
+
+    /// One type argument: a type, or `*`, a star projection (D8 of `generic-classes`). A
+    /// use-site projection, `out T` or `in T`, is rejected: variance is declared on the type
+    /// parameter (D1).
+    fn parse_type_argument(&mut self) -> Result<Type, ParseError> {
+        if self.peek_kind() == &TokenKind::Star {
+            let span = self.bump().span;
+            return Ok(Type::new(TypeKind::Star, span));
+        }
+        if let Some(written) = self.variance_word() {
+            if matches!(
+                self.peek_ahead(1),
+                TokenKind::Ident(_) | TokenKind::LParen | TokenKind::Star
+            ) {
+                return Err(ParseError::new(
+                    format!(
+                        "Use-site projections ('{} T' as a type argument) are not supported: variance is declared on the type parameter, as in 'interface Source<out T>'; write '*' or a type parameter here",
+                        written.keyword().unwrap_or_default()
+                    ),
+                    self.peek().span,
+                ));
+            }
+        }
+        self.parse_type()
+    }
+
+    /// The variance the token at the cursor writes: the word `out` or the keyword `in`.
+    fn variance_word(&self) -> Option<prism_ast::Variance> {
+        match self.peek_kind() {
+            TokenKind::Ident(word) if word == "out" => Some(prism_ast::Variance::Out),
+            TokenKind::In => Some(prism_ast::Variance::In),
+            _ => None,
+        }
     }
 
     /// Runs `attempt` and keeps what it consumed when it succeeds. On any error it rewinds the
@@ -4369,7 +4459,7 @@ fn stored_borrow(ty: &Type) -> Option<&Type> {
         TypeKind::Reference { .. } => Some(ty),
         TypeKind::Nullable(inner) => stored_borrow(inner),
         TypeKind::Named { type_args, .. } => type_args.iter().find_map(stored_borrow),
-        TypeKind::Unit | TypeKind::Function { .. } => None,
+        TypeKind::Unit | TypeKind::Function { .. } | TypeKind::Star => None,
     }
 }
 
@@ -4384,7 +4474,7 @@ fn type_mentions(ty: &Type, name: &str) -> bool {
                 || type_args.iter().any(|a| type_mentions(a, name))
         }
         TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => type_mentions(inner, name),
-        TypeKind::Unit => false,
+        TypeKind::Unit | TypeKind::Star => false,
         TypeKind::Function {
             receiver,
             params,

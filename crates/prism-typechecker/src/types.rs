@@ -299,6 +299,7 @@ pub fn type_from_abi(ty: &AbiType, parameters: &[TypeParameter]) -> Type {
             }
         }
         AbiType::Range => Type::plain_struct(NominalId::builtin_range()),
+        AbiType::Star => Type::Error,
         AbiType::Unbound { name, .. } => Type::Opaque(name.clone()),
         AbiType::Parameter { index, name } => parameters
             .get(*index as usize)

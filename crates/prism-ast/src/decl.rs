@@ -145,14 +145,44 @@ pub struct ContextParameter {
     pub span: Span,
 }
 
-/// A type parameter of a function, struct or enum (`T` or `T : Copy` in `fun <T : Copy> f()`).
+/// A type parameter of a function, struct, enum, class or interface (`T` or `T : Copy` in
+/// `fun <T : Copy> f()`, `out T : Entity` in `class Box<out T : Entity>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParameter {
     pub name: String,
+    /// `out` or `in` before the name, written only on a class's or an interface's type
+    /// parameter (D1 of `generic-classes`).
+    pub variance: Variance,
     /// The marker bounding the parameter (`: Copy` or `: Clone`); only function type parameters
     /// may have one.
     pub bound: Option<TypeMarker>,
+    /// The type bounding the parameter (`: Entity`, `: Comparable<T>`), on a function's, a
+    /// class's or an interface's type parameter. A parameter has at most one bound, so this
+    /// and [`Self::bound`] are never both set.
+    pub upper_bound: Option<crate::types::Type>,
     pub span: Span,
+}
+
+/// The variance a class's or an interface's type parameter declares (D8 of `generic-classes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+pub enum Variance {
+    #[default]
+    Invariant,
+    /// `out T`: `C<A>` is a `C<B>` when `A` is a `B`.
+    Out,
+    /// `in T`: `C<A>` is a `C<B>` when `B` is an `A`.
+    In,
+}
+
+impl Variance {
+    /// The word written before the parameter, if any.
+    pub fn keyword(self) -> Option<&'static str> {
+        match self {
+            Variance::Invariant => None,
+            Variance::Out => Some("out"),
+            Variance::In => Some("in"),
+        }
+    }
 }
 
 /// What a library-only modifier says the compiler provides for a body-less declaration (D5,

@@ -168,6 +168,7 @@ fn receiver_name(ty: &AstType, type_parameters: &[&str]) -> ReceiverName {
         TypeKind::Nullable(_) => ReceiverName::Named("?".to_string()),
         TypeKind::Unit => ReceiverName::Named("Unit".to_string()),
         TypeKind::Function { .. } => ReceiverName::Named("->".to_string()),
+        TypeKind::Star => ReceiverName::Any,
     }
 }
 

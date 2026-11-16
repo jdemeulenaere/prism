@@ -23,6 +23,14 @@ The first task of the apply adds what changed since: whether `strings-as-objects
 
 **At the apply (2026-11-16, `58a36f02`).** Nothing in `openspec/specs/` moved since the proposal (the only commits after `1c22248a` are this packet's own), so no MODIFIED block is re-copied. `strings-as-objects` is merged and not archived: its deltas still modify "Types Without a Word Form Do Not Convert to Any" and "Type Tests Have Type Boolean", whose edits this packet's blocks already carry; no other requirement of this packet is touched by it or by `error-unwinding`. `error-unwinding`'s second half (the flip that removes `PRISM_ERROR_RETURNS`) has not landed: the suite runs both modes, and thunks and an override's entry unbox are written as ordinary bodies whose calls are raise sites (D19). `E4048` and `E4049` are free in the catalog, in the type checker's codes and in both packets in flight. `openspec validate generic-classes --strict` passes.
 
+## What the apply changed
+
+Each line is a difference from the decisions below, with its reason and its cost.
+
+- **Group 2, a star projection is a type kind, not a type-argument kind.** `prism_ast::TypeKind::Star` (and `AbiType::Star`) rather than a `TypeArgument` enum around `Type`: type arguments stay `Vec<Type>` everywhere, the parser accepts `*` only where a type argument starts, and every walk over written types gains one arm. Cost: none.
+- **Group 2, a type parameter's bound is two fields, never both set**: the marker (`bound: Option<TypeMarker>`, as before) and `upper_bound: Option<Type>`, in the syntax tree and in the typed tree, rather than one enum: every reader of markers is unchanged. The parser enforces one bound. Cost: none.
+- **Group 2, `in` is the keyword token and `out` an identifier**: a type parameter or argument starts with variance when `out` or the keyword `in` is followed by a name, so `class Holder<out>(val out: out)` keeps `out` as a name, as Kotlin's soft keyword does; `in` cannot be a name, as before. `Copy` or `Clone` bounding a class's or an interface's parameter is `E2001`, with help to bound it by a type.
+
 ## Goals / Non-Goals
 
 **Goals:**

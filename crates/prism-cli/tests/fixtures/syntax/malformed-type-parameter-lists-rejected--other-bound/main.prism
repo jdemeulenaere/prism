@@ -1,2 +1,0 @@
-// expect: E2001
-fun <T : Eq> f(x: T) {}

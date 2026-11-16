@@ -276,17 +276,8 @@ impl Parser {
         let (name, name_span) = self.expect_ident()?;
         let mut end_span = name_span;
         let type_parameters = if self.peek_kind() == &TokenKind::Lt {
-            if let TokenKind::Ident(word) = self.peek_ahead(1) {
-                if (word == "out" || word == "in")
-                    && matches!(self.peek_ahead(2), TokenKind::Ident(_))
-                {
-                    return Err(not_supported_yet(
-                        "Variance ('out' and 'in') on the type parameters of an interface",
-                        self.peek_ahead_span(1),
-                    ));
-                }
-            }
-            let parameters = self.parse_type_parameter_list(false)?;
+            let parameters =
+                self.parse_type_parameter_list(super::TypeParameterPlace::ClassOrInterface)?;
             end_span = self.tokens[self.cursor - 1].span;
             parameters
         } else {
@@ -406,13 +397,15 @@ impl Parser {
             Some(outer) => format!("{}.{}", outer, name),
             None => name.clone(),
         };
-        if self.peek_kind() == &TokenKind::Lt {
-            return Err(not_supported_yet(
-                "Type parameters on a class",
-                self.peek().span,
-            ));
-        }
         let mut end_span = name_span;
+        let type_parameters = if self.peek_kind() == &TokenKind::Lt {
+            let parameters =
+                self.parse_type_parameter_list(super::TypeParameterPlace::ClassOrInterface)?;
+            end_span = self.tokens[self.cursor - 1].span;
+            parameters
+        } else {
+            Vec::new()
+        };
 
         // The primary constructor: `(parameters)`, or `[visibility] constructor(parameters)`.
         let constructor_start = self.peek().span;
@@ -474,7 +467,7 @@ impl Parser {
             name,
             qualified_name,
             name_span,
-            type_parameters: Vec::new(),
+            type_parameters,
             constructor,
             supertypes,
             has_body,

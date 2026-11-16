@@ -734,7 +734,7 @@ pub fn marker_parameters(type_parameters: &[TypeParameter], member_types: &[&Typ
                     || type_args.iter().any(|arg| mentions(arg, name))
             }
             TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => mentions(inner, name),
-            TypeKind::Unit => false,
+            TypeKind::Unit | TypeKind::Star => false,
             TypeKind::Function {
                 receiver,
                 params,
@@ -1178,7 +1178,11 @@ fn nominal_types_in<'t>(ty: &'t AbiType, out: &mut Vec<(&'t str, &'t str)>) {
             params.iter().for_each(|param| nominal_types_in(param, out));
             nominal_types_in(ret, out);
         }
-        AbiType::Prim(_) | AbiType::Unit | AbiType::Range | AbiType::Parameter { .. } => {}
+        AbiType::Prim(_)
+        | AbiType::Unit
+        | AbiType::Range
+        | AbiType::Star
+        | AbiType::Parameter { .. } => {}
     }
 }
 

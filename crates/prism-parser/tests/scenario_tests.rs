@@ -1078,13 +1078,86 @@ fn type_parameters_after_the_function_name_rejected() {
 fn malformed_type_parameter_lists_rejected() {
     for (src, expected) in [
         ("fun <> f() {}", "at least one type parameter"),
-        ("fun <T : Eq> f(x: T) {}", "Only 'Copy' or 'Clone'"),
+        ("fun <T : A : B> f(x: T) {}", "exactly one bound"),
         ("fun <T : Copy, Clone> f(x: T) {}", "exactly one bound"),
+        ("fun <out T> f(x: T) {}", "declared on a class's or an interface's"),
         ("struct Box<T : Copy>(val v: T)", "cannot be bounded yet"),
     ] {
         let err = parse_source(src).expect_err(src);
         assert_eq!(err.code, "E2001", "{}", src);
         assert!(err.message.contains(expected), "{}: {}", src, err);
+    }
+}
+
+#[test]
+fn variance_and_bounds_on_classes_interfaces_and_functions() {
+    let file = parse(
+        "class Box<out T : Any>(val value: T)\nfun interface Comparator<in T> { fun compare(a: T, b: T): Int }\nabstract class ViewModel<S>\nfun <T : Comparable<T>> larger(a: T, b: T): T = a\n",
+    );
+    let shapes: Vec<Vec<(String, Variance, Option<String>)>> = file
+        .declarations
+        .iter()
+        .map(|d| {
+            let parameters = match d {
+                Declaration::Class(c) => &c.type_parameters,
+                Declaration::Function(f) => &f.type_parameters,
+                _ => panic!("only classes, interfaces and functions in the source"),
+            };
+            parameters
+                .iter()
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        p.variance,
+                        p.upper_bound.as_ref().map(ToString::to_string),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            vec![("T".to_string(), Variance::Out, Some("Any".to_string()))],
+            vec![("T".to_string(), Variance::In, None)],
+            vec![("S".to_string(), Variance::Invariant, None)],
+            vec![(
+                "T".to_string(),
+                Variance::Invariant,
+                Some("Comparable<T>".to_string())
+            )],
+        ]
+    );
+}
+
+#[test]
+fn stars_and_use_site_projections() {
+    let file =
+        parse("fun f(b: Box<*>, p: Pair<Int, *>?): Boolean = b is Box<*>\nclass Holder<out>(val out: out)\n");
+    let Declaration::Function(f) = &file.declarations[0] else {
+        panic!("expected a function");
+    };
+    assert_eq!(f.params[0].ty.to_string(), "Box<*>");
+    assert_eq!(f.params[1].ty.to_string(), "Pair<Int, *>?");
+    let FunctionBody::Expr(test) = f.body.as_ref().expect("body") else {
+        panic!("expected an expression body");
+    };
+    let ExprKind::TypeTest { ty: target, .. } = &test.kind else {
+        panic!("expected a type test, found {:?}", test.kind);
+    };
+    assert_eq!(target.to_string(), "Box<*>");
+    for src in [
+        "fun g(xs: MutableList<out Number>) {}",
+        "fun h(c: Comparator<in Int>) {}",
+    ] {
+        let err = parse_source(src).expect_err(src);
+        assert_eq!(err.code, "E2001", "{}", src);
+        assert!(
+            err.message.contains("variance is declared on the type parameter"),
+            "{}: {}",
+            src,
+            err
+        );
     }
 }
 

@@ -162,6 +162,9 @@ pub enum AbiType {
         kinds: Vec<ParameterKind>,
         ret: Box<AbiType>,
     },
+    /// A star projection `*`, a type argument of a class or interface (D8 of
+    /// `generic-classes`).
+    Star,
 }
 
 /// Binds a nominal type name to the header and defining module of the struct or enum it denotes,
@@ -250,6 +253,7 @@ impl AbiType {
                 inner: Box::new(lower(inner)),
             },
             TypeKind::Unit => AbiType::Unit,
+            TypeKind::Star => AbiType::Star,
             TypeKind::Function {
                 is_compose,
                 receiver,
@@ -363,6 +367,7 @@ impl AbiType {
                 hasher.write_u8(10);
                 hasher.write_u64(u64::from(*index));
             }
+            AbiType::Star => hasher.write_u8(14),
         }
     }
 
@@ -393,6 +398,7 @@ impl fmt::Display for AbiType {
             AbiType::Prim(prim) => write!(f, "{}", prim.as_str()),
             AbiType::Unit => write!(f, "Unit"),
             AbiType::Range => write!(f, "Range"),
+            AbiType::Star => write!(f, "*"),
             AbiType::Parameter { name, .. } => write!(f, "{}", name),
             AbiType::Nominal { name, args, .. } | AbiType::Unbound { name, args } => {
                 write!(f, "{}", name)?;

@@ -466,6 +466,16 @@ impl TypeChecker {
                 class.type_parameters[0].span,
             );
         }
+        if !interface && !class.type_parameters.is_empty() {
+            self.invalid_class(
+                format!(
+                    "class '{}': type parameters on a class are not supported yet",
+                    class.name
+                ),
+                Some("generic classes are checked from the next group of generic-classes".to_string()),
+                class.type_parameters[0].span,
+            );
+        }
         let mut parameter_types = Vec::new();
         for parameter in &parameters {
             self.check_annotation_names(&parameter.param.ty);

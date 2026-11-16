@@ -296,9 +296,16 @@ impl<'a> Printer<'a> {
                 parts.push(text(", "));
             }
             parts.push(self.comments_before(parameter.span.start));
+            if let Some(keyword) = parameter.variance.keyword() {
+                parts.push(text(format!("{} ", keyword)));
+            }
             parts.push(text(parameter.name.clone()));
             if let Some(bound) = parameter.bound {
                 parts.push(text(format!(" : {}", bound.as_str())));
+            }
+            if let Some(bound) = &parameter.upper_bound {
+                parts.push(text(" : "));
+                parts.push(self.ty(bound));
             }
         }
         parts.push(text(">"));
@@ -641,6 +648,7 @@ impl<'a> Printer<'a> {
                 }
             }
             TypeKind::Unit => text("()"),
+            TypeKind::Star => text("*"),
             TypeKind::Function {
                 is_compose,
                 receiver,

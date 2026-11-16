@@ -1,0 +1,2 @@
+// expect: E2001
+class K { fun <T> id(x: T): T = x }

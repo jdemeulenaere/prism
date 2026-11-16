@@ -294,6 +294,9 @@ fn erase_members(members: &mut [ClassMember]) {
 fn erase_type_parameters(parameters: &mut [TypeParameter]) {
     for parameter in parameters {
         erase(&mut parameter.span);
+        if let Some(bound) = &mut parameter.upper_bound {
+            erase_type(bound);
+        }
     }
 }
 
@@ -307,7 +310,7 @@ fn erase_type(ty: &mut Type) {
             }
         }
         TypeKind::Nullable(inner) | TypeKind::Reference { inner, .. } => erase_type(inner),
-        TypeKind::Unit => {}
+        TypeKind::Unit | TypeKind::Star => {}
         TypeKind::Function {
             receiver,
             params,

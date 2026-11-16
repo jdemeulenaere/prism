@@ -187,6 +187,7 @@ impl TypeChecker {
                 inner: Box::new(self.lower_type(inner)),
             },
             TypeKind::Unit => Type::Unit,
+            TypeKind::Star => Type::Error,
             TypeKind::Function {
                 is_compose,
                 receiver,
@@ -384,7 +385,11 @@ impl TypeChecker {
                 params.iter().for_each(|p| self.record_nominals(p));
                 self.record_nominals(ret);
             }
-            AbiType::Prim(_) | AbiType::Unit | AbiType::Range | AbiType::Parameter { .. } => {}
+            AbiType::Prim(_)
+            | AbiType::Unit
+            | AbiType::Range
+            | AbiType::Star
+            | AbiType::Parameter { .. } => {}
         }
     }
 
@@ -624,7 +629,7 @@ impl TypeChecker {
                 }
                 self.check_annotation_names(return_type);
             }
-            TypeKind::Unit => {}
+            TypeKind::Unit | TypeKind::Star => {}
         }
     }
 

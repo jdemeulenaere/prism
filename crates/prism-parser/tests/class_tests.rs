@@ -277,12 +277,22 @@ fn identity_operators_parse() {
     );
 }
 
+/// syntax: "Forms that are supported now": generic classes and interfaces parse.
+#[test]
+fn generic_classes_and_interfaces_parse() {
+    for source in [
+        "class Box<T>(val value: T)",
+        "interface Source<out T> { fun next(): T }",
+        "open class Cell<in T : Comparable<T>, U,>(var value: U)",
+    ] {
+        parse_source(source).unwrap_or_else(|error| panic!("{}: {}", source, error));
+    }
+}
+
 /// syntax: "Forms of later packets".
 #[test]
 fn class_forms_of_later_packets_are_rejected() {
     for (source, named) in [
-        ("class Box<T>(val value: T)", "Type parameters on a class"),
-        ("interface Source<out T>", "Variance"),
         ("data class P(val x: Int)", "'data' classes"),
         ("sealed interface Expr", "'sealed' classes and interfaces"),
         ("class C { companion object { } }", "'companion object'"),
