@@ -133,6 +133,8 @@ The early +1.82 ns of a `Box<Int>` made and dropped is gone against the baseline
 
 **`compile_timing`** (release, `PRISM_ASSERT_TIMING=1`, the same load), the new shapes, in instructions per x4 on average from 256 to 4,096: `generic-classes` type x4.11, mir x4.06, borrow x4.01, lower x4.10, clif x4.04; `generic-uses` type x4.15, mir x4.01, lower x4.16, `inst` 0.7 to 11.5 ms (no instance is made; the stage scans `main`, which grows with the shape, so it is linear, not flat); `generic-hierarchies` type x4.23, lower x4.25; `variance-checks` type x3.91; `generic-overrides` type x4.43, mir x4.05, lower x4.12; `word-locals` lower x3.91, clif x4.01. `object-expressions` type x4.13 after its fix. The whole suite (`PRISM_ASSERT_TIMING=1`, 601 s at load averages 10 to 13) passes: no shape is over a bound in instructions; three are over theirs in time alone and undecided under load (`class-objects` type x4.19, `deep-hierarchies` x4.17, `generic-overrides` x4.42 in instructions).
 
+**After groups 9 and 10** (the third implementer's run, `PRISM_ASSERT_TIMING=1`, 656 s at load averages 30 to 38): the whole suite passes, no shape over a bound in instructions. In instructions per x4: `generic-overrides` type x4.43, `object-expressions` type x4.14, `interface-calls` type x4.40, `class-members` type x3.99, `generic-classes` type x4.11, `generic-uses` type x4.15, `generic-hierarchies` type x4.23, `deep-hierarchies` type x4.20. Over a bound in time alone, undecided under 61 to 97 % load: `smart-cast-paths`, `deep-hierarchies`, `interface-calls`, `object-expressions`, `hierarchy-depth`, `object-descriptors`, `generic-overrides`, `many-imports` and `small-files`.
+
 ## Goals / Non-Goals
 
 **Goals:**
