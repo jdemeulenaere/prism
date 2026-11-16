@@ -125,9 +125,13 @@ impl ExtensionsOfName {
         &self.order
     }
 
-    /// The context types declared, in the order they were first declared.
+    /// The context types declared, sorted by name: the order of declarations depends on the
+    /// order of the file's imports, which a diagnostic does not ("Reordering imports changes
+    /// only the key", `build-cache`). Called only for `E4034`.
     fn contexts(&self) -> Vec<Type> {
-        self.order.iter().flatten().cloned().collect()
+        let mut contexts: Vec<Type> = self.order.iter().flatten().cloned().collect();
+        contexts.sort_by_cached_key(Type::to_string);
+        contexts
     }
 }
 

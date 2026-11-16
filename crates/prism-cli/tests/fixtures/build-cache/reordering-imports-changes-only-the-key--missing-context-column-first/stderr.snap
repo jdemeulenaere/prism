@@ -1,0 +1,5 @@
+error[E4034]: 'weight' is declared for the contexts 'ColumnScope' and 'RowScope', and the innermost receiver here is 'BoxScope', the receiver of this lambda
+  --> main.prism:9:51
+    9 | compose fun Screen() { Box { Text("a", modifier = Modifier.weight(1.0)) } }
+      |                                                   ^
+   = help: call it inside a lambda with a 'ColumnScope' receiver, or declare the enclosing function 'context(scope: ColumnScope)'

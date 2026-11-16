@@ -135,7 +135,7 @@ fn missing_context_names_the_declared_contexts() {
     );
     let message = error.message();
     assert!(
-        message.contains("'weight' is declared for the contexts 'RowScope' and 'ColumnScope'")
+        message.contains("'weight' is declared for the contexts 'ColumnScope' and 'RowScope'")
             && message.contains("this position has no receiver"),
         "{}",
         message

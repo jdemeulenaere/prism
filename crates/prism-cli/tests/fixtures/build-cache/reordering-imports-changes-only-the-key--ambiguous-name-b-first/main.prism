@@ -1,0 +1,6 @@
+// expect: E4012
+// run: 1
+import /b/lib
+import /a/lib
+
+fun f(): Int = helper(1)

@@ -1,0 +1,9 @@
+// expect: E4034
+// run: 1
+import /prism/compose/layout/row
+import /prism/compose/layout/box
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/ui/modifier
+
+compose fun Screen() { Box { Text("a", modifier = Modifier.weight(1.0)) } }

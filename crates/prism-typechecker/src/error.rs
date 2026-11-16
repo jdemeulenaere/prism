@@ -1502,7 +1502,11 @@ impl TypeError {
                 )
             }
             TypeError::AmbiguousImport { name, modules, .. } => {
-                let modules: Vec<String> = modules.iter().map(|m| format!("'/{}'", m)).collect();
+                // Sorted: which import comes first is not part of the meaning ("Reordering
+                // imports changes only the key", `build-cache`).
+                let mut modules: Vec<String> =
+                    modules.iter().map(|m| format!("'/{}'", m)).collect();
+                modules.sort();
                 format!(
                     "'{}' is exported by more than one import ({}); remove one of the imports or rename the symbol",
                     name,

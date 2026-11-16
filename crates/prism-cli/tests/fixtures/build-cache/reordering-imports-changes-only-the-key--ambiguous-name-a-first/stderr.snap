@@ -1,0 +1,5 @@
+error[E4012]: 'helper' is exported by more than one import ('/a/lib', '/b/lib'); remove one of the imports or rename the symbol
+  --> main.prism:6:16
+    6 | fun f(): Int = helper(1)
+      |                ^
+   = help: import only one of the modules that export this name
