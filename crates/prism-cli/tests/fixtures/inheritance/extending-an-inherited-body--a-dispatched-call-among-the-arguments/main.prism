@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Source {
+    fun base(): Int
+    fun read(n: Int): Int = n + 1
+}
+
+interface Doubling : Source {
+    override fun read(n: Int): Int = super<Source>.read(base()) * 2 + n
+}
+
+open class Logger {
+    open fun weight(): Int = 1
+    open fun log(n: Int): Int = n * 10
+}
+
+class Loud : Logger(), Doubling {
+    override fun weight(): Int = 5
+    override fun base(): Int = 3
+    // `weight()` is an argument of the super call: it dispatches to this class's override.
+    override fun log(n: Int): Int = super.log(weight()) + n
+}
+
+fun main() {
+    val l: Logger = Loud()
+    println(l.log(1))
+    val s: Source = Loud()
+    println(s.read(1))
+}

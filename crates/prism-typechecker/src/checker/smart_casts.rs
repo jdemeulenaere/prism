@@ -557,7 +557,16 @@ impl TypeChecker {
                     .iter()
                     .all(|other| ty.is_assignable_in(other, &self.types))
             })
-            .or(fact.types.last())
+            // A test records the tested class's superclasses after it, so the type tested
+            // last is the last that no other known type is a subtype of.
+            .or_else(|| {
+                fact.types.iter().rev().find(|ty| {
+                    !fact
+                        .types
+                        .iter()
+                        .any(|other| other != *ty && other.is_assignable_in(ty, &self.types))
+                })
+            })
             .cloned()
         else {
             return narrowed;

@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Tagged {
+    fun tag(): Int = 1
+}
+
+open class Named(val name: String) {
+    override fun toString(): String = "Named($name)"
+}
+
+class Item(name: String) : Named(name), Tagged {
+    override fun toString(): String = "Item ${tag()} <${super.toString()}>"
+}
+
+fun main() {
+    println(Item("a"))
+}

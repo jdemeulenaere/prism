@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Base {
+    fun size(): Int = 1
+}
+
+interface Larger : Base {
+    override fun size(): Int = 10
+}
+
+// `Base` is listed first, but `Larger`'s body is the one `Middle` inherits.
+abstract class Middle : Base, Larger
+
+class Leaf : Middle() {
+    override fun size(): Int = super<Middle>.size() + super.size() + 1
+}
+
+interface Wrapping : Larger
+
+class Wrapped : Wrapping {
+    override fun size(): Int = super<Wrapping>.size() * 2
+}
+
+fun main() {
+    val leaf: Base = Leaf()
+    println(leaf.size())
+    println(Wrapped().size())
+}

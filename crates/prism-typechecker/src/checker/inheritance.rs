@@ -681,7 +681,7 @@ impl TypeChecker {
             Type::Interface { id, .. } => (id.clone(), true),
             _ => return direct,
         };
-        if self.builder.super_receivers.contains(&receiver) || self.super_call {
+        if self.builder.super_receivers.contains(&receiver) {
             return direct;
         }
         let key = if extension.property || member.ends_with(prism_ast::decl::SETTER_SUFFIX) {
@@ -1157,6 +1157,28 @@ impl TypeChecker {
 
     // --- `super` (D5).
 
+    /// The type whose declaration implements the member keyed `key` in the supertype `owner`
+    /// that a `super` call names: `owner`, or the supertype of it that gives the body `owner`
+    /// inherits, which may be a more specific interface than the one member lookup finds
+    /// first. A `super` call does not dispatch, so it must name the implementation itself.
+    pub(super) fn super_implementer(&self, owner: &NominalId, key: &str) -> NominalId {
+        match self.types.implementation(owner, key) {
+            Implementation::Declared(implementer) => implementer,
+            _ => owner.clone(),
+        }
+    }
+
+    /// Makes the call `id`, a `super` call, the direct call of the member it resolved to.
+    pub(super) fn make_direct(&mut self, id: prism_typed_tree::ExpressionId) {
+        if let prism_typed_tree::ExpressionKind::Call(call) =
+            &mut self.builder.body_mut().expressions[id].kind
+        {
+            if let prism_typed_tree::Callee::Dispatched(dispatch) = &call.callee {
+                call.callee = prism_typed_tree::Callee::Function(dispatch.member.clone());
+            }
+        }
+    }
+
     /// Makes the call `id` of a member of `Any` through `super`, where no supertype overrides
     /// the member, a call of its inherited body, which does not dispatch (D15): `Any.toString`
     /// would reach the object's own override again.
@@ -1251,6 +1273,17 @@ impl TypeChecker {
                         .classes
                         .get(owner)
                         .is_some_and(|owner_info| !owner_info.is_interface());
+                    // An interface implements a member of `Any` only by declaring it: the
+                    // inherited body of `Any` is the superclass's to give.
+                    if !is_class
+                        && ANY_MEMBERS.contains(&function_key(name).as_str())
+                        && !matches!(
+                            self.types.implementation(owner, &function_key(name)),
+                            Implementation::Declared(_)
+                        )
+                    {
+                        continue;
+                    }
                     match implemented(self, owner) {
                         Some(true) => candidates.push(owner.clone()),
                         Some(false) if is_class => candidates.push(owner.clone()),

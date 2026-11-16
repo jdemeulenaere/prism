@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+open class Base(val n: Int)
+
+open class Left(n: Int) : Base(n) {
+    fun left(): Int = n + 1
+}
+
+class LeftLeaf(n: Int) : Left(n)
+
+open class Right(n: Int) : Base(n) {
+    fun right(): Int = n * 10
+}
+
+class RightLeaf(n: Int) : Right(n) {
+    fun leaf(): Int = n * 100
+}
+
+// The second test gives `RightLeaf` and its superclasses after `Left` and its own: the type
+// tested last is `RightLeaf`, not one of its superclasses.
+fun f(x: Any): Int {
+    val left = x as Left
+    if (x is RightLeaf) {
+        return x.leaf() + left.left()
+    }
+    return left.left()
+}
+
+fun main() {
+    println(f(LeftLeaf(2)))
+}

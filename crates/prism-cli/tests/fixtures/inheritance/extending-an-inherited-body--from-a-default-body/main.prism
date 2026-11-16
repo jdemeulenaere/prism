@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Base {
+    fun value(): Int = 1
+    private fun helper(): Int = 10
+    fun withHelper(): Int = helper() + value()
+}
+
+interface Doubled : Base {
+    override fun value(): Int = super<Base>.value() * 2
+}
+
+class Item : Doubled
+
+fun main() {
+    val item = Item()
+    println(item.value())
+    println(item.withHelper())
+}

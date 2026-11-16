@@ -874,6 +874,7 @@ impl TypeChecker {
             let Some(owner) = self.super_target(&class, qualifier.as_ref(), member, span) else {
                 return self.error_node(Vec::new(), span);
             };
+            let owner = self.super_implementer(&owner, member);
             let Some(receiver) = self.super_receiver(&owner, target.span) else {
                 return self.error_node(Vec::new(), span);
             };

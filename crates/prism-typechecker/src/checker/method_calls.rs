@@ -90,6 +90,7 @@ impl TypeChecker {
         if let ExprKind::Super { qualifier } = &target.kind {
             let receiver = self.super_class(target.span).and_then(|class| {
                 let owner = self.super_target(&class, qualifier.as_ref(), member, span)?;
+                let owner = self.super_implementer(&owner, &super::classes::function_key(member));
                 self.super_receiver(&owner, target.span)
             });
             let Some(receiver) = receiver else {
@@ -100,7 +101,6 @@ impl TypeChecker {
                 return self.error_node(children, span);
             };
             self.builder.super_receivers.insert(receiver);
-            let saved = std::mem::replace(&mut self.super_call, true);
             let call = MethodCall {
                 callee,
                 target,
@@ -111,7 +111,8 @@ impl TypeChecker {
                 expected,
             };
             let id = self.method_call_on(call, receiver, false, false, span);
-            self.super_call = saved;
+            // The call itself never dispatches; the member calls among its arguments do.
+            self.make_direct(id);
             self.redirect_to_any_default(id, member);
             return id;
         }

@@ -325,9 +325,6 @@ pub struct TypeChecker {
     /// The supertype that declares the member a type inherits under a name, by type and name
     /// (D6 of `interfaces-and-inheritance`): one walk of the hierarchy per pair.
     member_owners: std::cell::RefCell<HashMap<(NominalId, String), Option<NominalId>>>,
-    /// Whether the call being built is a `super` call, which never dispatches (D9 of
-    /// `interfaces-and-inheritance`).
-    super_call: bool,
     /// The pairs of a class and a member key that a class of the file overrides below that
     /// class: what D9's rule 4 asks of a class private to the file.
     overridden_below: HashSet<(NominalId, String)>,
@@ -414,7 +411,6 @@ impl TypeChecker {
             accessor_of: None,
             accessor: None,
             member_owners: Default::default(),
-            super_call: false,
             overridden_below: HashSet::new(),
             initializer_zeroed: true,
         }

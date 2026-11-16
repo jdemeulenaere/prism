@@ -650,8 +650,10 @@ impl TypeChecker {
         // An extension on the class is written outside its body and sees no private member:
         // it is the declaration `class_receiver_declaration` rewrote, where a member arrives
         // as the function its class built.
+        // An interface's default bodies are in its scope too, so that they may name its
+        // private helpers and write `super<T>.name` (D1 and D5 of `interfaces-and-inheritance`).
         let class_scope = match &receiver_ty {
-            Some(Type::Class { id, .. })
+            Some(Type::Class { id, .. } | Type::Interface { id, .. })
                 if on_class.is_none() && self.classes.get(id).is_some_and(|info| info.own) =>
             {
                 self.class_chain(id)

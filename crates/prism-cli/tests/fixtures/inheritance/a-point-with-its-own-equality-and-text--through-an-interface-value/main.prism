@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Shape {
+    fun area(): Int
+}
+
+class Square(val side: Int) : Shape {
+    override fun area(): Int = side * side
+    override fun toString(): String = "Square($side)"
+}
+
+fun main() {
+    val shape: Shape = Square(3)
+    println(shape)
+    println("[$shape] ${shape.area()}")
+    val any: Any = shape
+    val again = any as Shape
+    println("$again")
+}

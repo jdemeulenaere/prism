@@ -84,8 +84,9 @@ impl TypeChecker {
             Type::Unit | Type::Fn { .. } | Type::Parameter(_) | Type::Opaque(_) => {
                 Some(NoTextFormReason::NoToString)
             }
-            // A class value has the `toString()` of `Any` (D16 of `classes`).
-            Type::Class { .. } => None,
+            // A class value has the `toString()` of `Any` (D16 of `classes`), and so has an
+            // interface value (D15 of `interfaces-and-inheritance`).
+            Type::Class { .. } | Type::Interface { .. } => None,
             _ => self.template_to_string_problem(&ty, part.span),
         };
         if let Some(reason) = reason {

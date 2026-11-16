@@ -106,7 +106,7 @@ A `protected` member or constructor MUST be visible in the body of its class and
 - **THEN** the type checker emits `E4007` at `vm.onCleared()` in `outside`, naming `onCleared` as protected, and accepts everything else; without `outside` the program prints `9`
 
 ### Requirement: Super Calls Run the Inherited Implementation
-In a member of a class, `super.name` MUST call, read or assign the member the class inherits from its superclass or from the one interface that gives it a body, without dispatch; `super<T>.name` MUST do so for the direct supertype `T`. A `super` call of an abstract member, one that several supertypes could answer, and `super<T>` where `T` is not a direct supertype MUST be `E4046`.
+In a member of a class, and in a default body of an interface, `super.name` MUST call, read or assign the member the class inherits from its superclass or from the one interface that gives it a body, without dispatch; `super<T>.name` MUST do so for the direct supertype `T`. A `super` call of an abstract member, one that several supertypes could answer, and `super<T>` where `T` is not a direct supertype MUST be `E4046`. An interface implements a member of `Any` only by declaring it, so `super.toString()` in a class with a superclass and interfaces calls the superclass's.
 
 #### Scenario: Extending an inherited body
 - **WHEN** `open class Logger { open fun log(n: Int): Int = n }`, `interface Tagged { fun tag(): Int = 100 }` and `class Loud : Logger(), Tagged { override fun log(n: Int): Int = super.log(n) * 2 + super<Tagged>.tag(); override fun tag(): Int = 1 }` are declared and `fun main() { val l: Logger = Loud(); println(l.log(4)) }` runs with `--check-allocations`
